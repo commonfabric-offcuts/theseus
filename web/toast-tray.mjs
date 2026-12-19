@@ -126,12 +126,13 @@ function positionTray(tray, doc, host) {
 
     const box = panel.getBoundingClientRect();
     const width = Math.min(box.width, win.innerWidth - inset * 2);
-    const right = fitRight(win.innerWidth - box.right);
+    const right = win.innerWidth - box.right;
+    const aligned = fitRight(right);
     const above = win.innerHeight - box.top + gap;
     const beside = win.innerHeight - box.bottom;
     set('--toast-width', width);
-    if (box.top - gap - height() >= inset && avoidsSend(right, above)) {
-      placeAt(right, above);
+    if (box.top - gap - height() >= inset && avoidsSend(aligned, above)) {
+      placeAt(aligned, above);
       return;
     }
     const leftRoom = box.left - gap - inset, rightRoom = win.innerWidth - box.right - gap - inset;
@@ -147,8 +148,8 @@ function positionTray(tray, doc, host) {
     }
     set('--toast-width', width);
     const below = beside - gap - height();
-    if (below >= inset && avoidsSend(right, below)) {
-      placeAt(right, below);
+    if (below >= inset && avoidsSend(aligned, below)) {
+      placeAt(aligned, below);
       return;
     }
     // A window expanded to the viewport can leave no space outside it.

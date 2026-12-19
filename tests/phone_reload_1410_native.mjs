@@ -109,6 +109,9 @@ try {
       await offer();
       await measure('desktop', true, 1440);
       await shot('desktop');
+      await page.setViewportSize({ width: 820, height: 844 });
+      await last.evaluate(el => { el.style.cssText += ';inset:12px auto auto 12px;width:344px'; });
+      await measure('beside', true, 820);
       assert.deepEqual(errors, []);
       await page.close();
       continue;
@@ -133,7 +136,7 @@ try {
     await sheet.locator('#inline-writing-body').fill('The footbridge is open.\nBring the map.\nMeet by the gate.');
     await bottom();
     await measure('taller', true);
-    for (const [height, offsetTop, event] of [[512, 0, 'resize'], [512, 34, 'scroll'], [844, 0, 'resize']]) {
+    for (const [height, offsetTop, event] of [[512, 0, 'resize'], [512, 34, 'scroll'], [320, 0, 'resize'], [844, 0, 'resize']]) {
       await page.evaluate(({ height, offsetTop, event }) => {
         Object.defineProperties(visualViewport, {
           height: { configurable: true, value: height }, offsetTop: { configurable: true, value: offsetTop },
@@ -141,9 +144,20 @@ try {
         visualViewport.dispatchEvent(new Event(event));
       }, { height, offsetTop, event });
       await settle();
-      const box = await sheet.boundingBox(), toast = await notice.boundingBox();
-      assert.ok(Math.abs(box.y - toast.y - toast.height - 8) < 1, 'notice follows keyboard before any page scroll');
+      await page.waitForFunction(() => {
+        const box = document.querySelector('#new-message-sheet').getBoundingClientRect();
+        const toast = document.querySelector('.connection-toast').getBoundingClientRect();
+        return Math.abs(box.top - toast.bottom - 8) < 1 && toast.top >= visualViewport.offsetTop;
+      }, null, { timeout: 1500 });
       await bottom();
+      if (wheelhouse) {
+        const top = await page.evaluate(() => Math.max(visualViewport.offsetTop,
+          document.querySelector('.topic-header-bar[data-pinned]')?.getBoundingClientRect().bottom ?? 0));
+        // On a short screen the very end of the feed may be past the footer.
+        await last.evaluate((el, top) => window.scrollBy(0, Math.min(0, el.getBoundingClientRect().top - top - 2)), top);
+        await settle();
+        assert.ok((await last.boundingBox()).y >= top, 'footer clears the pinned header');
+      }
       await measure('keyboard-' + height + '-' + offsetTop, true);
     }
     await notice.getByRole('button', { name: 'Dismiss update notice' }).tap();
