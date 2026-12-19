@@ -1,3 +1,4 @@
+import { sendFailureDetail, sendFailureReason } from './send-failure.mjs';
 import { actorName } from './actor-names.mjs';
 import { delegatePill, delegationLabel, messageWriter } from './message-attribution.mjs';
 import { editChangeMark } from './message-changes.mjs';
@@ -1615,7 +1616,18 @@ export class Reader {
   }
 
   paintPending() {
-    this.callbacks.renderPending?.(this.$('pending-submissions'), this.sessions.reply);
+    const host = this.$('pending-submissions');
+    if (this.callbacks.renderPending) this.callbacks.renderPending(host, this.sessions.reply);
+    else {
+      host.replaceChildren();
+      for (const item of this.sessions.reply.submissions) {
+        if (item.status !== 'refused' || item.detached || item.restoredWriting || !item.receipt?.error) continue;
+        const reason = sendFailureReason(item.receipt.error, { body: item.snapshot.body });
+        host.append(node('pre', item.snapshot.body), node('p', reason, 'muted'));
+        const detail = sendFailureDetail(item.receipt.error, reason);
+        if (detail) host.append(node('p', detail, 'muted'));
+      }
+    }
     this.paintStatus();
   }
 

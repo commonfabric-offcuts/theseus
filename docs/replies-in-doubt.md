@@ -35,8 +35,11 @@ strength of a list of other devices' drafts.
 
 After a confirmed failure the page restores the reply to the unchanged
 composer and shows “Didn't send. Send again.” Pressing Send now starts a
-new attempt. If the person has already started another reply, the earlier
-words stay on the failed card and the new writing stays in the box.
+new attempt. The normal draft save makes the restored words available to
+other tabs and checks the revision before writing. If the person has already
+started another reply, the earlier words stay on the failed card through
+reload. They return to the box after the newer reply goes through or the
+empty draft saves. A reservation on another device cannot hold the box open.
 A refused preparation or publication can still show a specific reason for
 the refusal. A runtime change still requires checking the saved writing
 before acting under another authority.

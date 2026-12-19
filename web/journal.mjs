@@ -13,8 +13,8 @@ function interruptedReply(saved) {
       (saved.format === 2 && !readableUploads(saved))) return false;
   return saved.submissions.some(item => {
     if (!item || item.detached || !item.id) return false;
-    if (item.status === 'refused') return item.restoredWriting && item.restoredVersion === saved.localVersion &&
-      item.receipt?.error?.code === 'SEND_NOT_RECEIVED';
+    if (item.status === 'refused') return item.receipt?.error?.code === 'SEND_NOT_RECEIVED' &&
+      (item.waitingForBox || item.restoredWriting && item.restoredVersion === saved.localVersion && holdsWriting(saved.draft));
     const preparing = item.status === 'preparing';
     if (!preparing && item.status !== 'prepared') return false;
     const operation = preparing ? item.prepareOperationId : item.sendOperationId;

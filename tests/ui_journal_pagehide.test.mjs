@@ -168,6 +168,12 @@ test('1402 a reload can resume only its own interrupted send, without taking an 
     return key;
   };
   const pending = await save('unsent', true), draft = await save('draft', false);
+  const waiting = await save('waiting', false);
+  const row = (await first.own(waiting)).snapshot;
+  row.draft.body = 'Second';
+  row.submissions = [{ id: 'first', status: 'refused', snapshot: { body: 'First' }, waitingForBox: true,
+    receipt: { error: { code: 'SEND_NOT_RECEIVED' } } }];
+  await first.save(row);
   const clone = await tab(new Map(hints), 'reload');
   assert.equal(await clone.resumeInterruptedSend(pending), null, 'another tab owns the send');
   first.close();
@@ -178,6 +184,9 @@ test('1402 a reload can resume only its own interrupted send, without taking an 
   assert.equal(await reload.resumeInterruptedSend(draft), null);
   assert.equal((await reload.resumeInterruptedSend(pending)).snapshot.draft.body, 'unsent');
   assert.equal((await reload.own(pending)).snapshot.attempts[0].envelope.operation_id, 'original');
-  assert.deepEqual([...rows.keys()].sort(), [first.id(draft), reload.id(pending)].sort());
+  const deferred = (await reload.resumeInterruptedSend(waiting)).snapshot;
+  assert.equal(deferred.draft.body, 'Second');
+  assert.equal(deferred.submissions[0].snapshot.body, 'First');
+  assert.deepEqual([...rows.keys()].sort(), [first.id(draft), reload.id(pending), reload.id(waiting)].sort());
   assert.equal(await clone.resumeInterruptedSend(pending), null);
 });

@@ -127,7 +127,10 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
     const rows = [];
     for (const item of editor.submissions ?? []) {
       if (item.topicId !== topicId) continue;
-      if (item.restoredWriting && item.receipt?.error?.code === 'SEND_NOT_RECEIVED') {
+      // Keep a specific refusal visible only until the person edits or
+      // sends again. Recovery from a lost reply already has its own notice.
+      if (item.restoredWriting && (item.receipt?.error?.code === 'SEND_NOT_RECEIVED' ||
+          item.restoredVersion !== editor.localVersion || item !== editor.submissions.at(-1))) {
         const card = cards.get(item.id);
         if (card) restored(editor, item, card);
         continue;

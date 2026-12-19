@@ -638,12 +638,30 @@ test('1402 an unrelated device never resolves another writer’s prepared send',
   const f = await fixture(t), { submission } = await serverReply(f, f.facts.sources[0], 'Prepared elsewhere. '.repeat(100), { send: false });
   const p = await f.open(0), editor = p.editors.reply;
   assert.equal(f.registry.pending(editor).items[0]?.id, submission);
+  assert.equal(f.registry.doubt(editor, { localOnly: true }).count, 0, 'a reservation elsewhere does not hold this box open');
+  assert.equal(f.registry.doubt(editor).count, 1, 'clear remains protected');
   await f.registry.resumeHeld();
   assert.equal(editor.draft.body, '');
   assert.equal(f.calls.filter(call => call.name === 'submission' || call.type === 'command').length, 0);
 });
 
-for (const source of ['message', 'topic']) for (const cut of ['before', 'after', 'during lookup', 'resolution lost', 'newer writing']) {
+test('1402 a recorded refusal returns the words without holding the reply window open forever', async t => {
+  const f = await fixture(t), p = await f.open(0), editor = p.editors.reply;
+  const command = f.transport.command;
+  f.transport.command = envelope => envelope.kind === 'submission.prepare'
+    ? { instance_id: envelope.instance_id, kind: envelope.kind, operation_id: envelope.operation_id, recorded: true,
+        status: 'rejected', error: { code: 'TOPIC_ARCHIVED', message: 'This topic is archived.' } }
+    : command(envelope);
+  editor.edit({ body: 'Save these words' });
+  const item = await f.registry.send(editor, { presentation: p, stay: true });
+  assert.equal(item.restoredWriting, true);
+  assert.equal(editor.draft.body, 'Save these words');
+  assert.equal(editor.retryNotice, false);
+  assert.equal(f.registry.doubt(editor).count, 0);
+  assert.equal(f.registry.recoveryTimers.size, 0);
+});
+
+for (const source of ['message', 'topic']) for (const cut of ['before', 'after', 'during lookup', 'resolution lost', 'newer writing', 'cleared writing', 'authority changed']) {
   test(`1402 ${source} automatic recovery with a connection cut ${cut}`, async t => {
     const timers = new Map();
     let serial = 0;
@@ -669,6 +687,7 @@ for (const source of ['message', 'topic']) for (const cut of ['before', 'after',
         resolutions++;
         assert.equal(envelope.args.send_operation_id, send.operation_id);
         if (cut === 'during lookup') await command(send);
+        if (cut === 'authority changed') return { status: 'rejected', recorded: false, error: { code: 'AUTHORITY_CHANGED' } };
         const result = await command(envelope);
         if (cut === 'resolution lost') throw new AttemptError('Lost resolution', 500,
           { error: { code: 'REQUEST_UNCONFIRMED', retryable: false } });
@@ -684,7 +703,8 @@ for (const source of ['message', 'topic']) for (const cut of ['before', 'after',
     editor.edit({ body: words, caret: { start: 3, end: 5 } });
     const item = await f.registry.send(editor, { presentation: p, stay: true });
     assert.equal(item.status, 'prepared');
-    if (cut === 'newer writing') editor.edit({ body: 'Later writing' });
+    const newer = cut === 'newer writing' || cut === 'cleared writing';
+    if (newer) editor.edit({ body: 'Later writing' });
     await tick();
     assert.equal(item.status, 'prepared');
     assert.equal(resolutions, 0, 'no decision while offline');
@@ -693,22 +713,51 @@ for (const source of ['message', 'topic']) for (const cut of ['before', 'after',
     if (cut === 'resolution lost') await tick();
     assert.equal(sends, 1, 'no automatic second public send');
     assert.equal(resolutions, cut === 'after' ? 0 : 1);
+    if (cut === 'authority changed') {
+      assert.ok(editor.authorityRecovery, 'the runtime review gate owns the original attempt');
+      assert.equal(item.status, 'prepared');
+      assert.equal(item.snapshot.body, words);
+      assert.equal(f.registry.recoveryTimers.size, 0);
+      return;
+    }
     const committed = ['after', 'during lookup'].includes(cut);
     assert.equal(item.status, committed ? 'confirmed' : 'refused');
-    assert.equal(editor.draft.body, committed ? '' : cut === 'newer writing' ? 'Later writing' : words);
+    assert.equal(editor.draft.body, committed ? '' : newer ? 'Later writing' : words);
     assert.equal(item.snapshot.body, words);
-    if (!committed && cut !== 'newer writing') {
+    if (newer) {
+      assert.equal(item.waitingForBox, true);
+      if (cut === 'newer writing') {
+        const other = await f.registry.send(editor, { presentation: p, stay: true });
+        assert.equal(other.status, 'confirmed');
+      } else {
+        editor.edit({ body: '' });
+        await f.registry.flush(editor);
+      }
+      assert.equal(editor.draft.body, words);
+    }
+    if (!committed) {
+      assert.equal(f.registry.doubt(editor).count, 0);
       assert.equal(f.registry.status(editor), "Didn't send. Send again.");
+      assert.ok(f.registry.scheduled.has(editor.key), 'save the restored writing into the shared slot');
+      await f.registry.flush(editor);
+      assert.equal(f.registry.status(editor), "Didn't send. Send again.");
+      const server = await view('editor_state', { source_ref: editor.sourceRef, topic_id: editor.context.topicId });
+      assert.equal(server.draft.body, words);
       assert.deepEqual(editor.draft.caret, { start: 3, end: 5 });
-      const restored = restoreEditor(editor.context, null, (await f.journal.own(editor.key)).snapshot);
+      const initial = { ...server.draft, reply_through: server.submissions.reply_through };
+      const restored = restoreEditor(editor.context, initial, (await f.journal.own(editor.key)).snapshot);
       assert.equal(restored.draft.body, words); assert.equal(restored.retryNotice, true);
+      assert.equal(restored.draft.reply_through, server.submissions.reply_through);
+      const changed = restoreEditor(editor.context, { ...initial, revision: initial.revision + 1, body: 'Remote edit' },
+        (await f.journal.own(editor.key)).snapshot);
+      assert.equal(changed.draft.body, 'Remote edit'); assert.equal(changed.retryNotice, false);
       const retry = await f.registry.send(editor, { presentation: p, stay: true });
       assert.equal(retry.status, 'confirmed'); assert.notEqual(retry.sendOperationId, item.sendOperationId);
       assert.equal(editor.draft.body, '');
     }
     assert.equal((await command(send)).status, committed ? 'committed' : 'rejected', 'late original cannot duplicate a retry');
     const messages = await f.api.view('topic_messages', { topic_id: f.facts.topic_id, limit: 50 });
-    assert.equal(messages.items.length, cut === 'newer writing' ? 2 : 3);
+    assert.equal(messages.items.length, cut === 'newer writing' ? 4 : 3);
   });
 }
 

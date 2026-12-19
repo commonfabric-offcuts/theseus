@@ -296,7 +296,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     validateState(state, ref, topicId) { assert.equal(state.source_ref.id, ref.id); assert.equal(state.destination.topic_id, topicId); },
     pending() { return { items: [], next_cursor: null }; }, cancelOpen() { return false; },
     recoveryCandidates: async () => ({ items: [], nextCursor: null }), neighbors: async () => null,
-    doubt(editor) { return EditorRegistry.prototype.doubt.call({ pages: { get: () => this.pending(editor) }, sessions: this.sessions }, editor); },
+    doubt(editor, options) { return EditorRegistry.prototype.doubt.call({ pages: { get: () => this.pending(editor) }, sessions: this.sessions }, editor, options); },
     sessionFor() { return { uploads }; }, status() { return 'Saved'; }, saveSign() { return { state: 'saved', text: 'Saved' }; },
     cleanup: { foregroundListeners: new Set(), resumeListeners: new Set(), foreground() { return { read: action => action({}), release() { events.push(['release']); } }; },
       list: action => action({ readClass: 'foreground' }) },
@@ -4514,6 +4514,7 @@ test('leaving with replies in doubt goes at once, sends nothing and discards not
   f.registry.discard = (...args) => { discarded.push(args); };
   assert.equal(await leaving(f), null, 'leaving goes at once');
   assert.deepEqual([discarded, [...f.registry.doubt(f.editor).ids]], [[], ['a', 'b']], 'nothing discarded; both replies still in doubt');
+  assert.equal(f.registry.doubt(f.editor, { localOnly: true }).count, 0, 'foreign sends cannot hold the local box open');
   f.registry.send = sent;
 });
 

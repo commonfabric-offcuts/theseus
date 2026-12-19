@@ -90,7 +90,8 @@ export class Editor {
   }
 
   get retryNotice() {
-    return this.restoredVersion === this.localVersion && this.submissions.at(-1)?.receipt?.error?.code === 'SEND_NOT_RECEIVED';
+    return this.restoredVersion === this.localVersion && this.holdsReplyWriting &&
+      this.submissions.some(item => item.restoredVersion === this.localVersion && item.receipt?.error?.code === 'SEND_NOT_RECEIVED');
   }
   get dirty() { return this.localVersion > this.ackVersion; }
   get visibleReply() {
@@ -328,13 +329,15 @@ export class Editor {
   }
 
   restoreRefused(item) {
-    if (item.status !== 'refused' || item.detached || !item.snapshot || this.localVersion !== item.localVersion ||
+    if (item.status !== 'refused' || item.detached || item.restoredWriting || !item.snapshot ||
+        (!item.waitingForBox && this.localVersion !== item.localVersion) ||
         holdsWriting(this.draft) || this.imageReservation || this.imageBusy || this.uploadOpaque ||
         (visibleDossier(item) ? this.sendConflict : this.conflict) || this.authorityRecovery) return false;
     for (const field of DRAFT_FIELDS) if (Object.hasOwn(item.snapshot, field)) this.draft[field] = copy(item.snapshot[field]);
     this.replyEdit = this.visibleReply && item.snapshot.reply_through === this.draft.reply_through &&
       Number.isSafeInteger(item.replyEditCommit) ? { through: this.draft.reply_through, commit: item.replyEditCommit } : null;
     this.localVersion++;
+    delete item.waitingForBox;
     item.restoredWriting = true;
     this.restoredVersion = this.localVersion;
     item.restoredVersion = this.localVersion;
@@ -399,14 +402,20 @@ export function restoreEditor(context, serverDraft, journal) {
         ...(editor.visibleReply ? { error: { code: 'REVISION_CONFLICT' } } : {}) };
     }
   }
-  const sameSavedDraft = serverDraft && ['id', 'generation', 'revision', 'reply_through'].every(
+  const sameRevision = serverDraft && ['id', 'generation', 'revision'].every(
     field => serverDraft[field] === journal.draft[field]);
+  const sameSavedDraft = sameRevision && serverDraft.reply_through === journal.draft.reply_through;
   if ((kept || sameSavedDraft) && editor.visibleReply && editor.holdsReplyWriting &&
       journal.replyEdit?.through === editor.draft.reply_through && Number.isSafeInteger(journal.replyEdit.commit)) {
     editor.replyEdit = copy(journal.replyEdit);
   }
-  const last = editor.submissions.at(-1);
-  if (last?.restoredWriting && last.restoredVersion === editor.localVersion && (kept || sameSavedDraft)) {
+  // A refused new dossier keeps the prior shared cycle even though the
+  // sending tab saw its preparation sequence. Restore only the notice for
+  // the same saved revision. Keep the server's cycle and its writing.
+  const sameDossier = sameRevision && editor.sourceRef.kind === 'topic';
+  if ((kept || sameSavedDraft || sameDossier) && editor.submissions.some(item =>
+      item.restoredWriting && item.restoredVersion === journal.localVersion)) {
+    if (!kept) editor.ackVersion = editor.localVersion = journal.localVersion;
     editor.restoredVersion = editor.localVersion;
   }
   editor.validateComposition();

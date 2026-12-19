@@ -107,8 +107,8 @@ export class EditorSession {
   sharedReplyFence() {
     const e = this.editor, images = currentImages(e);
     const visible = e.visibleReply;
-    const retiredDossierAttempt = item => e.sourceRef.kind === 'topic' &&
-      item.status === 'refused';
+    const settledRefusal = item => item.status === 'refused' && !item.waitingForBox &&
+      (e.sourceRef.kind === 'topic' || item.restoredWriting && item.receipt?.error?.code === 'SEND_NOT_RECEIVED');
     const imageWork = visible
       ? imageBarrier(e) || this.uploads?.running?.size || images.some(image => !this.uploads?.pinned?.(image))
       : uploadWork(e) || images.some(image => !e.passiveImages || image.origin !== 'retained-ref' || image.bytes_ref || image.attempts.length);
@@ -116,11 +116,11 @@ export class EditorSession {
         (visible ? e.sendConflict : e.conflict) || this.sends.size ||
         e.unavailable || this.recovery || imageWork || this.registered?.() === false ||
         e.submissions.some(item => item.detached || item.status !== 'confirmed' &&
-          !(visible && (replacedReply(item) || retiredDossierAttempt(item)))) ||
+          !(visible && (replacedReply(item) || settledRefusal(item)))) ||
         this.attempts.some(entry => entry.detached || entry.receipt?.status !== 'committed' &&
           !(visible && (entry.envelope.kind === 'draft.save' && !entry.receipt ||
             ['REVISION_CONFLICT', 'REPLY_ALREADY_PREPARED'].includes(entry.receipt?.error?.code) ||
-            e.submissions.some(item => item.id === entry.submissionId && retiredDossierAttempt(item))))) ||
+            e.submissions.some(item => item.id === entry.submissionId && settledRefusal(item))))) ||
         !['initial', 'complete'].includes(this.authority.continuity) || !['initial', 'complete'].includes(this.runtime.current.continuity) ||
         !same(authorityPair(this.authority), authorityPair(this.runtime.current))) return null;
     const snapshot = meaningfulSnapshot(this.snapshot());
@@ -395,6 +395,18 @@ export class EditorSession {
     return true;
   }
 
+  returnToBox(item) {
+    const editor = this.editor;
+    if (item.waitingForBox && (editor.unavailable || !editor.draft.generation || editor.dossierSendPending ||
+        currentImages(editor).length || !same(item.authority, authorityPair(this.authority)) ||
+        !same(authorityPair(this.authority), authorityPair(this.runtime.current)) ||
+        !same(item.sourceRef, editor.sourceRef) || item.topicId !== editor.context.topicId)) return;
+    if (editor.restoreRefused(item)) {
+      this.uploads?.importRetained();
+      this.uploads?.validateRetained().catch(() => {});
+    }
+  }
+
   async apply(entry, receipt, timing = actionContexts.get(entry)) {
     if (!this.editor.matches(receipt, entry.envelope.operation_id, entry.envelope.kind) ||
         !['committed', 'rejected'].includes(receipt.status)) return false;
@@ -440,10 +452,13 @@ export class EditorSession {
     entry.error = null;
     if (receipt.status === 'rejected' && !entry.ticket) {
       const item = this.editor.submissions.find(item => item.id === entry.submissionId);
-      if (item && this.editor.restoreRefused(item)) {
-        this.uploads?.importRetained();
-        this.uploads?.validateRetained().catch(() => {});
-      }
+      if (item && receipt.error?.code === 'SEND_NOT_RECEIVED') item.waitingForBox = true;
+      if (item) this.returnToBox(item);
+    } else if (receipt.status === 'committed' && (entry.ticket || entry.envelope.kind === 'message.send')) {
+      // The newer reply was sent or the empty box was saved. Only now
+      // return an interrupted reply that had to wait for the writing.
+      const waiting = this.editor.submissions.find(item => item.waitingForBox && !item.detached);
+      if (waiting) this.returnToBox(waiting);
     }
     await this.persist(timing);
     // Reconciliation can confirm publication after the original Send ended
@@ -856,8 +871,18 @@ export class EditorSession {
     if (!current()) return false;
     const args = { submission_id: item.id, send_operation_id: item.sendOperationId };
     const seal = this.envelope('submission.resolve', entry.resolutionId, original.target, {}, args, original.expected.authority);
-    const result = await this.api.command(seal, { journaledSend: true });
+    let result;
+    try { result = await this.api.command(seal, { journaledSend: true }); }
+    catch (error) {
+      if (current() && error.details?.error?.code === 'AUTHORITY_CHANGED')
+        await this.authorityChanged({ envelope: seal, error: error.details.error });
+      throw error;
+    }
     if (!current()) return false;
+    if (result?.error?.code === 'AUTHORITY_CHANGED') {
+      await this.authorityChanged({ envelope: seal, error: result.error });
+      return false;
+    }
     if (!this.editor.matches(result, entry.resolutionId, seal.kind) || result.status !== 'committed' || !same(result.result, args)) {
       if (isBusy(result)) throw Object.assign(Error('Checking your reply.'), { details: result });
       return false;

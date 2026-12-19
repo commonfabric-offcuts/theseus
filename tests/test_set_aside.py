@@ -80,7 +80,11 @@ class SetAside(ReaderCase):
         self.committed(self.resolve())
         self.committed(self.resolve())
         after = self.store.view("owner", "submission", {"submission_id": first})
+        self.assertIsNotNone(after["send_receipt"])
         self.rejected(after["send_receipt"], "SEND_NOT_RECEIVED")
+        late = self.command("message.send", {"submission_id": first}, target={"topic_id": "t1"}, op="send-00")
+        self.assertEqual(late, after["send_receipt"])
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE operation_id='send-00'"), [(0,)])
         self.assertEqual(after, dict(words, send_receipt=after["send_receipt"]))
         self.assertEqual(schema, self.sql("SELECT sql FROM sqlite_master ORDER BY name"))
         self.rejected(self.command("message.send", {"submission_id": first}, target={"topic_id": "t1"},

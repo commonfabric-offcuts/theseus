@@ -25,7 +25,33 @@ try {
         results.push(result);
         const press = locator => phone ? locator.tap() : locator.click();
         page.setDefaultTimeout(7500);
-        page.on('pageerror', error => result.errors.push(error.message));
+        page.on('pageerror', error => {
+          // WebKit reports a cancelled pagehide timing upload as a browser
+          // error even when ActionTimings catches the rejection. Identify
+          // that exact request by its stack, not by a generic network error.
+          if (engine === 'webkit' && error.stack?.includes('departingTimingReport') &&
+              error.stack.startsWith('Fetch API cannot load ' + facts.origin + '/api/command due to access control checks.')) {
+            result.departureDiagnostic = error.stack;
+            return;
+          }
+          result.errors.push({ message: error.message, stack: error.stack });
+        });
+        await page.exposeFunction('reportUnhandled', message => result.errors.push({ unhandled: message }));
+        await page.addInitScript(() => {
+          // Label the best-effort telemetry call only. Every fetch still
+          // reaches the browser, and all unhandled errors still fail the test.
+          let leaving = false;
+          window.addEventListener('pagehide', () => { leaving = true; }, true);
+          const fetch = window.fetch.bind(window);
+          function departingTimingReport(url, init) { return fetch(url, init); }
+          window.fetch = (url, init) => {
+            if (leaving && url === '/api/command' && JSON.parse(init.body).kind === 'performance.record')
+              return departingTimingReport(url, init);
+            return fetch(url, init);
+          };
+          window.addEventListener('error', event => window.reportUnhandled(event.message));
+          window.addEventListener('unhandledrejection', event => window.reportUnhandled(String(event.reason)));
+        });
         const shot = label => page.screenshot({ path: join(output, name + '-' + label + '.png'), animations: 'disabled' });
         try {
           const { topic_id: topic } = await control({ method: 'agent_topic', operation_id: 'recover-' + name,
@@ -44,11 +70,10 @@ try {
           await page.locator('body[data-ready=true]').waitFor();
           await compose();
           let cut = 'before';
-          await page.route(url => url.pathname === '/api/command', async route => {
+          const commands = url => url.pathname === '/api/command';
+          await page.route(commands, async route => {
             const envelope = route.request().postDataJSON();
-            if (envelope.kind === 'submission.resolve') result.decisions.push(envelope.args.send_operation_id);
             if (envelope.kind !== 'message.send') return route.continue();
-            result.sends.push(envelope.operation_id);
             if (cut === 'unconfirmed') return route.fulfill({ status: 500,
               json: { error: { code: 'REQUEST_UNCONFIRMED', message: 'Could not confirm delivery.', retryable: false } } });
             if (cut === 'after') {
@@ -59,7 +84,12 @@ try {
             return route.continue();
           });
           page.on('request', request => {
-            if (!request.url().endsWith('/api/view')) return;
+            if (new URL(request.url()).pathname === '/api/command') {
+              const envelope = request.postDataJSON();
+              if (envelope.kind === 'submission.resolve') result.decisions.push(envelope.args.send_operation_id);
+              if (envelope.kind === 'message.send') result.sends.push(envelope.operation_id);
+            }
+            if (new URL(request.url()).pathname !== '/api/view') return;
             const data = request.postDataJSON();
             if (data?.args?.operation_id) result.checks.push(data.args.operation_id);
           });
@@ -126,8 +156,10 @@ try {
           await field.fill(third);
           await press(page.locator('#inline-send'));
           await (await lookup).finished();
-          await page.reload();
+          // Reconnect before reloading. Keep observing every send.
           await page.unroute(views, hold);
+          await page.unroute(commands);
+          await page.reload();
           await page.locator('body[data-ready=true]').waitFor();
           await compose();
           await page.locator('#inline-save-state').filter({ hasText: "Didn't send. Send again." }).waitFor();

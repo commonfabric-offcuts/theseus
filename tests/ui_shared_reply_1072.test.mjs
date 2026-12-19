@@ -143,6 +143,32 @@ test('409 a confirmed Set aside lets the originating composer save and send agai
   assert.equal(source.body, 'Kept after an interrupted Send');
 });
 
+for (const competing of [false, true]) test(`1402 a restored reply respects another tab's draft (competing save: ${competing})`, async t => {
+  const f = await fixture(t), { a } = f, original = a.editor.draft.body;
+  const command = f.api.command.bind(f.api);
+  f.api.command = async (envelope, options) => {
+    if (envelope.kind === 'message.send') throw Error('Connection lost before delivery');
+    return command(envelope, options);
+  };
+  const item = await a.session.send();
+  assert.equal(await a.session.reconcile(item, { background: true }), 'recorded');
+  assert.equal(a.registry.scheduled.has(a.editor.key), true);
+  if (competing) {
+    const other = await f.tab('other');
+    other.editor.edit({ body: 'Newer words from another tab' });
+    assert.equal((await other.registry.flush(other.editor)).status, 'committed');
+  }
+  const answer = await a.registry.flush(a.editor);
+  if (competing) assert.equal(answer.error.code, 'REVISION_CONFLICT');
+  else assert.equal(answer.status, 'committed');
+  assert.equal(a.editor.draft.body, original);
+  assert.equal(a.registry.status(a.editor), "Didn't send. Send again.");
+  const fresh = await f.tab('fresh');
+  assert.equal(fresh.editor.draft.body, competing ? 'Newer words from another tab' : original);
+  assert.equal(fresh.registry.doubt(fresh.editor, { localOnly: true }).count, 0);
+  assert.equal(f.writes.filter(kind => kind === 'submission.resolve').length, 1);
+});
+
 // Keep the historical case names for release comparisons. Item 1401 retires
 // history in each of these same scenarios: no displaced words are uploaded.
 function noHistory(f) {

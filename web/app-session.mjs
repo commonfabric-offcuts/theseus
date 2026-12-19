@@ -447,7 +447,15 @@ export class EditorRegistry {
         Number.isSafeInteger(through)) initial.reply_through = through;
     const editor = row ? restoreEditor(context, initial, row.snapshot) : new Editor(context, initial);
     editor.observedReplyCommit = this.observedReplyCommit;
-    let dossierWasPending = editor.dossierSendPending;
+    let dossierWasPending = editor.dossierSendPending, savingRetry;
+    const scheduleRetry = () => {
+      if (!editor.retryNotice || !editor.dirty || editor.conflict || editor.unavailable ||
+          editor.authorityRecovery || savingRetry === editor.localVersion) return;
+      // A successful preparation can clear the shared slot. Restore the
+      // failed draft once with the usual revision check, never a send.
+      savingRetry = editor.localVersion;
+      this.schedule(editor);
+    };
     const session = new EditorSession(editor, { api: this.api, journal: this.journal, authority: this.runtime.current,
       runtime: this.runtime, snapshot: row?.snapshot,
       changed: current => {
@@ -455,6 +463,7 @@ export class EditorRegistry {
         if (dossierWasPending && !pending && current.dirty && current.restoredVersion !== current.localVersion &&
             !current.conflict && !current.unavailable && !current.authorityRecovery) this.schedule(current);
         dossierWasPending = pending;
+        scheduleRetry();
         this.scheduleRecovery(session); this.changed(current);
       },
       published: (current, item, timing) => this.published(current, item, timing),
@@ -479,6 +488,7 @@ export class EditorRegistry {
     // setPending tells it of every later list.
     this.scheduleRecovery(session); this.changed(editor);
     if (context.kind === 'reply') {
+      scheduleRetry();
       editor.recoveryDiscovery = true;
       editor.recoveryServerDraft = copy(remote ?? null);
       session.uploads = new Uploads(session, this);
@@ -1243,18 +1253,21 @@ export class EditorRegistry {
 
   // Outstanding sends still guard a destructive clear. They never
   // create a second list of drafts or a manual confirmation task.
-  doubt(editor) {
+  doubt(editor, { localOnly = false } = {}) {
     const session = this.sessions.get(editor.key);
     if (session?.editor !== editor) return { ids: new Set(), count: 0 };
     const page = this.pages.get(editor.key), unread = page?.next_cursor !== null;
     const local = new Map(editor.submissions.map(item => [item.id, item])), listed = new Map((page?.items ?? []).map(item => [item.id, item]));
     const sent = id => local.get(id)?.status === 'confirmed' || listed.get(id)?.send_status === 'committed' ||
       !unread && !listed.has(id) && local.get(id)?.status === 'prepared' && local.get(id).prepareReceipt?.result?.seq <= page.through;
-    const items = [...new Map([...listed, ...local]).values()].filter(({ id }) => !sent(id) &&
+    // A shared page may include another device's reservation. Keep its
+    // destructive-clear guard, but it cannot hold this tab's editor open.
+    const candidates = localOnly ? local : new Map([...listed, ...local]);
+    const items = [...candidates.values()].filter(({ id }) => !sent(id) &&
       !local.has(local.get(id)?.correctedBy) && session.underWay(id) !== true &&
-      !(local.get(id)?.restoredWriting && local.get(id)?.receipt?.error?.code === 'SEND_NOT_RECEIVED') &&
+      !(local.get(id)?.restoredWriting && (localOnly || local.get(id).receipt?.error?.code !== 'REVISION_CONFLICT')) &&
       listed.get(id)?.send_status !== 'rejected'), ids = new Set(items.map(item => item.id));
-    return { ids, items, unread, count: ids.size + Number(unread) };
+    return { ids, items, unread, count: ids.size + Number(!localOnly && unread) };
   }
   get hasInFlightSend() { return [...this.sessions.values()].some(session => session.sends.size > 0); }
   get hasUnprotectedWriting() {
