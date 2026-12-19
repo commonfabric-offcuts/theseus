@@ -84,10 +84,13 @@ try {
       await page.screenshot({path:`${evidence}/${key}-picker.png`});
       assert.ok(await list.getByRole('option').evaluateAll(rows=>rows.every(n=>n.scrollWidth<=n.clientWidth+1)),'long member IDs wrap without clipping');
       const bounds=await list.boundingBox();assert.ok(bounds.x>=0 && bounds.x+bounds.width<=width+1,'picker fits viewport');
-      const typed=facts.agent.slice(0,5);await field.pressSequentially(typed);await list.locator(`[data-actor-id="${facts.agent}"]`).waitFor();
+      const typed=facts.agent.slice(0,5);await field.pressSequentially(typed);
+      const option = list.getByRole('option', { name: '@Mention Guide', exact: true });
+      await option.waitFor();
+      assert.equal(await option.getAttribute('data-actor-id'), facts.agent);
       const narrowed=await list.getByRole('option').evaluateAll(rows=>rows.map(row=>row.dataset.actorId));
-      assert.ok(narrowed.every(id=>id.toLowerCase().startsWith(typed.toLowerCase())));
-      assert.ok((await list.innerText()).includes('@Mention Guide'), 'the picker shows the public name for an ID match');
+      assert.ok(narrowed.length && narrowed.every(id=>id.toLowerCase().startsWith(typed.toLowerCase())));
+      assert.equal(await option.innerText(), '@Mention Guide', 'the picker shows the public name for an ID match');
       result.beforePick=await field.evaluate(n=>({body:n.value,whiteSpace:getComputedStyle(n).whiteSpace,selection:[n.selectionStart,n.selectionEnd]}));
       await page.keyboard.press('Tab');assert.equal(await field.inputValue(),`Please ask @${facts.agent} `);assert.equal(await list.isVisible(),false);
       assert.equal(await field.evaluate(n=>document.activeElement===n),true);assert.equal(sends.length,0,'Tab chooses without sending or moving focus');
@@ -102,11 +105,14 @@ try {
       // Put the caret inside a partial token using actual keys; choosing must
       // replace its suffix too while keeping all surrounding writing.
       await field.fill('Before @zz after');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');
-      await list.waitFor();const option=list.locator(`[data-actor-id="${facts.agent}"]`);
+      await list.waitFor();
+      assert.equal(await option.getAttribute('data-actor-id'), facts.agent);
       if(width===390)await option.tap();else await option.click();
       assert.equal(await field.inputValue(),`Before @${facts.agent} after`);assert.equal(await field.evaluate(n=>document.activeElement===n),true);
       // Preserve existing prefix routing when the picker is used at the start.
-      await field.fill('@');await list.waitFor();if(width===390)await option.tap();else await option.click();
+      await field.fill('@');await list.waitFor();
+      assert.equal(await option.getAttribute('data-actor-id'), facts.agent);
+      if(width===390)await option.tap();else await option.click();
       await field.pressSequentially(`Exact mention send ${key}`);const body=await field.inputValue();
       await page.screenshot({path:`${evidence}/${key}.png`});
       const receipt=page.waitForResponse(r=>{try{return r.request().postDataJSON()?.kind==='message.send';}catch{return false;}});
@@ -380,6 +386,25 @@ try {
           .map(node => node.className)), [], stage + ' accessible names');
         await page.screenshot({ path: `${evidence}/${key}-${stage}.png`, animations: 'disabled' });
       };
+      const visibleCynthia = async stage => {
+        // Return to the full header before checking the actual person pill.
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+        const roster = page.locator('.topic-header-roster');
+        await roster.waitFor();
+        const pill = roster.locator(`button[data-topic-team="${cynthia}"]:not(.topic-header-measure *)`);
+        const folded = await pill.evaluate(button => Boolean(button.closest('.topic-header-folded-pills')));
+        const more = roster.getByRole('button', { name: /more in this topic/i });
+        const toggle = () => width === 390 ? more.tap() : more.click();
+        if (folded) await toggle();
+        const named = pill.and(roster.getByRole('button', { name: 'Cynthia', exact: true }));
+        await named.waitFor({ state: 'visible' });
+        assert.equal(await named.innerText(), 'Cynthia');
+        await visibleNames(stage);
+        if (folded) {
+          await toggle();
+          await roster.locator('#topic-header-more-people').waitFor({ state: 'hidden' });
+        }
+      };
       const ready = async route => {
         // Each destination has an independent document. A WebKit navigation
         // can report the preceding document's cancelled reads on the new page.
@@ -413,18 +438,16 @@ try {
         await control({ method: 'actor_name', actor_id: outside, name: 'Avery' });
         await control({ method: 'actor_name', actor_id: other, name: 'Morgan' });
         await ready('/?topic=t1');
-        await page.locator('.topic-header-roster').getByText('Cynthia', { exact: true }).first().waitFor({ state: 'attached' });
+        await visibleCynthia('topic');
         const offeredCynthia = await page.locator('#addressable-names option').evaluateAll((options, id) =>
           options.find(option => option.dataset.actorId === id || option.value === id)?.value, cynthia);
         assert.equal(offeredCynthia, 'Cynthia');
-        await visibleNames('topic');
         await page.locator('#topic-team-link').click();
         await page.locator('#team-page').getByText('Mention Guide', { exact: true }).first().waitFor();
         await visibleNames('agents', /Mention Guide/);
         await ready('/?topic=today-fixture');
         await page.getByRole('heading', { name: 'Today', exact: true }).waitFor();
-        await page.locator('.topic-header-roster').getByText('Cynthia', { exact: true }).first().waitFor({ state: 'attached' });
-        await visibleNames('today');
+        await visibleCynthia('today');
         await ready('/?team=w1');
         await page.locator('#team-page').getByText('Cynthia', { exact: true }).first().waitFor();
         await visibleNames('team');
