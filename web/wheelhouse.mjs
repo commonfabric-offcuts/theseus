@@ -321,8 +321,8 @@ function cardFor(doc, data, context) {
     member.append(face(person.actor_id), nameOf(person.actor_id));
     people.append(member);
   }
-  people.append(nextUpdate(node, doc, data.heartbeat));
-  card.append(people);
+  if (!readOnly) people.append(nextUpdate(node, doc, data.heartbeat));
+  if (people.childElementCount) card.append(people);
   return { card, updateMap };
 }
 
