@@ -1148,6 +1148,11 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   pointer-events: none;
   content: '';
 }
+/* Sticky positioning can precede the pin observer by a frame. Keep the
+   phone tabs on the page color until the compact title and panel appear. */
+.topic-header-bar[data-phone] {
+  background-color: var(--look-floor, var(--look-bench, var(--panel)));
+}
 .topic-header-bar[data-pinned] {
   background: var(--panel);
   box-shadow: 0 10px 22px rgb(0 0 0 / .32);
