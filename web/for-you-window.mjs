@@ -273,10 +273,8 @@ export class ForYouWindow {
       if (keepWriting) this.closed = null;
       if (this.desktop.matches) this.paint(scoped || keepWriting);
       else this.hideWindow();
-      if ((scoped || keepWriting) && this.frame && !this.frame.panel.hidden) {
-        this.frame.state.folded = false;
-        this.place();
-        if (this.list.contains(focused)) focused.focus({ preventScroll: true });
+      if ((scoped || keepWriting) && this.frame && !this.frame.panel.hidden && this.list.contains(focused)) {
+        focused.focus({ preventScroll: true });
       }
     }
   }
@@ -455,7 +453,6 @@ export class ForYouWindow {
       return opened;
     }
     const frame = this.frame ?? this.create();
-    frame.state.folded = false;
     this.paint(true);
     if (frame.panel.hidden) { this.finishOutcome(); return false; }
     frame.raise();
@@ -1462,7 +1459,7 @@ export class ForYouWindow {
     });
   }
 
-  paint(keepWriting = false) {
+  paint(expand = false) {
     if (this.fenced || !this.available()) return;
     const workspace = this.readWorkspace();
     const activeRows = [...this.rows.values()].filter(row =>
@@ -1503,9 +1500,10 @@ export class ForYouWindow {
       this.reload().catch(() => {}).finally(() => { this.autoPaging = false; });
     }
     const opensForAnswers = answers && !this.topic;
-    if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting && !this.scope &&
+    if ((!this.frame || this.frame.panel.hidden) && !first && !expand && !this.scope &&
         !elsewhere && !checking && !opensForAnswers) return;
     const frame = this.frame ?? this.create();
+    if (expand) frame.state.folded = false;
     const folded = frame.state.folded;
     if (this.wasFolded !== folded) {
       this.arrivals?.stop();
@@ -1532,7 +1530,10 @@ export class ForYouWindow {
         : first ? `${this.nameOf(first.wait.author_id)}: ${withoutInlineEmphasis(first.wait.text)}` : '';
       const byline = peek ? ` — ${peek}` : (emptyOutcome ? ' — Nothing here needs you' : '');
       if (first?.wait?.outside === true) {
-        frame.byline.replaceChildren(' — ', this.nameOf(first.wait.author_id), outsideMark(this.doc, first.wait),
+        const mark = outsideMark(this.doc, first.wait);
+        // In the folded preview a long name can push a trailing warning past the ellipsis.
+        if (folded) frame.byline.replaceChildren(mark, node(this.doc, 'span', 'for-you-preview', ' ' + peek));
+        else frame.byline.replaceChildren(' — ', this.nameOf(first.wait.author_id), mark,
           ': ' + withoutInlineEmphasis(first.wait.text));
       } else if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
     } else if (more) {

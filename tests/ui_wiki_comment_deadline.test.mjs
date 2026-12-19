@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commentDeadline, readCommentFact } from '../web/wiki-comment-deadline.mjs';
+import { commentDeadline, readCommentFact, WikiCommentDeadline } from '../web/wiki-comment-deadline.mjs';
 
 test('the comment date includes the entire displayed calendar day', () => {
   const fact = { date_ms: Date.UTC(2030, 0, 12) };
@@ -26,4 +26,28 @@ test('a section finds a current You can fact on the next page of the existing fa
   assert.deepEqual(reads, [{ ...scope, limit: 100, cursor }]);
   await assert.rejects(readCommentFact(scope, null, async () => answer([], cursor), () => true),
     /next comment facts/);
+});
+
+test('a new deadline read or unmount supersedes pending table facts without another lookup', async () => {
+  const scope = { wiki_id: 'wiki', page_id: 'home', section: 'Sites' };
+  const answer = id => ({ page: { id: 'home' }, items: [{ fact_id: id, field: 'You can', state: 'current' }] });
+  const paints = [], reads = [];
+  const deadline = new WikiCommentDeadline({
+    node: () => ({ append() {} }), button: () => ({}),
+    view: (name, args) => { reads.push(args); return answer('fallback'); },
+    canPaintWikiList: async (_, current) => current(),
+  }, { current: () => true, pressHost: () => null });
+  deadline.paint = () => paints.push(deadline.fact?.fact_id);
+  let finish;
+  const pending = () => deadline.load(scope, new Promise(resolve => { finish = resolve; }));
+  const old = pending();
+  await deadline.load(scope, Promise.resolve(answer('new')));
+  finish(answer('old'));
+  await old;
+  const leaving = pending();
+  deadline.clear();
+  finish(undefined);
+  await leaving;
+  assert.deepEqual(paints, ['new']);
+  assert.deepEqual(reads, []);
 });
