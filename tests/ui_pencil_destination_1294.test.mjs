@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { replyBody } from '../web/draft-move.mjs';
 import { Editor, noWriting } from '../web/editor.mjs';
 import { InlineComposer } from '../web/inline-composer.mjs';
 
@@ -15,9 +16,12 @@ function transfer() {
     edited: async editor => saves.push([editor === to ? 'Dossier' : 'Reply', editor.draft.body]),
     flush: async editor => { editor.ackVersion = editor.localVersion; },
   };
-  const ui = { admits: () => true, drawEditor() {}, paintRecipients() {}, paintStatus() {}, paintChoice() {},
+  const api = { view: async name => name === 'topic' ?
+    { instance_id: 'site', topic: { id: 'station', workspace_id: 'field' }, participants: [{ actor_id: 'writer' }] } :
+    { instance_id: 'site', items: [{ actor_id: 'chosen' }], next_cursor: null } };
+  const ui = { admits: () => true, members: () => [], callbacks: {}, drawEditor() {}, paintRecipients() {}, paintStatus() {}, paintChoice() {},
     notice: text => { if (text) notices.push(text); } };
-  const pencil = { ...ui, editor: to, presentation: {}, callbacks: { conversation: { replyRegistry: () => registry } },
+  const pencil = { ...ui, editor: to, presentation: {}, callbacks: { conversation: { api, bootstrap: { instance_id: 'site' }, replyRegistry: () => registry } },
     conversation: {}, field: { focus() {}, setSelectionRange() {} },
     mode: 'dossier-reply', chooseKind(kind) { this.mode = kind; return true; } };
   const reply = { ...ui, editor: from, presentation: { source: {} } };
@@ -43,11 +47,10 @@ test('A Reply pick keeps chosen recipients and declines unrelated names offered 
   }
 });
 
-test('A destination cannot overwrite occupied, private, quoted, attached or conflicted writing', async () => {
+test('A destination cannot overwrite occupied, unresolved upload or conflicted writing', async () => {
   for (const change of [
     f => f.to.edit({ body: 'My draft' }), f => f.to.edit({ pencil_destination: target }),
-    f => f.to.edit({ intent: 'tell' }), f => f.from.edit({ whisper: true }),
-    f => { f.reply.presentation.source.whisper = true; }, f => f.from.edit({ quotes: [{}] }),
+    f => f.to.edit({ intent: 'tell' }),
     f => f.from.edit({ attachments: [{}] }), f => { f.from.imageReservation = {}; },
     f => { f.from.conflict = {}; }, f => { f.to.authorityRecovery = {}; },
   ]) {
@@ -96,4 +99,107 @@ test('The author offered automatically to a Reply does not follow it into a new 
   await f.pick();
   assert.deepEqual(f.to.draft.addressees, ['chosen']);
   assert.deepEqual(f.from.offeredAddressees, ['author']);
+});
+
+test('1404 a quoted private Reply sheds the old anchor, Whisper and absent name on its way to Dossier', async () => {
+  const f = transfer();
+  f.from.edit({ body: 'Daily #r log\n\n> First\n> Second\n\nmy note', quotes: [{ excerpt: 'First\nSecond' }],
+    addressees: ['gone'], whisper: true });
+  await f.pick();
+  assert.equal(f.to.draft.body, 'Daily  log\n\nmy note');
+  assert.equal(f.to.draft.whisper, false);
+  assert.deepEqual(f.to.draft.quotes, []);
+  assert.deepEqual(f.to.draft.addressees, []);
+  assert.equal(f.from.draft.body, '');
+});
+
+test('1404 Undo puts anchored excerpts back without restoring the picker or erasing later typing', () => {
+  const draft = { body: '> A\n\none\n\n> B\n\ntwo #r', quotes: [{ excerpt: 'A' }, { excerpt: 'B' }] };
+  const result = replyBody(draft, { start: draft.body.length - 2, end: draft.body.length });
+  assert.equal(result.body, 'one\n\ntwo ');
+  assert.equal(result.caret.start, result.body.length);
+  assert.equal(result.restore(result.body + 'three'), draft.body.slice(0, -2) + 'three');
+});
+
+test('1404 chart times leave with the quote, and edits before the quote do not split a word on Undo', () => {
+  const draft = { body: 'one\n\n> Release · Live 6:00 PM Wed PST\n\ntwo #r', quotes: [{ excerpt: 'Release', source: { kind: 'cover' } }] };
+  const moved = replyBody(draft, { start: draft.body.length - 2, end: draft.body.length });
+  assert.equal(moved.body, 'one\n\ntwo ');
+  assert.equal(moved.restore('Earlier ' + moved.body), 'Earlier ' + draft.body.slice(0, -2));
+  const edited = replyBody({ body: '> Release changes\n\n#r', quotes: draft.quotes }, { start: 19, end: 21 });
+  assert.equal(edited.body, '> Release changes\n\n');
+});
+
+test('1404 a deliberate public Ask survives a private source, and Send waits for the Reply clear', async () => {
+  const f = transfer();
+  f.reply.presentation.source.whisper = true;
+  f.from.edit({ addressees: ['writer'], intent: 'ask', whisper: false });
+  let finish, started;
+  const waiting = new Promise(resolve => { started = resolve; });
+  f.registry.flush = async editor => {
+    started();
+    await new Promise(resolve => { finish = resolve; });
+    editor.ackVersion = editor.localVersion;
+  };
+  const moved = f.pick();
+  await waiting;
+  assert.equal(f.pencil.destinationClearing, f.to);
+  assert.equal(f.to.draft.intent, 'ask');
+  assert.equal(f.to.draft.whisper, false);
+  finish();
+  await moved;
+  assert.equal(f.pencil.destinationClearing, null);
+});
+
+test('1404 a failed Reply clear restores the private draft for review and removes its public copy', async () => {
+  const f = transfer();
+  f.from.edit({ whisper: true, addressees: ['writer'], body: 'Daily #r log\n\n> First\n\nmy note',
+    quotes: [{ excerpt: 'First' }] });
+  f.registry.flush = async editor => {
+    if (editor === f.from) editor.conflict = { revision: 2 };
+    else editor.ackVersion = editor.localVersion;
+  };
+  await f.pick();
+  assert.equal(f.pencil.mode, 'dossier-reply');
+  assert.equal(f.from.draft.body, 'Daily  log\n\n> First\n\nmy note');
+  assert.equal(f.from.draft.whisper, true);
+  assert.deepEqual(f.from.draft.quotes, [{ excerpt: 'First' }]);
+  assert.deepEqual(f.from.conflict, { revision: 2 });
+  assert.equal(f.to.draft.body, '');
+  assert.ok(!f.to.draft.pencil_destination);
+  assert.match(f.notices.at(-1), /Review/);
+});
+
+test('1404 a topic participant can move a draft without access to the team list', async () => {
+  const f = transfer();
+  const api = f.pencil.callbacks.conversation.api;
+  const view = api.view;
+  api.view = async name => { assert.equal(name, 'topic'); return view(name); };
+  f.from.edit({ addressees: ['writer'], intent: 'tell' });
+  await f.pick();
+  assert.equal(f.pencil.mode, 'message');
+  assert.deepEqual(f.to.draft.addressees, ['writer']);
+});
+
+test('1404 edited excerpts stay in the draft even before an intact copy or after a chart label', () => {
+  const edited = '> Release · About tomorrow’s meeting\n\n> Release notes\n\n';
+  const body = edited + '> Release\n\n#r';
+  const quotes = [{ excerpt: 'Release', source: { kind: 'cover' } }];
+  const result = replyBody({ body, quotes }, { start: body.length - 2, end: body.length });
+  assert.equal(result.body, edited);
+  assert.equal(result.restore(edited), body.slice(0, -2));
+});
+
+test('1404 an autosave conflict before clearing Reply leaves only the original private draft', async () => {
+  const f = transfer();
+  f.from.edit({ whisper: true, addressees: ['writer'] });
+  const before = structuredClone(f.from.draft);
+  f.registry.edited = async editor => { if (editor === f.to) f.from.conflict = { revision: 2 }; };
+  await f.pick();
+  assert.equal(f.pencil.mode, 'dossier-reply');
+  assert.deepEqual(f.from.draft, before);
+  assert.deepEqual(f.from.conflict, { revision: 2 });
+  assert.equal(f.to.draft.body, '');
+  assert.ok(!f.to.draft.pencil_destination);
+  assert.match(f.notices.at(-1), /Review/);
 });
