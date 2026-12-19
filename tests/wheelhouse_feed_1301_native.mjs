@@ -127,9 +127,12 @@ try {
       const messages = pulse.buckets.reduce((sum, count) => sum + count, 0);
       assert.equal(await strip.locator('.wh-headline').textContent(), headline);
       assert.deepEqual(await strip.locator('.wh-mini').allTextContents(), [
-        'Not on target yet · 0 of 1 check', '1 waits on you', messages + ' messages in 24 h',
+        'Not on target yet · 1 not run yet', '1 waits on you', messages + ' messages in 24 h',
         '1 at work', pulse.dossier_births_ms.length + ' new dossiers',
       ]);
+      assert.equal(await page.locator('#topic-target').isVisible(), false);
+      const targetChip = strip.locator('a.wh-word');
+      assert.equal(await targetChip.getAttribute('href'), '?workspace=w1');
       assert.equal(await strip.locator('.wh-summary svg').count(), 1);
       assert.equal(await strip.locator('.wh-step, .wh-wait, .wh-move, .wh-map, .wh-chart').count(), 0);
       assert.equal(await toggle.textContent(), 'Show the whole Wheelhouse ▾');
@@ -142,6 +145,16 @@ try {
       await checkLayout();
       await page.evaluate(() => window.scrollTo(0, 0));
       await shot('feed');
+      if (!phone && look === 'black') {
+        for (const name of [/^Agents/, /^Knowledge/]) {
+          await press(page.getByRole('tab', { name }));
+          await strip.waitFor({ state: 'hidden' });
+          await page.locator('#topic-target').waitFor();
+          await press(page.getByRole('tab', { name: /^Feed/ }));
+          await strip.waitFor();
+          assert.equal(await page.locator('#topic-target').isVisible(), false);
+        }
+      }
       await toggle.focus();
       if (phone) await press(toggle);
       else await page.keyboard.press('Enter');
@@ -189,9 +202,17 @@ try {
       await quiet.finished();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.equal(await page.locator('#feed-wheelhouse > *').count(), 0);
-      await switchTopic(topic);
-      await strip.getByText(changed, { exact: true }).waitFor();
-      await pins.waitFor();
+      await page.locator('#topic-target').waitFor();
+      for (let pass = 0; pass < 2; pass++) {
+        await switchTopic(topic);
+        await strip.getByText(changed, { exact: true }).waitFor();
+        await pins.waitFor();
+        if (phone) await press(targetChip);
+        else await targetChip.press('Enter');
+        await page.waitForURL(url => url.searchParams.get('workspace') === 'w1');
+        await page.locator('body[data-ready="true"] #topic-title').filter({ hasText: 'Isolated wiring' }).waitFor();
+        await card.waitFor({ state: 'detached' });
+      }
       assert.deepEqual(errors, []);
       console.log(topic, 'passed');
     } catch (error) {

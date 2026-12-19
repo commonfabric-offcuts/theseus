@@ -4916,6 +4916,7 @@ function registerOneDossierWorkflow(view) {
   view.wheelhouse = new TopicWheelhouse({
     bootstrap, topicId, viewer: bootstrap.actor, read: readRecordCover, nameOf: displayActor,
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
+    openTarget: openTopicTarget,
     current: inFeed => target() && !feed.noticePage && (inFeed ?
       !view.enabled && !shell.peopleFenced && topic.kind === 'topic' : view.enabled && !view.root),
     feedRows: async current => {
@@ -6113,12 +6114,14 @@ function topicForYouCount(record) {
 const topicDisplayTitle = record => record.outcome_title ?? record.title;
 const withTopicDisplayTitle = record => record.outcome_title ? { ...record, title: record.outcome_title } : record;
 
+function openTopicTarget(event) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  return openDestination({ kind: 'workspace', id: topic.workspace_id }, views.outcomeTarget?.workspace_title);
+}
+
 function paintCurrentTarget() {
-  const goal = views.outcomeTarget;
-  paintTopicTarget($('topic-target'), goal, event => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault(); return openDestination({ kind: 'workspace', id: topic.workspace_id }, goal.workspace_title);
-  });
+  paintTopicTarget($('topic-target'), views.outcomeTarget, openTopicTarget);
 }
 
 function paintHeader(current) {

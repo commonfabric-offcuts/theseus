@@ -88,12 +88,7 @@ export function goAheadFor(item, wait, viewer, text) {
 
 export function targetMini({ word, counts }) {
   const state = WORD[word] ?? 'No target yet';
-  const { total, passing, holding, measured } = counts;
-  if (!total) return state;
-  // A measurement can be holding without being a pass/fail check.
-  const checks = holding || measured ? groupCounts(counts) :
-    `${passing} of ${total} ${total === 1 ? 'check' : 'checks'}`;
-  return state + ' · ' + checks;
+  return counts.total ? state + ' · ' + groupCounts(counts) : state;
 }
 
 function stripFor(doc, node, card, data, context, active, toggle) {
@@ -104,9 +99,12 @@ function stripFor(doc, node, card, data, context, active, toggle) {
   summary.append(node('h3', 'wh-headline', pulse.headline), activityChart(doc, plot, active.length, true));
   const counts = node('div', 'wh-minis');
   if (target) {
-    const state = node('span', 'wh-mini wh-word', targetMini(target));
+    const state = node('a', 'wh-mini wh-word', targetMini(target));
     state.dataset.word = target.word;
-    state.title = groupCounts(target.counts);
+    state.dataset.whFocus = 'target';
+    state.title = 'Open ' + target.workspace_title;
+    state.href = routeHref({ kind: 'workspace', id: target.workspace_id });
+    state.onclick = context.openTarget;
     counts.append(state);
   }
   counts.append(node('span', 'wh-mini' + (asks.length ? ' wh-you' : ''), `${asks.length} ${asks.length === 1 ? 'waits' : 'wait'} on you`),

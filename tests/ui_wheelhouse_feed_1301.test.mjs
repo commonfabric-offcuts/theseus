@@ -51,9 +51,9 @@ test('expansion reads the complete map without changing the filtered or partiall
   assert.deepEqual(await dock.wheelhouseRows(() => true), rows);
 });
 
-test('target minis keep the check fraction and distinguish holding measures from failing checks', () => {
+test('target minis use the Target line’s own check and measurement words', () => {
   assert.equal(targetMini({ word: 'not_on_target', counts: { total: 2, passing: 1, failing: 1 } }),
-    'Not on target yet · 1 of 2 checks');
+    'Not on target yet · 1 failing, 1 passing');
   assert.equal(targetMini({ word: 'on_target', counts: { total: 1, passing: 0, holding: 1 } }),
     'On target · 1 holding');
   assert.equal(targetMini({ word: null, counts: { total: 0 } }), 'No target yet');

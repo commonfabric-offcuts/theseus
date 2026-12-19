@@ -251,7 +251,7 @@
 /* The three-bar Feed owns this slot above private Pins. */
 #feed-wheelhouse:empty,
 body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden], [data-notices-page], [data-single-dossier-view]))) #feed-wheelhouse,
-#topic-target:has(~ #feed-wheelhouse .wh-heading):has(~ #messages:not([hidden], [data-notices-page], [data-single-dossier-view])) { display: none; }
+body:not([data-topic-agents], [data-topic-knowledge]) #topic-target:has(~ #feed-wheelhouse :is(.wh-heading, .wh-mini.wh-word)):has(~ #messages:not([hidden], [data-notices-page], [data-single-dossier-view])) { display: none; }
 #feed-wheelhouse { margin-block: 1.5rem; }
 #feed-wheelhouse .wh-top { flex-wrap: wrap; row-gap: 3px; }
 .wh-compact { padding: 14px 18px 12px; }
@@ -271,6 +271,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   border: 1px solid var(--wh-edge);
   background: var(--wh-box);
 }
+.wh-mini.wh-word { text-decoration: none; }
+.wh-mini.wh-word:is(:hover, :focus-visible) { text-decoration: underline; }
 .wh-mini.wh-you, .wh-mini.wh-word:not([data-word="on_target"], [data-word="reached"]) {
   background: var(--highlight-soft);
   border-color: color-mix(in srgb, var(--highlight) 55%, var(--wh-edge));
