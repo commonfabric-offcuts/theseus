@@ -4,7 +4,8 @@ import {
   atomicLinkSpan, caretPosition, caretRangeOf, drawnText, formatWords, literalTextAt,
   markSourceDecoration, sourceSpan,
 } from './message-format.mjs';
-import { onMac, selectAllKey } from './writing-input.mjs';
+import { RenderedHistory } from './rendered-history.mjs';
+import { commandLetter, onMac, selectAllKey } from './writing-input.mjs';
 
 const insertions = new Set(['insertText', 'insertReplacementText', 'insertFromDictation', 'insertFromPaste']);
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -182,6 +183,11 @@ export function renderedInput(field, {body = '', caret} = {}) {
   field.contentEditable = 'true';
   field.setAttribute('role', 'textbox');
   field.setAttribute('aria-multiline', 'true');
+  const history = new RenderedHistory();
+  // WritingInput may lock the draft without changing the host element.
+  // Refuse the edit before moving the history cursor or painting anything.
+  let surfaceReadOnly = () => false;
+  const locked = () => field.readOnly || field.disabled || signal.aborted || surfaceReadOnly();
   let units = draw(field, body);
   let saved = bounds(body, units, caret?.start ?? body.length, caret?.end ?? body.length);
   let restored = null;
@@ -222,9 +228,40 @@ export function renderedInput(field, {body = '', caret} = {}) {
   }
 
   function setSelectionRange(start, end) {
+    history.breakTyping();
     saved = bounds(field.value, units, start, end);
     restore();
     field.dispatchEvent(new view.Event('select', {bubbles: true}));
+  }
+
+  const snapshot = () => ({body: field.value, caret: read() ?? saved});
+
+  function paint({body, caret}) {
+    units = draw(field, body);
+    saved = bounds(body, units, caret.start, caret.end);
+    restore();
+  }
+
+  function notify(inputType, data = null) {
+    field.dispatchEvent(new view.InputEvent('input', {bubbles: true, inputType, data}));
+  }
+
+  // Formatting, tables and line moves supply the complete Markdown and
+  // the final selection. Never record an intermediate replacement range.
+  function applySourceEdit({body, caret}, type = 'insertReplacementText') {
+    if (locked() || composing || body === field.value) return;
+    const before = snapshot();
+    paint({body, caret});
+    history.record(before, {body, caret: saved});
+    notify(type);
+  }
+
+  function replay(type) {
+    if (locked() || composing) return;
+    const state = type === 'historyUndo' ? history.undo() : history.redo();
+    if (!state) return;
+    paint(state);
+    notify(type);
   }
 
   function replace(text, start, end, caret) {
@@ -233,9 +270,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
     const value = field.value, range = bounds(value, units, start, end);
     const body = value.slice(0, range.start) + text + value.slice(range.end);
     const at = caret ?? range.start + text.length;
-    units = draw(field, body);
-    saved = bounds(body, units, at, at);
-    restore();
+    paint({body, caret: {start: at, end: at}});
   }
 
   function editRange(text, {start, end}) {
@@ -247,25 +282,37 @@ export function renderedInput(field, {body = '', caret} = {}) {
     value: {
       get: () => drawnText(field),
       set(value) {
-        if (value !== field.value) replace(String(value), 0, field.value.length);
+        if (value === field.value) return;
+        // Loading a different draft is not an edit of the old one.
+        history.clear();
+        replace(String(value), 0, field.value.length);
       },
     },
     selectionStart: {get: () => (read() ?? saved).start},
     selectionEnd: {get: () => (read() ?? saved).end},
     setSelectionRange: {value: setSelectionRange},
-    // WritingInput deletes a selected range by inserting an empty string.
-    // Line moves and indentation already supply complete Markdown.
-    setRangeText: {value: (text, start, end) => {
-      if (text) return replace(text, start, end);
-      editRange('', {start, end});
+    setReadOnlyCheck: {value: check => { surfaceReadOnly = check; }},
+    applySourceEdit: {value: applySourceEdit},
+    // The range a command replaces need not be the user's selection.
+    applyRangeEdit: {value: (text, start, end) => {
+      if (!composing && (text || start !== end)) apply('insertReplacementText', text, {start, end});
     }},
-    dispose: {value: () => controller.abort()},
+    // WritingInput dispatches its own input after setRangeText.
+    setRangeText: {value: (text, start, end) => {
+      const before = snapshot();
+      if (text) replace(text, start, end);
+      else editRange('', {start, end});
+      history.record(before, {body: field.value, caret: saved});
+    }},
+    dispose: {value: () => { history.clear(); controller.abort(); }},
   });
 
   function apply(type, text, range) {
-    if (!range || field.readOnly || field.disabled) return;
+    if (!range || locked()) return;
+    const before = snapshot();
     editRange(text, range);
-    field.dispatchEvent(new view.InputEvent('input', {bubbles: true, inputType: type, data: text || null}));
+    history.record(before, {body: field.value, caret: saved}, type, text);
+    notify(type, text || null);
   }
 
   const plainText = event => event.dataTransfer?.getData('text/plain') || event.data;
@@ -303,6 +350,10 @@ export function renderedInput(field, {body = '', caret} = {}) {
     event.preventDefault();
     if (!event.cancelable && !insertions.has(event.inputType)) return;
     const type = event.inputType ?? '';
+    if (type === 'historyUndo' || type === 'historyRedo') {
+      if (!event.isComposing) replay(type);
+      return;
+    }
     const target = event.getTargetRanges?.()[0];
     // The final insertion can also arrive after compositionend.
     if (type === 'insertFromComposition' || type === 'deleteCompositionText') return;
@@ -395,17 +446,28 @@ export function renderedInput(field, {body = '', caret} = {}) {
   field.addEventListener('click', placeLink, {capture: true, signal});
   field.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || composing) return;
-    if (selectAllKey(event, onMac(view.navigator))) {
+    const {key, code, ctrlKey, metaKey, altKey, shiftKey} = event;
+    if (/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(key)) history.breakTyping();
+    // Match either command modifier. Shift changes the direction for Z.
+    const z = commandLetter({key, code, ctrlKey, metaKey, altKey}, 'z', metaKey);
+    const y = commandLetter(event, 'y', false);
+    if (z || y) {
+      event.preventDefault();
+      replay(y || shiftKey ? 'historyRedo' : 'historyUndo');
+    } else if (selectAllKey(event, onMac(view.navigator))) {
       event.preventDefault();
       setSelectionRange(0, field.value.length);
     }
   }, {signal});
+  field.addEventListener('blur', () => history.breakTyping(), {signal});
+  field.addEventListener('pointerdown', () => history.breakTyping(), {signal});
   field.addEventListener('focus', restore, {signal});
   doc.addEventListener('selectionchange', () => {
     const range = selection();
     if (!range || sameRange(restored, range)) return;
     const next = read(range);
     if (!next) return;
+    if (next.start !== saved.start || next.end !== saved.end) history.breakTyping();
     saved = next;
     restored = null;
     if ([range.startContainer, range.endContainer].some(node =>
