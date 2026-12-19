@@ -35,11 +35,13 @@ only, through indexes keyed by message. The first three come from
   changed, or the person left the topic) would leave the reply unsent and
   unmarked. A send is accepted when it made its message, which carries the
   send's operation id; a reply prepared again from a refused one, once
-  accepted, answers for it. `version` is the note's revision, every such
-  draft's and the count of replies from the message that were sent, added up:
-  each save, preparation and accepted send raises one of them and none is
-  ever lowered, so it grows with each, and a page keeps the newer of two
-  reads. The prepared replies are read by the page's messages
+  accepted, answers for it. The count adds the note revision, draft
+  revisions and number of accepted sends. Each change advances `version`
+  to at least that count and at least one beyond the last version announced
+  to this reader for this message. A page respects that last version even
+  when an older release counted updates to the retired Draft history.
+  This takes one indexed lookup per message and keeps an open tab from
+  ignoring the next save. The prepared replies are read by the page's messages
   (`editor_submissions`), never by the reader's whole send history, so a
   page costs the same however many replies they prepared from other messages,
   in this topic or another; so does a save's version

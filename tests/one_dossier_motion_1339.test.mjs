@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { afterPaint, holdAfterPaint } from '../web/after-paint.mjs';
+import { afterPaint, holdAfterPaint, swipeLanding } from '../web/after-paint.mjs';
 import { OneDossierQueue, OneDossierWorkflow } from '../web/one-dossier-workflow.mjs';
 import { OutlineRail } from '../web/outline-rail.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
@@ -209,4 +209,24 @@ test('cancelling after the release paint cannot launch the stale copy', () => {
   tasks.shift()();
   assert.deepEqual(calls, ['shown', 'removed', false]);
   assert.equal(shelf.flights.size, 0);
+});
+
+test('overlapping Archive flights release only the latest deferred work after both land', async () => {
+  const flow = new OneDossierWorkflow({}), win = {};
+  const first = Promise.withResolvers(), second = Promise.withResolvers(), jobs = [];
+  for (const flight of [first, second]) {
+    holdAfterPaint(win, flight.promise);
+    flow.holdFlight(flight.promise);
+    assert.equal(flow.defer('refresh', () => jobs.push(flight)), true);
+  }
+  const pending = flow.flight;
+  second.resolve();
+  await Promise.resolve();
+  assert.deepEqual(jobs, []);
+  assert.ok(swipeLanding(win));
+  first.resolve();
+  await pending;
+  assert.deepEqual(jobs, [second]);
+  assert.equal(swipeLanding(win), undefined);
+  assert.equal(flow.defer('refresh', assert.fail), false);
 });

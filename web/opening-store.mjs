@@ -33,6 +33,20 @@ export async function openOpeningStore({instanceId,actor,indexedDB=globalThis.in
       action(tx.objectStore('openings'),value=>{result=value;});
     }catch(error){reject(error);try{tx.abort();}catch{}}
   });
+  // All tabs share this key. Compare and change it in one transaction so
+  // an old recovery or acknowledgement cannot replace newer device writing.
+  const write=(opening,row,expected)=>transact('readwrite',(store,finish)=>{
+    const id=key(opening);
+    const apply=()=>{
+      if(row)store.put(row,id);else store.delete(id);
+      finish(true);
+    };
+    if(expected===undefined)return apply();
+    store.get(id).onsuccess=event=>{
+      if(JSON.stringify(event.target.result??null)!==JSON.stringify(expected))return finish(false);
+      apply();
+    };
+  });
   return {
     get:opening=>transact('readonly',(store,finish)=>{
       store.get(key(opening)).onsuccess=event=>finish(event.target.result??null);
@@ -40,11 +54,11 @@ export async function openOpeningStore({instanceId,actor,indexedDB=globalThis.in
       if(row!==null&&!validDeviceRow(row,{instanceId,actor,opening}))throw Error('Writing kept on this device for this opening cannot be read safely. It has been kept.');
       return row;
     }),
-    put:row=>{
+    put:(row,expected)=>{
       if(!validDeviceRow(row,{instanceId,actor,opening:row?.opening}))return Promise.reject(Error('This opening row does not belong to this instance and actor.'));
-      return transact('readwrite',store=>{store.put(structuredClone(row),key(row.opening));});
+      return write(row.opening,structuredClone(row),expected);
     },
-    remove:opening=>transact('readwrite',store=>{store.delete(key(opening));}),
+    remove:(opening,expected)=>write(opening,null,expected),
     close(){closed=true;database.close();},
   };
 }

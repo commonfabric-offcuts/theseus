@@ -105,17 +105,48 @@ test('1407 an explicit link wins, then a read center, then the existing question
   assert.deepEqual(opened, ['link', 'read', 'question', 'new']);
 });
 
+const start = app.slice(app.indexOf('async function startSingleDossier('), app.indexOf('async function refreshDossierViewPreference('));
+
+test('1407 a fresh opening can restore an unscrolled center before the list, a stale one cannot', async () => {
+  const landing = app.slice(app.indexOf('  const initialLanding ='), app.indexOf('  const firstReading ='));
+  const place = { single: true, root: 'read' };
+  const record = { id: 'read', author_kind: 'human', stack_position: { root_id: 'read' } };
+  for (const commit of [5, 4]) {
+    const calls = [];
+    const dock = { loadFullRows: async () => { calls.push('list'); return []; } };
+    const view = new SingleDossierView({ dock, preference: { enabled: true, revision: 1 },
+      dossierRecord: () => record, open(root, options) {
+        assert.equal(options.savedPlace, place);
+        assert.equal(view.returning.place, place);
+        assert.ok(view.starting);
+        calls.push(root);
+        return true;
+      } });
+    view.workflow = { changed() {} };
+    await runInNewContext(start + landing + '\ninitialLanding()', {
+      singleDossier: view, openDossiers: dock, landingSerial: 1, listAccessEpoch: 1,
+      canReadOpenDossiers: () => true, document: { visibilityState: 'visible' },
+      route: {}, opening: { commit }, bootstrap: {}, latestContentCommit: () => 5,
+      atUnread: false, atLatest: false, atWaiting: false, anchored: null, topicAgents: null, topicKnowledgeHost: null,
+      place, hasSavedPlace: false, messageAnswer: { dossiers: [record.stack_position], items: [record] },
+    });
+    assert.deepEqual(calls, commit === 5 ? ['read'] : ['list']);
+    assert.equal(view.starting, null);
+  }
+});
+
 test('1407 a failed or deferred read keeps the pending place until Feed can check it', async () => {
   const saved = { single: true, root: 'read' };
-  let visible, restoring = 0, notified = 0, resumed;
+  let visible, restoring = 0, resumed;
+  const paints = [];
   const singleDossier = { enabled: true, root: null, returning: { place: saved },
     restore: async (rows, options) => { assert.equal(options.saved, saved); restoring++; },
-    notify: () => { notified++; } };
+    openingRoot: SingleDossierView.prototype.openingRoot,
+    notify() { paints.push([Boolean(this.starting), Boolean(this.returning)]); } };
   const scope = { singleDossier, landingSerial: 1, listAccessEpoch: 1, canReadOpenDossiers: () => true,
     topicAgents: null, topicKnowledgeHost: null, run: action => { resumed = action(); },
     document: { visibilityState: 'hidden', addEventListener: (_, action) => { visible = action; } },
     openDossiers: { loadFullRows: async () => { throw Error('offline'); } } };
-  const start = app.slice(app.indexOf('async function startSingleDossier('), app.indexOf('async function refreshDossierViewPreference('));
   const resume = app.slice(app.indexOf('function resumeDossierReturn('), app.indexOf('function openFeedTab('));
   const retry = runInNewContext(start + resume + '\nresumeDossierReturn', scope);
   retry();
@@ -137,11 +168,13 @@ test('1407 a failed or deferred read keeps the pending place until Feed can chec
     scope[pane] = null;
   }
   assert.equal(restoring, 0);
-  assert.equal(notified, 0);
+  assert.ok(paints.length > 0);
+  assert.ok(paints.every(([, pending]) => pending));
+  assert.equal(singleDossier.starting, null);
   retry();
   await resumed;
   assert.equal(restoring, 1);
-  assert.equal(notified, 1);
+  assert.deepEqual(paints.slice(-2), [[true, true], [false, false]]);
   assert.equal(singleDossier.returning, null);
 });
 

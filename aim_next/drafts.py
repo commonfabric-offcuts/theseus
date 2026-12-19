@@ -9,9 +9,9 @@ from .authority import AuthorityError
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _revision
 from .conversation import INTENT_REQUIRED
 from .data_subjects import DATA_DRAFT_KINDS, check_subject
-from . import addressing, message_design, reply_draft_history, reply_passages, whispers
+from . import addressing, message_design, reply_passages, whispers
 from .root_posts import reason
-from .topic_reading import DISCARDED_COUNT, DISCARDED_OPS, DISCARDED_SAVED, SENT_MESSAGE, writing_version
+from .topic_reading import writing_version
 
 
 DRAFT_SCHEMA = [
@@ -50,16 +50,14 @@ ASIDE_LATEST = ("(SELECT a.outcome FROM operations a WHERE a.actor_id=s.actor_id
                 " AND json_extract(a.outcome,'$.result.submission_id')=s.id ORDER BY a.rowid DESC LIMIT 1)")
 ASIDE = "COALESCE(json_extract(" + ASIDE_LATEST + ",'$.result.aside'),0)"
 NOT_SENT = "(o.outcome IS NULL OR json_extract(o.outcome,'$.status')<>'committed')"
-DISCARDED_PREFIX = "discarded:"
-DISCARDED_DOSSIER = "json_type(o.outcome,'$.result.discarded_dossier_draft')='object'"
 
 
-def _distinct_reply(writing, *versions):
+def _distinct_reply(writing, previous):
     def contents(value):
         return (value.get("body", ""), value.get("attachments", []), value.get("quotes", []),
                 value.get("wiki_subject"))
     current = contents(writing)
-    return any(current) and all(current != contents(version) for version in versions if version is not None)
+    return any(current) and current != contents(previous)
 
 
 def _reply_attachment_ids(writing):
@@ -105,11 +103,11 @@ class Drafts:
                        (destination, row["actor_id"], row["id"]))
             self._change(db, "actor", row["actor_id"], "draft", row["id"], row["revision"] + 1)
 
-    def _tell_writing(self, db, actor, ref, *, pending_version=0):
+    def _tell_writing(self, db, actor, ref):
         """The person's private writing on a message changed: their own changes say so, keyed by the message, so a
         page showing its card reads whether it now has their note or saved reply (docs/topic-reading.md, item 127)."""
         if isinstance(ref, dict) and ref.get("kind") == "message":
-            self._change(db, "actor", actor, "yours", ref["id"], writing_version(db, actor, ref["id"]) + pending_version)
+            self._change(db, "actor", actor, "yours", ref["id"], writing_version(db, actor, ref["id"]))
 
     def _as_shown(self, db, actor, topic_id, payload):
         """A draft's writing as its person last saw it: one saved before TELL_FIRST that names exactly one agent in a
@@ -306,11 +304,11 @@ class Drafts:
         visible = "reply_through" in envelope["expected"]
         if visible != ("visible_reply" in args):
             raise Refusal("INVALID_ARGUMENT", "Visible reply writing needs its source's submission sequence")
-        discarded = previous_reply = dossier_cycle = None
+        previous_reply = dossier_cycle = None
         if visible:
             if act is not None or self._actor(db, actor)["kind"] != "human":
                 raise Refusal("FORBIDDEN", "Visible reply preparation belongs to the person sending")
-            row, snapshot, discarded, reply_through, previous_reply, dossier_cycle = self._prepare_visible_reply(db, actor, envelope)
+            row, snapshot, reply_through, previous_reply, dossier_cycle = self._prepare_visible_reply(db, actor, envelope)
         else:
             row = db.execute("SELECT * FROM drafts WHERE id=? AND actor_id=?", (args["draft_id"], writer)).fetchone()
             if not row:
@@ -419,8 +417,6 @@ class Drafts:
             metadata["reply_through"] = reply_through
         if dossier_cycle is not None:
             metadata["dossier_cycle"] = dossier_cycle
-        if discarded is not None:
-            metadata["discarded_reply"] = discarded
         if act is not None:
             delegation.reserve_send(db, act, submission_id, send_op)
             metadata['delegated_send'] = list(act)
@@ -480,15 +476,12 @@ class Drafts:
         self._change(db, "actor", actor, "draft", draft_id, revision)
         return {"id": draft_id, "revision": revision, "generation": generation}
 
-    def _finish_visible_dossier(self, db, actor, submission, snapshot, metadata, result, affected):
+    def _finish_visible_dossier(self, db, actor, submission, snapshot, result, affected):
         row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND source_key=? AND topic_id=?",
                          (actor, submission["source_key"], submission["topic_id"])).fetchone()
         if row is not None:
             if snapshot["draft_revision"] and (row["id"], row["generation"]) != (snapshot["draft_id"], snapshot["draft_generation"]):
                 raise Refusal("REVISION_CONFLICT", "The prepared draft slot has changed")
-            prior = self._as_shown(db, actor, row["topic_id"], json.loads(row["payload"]))
-            if _distinct_reply(prior, snapshot, metadata.get("discarded_reply")):
-                result["discarded_dossier_draft"] = prior
         else:
             row = {"id": snapshot["draft_id"], "source_key": submission["source_key"],
                    "topic_id": submission["topic_id"], "revision": 0}
@@ -569,7 +562,6 @@ class Drafts:
             previous_reply = json.loads(previous["snapshot"])
         row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND source_key=? AND topic_id=?",
                          (actor, source_key, topic_id)).fetchone()
-        discarded = None
         if row is None:
             draft_id = args["draft_id"]
             if db.execute("SELECT 1 FROM drafts WHERE actor_id=? AND id=?", (actor, draft_id)).fetchone():
@@ -583,17 +575,9 @@ class Drafts:
                 db.execute("INSERT INTO drafts VALUES (?,?,?,?,?,?,?)",
                            (draft_id, actor, source_key, topic_id, 1, generation, _json(dict(snapshot, **{TELL_FIRST: True}))))
                 row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND id=?", (actor, draft_id)).fetchone()
-        else:
-            prior = self._as_shown(db, actor, topic_id, json.loads(row["payload"]))
-            if prior.get("pencil_destination") is not None:
-                raise Refusal("PENCIL_DRAFT_CHANGED", "This draft has a selected destination. Reopen the pencil to check your saved writing.")
-            if _distinct_reply(prior, snapshot):
-                discarded = prior
-        if discarded is None and prior_attempt:
-            retained = prior_attempt.get("discarded_reply")
-            if retained is not None and _distinct_reply(retained, snapshot):
-                discarded = retained
-        return row, snapshot, discarded, through, previous_reply, dossier_cycle
+        elif json.loads(row["payload"]).get("pencil_destination") is not None:
+            raise Refusal("PENCIL_DRAFT_CHANGED", "This draft has a selected destination. Reopen the pencil to check your saved writing.")
+        return row, snapshot, through, previous_reply, dossier_cycle
 
     def _submission(self, db, actor, submission_id, unconfirmed=False):
         _identifier(submission_id, "submission_id")
@@ -688,7 +672,7 @@ class Drafts:
             item = json.loads(row["metadata"])
             item.pop("reply_archive_confirmed", None)
             item.pop("delegated_send", None)
-            item.pop("discarded_reply", None)
+            item.pop("discarded_reply", None)  # Never expose pre-retirement metadata.
             if "dossier_cycle" in item:
                 item["seq"] = row["seq"]
             item.update(send_status=json.loads(row["outcome"])["status"] if row["outcome"] else "unknown", snapshot_available=True)
@@ -697,16 +681,6 @@ class Drafts:
                 "through": through}
         if reply_through is not None:
             page["reply_through"] = reply_through
-            if reply_through:
-                dossier_history = " OR " + DISCARDED_DOSSIER if source_kind == "topic" else ""
-                mark = reply_draft_history.read_mark(db, actor, key, args["topic_id"])
-                if db.execute(
-                        "SELECT 1 FROM submissions s JOIN operations o ON o.actor_id=" + delegation.SUBMISSION_AUTHOR +
-                        " AND o.id=s.send_operation_id JOIN messages m ON " + SENT_MESSAGE +
-                        " WHERE s.actor_id=? AND s.source_key=? AND s.topic_id=? AND (s.seq>? OR m.seq>?)"
-                        " AND (" + DISCARDED_SAVED + " OR " + DISCARDED_COUNT + ">0" + dossier_history + ") LIMIT 1",
-                        (actor, key, args["topic_id"], mark.cleared_through, mark.published_through)).fetchone():
-                    page["discarded_reply"] = True
         if unsent and "source_ref" in args:
             # The writing's replies set aside and not sent, oldest first, each
             # with its words and whether they went back into the writing: a
@@ -729,142 +703,13 @@ class Drafts:
                 page["aside"].append(item)
         return page
 
-    def _command_submission_keep_discarded_reply(self, db, actor, envelope):
-        args = envelope["args"]
-        if set(args) != {"submission_id", "writing"} or envelope["target"] or not isinstance(args["writing"], dict):
-            raise Refusal("INVALID_ARGUMENT", "Name the sent reply and the discarded writing")
-        row, sent = self._submission(db, actor, args["submission_id"])
-        metadata = json.loads(row["metadata"])
-        through = metadata.get("reply_through")
-        prefix = DISCARDED_PREFIX + row["id"] + ":"
-        if not envelope["operation_id"].startswith(prefix) or envelope["operation_id"] == prefix:
-            raise Refusal("INVALID_ARGUMENT", "Discarded writing needs an operation identity for this reply")
-        if (through is None or envelope["expected"]["reply_through"] != through or
-                delegation.current_act.get() is not None or self._actor(db, actor)["kind"] != "human"):
-            raise Refusal("FORBIDDEN", "This reply did not replace that open writing")
-        self._validate_source_ref(db, actor, sent["source_ref"])
-        self._topic(db, actor, row["topic_id"])
-        receipt = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=?", (actor, row["send_operation_id"])).fetchone()
-        if receipt is None or json.loads(receipt[0])["status"] != "committed":
-            raise Refusal("NOT_SENT", "The replacement reply has yet to send", recorded=False)
-        writing = self._writing(args["writing"])
-        if sent["source_ref"]["kind"] == "topic":
-            _check_topic_composition(writing)
-        elif "opening" in writing or writing.get("reply_to") not in (None, sent["source_ref"]["id"]):
-            raise Refusal("INVALID_REPLY", "Discarded writing must belong to the sent reply's source")
-        writing["attachments"] = self._attachment_refs(db, actor, writing["attachments"], ready=True)
-        result = {"submission_id": row["id"]}
-        last_saved = json.loads(receipt[0])["result"].get("discarded_dossier_draft")
-        if _distinct_reply(writing, sent, metadata.get("discarded_reply"), last_saved):
-            result["writing"] = writing
-            # The operation holding these words is journaled after this handler.
-            self._tell_writing(db, actor, sent["source_ref"], pending_version=1)
-            if sent["source_ref"]["kind"] == "topic":
-                self._change(db, "actor", actor, "dossier_draft", row["topic_id"], self._commit_seq(db) + 1)
-        return result, []
-
-    def _reply_draft_history_scope(self, db, actor, args):
-        ref = args.get("source_ref")
-        if not isinstance(ref, dict) or ref.get("kind") not in ("message", "topic"):
-            raise Refusal("INVALID_ARGUMENT", "Draft history needs the reply source or topic composer")
-        source_key = self._validate_source_ref(db, actor, ref)
-        topic_id = _identifier(args.get("topic_id"), "topic_id")
-        if not _topic_composition(ref, topic_id):
-            self._topic(db, actor, topic_id)
-        return source_key, topic_id
-
-    def _change_reply_draft_history(self, db, actor, args, scope, previous, mark):
-        source_key, topic_id = scope
-        reply_draft_history.save_mark(db, actor, source_key, topic_id, mark)
-        ref = args["source_ref"]
-        self._tell_writing(db, actor, ref)
-        if ref["kind"] == "topic":
-            self._change(db, "actor", actor, "dossier_draft", topic_id, self._commit_seq(db) + 1)
-        return {"source_ref": {"kind": ref["kind"], "id": ref["id"]}, "topic_id": topic_id,
-                "cleared_through": mark.cleared_through, "previous_cleared_through": previous.cleared_through,
-                "published_through": mark.published_through, "previous_published_through": previous.published_through,
-                "history_revision": mark.revision}, []
-
-    def _command_reply_draft_history_clear(self, db, actor, envelope):
-        args = envelope["args"]
-        if envelope["target"] or set(args) != {"source_ref", "topic_id"}:
-            raise Refusal("INVALID_ARGUMENT", "Name the source and destination whose Draft history to clear")
-        scope = self._reply_draft_history_scope(db, actor, args)
-        previous = reply_draft_history.read_mark(db, actor, *scope)
-        submitted, published = db.execute(
-            "SELECT COALESCE(MAX(s.seq),0),COALESCE(MAX(m.seq),0)"
-            " FROM submissions s JOIN messages m ON " + SENT_MESSAGE +
-            " WHERE s.actor_id=? AND s.source_key=? AND s.topic_id=?", (actor, *scope)).fetchone()
-        # A preparation at or below the cutoff can publish after this clear.
-        mark = reply_draft_history.HistoryMark(max(previous.cleared_through, submitted),
-                                              max(previous.published_through, published), previous.revision + 1)
-        return self._change_reply_draft_history(db, actor, args, scope, previous, mark)
-
-    def _command_reply_draft_history_restore(self, db, actor, envelope):
-        args = envelope["args"]
-        if envelope["target"] or set(args) != {"source_ref", "topic_id", "clear_operation_id"}:
-            raise Refusal("INVALID_ARGUMENT", "Name the original clear operation, source and destination")
-        scope = self._reply_draft_history_scope(db, actor, args)
-        clear_id = _identifier(args["clear_operation_id"], "clear_operation_id")
-        row = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=? AND kind='reply_draft_history.clear'",
-                         (actor, clear_id)).fetchone()
-        clear = json.loads(row[0]).get("result") if row else None
-        if clear is None or (_source_key(clear["source_ref"]), clear["topic_id"]) != scope:
-            raise Refusal("FORBIDDEN", "There is no clear operation for this actor and Draft history")
-        previous = reply_draft_history.read_mark(db, actor, *scope)
-        if previous.revision != clear["history_revision"]:
-            raise Refusal("REVISION_CONFLICT", "This Draft history has changed since it was cleared",
-                          current_versions={"history_revision": previous.revision})
-        mark = reply_draft_history.HistoryMark(clear["previous_cleared_through"],
-                                              clear["previous_published_through"], previous.revision + 1)
-        return self._change_reply_draft_history(db, actor, args, scope, previous, mark)
-
+    # Recognize old clients without looking up the displaced writing or history marks.
     def _view_reply_draft_history(self, db, actor, args):
-        source_key, topic_id = self._reply_draft_history_scope(db, actor, args)
-        mark = reply_draft_history.read_mark(db, actor, source_key, topic_id)
-        scope = (" FROM submissions s JOIN operations o ON o.actor_id=s.actor_id AND o.id=s.send_operation_id"
-                 " JOIN messages m ON m.id=json_extract(o.outcome,'$.result.message_id')"
-                 " WHERE s.actor_id=? AND s.source_key=? AND s.topic_id=? AND s.seq>?"
-                 " AND (s.seq>? OR m.seq>?)"
-                 " AND json_extract(o.outcome,'$.status')='committed'"
-                 " AND (" + DISCARDED_SAVED + " OR " + DISCARDED_DOSSIER +
-                 " OR EXISTS (SELECT 1 FROM operations a WHERE " + DISCARDED_OPS + "))")
-        requested = {"instance_id": self.instance_id, "source_ref": args["source_ref"], "topic_id": topic_id}
-        bounds = actor, source_key, topic_id, args.get("cursor", 0), mark.cleared_through, mark.published_through
-        limit = _page_size(args)
-        rows = db.execute(
-            "SELECT s.seq,s.id,json_extract(s.metadata,'$.discarded_reply') AS writing,"
-            " json_extract(o.outcome,'$.result.discarded_dossier_draft') AS last_saved,"
-            " m.id AS message_id,m.topic_id,m.sent_ms" + scope + " ORDER BY s.seq LIMIT ?",
-            bounds + (limit + 1,)).fetchall()
-        items = []
-        attachment_labels = {}
-        for row in rows[:limit]:
-            versions = [dict(json.loads(row["writing"]), saved=True)] if row["writing"] else []
-            if row["last_saved"]:
-                versions.append(dict(json.loads(row["last_saved"]), saved=True))
-            for entry in db.execute("SELECT json_extract(a.outcome,'$.result.writing') FROM submissions s"
-                                    " JOIN operations a ON " + DISCARDED_OPS +
-                                    " WHERE s.actor_id=? AND s.id=? ORDER BY a.rowid", (actor, row["id"])):
-                writing = json.loads(entry[0])
-                if _distinct_reply(writing, *versions):
-                    versions.append(dict(writing, saved=False))
-            for version in versions:
-                for ref in version.get("attachments", ()):
-                    if "content_type" not in ref:
-                        attachment_labels.setdefault(ref["id"], []).append(ref)
-            items.append({"id": row["id"], "versions": versions,
-                          "replaced_by": {"id": row["message_id"], "topic_id": row["topic_id"], "sent_ms": row["sent_ms"]}})
-        if attachment_labels:
-            # Older saves kept only media IDs. Resolve this page's labels for
-            # its writer in one lookup, without opening any attachment bytes.
-            labels = db.execute("SELECT id,name,content_type FROM media_intents WHERE actor_id=?"
-                                " AND id IN (SELECT value FROM json_each(?))",
-                                (actor, _json(sorted(attachment_labels)))).fetchall()
-            for label in labels:
-                for ref in attachment_labels[label["id"]]:
-                    ref.update(name=label["name"], content_type=label["content_type"])
-        return dict(requested, items=items, next_cursor=rows[limit - 1]["seq"] if len(rows) > limit else None)
+        raise Refusal("DRAFT_HISTORY_RETIRED", "Draft history is no longer available.")
+
+    _command_submission_keep_discarded_reply = _view_reply_draft_history
+    _command_reply_draft_history_clear = _view_reply_draft_history
+    _command_reply_draft_history_restore = _view_reply_draft_history
 
     def _view_editor_state(self, db, actor, args, *, submission_budget=None):
         key = _source_key(args.get("source_ref"))

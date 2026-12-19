@@ -126,10 +126,18 @@ try {
       const viewRead = url => url.pathname === '/api/view';
       const listRead = r => new URL(r.url()).pathname === '/api/view' &&
         r.postDataJSON().name === 'topic_open_dossiers' && r.postDataJSON().args.topic_id === topic;
+      // A resident root can paint before the list. Move this one beyond
+      // the eight opening dossiers so recovery actually needs the list.
+      phase = 'move saved dossier beyond the opening';
+      await visit(away);
+      await caught.waitFor();
+      for (let n = 1; n <= 8; n++) {
+        const newer = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
+          topic_id: topic, sender: 'person', body: 'Trail update ' + n, whole_topic: true, read: true });
+        assert.equal(newer.status, 'committed');
+      }
       if (!phone && look === 'black') {
         phase = 'retry failed list';
-        await visit(away);
-        await caught.waitFor();
         const failList = route => listRead(route.request()) ?
           route.fulfill({ status: 500, json: { error: { code: 'UNAVAILABLE', message: 'List unavailable.' } } }) :
           route.continue();
@@ -137,6 +145,8 @@ try {
         await visit(topic);
         const retry = page.locator('.open-dossiers-more:visible').filter({ hasText: 'Try again' }).first();
         await retry.waitFor();
+        assert.equal(await centers.count(), 0);
+        await page.locator('#messages .one-dossier-loading:visible').waitFor();
         assert.equal(await caught.count(), 0);
         await page.unroute(viewRead, failList);
         await press(retry);
@@ -144,8 +154,10 @@ try {
       }
       const reselect = !phone && look === 'paper';
       phase = reselect ? 'reselect current topic during return' : 'switch tabs during return';
-      await visit(away);
-      await caught.waitFor();
+      if (!phone && look === 'black') {
+        await visit(away);
+        await caught.waitFor();
+      }
       const gate = Promise.withResolvers();
       const held = [];
       const holdList = route => {
@@ -161,6 +173,9 @@ try {
         reading.catch(() => {});
         await visit(topic);
         await reading;
+        await page.locator('#messages .one-dossier-loading:visible').waitFor();
+        assert.equal(await centers.count(), 0);
+        assert.equal(await caught.count(), 0);
         if (reselect) await visit(topic);
         else {
           await press(page.getByRole('tab', { name: tab, exact: true }));

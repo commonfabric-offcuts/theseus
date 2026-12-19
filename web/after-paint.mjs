@@ -4,6 +4,8 @@ const flights = new WeakMap();
 // The center is already drawn. Its post-paint reads (including those
 // triggered by scroll and resize observers) belong to the landing frame.
 export function holdAfterPaint(win, landing) {
+  const previous = flights.get(win);
+  if (previous) landing = Promise.all([previous, landing]);
   flights.set(win, landing);
   landing.then(() => {
     if (flights.get(win) === landing) flights.delete(win);

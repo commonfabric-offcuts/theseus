@@ -34,22 +34,22 @@ export class OpeningDraft {
     if(!(saveDelayMs>0&&maxSaveDelayMs>=saveDelayMs))throw Error('Saves need bounded idle and maximum delays.');
     Object.assign(this,{api,bootstrap:copy(bootstrap),store,workspace,opening,topic,id,timers,saveDelayMs,maxSaveDelayMs,changed,published});
     this.phase='loading';this.writing=blankWriting();this.base=0;this.localVersion=0;this.savedVersion=0;this.keptVersion=0;
-    this.conflict=null;this.publish=null;this.receipt=null;this.refusal=null;this.notice=null;this.leftover=null;this.pendingSave=null;
-    this.saving=false;this.saveQueue=Promise.resolve();this.timer=null;this.persisting=Promise.resolve();this.persistQueued=null;this.persistCount=0;
+    this.publish=null;this.receipt=null;this.refusal=null;this.notice=null;this.leftover=null;this.pendingSave=null;
+    this.saving=false;this.followOwed=false;this.saveQueue=Promise.resolve();this.timer=null;this.persisting=Promise.resolve();this.persistQueued=null;this.persistCount=0;
     this.storageError=null;this.media=new Map();this.members=[];this.membersNext=null;this.departure=null;this.discarding=false;
     // What this topic answers, and the topics already started from it that the person can read.
     this.source=source;this.sourceMessage=null;this.started=[];this.startedRead=false;this.sourceError=null;
   }
   get dirty(){return this.localVersion>this.savedVersion;}
   get editable(){return this.phase==='editing'&&!this.discarding;}
-  get status(){return this.saving?'Saving':!this.dirty&&!this.conflict&&!this.pendingSave&&this.base>0?'Saved':'Not saved yet';}
+  get status(){return this.saving?'Saving':!this.dirty&&!this.pendingSave&&this.base>0?'Saved':'Not saved yet';}
   get device(){
-    if(!this.dirty&&!this.conflict&&!this.publish&&!this.leftover)return '';
+    if(!this.dirty&&!this.publish&&!this.leftover)return '';
     if(this.storageError)return 'Not kept on this device — keep this page open. '+this.storageError;
     return this.persistCount||this.keptVersion<this.localVersion?'Keeping on this device…':'Kept on this device only';
   }
   get unprotected(){return this.phase==='sending'||this.persistCount>0||[...this.media.values()].some(m=>m.state==='uploading')||
-    Boolean(this.storageError&&(this.dirty||this.conflict||this.publish))||this.unlisted;}
+    Boolean(this.storageError&&(this.dirty||this.publish))||this.unlisted;}
   // Core lists an opening only once it has saved one; until then nothing leads back to this writing.
   get unlisted(){return ['editing','taken'].includes(this.phase)&&this.base===0&&Boolean(this.dirty||this.pendingSave);}
 
@@ -60,21 +60,30 @@ export class OpeningDraft {
   exact(receipt,envelope){return receipt?.recorded===true&&receipt.instance_id===this.bootstrap.instance_id&&receipt.operation_id===envelope.operation_id&&receipt.kind===envelope.kind;}
   row(){
     return {format:1,instanceId:this.bootstrap.instance_id,actor:this.bootstrap.actor,opening:this.opening,workspace:this.workspace,topic:this.topic,base:this.base,
-      writing:this.dirty||this.conflict?copy(this.writing):this.leftover?copy(this.leftover):null,publish:this.publish?{envelope:copy(this.publish.envelope)}:null,
+      writing:this.dirty?copy(this.writing):this.leftover?copy(this.leftover):null,publish:this.publish?{envelope:copy(this.publish.envelope)}:null,
       save:this.pendingSave?{envelope:copy(this.pendingSave.envelope)}:null};
   }
   // An envelope captured under a replaced authority can never be accepted again.
   current(envelope){const a=envelope?.expected?.authority,b=this.bootstrap.authority;return a?.authority_id===b.authority_id&&a.authority_epoch===b.authority_epoch;}
   // Writes are serialized; a queued write captures the newest state when it runs.
-  persist() {
+  persist({input=false}={}) {
+    // Only new edits and their dispatch may take the shared slot. A late
+    // receipt can update or remove only the row this tab last held.
+    if(input)this.persistInput=true;
     if(this.persistQueued)return this.persistQueued;
     ++this.persistCount;
     const next=this.persisting.catch(()=>{}).then(async()=>{
       this.persistQueued=null;
-      const version=this.localVersion,row=this.row();
+      const version=this.localVersion,row=this.row(),take=this.persistInput;
+      this.persistInput=false;
       try {
-        await (row.writing||row.publish||row.save?this.store.put(row):this.store.remove(this.opening));
+        const keep=row.writing||row.publish||row.save;
+        const written=keep?await this.store.put(row,take?undefined:this.deviceRow):
+          await this.store.remove(this.opening,this.deviceRow);
+        if(written===false)return false;
+        this.deviceRow=keep?row:null;
         this.keptVersion=Math.max(this.keptVersion,version);this.storageError=null;
+        return true;
       } catch(error){this.storageError=error.message;throw error;}
       finally{--this.persistCount;this.changed();}
     });
@@ -100,9 +109,10 @@ export class OpeningDraft {
     return this.phase;
   }
   async adopt(server,row) {
+    this.deviceRow=row;this.recovering=false;
     this.base=server?.revision??0;this.writing=server?writingOf(server):blankWriting();this.receipt=server?.receipt??null;
     if(server)this.source=server.source;
-    this.localVersion=this.savedVersion=this.keptVersion=0;this.conflict=this.publish=this.leftover=this.pendingSave=null;this.media.clear();
+    this.localVersion=this.savedVersion=this.keptVersion=0;this.publish=this.leftover=this.pendingSave=null;this.media.clear();
     const kept=row?.writing??null,unacknowledged=kept&&!sameWriting(kept,this.writing);
     if(server&&server.state!=='open'){
       this.phase=server.state;
@@ -113,43 +123,52 @@ export class OpeningDraft {
     }
     this.phase=row?.publish?'unknown':'editing';
     if(row?.publish)this.publish={envelope:copy(row.publish.envelope)};
-    if(unacknowledged){
-      this.writing=copy(kept);this.localVersion=this.keptVersion=1;
-      const lost=row.save?.envelope;
-      if(lost?.kind==='opening.save'&&lost.target?.opening_id===this.opening&&lost.expected?.opening_revision===row.base&&this.current(lost)){
+    const lost=row?.save?.envelope,expected=lost?.expected?.opening_revision;
+    // A retry may target a later revision than this device has acknowledged.
+    // Even if the writer typed back to the saved text, the older request
+    // could still commit different words. Settle that request first.
+    const replay=kept&&lost?.kind==='opening.save'&&lost.target?.opening_id===this.opening&&this.current(lost)&&
+      Number.isSafeInteger(expected)&&expected>=row.base&&validWriting(lost.args);
+    if(unacknowledged||replay){
+      this.recovering=true;this.writing=copy(kept);this.localVersion=this.keptVersion=1;
+      // A restore can move Core behind the old device copy. Start fresh
+      // instead of granting Discard a revision this device has never seen.
+      this.base=row.base<=this.base?row.base:0;
+      if(replay){
         // A save whose answer was lost is re-sent first with its operation ID;
         // its receipt settles whether Core's newer revision is this device's own.
-        this.base=row.base;this.pendingSave={version:sameWriting(kept,lost.args)?1:0,envelope:copy(lost)};
-        if(this.phase==='editing')this.schedule();
+        this.pendingSave={version:sameWriting(kept,lost.args)?1:0,envelope:copy(lost)};
       }
-      // Newer than the revision it was based on: restore it. Otherwise Core
-      // moved on elsewhere; keep both sides visible for the person to choose.
-      else if(row.base===this.base){if(this.phase==='editing')this.schedule();}
-      else{this.conflict={remote:server?{...writingOf(server),revision:server.revision}:null};this.base=row.base;}
+      // Unsaved device writing is the next whole save, even if another
+      // device updated the opening while this one was offline.
+      if(this.phase==='editing')this.schedule();
     } else if(row&&(kept||row.base!==this.base))await this.persist().catch(()=>{});
   }
   // Whether nothing here is waiting to reach Core or this device, so a newer
   // opening from another device or tab can be taken without losing writing.
   get settled(){
-    return ['editing','published','discarded','taken'].includes(this.phase)&&!this.discarding&&!this.dirty&&!this.conflict&&!this.pendingSave&&
-      !this.timer&&!this.saving&&this.persistCount===0&&![...this.media.values()].some(m=>m.state==='uploading')&&!this.storageError&&!this.leftover;
-  }
-  // Whether Core's opening is the one this draft already holds.
-  holds(server){
-    if(!server)return this.base===0&&['editing','taken'].includes(this.phase);
-    if(server.revision!==this.base)return false;
-    return server.state==='open'?this.phase==='editing':server.state===this.phase;
+    return ['editing','published','discarded','taken'].includes(this.phase)&&!this.discarding&&!this.dirty&&!this.pendingSave&&
+      !this.timer&&!this.saving&&this.persistCount===0&&![...this.media.values()].some(m=>m.state==='uploading')&&!this.leftover;
   }
   // Called on each commit: reads the opening once, and takes Core's newer
   // state only while the draft is settled. Unsaved writing is never replaced;
-  // its next save is refused into the conflict panel or closedElsewhere().
+  // its next save uses the latest open revision or finds the opening closed.
   // A failed read changes nothing; the next commit reads again.
   async follow() {
-    if(!this.settled)return false;
-    let server,row;
-    try{[server,row]=await Promise.all([this.read(),this.store.get(this.opening)]);}catch{return false;}
-    if(!this.settled||this.holds(server))return true;
-    await this.adopt(server,row);this.checkMedia();this.changed();
+    if(!this.settled){
+      if(this.editable)this.followOwed=true;
+      return false;
+    }
+    this.followOwed=false;
+    const phase=this.phase;
+    let server;
+    try{server=await this.read();}catch{return false;}
+    // The receipt catch-up and a live refresh may complete in either
+    // order. Compare with the revision now displayed, not the one at start.
+    if(!this.settled||this.phase!==phase||!server||server.revision<=this.base)return true;
+    // Another tab may be editing in the shared device store. Only an
+    // explicit load recovers that writing and schedules its save.
+    await this.adopt(server,null);this.checkMedia();this.changed();
     return true;
   }
   // The opening's state in the words its page uses, read again once.
@@ -164,9 +183,9 @@ export class OpeningDraft {
     if(!patch||Object.keys(patch).some(key=>!fields.includes(key)))throw Error('Only the title, participants, message and images can change.');
     const next={...this.writing,...copy(patch)};
     if(!validWriting(next))throw Error('This change is not valid opening writing.');
-    this.writing=next;this.localVersion++;this.refusal=null;
-    this.persist().catch(()=>{});
-    if(!this.conflict)this.schedule();
+    this.recovering=false;this.writing=next;this.localVersion++;this.refusal=null;
+    this.persist({input:true}).catch(()=>{});
+    this.schedule();
     this.changed();
   }
   setParticipants(ids) {
@@ -188,22 +207,62 @@ export class OpeningDraft {
     this.cancelSave();
     const next=this.saveQueue.then(()=>this.saveOnce());this.saveQueue=next;return next;
   }
-  // One request per call. An attempt whose answer was lost is re-sent exactly
-  // before any newer writing, so its operation ID settles what Core recorded.
+  // Replay an uncertain request exactly. Only a recorded stale save can
+  // start a fresh operation with the latest writing and a newer revision.
   async saveOnce() {
-    if(this.conflict||!['editing','sending'].includes(this.phase))return;
-    if(!this.pendingSave){
-      if(!this.dirty)return;
-      this.pendingSave={version:this.localVersion,envelope:this.envelope('opening.save',{opening_revision:this.base},
-        {workspace_id:this.workspace,topic_id:this.topic,...writingOf(this.writing),...(this.source?{source_message_id:this.source}:{})})};
-    }
-    const entry=this.pendingSave;this.saving=true;this.changed();
-    try{await this.acceptSave(entry,await this.api.command(copy(entry.envelope)));}
-    catch(error){
+    if(!['editing','sending'].includes(this.phase)||(!this.pendingSave&&(!this.dirty||this.discarding)))return;
+    if(this.pendingSave)this.followOwed=true;
+    this.saving=true;this.changed();
+    try {
+      // A revision offered for retry is not an acknowledged save. Never
+      // let Send or Discard use it unless the new writing actually commits.
+      let revision=this.base;
+      for(let remaining=3;remaining>0;remaining--){
+        if(!this.pendingSave){
+          this.pendingSave={version:this.localVersion,envelope:this.envelope('opening.save',{opening_revision:revision},
+            {workspace_id:this.workspace,topic_id:this.topic,...writingOf(this.writing),...(this.source?{source_message_id:this.source}:{})})};
+          // A reload may interrupt a successful save before its reply.
+          // A text-only row left behind would then overwrite a newer edit.
+          // Allow an online-only save only if no such row can survive.
+          let kept;
+          try{kept=await this.persist({input:!this.recovering});}
+          catch(error){
+            if(this.recovering||await this.store.get(this.opening).catch(()=>true)){
+              this.pendingSave=null;throw error;
+            }
+          }
+          if(kept===false){
+            // An untouched tab is only recovering the row it loaded. Its
+            // owner has since replaced or settled it. Never retry the old
+            // fragment or publish different words on the original Send.
+            this.pendingSave=null;
+            const phase=this.phase,server=await this.read();
+            if(this.recovering&&!this.discarding&&this.phase===phase){
+              // An image can be uploading before it has a reference in
+              // the writing. Let that edit finish before replacing it.
+              if([...this.media.values()].some(m=>m.state==='uploading')){this.schedule();break;}
+              await this.adopt(server,null);this.checkMedia();
+            }
+            break;
+          }
+        }
+        const entry=this.pendingSave;
+        revision=await this.acceptSave(entry,await this.api.command(copy(entry.envelope)));
+        if(!revision)break;
+        // Under sustained contention yield to the usual idle/max timers.
+        if(remaining===1&&!this.discarding)this.schedule();
+      }
+    } catch(error){
       this.notice='Not saved to Theseus. '+error.message;
       await this.persist().catch(()=>{}); // The exact save stays on this device, so a reload re-sends it first.
     }
     finally{this.saving=false;this.changed();}
+    await this.followIfOwed();
+  }
+  // A later commit can arrive before a save's receipt, or the receipt
+  // can confirm an older operation after a reload. Catch up once idle.
+  async followIfOwed(){
+    if(this.followOwed&&this.settled)await this.follow();
   }
   async acceptSave(entry,receipt) {
     const error=receipt?.error;
@@ -211,12 +270,24 @@ export class OpeningDraft {
       const r=receipt.result;
       if(r?.opening_id!==this.opening||r.state!=='open'||r.opening_revision!==entry.envelope.expected.opening_revision+1)throw Error('The save confirmation does not match this opening. Your writing is kept.');
       this.pendingSave=null;this.notice=null;this.base=r.opening_revision;this.savedVersion=Math.max(this.savedVersion,entry.version);
-      if(this.dirty&&this.phase==='editing')this.schedule();
+      if(!this.dirty)this.cancelSave();
+      else if(this.editable)this.schedule();
       await this.persist().catch(()=>{});return;
     }
     if(this.exact(receipt,entry.envelope)&&receipt.status==='rejected'){
       this.pendingSave=null;
-      if(error?.code==='REVISION_CONFLICT')return this.readConflict();
+      if(error?.code==='REVISION_CONFLICT'){
+        const revision=error.current_versions?.opening_revision;
+        const expected=entry.envelope.expected.opening_revision;
+        if(Number.isSafeInteger(revision)&&revision>expected){
+          if(!this.discarding)return revision;
+        }else if(expected===0&&revision===undefined&&!(await this.read())){
+          // A first save with no opening and no revision means the link's
+          // topic identity is taken. Offer relocation instead of retrying.
+          this.cancelSave();this.phase='taken';
+        }else throw Error('The current opening revision could not be confirmed.');
+        await this.persist().catch(()=>{});return;
+      }
       if(error?.code==='OPENING_CLOSED')return this.closedElsewhere(error.message);
       this.notice=(error?.message??'This save was refused.')+' Your writing is kept; change it to save again.';
       await this.persist().catch(()=>{});return;
@@ -226,42 +297,11 @@ export class OpeningDraft {
     this.notice=error?.code==='AUTHORITY_CHANGED'?'The runtime changed. Reload this page; your writing is kept on this device.':'Not saved to Theseus. '+(error?.message??'The save is not confirmed.');
     await this.persist().catch(()=>{});
   }
-  async readConflict() {
-    this.cancelSave();this.conflict={remote:undefined};this.changed();
-    try {
-      const server=await this.read();
-      if(server&&server.state!=='open')return this.closedElsewhere('This opening was already '+server.state+' elsewhere.');
-      if(!server&&this.base===0){
-        // A first save refused while Core holds no opening here: this link's topic
-        // identity is already used, so it can never start a topic. Saving over it again would loop.
-        this.conflict=null;this.phase='taken';await this.persist().catch(()=>{});this.changed();return;
-      }
-      this.conflict={remote:server?{...writingOf(server),revision:server.revision}:null};
-    } catch(error){this.conflict={remote:undefined,message:error.message};}
-    await this.persist().catch(()=>{});this.changed();
-  }
   async closedElsewhere(message) {
     this.refusal=message;
     await this.persisting.catch(()=>{});
     if(!this.storageError)await this.load().catch(()=>{});
   }
-  async resolve(choice) {
-    const remote=this.conflict?.remote;
-    if(!this.editable||remote===undefined)throw Error('Read the saved version before choosing.');
-    if(choice==='mine'){
-      // Save over exactly the revision the person was shown; a newer one conflicts again.
-      this.base=remote?.revision??0;this.conflict=null;this.savedVersion=Math.min(this.savedVersion,this.localVersion-1);
-      await this.persist().catch(()=>{});this.changed();return this.save();
-    }
-    if(choice!=='server'||!remote)throw Error('Choose your writing or the saved version.');
-    this.writing=writingOf(remote);this.base=remote.revision;this.localVersion++;this.savedVersion=this.localVersion;this.conflict=null;
-    await this.persist().catch(()=>{});this.changed();this.checkMedia();
-  }
-  async retryConflictRead() {
-    if(!this.conflict||this.conflict.remote!==undefined)return;
-    await this.readConflict();
-  }
-
   sendProblem() {
     const w=this.writing;
     if(!hasTitle(w.title))return 'Give this topic a title before sending.';
@@ -274,20 +314,20 @@ export class OpeningDraft {
   }
   async send() {
     if(!this.editable)throw Error(this.phase==='unknown'?'Check the earlier send, or Send again with its identical request.':'This opening cannot be sent now.');
-    if(this.conflict)throw Error('Choose your writing or the saved version before sending.');
     const problem=this.sendProblem();if(problem)throw Error(problem);
     this.phase='sending';this.refusal=null;this.notice=null;this.changed();
     try {
       const settling=this.pendingSave;await this.save();
       // A re-sent lost save settled first; the newer writing it predates saves now.
-      if(settling&&this.phase==='sending'&&this.dirty&&!this.conflict&&!this.pendingSave)await this.save();
+      if(settling&&this.phase==='sending'&&this.dirty&&!this.pendingSave)await this.save();
       // Closed elsewhere, or no longer able to start a topic: read again, nothing to publish.
       if(this.phase!=='sending')return this.phase;
-      if(this.dirty||this.conflict||this.pendingSave||this.base<1)throw Error(this.notice??'Your writing is not saved to Theseus yet. It is kept; Send again when it is saved.');
+      if(this.dirty||this.pendingSave||this.base<1)throw Error(this.notice??'Your writing is not saved to Theseus yet. It is kept; Send again when it is saved.');
       // A topic answering a message names the topics already started from it that the person was shown.
       if(this.source&&!this.startedRead)await this.loadSource().catch(()=>{});
       this.publish={envelope:this.envelope('opening.publish',{opening_revision:this.base},this.source?{seen:this.started.map(t=>t.id)}:{})};
-      await this.persist(); // The exact envelope is durable here before it is dispatched.
+      // Never overwrite a different tab’s unsaved writing with a publish envelope.
+      if(await this.persist()===false)throw Error('Writing changed in another tab. Reopen this opening before sending.');
     } catch(error){
       this.publish=null;if(this.phase==='sending')this.phase='editing';this.changed();throw error;
     }
@@ -346,11 +386,10 @@ export class OpeningDraft {
 
   async discard() {
     if(!this.editable)throw Error('Only an unsent opening can be discarded.');
-    if(this.conflict)throw Error('Choose your writing or the saved version before discarding.');
     this.cancelSave();this.discarding=true;this.notice=null;this.changed();
     try {
       if(this.pendingSave){await this.save();if(this.pendingSave)throw Error('An earlier save is not confirmed. Retry before discarding.');}
-      if(this.conflict)throw Error('This opening changed elsewhere. Choose a version before discarding.');
+      if(this.phase!=='editing')return this.phase;
       if(this.base>0){
         const envelope=this.envelope('opening.discard',{opening_revision:this.base},{}),receipt=await this.api.command(envelope);
         if(!this.exact(receipt,envelope)||receipt.status!=='committed'||receipt.result?.opening_id!==this.opening||receipt.result.state!=='discarded'){
@@ -372,9 +411,9 @@ export class OpeningDraft {
     const previous=this.departure;this.departure=null;
     if(this.phase==='sending'||this.discarding)throw Error('Wait for Send to finish before leaving.');
     if([...this.media.values()].some(m=>m.state==='uploading'))throw Error('Wait for the image upload to finish, or remove it, before leaving.');
-    if(this.editable&&!this.conflict&&(this.dirty||this.pendingSave))await this.save();
+    if(this.editable&&(this.dirty||this.pendingSave))await this.save();
     await this.persisting.catch(()=>{});
-    if((this.dirty||this.conflict||this.publish||this.leftover)&&this.storageError)throw Error('Keep this page open: your writing is not saved to Theseus or kept on this device.');
+    if((this.dirty||this.publish||this.leftover)&&this.storageError)throw Error('Keep this page open: your writing is not saved to Theseus or kept on this device.');
     if(this.phase==='unknown'&&previous!==destination){
       this.departure=destination;
       throw Error(`Sending is not confirmed; its exact request is kept on this device. Choose “${title}” again to leave without resolving it, and Check when you return.`);
@@ -427,7 +466,7 @@ export class OpeningDraft {
   // Image adapter over the existing media commands. Bytes stay in memory until
   // Core confirms them ready; the opening keeps only {id} references.
   async attach(file) {
-    if(!this.editable||this.conflict)throw Error('Choose a version before adding an image.');
+    if(!this.editable)throw Error('This opening cannot be changed now.');
     const l=this.bootstrap.limits;
     if(!(file instanceof Blob)||!Number.isInteger(file.size)||file.size<1)throw Error('An empty image cannot be attached.');
     if(!imageTypes.has(file.type))throw Error('Choose a PNG, JPEG, GIF or WebP image.');
@@ -448,7 +487,7 @@ export class OpeningDraft {
       await this.upload(mediaId,entry);
       return mediaId;
     } catch(error){if(this.media.get(mediaId)===entry){entry.state='failed';entry.message=error.message;}throw error;}
-    finally{this.changed();}
+    finally{this.changed();await this.followIfOwed();}
   }
   async upload(mediaId,entry) {
     entry.state='uploading';entry.message='';this.changed();
@@ -462,7 +501,7 @@ export class OpeningDraft {
     if(!entry?.upload||!entry.file||entry.state!=='failed')throw Error('This image cannot be retried here. Remove it and choose the file again.');
     try{await this.upload(mediaId,entry);}
     catch(error){if(this.media.get(mediaId)===entry){entry.state='failed';entry.message=error.message;}throw error;}
-    finally{this.changed();}
+    finally{this.changed();await this.followIfOwed();}
   }
   detach(mediaId) {
     if(!this.editable)throw Error('This opening cannot be changed now.');
