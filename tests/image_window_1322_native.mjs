@@ -219,7 +219,7 @@ try {
     await drag(panel.locator('.floating-window-title'), 60, 0);
     assert.equal(await button('Full height').getAttribute('aria-pressed'), 'false');
     await button('Full height').click();
-    await drag(panel.locator('.floating-window-grip'), -920, -670);
+    await drag(panel.locator('.floating-window-grip'), -1320, -670);
     assert.equal(await button('Full height').getAttribute('aria-pressed'), 'false');
     near((await panel.boundingBox()).width, 288);
     assert.ok(await panel.locator('footer').evaluate(el => el.scrollWidth <= el.clientWidth &&
