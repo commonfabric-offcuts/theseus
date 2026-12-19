@@ -39,11 +39,14 @@ The outcome name sits above the title.
 
 ## The outline
 
-The desktop rail offers Compact, Regular and Roomy. Regular is the default
+The rail offers Compact, Regular and Roomy. Regular is the default
 and keeps rows on one line at larger type. A device with Roomy saved under
 the earlier setting keeps Roomy until a choice is saved under
 `theseus-rail-spacing`. A dragged width takes precedence in all three
-spacings. Phone and coarse-pointer layouts keep their existing dimensions.
+spacings on desktop. On phones and touch screens, Compact and Regular use
+the same type sizes as on desktop with 44 px rows for outcomes, folders,
+topics and stars. The light's halo and the waiting total show when a question
+is waiting. Roomy keeps its second line for status and actions on phones.
 
 Each outcome has a disclosure chevron, its light and name, and a speech balloon
 beside the name. Pressing the name opens the same page as the balloon and unfolds
@@ -55,7 +58,7 @@ on you in that outcome when the number is positive. On a phone it has a 44 px
 target and stays beside the shortened name.
 
 Outcome and folder rows reveal New folder and New topic on hover or keyboard
-focus. Both controls are always visible on a phone. Right from an open
+focus. On a phone both controls show on an open outcome. Right from an open
 outcome name reaches the balloon, then the pencil, then New folder.
 New folder opens the new folder's name for editing. A folder's pencil
 opens a title line under the row and files the new topic inside that folder.
@@ -113,8 +116,10 @@ vanishes under the hand.
   is on its row (or the heading) or the keys are on that row or on the pencil,
   and while its title line is open. On a phone, creation controls show at the
   heading and on open outcomes. A pencil stays visible while its title line
-  is open. The phone pencils are 44px to press, named ("New topic in …",
-  "New outcome"), with their tooltips. There is no + New topic row: the page's
+  is open. In Compact and Regular, a phone shows the two 40 × 36 px controls
+  beside the name. In Roomy each has a 44 px target below the name.
+  The pencils have names ("New topic in …", "New outcome") and tooltips.
+  There is no + New topic row: the page's
   own New topic, pulled into the outline under the outcome being read, stays
   out of sight there, and stays on the outcome page and the pages with the
   side rail. Each title line has four states, at a phone's width as on a

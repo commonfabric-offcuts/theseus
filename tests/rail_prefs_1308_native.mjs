@@ -95,11 +95,16 @@ async function verify(page, { origin, token }, run) {
     for (const density of ['compact', 'regular', 'roomy']) {
       await pick('density', density);
       run.spacing.push(await page.evaluate(() => ['.ol-name', 'a.nav-item[data-topic-id=t13081]']
-        .map(selector => document.querySelector('#outline ' + selector).getBoundingClientRect().height)));
+        .map(selector => {
+          const row = document.querySelector('#outline ' + selector);
+          return { height: row.getBoundingClientRect().height, size: parseFloat(getComputedStyle(row).fontSize) };
+        })));
     }
     for (const i of [0, 1]) {
       const [compact, regular, roomy] = run.spacing.map(row => row[i]);
-      assert.ok(compact >= 44 && regular > compact && roomy > regular, JSON.stringify(run.spacing));
+      assert.equal(compact.height, 44);
+      assert.equal(regular.height, 44);
+      assert.ok(regular.size > compact.size && roomy.height > regular.height, JSON.stringify(run.spacing));
     }
   }
   await pick('density', 'compact');

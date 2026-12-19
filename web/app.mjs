@@ -4948,7 +4948,7 @@ function registerOneDossierWorkflow(view) {
         return;
       }
       caughtKey = key;
-      const page = caughtUpDossierPage(document, { title, count, choices, open });
+      const page = caughtUpDossierPage(document, { choices, open });
       if (!choices.next && caught?.isConnected && view.wheelhouse.visit)
         return view.wheelhouse.show(caught, page);
       if (caught?.isConnected) caught.replaceWith(page);
@@ -11162,6 +11162,7 @@ async function initialize() {
       const reached = keptToRead(light);
       if (outcomeReached !== reached) {
         outcomeReached = reached;
+        singleDossier?.wheelhouse?.refresh();
         paintPhoneForYou();
         for (const [id, entry] of messageEntries) {
           const item = feedMessages().get(id);
