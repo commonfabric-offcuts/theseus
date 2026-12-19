@@ -132,8 +132,17 @@ try {
     }
   }
   if (!failures.length && (!process.argv[3] || process.argv[3] === 'outside')) {
-    await checkOutsideSummary(browser);
-    console.log('Outside recipient name, warning and remove target passed at 390 and 320 px');
+    const measurements = [];
+    for (const owner of [undefined, 'W'.repeat(54)]) await checkOutsideRecipients(browser, owner, measurements);
+    await writeFile(join(output, 'outside.json'), JSON.stringify(measurements, null, 2));
+    assert.equal(measurements.length, 24);
+    for (const row of measurements) {
+      assert.ok(row.fits, JSON.stringify(row));
+      assert.equal(row.ellipsis, row.key.endsWith('-long'), JSON.stringify(row));
+      assert.equal(row.ownerEllipsis, row.key.endsWith('-long'), JSON.stringify(row));
+      if (row.selected && !row.key.includes('-1280-')) assert.ok(row.hintFits, JSON.stringify(row));
+    }
+    console.log('Outside recipients passed 24 picker checks including selection, plus eight phone removals');
   }
 } finally {
   await browser?.close();
@@ -152,37 +161,75 @@ for (const row of results) {
 for (let i = 0; i < results.length; i += 3) assert.notEqual(results[i].top, results[i + 1].top);
 if (results.length) console.log('Pencil To row passed', results.length, 'recipient checks');
 
-// An outside agent also has an OUTSIDE mark and owner. Neither can displace
-// the displayed name or the separate remove target in the phone's To row.
-async function checkOutsideSummary(browser) {
+// The picker and the selected summary use different markup. Exercise both
+// with the normal invite and with the longest owner allowed by the form.
+async function checkOutsideRecipients(browser, owner, measurements) {
   const server = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/outside_agent_1226.py']);
   const { control, exit, errors } = fixtureControl(server);
+  const recipient = owner ? owner + ' agent' : 'Gideon agent 1';
+  const ownerText = owner ? owner + '’s agent' : 'Gideon’s agent';
+  const name = recipient + ' · OUTSIDE · ' + ownerText;
   try {
     const { origin } = await control({ method: 'ready' });
-    const { id } = await control({ method: 'outside_invite', serial: 1 });
+    const { id } = await control({ method: 'outside_invite', serial: 1, owner_label: owner });
     await control({ method: 'outside_connect', agent_id: id });
-    for (const width of [390, 320]) {
+    for (const look of ['black', 'paper']) for (const width of [390, 320, 1280]) {
+      const key = [look, width, owner ? 'long' : 'short'].join('-'), phone = width < 761;
       const page = await browser.newPage({ viewport: { width, height: 844 },
-        hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+        hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
       page.setDefaultTimeout(5000);
       try {
+        await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
         await page.goto(origin + '/?topic=t1');
         await page.locator('body[data-ready=true]').waitFor();
-        for (const selector of ['#phone-note', '#inline-kind-message', '#inline-who-chip', '#inline-recipient-open'])
-          await page.locator(selector).tap();
-        const name = 'Gideon agent 1 · OUTSIDE · Gideon’s agent';
-        await page.locator('#inline-recipient-chips').getByRole('button', { name, exact: true }).tap();
-        await page.locator('#inline-recipient-done').tap();
+        const press = button => phone ? button.tap() : button.click();
+        if (phone) await press(page.locator('#phone-note'));
+        await press(page.locator('#inline-kind-message'));
+        await press(page.locator('#inline-who-chip'));
+        if (phone) await press(page.locator('#inline-recipient-open'));
+        const choice = page.locator('#inline-recipient-chips').getByRole('button', { name, exact: true });
+        for (const selected of [false, true]) {
+          assert.equal(await choice.getAttribute('title'), recipient);
+          assert.equal(await choice.getAttribute('aria-pressed'), String(selected));
+          assert.equal(await choice.locator('.outside-owner').textContent(), ownerText);
+          const layout = await choice.evaluate(button => {
+            const list = button.closest('.naming-sheet[open]') ? button.parentElement : button.closest('.audience');
+            const label = button.querySelector('.recipient-name'), tag = button.querySelector('.outside-tag');
+            const owner = button.querySelector('.outside-owner');
+            const box = button.getBoundingClientRect(), text = label.getBoundingClientRect();
+            const warning = tag.getBoundingClientRect(), attribution = owner.getBoundingClientRect();
+            return { nameWidth: text.width, tagWidth: warning.width, ownerWidth: attribution.width,
+              listWidth: list.clientWidth, scrollWidth: list.scrollWidth,
+              fits: list.scrollWidth <= list.clientWidth + 1 && button.scrollWidth <= button.clientWidth + 1 &&
+                text.width >= 32 && text.left >= box.left && text.right <= warning.left + 1 &&
+                warning.width > 0 && tag.innerText === 'OUTSIDE' && tag.scrollWidth <= tag.clientWidth + 1 &&
+                warning.right <= attribution.left + 1 && attribution.width > 0 && attribution.right <= box.right + 1,
+              ownerEllipsis: owner.scrollWidth > owner.clientWidth && getComputedStyle(owner).textOverflow === 'ellipsis',
+              ellipsis: label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow === 'ellipsis' };
+          });
+          measurements.push({ key, selected, ...layout });
+          if (selected) await page.screenshot({ path: join(output, key + '-picker.png') });
+          else await press(choice);
+        }
+        if (!phone) {
+          await press(choice);
+          assert.equal(await choice.getAttribute('aria-pressed'), 'false');
+          continue;
+        }
+        await press(page.locator('#inline-recipient-done'));
         const chip = page.locator('#inline-recipient-named').getByRole('group', { name, exact: true });
         await chip.scrollIntoViewIfNeeded();
-        await page.screenshot({ path: join(output, 'outside-' + width + '.png') });
+        await page.screenshot({ path: join(output, key + '-summary.png') });
         assert.ok(await chip.evaluate(chip => {
           const bounds = selector => chip.querySelector(selector).getBoundingClientRect();
           const label = bounds('.recipient-name'), mark = bounds('.outside-provenance'), remove = bounds('button');
           return label.width > 0 && mark.width > 0 && mark.right <= remove.left + 1 &&
             label.right <= remove.left + 1 && remove.right <= chip.parentElement.getBoundingClientRect().right + 1;
         }), 'the name, outside mark and remove target all fit at ' + width);
-        await chip.getByRole('button', { name: 'Remove Gideon agent 1', exact: true }).tap();
+        const hint = page.locator('#inline-composer .outside-writing-hint');
+        measurements.at(-1).hintFits = await hint.evaluate(node => node.scrollWidth <= node.clientWidth + 1 &&
+          node.getBoundingClientRect().right <= innerWidth + 1);
+        await chip.getByRole('button', { name: 'Remove ' + recipient, exact: true }).tap();
         await chip.waitFor({ state: 'detached' });
       } finally {
         await page.close();

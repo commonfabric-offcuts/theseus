@@ -1353,6 +1353,10 @@ dialog.reply-target-confirm{box-sizing:border-box;width:min(26rem,calc(100vw - 2
 .audience :is(.choice-chip,.chip):has(.recipient-name){min-width:0;max-width:100%}
 .recipient-actor{display:inline-flex;align-items:center;min-width:0;max-width:100%}
 .recipient-name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* Outside choices share the line between two names. Reserve room for the recipient and keep OUTSIDE whole. */
+.audience .choice-chip>.recipient-name+.outside-provenance{flex:none;max-width:60%}
+.audience .recipient-name+.outside-provenance>.outside-tag{flex:none}
+.audience .recipient-name+.outside-provenance>.outside-owner{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .audience .chip.unreachable:has(.reach){flex-wrap:wrap}
 .audience .chip>.recipient-actor+button{flex:none}
 .who-panel .audience input.name-filter{flex:0 1 9rem;width:9rem;border:1px dashed var(--line);border-radius:1.2rem;padding:.3rem .75rem;background:var(--paper)}
@@ -1508,8 +1512,7 @@ button.sent-file-tile:hover{border-color:var(--muted)}
   .who-panel .named-chips:where(:not(:empty):has(+.recipient-everyone:not([hidden]))){flex:1 1 6rem;max-width:max-content}
   .who-panel .named-chips:has(.outside-provenance){flex:0 1 100%;max-width:100%}
   .who-panel .named-chips .recipient-actor:has(.outside-provenance){flex-wrap:wrap}
-  .who-panel .named-chips .outside-provenance{white-space:normal;overflow-wrap:anywhere}
-  .who-panel .named-chips .outside-tag{flex:none}
+  .who-panel .named-chips .outside-provenance{min-width:0}
   .who-panel .someone{display:inline-flex;flex:none;align-items:center;padding:.2rem .8rem;border:1px dashed var(--line);border-radius:1.2rem;background:var(--paper);font-size:.85rem}
   dialog.naming-sheet:not([open]){display:none}
   .reader-end{display:flex;justify-content:center;gap:.5rem;margin:1.2rem 0 .2rem;white-space:normal;user-select:none;-webkit-user-select:none}
@@ -2583,6 +2586,7 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 .outside-writing-hint {
   display: block;
   width: fit-content;
+  overflow-wrap: anywhere;
   padding: .12em .42em;
   border-radius: .25em;
   color: var(--outside-ink);
