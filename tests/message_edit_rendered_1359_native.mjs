@@ -163,6 +163,28 @@ try {
       assert.equal(acts.filter(kind => kind === 'message.edit_open').length, 3);
       assert.equal(acts.filter(kind => kind === 'message.edit').length, 1);
       assert.equal(acts.filter(kind => kind === 'message.edit_close').length, 1);
+      // Repainting Markdown replaces the native selection. A long draft
+      // must still show the caret after an insertion and after reopening.
+      const checkVisibleCaret = async () => {
+        const place = await field.evaluate(async el => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const rect = getSelection().getRangeAt(0).getBoundingClientRect();
+          return { top: rect.top, bottom: rect.bottom, height: innerHeight,
+            visible: el.contains(document.elementFromPoint(rect.x, rect.y + rect.height / 2)) };
+        });
+        assert.ok(place.visible && place.top >= 0 && place.bottom <= place.height + 1, JSON.stringify(place));
+      };
+      await open();
+      const more = '\nA second stop on the way.'.repeat(38);
+      await page.keyboard.insertText(more);
+      await checkVisibleCaret();
+      await field.press('Escape');
+      await field.waitFor({ state: 'detached' });
+      await open();
+      assert.equal(await value(), picked + 'today' + more);
+      await checkVisibleCaret();
+      await field.press('Escape');
+      await field.waitFor({ state: 'detached' });
       assert.deepEqual(problems, []);
       console.log(key, 'passed', acts.join(' '));
     } catch (error) {

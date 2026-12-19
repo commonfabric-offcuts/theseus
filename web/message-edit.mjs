@@ -17,7 +17,9 @@
 //   take an edit of this message from this person now;
 // - empty: Save is off while a message with no images is blank.
 // Saved, Cancel, Use saved and words saved unchanged end it (done).
+import { afterPaint } from './after-paint.mjs';
 import { glyph } from './glyphs.mjs';
+import { revealSelection } from './reveal.mjs';
 import { renderedInput } from './rendered-input.mjs';
 import { onMac, WritingInput } from './writing-input.mjs';
 import { MentionPick } from './mention-pick.mjs';
@@ -115,8 +117,24 @@ export class MessageEdit {
       field.addEventListener('keydown', event => {
         if (!event.defaultPrevented && !field.composing) input.writingKey(event);
       });
-      field.addEventListener('input', () => this.mentions.update());
-      field.addEventListener('select', () => { if (this.mentions.open) this.mentions.update(); });
+      // A rendered replacement can leave the caret offscreen. Wait for
+      // the feed's resize observers to settle before scrolling the range.
+      const reveal = () => {
+        this.cancelReveal ??= afterPaint(doc.defaultView, () => {
+          this.cancelReveal = null;
+          const selection = doc.getSelection();
+          if (doc.activeElement !== field || field.composing || !selection?.isCollapsed ||
+              !field.contains(selection.focusNode)) return;
+          const range = selection.getRangeAt(0);
+          let rect = range.getBoundingClientRect();
+          // A blank line has a decorated break and no text box.
+          if (!rect.height) rect = range.startContainer.childNodes[range.startOffset]?.getBoundingClientRect?.();
+          if (rect?.height) return () => revealSelection(field, { selectionRect: rect, margin: 0,
+            bottomGap: 8, viewport: doc.defaultView.visualViewport });
+        });
+      };
+      field.addEventListener('input', () => { this.mentions.update(); reveal(); });
+      field.addEventListener('select', () => { if (this.mentions.open) this.mentions.update(); reveal(); });
     } else {
       this.field = node('textarea', 'message-edit-field');
       this.field.id = 'message-edit-field';
@@ -187,6 +205,7 @@ export class MessageEdit {
     this.paint();
   }
   dispose() {
+    this.cancelReveal?.();
     this.mentions?.dispose();
     this.field.dispose?.();
   }
