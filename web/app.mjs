@@ -4911,14 +4911,13 @@ function registerOneDossierWorkflow(view) {
     return receipt.result.cleared_new?.through;
   };
 
-  let replyRoot = null, replyOpening = null, caught, caughtKey, dockDrafts = false;
+  let replyRoot = null, replyOpening = null, caught, caughtKey, loading, dockDrafts = false;
   const open = id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); };
   view.wheelhouse = new TopicWheelhouse({
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
     bootstrap, topicId, viewer: bootstrap.actor, open, read: readRecordCover, nameOf: displayActor,
     openDock: opener => openDossiers.open(openDossiers.heading, opener),
-    current: () => target() && view.enabled && !view.root && !feed.noticePage,
-    openDock: opener => openDossiers.open(openDossiers.heading, opener),
+    current: () => target() && view.enabled && !view.root && !feed.noticePage && !view.loading,
     pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
     context: () => ({ topic, title: topicDisplayTitle(topic), target: views.outcomeTarget,
       participants: views.participants, rows: workflow.rows(),
@@ -4985,6 +4984,7 @@ function registerOneDossierWorkflow(view) {
 
   const workflow = new OneDossierWorkflow({
     view, topic: topicId, queue: oneDossierQueueFor(document, bootstrap), clearNew,
+    resumeSelection: () => startSingleDossier({ serial: landingSerial }),
     prepareLayout: root => {
       if (root && !target()) return;
       if (root && (newAbove.size || newBelow.size) && [...newAbove, ...newBelow.keys()].some(id =>
@@ -5072,6 +5072,9 @@ function registerOneDossierWorkflow(view) {
       if (choices && selected && !feed.noticePage && !workflow.pendingDeparture &&
           (!root || !view.canCenter(selected, view.inspectingKept))) {
         const same = workflow.sameSelection();
+        // Capture readiness with the choices. The first list can finish
+        // while a pending fold holds this callback.
+        const needsSelection = choices.next || !view.dock.hasFullRows;
         feed.chain.then(() => {
           if (!same() || !workflow.centered(selected) || workflow.pendingDeparture || feed.noticePage ||
               feed.trashPending(selected, 'stack.aside', 'aside') || feed.trashPending(selected, 'stack.trash', 'trashed') ||
@@ -5079,10 +5082,21 @@ function registerOneDossierWorkflow(view) {
           const stack = feed.stackFor(selected);
           if (feed.holdingDoneChoice(selected) || stack && positionOf(stack)?.showingDoneAnswer) return;
           view.clear();
-          if (choices.next && !view.pendingJump) run(() => startSingleDossier());
+          if (needsSelection && !view.pendingJump) run(() => startSingleDossier());
         });
       }
-      if (!choices || view.root || feed.noticePage) {
+      const waiting = choices && !view.root && !feed.noticePage && view.loading;
+      if (!waiting) {
+        loading?.remove();
+        loading = null;
+      } else if (!loading?.isConnected) {
+        loading = document.createElement('section');
+        loading.className = 'one-dossier-loading';
+        loading.setAttribute('role', 'status');
+        loading.textContent = 'Loading dossier…';
+        $('messages').insertBefore(loading, $('new-message-sheet'));
+      }
+      if (!choices || view.root || feed.noticePage || waiting) {
         view.wheelhouse.clear();
         caught?.remove();
         caught = null;
@@ -9016,7 +9030,7 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
     serial === landingSerial && access === listAccessEpoch && still();
   if (!current() || !root) return false;
   if (view.root === root) stackFeed?.singleDossierWorkflow?.restoreSource();
-  if (root === NOTICE_DOCK_ROOT) return openDockNotices({ restorePrevious: false });
+  if (root === NOTICE_DOCK_ROOT) return openDockNotices({ restorePrevious: false, serial });
   // A resident selection reaches its paint in the click's own turn.
   const prepared = prepareSingleDossier(root, current);
   if (!(prepared === true || await prepared) || !current()) return false;
@@ -9077,7 +9091,10 @@ function paintSingleDossier({ modeChanged = false } = {}) {
     freshness?.request();
   }
   // Keep the row and its counts together at the old position until landing.
-  if (!stackFeed?.singleDossierWorkflow?.promotingSwipe) openDossiers.setCurrent(root ?? null, true);
+  const workflow = stackFeed?.singleDossierWorkflow;
+  if (!workflow?.promotingSwipe && !(workflow?.promotingArchive &&
+      workflow.defer('current', () => openDossiers.setCurrent(singleDossier.root ?? null, true))))
+    openDossiers.setCurrent(root ?? null, true);
   if (!stackFeed) return;
   if (root) stackFeed.state.waiting.delete(root);
   const refreshArrivals = root !== stackFeed.singleDossierRoot && singleDossier.enabled &&
@@ -9095,17 +9112,33 @@ function paintSingleDossier({ modeChanged = false } = {}) {
   }
 }
 
-async function startSingleDossier({ serial = ++landingSerial, saved = null, explicit = null, current = () => true } = {}) {
+async function startSingleDossier({ serial = ++landingSerial, saved = null, explicit = null, current = () => true,
+  openingPage = null } = {}) {
   const access = listAccessEpoch;
   const still = () => singleDossier.enabled && canReadOpenDossiers() && serial === landingSerial && access === listAccessEpoch && current();
   const whenVisible = () => document.addEventListener('visibilitychange', () => {
     if (still()) run(() => startSingleDossier({ serial, saved, explicit, current }));
   }, { once: true });
   if (document.visibilityState !== 'visible') { whenVisible(); return; }
-  const loaded = await openDossiers.loadFullRows();
-  if (!still()) return;
-  if (document.visibilityState !== 'visible') { whenVisible(); return; }
-  await singleDossier.restore(loaded, { still, serial, explicit, saved });
+  const view = singleDossier;
+  const visit = view.starting = Symbol();
+  view.notify();
+  try {
+    // setSingleDossierMode already queued a full read after paint. A
+    // resident selection need not wait for every page of the right rail.
+    const held = view.openingRoot(openingPage, { explicit, saved });
+    if (held && still() && await view.openRestored(held, { still, serial, explicit, saved })) return;
+    if (!still()) return;
+    const loaded = await openDossiers.loadFullRows();
+    if (!still()) return;
+    if (document.visibilityState !== 'visible') { whenVisible(); return; }
+    await view.restore(loaded, { still, serial, explicit, saved });
+  } finally {
+    if (view.starting === visit) {
+      view.starting = null;
+      view.notify();
+    }
+  }
 }
 
 async function refreshDossierViewPreference() {
@@ -9412,7 +9445,7 @@ function admitDockNoticeCards(pages, roots, windowReadStart) {
   return true;
 }
 
-async function openDockNotices({ restorePrevious = true } = {}) {
+async function openDockNotices({ restorePrevious = true, serial = ++landingSerial } = {}) {
   const dock = openDossiers, feed = feedOf(), paging = views.dossierPaging;
   if (feed.noticePage) {
     const header = feed.noticePage.header;
@@ -9420,7 +9453,7 @@ async function openDockNotices({ restorePrevious = true } = {}) {
     header.scrollIntoView({ block: 'start', behavior: 'instant' });
     return true;
   }
-  const serial = ++landingSerial, access = listAccessEpoch;
+  const access = listAccessEpoch;
   const current = () => dock === openDossiers && feed === stackFeed && serial === landingSerial && openDossierPage(paging, access);
   try {
     const rows = await dock.loadNoticeRows();
@@ -9906,7 +9939,7 @@ async function landUnreadMessage(wanted, { root: dossier = null, still = () => t
 // line follows it only to show more unread; placed afresh (the person's
 // explicit Mark read) it goes wherever it is. Settles
 // true when it was read, false when it was not, as the marks do.
-function loadUnread(openingTrigger) {
+function loadUnread(openingTrigger, windows) {
   if (!views || topicUnavailable) return Promise.resolve(true);
   if (authorityReviewPending()) return Promise.resolve(false);
   const source = views, paging = source.dossierPaging, accessEpoch = listAccessEpoch;
@@ -9936,7 +9969,7 @@ function loadUnread(openingTrigger) {
         }
         if (changed) paintNewBelow();
       }
-      openDossiers?.invalidate();
+      if (!openDossiers?.archiveReadingCurrent(answer, openingTrigger, windows)) openDossiers?.invalidate();
       if (paging && current()) paintAgentAttention(answer.agent_attention, paging, answer.commit_seq);
       await stackFeed?.shelf?.trash?.refreshUnread();
     }
@@ -10301,7 +10334,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       return registry.parkAuthority(binding, failure.code);
     }, denied: checkAvailability,
     rebuild: async (_read, current) => { if (current()) for (const item of refreshKeys()) freshness.invalidate(item.key, item.version, true); },
-    refresh: async (key, version, read, current) => {
+    refresh: async (key, version, read, current, actsVersion) => {
       if (key === 'wheelhouse') { singleDossier?.wheelhouse?.refresh(); return true; }
       if (key === 'dossier_view') {
         const answer = checkedView(await read('capabilities', {}), bootstrap.instance_id);
@@ -10335,7 +10368,12 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
         }
         return result !== false;
       }
-      if (key === 'topic' || key === 'acts' || key === 'dossier_move' && version > 0 ||
+      if (actsVersion && stackFeed?.singleDossierWorkflow?.flight) {
+        await stackFeed.singleDossierWorkflow.flight;
+        if (!current()) return false;
+      }
+      if ((key === 'topic' || key === 'acts') && !openDossiers?.archivedChange(topic.id, actsVersion) ||
+          key === 'dossier_move' && version > 0 ||
           /^(whisper|edit|removal|reaction|question|withdrawal):/.test(key)) openDossiers?.invalidate();
       if (key === 'topic_links') { topicSharedLinks?.refresh(); return true; }
       if (key === 'availability') { await checkAvailability(read, current, false); return true; }
@@ -12125,9 +12163,27 @@ async function initialize() {
     if (singleDossier?.enabled) {
       const serial = landingSerial, access = listAccessEpoch;
       const still = () => singleDossier.enabled && canReadOpenDossiers() && serial === landingSerial && access === listAccessEpoch;
-      if (atUnread || atLatest || route.act || atWaiting) return;
+      if (route.act) return;
+      // A prefetched opening can predate an Archive or Trash on another device.
+      const commit = opening?.commit ?? messageAnswer.commit_seq;
+      const fresh = () => Number.isSafeInteger(commit) && commit >= Math.max(bootstrap.transport?.live?.seq ?? 0, latestContentCommit());
+      if (atUnread || atLatest || atWaiting) {
+        if (!atLatest || result.summary.latest_message_id) singleDossier.arriving = still;
+        // Sidebar rows can address a particular question or unread message.
+        // Draw its folder now. The normal landing still owns focus, read
+        // marks, and scrolling to the exact card after writing recovers.
+        const message = atUnread ? views.oldestUnread?.id : atLatest ? result.summary.latest_message_id :
+          anchored ?? firstActiveQuestionOf(topic, bootstrap.actor);
+        const root = views.messages.get(message)?.stack_position?.root_id;
+        if (root && still() && fresh() && document.visibilityState === 'visible' &&
+            !(atWaiting && topic.asks?.some(ask => ask.message_id === message && ask.checking)) &&
+            singleDossier.openingRoot(messageAnswer, { explicit: root }))
+          await singleDossier.open(root, { restore: false, focus: false, still, serial });
+        return;
+      }
       const explicit = anchored ? anchoredSource?.dossier?.root_id ?? await dossierRootForMessage(anchored) : null;
-      if (still()) await startSingleDossier({ serial, saved: hasSavedPlace ? place : null, explicit });
+      if (still()) await startSingleDossier({ serial, saved: hasSavedPlace ? place : null, explicit,
+        openingPage: fresh() ? messageAnswer : null });
       return;
     }
     if (!dossierPaging || anchored || pageAnchor || route.act || atUnread || atLatest || notebookReturning()) return;
@@ -12324,24 +12380,34 @@ async function initialize() {
   // message in the Reader; the address then names the page alone, as any does.
   // This run's first marks read establishes what its reading act may clear.
   // The older pages begin only after that baseline, as on a card already shown.
+  const finishDossierArrival = () => {
+    if (!singleDossier?.arriving) return;
+    singleDossier.arriving = null;
+    singleDossier.notify();
+  };
   finishWritingArrival = () => {
     finishWritingArrival = null;
     // Recovery can finish after the outline has already landed another choice.
     const still = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
     if (!still()) {
+      finishDossierArrival();
       if (!retired) void linkedWriting?.();
       if (openingPeopleLink && !retired && !topicUnavailable) shell.rename(route, location.hash);
       finishLinkedOpening();
       return;
     }
     writeTopicOnArrival({ route, topic, registry, shell, field: pickTopicAgents ? null : inline.field, current: still });
-    const landOnUnread = () => {
-      if (!still()) return;
-      // Pressing the unread count in the phone drawer closes it like any move.
-      if (shell.drawer?.isOpen()) shell.drawer.close();
-      if (!views.oldestUnread && singleDossier?.enabled)
-        return startSingleDossier({ serial: arrivalNavigation, current: still });
-      return landUnreadMessage(views.oldestUnread, { still });
+    const landOnUnread = async () => {
+      try {
+        if (!still()) return;
+        // Pressing the unread count in the phone drawer closes it like any move.
+        if (shell.drawer?.isOpen()) shell.drawer.close();
+        if (!views.oldestUnread && singleDossier?.enabled)
+          return await startSingleDossier({ serial: arrivalNavigation, current: still });
+        return await landUnreadMessage(views.oldestUnread, { still });
+      } finally {
+        finishDossierArrival();
+      }
     };
     if (atUnread) run(() => firstReading.then(landOnUnread));
     if (atLatest && result.summary.latest_message_id) {
@@ -12349,14 +12415,14 @@ async function initialize() {
       const current = () => still() && gesture === readingGesture;
       run(() => firstReading.then(() => {
         if (current()) return landOnMessage(result.summary.latest_message_id, { serial: arrivalNavigation, current });
-      }));
+      }).finally(finishDossierArrival));
     }
     if (anchored && anchoredLand) {
       run(async () => {
         const arrival = menuArrival && consumeMenuRoute(menuArrival);
         if (atWaiting) {
-          await firstReading;
-          if (!still() || !await landOnTopicWait(anchored, arrivalNavigation)) return;
+          if (!await firstReading.then(() => still() && landOnTopicWait(anchored, arrivalNavigation))
+            .finally(finishDossierArrival)) return;
         } else if (!await landOnMessage(anchored, { dossier: anchoredDossier,
           question: anchoredLand === 'question', exact: anchoredLand === 'question', source: anchoredSource })) return;
         if (retired || topicUnavailable) return;
@@ -12393,7 +12459,7 @@ async function initialize() {
         } finally { void linkedWriting?.(); finishLinkedOpening(); }
       });
     } else if (atWaiting) {
-      run(() => firstReading.then(() => still() && landOnTopicWait(null, arrivalNavigation)));
+      run(() => firstReading.then(() => still() && landOnTopicWait(null, arrivalNavigation)).finally(finishDossierArrival));
     } else if (!pageAnchor && notebookReturning()) {
       // Back from a reply stack in another topic, by the way back its Reader showed.
       notebookSheetOf().resume();
@@ -12765,7 +12831,7 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
     const dirty = full || !batch ? null : batch.dirty;
     full = false;
     try {
-      if (!dirty || dirty.size) owed = await load(dirty, outlineReturn && dirty !== null, openingTrigger) === false;
+      if (!dirty || dirty.size) owed = await load(dirty, outlineReturn && dirty !== null, openingTrigger, batch?.windows) === false;
       else owed = Boolean(outlineReturn) && await changes.notify(dirty, true) === false;
     }
     finally { if (!dirty && owed) full = true; }
