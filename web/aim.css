@@ -2326,6 +2326,7 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   }
   /* Keep the reload row measurable so the same offer can return on resize. */
   .toast-tray[data-defer-reload] > [data-reload] { visibility:hidden; }
+  .toast-tray[data-defer-reload] > [data-reload]:not(:only-child) { position:absolute; bottom:0; }
   .toast-tray[data-defer-reload]:has(> [data-reload]:only-child) { pointer-events:none; }
   .toast-tray { justify-items:stretch; }
   .toast-tray:not([data-local]):has(> [data-reload]) {

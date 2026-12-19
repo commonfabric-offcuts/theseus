@@ -187,6 +187,22 @@ try {
               control.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
           });
         }), 'Send and the draft are in reach together without scrolling the composer');
+        // A deferred update must not push a timed Undo out of the tray.
+        await page.evaluate(async () => {
+          const entry = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
+          const { offerMove } = await import(new URL('draft-move.mjs', entry).href);
+          window.undone = false;
+          offerMove({ doc: document }, ['Quote'], () => (window.undone = true));
+        });
+        await settle();
+        const undo = sheet.locator('.draft-move-notice button');
+        assert.ok(await undo.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return [r.top + 1, r.bottom - 1].every(y =>
+            el.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+        }), 'Undo is immediately reachable beside a pending update');
+        await undo.tap();
+        assert.ok(await page.evaluate(() => window.undone));
       } else {
         assert.ok(await notice.evaluate(el => [...el.querySelectorAll('a,button')].every(control => {
           const r = control.getBoundingClientRect();
