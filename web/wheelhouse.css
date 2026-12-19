@@ -178,8 +178,16 @@
 .wh-key-birth::before { width: 2px; height: 10px; background: var(--muted); }
 .wh-counts { display: grid; gap: 6px; }
 .wh-counts .wh-box { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; }
-.wh-counts b { display: block; min-width: 44px; font-size: 1.375rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.wh-counts span { font-size: .71875rem; color: var(--muted); }
+.wh-counts b {
+  display: block;
+  flex: none;
+  min-width: 44px;
+  white-space: nowrap;
+  font-size: 1.375rem;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.wh-counts span { min-width: 0; font-size: .71875rem; color: var(--muted); }
 
 .wheelhouse h4 { display: flex; align-items: center; gap: 8px; margin: 18px 0 8px; }
 .wheelhouse h4::after { content: ""; flex: 1; height: 1px; background: var(--line); }
