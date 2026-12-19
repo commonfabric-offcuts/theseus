@@ -740,11 +740,25 @@ The isolated editor in `web/rendered-input.mjs` draws an Editor draft with
 Call `renderedInput(host, draft)` on a dedicated element and give the returned
 field to `WritingInput`. The field's value and selection use the original
 Markdown and UTF-16 offsets, just like a textarea. The DOM only supplies
-selection boundaries. The field cancels browser edits, changes the source,
-restores the selection and emits one input so the usual Editor path owns
-the draft. Named links are indivisible. Display rules and change marks stay
-out of the drawing. Call `field.dispose()` when the host goes away.
+selection boundaries. For regular typing the field cancels the browser edit,
+changes the source, restores the selection and emits one input so the
+usual Editor path owns the draft. Named links are indivisible. Display
+rules and change marks stay out of the drawing. Call `field.dispose()` when
+the host goes away.
 
 Run `tests/rendered_input_native.mjs` in Chromium and WebKit to exercise the
-field without a live card or a server. Undo history and composition have
-separate slices and are outside this fixture's contract.
+field without a live card or a server. During composition the browser owns
+the provisional drawing. The field keeps the original Markdown and selection
+until the keyboard confirms a phrase. Confirmation passes one edit through
+the same path as typing. Cancellation restores the original selection.
+Dictation and autocorrect can supply a replacement range independent of
+the visible selection. Only plain text enters the draft.
+
+The native fixture drives Chromium's composition protocol and replays input
+events in both engines. When the in-place card editor reaches Dev, repeat
+these checks in Safari on a physical iPhone. Select a word inside bold text
+and replace it with Japanese, then Chinese. Cancel a third conversion.
+Dictate a phrase after the bold text and accept an autocorrection. Compare
+each result with direct typing, recording the Markdown and UTF-16 caret
+before and after. Confirm that one Undo restores the original text and
+selection and Redo restores the committed phrase. Repeat the sequence.

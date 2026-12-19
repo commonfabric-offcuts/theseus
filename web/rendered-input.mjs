@@ -184,8 +184,11 @@ export function renderedInput(field, {body = '', caret} = {}) {
   let units = draw(field, body);
   let saved = bounds(body, units, caret?.start ?? body.length, caret?.end ?? body.length);
   let restored = null;
+  let composing = null, pending = null;
 
   function selection() {
+    // The live DOM can contain unmapped text until the keyboard finishes.
+    if (composing || pending) return null;
     const selection = doc.getSelection();
     if (!selection?.rangeCount || !field.contains(selection.anchorNode) ||
         !field.contains(selection.focusNode)) return null;
@@ -204,7 +207,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   }
 
   function restore() {
-    if (doc.activeElement !== field) return;
+    if (composing || pending || doc.activeElement !== field) return;
     const {start, end} = saved;
     const range = caretRangeOf(field, start);
     if (start !== end) {
@@ -224,6 +227,8 @@ export function renderedInput(field, {body = '', caret} = {}) {
   }
 
   function replace(text, start, end, caret) {
+    // A draft replacement invalidates any outstanding native edit.
+    composing = pending = null;
     const value = field.value, range = bounds(value, units, start, end);
     const body = value.slice(0, range.start) + text + value.slice(range.end);
     const at = caret ?? range.start + text.length;
@@ -262,11 +267,28 @@ export function renderedInput(field, {body = '', caret} = {}) {
     field.dispatchEvent(new view.InputEvent('input', {bubbles: true, inputType: type, data: text || null}));
   }
 
+  const plainText = event => event.dataTransfer?.getData('text/plain') || event.data;
+
   field.addEventListener('beforeinput', event => {
-    event.preventDefault();
-    if (!event.cancelable) return;
     const type = event.inputType ?? '';
     const target = event.getTargetRanges?.()[0];
+    if (composing) {
+      // A keyboard can reconvert a word behind the caret. Only the first
+      // target still refers to our drawing. Later ones select provisional text.
+      if (composing.first && composing.range.start === composing.range.end && target && !target.collapsed) {
+        composing.range = read(target) ?? composing.range;
+      }
+      composing.first = false;
+      if (type === 'insertFromComposition') composing.final = plainText(event);
+      return;
+    }
+    event.preventDefault();
+    pending = null;
+    // The final insertion can also arrive after compositionend.
+    if (type === 'insertFromComposition' || type === 'deleteCompositionText') return;
+    const insertion = type === 'insertText' || type === 'insertReplacementText' ||
+      type === 'insertFromDictation' || type === 'insertFromPaste';
+    if (!event.cancelable && !insertion) return;
     // Browsers can canonicalize a caret after **bold** to the end of
     // its text node, inside the marks. Only take an expanded target when
     // the operation itself selects words (e.g. word deletion or correction).
@@ -276,12 +298,16 @@ export function renderedInput(field, {body = '', caret} = {}) {
     // Chromium sends a collapsed delete target at the edge of the
     // drawing. There is no character there, even if Markdown marks remain.
     if (collapsed && target?.collapsed && type.startsWith('delete')) return;
-    const range = target && !target.collapsed && (collapsed || type === 'insertReplacementText')
+    const range = target && !target.collapsed &&
+      (collapsed || type === 'insertReplacementText' || type === 'insertFromDictation')
       ? read(target) : current;
     if (!range) return;
-    if (type === 'insertText' || type === 'insertReplacementText' || type === 'insertFromPaste') {
-      const text = event.dataTransfer?.getData('text/plain') ?? event.data;
-      if (text) apply(type, text, range);
+    if (insertion) {
+      const text = plainText(event);
+      if (!event.cancelable) {
+        saved = current;
+        pending = {type, range, text};
+      } else if (text) apply(type, text, range);
     } else if (type === 'insertParagraph' || type === 'insertLineBreak') {
       apply(type, '\n', range);
     } else if (type.startsWith('delete')) {
@@ -299,20 +325,30 @@ export function renderedInput(field, {body = '', caret} = {}) {
     }
   }, {signal});
 
-  // Some native edits (notably composition) cannot be canceled. Do not
-  // pass provisional DOM mutations to the draft as regular typing. E3
-  // will commit composed text from the composition's original range.
-  let composing = false;
-  function redraw() {
+  // Native changes may have removed the marked nodes that inlineEdit
+  // needs. Restore the original source spans and selection before applying
+  // one edit. An empty compositionend cancels even after a nonempty preview.
+  function finishNative(edit, text) {
+    composing = pending = null;
     units = draw(field, field.value);
     restore();
+    if (edit && text) apply(edit.type, text, edit.range);
   }
-  field.addEventListener('compositionstart', () => { composing = true; }, {signal});
-  field.addEventListener('compositionend', () => { composing = false; redraw(); }, {signal});
+  field.addEventListener('compositionstart', () => {
+    if (composing) return;
+    pending = null;
+    // Chromium can select a word for reconversion before compositionstart.
+    // Keep the draft's saved caret separate for cancellation and Undo.
+    composing = {type:'insertFromComposition', range:read() ?? saved, first:true};
+  }, {signal});
+  field.addEventListener('compositionend', event => {
+    if (composing) finishNative(composing, event.data || composing.final);
+  }, {signal});
   field.addEventListener('input', event => {
-    if (!event.isTrusted) return;
+    if (!composing && !pending && !event.isTrusted) return;
     event.stopImmediatePropagation();
-    if (!composing) redraw();
+    if (composing) return;
+    finishNative(pending, pending?.text || plainText(event));
   }, {capture: true, signal});
 
   field.addEventListener('paste', event => {
@@ -340,6 +376,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   field.addEventListener('mousedown', placeLink, {capture: true, signal});
   field.addEventListener('click', placeLink, {capture: true, signal});
   field.addEventListener('keydown', event => {
+    if (composing || event.isComposing || event.keyCode === 229) return;
     if (selectAllKey(event, onMac(view.navigator))) {
       event.preventDefault();
       setSelectionRange(0, field.value.length);
@@ -348,7 +385,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   field.addEventListener('focus', restore, {signal});
   doc.addEventListener('selectionchange', () => {
     const range = selection();
-    if (composing || !range || sameRange(restored, range)) return;
+    if (!range || sameRange(restored, range)) return;
     const next = read(range);
     if (!next) return;
     saved = next;
