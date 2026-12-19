@@ -1492,10 +1492,11 @@ export class WikiPageFrame {
     if (this.commentDeadline && !await this.canPaintWikiList(this.commentDeadline.root, current)) return true;
     status.remove();
     view.page = this.page;
-    const sectionFacts = await view.update(answer, Boolean(cursor), current, backgroundRead, today);
+    const sectionFacts = view.update(answer, Boolean(cursor), current, backgroundRead, today);
+    if (!cursor) void this.commentDeadline?.load(scope, sectionFacts);
+    await sectionFacts;
     if (current()) {
       if (cursor) this.sectionRowPages += 1;
-      else void this.commentDeadline?.load(scope, sectionFacts);
       this.restoreFactOpener(list, opener);
       finishPaint(timing, 'wiki_content_dom');
     }

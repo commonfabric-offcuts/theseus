@@ -10,7 +10,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [output, engine] = process.argv.slice(2);
 const browsers = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['wiki-table-view.mjs', 'wiki-page-frame.mjs', 'wiki-research-sections.mjs']);
+const build = pencilBuild(['wiki-table-view.mjs', 'wiki-page-frame.mjs', 'wiki-research-sections.mjs', 'wiki-comment-deadline.mjs']);
 const words = 'Eelgrass shelters young fish at low tide.';
 const source = { kind: 'url', ref: 'https://example.org/survey/low-tide', label: 'Low tide survey' };
 await mkdir(output, { recursive: true });
@@ -132,6 +132,67 @@ try {
       await page.close();
     }
   }
+
+  // More rows can finish before the independent fact read supplies the deadline.
+  for (let i = 1; i <= 18; i++) {
+    await command('knowledge.wiki_page_create', { wiki_id: wiki }, {
+      name: 'Survey point ' + i, kind: 'Place', allow_duplicate: false, instructions: '', attachments: [], photo_ref: null,
+    });
+  }
+  const comment = await command('knowledge.add', { topic_id: 't1' },
+    { subject: 'Survey', words: 'Send a note to the survey crew.', sources: [] });
+  const date = (Math.floor(Date.now() / 86400000) + 5) * 86400000;
+  await command('knowledge.place', { fact_id: comment.fact_id },
+    { page_id: home, section: scope.section, field: 'You can', date_ms: date }, { fact_revision: comment.fact_revision });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(7500);
+  await page.goto(origin + '/?topic=t1');
+  await page.getByRole('tab', { name: /^Knowledge/ }).click();
+  const panel = page.locator('#topic-knowledge');
+  const overview = panel.locator('.research-home');
+  const frame = panel.locator('.wiki-page-frame');
+  const checkPaging = async (host, open, surface) => {
+    const isFacts = request => {
+      if (new URL(request.url()).pathname !== '/api/view') return false;
+      const { name, args } = request.postDataJSON();
+      return name === 'knowledge_page' && args.page_id === home && args.section === scope.section;
+    };
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const hold = async route => {
+      if (isFacts(route.request())) await gate;
+      await route.continue().catch(() => {});
+    };
+    await page.route('**/api/view', hold);
+    const links = host.getByRole('table').locator('[data-page-id]');
+    const sentence = host.locator('.wiki-table-sentences [data-fact-id="' + comment.fact_id + '"]');
+    const deadline = host.locator('.wiki-comment-deadline').getByRole('button', { name: /^You can comment until / });
+    try {
+      await Promise.all([page.waitForRequest(isFacts), open.click()]);
+      const more = host.getByRole('button', { name: 'More rows', exact: true });
+      await more.waitFor();
+      assert.equal(await links.count(), 20);
+      await more.click();
+      await links.nth(20).waitFor();
+      assert.equal(await sentence.count(), 0);
+      assert.equal(await deadline.count(), 0);
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: 'wait' });
+    }
+    await sentence.waitFor();
+    await deadline.waitFor();
+    assert.equal(await deadline.getAttribute('data-fact-id'), comment.fact_id);
+    assert.equal(await links.count(), 21);
+    await deadline.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, engine + '-' + surface + '-deadline.png') });
+    console.log(engine, surface, 'deadline and sentence appeared after paging to 21 rows');
+  };
+  await checkPaging(overview.locator('[data-section="Sites"]'),
+    panel.getByRole('button', { name: 'Tidal ecology Learns', exact: true }), 'home');
+  await overview.getByRole('button', { name: 'All facts and notes on this page ›', exact: true }).click();
+  await checkPaging(frame, frame.getByRole('tab', { name: 'Sites', exact: true }), 'page');
+  await page.close();
 } finally {
   await browser?.close();
   fixture.stdin.end();
