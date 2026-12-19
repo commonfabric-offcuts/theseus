@@ -439,7 +439,10 @@ several members share a display name, choose the person in To. Handles
 and names match without regard to case. An @word can contain letters,
 digits, underscores, periods and hyphens. A final period ends the mention.
 Mentions in inline code, fenced code and quoted lines leave To as it was.
-The composer can help resolve an unmatched or ambiguous leading @word.
+While the picker offers matches for a leading @word under the caret, the
+composer holds back the unmatched-name warning. If the word is unresolved,
+the warning returns when you leave it, dismiss the picker or press Send.
+A shared name still prompts you to choose the person in To.
 
 With someone named, the composer offers Ask by default. A reply keeps its
 usual way of choosing Ask, Tell or Whisper (docs/whispers.md).

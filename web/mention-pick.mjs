@@ -35,13 +35,19 @@ function mentionToken({ id, name, preferName }, members, allowOpaqueId, reserveB
 }
 
 export class MentionPick {
-  constructor({field, members, admits, insert, broadcast, allowOpaqueId = false}) {
-    Object.assign(this, {field, members, admits, insert, broadcast, allowOpaqueId});
+  constructor({field, members, admits, insert, broadcast, allowOpaqueId = false, onQueryChange}) {
+    Object.assign(this, {field, members, admits, insert, broadcast, allowOpaqueId, onQueryChange});
     this.active = 0; this.query = null; this.list = null; this.listeners = [];
     const on = (type, handler, capture = false) => {
       field.addEventListener(type, handler, capture); this.listeners.push([type, handler, capture]);
     };
     on('click', () => this.update());
+    // Composers also need to restore the warning when the caret moves
+    // without a click or keyup. Leave standalone pickers alone.
+    if (onQueryChange) on('selectionchange', () => {
+      if (this.open && (field.selectionStart !== field.selectionEnd ||
+          field.selectionStart !== this.query.start + 1 + this.query.filter.length)) this.update();
+    });
     on('keyup', event => { if (['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) this.update(); });
     on('blur', event => { if (!this.list?.contains(event.relatedTarget)) this.close(); });
     on('compositionstart', () => { this.composing = true; this.close(); });
@@ -136,6 +142,7 @@ export class MentionPick {
     this.field.setAttribute('aria-autocomplete', 'list');
     if (this.active >= 0) this.field.setAttribute('aria-activedescendant', `${this.list.id}-${this.active}`);
     else this.field.removeAttribute('aria-activedescendant');
+    this.onQueryChange?.();
     rows[this.active]?.scrollIntoView?.({block:'nearest'});
   }
   close() {
@@ -146,6 +153,7 @@ export class MentionPick {
     this.chosenByArrow = false;
     if (!this.list) return;
     this.list.hidden = true; this.list.replaceChildren();
+    this.onQueryChange?.();
     if (this.field.getAttribute('aria-controls') === this.list.id) {
       for (const attribute of ['aria-controls','aria-activedescendant','aria-autocomplete']) this.field.removeAttribute(attribute);
       this.field.setAttribute('aria-expanded', 'false');
