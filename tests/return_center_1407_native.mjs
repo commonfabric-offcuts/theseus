@@ -122,33 +122,50 @@ try {
         }), false, 'Caught up appeared while restoring');
         await shot('return-' + turn);
       }
+      const viewRead = url => url.pathname === '/api/view';
+      const listRead = r => new URL(r.url()).pathname === '/api/view' &&
+        r.postDataJSON().name === 'topic_open_dossiers' && r.postDataJSON().args.topic_id === topic;
+      if (!phone && look === 'black') {
+        phase = 'retry failed list';
+        await visit(away);
+        await caught.waitFor();
+        const failList = route => listRead(route.request()) ?
+          route.fulfill({ status: 500, json: { error: { code: 'UNAVAILABLE', message: 'List unavailable.' } } }) :
+          route.continue();
+        await page.route(viewRead, failList);
+        await visit(topic);
+        const retry = page.locator('.open-dossiers-more:visible').filter({ hasText: 'Try again' }).first();
+        await retry.waitFor();
+        assert.equal(await caught.count(), 0);
+        await page.unroute(viewRead, failList);
+        await press(retry);
+        await check(first, body);
+      }
       phase = 'switch tabs during return';
       await visit(away);
       await caught.waitFor();
       const gate = Promise.withResolvers();
-      let held = false;
-      const holdList = async route => {
-        const request = route.request().postDataJSON();
-        if (request.name === 'topic_open_dossiers' && request.args.topic_id === topic) {
-          held = true;
-          await gate.promise;
-        }
-        await route.continue();
+      const held = [];
+      const holdList = route => {
+        if (!listRead(route.request())) return route.continue();
+        const release = gate.promise.then(() => route.continue());
+        held.push(release);
+        return release;
       };
-      await page.route('**/api/view', holdList);
+      await page.route(viewRead, holdList);
       const tab = look === 'black' ? 'Agents' : 'Knowledge';
       try {
-        const reading = page.waitForRequest(r => new URL(r.url()).pathname === '/api/view' &&
-          r.postDataJSON().name === 'topic_open_dossiers' && r.postDataJSON().args.topic_id === topic);
+        const reading = page.waitForRequest(listRead);
         reading.catch(() => {});
         await visit(topic);
         await reading;
         await press(page.getByRole('tab', { name: tab, exact: true }));
-        assert.ok(held, 'the returning list must still be pending');
+        assert.ok(held.length, 'the returning list must still be pending');
         await page.locator('body[data-topic-' + tab.toLowerCase() + ']').waitFor();
       } finally {
         gate.resolve();
-        await page.unroute('**/api/view', holdList);
+        await Promise.all(held);
+        await page.unroute(viewRead, holdList);
       }
       await press(page.getByRole('tab', { name: 'Feed', exact: true }));
       await check(first, body);

@@ -11540,7 +11540,11 @@ async function initialize() {
         event.preventDefault();
         if (panes.things?.isOpen()) panes.things.close(true);
       }
-      if (closeTopicKnowledge() !== false && closeTopicAgents(false)) return;
+      const fromKnowledge = Boolean(topicKnowledgeHost);
+      if (closeTopicKnowledge() !== false && closeTopicAgents(false)) {
+        if (fromKnowledge) resumeDossierReturn();
+        return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
     }, { capture: true });
@@ -13252,7 +13256,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
     if (target.land) return run(async () => {
       if (closeTopicKnowledge() === false) return false;
-      if (typeof closeTopicAgents === 'function' && !closeTopicAgents(false)) return false;
+      if (typeof closeTopicAgents === 'function' && !closeTopicAgents(false, { landing: true })) return false;
       if (target.land === 'question' && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
         question: target.land === 'question', exact: target.land === 'question', drawnStarredDossier: target.drawnStarredDossier })) return false;
@@ -14282,7 +14286,7 @@ function showTopicKnowledge(restoreScroll = false) {
   return opening;
 }
 
-function closeTopicAgents(restore = true, { force = false, switchingTabs = false } = {}) {
+function closeTopicAgents(restore = true, { force = false, switchingTabs = false, landing = false } = {}) {
   if (force) for (const toast of document.querySelectorAll('[data-agent-undo-pin]')) toast.remove();
   const showing = topicAgents;
   if (!showing) return true;
@@ -14311,7 +14315,7 @@ function closeTopicAgents(restore = true, { force = false, switchingTabs = false
     paintNewAbove();
     paintNewBelow();
   }
-  if (restore && !force && !switchingTabs) resumeDossierReturn();
+  if (!force && !switchingTabs && !landing) resumeDossierReturn();
   if (!restore) return true;
   window.scrollTo({ top: showing.scroll, behavior: 'instant' });
   const focus = showing.opener?.isConnected ? showing.opener : toggle;
