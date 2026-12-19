@@ -1,0 +1,361 @@
+// The field is a projection of Markdown. Only source offsets and inserted
+// plain text go back to WritingInput, never HTML or the rendered text.
+import {
+  atomicLinkSpan, caretPosition, caretRangeOf, drawnText, formatWords, literalTextAt,
+  markSourceDecoration, sourceSpan,
+} from './message-format.mjs';
+import { onMac, selectAllKey } from './writing-input.mjs';
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const words = new Intl.Segmenter(undefined, { granularity: 'word' });
+
+// WebKit can include the previous grapheme when queried at the high
+// surrogate of a pair. Both code units identify the same character.
+function containing(parts, text, index) {
+  return parts.containing(text.codePointAt(index) > 0xffff ? index + 1 : index);
+}
+
+// For a collapsed selection without a browser-supplied deletion extent.
+// A line boundary consumes the adjacent newline, including an authored CRLF.
+export function deletionRange(value, at, type) {
+  const backward = type.endsWith('Backward');
+  const index = backward ? at - 1 : at;
+  const lineStart = value.slice(0, at).lastIndexOf('\n') + 1;
+  const newline = value.indexOf('\n', at);
+  const lineEnd = newline === -1 ? value.length : newline - Number(value[newline - 1] === '\r');
+  if (type === 'deleteEntireSoftLine') return {start: lineStart, end: lineEnd};
+  if (index < 0 || index >= value.length) return null;
+  if (type.includes('Line') && (backward ? at > lineStart : at < lineEnd)) {
+    return backward ? {start: lineStart, end: at} : {start: at, end: lineEnd};
+  }
+  const byWord = type.includes('Word');
+  const parts = (byWord ? words : graphemes).segment(value);
+  let part = containing(parts, value, index);
+  if (byWord && /^[^\S\r\n]+$/.test(part.segment)) {
+    const next = containing(parts, value, backward ? part.index - 1 : part.index + part.segment.length);
+    if (next && !/[\r\n]/.test(next.segment)) part = next;
+  }
+  if (byWord) return backward ? {start: part.index, end: at} : {start: at, end: part.index + part.segment.length};
+  return {start: part.index, end: part.index + part.segment.length};
+}
+
+// With no target range, segment the painted words. At a boundary there
+// are two source offsets: the previous character may end before closing
+// marks, while the next starts after opening marks. Keep both so that
+// deleting one character never takes a neighbouring delimiter.
+function visibleDeletion(field, at, type) {
+  const value = field.value, text = [], starts = [], ends = [];
+  let cursor = 0, from = 0;
+  function append(words, position) {
+    text.push(words);
+    let left = position(0);
+    for (let i = 1; i <= words.length; i++) {
+      starts.push(left);
+      left = position(i);
+      ends.push(left);
+      if (left <= at) cursor = ends.length;
+    }
+    from = left;
+  }
+  // Breaks between blocks have no text node of their own.
+  function breaks(until) {
+    const gap = value.slice(from, until), base = from;
+    for (const match of gap.matchAll(/\r?\n/g)) {
+      const start = base + match.index;
+      append('\n', i => start + i * match[0].length);
+    }
+  }
+  function visit(node) {
+    const span = sourceSpan(node);
+    if (span?.decoration || span?.speech) return;
+    if (span?.link) {
+      breaks(span.start);
+      if (atomicLinkSpan(node)) append('\uFFFC', i => i ? span.end : span.start);
+      else append(value.slice(span.start, span.end), i => span.start + i);
+    } else if (node.nodeType === 3) {
+      if (!span || !node.data.length) return;
+      breaks(caretPosition(node, 0));
+      append(node.data, i => caretPosition(node, i));
+    } else {
+      for (const child of node.childNodes) visit(child);
+    }
+  }
+  visit(field);
+  breaks(value.length);
+  const range = deletionRange(text.join(''), cursor, type);
+  if (!range || range.start === range.end) return null;
+  return {start: starts[range.start], end: ends[range.end - 1]};
+}
+
+// formatWords omits blank lines between blocks and at either edge. Give
+// each such line its own caret position, including Return after a heading.
+function draw(field, value) {
+  formatWords(field, value, {showChanges: false});
+  const doc = field.ownerDocument;
+  let from = 0;
+  function blanks(until, before) {
+    while (from < until) {
+      const newline = value.indexOf('\n', from);
+      const to = newline < 0 ? value.length : newline;
+      const lineEnd = newline > from && value[newline - 1] === '\r' ? newline - 1 : to;
+      const line = doc.createElement('span');
+      line.className = 'md-block md-p';
+      if (lineEnd > from) line.append(literalTextAt(doc, value.slice(from, lineEnd), from));
+      line.append(markSourceDecoration(doc.createElement('br'), lineEnd));
+      field.insertBefore(line, before);
+      from = to + 1;
+    }
+  }
+  if (!value.trim()) field.replaceChildren();
+  for (const block of [...field.children]) {
+    const {start, end} = sourceSpan(block);
+    blanks(start, block);
+    from = end + (value.startsWith('\r\n', end) ? 2 : 1);
+  }
+  blanks(value.length + 1, null);
+  const units = [];
+  for (const link of field.querySelectorAll('.words-link')) {
+    link.removeAttribute('href');
+    link.draggable = false;
+    const span = atomicLinkSpan(link);
+    if (span) {
+      link.contentEditable = 'false';
+      units.push(span);
+    }
+  }
+  return units;
+}
+
+// A caret in a named link snaps before it. A selection cutting through
+// any part of the label takes the whole Markdown link.
+function bounds(value, units, start, end) {
+  end = Math.max(0, Math.min(end, value.length));
+  start = Math.max(0, Math.min(start, end));
+  // Restored draft offsets can fall between CR and LF even though the
+  // browser only shows one break. Keep a caret before it or select it whole.
+  if (value[end] === '\n' && value[end - 1] === '\r') end += start === end ? -1 : 1;
+  if (value[start] === '\n' && value[start - 1] === '\r') start--;
+  for (const unit of units) {
+    if (end <= unit.start) break;
+    if (start >= unit.end) continue;
+    if (start === end) return {start: unit.start, end: unit.start};
+    start = Math.min(start, unit.start);
+    end = Math.max(end, unit.end);
+  }
+  return {start, end};
+}
+
+// Keep the matching delimiters on the unselected side of a crossing.
+// Removing the last word of a marked run must remove its empty marks too
+// (otherwise deleting **x** leaves a horizontal rule).
+function inlineEdit(field, {start, end}, text) {
+  let close = '', open = '';
+  if (start !== end) {
+    const value = field.value;
+    // Expand an emptied inner run before testing its parent. At a
+    // crossing, close inside out and reopen outside in.
+    for (const mark of [...field.querySelectorAll('strong,em,s,code')].reverse()) {
+      const span = sourceSpan(mark);
+      if (!span || span.end <= start || span.start >= end) continue;
+      const first = sourceSpan(mark.firstChild), last = sourceSpan(mark.lastChild);
+      const left = first.words?.left ?? first.start, right = last.words?.end() ?? last.end;
+      if (start <= left && end >= right && (!text || start < left || end > right)) {
+        start = Math.min(start, span.start);
+        end = Math.max(end, span.end);
+      } else if (start > left && start <= right && end >= span.end) {
+        close += value.slice(right, span.end);
+      } else if (start <= span.start && end >= left && end < right) {
+        open = value.slice(span.start, left) + open;
+      }
+    }
+  }
+  return {start, end, text: text + (close === open ? '' : close + open), caret: start + text.length};
+}
+
+const sameRange = (a, b) => a && b && a.startContainer === b.startContainer &&
+  a.startOffset === b.startOffset && a.endContainer === b.endContainer && a.endOffset === b.endOffset;
+
+export function renderedInput(field, {body = '', caret} = {}) {
+  const doc = field.ownerDocument, view = doc.defaultView;
+  const controller = new view.AbortController(), signal = controller.signal;
+  field.contentEditable = 'true';
+  field.setAttribute('role', 'textbox');
+  field.setAttribute('aria-multiline', 'true');
+  let units = draw(field, body);
+  let saved = bounds(body, units, caret?.start ?? body.length, caret?.end ?? body.length);
+  let restored = null;
+
+  function selection() {
+    const selection = doc.getSelection();
+    if (!selection?.rangeCount || !field.contains(selection.anchorNode) ||
+        !field.contains(selection.focusNode)) return null;
+    return selection.getRangeAt(0);
+  }
+
+  function read(range = selection()) {
+    // Hidden delimiters can share a painted point. Retain the precise
+    // Markdown offset until the user actually moves the selection.
+    if (!range || sameRange(range, restored)) return saved;
+    const {startContainer: a, startOffset: i, endContainer: b, endOffset: j} = range;
+    if (!field.contains(a) || !field.contains(b)) return null;
+    const start = caretPosition(a, i);
+    const end = a === b && i === j ? start : caretPosition(b, j, true);
+    return start === null || end === null ? null : bounds(field.value, units, start, end);
+  }
+
+  function restore() {
+    if (doc.activeElement !== field) return;
+    const {start, end} = saved;
+    const range = caretRangeOf(field, start);
+    if (start !== end) {
+      const last = caretRangeOf(field, end);
+      range.setEnd(last.startContainer, last.startOffset);
+    }
+    const selection = doc.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    restored = new view.StaticRange(range);
+  }
+
+  function setSelectionRange(start, end) {
+    saved = bounds(field.value, units, start, end);
+    restore();
+    field.dispatchEvent(new view.Event('select', {bubbles: true}));
+  }
+
+  function replace(text, start, end, caret) {
+    const value = field.value, range = bounds(value, units, start, end);
+    const body = value.slice(0, range.start) + text + value.slice(range.end);
+    const at = caret ?? range.start + text.length;
+    units = draw(field, body);
+    saved = bounds(body, units, at, at);
+    restore();
+  }
+
+  function editRange(text, {start, end}) {
+    const edit = inlineEdit(field, bounds(field.value, units, start, end), text);
+    replace(edit.text, edit.start, edit.end, edit.caret);
+  }
+
+  Object.defineProperties(field, {
+    value: {
+      get: () => drawnText(field),
+      set(value) {
+        if (value !== field.value) replace(String(value), 0, field.value.length);
+      },
+    },
+    selectionStart: {get: () => (read() ?? saved).start},
+    selectionEnd: {get: () => (read() ?? saved).end},
+    setSelectionRange: {value: setSelectionRange},
+    // WritingInput deletes a selected range by inserting an empty string.
+    // Line moves and indentation already supply complete Markdown.
+    setRangeText: {value: (text, start, end) => {
+      if (text) return replace(text, start, end);
+      editRange('', {start, end});
+    }},
+    dispose: {value: () => controller.abort()},
+  });
+
+  function apply(type, text, range) {
+    if (!range || field.readOnly || field.disabled) return;
+    editRange(text, range);
+    field.dispatchEvent(new view.InputEvent('input', {bubbles: true, inputType: type, data: text || null}));
+  }
+
+  field.addEventListener('beforeinput', event => {
+    event.preventDefault();
+    if (!event.cancelable) return;
+    const type = event.inputType ?? '';
+    const target = event.getTargetRanges?.()[0];
+    // Browsers can canonicalize a caret after **bold** to the end of
+    // its text node, inside the marks. Only take an expanded target when
+    // the operation itself selects words (e.g. word deletion or correction).
+    const current = read();
+    if (!current) return;
+    const collapsed = current.start === current.end;
+    // Chromium sends a collapsed delete target at the edge of the
+    // drawing. There is no character there, even if Markdown marks remain.
+    if (collapsed && target?.collapsed && type.startsWith('delete')) return;
+    const range = target && !target.collapsed && (collapsed || type === 'insertReplacementText')
+      ? read(target) : current;
+    if (!range) return;
+    if (type === 'insertText' || type === 'insertReplacementText' || type === 'insertFromPaste') {
+      const text = event.dataTransfer?.getData('text/plain') ?? event.data;
+      if (text) apply(type, text, range);
+    } else if (type === 'insertParagraph' || type === 'insertLineBreak') {
+      apply(type, '\n', range);
+    } else if (type.startsWith('delete')) {
+      if (range.start !== range.end) {
+        // Some keyboards target only the combining accent in a grapheme.
+        if (collapsed && type.startsWith('deleteContent')) {
+          const parts = graphemes.segment(field.value);
+          const first = containing(parts, field.value, range.start);
+          const last = containing(parts, field.value, range.end - 1);
+          apply(type, '', {start: first.index, end: last.index + last.segment.length});
+        } else apply(type, '', range);
+      } else if (/^(delete(Content|Word|SoftLine|HardLine)(Backward|Forward)|deleteEntireSoftLine)$/.test(type)) {
+        apply(type, '', visibleDeletion(field, range.start, type));
+      }
+    }
+  }, {signal});
+
+  // Some native edits (notably composition) cannot be canceled. Do not
+  // pass provisional DOM mutations to the draft as regular typing. E3
+  // will commit composed text from the composition's original range.
+  let composing = false;
+  function redraw() {
+    units = draw(field, field.value);
+    restore();
+  }
+  field.addEventListener('compositionstart', () => { composing = true; }, {signal});
+  field.addEventListener('compositionend', () => { composing = false; redraw(); }, {signal});
+  field.addEventListener('input', event => {
+    if (!event.isTrusted) return;
+    event.stopImmediatePropagation();
+    if (!composing) redraw();
+  }, {capture: true, signal});
+
+  field.addEventListener('paste', event => {
+    event.preventDefault();
+    const text = event.clipboardData?.getData('text/plain');
+    if (text) apply('insertFromPaste', text, read());
+  }, {signal});
+  // Chrome can place a mouse caret inside even a non-editable label
+  // before selectionchange runs. Place it on the nearer edge instead.
+  function placeLink(event) {
+    const link = event.target.closest('.words-link');
+    if (!link) return;
+    const span = atomicLinkSpan(link);
+    if (event.type === 'mousedown' && span && event.button === 0 && !event.shiftKey) {
+      event.preventDefault();
+      field.focus({preventScroll: true});
+      const box = link.getBoundingClientRect();
+      const at = event.clientX < box.left + box.width / 2 ? span.start : span.end;
+      setSelectionRange(at, at);
+    } else if (event.type === 'click') {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+  field.addEventListener('mousedown', placeLink, {capture: true, signal});
+  field.addEventListener('click', placeLink, {capture: true, signal});
+  field.addEventListener('keydown', event => {
+    if (selectAllKey(event, onMac(view.navigator))) {
+      event.preventDefault();
+      setSelectionRange(0, field.value.length);
+    }
+  }, {signal});
+  field.addEventListener('focus', restore, {signal});
+  doc.addEventListener('selectionchange', () => {
+    const range = selection();
+    if (composing || !range || sameRange(restored, range)) return;
+    const next = read(range);
+    if (!next) return;
+    saved = next;
+    restored = null;
+    if ([range.startContainer, range.endContainer].some(node =>
+      (node.nodeType === 3 ? node.parentElement : node).closest('[contenteditable=false]'))) restore();
+    field.dispatchEvent(new view.Event('select', {bubbles: true}));
+  }, {signal});
+  return field;
+}

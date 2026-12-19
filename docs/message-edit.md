@@ -732,3 +732,19 @@ always has, and its quote names no revision.
   returns nothing, rather than hand a marker out; in the hosted runner that
   error is a loop fault. No view cuts or rewrites marked words, so only a bug
   can cause it.
+
+## Rendered editing fixture
+
+The isolated editor in `web/rendered-input.mjs` draws an Editor draft with
+`formatWords`. Live cards and the Reader still use their existing fields.
+Call `renderedInput(host, draft)` on a dedicated element and give the returned
+field to `WritingInput`. The field's value and selection use the original
+Markdown and UTF-16 offsets, just like a textarea. The DOM only supplies
+selection boundaries. The field cancels browser edits, changes the source,
+restores the selection and emits one input so the usual Editor path owns
+the draft. Named links are indivisible. Display rules and change marks stay
+out of the drawing. Call `field.dispose()` when the host goes away.
+
+Run `tests/rendered_input_native.mjs` in Chromium and WebKit to exercise the
+field without a live card or a server. Undo history and composition have
+separate slices and are outside this fixture's contract.

@@ -71,7 +71,9 @@ function plan(value, start, end, dir) {
     other = { first: from, last: to };
   }
   if (!other) return null;
-  const endOf = k => at[k] + lines[k].length;
+  // Preserve the entire separator in the gap, even next to a line
+  // that has a different ending or no ending at all.
+  const endOf = k => k + 1 === n ? value.length : at[k + 1] - (lines[k].endsWith('\r') ? 2 : 1);
   const [p0, p1, q0, q1] = dir > 0 ? [first, lastLine, other.first, other.last] : [other.first, other.last, first, lastLine];
   const upper = value.slice(at[p0], endOf(p1)), gap = value.slice(endOf(p1), at[q0]), lower = value.slice(at[q0], endOf(q1));
   const shift = dir > 0 ? lower.length + gap.length : -(upper.length + gap.length);

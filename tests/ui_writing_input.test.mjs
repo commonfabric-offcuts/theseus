@@ -26,6 +26,23 @@ for(const [key,start,end,body,caret] of [
   if(!['a','e'].includes(key)){assert.equal(f.editor.draft.body,body);assert.deepEqual(f.events,['before','edit','changed']);}
   else assert.deepEqual(f.events,[]);
 });
+test('terminal commands and indentation stop before a CRLF and leave interior breaks intact',()=>{
+  const value='one\r\ntwo\r\nthree', f=fixture(value);
+  f.field.setSelectionRange(1,1);
+  f.key('e');
+  assert.deepEqual(f.input.caret(),{start:3,end:3});
+  f.field.setSelectionRange(1,1);
+  f.key('k');
+  assert.equal(f.editor.draft.body,'o\r\ntwo\r\nthree');
+  f.field.setSelectionRange(0,8);
+  const indent=shiftKey=>f.input.indentKey({key:'Tab',shiftKey,preventDefault(){}});
+  assert.equal(indent(false),true);
+  assert.equal(f.editor.draft.body,'  o\r\n  two\r\nthree');
+  assert.deepEqual(f.input.caret(),{start:2,end:12});
+  assert.equal(indent(true),true);
+  assert.equal(f.editor.draft.body,'o\r\ntwo\r\nthree');
+  assert.deepEqual(f.input.caret(),{start:0,end:8});
+});
 test('IME, competing modifiers and non-editing keys retain native routing',()=>{
   for(const extra of [{isComposing:true},{keyCode:229},{metaKey:true},{altKey:true},{shiftKey:true},{ctrlKey:false},{key:'Enter'},{key:'W'}]) {
     const f=fixture(),before=f.field.value,{result,event}=f.key('w',extra);

@@ -20,7 +20,14 @@ export const copyKey = (event, mac) => commandLetter(event, 'c', mac);
 const TYPED_INPUTS = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week']);
 export const typingField = node => Boolean(node && (node.tagName === 'TEXTAREA' || node.isContentEditable || node.tagName === 'INPUT' && TYPED_INPUTS.has(node.type)));
 
-// Textarea interaction only. Editor and EditorSession own writing and its acts;
+// A textarea normalizes CRLF to LF. A Markdown-backed field keeps both
+// characters, so an edit of the line itself stops before the pair.
+function lineEndAt(value, at) {
+  const lf = value.indexOf('\n', at);
+  return lf < 0 ? value.length : lf - Number(value[lf - 1] === '\r');
+}
+
+// Text field interaction only. Editor and EditorSession own writing and its acts;
 // the surface keeps context-level send, quote, note and focus routing. A
 // surface without an Editor, as the cards page's box is, gives none, and its
 // field alone holds what is written.
@@ -102,7 +109,9 @@ export class WritingInput {
   insertText(text) {
     if(this.readOnly())return;
     // Native insertion keeps the browser's Undo history, including deletions.
-    if(!this.field.ownerDocument.execCommand('insertText',false,text)) {
+    // A rendered field owns its Markdown range. execCommand could mutate
+    // its DOM without a cancelable beforeinput, bypassing the source map.
+    if(this.field.isContentEditable||!this.field.ownerDocument.execCommand('insertText',false,text)) {
       this.field.setRangeText(text,this.field.selectionStart,this.field.selectionEnd,'end');
       this.field.dispatchEvent(new Event('input',{bubbles:true}));
     }
@@ -113,8 +122,8 @@ export class WritingInput {
     // Off a Mac, Ctrl-A is Select All, which the field does natively: its own text, nothing else.
     if(event.key==='a'&&!this.mac)return false;
     const value=this.field.value,start=this.field.selectionStart,end=this.field.selectionEnd;
-    const lineStart=value.lastIndexOf('\n',start-1)+1;
-    const at=value.indexOf('\n',end),lineEnd=at<0?value.length:at;
+    const lineStart=value.slice(0,start).lastIndexOf('\n')+1;
+    const lineEnd=lineEndAt(value,end);
     event.preventDefault();
     if(event.key==='a'||event.key==='e') {
       const point=event.key==='a'?lineStart:lineEnd;this.field.setSelectionRange(point,point);return true;
@@ -144,7 +153,7 @@ export class WritingInput {
     if(event.key!=='Tab'||event.metaKey||event.ctrlKey||event.altKey||event.isComposing||event.keyCode===229||event.defaultPrevented||this.readOnly())return false;
     event.preventDefault();
     const field=this.field,value=field.value,start=field.selectionStart,end=field.selectionEnd;
-    const from=value.slice(0,start).lastIndexOf('\n')+1, last=end>start?end-1:end, newline=value.indexOf('\n',last), to=newline<0?value.length:newline;
+    const from=value.slice(0,start).lastIndexOf('\n')+1, last=end>start?end-1:end, to=lineEndAt(value,last);
     let offset=from, movedStart=start, movedEnd=end;
     const text=value.slice(from,to).split('\n').map(line=>{
       const remove=event.shiftKey?(line.match(/^(?:\t| {1,2})/)?.[0].length??0):0, add=event.shiftKey?0:2;
@@ -176,6 +185,6 @@ export class WritingInput {
     // Chrome's delete command keeps native Undo without the stray line-break
     // placeholder that insertText('') leaves when the text then ends in a
     // newline; after Undo that placeholder shifts every later selection by one.
-    if(!this.field.ownerDocument.execCommand('delete'))this.insertText('');
+    if(this.field.isContentEditable||!this.field.ownerDocument.execCommand('delete'))this.insertText('');
   }
 }
