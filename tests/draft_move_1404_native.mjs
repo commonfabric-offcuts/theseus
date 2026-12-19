@@ -77,6 +77,17 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   const undoButton = undo.getByRole('button', { name: 'Undo', exact: true });
   await undoButton.waitFor();
+  const clearOf = async (notice, selector) => {
+    await notice.evaluate(line => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const overlaps = await notice.evaluate((line, selector) => {
+      const a = line.getBoundingClientRect();
+      const b = document.querySelector(selector).getBoundingClientRect();
+      return a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom;
+    }, selector);
+    assert.equal(overlaps, false, 'Undo leaves ' + selector + ' visible');
+  };
+  await clearOf(undo, '#inline-writing-body');
   const hit = await undoButton.evaluate(button => {
     const box = button.getBoundingClientRect();
     return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
@@ -157,7 +168,13 @@ try {
   assert.equal(await keeps.inputValue(), 'Trail maps');
   assert.equal(await page.evaluate(() => box.row.fromSuggestion.suggestion_id), 'second');
   assert.notEqual(await dialog.evaluate(form => getComputedStyle(form).backgroundColor), 'rgba(0, 0, 0, 0)');
+  const wikiUndo = dialog.locator('.draft-move-notice');
+  await clearOf(wikiUndo, '.new-wiki-actions');
   await shot('wiki-suggestion');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await clearOf(wikiUndo, '.new-wiki-actions');
+  await shot('wiki-phone');
+  await page.setViewportSize({ width: 1360, height: 900 });
   await keeps.fill('Trail maps and distances');
   await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
   assert.equal(await keeps.inputValue(), 'Trail maps and distances');
