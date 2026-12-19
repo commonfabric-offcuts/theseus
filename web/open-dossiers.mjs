@@ -543,7 +543,10 @@ export class OpenDossiers {
   get railPage() { return this.singleDossier ? this.unfiltered : this.narrowed ?? this.unfiltered; }
 
   fullRows() {
-    const rows = Array.from(this.unfiltered.items.values(), row => this.projectWait?.(row) ?? row);
+    const rows = [];
+    for (const row of this.unfiltered.items.values()) {
+      if (!this.archiveFolds.has(row.root_id)) rows.push(this.projectWait?.(row) ?? row);
+    }
     const notices = this.openNotices ? this.noticeRows() : [];
     if (notices.length < 2) return rows;
     const grouped = new Set(notices.map(row => row.root_id));
@@ -731,11 +734,9 @@ export class OpenDossiers {
   setTag(tag) {
     if (tag?.key === this.narrowed?.tag.key) return;
     finishRailWheel(this.rail?.list.box, false);
-    const previous = this.narrowed;
     this.narrowed = tag ? dossierPage(tag) : null;
-    if (previous) for (const fold of this.archiveFolds.values()) {
-      if (fold.page === previous) fold.page = this.railPage;
-    }
+    // A pending rail fold follows the active page, including the first tag.
+    for (const fold of this.archiveFolds.values()) if (fold.rail) fold.page = this.railPage;
     if (!this.singleDossier && !this.popup.open) {
       this.unfiltered.request = null;
       this.unfiltered.loading = null;
@@ -1235,6 +1236,36 @@ export class OpenDossiers {
       finishRailWheel(this.rail?.list.box, accept, caughtOnly);
   }
 
+  // The center and the rail swipe share one reversible removal. Keep both
+  // copies hidden through intervening paints until a fresh page confirms it.
+  foldArchive(id, row = null, focus = null) {
+    const epoch = this.epoch;
+    const rows = [this.popList, this.rail?.list].map(list => list?.rows.get(id)?.button).filter(Boolean);
+    const hold = this.holdScroll();
+    const restores = rows.map(button => foldDossierRow(button, focus));
+    hold.restore();
+    const rail = row ? Boolean(this.rail?.list.list.contains(row)) : Boolean(this.rail && !this.popup.open);
+    const fold = { hold, page: rail ? this.railPage : this.unfiltered, rail };
+    this.archiveFolds.set(id, fold);
+    const current = () => this.epoch === epoch && this.readCurrent() && this.archiveFolds.get(id) === fold;
+    return {
+      confirmed: () => {
+        if (!current()) return;
+        fold.settled = true;
+        this.invalidate();
+      },
+      restore: () => {
+        if (!current()) return;
+        this.archiveFolds.delete(id);
+        // Leave a later scroll alone when the write returns.
+        const anchor = hold.unchanged() ? hold : this.holdScroll();
+        for (const restore of restores) restore();
+        this.paint();
+        anchor.restore();
+      },
+    };
+  }
+
   swipeArchive(target) {
     const row = target?.closest?.(ROW), projection = this.rowProjection(row);
     if (!row?.isConnected || !projection || projection.kept || !this.archiveRow || this.editorsOwnInput(target) ||
@@ -1253,43 +1284,26 @@ export class OpenDossiers {
       const ownsFocus = () => this.swipeSerial === swipe && this.popupEpoch === popupEpoch &&
         this.doc.activeElement === expectedFocus;
       const fold = (moveFocus = true) => {
-        const rows = [this.popList, this.rail?.list].map(list => list?.rows.get(id)?.button).filter(Boolean);
-        const foldFocus = moveFocus ? focus : null;
-        const hadFocus = foldFocus && this.doc.activeElement === foldFocus;
-        const hold = this.holdScroll();
-        const restores = rows.map(button => foldDossierRow(button, foldFocus));
-        hold.restore();
+        const hadFocus = moveFocus && this.doc.activeElement === focus;
+        foldState = this.foldArchive(id, row, moveFocus ? focus : null);
         if (hadFocus) {
           expectedFocus = this.doc.activeElement;
           this.markRailFocus();
         }
-        foldState = { hold, page: this.pageFor(row), rail: Boolean(this.rail?.list.list.contains(row)),
-          restore: restoreFocus => restores.forEach(restore => restore(restoreFocus)) };
-        this.archiveFolds.set(id, foldState);
-      };
-      const restoreRefused = () => {
-        if (!foldState || this.archiveFolds.get(id) !== foldState) return;
-        this.archiveFolds.delete(id);
-        // The original reading position belongs to the person unless they
-        // scrolled while the write was out. In that case preserve their new one.
-        const hold = foldState.hold.unchanged() ? foldState.hold : this.holdScroll();
-        foldState.restore(true);
-        if (alive()) this.paint();
-        hold.restore();
       };
       let notice;
       this.archiveRow(id, {
         title: projection.title, alive, current, fold, kept: promisedKeep,
         dismissUndo: () => { if (notice) this.dismissUndo(notice); },
-        refused: words => { restoreRefused(); if (current()) this.showUndo(words, null, { tone: 'trouble' }); },
+        refused: words => { foldState?.restore(); if (current()) this.showUndo(words, null, { tone: 'trouble' }); },
         committed: undo => {
           if (!alive()) return;
-          if (foldState && this.archiveFolds.get(id) === foldState) foldState.settled = true;
           const showArchived = () => {
             notice = this.showUndo(`Archived “${projection.title}”`, undo, { dossierTitle: projection.title });
           };
           if (!promisedKeep) showArchived();
-          this.invalidate();
+          if (foldState) foldState.confirmed();
+          else this.invalidate();
           return kept => {
             if (!alive()) return;
             if (kept !== promisedKeep) {
@@ -1298,8 +1312,7 @@ export class OpenDossiers {
             }
             if (!kept && promisedKeep && current()) {
               fold(ownsFocus());
-              foldState.settled = true;
-              this.invalidate();
+              foldState.confirmed();
             }
             if (kept && ownsFocus()) {
               this.close(false);

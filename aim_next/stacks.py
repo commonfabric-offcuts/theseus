@@ -527,6 +527,9 @@ def awaiting_fields(db, actor, topic, items):
 
 _LATEST_STACK_JOIN = ("(SELECT json_extract(a.value,'$.into') FROM message_acts a WHERE a.message_id=m.id "
                       "AND a.kind='join' AND a.owner='' ORDER BY revision DESC LIMIT 1)")
+# A reader's effective parent. No match means m opens its own dossier.
+VISIBLE_STACK_PARENT = ("p.id=coalesce(nullif(" + _LATEST_STACK_JOIN + ",''),m.reply_to) "
+                        "AND p.topic_id=m.topic_id AND " + VISIBLE.replace("m.", "p."))
 _MIN_ROOT_BATCH = 8
 
 
@@ -562,8 +565,7 @@ class StackRoots:
         if mid in self.parents:
             return self.parents[mid]
         row = self.db.execute(
-            "SELECT p.id FROM messages m JOIN messages p ON p.id=coalesce(nullif(" + _LATEST_STACK_JOIN + ",''),m.reply_to) "
-            "AND p.topic_id=m.topic_id WHERE m.id=:child AND " + VISIBLE.replace("m.", "p."),
+            "SELECT p.id FROM messages m JOIN messages p ON " + VISIBLE_STACK_PARENT + " WHERE m.id=:child",
             {"child": mid, "actor": self.actor}).fetchone()
         return row["id"] if row is not None else None
 
