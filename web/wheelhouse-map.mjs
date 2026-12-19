@@ -1,4 +1,4 @@
-import { attachmentTitle } from './message-preview.mjs';
+import { attachmentTitle, messagePreview } from './message-preview.mjs';
 import { NOTICE_DOCK_ROOT } from './open-dossiers.mjs';
 
 // The workflow supplies the full reader-specific list, including projected
@@ -28,9 +28,19 @@ export function dossierTiles(rows) {
   return { tiles, total };
 }
 
-// Keep the map independent of summary reads. A Dossiers refill can change
-// a title, move a row or clear a dot without changing the caught-up page.
-export function dossierMap(section, { node, link, current, openDock, openCount, more }) {
+function activityAge(last, asOf) {
+  if (!Number.isFinite(last) || !Number.isFinite(asOf)) return '';
+  const minutes = Math.floor((asOf - last) / 60000);
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return minutes + ' min';
+  if (minutes < 1440) return Math.floor(minutes / 60) + ' h';
+  return Math.floor(minutes / 1440) + ' d';
+}
+
+// Dossiers may refill or move independently of this summary snapshot.
+// Join by root so a new row never inherits another dossier's activity.
+export function dossierMap(section, { node, link, current, openDock, openCount, more, details = [], asOf }) {
+  const byRoot = new Map(details.map(item => [item.root_id, item]));
   let signature;
   return rows => {
     const data = dossierTiles(rows);
@@ -48,8 +58,14 @@ export function dossierMap(section, { node, link, current, openDock, openCount, 
       entry.dataset.whFocus = 'tile-' + id;
       entry.dataset.size = size;
       if (working) entry.dataset.working = '';
-      const meta = unread > 0 ? unread + ' unread' : '';
-      entry.title = [title, stage, waiting && waiting + ' waiting on you', meta].filter(Boolean).join(' · ');
+      const detail = byRoot.get(id);
+      const now = detail?.now && messagePreview({ body: detail.now });
+      const age = detail && activityAge(detail.last_ms, asOf);
+      const unreadText = unread > 0 ? unread + ' unread' : '';
+      const meta = detail ? String(detail.replies) + (age ? ' · ' + age : '') : unreadText;
+      entry.title = [title, stage, now, waiting && waiting + ' waiting on you', unreadText,
+        detail && detail.replies + (detail.replies === 1 ? ' reply' : ' replies'),
+        age && 'Last activity ' + (age === 'now' ? 'just now' : age + ' ago')].filter(Boolean).join(' · ');
       entry.setAttribute('aria-label', entry.title);
       const top = node('span', 'wh-tile-top');
       top.append(node('span', 'wh-tile-name', title));
@@ -58,7 +74,7 @@ export function dossierMap(section, { node, link, current, openDock, openCount, 
         top.append(node('span', 'wh-tile-waits', waiting + ' ?'));
       }
       if (unread) top.append(node('span', 'wh-tile-dot'));
-      entry.append(top, node('span', 'wh-tile-stage', stage), node('span', 'wh-tile-meta', meta));
+      entry.append(top, node('span', 'wh-tile-stage', now || stage), node('span', 'wh-tile-meta', meta));
       grid.append(entry);
     }
     if (total > tiles.length) {

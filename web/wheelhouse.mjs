@@ -74,7 +74,8 @@ export async function readWheelhouse({ topicId, viewer, read, current }) {
   // Never resurrect an older excerpt after the named read withdrew it.
   const visible = asks.filter(ask => ask.withheld || messages.has(ask.message_id));
   return { pulse, refresh, activity: answer.activity, asks: visible, messages, deployments,
-    course: (answer.course ?? []).slice(0, 5), missing: answer.course_missing ?? 0 };
+    course: (answer.course ?? []).slice(0, 5), missing: answer.course_missing ?? 0,
+    tiles: answer.tiles ?? [] };
 }
 
 // A linked go-ahead retains its original wording after an edit. Core then
@@ -243,7 +244,7 @@ function cardFor(doc, data, context) {
   }
   const section = node('section', 'wh-dossiers');
   const updateMap = dossierMap(section, { node, link, current, openCount, openDock: context.openDock,
-    more: context.mapOpener });
+    more: context.mapOpener, details: data.tiles, asOf: activity.end_ms });
   updateMap(rows);
   card.append(section);
   const people = node('div', 'wh-people');
