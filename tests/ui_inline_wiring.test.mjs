@@ -296,11 +296,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     validateState(state, ref, topicId) { assert.equal(state.source_ref.id, ref.id); assert.equal(state.destination.topic_id, topicId); },
     pending() { return { items: [], next_cursor: null }; }, cancelOpen() { return false; },
     recoveryCandidates: async () => ({ items: [], nextCursor: null }), neighbors: async () => null,
-    // Which replies are in doubt, and the Review buttons, are the registry's own answers, read over this fake's registered writings and pages.
-    doubt(editor) { return EditorRegistry.prototype.doubt.call({ pages: { get: () => this.pending(editor) }, sessions: this.sessions, asides: this.asides }, editor); },
-    asidesOf(editor) { return EditorRegistry.prototype.asidesOf.call({ pages: { get: () => this.pending(editor) }, sessions: this.sessions }, editor); },
-    get keptAside() { return Object.getOwnPropertyDescriptor(EditorRegistry.prototype, 'keptAside').get.call(this); },
-    get inDoubt() { return Object.getOwnPropertyDescriptor(EditorRegistry.prototype, 'inDoubt').get.call(this); },
+    doubt(editor, options) { return EditorRegistry.prototype.doubt.call({ pages: { get: () => this.pending(editor) }, sessions: this.sessions }, editor, options); },
     sessionFor() { return { uploads }; }, status() { return 'Saved'; }, saveSign() { return { state: 'saved', text: 'Saved' }; },
     cleanup: { foregroundListeners: new Set(), resumeListeners: new Set(), foreground() { return { read: action => action({}), release() { events.push(['release']); } }; },
       list: action => action({ readClass: 'foreground' }) },
@@ -1700,70 +1696,23 @@ test('a newly confirmed reply forces an acts read alongside the topic, once per 
   }
 });
 
-test('inline pending stays beside inline only; modal pending remains in the topic summary', () => {
-  const f = fixture(); f.editor.submissions.push({ id: 'inline-submission' });
-  f.registry.inline = null; f.changed(f.editor);
-  assert.equal(f.get('topic-pending').children.length, 0, 'restoring a topic editor before its presentation is installed must not create the duplicate');
-  f.registry.inline = f.p; f.changed(f.editor);
-  assert.equal(f.get('inline-pending').children.length, 1); assert.equal(f.get('topic-pending').children.length, 0);
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [{ id: 'modal-submission' }] };
-  registered(f, modal); f.registry.current = { editors: { reply: modal } }; f.changed(modal);
-  assert.equal(f.get('topic-pending').children.length, 1); assert.equal(f.get('topic-pending').children[0].dataset.key, 'modal');
-});
+// Interrupted, refused and server-only replies never add manual recovery
+// controls, whether the editor is in the Reader or a composer.
+for (const status of ['preparing', 'prepared', 'refused', 'confirmed', 'unknown']) {
+  test(`1402 no reply history or manual confirmation controls for ${status} replies`, () => {
+    const f = fixture();
+    const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } },
+      submissions: [{ id: 'held', status }] };
+    registered(f, modal); f.registry.current = { editors: { reply: modal } };
+    f.registry.pending = () => ({ items: [{ id: 'other', send_status: 'unknown' }], next_cursor: 1, through: 5 });
+    f.editor.submissions = [{ id: 'here', status }];
+    f.changed(f.editor); f.changed(modal);
+    for (const host of ['topic-pending', 'pending-submissions', 'inline-pending']) {
+      assert.deepEqual(reviewLabels(f.get(host)), [], host);
+    }
+  });
+}
 
-
-// Item 118: a "Review N reply" button under a topic's title counts only
-// replies still in doubt, so a reply that went leaves no button behind.
-test('a Review button under the title shows only while a reply is in doubt: one confirmed sent, here or on the server, leaves none', () => {
-  const f = fixture();
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
-  registered(f, modal); f.registry.current = { editors: { reply: modal } };
-  const shown = () => f.get('topic-pending').children.map(host => host.firstElementChild?.textContent);
-  modal.submissions = [{ id: 'went', status: 'confirmed' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'a reply this device saw confirmed has no button');
-  modal.submissions = [{ id: 'held', status: 'prepared' }]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 1 reply'], 'a reply not yet confirmed has one');
-  modal.submissions = [{ id: 'held', status: 'confirmed' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'once it is confirmed its button goes');
-  modal.submissions = [{ id: 'refused', status: 'refused' }, { id: 'unknown', status: 'unknown' }]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 2 replies'], 'refused and unconfirmed replies are both in doubt');
-  // The server's record of each send: one committed is sent, whatever this device last saw.
-  modal.submissions = [{ id: 'refused', status: 'refused' }, { id: 'late', status: 'prepared' }];
-  f.registry.pending = () => ({ items: [{ id: 'late', send_status: 'committed' }, { id: 'earlier', send_status: 'committed' }, { id: 'lost', send_status: 'unknown' }, { id: 'refused', send_status: 'rejected' }], next_cursor: null });
-  f.changed(modal);
-  assert.deepEqual(shown(), ['Review 2 replies'], 'the refused reply and the unconfirmed one from the server, not the two it records as sent');
-  f.registry.pending = () => ({ items: [{ id: 'late', send_status: 'committed' }], next_cursor: null });
-  modal.submissions = [{ id: 'late', status: 'prepared' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'a reply the server records as sent needs no button');
-});
-
-// Item 118: a reply still on its way is not in doubt. Its button would come
-// and go on every reply, moving the composer, and the page under a Reader's
-// title, twice; only a send that ended unconfirmed, or a refusal, leaves one.
-test('a reply on its way has no Review button; one whose send ended without a confirmation does', () => {
-  const f = fixture();
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
-  const going = new Set();
-  registered(f, modal, id => going.has(id)); f.registry.current = { editors: { reply: modal } };
-  const shown = () => f.get('topic-pending').children.map(host => host.firstElementChild?.textContent);
-  going.add('next'); modal.submissions = [{ id: 'next', status: 'preparing' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'a reply being prepared to go has none');
-  modal.submissions = [{ id: 'next', status: 'prepared' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'nor while its send is out');
-  f.registry.pending = () => ({ items: [{ id: 'next', send_status: 'prepared' }], next_cursor: null }); f.changed(modal);
-  assert.deepEqual(shown(), [], 'nor when the server lists it as prepared while it goes');
-  going.delete('next'); f.changed(modal);
-  assert.deepEqual(shown(), ['Review 1 reply'], 'its send ended unconfirmed: now it is in doubt');
-  // One going beside one in doubt: the button counts only the one in doubt.
-  going.add('another'); modal.submissions = [{ id: 'next', status: 'prepared' }, { id: 'another', status: 'preparing' }]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 1 reply'], 'a second reply on its way leaves the count at one');
-  modal.submissions = [{ id: 'next', status: 'confirmed' }, { id: 'another', status: 'preparing' }];
-  f.registry.pending = () => ({ items: [], next_cursor: null }); f.changed(modal);
-  assert.deepEqual(shown(), [], 'the first confirmed and the second on its way: no button');
-});
-
-// Item 118: a refusal that was prepared again is carried by its correction, so
-// the two are one reply: in doubt while the correction is, and not once it went.
 test('preparing a reply again keeps its confirmation through busy destination reads', async () => {
   const f = fixture();
   const ref = { kind: 'message', id: 'correction-source' };
@@ -1806,161 +1755,6 @@ test('preparing a reply again keeps its confirmation through busy destination re
   assert.equal(f.get('review-status').textContent, 'Try again in a moment.');
 });
 
-test('a refused reply prepared again shows a Review button only while its correction is in doubt, here or from an earlier runtime', () => {
-  const f = fixture();
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
-  const going = new Set();
-  registered(f, modal, id => going.has(id)); f.registry.current = { editors: { reply: modal } };
-  const shown = () => f.get('topic-pending').children.map(host => host.firstElementChild?.textContent);
-  const refused = { id: 'orig', status: 'refused', receipt: { kind: 'submission.prepare', status: 'rejected' } };
-  modal.submissions = [refused]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 1 reply'], 'the refusal alone is in doubt');
-  going.add('fix'); modal.submissions = [{ ...refused, correctedBy: 'fix' }, { id: 'fix', status: 'preparing' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'its correction is on its way, so its words are');
-  going.delete('fix'); modal.submissions = [{ ...refused, correctedBy: 'fix' }, { id: 'fix', status: 'confirmed' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'the correction went, so the refusal leaves no button');
-  modal.submissions = [{ id: 'old', status: 'prepared', detached: true, correctedBy: 'fix' }, { id: 'fix', status: 'confirmed' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'nor does an earlier runtime\'s reply whose correction went');
-  f.registry.pending = () => ({ items: [{ id: 'old', send_status: 'unknown' }], next_cursor: null }); f.changed(modal);
-  assert.deepEqual(shown(), [], 'even while the server lists that earlier reply unconfirmed');
-  f.registry.pending = () => ({ items: [], next_cursor: null });
-  modal.submissions = [{ ...refused, correctedBy: 'fix' }, { id: 'fix', status: 'refused', correctedBy: 'again' }, { id: 'again', status: 'prepared' }]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 1 reply'], 'a twice-corrected reply whose last correction ended unconfirmed is one reply in doubt');
-  modal.submissions = [{ ...refused, correctedBy: 'fix' }, { id: 'fix', status: 'refused', receipt: { kind: 'message.send', status: 'rejected' } }, { id: 'other', status: 'unknown' }]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 2 replies'], 'a correction refused in its turn is in doubt, beside another reply');
-  modal.submissions = [{ ...refused, correctedBy: 'missing' }]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 1 reply'], 'a correction this device does not hold answers for nothing: the refusal stays in doubt');
-  modal.submissions = [{ id: 'other', status: 'confirmed' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'and the button goes once none is');
-});
-
-// Item 118: the server's list of replies not sent answers for the replies it
-// could see only once it is read to its end. A list not read to its end, or
-// not read at all, is never an answer of none.
-test('a Review button counts a reply prepared here as sent only from a complete read that could see it, and an unread list keeps a button', () => {
-  const f = fixture();
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
-  registered(f, modal); f.registry.current = { editors: { reply: modal } };
-  const shown = () => f.get('topic-pending').children.map(host => host.firstElementChild?.textContent);
-  const page = (items, next_cursor, through) => { f.registry.pending = () => ({ items, next_cursor, through }); f.changed(modal); return shown(); };
-  const held = { id: 'held', status: 'prepared', preparationConfirmed: true, prepareReceipt: { result: { seq: 5 } } };
-  modal.submissions = [held];
-  assert.deepEqual(page([], null, 5), [], 'the whole list of replies not sent was read after it was prepared and does not hold it: it went');
-  assert.deepEqual(page([], null, 9), [], 'a read later still');
-  assert.deepEqual(page([], null, 4), ['Review 1 reply'], 'a read that could not see it answers nothing for it');
-  assert.deepEqual(page([{ id: 'held', send_status: 'unknown' }], null, 5), ['Review 1 reply'], 'listed as not sent, it is in doubt');
-  assert.deepEqual(page([], 3, 5), ['Review 1+ replies'], 'a list not read to its end answers nothing, and more may be in doubt');
-  modal.submissions = [{ ...held, prepareReceipt: { result: {} } }];
-  assert.deepEqual(page([], null, 5), ['Review 1 reply'], 'a prepare answer with no place in the list answers nothing');
-  modal.submissions = [{ ...held, status: 'preparing', preparationConfirmed: false, prepareReceipt: undefined }];
-  assert.deepEqual(page([], null, 5), ['Review 1 reply'], 'a reply whose preparation is not confirmed is in doubt');
-  modal.submissions = [];
-  assert.deepEqual(page([{ id: 'x', send_status: 'unknown' }], 21, 40), ['Review 1+ replies'], 'one known, more unread');
-  assert.deepEqual(page([], 21, 40), ['Review more replies'], 'none known, more unread');
-  f.registry.pending = () => undefined; f.changed(modal);
-  assert.deepEqual(shown(), ['Review more replies'], 'a list never read is not an answer of none');
-  assert.deepEqual(page([], null, 40), [], 'a whole list with nothing in it is');
-});
-
-// Item 548: a reply this page set aside is in doubt no more, even one prepared
-// here whose prepare answered no place in the list, and setting aside one
-// leaves the others in doubt.
-test('a reply set aside here has no Review button, and the others keep theirs', () => {
-  const f = fixture();
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
-  registered(f, modal); f.registry.current = { editors: { reply: modal } };
-  const shown = () => f.get('topic-pending').children.map(host => host.firstElementChild?.textContent);
-  const page = (items, next_cursor, through) => { f.registry.pending = () => ({ items, next_cursor, through }); f.changed(modal); return shown(); };
-  modal.submissions = [{ id: 'held', status: 'prepared', preparationConfirmed: true, prepareReceipt: { result: {} } }];
-  const listed = [{ id: 'other', send_status: 'unknown' }, { id: 'third', send_status: 'unknown' }];
-  assert.deepEqual(page(listed, null, 5), ['Review 3 replies']);
-  f.registry.asides = new Set(['held']);
-  assert.deepEqual(page(listed, null, 5), ['Review 2 replies'], 'the reply set aside is not counted; the others are');
-  f.registry.asides.add('other');
-  assert.deepEqual(page(listed, null, 5), ['Review 1 reply']);
-  f.registry.asides = new Set();
-  assert.deepEqual(page(listed, null, 5), ['Review 3 replies'], 'put back, it is in doubt again');
-});
-
-// Item 548: a reply set aside with its words kept only on its line has a quiet
-// Set aside chip where its Review button was, so the line stays one press away;
-// the departure guard never names it, and one whose words went back into the
-// writing has none.
-test('a reply set aside with its words kept has a Set aside chip the guard does not name', () => {
-  const f = fixture();
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
-  registered(f, modal); f.registry.current = { editors: { reply: modal } };
-  const shown = () => f.get('topic-pending').children.map(host => [host.firstElementChild?.textContent, Boolean(host.firstElementChild?.getAttribute('aria-label'))]);
-  const page = (aside, items = []) => { f.registry.pending = () => ({ items, next_cursor: null, through: 5, aside }); f.changed(modal); return shown(); };
-  const kept = (id, restored) => ({ id, restored, body: 'Words of ' + id, attachments: [], topic_id: 't1' });
-  assert.deepEqual(page([kept('a', false)]), [['Set aside 1', true]], 'its words kept only on its line: a named chip');
-  assert.deepEqual(f.registry.inDoubt, [], 'nothing is in doubt, so the guard names nothing');
-  assert.deepEqual(page([kept('a', false), kept('b', true)]), [['Set aside 1', true]], 'one whose words went back into the writing is not counted');
-  assert.deepEqual(page([kept('b', true)]), [], 'with every reply set aside back in the writing there is no chip');
-  assert.deepEqual(page([kept('a', false)], [{ id: 'other', send_status: 'unknown' }]), [['Review 1 reply', true]], 'a reply in doubt keeps its Review button, which opens the same list');
-});
-
-// Item 118: "Review 2 replies" opens those two. A reply checked as sent
-// while the list is open says so in its place.
-test('the Review list shows the replies its button counts, and keeps one checked as sent while it is open', async () => {
-  const f = fixture(), settle = async () => { for (let n = 0; n < 6; n++) await new Promise(setImmediate); };
-  f.get('version-review').showModal = function () { this.open = true; };
-  const kept = (id, status) => ({ id, status, topicId: 't1', snapshot: { body: id, attachments: [] } });
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [kept('went', 'confirmed'), kept('held', 'prepared')] };
-  registered(f, modal); f.registry.current = { editors: { reply: modal } }; f.registry.pendingError = () => null;
-  f.registry.pending = () => ({ items: [{ id: 'old', send_status: 'committed', topic_id: 't1' }, { id: 'lost', send_status: 'unknown', topic_id: 't1' }], next_cursor: null, through: 9 });
-  f.registry.checkPending = async (editor, id) => { editor.submissions.find(item => item.id === id).status = 'confirmed'; f.changed(editor); };
-  f.changed(modal);
-  const control = f.get('topic-pending').children[0].firstElementChild;
-  assert.equal(control.textContent, 'Review 2 replies');
-  await control.onclick(); await settle();
-  const cards = () => f.get('review-content').children.filter(card => card.dataset.id).map(card => [card.dataset.id, card.querySelector('h3').textContent]);
-  assert.deepEqual(cards(), [['held', 'Confirmation unknown'], ['lost', 'Confirmation unknown']], 'the two in doubt, not the two that went');
-  await f.get('review-content').children[0].children.find(child => child.textContent === 'Check confirmation').onclick(); await settle();
-  assert.equal(control.textContent, 'Review 1 reply', 'checked as sent, it is no longer counted');
-  assert.deepEqual(cards(), [['held', 'Sent to Theseus'], ['lost', 'Confirmation unknown']], 'but its card stays, and says so in place');
-  modal.submissions.push({ ...kept('retry', 'refused'), restoredWriting: true,
-    attemptedMs: TODAY, receipt: { error: { code: 'FORBIDDEN', message: 'No private draft for this actor' } } });
-  f.registry.pendingError = (_editor, item) => item.receipt?.error ?? null;
-  f.changed(modal);
-  const retry = f.get('review-content').children.find(card => card.dataset.id === 'retry');
-  assert.match(retry.querySelector('h3').textContent, /Not sent — your words are back in the box/);
-  assert.match(retry.querySelector('[data-refusal]').textContent, /couldn't open this draft/);
-  const detail = retry.querySelector('[data-refusal-detail]');
-  assert.equal(detail.hidden, true);
-  modal.submissions.at(-1).receipt.error = { code: 'INVALID_ARGUMENT', message: 'INVALID_ARGUMENT: Choose a recipient.' };
-  f.changed(modal);
-  assert.equal(retry.querySelector('[data-refusal]').textContent, 'Check the message and its recipients.');
-  assert.equal(detail.hidden, false);
-  assert.equal(detail.textContent, 'Choose a recipient.');
-  modal.submissions.at(-1).receipt.error = { code: 'FORBIDDEN', message: 'Only the author can post here.' };
-  f.changed(modal);
-  assert.equal(retry.querySelector('[data-refusal]').textContent, 'Only the author can post here.');
-  assert.equal(detail.hidden, true);
-  assert.equal(detail.textContent, '');
-});
-
-// The Review list belongs to the writing registered under its button's key:
-// a writing replaced while the list is open is not the one it acts on.
-test('the Review list acts on the writing registered under its key, even one replaced while the list is open', async () => {
-  const f = fixture(), settle = async () => { for (let n = 0; n < 6; n++) await new Promise(setImmediate); };
-  f.get('version-review').showModal = function () { this.open = true; };
-  const kept = (id, status) => ({ id, status, topicId: 't1', snapshot: { body: id, attachments: [] } });
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [kept('held', 'prepared')] };
-  registered(f, modal); f.registry.pendingError = () => null; f.registry.pending = () => ({ items: [], next_cursor: null, through: 0 });
-  const checked = []; f.registry.checkPending = async editor => { checked.push(editor); };
-  f.changed(modal);
-  await f.get('topic-pending').children[0].firstElementChild.onclick(); await settle();
-  const replacement = { ...modal, submissions: [kept('held', 'prepared')] };
-  registered(f, replacement); f.changed(modal);
-  await f.get('review-content').children[0].children.find(child => child.textContent === 'Check confirmation').onclick(); await settle();
-  assert.deepEqual(checked.map(editor => editor === replacement), [true], 'Check confirmation goes to the registered writing');
-});
-
-// Items 272 and 131: each page is a run of the shell that keeps the rails and
-// the phone drawer across moves (in-place-navigation.mjs, which wires the
-// drawer; tests/ui_rail_drawer.test.mjs presses it). The page begins its run
-// as it starts, handing the shell its own way to open a place and to retire.
 test('the page begins its run of the shell as it starts, with its own way to open a place and to retire', () => {
   const begun = [];
   fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {}, guardBackgroundReload() {} } });
@@ -4654,10 +4448,8 @@ test('the version review closes on a press outside it, as Keep both for now does
   assert.equal(f.document.activeElement, f.get('opener'), 'the focus goes back to what opened it');
 });
 
-// The Review buttons are drawn from the registry alone: one for each
-// registered writing with a reply in doubt. The topic's own writing has its
-// button in the composer while the composer shows, loaded or failed, and under
-// the title until then. Leaving goes at once, and the buttons stay (item 547).
+// Exercise the legacy cases with the same pending records. None of these
+// states should recreate a manual recovery control or trap the reader.
 function doubtful(f, { composer = 'shown' } = {}) {
   f.registry.inline = null;
   f.registry.pending = () => ({ items: [{ id: 'from-phone', send_status: 'unknown' }], next_cursor: null, through: 1 });
@@ -4665,7 +4457,7 @@ function doubtful(f, { composer = 'shown' } = {}) {
   // The page's own HTML hides the composer until it loads or fails.
   if (composer === 'loading') f.get('inline-composer').hidden = true;
 }
-const reviewLabels = el => el.children.flatMap(c => [c.textContent, ...reviewLabels(c)]).filter(t => /^Review/.test(t ?? ''));
+const reviewLabels = el => el.children.flatMap(c => [c.textContent, ...reviewLabels(c)]).filter(t => /^(Review .+ repl|Check confirmation|Set aside)/.test(t ?? ''));
 const leaving = f => f.owners().topicNavigation.openTarget({ kind: 'topic', id: 't2' }, 'Second').then(() => null, error => error.message);
 
 test('a topic composer that failed after registering shows its reply\'s Review button in the composer, and leaving goes at once', async () => {
@@ -4673,10 +4465,10 @@ test('a topic composer that failed after registering shows its reply\'s Review b
   f.registry.initializeInline = async () => { throw Error('This device could not read its saved versions'); };
   await f.initialize();
   assert.match(f.get('inline-notice').textContent, /New message is unavailable/);
-  assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply'], 'the button is beside the failed composer');
-  assert.deepEqual(reviewLabels(f.get('topic-pending')), [], 'and only there');
+  assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
+  assert.deepEqual(reviewLabels(f.get('topic-pending')), [], 'the title stays clear too');
   assert.equal(await leaving(f), null, 'leaving goes at once, the reply in doubt kept');
-  assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply'], 'and its button stays');
+  assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
 });
 
 test('while the topic composer is still loading, its reply in doubt has its Review button under the title, then in the composer, and leaving goes at once', async () => {
@@ -4685,19 +4477,19 @@ test('while the topic composer is still loading, its reply in doubt has its Revi
   f.registry.initializeInline = () => { asked.resolve(); return held.promise; };
   const started = f.initialize(); await asked.promise;
   f.changed(f.editor); // registered, so the page is told; the composer is not there yet
-  assert.deepEqual(reviewLabels(f.get('topic-pending')), ['Review 1 reply'], 'under the title while the composer loads');
+  assert.deepEqual(reviewLabels(f.get('topic-pending')), []);
   assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
   assert.equal(await leaving(f), null, 'leaving goes at once');
-  // A message's writing in doubt has its button under the title too, after the topic's.
+  // Neither source gets a manual confirmation control.
   const message = { ...f.editor, key: 'm1', context: { kind: 'reply', topicId: 't1', sourceRef: { kind: 'message', id: 'm1' } } };
   registered(f, message); f.changed(message);
-  assert.deepEqual(f.get('topic-pending').children.map(host => host.dataset.key), ['inline', 'm1']);
+  assert.deepEqual(f.get('topic-pending').children.map(host => host.dataset.key), []);
   assert.equal(await leaving(f), null, 'leaving goes at once with both in doubt');
-  assert.deepEqual(f.get('topic-pending').children.map(host => host.dataset.key), ['inline', 'm1'], 'and both buttons stay');
-  // The composer shows: the topic's button moves into it, and is in one place only.
+  assert.deepEqual(f.get('topic-pending').children.map(host => host.dataset.key), [], 'the title still holds no buttons');
+  // Showing the composer cannot revive those controls.
   f.registry.inline = f.p; f.owners().inline.show(f.p);
-  assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply']);
-  assert.deepEqual(f.get('topic-pending').children.map(host => host.dataset.key), ['m1']);
+  assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
+  assert.deepEqual(f.get('topic-pending').children.map(host => host.dataset.key), []);
   held.resolve(f.p); await started;
 });
 
@@ -4707,8 +4499,8 @@ test('a loaded topic composer and a message\'s writing each show their Review bu
   registered(f, message);
   f.registry.initializeInline = async () => { f.registry.inline = f.p; f.owners().inline.show(f.p); return f.p; };
   await f.initialize(); f.changed(message);
-  assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply']);
-  assert.deepEqual(reviewLabels(f.get('topic-pending')), ['Review 1 reply']);
+  assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
+  assert.deepEqual(reviewLabels(f.get('topic-pending')), []);
   assert.equal(await leaving(f), null);
 });
 
@@ -4721,7 +4513,8 @@ test('leaving with replies in doubt goes at once, sends nothing and discards not
   f.registry.send = () => assert.fail('leaving sends nothing');
   f.registry.discard = (...args) => { discarded.push(args); };
   assert.equal(await leaving(f), null, 'leaving goes at once');
-  assert.deepEqual([discarded, f.registry.inDoubt.map(entry => entry.label)], [[], ['Review 2 replies']], 'nothing discarded; both replies still in doubt');
+  assert.deepEqual([discarded, [...f.registry.doubt(f.editor).ids]], [[], ['a', 'b']], 'nothing discarded; both replies still in doubt');
+  assert.equal(f.registry.doubt(f.editor, { localOnly: true }).count, 0, 'foreign sends cannot hold the local box open');
   f.registry.send = sent;
 });
 
@@ -4737,10 +4530,10 @@ test('a notice about an editor that is not the registered writing draws the regi
   registered(f, restored); f.p.editors.reply = restored;
   const stranger = { ...f.editor, key: 'm9', submissions: [{ id: 'x', status: 'refused' }], context: { kind: 'reply', topicId: 't1', sourceRef: { kind: 'message', id: 'm9' } } };
   const replacedWithDoubt = { ...f.editor, submissions: [{ id: 'kept-there', status: 'refused' }] };
-  assert.deepEqual([replacedWithDoubt, stranger].map(editor => f.registry.doubt(editor).label), [null, null], 'an editor not registered, under its key or none, is in doubt about nothing');
+  assert.deepEqual([replacedWithDoubt, stranger].map(editor => f.registry.doubt(editor).count), [0, 0], 'an editor not registered, under its key or none, is in doubt about nothing');
   for (const told of [f.editor, stranger, restored]) {
     f.changed(told);
-    assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply'], 'the recovered writing\'s refused reply keeps its button');
+    assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
     assert.deepEqual(reviewLabels(f.get('topic-pending')), [], 'and an editor never registered draws none');
   }
   assert.equal(await leaving(f), null);
@@ -4751,7 +4544,7 @@ test('a notice about writing whose registration failed, still in the composer, d
   const f = fixture(); doubtful(f);
   f.registry.initializeInline = async () => { f.registry.inline = f.p; f.owners().inline.show(f.p); return f.p; };
   await f.initialize();
-  assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply']);
+  assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
   const { uploads } = f.registry.sessionFor(f.editor);
   f.registry.sessionFor = editor => { if (f.registry.sessions.get(editor.key)?.editor !== editor) throw Error('This writing is not registered in this document.'); return { uploads }; };
   f.registry.sessions.delete(f.editor.key); // Recover this version took it out, and the recovered copy could not register
@@ -4772,7 +4565,7 @@ test('a message\'s Reader shows its writing\'s Review button as it opens', async
     editors: { reply: modal }, mode: 'reply', opener: null, mark: null };
   f.registry.current = reading;
   await f.registry.options.present(reading);
-  assert.equal(f.get('pending-submissions').firstElementChild?.textContent, 'Review 1 reply');
+  assert.equal(f.get('pending-submissions').children.length, 0);
 });
 
 // Recover this version (EditorRegistry.adoptCandidate, its real call order:
@@ -4802,7 +4595,7 @@ test('Recover this version in the topic composer keeps the Review button of the 
   f.registry.present = f.registry.options.present;
   assert.equal(await EditorRegistry.prototype.adoptCandidate.call(f.registry, f.editor, { id: 'c1', stamp: 's1' }, f.p), restored);
   await new Promise(setImmediate);
-  assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply'], 'the refused reply in the recovered writing shows its Review button');
+  assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
   assert.equal(await leaving(f), null, 'leaving goes at once');
 });
 
@@ -4818,18 +4611,12 @@ test('Recover this version in a message\'s Reader keeps the refused reply\'s Rev
   recovering(f, old); f.registry.present = () => {};
   await EditorRegistry.prototype.adoptCandidate.call(f.registry, old, { id: 'c1', stamp: 's1' }, reading);
   f.registry.current = null; // the Reader closes
-  assert.deepEqual(reviewLabels(f.get('topic-pending')), ['Review 1 reply'], 'the refused reply in the recovered writing shows its Review button under the title');
+  assert.deepEqual(reviewLabels(f.get('topic-pending')), []);
   assert.equal(await leaving(f), null, 'leaving goes at once');
 });
 
-// The property behind item 118's Review buttons (docs/replies-in-doubt.md):
-// after every step of a random run, the buttons the page draws are
-// EditorRegistry.inDoubt over what the registry holds at that moment, and
-// leaving waits only for a send under way or writing not yet safe, never for a
-// reply in doubt (item 547). It runs the page's own app.mjs, its composer
-// and its guard, over a real EditorRegistry and EditorSession, an in-memory
-// recovery journal, and the small Core below; only the Reader is a stand-in
-// that draws its writing's button as the real one does.
+// Exercise transitions on the real registry, composer and navigation guard.
+// Leaving waits only for an active send or writing that is not yet safe.
 
 // The server's record for the run: each source's draft and replies, and every
 // recorded operation. Each prepare and send waits for the run to answer it,
@@ -4968,20 +4755,14 @@ async function reviewRun(seed, tally, steps = 30) {
   const check = async () => {
     await settle();
     const why = `seed ${seed} after: ${trail.join(' → ')}`;
-    const entries = registry.inDoubt, composer = !f.get('inline-composer').hidden;
-    const inComposer = entry => composer && entry.editor.context.sourceRef.kind === 'topic';
-    const button = host => host.firstElementChild?.textContent ?? null;
-    assert.deepEqual(f.get('topic-pending').children.map(host => [host.dataset.key, button(host)]),
-      entries.filter(entry => !inComposer(entry)).map(entry => [entry.editor.key, entry.label]), `under the title: ${why}`);
-    assert.equal(button(f.get('inline-pending')), entries.find(inComposer)?.label ?? null, `in the composer: ${why}`);
-    // The open Reader shows its writing's button too.
-    const reading = registry.current?.editors.reply?.key;
-    if (reading) assert.equal(button(f.get('pending-submissions')), entries.find(entry => entry.editor.key === reading)?.label ?? null, `in the Reader: ${why}`);
+    for (const host of ['topic-pending', 'pending-submissions', 'inline-pending']) {
+      assert.equal(f.get(host).children.length, 0, `no manual controls in ${host}: ${why}`);
+    }
     // The guard, to a topic not chosen before.
     const going = registry.hasInFlightSend, title = `Topic ${++leaves}`;
     const words = await f.owners().topicNavigation.openTarget({ kind: 'topic', id: `t-${leaves}` }, title).then(() => null, error => error.message);
     await settle();
-    const now = registry.inDoubt;
+    const now = writings().filter(editor => registry.doubt(editor).count);
     if (going) assert.equal(words, 'Wait for the send to finish before changing topics.', `leaving waits: ${why}`);
     else if (words === null) {
       // Free to leave, it goes at once, replies in doubt or none (item 547).
@@ -4991,8 +4772,7 @@ async function reviewRun(seed, tally, steps = 30) {
       assert.doesNotMatch(words, /Review/, `leaving held for the writing: ${why}`);
       tally.held++;
     }
-    assert.deepEqual(f.get('topic-pending').children.map(host => [host.dataset.key, button(host)]),
-      now.filter(entry => !inComposer(entry)).map(entry => [entry.editor.key, entry.label]), `under the title once leaving asked: ${why}`);
+    assert.equal(f.get('topic-pending').children.length, 0, `under the title once leaving asked: ${why}`);
   };
   await check();
   for (let n = 0; n < steps; n++) {
@@ -5017,12 +4797,12 @@ async function reviewRun(seed, tally, steps = 30) {
       core.phone(ref, status); trail.push(`a reply from the phone to ${ref.id}, ${status}`);
     } else if (kind === 'check') {
       const editor = pick(writings()), fail = chance(0.2);
-      const ids = editor ? [...registry.pending(editor).items.map(item => item.id), ...editor.submissions.map(item => item.id)] : [];
+      const ids = editor?.submissions.filter(item => !item.detached) ?? [];
       if (ids.length) {
         if (fail) core.failing.add('operation');
         // A check of a reply still going waits behind its send, as on the page.
         const name = `check confirmation in ${editor.context.sourceRef.id}${fail ? ' (its read fails)' : ''}`;
-        await attempt(name, () => { registry.checkPending(editor, pick(ids)).catch(error => trail.push(`(${name} ended: ${error.message})`)).finally(() => core.failing.delete('operation')); });
+        await attempt(name, () => { registry.checkConfirmation(editor, pick(ids), { background: true }).catch(error => trail.push(`(${name} ended: ${error.message})`)).finally(() => core.failing.delete('operation')); });
       }
     } else if (kind === 'more') {
       const editor = writings().find(editor => registry.pending(editor).next_cursor !== null), fail = chance(0.2);
@@ -5056,7 +4836,7 @@ async function reviewRun(seed, tally, steps = 30) {
       const old = pick(replaced);
       if (old) {
         assert.doesNotThrow(() => registry.changed(old), `a notice about a replaced writing: seed ${seed}`);
-        await assert.rejects(registry.checkPending(old, registry.pending(old).items[0]?.id ?? old.submissions[0]?.id ?? 'none'), /not registered/, `Check confirmation through a replaced writing: seed ${seed}`);
+        assert.throws(() => registry.checkConfirmation(old, {}), /not registered/, `Confirmation through a replaced writing: seed ${seed}`);
         await assert.rejects(registry.morePending(old), /not registered/, `More through a replaced writing: seed ${seed}`);
         trail.push(`a notice, Check confirmation and More through a replaced ${old.context.sourceRef.id}`);
       }

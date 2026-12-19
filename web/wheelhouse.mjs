@@ -445,14 +445,21 @@ export class TopicWheelhouse {
     readWheelhouse({ ...this.options, current, compact }).then(async data => {
       if (!current() || visit.again) return;
       if (!data) throw Error('The Wheelhouse could not be confirmed.');
-      // A topic without a summary keeps its ordinary Feed. The empty
-      // Wheelhouse belongs only on the caught-up page.
-      if (feed && !data.pulse) {
+      const details = this.options.context(feed);
+      // An empty card belongs only on a writable caught-up page.
+      if (!data.pulse && (feed || details.readOnly)) {
         visit.expanded = false;
         this.menu?.close();
         this.menu = null;
         this.observer?.disconnect();
-        if (this.card) this.options.hold(() => this.card.remove());
+        if (feed) {
+          if (this.card) this.options.hold(() => this.card.remove());
+        } else {
+          const focused = this.card?.contains(host.ownerDocument.activeElement);
+          this.card?.remove();
+          if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
+          if (focused) host.querySelector('h2')?.focus({ preventScroll: true });
+        }
         this.card = null;
         this.updateMap = null;
         return;
@@ -463,7 +470,7 @@ export class TopicWheelhouse {
       visit.askIds = new Set(data.asks?.map(ask => ask.message_id));
       if (data.refresh?.pending) this.request = null;
       const update = button => this.update(button, data.pulse?.revision ?? 0, current, pin);
-      const context = { ...this.options, ...this.options.context(feed), looked, current, compact,
+      const context = { ...this.options, ...details, looked, current, compact,
         mapOpener: this.card?.querySelector('.wh-more'),
         sending: this.sending, update, savingCadence: Boolean(this.savingCadence),
         setCadence: value => this.setCadence(value, data.heartbeat, current, pin),

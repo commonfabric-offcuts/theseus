@@ -37,6 +37,16 @@ function fixture(fetcher) {
   return { api, host, calls, stale, doc };
 }
 
+test('1402 the connection gate never replays a journaled send behind the editor', async () => {
+  const f = fixture(async () => { throw TypeError('Interrupted'); });
+  const sending = request('message.send');
+  let openings = 0;
+  f.api.connectionGate = () => ++openings === 1 ? null : Promise.resolve();
+  await assert.rejects(f.api.command(sending, { journaledSend: true }), AttemptError);
+  assert.deepEqual(f.calls, [sending]);
+  assert.equal(f.host.children.length, 0);
+});
+
 test('1338 the internal explanation never reaches an inline error, retained details or a page line', async () => {
   const api = new Api('session', missing);
   for (const call of [api.command(request('topic.update')), api.view('topic'), api.upload(request('media.publish'), new Blob())]) {
