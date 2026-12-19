@@ -56,7 +56,7 @@ export class OneDossierQueue {
 }
 
 export class OneDossierWorkflow {
-  constructor({ view, topic, queue, clearNew, archive, undo, leaving, trashedRoots, arrived = () => {},
+  constructor({ view, topic, queue, clearNew, archive, undo, leaving, trashedRoots, resumeSelection, arrived = () => {},
     preloaded = () => false, prepareLayout = () => {}, sameInteraction = () => () => true,
     sameSelection = () => () => true, cancelLanding = () => {}, onChange, failed }) {
     this.view = view;
@@ -65,6 +65,7 @@ export class OneDossierWorkflow {
     this.clearNew = clearNew;
     this.archive = archive;
     this.trashedRoots = trashedRoots;
+    this.resumeSelection = resumeSelection;
     this.undo = undo;
     this.leaving = leaving;
     this.arrived = arrived;
@@ -90,7 +91,8 @@ export class OneDossierWorkflow {
   rows(rows = this.view.rows()) {
     const trashed = this.trashedRoots?.();
     if (trashed?.size) rows = rows.filter(row => !trashed.has(row.root_id));
-    if (!this.dismissed.size) return rows;
+    // Until the first list arrives, missing rows cannot confirm a dismissal.
+    if (!this.dismissed.size || this.view.dock?.hasFullRows === false) return rows;
     const stale = new Map();
     const visible = rows.filter(({ root_id, placement, kept }) => {
       const result = this.dismissed.get(root_id);
@@ -181,8 +183,17 @@ export class OneDossierWorkflow {
       if (!current() || !this.centered(root)) return this.view.notify();
       destination = this.choices().next?.root_id ?? null;
       if (!destination) {
+        // A held center can leave before its original address finishes.
+        if (this.view.arriving?.()) this.cancelLanding();
         this.view.clear();
         still = this.sameSelection();
+        if (this.view.dock?.hasFullRows === false) {
+          // Keep Undo able to supersede a cold advance, including while
+          // the first list still has no destination to name.
+          cleared = true;
+          await this.resumeSelection();
+          if (still()) destination = this.view.root;
+        }
         return;
       }
       const opening = this.advance(root, destination, departure, true);
@@ -433,8 +444,10 @@ export class OneDossierWorkflow {
       const next = advance && this.choices().next;
       if (next) await this.advance(root, next.root_id, departure, removed);
       else {
+        if (advance && view.arriving?.()) this.cancelLanding();
         view.clear();
         if (!removed && !departure?.swipe) this.leaving(root, departure);
+        if (advance && view.dock?.hasFullRows === false) await this.resumeSelection();
       }
       return true;
     } catch (error) {

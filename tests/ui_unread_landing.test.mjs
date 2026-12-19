@@ -15,7 +15,7 @@ const source = app.slice(app.indexOf('async function loadToUnread()'), app.index
 const landing = app.slice(app.indexOf('function landOn(id,'), app.indexOf('// A rail landing'));
 const reading = app.slice(app.indexOf('function readingAllowed()'), app.indexOf('// A card counts as on screen'));
 const arrivalStart = app.indexOf('    const landOnUnread = ');
-const arrivalEnd = app.indexOf('    if (atUnread) run(() => firstReading.then(landOnUnread));', arrivalStart);
+const arrivalEnd = app.indexOf('    if (atUnread) run(() => firstReading.then(landOnUnread).finally(finishDossierArrival));', arrivalStart);
 assert.ok(arrivalStart >= 0 && arrivalEnd > arrivalStart);
 const arrival = app.slice(arrivalStart, arrivalEnd);
 function fixture({ renewed = false, fold = 'folded' } = {}) {
