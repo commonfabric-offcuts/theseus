@@ -40,7 +40,8 @@ try {
     await page.getByRole('button', { name: 'Harbor Field Guide Learns' }).waitFor();
     assert.equal(documentReads.length, countBeforeOpen, 'Feed and the unopened Wiki issue no Documents read');
     await page.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
-    await page.getByRole('button', { name: projectName + ' New ✓ done', exact: true }).click();
+    if (mobile) await page.getByRole('button', { name: /^Contents/ }).tap();
+    await page.getByRole('link', { name: projectName + ' New ✓ done', exact: true }).click();
     const docs = page.getByRole('region', { name: 'Documents', exact: true });
     await docs.waitFor();
     return { page, docs };

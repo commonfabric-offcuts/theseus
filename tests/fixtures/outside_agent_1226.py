@@ -79,8 +79,10 @@ class OutsideFixture:
             return True
         if method == "outside_invite":
             version = self.store().view(OWNER, "topic", {"topic_id": TOPIC})["topic"]["version"]
+            owner = request.get("owner_label")
             invited = self.command("outside_agent.invite", "invite", {
-                "name": "Gideon agent %d" % request["serial"], "owner_label": "Gideon’s",
+                "name": owner + " agent" if owner else "Gideon agent %d" % request["serial"],
+                "owner_label": owner or "Gideon’s",
             }, {"topic_id": TOPIC}, {"topic_revision": version})
             self.agent = invited["agent"]["id"]
             self.token = invited["onboarding_token"]

@@ -33,7 +33,8 @@ try {
   await press(page.getByRole('tab', { name: /^Knowledge/ }));
   await press(page.getByRole('button', { name: 'Pier Survey Learns', exact: true }));
   const frame = page.locator('.wiki-page-frame');
-  await press(frame.getByRole('button', { name: /^Pier Questions(?: New)?$/ }));
+  if (phone) await press(frame.getByRole('button', { name: /^Contents/ }));
+  await press(frame.getByRole('link', { name: /^Pier Questions(?: New)?$/ }));
   await frame.getByRole('heading', { name: 'Pier Questions', exact: true }).waitFor();
   const questions = frame.getByRole('tab', { name: 'Open questions' });
   if (await questions.getAttribute('aria-selected') !== 'true') await press(questions);

@@ -203,6 +203,30 @@ function placeChips(host, chips) {
   chips.forEach((chip, index) => { if (host.children[index] !== chip) host.insertBefore(chip, host.children[index] ?? null); });
 }
 
+// Only the label can be clipped. Keep the color dot, OUTSIDE mark and
+// remove/add controls outside it, and keep the same nodes across repaints.
+function recipientChip(choice) {
+  const chip = choice ? element('button', { type: 'button', className: 'choice-chip' })
+    : element('span', { className: 'chip' });
+  if (!choice) {
+    chip.setAttribute('role', 'group');
+    chip.actorNode = element('span', { className: 'recipient-actor' });
+    chip.append(chip.actorNode);
+  }
+  chip.nameNode = element('span', { className: 'recipient-name' });
+  (chip.actorNode ?? chip).append(chip.nameNode);
+  return chip;
+}
+
+function paintRecipient(chip, id, label, outside, ended) {
+  const actor = chip.actorNode ?? chip;
+  paintActorChoice(actor, id, label, chip.nameNode);
+  appendOutside(actor, outside);
+  markSeatEnded(actor, ended);
+  chip.title = label;
+  chip.setAttribute('aria-label', outsideName(label, outside));
+}
+
 // Who a message is to. The topic's people are names tapped once: aria-pressed
 // says who it is to, and a second tap takes them off. Anyone else it names
 // (typed in the small field beside them) follows with a × to take them off.
@@ -227,10 +251,8 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
   };
   const offered = people.filter((id, index) => people.indexOf(id) === index);
   const chips = offered.map(id => {
-    const chip = kept(id, 'choice', () => element('button', { type: 'button', className: 'choice-chip' }));
-    paintActorChoice(chip, id, nameOf(id));
-    appendOutside(chip, outsidePerson(id));
-    markSeatEnded(chip, seatEnded(id));
+    const chip = kept(id, 'choice', () => recipientChip(true));
+    paintRecipient(chip, id, nameOf(id), outsidePerson(id), seatEnded(id));
     chip.setAttribute('aria-pressed', named.includes(id) ? 'true' : 'false');
     chip.onclick = () => toggle(id, !named.includes(id));
     return chip;
@@ -240,9 +262,7 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
     const answer = reach?.(name, topicId); answers.set(name, answer);
     const key = JSON.stringify(['named', answer ? [answer.reachable === true, answer.disabled === true, answer.visiting === true, Boolean(answer.add), answer.scope ?? null] : null]);
     const chip = kept(name, key, () => {
-      const fresh = element('span', { className: 'chip' });
-      fresh.nameNode = element('span', { textContent: nameOf(name) });
-      fresh.append(fresh.nameNode);
+      const fresh = recipientChip(false);
       if (remove) {
         fresh.out = element('button', { type: 'button', textContent: '×' });
         fresh.append(fresh.out);
@@ -250,10 +270,9 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
       markReach(fresh, name, reach, answer, nameOf);
       return fresh;
     });
-    paintActorChoice(chip.nameNode, name, nameOf(name));
-    appendOutside(chip.nameNode, outsidePerson(name));
-    markSeatEnded(chip.nameNode, seatEnded(name));
-    chip.out?.setAttribute('aria-label', `Remove ${nameOf(name)}`);
+    const label = nameOf(name);
+    paintRecipient(chip, name, label, outsidePerson(name), seatEnded(name));
+    chip.out?.setAttribute('aria-label', `Remove ${label}`);
     if (chip.out) chip.out.onclick = () => remove(name);
     chips.push(chip);
   }
@@ -277,15 +296,14 @@ function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded,
     const answer = answers.get(name), away = Boolean(answer && !answer.reachable);
     let chip = was.get(name);
     if (chip?.away !== away) {
-      chip = element('span', { className: away ? 'chip unreachable' : 'chip' });
-      chip.nameNode = element('span', { textContent: nameOf(name) });
+      chip = recipientChip(false);
+      if (away) chip.classList.add('unreachable');
       const out = element('button', { type: 'button', textContent: '×' });
-      chip.append(chip.nameNode, out); Object.assign(chip, { out, away }); chip.dataset.name = name;
+      chip.append(out); Object.assign(chip, { out, away }); chip.dataset.name = name;
     }
-    paintActorChoice(chip.nameNode, name, nameOf(name));
-    appendOutside(chip.nameNode, outsidePerson(name));
-    markSeatEnded(chip.nameNode, seatEnded(name));
-    chip.out.setAttribute('aria-label', `Remove ${nameOf(name)}`);
+    const label = nameOf(name);
+    paintRecipient(chip, name, label, outsidePerson(name), seatEnded(name));
+    chip.out.setAttribute('aria-label', `Remove ${label}`);
     chip.out.onclick = () => remove(name);
     return chip;
   });
