@@ -169,15 +169,26 @@ try {
       await card.waitFor({ state: 'detached' });
       await switchMode('Every dossier in the feed');
       await strip.waitFor();
+      const switchTopic = async id => {
+        if (phone) await press(page.locator('#rail-open'));
+        const outcome = page.locator('#outline .ol-outcome[data-workspace-id="w1"]');
+        const toggle = outcome.locator('.ol-disclosure');
+        if (await toggle.getAttribute('aria-expanded') === 'false') await press(toggle);
+        await press(outcome.locator(`a[data-topic-id="${id}"]`));
+        await page.waitForURL(url => url.searchParams.get('topic') === id);
+      };
       const quiet = page.waitForResponse(response => {
         if (!response.url().endsWith('/api/view')) return false;
         const { name, args } = response.request().postDataJSON();
         return name === 'topic_pulse' && args.topic_id === nearby;
       });
-      await page.goto(origin + '/?topic=' + nearby);
+      await switchTopic(nearby);
       await (await quiet).finished();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.equal(await page.locator('#feed-wheelhouse > *').count(), 0);
+      await switchTopic(topic);
+      await strip.getByText(changed, { exact: true }).waitFor();
+      await pins.waitFor();
       assert.deepEqual(errors, []);
       console.log(topic, 'passed');
     } catch (error) {
