@@ -485,7 +485,8 @@ accent outline. The slim toolbar above them has Undo and Redo. Below them,
 share the draft, failure and conflict handling described below. Escape closes
 a mention list first, then leaves the edit just like Cancel. Option+↑/↓
 moves lines. Mention picks, line moves and history change the same Markdown
-draft as typing. Only Done publishes. The Reader retains its Markdown
+draft as typing. On a long draft, opening or typing reveals the caret in
+the feed or floating window. Only Done publishes. The Reader retains its Markdown
 textarea, soft tint, ⌘↵ Save and Esc Cancel.
 A reply being written beside it is kept. When the edit ends, focus returns to
 the card or the Reader's ⋯. ⌘↑, ⌘↓ and the Reader's step buttons do nothing

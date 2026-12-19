@@ -398,6 +398,9 @@ try {
             kind: 'stack.level', message_id: root, args: { level: 'open' } });
           await go();
           await card(repeated).locator('.reply-echo-marker:visible').waitFor();
+          // Leave room for the toolbar so the viewport screenshot also
+          // contains the last line after Edit opens.
+          await card(repeated).evaluate(el => el.scrollIntoView({ block: 'center' }));
           await check(page, card(repeated), plain, key + '-repeat', mouseClick);
         }
         await go();
