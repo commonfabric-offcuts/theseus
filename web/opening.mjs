@@ -35,7 +35,7 @@ export class OpeningDraft {
     Object.assign(this,{api,bootstrap:copy(bootstrap),store,workspace,opening,topic,id,timers,saveDelayMs,maxSaveDelayMs,changed,published});
     this.phase='loading';this.writing=blankWriting();this.base=0;this.localVersion=0;this.savedVersion=0;this.keptVersion=0;
     this.publish=null;this.receipt=null;this.refusal=null;this.notice=null;this.leftover=null;this.pendingSave=null;
-    this.saving=false;this.saveQueue=Promise.resolve();this.timer=null;this.persisting=Promise.resolve();this.persistQueued=null;this.persistCount=0;
+    this.saving=false;this.followOwed=false;this.saveQueue=Promise.resolve();this.timer=null;this.persisting=Promise.resolve();this.persistQueued=null;this.persistCount=0;
     this.storageError=null;this.media=new Map();this.members=[];this.membersNext=null;this.departure=null;this.discarding=false;
     // What this topic answers, and the topics already started from it that the person can read.
     this.source=source;this.sourceMessage=null;this.started=[];this.startedRead=false;this.sourceError=null;
@@ -138,7 +138,7 @@ export class OpeningDraft {
   // opening from another device or tab can be taken without losing writing.
   get settled(){
     return ['editing','published','discarded','taken'].includes(this.phase)&&!this.discarding&&!this.dirty&&!this.pendingSave&&
-      !this.timer&&!this.saving&&this.persistCount===0&&![...this.media.values()].some(m=>m.state==='uploading')&&!this.storageError&&!this.leftover;
+      !this.timer&&!this.saving&&this.persistCount===0&&![...this.media.values()].some(m=>m.state==='uploading')&&!this.leftover;
   }
   // Whether Core's opening is the one this draft already holds.
   holds(server){
@@ -151,7 +151,11 @@ export class OpeningDraft {
   // its next save uses the latest open revision or finds the opening closed.
   // A failed read changes nothing; the next commit reads again.
   async follow() {
-    if(!this.settled)return false;
+    if(!this.settled){
+      if(this.editable)this.followOwed=true;
+      return false;
+    }
+    this.followOwed=false;
     const {base,phase}=this;
     let server;
     try{server=await this.read();}catch{return false;}
@@ -201,7 +205,7 @@ export class OpeningDraft {
   // start a fresh operation with the latest writing and a newer revision.
   async saveOnce() {
     if(!['editing','sending'].includes(this.phase)||(!this.pendingSave&&(!this.dirty||this.discarding)))return;
-    const replay=Boolean(this.pendingSave);
+    if(this.pendingSave)this.followOwed=true;
     this.saving=true;this.changed();
     try {
       // A revision offered for retry is not an acknowledged save. Never
@@ -232,9 +236,12 @@ export class OpeningDraft {
       await this.persist().catch(()=>{}); // The exact save stays on this device, so a reload re-sends it first.
     }
     finally{this.saving=false;this.changed();}
-    // An older receipt can confirm our lost save after another device
-    // has saved again. Do not show that receipt as the current writing.
-    if(replay&&this.settled)await this.follow();
+    await this.followIfOwed();
+  }
+  // A later commit can arrive before a save's receipt, or the receipt
+  // can confirm an older operation after a reload. Catch up once idle.
+  async followIfOwed(){
+    if(this.followOwed&&this.settled)await this.follow();
   }
   async acceptSave(entry,receipt) {
     const error=receipt?.error;
@@ -242,7 +249,8 @@ export class OpeningDraft {
       const r=receipt.result;
       if(r?.opening_id!==this.opening||r.state!=='open'||r.opening_revision!==entry.envelope.expected.opening_revision+1)throw Error('The save confirmation does not match this opening. Your writing is kept.');
       this.pendingSave=null;this.notice=null;this.base=r.opening_revision;this.savedVersion=Math.max(this.savedVersion,entry.version);
-      if(this.dirty&&this.phase==='editing')this.schedule();
+      if(!this.dirty)this.cancelSave();
+      else if(this.editable)this.schedule();
       await this.persist().catch(()=>{});return;
     }
     if(this.exact(receipt,entry.envelope)&&receipt.status==='rejected'){
@@ -457,7 +465,7 @@ export class OpeningDraft {
       await this.upload(mediaId,entry);
       return mediaId;
     } catch(error){if(this.media.get(mediaId)===entry){entry.state='failed';entry.message=error.message;}throw error;}
-    finally{this.changed();}
+    finally{this.changed();await this.followIfOwed();}
   }
   async upload(mediaId,entry) {
     entry.state='uploading';entry.message='';this.changed();
@@ -471,7 +479,7 @@ export class OpeningDraft {
     if(!entry?.upload||!entry.file||entry.state!=='failed')throw Error('This image cannot be retried here. Remove it and choose the file again.');
     try{await this.upload(mediaId,entry);}
     catch(error){if(this.media.get(mediaId)===entry){entry.state='failed';entry.message=error.message;}throw error;}
-    finally{this.changed();}
+    finally{this.changed();await this.followIfOwed();}
   }
   detach(mediaId) {
     if(!this.editable)throw Error('This opening cannot be changed now.');

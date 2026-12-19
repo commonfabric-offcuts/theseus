@@ -302,10 +302,32 @@ test('a storage fault cannot leave a text-only copy behind a confirmed online sa
   // Without a surviving row, unavailable local storage still permits online saving.
   h.store.fail='Device full';next.edit({body:'Online'});await next.save();
   assert.equal(h.core.openings.get('o1').body,'Online');assert.equal(next.status,'Saved');
+  await phone.follow();phone.edit({body:'Newer online'});await phone.save();
+  assert.equal(await next.follow(),true);assert.equal(next.writing.body,'Newer online');
   h.store.get=async()=>{throw Error('Device unavailable');};
   next.edit({body:'Uncertain device copy'});await next.save();
-  assert.equal(h.core.openings.get('o1').body,'Online');assert.equal(next.status,'Not saved yet');
+  assert.equal(h.core.openings.get('o1').body,'Newer online');assert.equal(next.status,'Not saved yet');
   assert.equal(next.unprotected,true);assert.match(next.device,/keep this page open/);
+});
+
+test('a phone save that lands before the laptop receives its confirmation reaches both editors without another commit',async()=>{
+  for(const stale of [false,true]){
+    const h=harness(),d=h.draft();await d.load();d.edit({title:'T'});await d.save();
+    const phone=harness({core:h.core}).draft();await phone.load();
+    if(stale){phone.edit({body:'Earlier'});await phone.save();}
+    const gate=defer(),committed=defer();
+    h.api.hooks['opening.save']=async(_,save)=>{
+      const receipt=save();
+      if(receipt.status==='committed'){committed.resolve();await gate.promise;}
+      return receipt;
+    };
+    d.edit({body:'Laptop'});const saving=d.save();await committed.promise;
+    await phone.follow();phone.edit({body:'Phone saved last'});await phone.save();
+    assert.equal(await d.follow(),false);assert.equal(d.writing.body,'Laptop');
+    gate.resolve();await saving;
+    assert.deepEqual([d.status,d.base,d.writing.body],['Saved',phone.base,'Phone saved last']);
+    assert.equal(h.commands('opening.save').length,stale?3:2);
+  }
 });
 
 test('a delayed follow cannot roll back a later save, and a lost receipt cannot replace newer writing',async()=>{
