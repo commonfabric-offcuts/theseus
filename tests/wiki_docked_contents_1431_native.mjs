@@ -23,14 +23,15 @@ try {
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 
   const regular = ['black', 'paper'].flatMap(look => [1280, 1440, 390].map(width => [look, width, 'regular']));
-  for (const [look, width, spacing, savedWidth] of [...regular,
-    ['black', 1280, 'compact'], ['paper', 1440, 'roomy'], ['black', 1440, 'regular', 340]]) {
-    const name = [look, width, savedWidth || spacing].join('-');
+  for (const [look, width, spacing, savedWidth, draft = false] of [...regular,
+    ['black', 1280, 'compact'], ['paper', 1440, 'roomy'], ['black', 1440, 'regular', 340],
+    ['paper', 1280, 'regular', null, true]]) {
+    const name = [look, width, draft ? 'draft' : savedWidth || spacing].join('-');
     const phone = width === 390;
     const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, isMobile: phone, hasTouch: phone });
     page.setDefaultTimeout(6000);
     const press = target => phone ? target.tap() : target.click();
-    const record = { look, width, spacing, savedWidth, clicks: [], errors: [] };
+    const record = { look, width, spacing, savedWidth, draft, clicks: [], errors: [] };
     results.push(record);
     page.on('pageerror', error => record.errors.push(error.message));
     try {
@@ -39,8 +40,13 @@ try {
         localStorage.setItem('theseus-rail-spacing', spacing);
         if (savedWidth) localStorage.setItem('theseus-rail-width', String(savedWidth));
       }, { look, spacing, savedWidth });
-      await page.goto(origin + '/?topic=t1&page=' + note);
-      const sheet = page.locator('#notebook-sheet-dialog[open]');
+      // New page lives in the Feed's Notebook section. The draft stays beside
+      // Knowledge without setting the body class used by saved pages.
+      await page.goto(origin + '/?topic=t1' + (draft ? '' : '&page=' + note));
+      if (draft) {
+        await page.locator('#things').getByRole('button', { name: '+ New page', exact: true }).click();
+      }
+      const sheet = page.locator(draft ? '.notebook-draft-sheet[open]' : '#notebook-sheet-dialog[open]');
       await sheet.waitFor();
       const dock = sheet.getByRole('button', { name: 'Side by side', exact: true });
       if (phone) {
@@ -49,8 +55,12 @@ try {
         await sheet.getByRole('button', { name: 'Back, keeping your writing' }).tap();
         await sheet.waitFor({ state: 'hidden' });
       } else {
-        if (await dock.getAttribute('aria-pressed') !== 'true') await dock.click();
-        await page.locator('body.notebook-docked').waitFor();
+        if (draft) {
+          await sheet.getByRole('textbox', { name: 'Page title' }).waitFor();
+        } else {
+          if (await dock.getAttribute('aria-pressed') !== 'true') await dock.click();
+          await page.locator('body.notebook-docked').waitFor();
+        }
         const rail = await page.locator('#rail').boundingBox();
         assert.equal(rail.width, savedWidth || { compact: 264, regular: 280, roomy: 288 }[spacing]);
       }
@@ -74,6 +84,7 @@ try {
         const click = { title, hit };
         record.clicks.push(click);
         if (!phone) {
+          if (draft) assert.ok(await page.locator('body:not(.notebook-docked) > .notebook-draft-sheet.notebook-docked[open]').count());
           const rail = await contents.boundingBox(), notebook = await sheet.boundingBox();
           click.rail = rail;
           click.notebook = notebook;
@@ -89,10 +100,14 @@ try {
         await page.screenshot({ path: join(output, name + '-' + record.clicks.length + '.png') });
       }
       if (!phone) {
-        assert.equal(await dock.getAttribute('aria-pressed'), 'true');
-        await dock.click();
-        await page.locator('body:not(.notebook-docked)').waitFor();
-        await page.keyboard.press('Escape');
+        if (draft) {
+          await sheet.getByRole('button', { name: 'Close, keeping your writing' }).click();
+        } else {
+          assert.equal(await dock.getAttribute('aria-pressed'), 'true');
+          await dock.click();
+          await page.locator('body:not(.notebook-docked)').waitFor();
+          await page.keyboard.press('Escape');
+        }
         await sheet.waitFor({ state: 'hidden' });
         const main = await page.locator('main#main').boundingBox();
         assert.ok(Math.abs(main.x + main.width - width) <= 1);
