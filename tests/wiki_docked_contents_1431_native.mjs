@@ -25,7 +25,7 @@ try {
   const regular = ['black', 'paper'].flatMap(look => [1280, 1440, 390].map(width => [look, width, 'regular']));
   for (const [look, width, spacing, savedWidth, draft = false] of [...regular,
     ['black', 1280, 'compact'], ['paper', 1440, 'roomy'], ['black', 1440, 'regular', 340],
-    ['paper', 1280, 'regular', null, true]]) {
+    ['paper', 1280, 'regular', null, true], ['black', 1600, 'regular']]) {
     const name = [look, width, draft ? 'draft' : savedWidth || spacing].join('-');
     const phone = width === 390;
     const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, isMobile: phone, hasTouch: phone });
@@ -101,10 +101,29 @@ try {
         if (!phone) {
           click.titleLines = await heading.evaluate(node =>
             Math.round(node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight)));
-          assert.ok(click.titleLines <= (title === project ? 5 : 1), JSON.stringify(click));
+          const article = await frame.locator('.wiki-page').boundingBox();
+          const body = await frame.locator('.wiki-page-body').boundingBox();
+          const bounds = await frame.boundingBox();
+          const column = await contents.boundingBox();
+          click.article = article;
+          click.readingWidth = body.width;
+          click.contents = column;
+          if (width === 1600) {
+            assert.ok(bounds.width >= 600 && column.width === 288 && article.x + article.width <= column.x + 1,
+              JSON.stringify(click));
+          } else {
+            assert.ok(bounds.width < 600 && Math.abs(article.width - bounds.width) <= 1 &&
+              Math.abs(column.width - bounds.width) <= 1 && column.y >= article.y + article.height - 1,
+              JSON.stringify(click));
+          }
+          assert.ok(click.titleLines <= (title === project ? (width === 1600 ? 3 : 2) : 1), JSON.stringify(click));
+          const tell = frame.locator('.wiki-page-actions .wiki-tell');
+          assert.ok(await tell.evaluate(node => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth + 1),
+            JSON.stringify(click));
         }
         const sentence = frame.getByRole('button', { name: fact + '.', exact: true });
         await sentence.waitFor();
+        if (!phone) await frame.evaluate(node => node.closest('main').scrollTo({ top: 0, behavior: 'instant' }));
         await page.screenshot({ path: join(output, name + '-' + record.clicks.length + '.png') });
         if (!phone && title === project) {
           await frame.getByRole('button', { name: 'Page actions', exact: true }).click();
@@ -116,7 +135,8 @@ try {
           const card = frame.locator('.wiki-fact-card-host[open]');
           await card.waitFor();
           const box = await card.boundingBox();
-          assert.ok(box.x + box.width <= click.rail.x);
+          assert.ok(box.x >= click.article.x - 1 && box.x + box.width <= click.article.x + click.article.width + 1,
+            JSON.stringify({ box, article: click.article }));
           await page.keyboard.press('Escape');
           await card.waitFor({ state: 'hidden' });
         }

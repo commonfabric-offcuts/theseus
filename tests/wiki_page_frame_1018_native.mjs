@@ -565,7 +565,9 @@ try {
     const body = frame.querySelector('.wiki-page');
     const title = body.querySelector('.wiki-page-title');
     return {
+      frame: frame.getBoundingClientRect().width,
       contents: contents.getBoundingClientRect().width,
+      below: contents.getBoundingClientRect().top >= body.getBoundingClientRect().bottom - 1,
       body: body.getBoundingClientRect().width,
       titleFits: title.scrollWidth <= title.clientWidth + 1,
       overlap: frame.getBoundingClientRect().right -
@@ -573,15 +575,15 @@ try {
       rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
     };
   });
+  const stacked = sizes => sizes.below && Math.abs(sizes.body - sizes.frame) <= 1 &&
+    Math.abs(sizes.contents - sizes.frame) <= 1;
   const narrowDocked = await measureContents();
   assert.ok(narrowDocked.overlap <= 1, JSON.stringify(narrowDocked));
-  assert.ok(narrowDocked.contents >= narrowDocked.rem * 13 - 1 &&
-    narrowDocked.contents <= narrowDocked.rem * 14 &&
-    narrowDocked.titleFits, JSON.stringify(narrowDocked));
+  assert.ok(stacked(narrowDocked) && narrowDocked.titleFits, JSON.stringify(narrowDocked));
   await beside.screenshot({ path: join(output, 'wiki-docked-1280.png') });
   await beside.setViewportSize({ width: 1440, height: 900 });
   const wideDocked = await measureContents();
-  assert.ok(Math.abs(wideDocked.contents - wideDocked.rem * 18) <= 1 &&
+  assert.ok(stacked(wideDocked) &&
     wideDocked.body >= narrowDocked.body - 1 && wideDocked.overlap <= 1 &&
     wideDocked.titleFits, JSON.stringify(wideDocked));
   await beside.screenshot({ path: join(output, 'wiki-docked-1440.png') });
