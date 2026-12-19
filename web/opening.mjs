@@ -236,8 +236,11 @@ export class OpeningDraft {
             // owner has since replaced or settled it. Never retry the old
             // fragment or publish different words on the original Send.
             this.pendingSave=null;
-            const server=await this.read();
-            if(this.recovering){
+            const phase=this.phase,server=await this.read();
+            if(this.recovering&&!this.discarding&&this.phase===phase){
+              // An image can be uploading before it has a reference in
+              // the writing. Let that edit finish before replacing it.
+              if([...this.media.values()].some(m=>m.state==='uploading')){this.schedule();break;}
               await this.adopt(server,null);this.checkMedia();
             }
             break;

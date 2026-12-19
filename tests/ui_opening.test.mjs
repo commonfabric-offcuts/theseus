@@ -260,6 +260,37 @@ test('typing back to the saved words while an edit is in flight survives reload'
   assert.equal(h.core.openings.get('o1').revision,3);
 });
 
+test('a delayed read of superseded device writing cannot reopen a discarded editor',async()=>{
+  const h=harness(),a=h.draft();await a.load();a.edit({title:'T'});await a.save();
+  a.edit({body:'Half typed'});await a.persisting;
+  const second=harness({core:h.core,store:h.store}),b=second.draft();await b.load();
+  a.edit({body:'Completed version'});await a.persisting;
+  const gate=defer(),started=defer();
+  second.api.hooks['view:opening']=async(_,read)=>{const snapshot=read();started.resolve();await gate.promise;return snapshot;};
+  const saving=b.save();await started.promise;
+  assert.equal(await b.discard(),'discarded');
+  gate.resolve();await saving;
+  assert.equal(b.phase,'discarded');assert.equal(b.editable,false);
+  assert.equal(second.commands('opening.save').length,0);
+  assert.equal(h.store.rows.get('o1').writing.body,'Completed version');
+});
+
+test('a delayed read of superseded device writing keeps an image selected during recovery',async()=>{
+  const h=harness(),a=h.draft();await a.load();a.edit({title:'T'});await a.save();
+  a.edit({body:'Half typed'});await a.persisting;
+  const second=harness({core:h.core,store:h.store}),b=second.draft();await b.load();
+  a.edit({body:'Completed version'});await a.persisting;
+  const gate=defer(),started=defer(),begin=defer(),uploading=defer();
+  second.api.hooks['view:opening']=async(_,read)=>{const snapshot=read();started.resolve();await gate.promise;return snapshot;};
+  second.api.hooks['media.begin']=async(_,send)=>{uploading.resolve();await begin.promise;return send();};
+  const saving=b.save();await started.promise;
+  const attaching=b.attach(new File(['png bytes'],'chart.png',{type:'image/png'}));
+  await uploading.promise;gate.resolve();await saving;
+  begin.resolve();const id=await attaching;
+  assert.ok(id);assert.equal(b.media.get(id).state,'ready');
+  await b.save();assert.deepEqual(h.core.openings.get('o1').attachments,[{id}]);
+});
+
 test('an untouched tab never saves a recovered fragment after another tab replaces or clears its row',async()=>{
   for(const saved of [true,false]){
     const h=harness(),a=h.draft();await a.load();a.edit({title:'T'});await a.save();
