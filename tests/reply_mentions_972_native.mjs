@@ -11,7 +11,7 @@ const filter = new RegExp(process.argv[3] ?? '');
 const sourceFiles = ['web/app.mjs', 'web/at-names.mjs', 'web/actor-names.mjs', 'web/people.mjs', 'web/mention-pick.mjs', 'web/writing-input.mjs', 'web/inline-composer.mjs', 'web/reader.mjs', 'web/aim.css', new URL(import.meta.url)];
 const hashes = Object.fromEntries(await Promise.all(sourceFiles.map(async path => [path, createHash('sha256').update(await readFile(path)).digest('hex')])));
 await writeFile(`${evidence}/source.json`, JSON.stringify({ base: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), hashes }, null, 2));
-const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--other-person', '--opaque-people-637']);
+const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person', '--opaque-people-637']);
 const { control, exit, errors } = fixtureControl(child);
 const results = [], cleanup = {}; let browser, origin, profile, activePage, failure;
 const owned = new Set();
@@ -35,7 +35,10 @@ async function openComposer(page, surface, id) {
     await page.locator('#reader[open]').waitFor();
     return { field: page.locator('#writing-body'), send: page.locator('#send-reply') };
   }
-  if (surface === 'pencil') await page.locator('#new-message').click();
+  if (surface === 'pencil') {
+    if (await page.locator('#things-open').isVisible()) await page.locator('#things-open').click();
+    await page.locator('#new-message').click();
+  }
   return { field: page.locator('#inline-writing-body'), send: page.locator('#inline-send') };
 }
 
@@ -44,9 +47,22 @@ try {
   assert.equal((await control({method:'agent_message',operation_id:'972-human-member',sender:'fixture-other-person',join:true,whole_topic:true,post_args:{divergence_reason:'Picker human member fixture'},body:'A second person in this topic'})).status,'committed');
   await control({method:'actor_name',actor_id:facts.agent,name:'Mention Guide'});
   profile = await mkdtemp(`${evidence}/${engine}-profile-`);
-  const persistent = await engines[engine].launchPersistentContext(profile, { headless: true,
-    ...(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {}) });
-  browser = persistent.browser(); retainChildren(); assert.ok(owned.size);
+  if (engine === 'webkit') {
+    // WebKit has no default persistent context. Keep its temporary profile
+    // under the same run-owned directory for the process and cleanup checks.
+    const temp = process.env.TMPDIR;
+    process.env.TMPDIR = profile;
+    try {
+      browser = await engines.webkit.launch();
+      for (const p of processes()) if (p.ppid === process.pid && /MiniBrowser|pw_run|Playwright|WebKit/i.test(p.command)) owned.add(p.pid);
+    }
+    finally { if (temp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = temp; }
+  } else {
+    const persistent = await engines[engine].launchPersistentContext(profile, { headless: true,
+      ...(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {}) });
+    browser = persistent.browser();
+  }
+  retainChildren(); assert.ok(owned.size);
   for (const width of [1280,390]) for (const look of ['bookends','paper']) for (const surface of ['inline','reader','topic','pencil']) {
     const key=`${width}-${look}-${surface}`;if(!filter.test(key))continue;
     const made=await control({method:'agent_message',operation_id:`972-parent-${key}`,sender:facts.agent,whole_topic:true,post_args:{divergence_reason:'Independent native mention case'},body:`Mention parent ${key}`});
@@ -68,8 +84,13 @@ try {
       await page.screenshot({path:`${evidence}/${key}-picker.png`});
       assert.ok(await list.getByRole('option').evaluateAll(rows=>rows.every(n=>n.scrollWidth<=n.clientWidth+1)),'long member IDs wrap without clipping');
       const bounds=await list.boundingBox();assert.ok(bounds.x>=0 && bounds.x+bounds.width<=width+1,'picker fits viewport');
-      const typed=facts.agent.slice(0,5);await field.pressSequentially(typed);await page.getByRole('option',{name:`@${facts.agent}`,exact:false}).waitFor();
-      const narrowed=await list.getByRole('option').allTextContents();assert.ok(narrowed.every(s=>s.toLowerCase().startsWith('@'+typed.toLowerCase())));
+      const typed=facts.agent.slice(0,5);await field.pressSequentially(typed);
+      const option = list.getByRole('option', { name: '@Mention Guide', exact: true });
+      await option.waitFor();
+      assert.equal(await option.getAttribute('data-actor-id'), facts.agent);
+      const narrowed=await list.getByRole('option').evaluateAll(rows=>rows.map(row=>row.dataset.actorId));
+      assert.ok(narrowed.length && narrowed.every(id=>id.toLowerCase().startsWith(typed.toLowerCase())));
+      assert.equal(await option.innerText(), '@Mention Guide', 'the picker shows the public name for an ID match');
       result.beforePick=await field.evaluate(n=>({body:n.value,whiteSpace:getComputedStyle(n).whiteSpace,selection:[n.selectionStart,n.selectionEnd]}));
       await page.keyboard.press('Tab');assert.equal(await field.inputValue(),`Please ask @${facts.agent} `);assert.equal(await list.isVisible(),false);
       assert.equal(await field.evaluate(n=>document.activeElement===n),true);assert.equal(sends.length,0,'Tab chooses without sending or moving focus');
@@ -84,15 +105,19 @@ try {
       // Put the caret inside a partial token using actual keys; choosing must
       // replace its suffix too while keeping all surrounding writing.
       await field.fill('Before @zz after');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');
-      await list.waitFor();const option=page.getByRole('option',{name:`@${facts.agent}`,exact:false});
+      await list.waitFor();
+      assert.equal(await option.getAttribute('data-actor-id'), facts.agent);
       if(width===390)await option.tap();else await option.click();
       assert.equal(await field.inputValue(),`Before @${facts.agent} after`);assert.equal(await field.evaluate(n=>document.activeElement===n),true);
       // Preserve existing prefix routing when the picker is used at the start.
-      await field.fill('@');await list.waitFor();if(width===390)await option.tap();else await option.click();
+      await field.fill('@');await list.waitFor();
+      assert.equal(await option.getAttribute('data-actor-id'), facts.agent);
+      if(width===390)await option.tap();else await option.click();
       await field.pressSequentially(`Exact mention send ${key}`);const body=await field.inputValue();
       await page.screenshot({path:`${evidence}/${key}.png`});
       const receipt=page.waitForResponse(r=>{try{return r.request().postDataJSON()?.kind==='message.send';}catch{return false;}});
-      await send.click();result.receipt=await(await receipt).json();assert.equal(result.receipt.status,'committed');
+      if(width===390)await send.tap();else await send.click();
+      result.receipt=await(await receipt).json();assert.equal(result.receipt.status,'committed');
       result.source=await control({method:'agent_view',actor:facts.actor,name:'source',args:{source_ref:{kind:'message',id:result.receipt.result.message_id}}});
       assert.equal(result.source.body,body);assert.equal(result.source.topic_id,'t1');
       assert.ok(result.source.addressees.some(x=>(typeof x==='string'?x:x.actor_id)===facts.agent),'leading @agent still routes through Core');
@@ -100,6 +125,114 @@ try {
       assert.deepEqual(errors,[]);result.pass=true;
     }catch(error){result.error=error.stack;await page.screenshot({path:`${evidence}/${key}-failure.png`,fullPage:true});await writeFile(`${evidence}/${key}-failure.html`,await page.content());}
     results.push(result);await writeFile(`${evidence}/observations.json`,JSON.stringify(results,null,2));retainChildren();await context.close();
+  }
+  if (filter.test('1429-person-mentions')) {
+    const cynthia = 'p-' + '1'.repeat(32), other = 'p-' + '2'.repeat(32);
+    const team = async (member, present) => {
+      const receipt = await control({ method: 'outcome_change', sender: facts.actor, workspace_id: 'w1',
+        member, present, operation_id: '1429-' + member + '-' + present });
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    };
+    await team(cynthia, true);
+    let otherJoined = false;
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = activePage = await context.newPage();
+    page.setDefaultTimeout(5000);
+    const result = { key: '1429-person-mentions', errors: [], sends: 0, drafts: {} };
+    page.on('pageerror', error => result.errors.push(error.message));
+    page.on('request', request => {
+      if (request.postData()?.includes('"message.send"')) ++result.sends;
+    });
+    const gate = Promise.withResolvers();
+    result.views = [];
+    let requested = false;
+    await page.route('**/api/view', async route => {
+      result.views.push(route.request().postDataJSON().name);
+      if (route.request().postDataJSON().name === 'workspace_members') { requested = true; await gate.promise; }
+      await route.continue();
+    });
+    const field = page.locator('#inline-writing-body');
+    const list = page.getByRole('listbox', { name: 'People to mention' });
+    const row = list.getByRole('option', { name: '@Cynthia', exact: true });
+    const offered = id => page.locator('#addressable-names option[data-actor-id="' + id + '"]');
+    try {
+      await page.goto(origin + '/?topic=t1');
+      await page.locator('body[data-ready=true]').waitFor();
+      await field.pressSequentially('@cy');
+      result.rosterRequestedAtTyping = requested;
+      assert.equal(await list.isVisible(), false);
+      gate.resolve();
+      await offered(cynthia).waitFor({ state: 'attached' });
+      const complete = async stage => {
+        await row.waitFor();
+        assert.equal(await field.inputValue(), '@cy');
+        assert.equal(await list.getByRole('option').count(), 1);
+        if (['startup', 'stopped'].includes(stage)) await page.screenshot({ path: evidence + '/1429-' + stage + '.png' });
+        await field.press('Tab');
+        result.drafts[stage] = await field.inputValue();
+        assert.equal(result.drafts[stage], '@Cynthia ', stage);
+        if (stage === 'startup') await page.screenshot({ path: evidence + '/1429-completed.png' });
+      };
+      await complete('startup');
+      // Capture the real topic controller on its next online signal. Hold its
+      // scheduler still to exercise each transient state across real keypresses.
+      const live = await page.evaluateHandle(async () => {
+        const app = document.querySelector('script[src$="/app.mjs"]').src;
+        const { Freshness } = await import(new URL('./freshness.mjs', app));
+        const request = Freshness.prototype.request;
+        let topic;
+        try {
+          Freshness.prototype.request = function(...args) {
+            if (this.topicId === 't1') topic = this;
+            return request.apply(this, args);
+          };
+          window.dispatchEvent(new Event('online'));
+        } finally { Freshness.prototype.request = request; }
+        topic.setVisible(false);
+        await topic.running;
+        return topic;
+      });
+      for (const stage of ['workspace_members', 'topic', 'actors', 'availability', 'announced', 'stopped']) {
+        await live.evaluate((fresh, key) => {
+          if (key === 'stopped') fresh.stopped = true;
+          else if (key === 'announced') fresh.request({ contentChanged: true });
+          else fresh.invalidate(key, 0, true);
+        }, stage);
+        await field.fill('');
+        await field.pressSequentially('@cy');
+        await complete(stage);
+        await live.evaluate((fresh, key) => {
+          if (key === 'stopped') fresh.stopped = false;
+          else if (key !== 'announced') fresh.forget(key);
+        }, stage);
+      }
+      await field.fill('@cy');
+      await row.waitFor();
+      await control({ method: 'actor_name', actor_id: other, name: 'cYnThIa' });
+      await team(other, true);
+      otherJoined = true;
+      await live.evaluate(fresh => fresh.setVisible(true, { refresh: true }));
+      await offered(other).waitFor({ state: 'attached' });
+      await list.waitFor({ state: 'hidden' });
+      await field.press('Tab');
+      result.duplicate = await field.inputValue();
+      assert.equal(result.duplicate, '@cy');
+      assert.equal(result.sends, 0);
+      assert.deepEqual(result.errors, []);
+      result.pass = true;
+    } catch (error) {
+      result.error = error.stack;
+      await page.screenshot({ path: evidence + '/1429-failure.png' });
+    } finally {
+      gate.resolve();
+      results.push(result);
+      await writeFile(evidence + '/observations.json', JSON.stringify(results, null, 2));
+      retainChildren();
+      await context.close();
+      await team(cynthia, false);
+      if (otherJoined) await team(other, false);
+      await control({ method: 'actor_name', actor_id: other, name: 'Morgan' });
+    }
   }
   const names = [
     { key: '550-unique-laptop-topic', width: 1280, surface: 'topic', name: 'Cynthia', teamName: 'Cedar Guide' },
@@ -136,7 +269,7 @@ try {
       try {
         await page.goto(origin + '/?topic=t1');
         await page.locator('body[data-ready=true]').waitFor();
-        await page.locator(`#addressable-names option[value="${teammate}"]`).waitFor({ state: 'attached' });
+        await page.locator(`#addressable-names option[data-actor-id="${teammate}"]`).waitFor({ state: 'attached' });
         const { field, send } = await openComposer(page, surface, parent);
         await field.waitFor();
         const list = page.getByRole('listbox', { name: 'People to mention' });
@@ -165,13 +298,16 @@ try {
           assert.equal(await list.getByRole('option').count(), 1, 'only the original match is cached');
           assert.equal(await row.innerText(), '@Cynthia · fixture-other-person', 'the menu was already open');
           await field.press('Tab');
-          assert.equal(await field.inputValue(), '@cY', 'the stale row refreshes without changing the writing');
+          assert.equal(await field.inputValue(), '@Cynthia ', 'the name is still unique in the draft roster');
+          await field.fill('@cY');
+          await row.waitFor();
+          releaseTeamRead();
+          await page.locator(`#addressable-names option[data-actor-id="${newcomer}"]`).waitFor({ state: 'attached' });
+          assert.equal(await field.inputValue(), '@cY', 'a new collision never changes the writing');
           assert.equal(await row.innerText(), '@fixture-other-person · Cynthia');
           assert.equal(await row.getAttribute('aria-selected'), 'true');
           await row.click();
           assert.equal(await field.inputValue(), '@fixture-other-person ', 'choosing the refreshed row uses the ID');
-          releaseTeamRead();
-          await page.locator(`#addressable-names option[value="${newcomer}"]`).waitFor({ state: 'attached' });
         }
         await field.fill('');
         await field.pressSequentially('@cY');
@@ -198,7 +334,9 @@ try {
         result.source = await control({ method: 'agent_view', actor: facts.actor, name: 'source',
           args: { source_ref: { kind: 'message', id: result.receipt.result.message_id } } });
         assert.equal(result.source.body, body);
-        assert.deepEqual(result.source.addressees.map(actor => typeof actor === 'string' ? actor : actor.actor_id), [person]);
+        // Starting a reply keeps the source author in To alongside the mention.
+        assert.deepEqual(result.source.addressees.map(actor => typeof actor === 'string' ? actor : actor.actor_id),
+          replying ? [facts.agent, person] : [person]);
         if (replying) assert.equal(result.source.reply_to, parent);
         assert.deepEqual(result.errors, []);
         result.pass = true;
@@ -237,11 +375,8 @@ try {
     for (const width of widths) {
       const key = '637-person-names-' + width;
       const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width === 390, isMobile: width === 390 });
-      const page = await context.newPage();
-      activePage = page;
-      page.setDefaultTimeout(6000);
+      let page;
       const result = { key, errors: [] };
-      page.on('pageerror', error => result.errors.push(error.message));
       const visibleNames = async (stage, expected = /Cynthia/) => {
         const words = await page.locator('body').innerText();
         assert.doesNotMatch(words, opaque, stage);
@@ -251,7 +386,32 @@ try {
           .map(node => node.className)), [], stage + ' accessible names');
         await page.screenshot({ path: `${evidence}/${key}-${stage}.png`, animations: 'disabled' });
       };
+      const visibleCynthia = async stage => {
+        // Return to the full header before checking the actual person pill.
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+        const roster = page.locator('.topic-header-roster');
+        await roster.waitFor();
+        const pill = roster.locator(`button[data-topic-team="${cynthia}"]:not(.topic-header-measure *)`);
+        const folded = await pill.evaluate(button => Boolean(button.closest('.topic-header-folded-pills')));
+        const more = roster.getByRole('button', { name: /more in this topic/i });
+        const toggle = () => width === 390 ? more.tap() : more.click();
+        if (folded) await toggle();
+        const named = pill.and(roster.getByRole('button', { name: 'Cynthia', exact: true }));
+        await named.waitFor({ state: 'visible' });
+        assert.equal(await named.innerText(), 'Cynthia');
+        await visibleNames(stage);
+        if (folded) {
+          await toggle();
+          await roster.locator('#topic-header-more-people').waitFor({ state: 'hidden' });
+        }
+      };
       const ready = async route => {
+        // Each destination has an independent document. A WebKit navigation
+        // can report the preceding document's cancelled reads on the new page.
+        if (page) await page.close();
+        page = activePage = await context.newPage();
+        page.setDefaultTimeout(6000);
+        page.on('pageerror', error => result.errors.push(error.message));
         await page.goto(origin + route);
         await page.locator('body[data-ready=true]').waitFor();
       };
@@ -278,18 +438,16 @@ try {
         await control({ method: 'actor_name', actor_id: outside, name: 'Avery' });
         await control({ method: 'actor_name', actor_id: other, name: 'Morgan' });
         await ready('/?topic=t1');
-        await page.locator('#participants').getByText('Cynthia', { exact: true }).waitFor();
+        await visibleCynthia('topic');
         const offeredCynthia = await page.locator('#addressable-names option').evaluateAll((options, id) =>
           options.find(option => option.dataset.actorId === id || option.value === id)?.value, cynthia);
         assert.equal(offeredCynthia, 'Cynthia');
-        await visibleNames('topic');
         await page.locator('#topic-team-link').click();
         await page.locator('#team-page').getByText('Mention Guide', { exact: true }).first().waitFor();
         await visibleNames('agents', /Mention Guide/);
         await ready('/?topic=today-fixture');
         await page.getByRole('heading', { name: 'Today', exact: true }).waitFor();
-        await page.locator('#participants').getByText('Cynthia', { exact: true }).waitFor();
-        await visibleNames('today');
+        await visibleCynthia('today');
         await ready('/?team=w1');
         await page.locator('#team-page').getByText('Cynthia', { exact: true }).first().waitFor();
         await visibleNames('team');
@@ -319,19 +477,31 @@ try {
         await control({ method: 'actor_name', actor_id: outside, name: 'Cynthia' });
         await control({ method: 'actor_name', actor_id: other, name: 'Cynthia' });
         await ready('/?topic=t1');
-        await field.fill('Please check the second draft.');
+        await page.locator('#inline-writing-body').fill('Please check the second draft.');
         await page.locator('#inline-who-chip').click();
         if (width === 390) await page.locator('#inline-recipient-open').click();
         const choices = page.locator('#inline-recipient-chips');
         const first = choices.locator(`button[data-name="${cynthia}"]`), second = choices.locator(`button[data-name="${other}"]`);
         await second.waitFor();
-        const labels = await Promise.all([first.innerText(), second.innerText()]);
+        // WebKit adds a line break after the flex child in button.innerText.
+        // Check the visible label itself and the whole button's accessible name.
+        const label = async button => {
+          const name = button.locator('.recipient-name');
+          const text = await name.count() ? name : button;
+          await text.waitFor({ state: 'visible' });
+          return text.innerText();
+        };
+        const labels = await Promise.all([label(first), label(second)]);
         assert.notEqual(labels[0], labels[1]);
         assert.ok(labels.every(label => label.startsWith('Cynthia')));
         await page.locator(`#directory-names [data-actor-id="${outside}"]`).waitFor({ state: 'attached' });
         const expectedLabels = await page.locator('#directory-names option').evaluateAll((options, ids) =>
           ids.map(id => options.find(option => option.dataset.actorId === id)?.value), [cynthia, other]);
         assert.deepEqual(labels, expectedLabels, 'the topic keeps directory colors with one person outside it');
+        for (const [index, button] of [first, second].entries()) {
+          const named = choices.getByRole('button', { name: expectedLabels[index], exact: true });
+          assert.equal(await button.and(named).isVisible(), true, 'each button exposes its full directory label');
+        }
         const dot = button => button.evaluate(node => {
           const style = getComputedStyle(node, '::before');
           return { width: style.width, height: style.height, color: style.backgroundColor };
@@ -340,7 +510,7 @@ try {
         assert.ok(marks.every(mark => mark.width === '10px' && mark.height === '10px'));
         assert.notEqual(marks[0].color, marks[1].color);
         if (width === 390) assert.equal(await first.evaluate(node => getComputedStyle(node).justifyContent), 'flex-start');
-        const pill = page.locator(`#participants [data-topic-team="${other}"]`);
+        const pill = page.locator(`.topic-header-roster [data-topic-team="${other}"]`);
         assert.deepEqual(await dot(pill), marks[1], 'the topic pill and To choice use the same color');
         await visibleNames('duplicate');
         await second.click();

@@ -35,7 +35,7 @@ export function wakeAudience(composer, editor, source, draft, names) {
       if (!current()) return;
       request.value = value;
       composer.paintChoice();
-      if (composer.input?.mentions?.open) composer.input.mentions.update();
+      composer.input?.mentions?.refresh();
     }).catch(() => {
       if (current()) {
         request.value = { enabled: true };

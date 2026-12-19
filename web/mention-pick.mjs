@@ -26,7 +26,7 @@ export function mentionChoices(members, filter) {
 function mentionToken({ id, name, preferName }, members, allowOpaqueId, reserveBroadcast) {
   const fallback = !allowOpaqueId && opaquePersonId(id) || reserveBroadcast && broadcastName(id) ? null : id;
   if (!preferName || !name || /[^A-Za-z0-9_.-]/.test(name) || name.endsWith('.') ||
-      reserveBroadcast && broadcastName(name)) return fallback;
+      !allowOpaqueId && opaquePersonId(name) || reserveBroadcast && broadcastName(name)) return fallback;
   const enabled = members.filter(person => person.enabled !== false);
   const key = name.toLowerCase();
   // Shared names must be chosen in To when there is no public handle.
@@ -54,15 +54,23 @@ export class MentionPick {
     return !this.composing && this.admits() && !this.field.disabled
       ? mentionQuery(this.field.value, this.field.selectionStart, this.field.selectionEnd) : null;
   }
-  update() {
+  update(selectedId) {
     const query = this.current();
     if (!query) { this.close(); return; }
     if (!this.query || this.query.start !== query.start || this.query.filter !== query.filter) {
       this.active = 0;
       this.chosenByArrow = false;
+      selectedId = undefined;
     }
     this.query = query;
-    this.paint();
+    this.paint(selectedId);
+  }
+  refresh() {
+    // An empty query result can become a match when the team arrives.
+    // Blur, Escape and composition dismiss the query, even while hidden.
+    if (!this.query) return;
+    if (this.open) this.update(this.list.children[this.active]?.dataset.actorId);
+    else if (this.field.ownerDocument.activeElement === this.field) this.update();
   }
   ensureList() {
     if (this.list) return;
@@ -87,11 +95,16 @@ export class MentionPick {
     const choices = mentionChoices(members, this.query.filter)
       .map(person => ({ person, token: mentionToken(person, members, this.allowOpaqueId, Boolean(this.broadcast)) })).filter(({ token }) => token);
     const broadcast = this.broadcastMatch(this.query);
-    if (!choices.length && !broadcast) { this.close(); return; }
+    if (!choices.length && !broadcast) {
+      if (selectedId !== undefined) this.active = -1;
+      this.hide();
+      return;
+    }
     this.ensureList();
     if (broadcast) choices.push({ person: { id: '' }, token: 'everyone' });
     const selected = choices.findIndex(({ person }) => person.id === selectedId);
-    this.active = selected >= 0 ? selected : Math.max(0, Math.min(this.active, choices.length - 1));
+    // Never transfer a lost highlight to a different recipient on refresh.
+    this.active = selectedId !== undefined ? selected : Math.min(this.active, choices.length - 1);
     if (broadcast && choices.length === 1 && !this.query.filter && !this.chosenByArrow) this.active = -1;
     const rows = choices.map(({ person, token }, index) => {
       const row = this.doc.createElement('button'); row.type = 'button'; row.tabIndex = -1;
@@ -127,6 +140,9 @@ export class MentionPick {
   }
   close() {
     this.query = null;
+    this.hide();
+  }
+  hide() {
     this.chosenByArrow = false;
     if (!this.list) return;
     this.list.hidden = true; this.list.replaceChildren();
@@ -170,6 +186,7 @@ export class MentionPick {
     this.replace(query.start, query.end, text);
   }
   key(event) {
+    if (!this.open && event.key === 'Escape') this.close();
     if (!this.open || event.defaultPrevented || event.isComposing || this.composing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
     if (!this.current()) { this.close(); return false; }
     if (event.key === 'Escape') this.close();
