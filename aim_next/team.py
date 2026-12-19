@@ -752,6 +752,29 @@ class Team(TeamOutputs):
         return {"checking": items, "checking_count": count,
                 "checking_next_cursor": list(page[-1]["position"]) if len(rows) > len(page) else None}
 
+    def _for_you_sources(self, db, actor, routes, dossiers, workspace, excluded_workspace=None, checking=None):
+        """Choose the same active prompt per dossier for For you and the outcome Wheelhouse."""
+        groups = [(dossier, list(routes.entries(dossier["workspace_id"], authors)))
+                  for dossier, authors, _ in dossiers if dossier["workspace_id"] != excluded_workspace]
+        checked = checking_records(db, actor, {entry[1]["ask_id"] for _, entries in groups for entry in entries
+                                               if entry[1].get("ask_id")})
+        confirmed = check_confirmations(db, checked)
+        for dossier, entries in groups:
+            root, topic_id = dossier["message_id"], dossier["topic_id"]
+            in_scope = workspace is None or dossier["workspace_id"] == workspace
+            active = []
+            for entry in entries:
+                ask_id = entry[1].get("ask_id")
+                check = checked.get(ask_id)
+                if check is None or ask_id in confirmed:
+                    active.append(entry)
+                elif checking is not None and in_scope:
+                    checking.append({"root_id": root, "topic_id": topic_id, "source": entry, "check": check,
+                                     "position": (check["checked_ms"], entry[0]["seq"])})
+            if active:
+                source = max(active, key=lambda entry: wait_order(entry, confirmed))
+                yield dossier, source, confirmed.get(source[1].get("ask_id"))
+
     def _view_for_you(self, db, actor, args):
         window = args.get("window", False)
         if type(window) is not bool:
@@ -800,31 +823,15 @@ class Team(TeamOutputs):
         elsewhere = 0
         rows, checking = [], []
         dossiers = () if release_only else self._waiting_dossiers(db, actor)
-        groups = [(dossier, list(routes.entries(dossier["workspace_id"], authors)))
-                  for dossier, authors, _ in dossiers if dossier["workspace_id"] != excluded_workspace]
-        checked = checking_records(db, actor, {entry[1]["ask_id"] for _, entries in groups for entry in entries
-                                               if entry[1].get("ask_id")})
-        confirmed = check_confirmations(db, checked)
-        for dossier, entries in groups:
+        for dossier, source, confirmation in self._for_you_sources(
+                db, actor, routes, dossiers, workspace, excluded_workspace, checking):
             root, topic_id = dossier["message_id"], dossier["topic_id"]
-            in_scope = workspace is None or dossier["workspace_id"] == workspace
-            active = []
-            for entry in entries:
-                ask_id = entry[1].get("ask_id")
-                check = checked.get(ask_id)
-                if check is None or ask_id in confirmed:
-                    active.append(entry)
-                elif in_scope:
-                    checking.append({"root_id": root, "topic_id": topic_id, "source": entry, "check": check,
-                                     "position": (check["checked_ms"], entry[0]["seq"])})
-            if not active or (root in dismissed and self._act_revision(db, root, "cover", "") == dismissed[root]):
+            if root in dismissed and self._act_revision(db, root, "cover", "") == dismissed[root]:
                 continue
-            if not in_scope:
+            if workspace is not None and dossier["workspace_id"] != workspace:
                 if root != excluded:
                     elsewhere += 1
                 continue
-            source = max(active, key=lambda entry: wait_order(entry, confirmed))
-            confirmation = confirmed.get(source[1].get("ask_id"))
             # A confirmation can put its dossier under the reader while returning the Ask to For you.
             if root == excluded and confirmation is None:
                 continue

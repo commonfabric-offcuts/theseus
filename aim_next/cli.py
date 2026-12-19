@@ -213,6 +213,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "[--hero-from MESSAGE | --no-hero] [--payload TEXT --from MESSAGE [--link URL] [--kind answer|decision|preview|page|release] [--done-by MESSAGE]] [--no-payload] "
          "| start OUTCOME --title TITLE [--with A,B] [--from MESSAGE [--seen T1,T2]] [--operation ID] [--attach FILE]... TEXT|- "
          "| pulse TOPIC --headline T [--move ROOT=WORDS]... --expected N [--operation ID] "
+         "| outcome-pulse OUTCOME [--headline T --expected N [--move ROOT=WORDS]... [--operation ID]] "
          "| state TOPIC active|waiting|review|done [--note TEXT] [--waiting-on A,B] | responsible TOPIC TEXT|- | rename TOPIC TITLE "
          "| archive TOPIC | unarchive TOPIC "
          "| publish OPENING [--seen T1,T2] | ack DELIVERY... | read-through TOPIC SEQ | watch [--once] | reconcile OPERATION | retry OPERATION | releases [--limit N] | health | attention TEXT | attention --clear | opens [--reader ACTOR] "
@@ -501,12 +502,13 @@ def _parser(verbs_out=None):
     conversation.add_argument("outcome")
     conversation.add_argument("--new", action="store_true")
     conversation.add_argument("--limit", type=int, default=LIMITS["page_default"])
-    pulse = verb("pulse")
-    pulse.add_argument("topic")
-    pulse.add_argument("--headline", required=True)
-    pulse.add_argument("--move", action="append", default=[])
-    pulse.add_argument("--expected", type=int, required=True)
-    pulse.add_argument("--operation")
+    for name, subject in (("pulse", "topic"), ("outcome-pulse", "outcome")):
+        pulse = verb(name)
+        pulse.add_argument(subject)
+        pulse.add_argument("--headline", required=name == "pulse")
+        pulse.add_argument("--move", action="append", default=[])
+        pulse.add_argument("--expected", type=int, required=name == "pulse")
+        pulse.add_argument("--operation")
     state = verb("state")
     state.add_argument("topic")
     state.add_argument("state", choices=STATES)
@@ -1667,6 +1669,30 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         return self.command("topic.update", {"topic_id": topic["id"]}, args, {"topic_revision": topic["version"]})
 
     def do_pulse(self):
+        self.write_pulse("topic.pulse", {"topic_id": self.options.topic})
+
+    def do_outcome_pulse(self):
+        options = self.options
+        target = {"workspace_id": options.outcome}
+        if options.headline is not None:
+            if options.expected is None:
+                self.refuse("INVALID_ARGUMENT", "Give --expected N with the headline")
+            self.write_pulse("outcome.pulse", target)
+            return
+        if options.expected is not None or options.move or options.operation is not None:
+            self.refuse("INVALID_ARGUMENT", "Give --headline and --expected to write the outcome Wheelhouse")
+        view = self.view("outcome_pulse", target)
+        pulse = view["pulse"]
+        self.out.plain("Wheelhouse for %s at revision %s%s" % (
+            options.outcome, view["relevant_versions"]["outcome_pulse"],
+            " (update requested)" if view["refresh"]["pending"] else ""))
+        self.out.plain(pulse["headline"] if pulse else "No summary yet.")
+        for move in pulse["moves"] if pulse else ():
+            self.out.plain("  %s %s  %s" % (move["topic_id"], move["root_id"], move["words"]))
+        for ask in view["asks"]:
+            self.out.plain("  Waiting on you  %s %s  %s" % (ask["topic_id"], ask["message_id"], ask["excerpt"]))
+
+    def write_pulse(self, kind, target):
         options = self.options
         moves = []
         for value in options.move:
@@ -1674,10 +1700,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             if not separator or not root or not words:
                 self.refuse("INVALID_ARGUMENT", "Give each move as --move ROOT=WORDS")
             moves.append({"root_id": root, "words": words})
-        result = self.command("topic.pulse", {"topic_id": options.topic}, {"headline": options.headline, "moves": moves},
+        result = self.command(kind, target, {"headline": options.headline, "moves": moves},
                               {"pulse_revision": options.expected}, operation=self.operation_of())
-        self.out.plain("Pulse for %s at revision %s%s" % (
-            result["topic_id"], result["revision"], "" if result["changed"] else " (unchanged)"))
+        self.out.plain("%s for %s at revision %s%s" % (
+            "Wheelhouse" if "workspace_id" in target else "Pulse", target.get("workspace_id") or target.get("topic_id"),
+            result["revision"], "" if result["changed"] else " (unchanged)"))
 
     def do_state(self):
         options = self.options

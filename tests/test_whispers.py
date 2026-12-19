@@ -1069,6 +1069,7 @@ VIEW_PATHS = {
     "deliveries": "the reader's own deliveries; a whisper is delivered to its one other person",
     "delivery": "the reader's own delivery",
     "attention": "the reader's own deliveries; a whisper never waits",
+    "outcome_pulse": "workspace readers only, public moves, own For you questions and recipient-only whisper activity",
     "topic_pulse": "public shared moves, reader-only open asks, reader-visible Course and recipient-only whispers in live activity",
     "topic_unread": "the reader's own deliveries",
     "dossier_oldest_unread": "the topic and canonical root pass _topic and _message_access; the existing starred_unread query uses only the reader's visible deliveries and marks",
@@ -1136,6 +1137,8 @@ MESSAGE_READS = {
                                 "picture, removal or star can be returned or changed", 1),
     "aim_next/pulse_cadence.py": ("the last sequence is an internal watermark only. A refresh requires a public, "
                                   "active message outside its hold. No message or watermark is projected", 2),
+    "aim_next/outcome_pulse.py": ("an indexed tail seek only selects candidate topics before per-reader filtering. "
+                                  "For you asks are reader-scoped and project no private text", 2),
     "aim_next/topic_pulse.py": ("VISIBLE and recipient check before the activity cap, visible effective parents "
                                 "for births, no projection of the old cutoff row, visible messages and parents before the Course limit", 4),
     "aim_next/team.py": ("card topic reads recheck topic access and choose public, visible posts before the page limit; excerpts use only selected sequence IDs; last-writing and delivery holds use readable public messages; captured delivery range fences private or unreadable hosted turns", 7),
