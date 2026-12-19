@@ -86,6 +86,7 @@ try {
       hasTouch: phone, isMobile: phone, reducedMotion: 'reduce', colorScheme: 'light' });
     // Capture exactly what a real gesture passes to the API without changing the user's clipboard.
     await context.addInitScript(value => {
+      if (window !== window.top) return; // Leave sandboxed HTML previews alone.
       localStorage.setItem('theseus-look', value);
       window.writes = [];
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => {
