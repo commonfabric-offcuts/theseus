@@ -330,6 +330,30 @@ test('a phone save that lands before the laptop receives its confirmation reache
   }
 });
 
+test('overlapping catch-up and live reads keep the newest save in either response order',async()=>{
+  for(const newestFirst of [false,true]){
+    const h=harness(),d=h.draft();await d.load();d.edit({title:'T'});await d.save();
+    const phone=harness({core:h.core}).draft();await phone.load();
+    const confirmation=defer(),committed=defer(),reading=defer(),older=defer(),newer=defer();
+    h.api.hooks['opening.save']=async(_,save)=>{
+      const receipt=save();committed.resolve();await confirmation.promise;return receipt;
+    };
+    d.edit({body:'Laptop'});const saving=d.save();await committed.promise;
+    await phone.follow();phone.edit({body:'First phone save'});await phone.save();
+    assert.equal(await d.follow(),false);
+    h.api.hooks['view:opening']=async(_,read)=>{
+      const snapshot=read();reading.resolve();
+      await (snapshot.opening.revision===3?older:newer).promise;return snapshot;
+    };
+    confirmation.resolve();await reading.promise;
+    phone.edit({body:'Second phone save'});await phone.save();
+    const live=d.follow();
+    if(newestFirst){newer.resolve();await live;older.resolve();await saving;}
+    else{older.resolve();await saving;newer.resolve();await live;}
+    assert.deepEqual([d.base,d.writing.body,d.status],[4,'Second phone save','Saved']);
+  }
+});
+
 test('a delayed follow cannot roll back a later save, and a lost receipt cannot replace newer writing',async()=>{
   const h=harness(),d=h.draft();await d.load();d.edit({title:'T'});await d.save();
   const phone=harness({core:h.core}).draft();await phone.load();

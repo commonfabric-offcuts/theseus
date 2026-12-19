@@ -140,12 +140,6 @@ export class OpeningDraft {
     return ['editing','published','discarded','taken'].includes(this.phase)&&!this.discarding&&!this.dirty&&!this.pendingSave&&
       !this.timer&&!this.saving&&this.persistCount===0&&![...this.media.values()].some(m=>m.state==='uploading')&&!this.leftover;
   }
-  // Whether Core's opening is the one this draft already holds.
-  holds(server){
-    if(!server)return this.base===0&&['editing','taken'].includes(this.phase);
-    if(server.revision!==this.base)return false;
-    return server.state==='open'?this.phase==='editing':server.state===this.phase;
-  }
   // Called on each commit: reads the opening once, and takes Core's newer
   // state only while the draft is settled. Unsaved writing is never replaced;
   // its next save uses the latest open revision or finds the opening closed.
@@ -156,10 +150,12 @@ export class OpeningDraft {
       return false;
     }
     this.followOwed=false;
-    const {base,phase}=this;
+    const phase=this.phase;
     let server;
     try{server=await this.read();}catch{return false;}
-    if(!this.settled||this.base!==base||this.phase!==phase||this.holds(server))return true;
+    // The receipt catch-up and a live refresh may complete in either
+    // order. Compare with the revision now displayed, not the one at start.
+    if(!this.settled||this.phase!==phase||!server||server.revision<=this.base)return true;
     // Another tab may be editing in the shared device store. Only an
     // explicit load recovers that writing and schedules its save.
     await this.adopt(server,null);this.checkMedia();this.changed();
