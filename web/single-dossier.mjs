@@ -37,6 +37,21 @@ export class SingleDossierView {
   }
 
   get loading() { return Boolean(this.starting || this.arriving?.() || !this.dock.hasFullRows); }
+  get waitingForCenter() {
+    if (this.returning || this.arriving?.()) return true;
+    return this.starting ? this.quietOpening !== this.starting : !this.dock.hasFullRows;
+  }
+
+  // A fresh topic opening includes unread and question information for
+  // the entire topic, even when it only contains eight dossiers. An
+  // addressed or saved root still needs the usual queue search.
+  quietAtOpen(page, { topicId, explicit, saved }) {
+    return Boolean(!this.root && !this.returning && !this.arriving?.() && !explicit && !saved?.root &&
+      !this.dock.hasFullRows && page?.next_cursor && page.topic_id === topicId &&
+      Number.isSafeInteger(page.commit_seq) && page.oldest_unread === null &&
+      page.unread_dossier_id === null && page.counts?.wait_counts?.questions === 0);
+  }
+
   get available() { return Boolean(this.workflow && this.preference); }
   get enabled() { return this.available && this.preference.enabled; }
 

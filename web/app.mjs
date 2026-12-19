@@ -4917,10 +4917,10 @@ function registerOneDossierWorkflow(view) {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
     bootstrap, topicId, viewer: bootstrap.actor, open, read: readRecordCover, nameOf: displayActor,
     openDock: opener => openDossiers.open(openDossiers.heading, opener),
-    current: () => target() && view.enabled && !view.root && !feed.noticePage && !view.loading && !view.returning,
+    current: () => target() && view.enabled && !view.root && !feed.noticePage && !view.waitingForCenter,
     pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
     context: () => ({ topic, title: topicDisplayTitle(topic), target: views.outcomeTarget,
-      participants: views.participants, rows: workflow.rows(),
+      participants: views.participants, rows: view.loading ? null : workflow.rows(),
       readOnly: topic.archived || topic.replaced_by || outcomeReached }),
   });
   function syncReply(root, title) {
@@ -5086,7 +5086,7 @@ function registerOneDossierWorkflow(view) {
           if (needsSelection && !view.pendingJump) run(() => startSingleDossier());
         });
       }
-      const waiting = choices && !view.root && !feed.noticePage && (view.loading || view.returning);
+      const waiting = choices && !view.root && !feed.noticePage && view.waitingForCenter;
       if (!waiting) {
         loading?.remove();
         loading = null;
@@ -5103,22 +5103,23 @@ function registerOneDossierWorkflow(view) {
         caught = null;
         return;
       }
-      const rows = workflow.rows(), count = rows.length;
+      const rows = view.loading ? null : workflow.rows(), count = rows?.length;
       const summary = row => [row.root_id, row.title, row.wait_counts?.questions];
       const title = topicDisplayTitle(topic);
       const key = JSON.stringify([title, count, choices.next && summary(choices.next), choices.passed.map(summary)]);
       if (key === caughtKey && caught?.isConnected) {
-        view.wheelhouse.updateMap?.(rows);
+        if (rows) view.wheelhouse.updateMap?.(rows);
         return;
       }
       caughtKey = key;
       const page = caughtUpDossierPage(document, { title, count, choices, open });
       if (!choices.next && caught?.isConnected && view.wheelhouse.visit)
-        return view.wheelhouse.show(caught, page);
+        return view.wheelhouse.show(caught, page, { opening: !rows });
       if (caught?.isConnected) caught.replaceWith(page);
       else $('messages').insertBefore(page, $('new-message-sheet'));
       caught = page;
       if (choices.next) view.wheelhouse.clear();
+      else if (!rows) view.wheelhouse.show(page, page, { opening: true });
       else afterPaint(window, () => {
         if (target() && caught === page && page.isConnected && !view.root && !view.loading)
           view.wheelhouse.show(page);
@@ -9149,6 +9150,10 @@ async function startSingleDossier({ serial = ++landingSerial, saved = null, expl
   const pending = view.returning;
   if (pending) pending.retry = null;
   const visit = view.starting = Symbol();
+  // Use only the fresh opening admitted by initialLanding. The complete
+  // list still owns selection, grouped Notices, the count and the map.
+  if (openingPage?.next_cursor && view.quietAtOpen(openingPage, { topicId: topic.id, explicit, saved }))
+    view.quietOpening = visit;
   view.notify();
   try {
     // setSingleDossierMode already queued a full read after paint. A
@@ -9163,6 +9168,10 @@ async function startSingleDossier({ serial = ++landingSerial, saved = null, expl
         document.visibilityState === 'visible' && !(saved && (topicAgents || topicKnowledgeHost));
       if (!current()) return false;
       const root = view.firstPageRoot(answer, { explicit, saved, openingPage });
+      if (view.quietOpening === visit && (root || answer.items.some(row => row.unread || row.wait_counts?.questions))) {
+        view.quietOpening = null;
+        view.notify();
+      }
       return root && view.openRestored(root, { still: current, serial, explicit, saved });
     });
     if (!loaded || !still()) return;
@@ -9182,6 +9191,7 @@ async function startSingleDossier({ serial = ++landingSerial, saved = null, expl
     throw error;
   } finally {
     if (view.starting === visit) {
+      view.quietOpening = null;
       view.starting = null;
       view.notify();
     }
