@@ -327,10 +327,17 @@ start beats a match inside a word, then recent activity wins. An outcome
 match names its Conversation. The pencil keeps the chosen reference in its
 topic draft as `pencil_destination`.
 
-In the one-dossier pencil, choosing a destination from Reply moves the text
-to Dossier, removes the # word and leaves the caret there. Escape dismisses
-the list. If Dossier already holds a draft, or the reply is private or has
-a quote or attachment, the pencil explains why both drafts stay in place.
+Changing the destination keeps the writing and attachments. If the new
+place cannot take a Whisper, quote, Wiki subject or someone on the To line,
+one notice names what was removed. Undo on that notice returns the draft
+to its previous destination and keeps any words typed since the move.
+A move that carries everything stays quiet.
+
+In the one-dossier pencil, choosing a destination from Reply moves the
+writing to Dossier, removes the # word and leaves the caret there. Escape
+dismisses the list. If Dossier already holds a draft, the pencil leaves both
+drafts in place. It waits for uploads and saves the copy in Dossier before
+clearing Reply.
 
 Shorter still, as on a 320-point phone with the keyboard up and an image
 whose Send was refused (its notice, the image's choices to Attach as

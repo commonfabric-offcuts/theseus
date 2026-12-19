@@ -24,6 +24,7 @@ import { bindPencilReplyTab, pencilKey, pencilModeTab, pencilWritingKey, PencilI
 import { PencilSearch } from './pencil-search.mjs';
 import { PencilConversation } from './pencil-conversation.mjs';
 import { destinationName, PencilDestination } from './pencil-destination.mjs';
+import { destinationPeople, moveNames, needsReview, offerMove, planMove, replyBody, undoMove } from './draft-move.mjs';
 import { dossierOccupied, dossierImage } from './dossier-writing.mjs';
 import { SheetDossier } from './sheet-dossier.mjs';
 import { holdsWriting, noWriting, written } from './editor.mjs';
@@ -207,6 +208,7 @@ export class InlineComposer {
     // A Notebook page restores its own focus and leaves `popped` false.
     this.sheet?.addEventListener('close', () => {
       if (this.disposed || this.sheet.open) return; // A newer opening owns a delayed close event.
+      this.dismissMove?.();
       this.pencilReplyFocus = null;
       this.sheetHeight.close();
       this.resetSheetHeight();
@@ -282,12 +284,7 @@ export class InlineComposer {
         source: () => this.presentation?.topic.id,
         admits: () => this.sheet.open && this.popped && this.destinationMode() &&
           !this.conversation.pending && !this.conversation.result && !this.state().readOnly,
-        choose: (target, { start, end }) => {
-          this.editor.edit({ pencil_destination: target });
-          this.field.setSelectionRange(start, end);
-          this.input.deleteSelection();
-          this.notice('');
-        },
+        choose: (target, query) => this.applyDestination(target, query),
       });
       this.$('post-destination').onclick = () => this.clearPostDestination();
     }
@@ -360,6 +357,7 @@ export class InlineComposer {
   $(name) { return this.root.querySelector(`#${this.prefix ?? 'inline-'}${name}`); }
   get editor() { return this.presentation?.editors.reply; }
   dispose() {
+    this.dismissMove?.();
     this.clearAgentSendReceipt?.();
     this.resetSheetHeight({ resetWidth: true });
     this.disposed = true; this.sendOpening = null; window.removeEventListener('focus', this.windowFocus);
@@ -399,11 +397,8 @@ export class InlineComposer {
     const from = reply.editor, source = reply.presentation, draft = from.draft;
     const editor = this.editor, p = this.presentation;
     const registry = this.callbacks.conversation.replyRegistry();
-    const needsReview = e => e.conflict || e.authorityRecovery || e.unavailable || e.journalError || e.dossierSendPending ||
-      e.submissions.some(item => !item.detached && ['preparing', 'prepared', 'refused'].includes(item.status));
-    const ready = () => registry.ownsInlineDraft(p, editor) && reply.admits(source, from) &&
-      !needsReview(editor) && !needsReview(from);
-    if (!ready()) {
+    const available = () => registry.ownsInlineDraft(p, editor) && reply.admits(source, from);
+    if (!available() || needsReview(editor) || needsReview(from)) {
       reply.notice('Review your drafts before moving this reply.');
       return;
     }
@@ -411,48 +406,154 @@ export class InlineComposer {
       reply.notice('Dossier already has a draft. Open it ⌥D');
       return;
     }
-    const reason = source.source.whisper || draft.whisper ? "it's private" :
-      draft.quotes.length ? 'it has a quote' :
-      dossierImage(from) || imageBarrier(from) ? 'it has attachments' :
-      draft.wiki_subject ? 'it has a Wiki subject' : '';
-    if (reason) {
-      reply.notice('This reply stays here: ' + reason);
+    const opening = this.opening, cycle = from.clientCycleId, destinationCycle = editor.clientCycleId;
+    const owned = () => available() && this.opening === opening && from.clientCycleId === cycle &&
+      editor.clientCycleId === destinationCycle &&
+      !this.conversation.pending && !this.conversation.result;
+    const current = options => owned() && !needsReview(editor, options) && !needsReview(from, options);
+    const before = draft.body;
+    const work = reply.callbacks.uploads?.(from)?.selectionWork?.();
+    if (work) await Promise.allSettled(work.tasks);
+    if (!current() || draft.body !== before || dossierOccupied(editor)) return;
+    if (imageBarrier(from)) {
+      reply.notice(imageBarrier(from));
       return;
     }
-    const version = from.localVersion, cycle = from.clientCycleId;
-    const destinationCycle = editor.clientCycleId;
-    if (!this.chooseKind('message')) return;
-    const body = draft.body.slice(0, start) + draft.body.slice(end);
-    // The default reply recipient belongs to the old thread. Carry deliberate
-    // addressing and let the new message resolve names typed in its text.
+    const version = from.localVersion, destinationVersion = editor.localVersion;
+    const { body, caret, restore } = replyBody(draft, { start, end });
+    // A default recipient belongs to the old thread. Carry deliberate names.
     const addressees = draft.intent == null && draft.whisper == null
       ? draft.addressees.filter(name => !from.offered?.includes(name)) : draft.addressees;
-    // receive also declines unrelated names offered to an empty Dossier tab.
-    editor.receive({ ...noWriting(), body, pencil_destination: target, addressees,
-      intent: draft.intent ?? null, whisper: draft.whisper ?? null, mention_exclusions: draft.mention_exclusions ?? null,
-      caret: { start, end: start, direction: 'none' } });
-    this.drawEditor();
-    this.paintRecipients();
-    this.paintStatus();
-    this.field.focus({ preventScroll: true });
-    this.field.setSelectionRange(start, start);
-    this.notice('');
-    try {
-      // The new editor owns a durable copy before the old one is cleared.
-      // Preserve a newer reply if the reader has already switched back.
-      await registry.edited(editor);
-      if (!ready() || editor.clientCycleId !== destinationCycle || from.localVersion !== version ||
-          from.clientCycleId !== cycle || dossierImage(from) || imageBarrier(from)) return;
-      from.edit(noWriting());
-      reply.drawEditor();
-      reply.paintRecipients();
-      reply.paintStatus();
+    const members = reply.members(from);
+    const names = moveNames({ ...draft, body, addressees }, members);
+    let people;
+    if (names.length) {
+      try { people = await destinationPeople(this.callbacks.conversation, target, names); }
+      catch (error) {
+        reply.notice(Error('Couldn’t check who is there. Your reply hasn’t moved.', { cause: error }), source, from);
+        return;
+      }
+    }
+    if (!current() || version !== from.localVersion || destinationVersion !== editor.localVersion ||
+        imageBarrier(from) || dossierOccupied(editor) || this.mode !== 'dossier-reply') return;
+    const original = { quotes: draft.quotes, addressees: draft.addressees, intent: draft.intent,
+      whisper: draft.whisper, mention_exclusions: draft.mention_exclusions };
+    const { patch, losses } = planMove({ ...draft, body, addressees }, { to: target, names, members, people,
+      label: this.callbacks.actorLabel, privateReply: whisperDraft(draft, source.source.whisper) });
+    if (!this.chooseKind('message')) return;
+    this.dismissMove?.();
+    const paint = composer => {
+      composer.drawEditor();
+      composer.paintRecipients();
+      composer.paintStatus();
+    };
+    // Retain the ready media under the receiving editor's cycle. Never move
+    // a local byte pointer or an in-flight upload between journals.
+    const copyImages = (sender, receiver, owner) => {
+      if (!sender.draft.attachments.length) return;
+      const verified = new Map(currentImages(sender).map(e => [e.association.media_id, e.ready_descriptor]));
+      owner.callbacks.uploads(receiver).useVerifiedRetained(verified);
+    };
+    const clear = async (owner, e, stillCurrent, undo) => {
+      if (!undo?.emptied) {
+        const ids = currentImages(e).map(image => image.selection_id);
+        const empty = () => {
+          e.edit({ ...noWriting(), pencil_destination: null });
+          if (undo) { undo.emptied = true; undo.dossier = e.localVersion; }
+        };
+        if (ids.length) {
+          if (!await owner.callbacks.uploads(e).consume(ids, stillCurrent, empty)) return false;
+        } else if (stillCurrent()) empty();
+        else return false;
+      }
+      paint(owner);
+      await registry.edited(e);
+      await registry.flush(e);
+      return true;
+    };
+    editor.receive({ ...noWriting(), body, addressees, caret, attachments: draft.attachments,
+      intent: draft.intent ?? null, whisper: draft.whisper ?? null,
+      mention_exclusions: draft.mention_exclusions ?? null, ...patch });
+    const moved = { ...editor.draft };
+    const restoreReply = async undo => {
+      if (undo?.reply === undefined) {
+        const words = restore(editor.draft.body);
+        from.receive({ ...undoMove(editor.draft, original, moved), body: words, attachments: editor.draft.attachments,
+          caret: { start: words.length, end: words.length } });
+        if (undo) undo.reply = from.localVersion;
+        copyImages(editor, from, reply);
+        paint(reply);
+      }
       await registry.edited(from);
-      const cleared = from.localVersion;
-      await registry.flush(from);
-      if (from.clientCycleId === cycle && from.localVersion === cleared && (from.dirty || needsReview(from)))
-        this.notice('Dossier has your writing. Check Reply before leaving this page.', p, editor);
+    };
+    // Neither side can send, change tabs or accept another pick while the
+    // two journals are handing over the writing, including during Undo.
+    const hold = busy => {
+      this.destinationClearing = busy ? editor : null;
+      reply.destinationClearing = busy ? from : null;
+      if (this.admits(p, editor)) this.paintStatus();
+      if (reply.admits(source, from)) reply.paintStatus();
+    };
+    const copy = editor.localVersion;
+    let rolledBack = false;
+    hold(true);
+    try {
+      copyImages(from, editor, this);
+      paint(this);
+      this.field.focus({ preventScroll: true });
+      this.field.setSelectionRange(caret.start, caret.end);
+      this.notice('');
+      // In either direction, save a durable copy before clearing the original.
+      await registry.edited(editor);
+      const cleared = !imageBarrier(editor) && !imageBarrier(from) &&
+        await clear(reply, from, () => current() && from.localVersion === version);
+      // A Reply save can conflict before or during the clear. Keep the
+      // conflict for review without leaving a public copy ready to send.
+      const ownCopy = () => owned() && !needsReview(editor) && editor.localVersion === copy;
+      if ((!cleared || needsReview(from)) && ownCopy()) {
+        if (cleared && !holdsWriting(from.draft)) await restoreReply();
+        if (!cleared || !imageBarrier(from)) rolledBack = await clear(this, editor, ownCopy);
+      } else if (from.dirty) this.notice('Dossier has your writing. Check Reply before leaving this page.', p, editor);
     } catch (error) { this.notice(error, p, editor); }
+    finally { hold(false); }
+    if (rolledBack && owned()) {
+      this.chooseKind('dossier-reply');
+      reply.notice('Your reply hasn’t moved. Review the saved drafts.', source, from);
+      return;
+    }
+    // A journal write may fail after the in-memory copy or clear. Retry
+    // only our own two versions, without reapplying the move over new edits.
+    const cleared = from.localVersion;
+    let undo;
+    const canReturn = options => current(options) && !this.postingSelected && !this.conversation.sending &&
+      (undo ? from.localVersion === undo.reply && editor.localVersion === undo.dossier :
+        from.localVersion === cleared && !dossierImage(from) && editor.draft.pencil_destination?.topicId === target.topicId);
+    if (!canReturn()) return;
+    offerMove(this, losses, async () => {
+      if (!canReturn({ retryJournal: Boolean(undo) })) return;
+      this.cancelDestinationLookup?.();
+      hold(true);
+      try {
+        // Only a successful journal write clears the storage error. No
+        // further transfer is allowed until both drafts are recoverable.
+        const retry = [from, editor].filter(e => e.journalError);
+        if (retry.length) await Promise.all(retry.map(e => registry.persistLocal(e)));
+        if (!canReturn()) return;
+        const uploading = this.callbacks.uploads?.(editor)?.selectionWork?.();
+        if (uploading) await Promise.allSettled(uploading.tasks);
+        if (!canReturn()) return;
+        const barrier = imageBarrier(editor) || imageBarrier(from);
+        if (barrier) { this.notice(barrier, p, editor); return; }
+        if (!undo) {
+          if (holdsWriting(from.draft) && (from.localVersion !== version || editor.draft.body !== body)) return;
+          undo = { dossier: editor.localVersion, reply: holdsWriting(from.draft) ? version : undefined };
+        }
+        if (!undo.emptied) await restoreReply(undo);
+        if (!canReturn() || imageBarrier(from) || !await clear(this, editor, canReturn, undo)) return;
+      } catch (error) { this.notice(error, p, editor); return; }
+      finally { hold(false); }
+      if (canReturn()) return this.chooseKind('dossier-reply');
+    });
   }
   destinationMode() {
     return !this.agentDay && ['message', 'conversation'].includes(this.mode ?? this.kind);
@@ -472,6 +573,7 @@ export class InlineComposer {
     if (this.state().readOnly || this.conversation.pending || this.conversation.result) return;
     const target = editor.draft.pencil_destination;
     if (!target) return;
+    this.dismissMove?.();
     editor.edit({ pencil_destination: null });
     this.destinationClearing = editor;
     this.notice('');
@@ -1122,56 +1224,101 @@ export class InlineComposer {
     }
     this.applyDestination(target);
   }
-  applyDestination(target) {
-    const p = this.presentation, editor = this.editor, draft = editor.draft;
-    const local = !this.outcome && target.topicId === p.topic.id;
-    if (!this.admits() || this.state().readOnly || this.conversation.pending || this.conversation.sending ||
-        this.conversation.checking || this.postingSelected || this.destinationClearing || this.pageBusy() ||
-        editor.dossierSendPending || editor.authorityRecovery || editor.conflict || editor.unavailable || editor.journalError ||
-        editor.submissions.some(item => !item.detached && ['preparing', 'prepared', 'refused'].includes(item.status))) {
+  canMoveDraft(p, editor) {
+    return this.admits(p, editor) && !this.state().readOnly && !this.conversation?.pending &&
+      !this.conversation?.sending && !this.conversation?.checking && !this.postingSelected &&
+      !this.destinationClearing && !this.pageBusy() && !needsReview(editor);
+  }
+  async applyDestination(target, query) {
+    const p = this.presentation, editor = this.editor;
+    if (!this.canMoveDraft(p, editor)) {
       this.notice('Review your current draft or send before changing the destination.');
       return;
     }
-    if (!local && (draft.whisper || draft.wiki_subject || draft.quotes.length || dossierImage(editor) || imageBarrier(editor))) {
-      this.notice('This draft stays here. Finish it before writing to another topic.');
-      return;
+    const local = !this.outcome && target.topicId === p.topic.id &&
+      (!query || editor.draft.whisper || editor.draft.wiki_subject);
+    const members = this.members(editor);
+    const names = local ? this.names(editor) : moveNames(editor.draft, members, this.names(editor));
+    let people;
+    if (names.length) {
+      const opening = this.opening, cycle = editor.clientCycleId, body = editor.draft.body;
+      // Undo still belongs to the previous move while this lookup is
+      // pending. Cancelling must also fence a late answer or rejection.
+      let cancelled = false;
+      const release = () => {
+        this.cancelDestinationLookup = null;
+        this.destinationClearing = null;
+        if (this.admits(p, editor)) this.paintStatus();
+      };
+      this.cancelDestinationLookup = () => { cancelled = true; release(); };
+      this.destinationClearing = editor;
+      this.paintStatus();
+      try {
+        people = await destinationPeople(this.callbacks.conversation, target, names);
+      } catch (error) {
+        if (!cancelled && this.opening === opening)
+          this.notice(Error('Couldn’t check who is there. Your draft hasn’t moved.', { cause: error }), p, editor);
+        return;
+      } finally {
+        if (!cancelled) release();
+      }
+      if (cancelled || opening !== this.opening || !this.sheet.open || cycle !== editor.clientCycleId ||
+          body !== editor.draft.body || !this.canMoveDraft(p, editor)) return;
     }
     if (this.conversation.result) this.clearPostedDestination();
-    if (!local || draft.pencil_destination) {
-      editor.edit({ pencil_destination: local ? null : target });
+    const move = planMove(editor.draft, { to: local ? null : target, names, people,
+      members, label: this.callbacks.actorLabel });
+    this.moveDraft(move, { query });
+  }
+  moveDraft({ patch, previous, losses }, { query, wikiTarget, prefill } = {}) {
+    const p = this.presentation, editor = this.editor, opening = this.opening, cycle = editor.clientCycleId;
+    const oldTarget = this.wikiSubjectTarget, oldMode = this.mode;
+    const apply = (fields, subject, mode) => {
+      this.wikiSubjectTarget = subject;
+      if (!query && !wikiTarget) this.targetedOpening = opening;
+      editor.edit(fields);
       Promise.resolve(this.callbacks.edit(editor, p)).catch(error => this.notice(error, p, editor));
-    }
-    this.targetedOpening = this.opening;
-    this.notice('');
-    this.chooseKind('message');
-    this.focusWritingEnd(this.field);
+      this.notice('');
+      if (fields.body !== undefined) this.drawEditor();
+      this.paintRecipients();
+      if (mode && !subject) this.chooseKind(mode);
+      this.paintStatus();
+    };
+    if (prefill) Object.assign(patch, { body: prefill, caret: { start: prefill.length, end: prefill.length } });
+    apply(patch, wikiTarget, query && patch.pencil_destination ? this.mode : 'message');
+    if (query) {
+      this.field.setSelectionRange(query.start, query.end);
+      this.input.deleteSelection();
+    } else if (!wikiTarget) this.focusWritingEnd(this.field);
+    offerMove(this, losses, () => {
+      if (opening !== this.opening || !this.sheet.open || cycle !== editor.clientCycleId) return;
+      this.cancelDestinationLookup?.();
+      if (!this.canMoveDraft(p, editor)) return;
+      apply(undoMove(editor.draft, previous, patch), oldTarget, oldMode);
+      this.field.focus({ preventScroll: true });
+      return true;
+    });
   }
   popWikiMessage(wiki, page, { prefill = '', opener } = {}) {
     const editor = this.editor;
     if (!wiki.keeper || editor?.context?.topicId !== wiki.topic_id || (page && page.topic_id !== wiki.topic_id) ||
-        !this.admits() || this.state().readOnly || editor.conflict || editor.unavailable ||
-        editor.authorityRecovery || editor.dossierSendPending) return;
+        !this.canMoveDraft(this.presentation, editor)) return;
     if (this.sheet?.open ? (this.mode ?? this.kind) !== 'message'
       : !this.pop('message', { returnFocus: opener, wikiMessage: true })) return;
-    const subject = editor.draft.wiki_subject;
-    const sameSubject = subject?.wiki_id === wiki.id && subject.page_id === page?.id;
-    const target = page ?? wiki;
-    if (wikiMessageHasContent(editor)) {
-      if (sameSubject) {
-        this.wikiSubjectTarget = target;
-        this.paintStatus();
-      } else this.notice('Your existing draft is open. Finish it before starting this Wiki message.');
+    const draft = editor.draft, target = page ?? wiki;
+    const hasContent = wikiMessageHasContent(editor);
+    if (hasContent && draft.wiki_subject?.wiki_id === wiki.id && draft.wiki_subject.page_id === page?.id &&
+        !draft.pencil_destination) {
+      this.wikiSubjectTarget = target;
+      this.paintStatus();
       return;
     }
-    this.wikiSubjectTarget = target;
-    const wikiSubject = page ? { wiki_id: wiki.id, page_id: page.id } : { wiki_id: wiki.id };
-    editor.edit({ wiki_subject: wikiSubject, addressees: [wiki.keeper.id],
-      intent: 'tell', whisper: false, ...(prefill ? { body: prefill, caret: { start: prefill.length, end: prefill.length } } : {}) });
-    this.callbacks.edit(editor, this.presentation);
-    this.drawEditor();
-    this.paintRecipients();
-    this.paintStatus();
-    this.paintChoice();
+    const subject = page ? { wiki_id: wiki.id, page_id: page.id } : { wiki_id: wiki.id };
+    const members = this.members(editor);
+    const people = new Set([wiki.keeper.id, ...members.filter(person => !person.seat_ended).map(person => person.id)]);
+    const move = planMove(draft, { wiki: { subject, keeper: wiki.keeper.id }, names: moveNames(draft, members, this.names(editor)),
+      people, members, label: this.callbacks.actorLabel });
+    this.moveDraft(move, { wikiTarget: target, prefill: !hasContent && prefill });
   }
 
   discardEmptyWikiMessage() {
@@ -1724,6 +1871,7 @@ export class InlineComposer {
     const openSent = this.popSent;
     const { sendDisabled, imageWork } = this.state();
     if (sendDisabled || pencilCurrent && this.$('send').disabled) return;
+    this.dismissMove?.();
     if (imageWork) {
       if (!await this.waitForImageSend(imageWork, p, editor, opening)) return;
       const ready = this.state();
@@ -1835,7 +1983,7 @@ export class InlineComposer {
     const { ownsDraft, keepDraft } = this.callbacks.conversation;
     const owns = () => ownsDraft(p, editor) && !editor.unavailable && !editor.authorityRecovery && !editor.conflict;
     const unchanged = () => owns() && editor.clientCycleId === cycle &&
-      (editor.uploadState?.revision ?? 0) === uploadVersion && !imageBarrier(editor) &&
+      (editor.uploadState?.revision ?? 0) === uploadVersion &&
       this.conversation.holdsDraft(editor.draft);
     let clearedVersion;
     const clear = nextDraft => {
@@ -1886,7 +2034,9 @@ export class InlineComposer {
         editor.conflict = null;
         if (!this.conversation.holdsDraft(editor.draft)) clear(remote);
       }
-      if (unchanged()) {
+      // consume itself marks the editor image-busy. Check readiness before
+      // that transaction and recheck identity, contents and selections inside.
+      if (unchanged() && !imageBarrier(editor)) {
         if (readyImages.length) {
           if (!await this.callbacks.uploads(editor).consume(readyImages, unchanged, () => clear(emptySuccessor ? remote : successor))) return;
         } else clear(emptySuccessor ? remote : successor);

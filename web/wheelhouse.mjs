@@ -3,13 +3,16 @@
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
+import { glyph } from './glyphs.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
+import { waitingDots } from './outcome-conversation.mjs';
 import { questionOf } from './question-state.mjs';
 import { mayAnswer, reactionsOf } from './reactions.mjs';
 import { groupCounts, WORD } from './targets-words.mjs';
 import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { dossierMap } from './wheelhouse-map.mjs';
+import { pair, samePin } from './upload-state.mjs';
 import { activityChart, activityPlot } from './wheelhouse-activity.mjs';
 
 export function workers(topic, participants, end) {
@@ -59,7 +62,8 @@ async function deploymentTimes(read, current, activity) {
 export async function readWheelhouse({ topicId, viewer, read, current }) {
   const answer = await read('topic_pulse', { topic_id: topicId });
   if (!current() || answer?.topic_id !== topicId) return null;
-  if (answer.pulse === null) return { pulse: null };
+  const { pulse, refresh } = answer;
+  if (pulse === null) return { pulse, refresh };
   const asks = answer.asks.filter(ask => ask.actor_id === viewer);
   // The summary contains neither answer fences nor deployment dates. Match
   // the reader's asks to the current messages, never to a similar excerpt.
@@ -69,7 +73,8 @@ export async function readWheelhouse({ topicId, viewer, read, current }) {
   if (!current()) return null;
   // Never resurrect an older excerpt after the named read withdrew it.
   const visible = asks.filter(ask => ask.withheld || messages.has(ask.message_id));
-  return { pulse: answer.pulse, activity: answer.activity, asks: visible, messages, deployments,
+  return { pulse, refresh, activity: answer.activity, asks: visible, messages, deployments,
+    course: (answer.course ?? []).slice(0, 5), missing: answer.course_missing ?? 0,
     tiles: answer.tiles ?? [] };
 }
 
@@ -86,7 +91,7 @@ export function goAheadFor(item, wait, viewer, text) {
 
 function cardFor(doc, data, context) {
   const { title, topicId, viewer, nameOf, open, current, readOnly, target, rows, topic, participants, looked } = context;
-  const { pulse, asks, activity, deployments, messages } = data;
+  const { pulse, asks, activity, deployments, messages, course, missing } = data;
   const node = (tag, className, words = '') => {
     const el = doc.createElement(tag);
     el.className = className;
@@ -97,6 +102,21 @@ function cardFor(doc, data, context) {
   card.setAttribute('aria-label', 'Wheelhouse');
   const top = node('div', 'wh-top');
   top.append(node('span', 'wh-mark', 'Wheelhouse'), node('span', 'wh-title', '· ' + title));
+  if (!readOnly) {
+    const button = node('button', 'wh-update');
+    button.type = 'button';
+    button.dataset.whFocus = 'update';
+    const pending = data.refresh?.pending;
+    const label = pending ? 'Waiting for a Wheelhouse update' : 'Update now';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-disabled', String(Boolean(pending || context.sending)));
+    button.append(pending ? waitingDots(doc, label) : glyph('refresh', doc, 15));
+    button.onclick = () => {
+      if (button.getAttribute('aria-disabled') === 'false' && button.isConnected && current()) context.update(button);
+    };
+    top.append(button);
+  }
   card.append(top);
   if (!pulse) {
     card.append(node('div', 'wh-empty', 'No summary yet.'), node('div', 'wh-next', 'Next update after new activity…'));
@@ -181,6 +201,33 @@ function cardFor(doc, data, context) {
     waits.append(entry);
   }
   if (waits.childElementCount) card.append(node('h4', 'wh-label', 'Waiting on you · ' + waits.childElementCount), waits);
+  if (course.length || missing) {
+    card.append(node('h4', 'wh-label', 'Course · next steps'));
+    for (const step of course) {
+      const row = link(step.root_id, '', 'wh-step');
+      // The same dossier can also appear in Log. Restore the exact link.
+      row.dataset.whFocus = 'course:' + step.root_id;
+      const text = node('span', 'wh-step-words');
+      text.append(node('strong', '', step.title), ' · ');
+      if (step.source === 'wait') {
+        row.classList.add('wh-step-wait');
+        const who = step.waits_on === viewer ? 'you' : nameOf(step.waits_on);
+        text.append(node('span', '', `waits on ${who}: ${step.next}`));
+      } else text.append(step.next);
+      row.append(text);
+      card.append(row);
+    }
+    if (missing) {
+      const button = node('button', 'wh-missing',
+        missing === 1 ? '1 dossier has no next step' : `${missing} dossiers have no next step`);
+      button.type = 'button';
+      button.dataset.whFocus = 'course:missing';
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.setAttribute('aria-controls', 'open-dossiers-popup');
+      button.onclick = () => { if (current()) context.openDock(button); };
+      card.append(button);
+    }
+  }
   if (pulse.moves.length) {
     card.append(node('h4', 'wh-label', 'Log · latest moves'));
     for (const move of pulse.moves.slice(0, 3)) {
@@ -246,6 +293,47 @@ export class TopicWheelhouse {
     if (visit?.pending || visit?.askIds?.has(id)) this.refresh();
   }
 
+  async update(button, revision, current, pin) {
+    const { authority, bootstrap, topicId, command, status } = this.options;
+    if (this.sending || !current() || this.options.context().readOnly) return;
+    // Never send from a card read on an earlier connection. A fresh card
+    // can start a new request, but must never rebind an unconfirmed one.
+    if (!samePin(pin, authority())) return this.refresh();
+    if (this.request?.expected.pulse_revision !== revision || !samePin(pin, this.request.expected.authority)) {
+      this.request = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+        kind: 'topic.pulse_refresh', target: { topic_id: topicId }, args: {},
+        expected: { pulse_revision: revision, authority: pair(pin) } };
+    }
+    const request = this.request;
+    this.sending = true;
+    button.setAttribute('aria-disabled', 'true');
+    const settle = receipt => {
+      if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== request.instance_id ||
+          receipt.kind !== request.kind || receipt.recorded !== true) return false;
+      const committed = receipt.status === 'committed' && receipt.result?.topic_id === topicId &&
+        receipt.result.revision === revision;
+      if (!committed && receipt.status !== 'rejected') return false;
+      if (this.request === request) this.request = null;
+      // A matching recorded conflict means the requested update arrived
+      // first. Reread it without showing a writing error to the reader.
+      return committed || receipt.error?.code === 'REVISION_CONFLICT';
+    };
+    try {
+      const receipt = await command(request, { onChecked: answer => {
+        settle(answer);
+        if (current()) this.refresh();
+      } });
+      if (!settle(receipt)) throw Error(receipt?.error?.message || 'The Wheelhouse update request was not confirmed.');
+    } catch (error) {
+      if (!settle(error.details) && current()) status(error);
+    } finally {
+      this.sending = false;
+      // Only a fresh read can turn the glyph into dots. A changed summary
+      // might already have overtaken the command receipt.
+      this.refresh();
+    }
+  }
+
   refresh() {
     const visit = this.visit;
     if (!visit) return;
@@ -255,12 +343,16 @@ export class TopicWheelhouse {
     const current = () => this.visit === visit && host.isConnected && this.options.current();
     if (!current()) return;
     visit.pending = true;
+    const pin = pair(this.options.authority());
     readWheelhouse({ ...this.options, current }).then(data => {
       if (!current() || !data || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
       visit.askIds = new Set(data.asks?.map(ask => ask.message_id));
+      if (data.refresh?.pending) this.request = null;
+      const update = button => this.update(button, data.pulse?.revision ?? 0, current, pin);
       const context = { ...this.options, ...this.options.context(), looked, current,
         mapOpener: this.card?.querySelector('.wh-more'),
+        sending: this.sending, update,
         refresh: () => { if (current() && !visit.pending) this.refresh(); } };
       const doc = host.ownerDocument;
       const key = doc.activeElement?.dataset.whFocus;

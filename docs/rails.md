@@ -200,7 +200,9 @@ rail.
   its answer feedback, to tint the paper boat in the reader's highlight (881).
   Highlights close to the idle green use gold so the change stays visible.
   Hiding a dossier in For you leaves its wait counted. When the last wait
-  settles, the tab icon returns to green. The PNG, home-screen icon, passkey
+  settles, the tab icon returns to green. A [host alert](health.md#host-attention)
+  overrides both states with a white boat on red. Clearing it restores the
+  current waiting highlight or green. The PNG, home-screen icon, passkey
   pages and tab title keep their existing behavior.
 - **Open and folded.** Each outcome keeps its own open or folded state in
   localStorage on this device, scoped to the reader and instance. Each change

@@ -336,6 +336,8 @@ def main():
                                    "default": "Later", "reason": None}]})
             if "--long-card-copy" in sys.argv:
                 case.prepare_long_card_copy()
+        if "--host-attention" in sys.argv:
+            case.store.register_actor("tony-hands", "agent", "Fixture host")
         profile = case.path.parent / "team-owner.json"
         reader = "owner"
         if "--setup-topics-reader" in sys.argv:
@@ -374,6 +376,8 @@ def main():
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
                     if observer is not None:
                         answer["observer"] = observer.origin
+                elif request["method"] == "host-attention" and "--host-attention" in sys.argv:
+                    answer = case.committed(case.command("health.attention", {"text": request["text"]}, actor="tony-hands"))
                 elif request["method"] == "topic-pill-settings-seat" and "--topic-pill-settings" in sys.argv:
                     workspace = {"workspace_id": "w1"}
                     version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
