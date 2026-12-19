@@ -938,6 +938,7 @@ export class TopicViews {
           !(answer.summary.latest_message_id === null || typeof answer.summary.latest_message_id === 'string')) throw invalid('The topic summary is malformed.');
       if (answer.topic.version < Math.max(version, this.topic?.version ?? 0)) throw behind();
       const changedTip = answer.summary.latest_message_id !== this.messageTarget;
+      this.outcomeTarget = answer.outcome_target ?? null;
       this.topic = answer.topic; this.participants = answer.participants; this.messageTarget = answer.summary.latest_message_id;
       this.paint('topic');
       if (this.messageTarget && !this.messages.has(this.messageTarget) &&

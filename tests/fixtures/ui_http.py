@@ -2460,6 +2460,10 @@ def main():
                                              {"topic_id": topic_id}, sender=agent)
                     elif freshness and request["method"] == "tools_seed":
                         answer = tools_seed(request)
+                    elif freshness and request["method"] == "agent_pulse":
+                        answer = command("topic.pulse", request["operation_id"], request["args"],
+                                         {"topic_id": request["topic_id"]}, {"pulse_revision": request.get("revision", 0)},
+                                         sender=request["sender"])
                     elif freshness and request["method"] == "agent_message":
                         answer = agent_message(request)
                     elif freshness and request["method"] == "facts_citing_files":

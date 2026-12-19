@@ -55,6 +55,7 @@ import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
+import { TopicWheelhouse } from './wheelhouse.mjs';
 import { caughtUpDossierPage, oneDossierQueueFor, OneDossierWorkflow } from './one-dossier-workflow.mjs';
 import { reducedWritingViewport } from './compose-bar.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
@@ -4487,6 +4488,7 @@ function paintViews(kind, reactionId = null) {
       topicUnavailable = false;
       desktopTopicBar?.setAvailable(true);
       topic = views.topic;
+      paintCurrentTarget();
       // Restore the reader's pick before the rail reads again.
       if (bootstrap.actor_kind === 'human') {
         railTag = savedRailTag();
@@ -5084,6 +5086,15 @@ function registerOneDossierWorkflow(view) {
   };
 
   let replyRoot = null, replyOpening = null, caught, caughtKey, dockDrafts = false;
+  const open = id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); };
+  view.wheelhouse = new TopicWheelhouse({
+    bootstrap, topicId, viewer: bootstrap.actor, open, read: readRecordCover, nameOf: displayActor,
+    current: () => target() && view.enabled && !view.root && !feed.noticePage,
+    pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
+    context: () => ({ topic, title: topicDisplayTitle(topic), target: views.outcomeTarget,
+      participants: views.participants, rows: workflow.rows(),
+      readOnly: topic.archived || topic.replaced_by || outcomeReached }),
+  });
   function syncReply(root, title) {
     if (root === replyRoot) return;
     const previous = replyRoot, opening = replyOpening = {};
@@ -5234,6 +5245,7 @@ function registerOneDossierWorkflow(view) {
         return;
       }
       if (!choices || view.root || feed.noticePage) {
+        view.wheelhouse.clear();
         caught?.remove();
         caught = null;
         return;
@@ -5244,13 +5256,12 @@ function registerOneDossierWorkflow(view) {
       const key = JSON.stringify([title, count, choices.next && summary(choices.next), choices.passed.map(summary)]);
       if (key === caughtKey && caught?.isConnected) return;
       caughtKey = key;
-      const page = caughtUpDossierPage(document, {
-        title, count, choices,
-        open: id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); },
-      });
+      const page = caughtUpDossierPage(document, { title, count, choices, open });
       if (caught?.isConnected) caught.replaceWith(page);
       else $('messages').insertBefore(page, $('new-message-sheet'));
       caught = page;
+      if (choices.next) view.wheelhouse.clear();
+      else view.wheelhouse.show(page);
     },
     failed: status,
   });
@@ -6237,6 +6248,14 @@ function topicForYouCount(record) {
 
 const topicDisplayTitle = record => record.outcome_title ?? record.title;
 const withTopicDisplayTitle = record => record.outcome_title ? { ...record, title: record.outcome_title } : record;
+
+function paintCurrentTarget() {
+  const goal = views.outcomeTarget;
+  paintTopicTarget($('topic-target'), goal, event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault(); return openDestination({ kind: 'workspace', id: topic.workspace_id }, goal.workspace_title);
+  });
+}
 
 function paintHeader(current) {
   // ✅ Done on a topic Ready for review, for a reader who may say where it stands: the Done chip's tap.
@@ -10397,6 +10416,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     },
     read: operation => registry.cleanup.read(operation), binding: () => ({ ...bootstrap, authority: registry.runtime.current }),
     keys: item => {
+      if (item.resource_kind === 'topic_pulse') return [{ key: 'wheelhouse', version: item.version }];
       topicPins?.changed(item);
       if (item.resource_kind === 'topic_knowledge') {
         if (topicKnowledge) {
@@ -10425,6 +10445,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     }, denied: checkAvailability,
     rebuild: async (_read, current) => { if (current()) for (const item of refreshKeys()) freshness.invalidate(item.key, item.version, true); },
     refresh: async (key, version, read, current) => {
+      if (key === 'wheelhouse') { singleDossier?.wheelhouse?.refresh(); return true; }
       if (key === 'dossier_view') {
         const answer = checkedView(await read('capabilities', {}), bootstrap.instance_id);
         if (!current() || !canReadOpenDossiers() || (answer.steady_dossier_order?.revision ?? -1) < version)
@@ -10533,6 +10554,8 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       }
       if (key !== 'neighbors') {
         const done = await views.refresh(key, version, read, current);
+        if (current() && done !== false && (key === 'topic' || key === 'acts' || /^(edit|question|withdrawal|removal):/.test(key)))
+          singleDossier?.wheelhouse?.refresh();
         const retiredRevision = views.topic?.retired_revision ?? 0;
         if (key === 'topic' && done !== false && current() && paintedRetiredRevision !== retiredRevision) {
           if (!await refreshHistoricalActors(read, current)) return false;
@@ -11457,10 +11480,8 @@ async function initialize() {
   shell.guardBackgroundReload(() => topicState.hasUnprotectedWriting);
   topicState.paint(topic, result.participants);
   // The outcome's target, one closed line above the conversation (D10).
-  paintTopicTarget($('topic-target'), result.outcome_target ?? null, event => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault(); return openDestination({ kind: 'workspace', id: topic.workspace_id }, result.outcome_target.workspace_title);
-  });
+  views.outcomeTarget = result.outcome_target ?? null;
+  paintCurrentTarget();
   // The images #img offers (topic_images, docs/conversation.md), and one image's
   // verified bytes, read through the message that carries it.
   const topicImages = async editor => checkedView(await registry.cleanup.list(options => api.view('topic_images', { topic_id: editor.context.topicId }, options)), bootstrap.instance_id);

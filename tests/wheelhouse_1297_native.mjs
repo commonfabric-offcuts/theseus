@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Api } from '../web/api.mjs';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine = 'chromium'] = process.argv.slice(2);
+await mkdir(out, { recursive: true });
+const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-activity.mjs', 'wheelhouse.css', 'app.mjs']);
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit } = fixtureControl(fixture);
+let browser;
+try {
+  const { origin, token, instance_id, actor, agent } = await control({ method: 'ready' });
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+  const order = await api.command({ v: 1, instance_id, operation_id: crypto.randomUUID(),
+    kind: 'dossier_order.set', target: {}, args: { enabled: true },
+    expected: { order_revision: 0, authority: { authority_id, authority_epoch } } });
+  assert.equal(order.status, 'committed');
+  const target = 'The trail map reaches every ranger before the morning briefing.';
+  for (const [kind, args] of [['target.propose', { text: target + '\nCheck again on Friday.' }],
+    ['check.define', { check: { check_id: 'map', name: 'Map delivery', kind: 'pass' } }]]) {
+    const receipt = await control({ method: 'targets', kind, args, operation_id: crypto.randomUUID() });
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  }
+  await control({ method: 'targets', kind: 'release', operation_id: 'trail-release', record: {
+    release: 127, commit: 'a'.repeat(40), items: [], source: 'backfill',
+    deployed_at: new Date(Date.now() - 7 * 3600000).toISOString().replace(/\.\d{3}Z$/, '+00:00') } });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
+    const phone = width === 390, topic = `trail-${look}-${width}`;
+    const [seed] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Trail plans', participants: [agent] }] });
+    assert.equal(seed.status, 'committed');
+    const ask = async (text, permission = false) => {
+      const receipt = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
+        topic_id: topic, sender: agent, body: text, whole_topic: true, read: false,
+        post_args: { intent: 'ask', addressees: [actor], go_ahead: permission, divergence_reason: 'Separate trail decision.',
+          ask_wait: { root_id: null, cover_revision: 0, questions: [
+            { actor_id: actor, text, options: permission ? [] : ['North', 'South'], default: permission ? null : 'North', reason: null },
+          ] } } });
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      return receipt.result.message_id;
+    };
+    let revision = 0;
+    const update = async (headline, moves = []) => {
+      const receipt = await control({ method: 'agent_pulse', operation_id: crypto.randomUUID(), topic_id: topic,
+        sender: agent, revision, args: { headline, moves } });
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      revision = receipt.result.revision;
+    };
+    const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1100 },
+      isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(9000);
+    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    const caught = page.locator('#messages .one-dossier-caught-up'), card = page.locator('#messages .wheelhouse');
+    const center = id => page.locator(`#messages [data-center-dossier][data-dossier="${id}"]`);
+    const press = button => phone ? button.tap() : button.click();
+    const shot = phase => page.screenshot({ path: join(out, `${topic}-${phase}.png`), animations: 'disabled' });
+    const putAway = async id => {
+      await press(caught.locator('[data-dossier-arrival]'));
+      await center(id).waitFor();
+      assert.equal(await card.count(), 0);
+      await page.locator('#topic-target').waitFor();
+      await press(center(id).locator('button[data-center-put-away]'));
+    };
+    try {
+      await page.goto(origin + '/?topic=' + topic);
+      await caught.getByRole('heading', { name: 'You’re all caught up' }).waitFor();
+      await verifyPencilBuild(page, build);
+      await card.locator('.wh-empty').waitFor();
+      await shot('empty');
+      const headline = 'The footbridge is open again and two trail decisions are ready for you.';
+      await update(headline);
+      await card.getByText(headline, { exact: true }).waitFor();
+      assert.equal(await page.locator('#topic-target').isVisible(), false);
+      assert.equal(await card.locator('.wh-goal').evaluate(el => el.firstChild.textContent), target);
+      assert.equal(await card.locator('.wh-checks').textContent(), '1 not run yet');
+      assert.equal(await card.locator('.wh-wait').count(), 0);
+      await shot('no-waits');
+      const first = await ask('Which trail should we mark first?');
+      await putAway(first);
+      await card.locator('.wh-wait').waitFor();
+      const second = await ask('Send the new map to the rangers?', true);
+      await putAway(second);
+      const moves = [{ root_id: second, words: 'The map is ready to send.' }, { root_id: first, words: 'The north trail reopened at noon.' }];
+      await update(headline, moves);
+      await card.locator('.wh-move').nth(1).waitFor();
+      await card.locator('.wh-wait').nth(1).waitFor();
+      await card.locator('.cover-answer[data-answer="yes"]').waitFor();
+      assert.equal(await card.locator('.wh-word').textContent(), 'Not on target yet');
+      assert.equal(await card.locator('.wh-counts .wh-box').count(), 3);
+      assert.equal(await card.locator('.wh-graph circle').count(), 3);
+      assert.equal(await card.locator('.wh-graph [stroke-dasharray]').count(), 1);
+      assert.doesNotMatch(await card.innerText(), /pulse/i);
+      const north = card.locator('button[data-option="North"]');
+      assert.equal(await north.evaluate(el => el.getBoundingClientRect().height), 30);
+      await shot('card');
+      await card.screenshot({ path: join(out, `${topic}-whole.png`), animations: 'disabled' });
+      const longer = 'The team repaired the bridge and marked the eastern approach, but the rangers need your approval to send the map before tomorrow’s briefing.';
+      await update(longer, moves);
+      await card.getByText(longer, { exact: true }).waitFor();
+      assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+      await shot('long');
+      await press(card.locator('.wh-move').nth(1));
+      await center(first).waitFor();
+      assert.equal(await card.count(), 0);
+      await press(center(first).locator('button[data-center-put-away]'));
+      await press(north);
+      await north.waitFor({ state: 'detached' });
+      await press(card.locator('.cover-answer[data-answer="yes"]'));
+      await card.locator('.wh-wait').waitFor({ state: 'detached' });
+      const latest = await api.view('topic_pulse', { topic_id: topic });
+      assert.deepEqual(latest.asks, []);
+      assert.deepEqual(errors, []);
+      console.log(topic, 'passed');
+    } catch (error) {
+      await shot('failed');
+      console.error(topic, await caught.allTextContents(), await card.allTextContents(), errors);
+      throw error;
+    } finally { await page.close(); }
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await exit;
+}
