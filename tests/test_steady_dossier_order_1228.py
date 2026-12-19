@@ -213,6 +213,8 @@ class SteadyDossierOrderHTTPCase(unittest.TestCase):
                  (ident, hashlib.sha256(secret).digest(), alice_token.partition(".")[0]))
         other_device = self.session(ident + "." + encoded(secret))
         field = "steady_dossier_order"
+        # Model readers who already existed before registration saved a default.
+        self.sql("DELETE FROM metadata WHERE key IN (?,?)", (field + ":alice", field + ":bob"))
         off, on = {"enabled": False, "revision": 0}, {"enabled": True, "revision": 1}
         self.assertEqual(self.read("/api/bootstrap", alice)[field], off)
         self.assertEqual(self.read("/api/bootstrap", other_device)[field], off)
