@@ -24,8 +24,7 @@ async function inspectRow(card) {
     const controls = [...row.querySelectorAll(
       ':scope > :is(.reaction-first,.reaction-count,.reaction-choice,.reaction-pending,.message-card-tools,.message-card-reply), ' +
       ':scope > .message-emoji > :is(.emoji-add,.emoji-chip), ' +
-      ':scope > .message-reaction-chips > :is(.reaction-first,.reaction-count,.reaction-choice,.reaction-pending), ' +
-      ':scope > .message-reaction-chips > .message-emoji > :is(.emoji-add,.emoji-chip)',
+      ':scope > .message-reply-slot > [data-reply-pill]',
     )].filter(control => control.getClientRects().length && getComputedStyle(control).visibility === 'visible');
     const cardPaint = getComputedStyle(element);
     const bottom = element.getBoundingClientRect().bottom - parseFloat(cardPaint.paddingBottom) - parseFloat(cardPaint.borderBottomWidth);

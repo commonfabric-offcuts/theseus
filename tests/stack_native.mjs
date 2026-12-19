@@ -815,7 +815,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const p = await open(topic, device, topic, ids.root, 'window.holdReads=true;'); await dossierOpen(p, device, ids.root);
       const pairs = [['agentThumb', 'agentPlain', 'dossier'], ['humanThumb', 'humanPlain', 'dossier'], ['singleThumb', 'singlePlain', 'feed'],
         ['singleFold', 'singlePlain', 'feed'], ['humanSingleFold', 'humanSinglePlain', 'feed'], ['placedFold', 'placedPlain', 'placed']];
-      await until(() => p.evaluate(`${JSON.stringify(thumbed)}.every(id=>document.querySelector('#messages .message-card[data-id="'+id+'"] > .message-reactions .reaction-count.mine'))`),
+      await until(() => p.evaluate(`${JSON.stringify(thumbed)}.every(id=>document.querySelector('#messages .message-card[data-id="'+id+'"] > .message-reactions > .reaction-count.mine'))`),
         `${device}: the reader's own thumbs-up shows on each thumbed card`);
       await away(p);
       for (const theme of ['light', 'dark']) {
@@ -823,7 +823,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         const material = await p.evaluate(`(()=>{const ids=${JSON.stringify(ids)},c=id=>document.querySelector('#messages .message-card[data-id="'+id+'"]'),
           pixel=color=>{const x=document.createElement('canvas').getContext('2d');x.fillStyle=color;x.fillRect(0,0,1,1);return [...x.getImageData(0,0,1,1).data].slice(0,3)},
           face=id=>{const e=c(id),s=e.closest('.reply-stack');return {where:!s?'feed':s.dataset.single==='true'?'placed':'dossier',read:e.hasAttribute('data-read'),folded:e.dataset.folded==='true',
-            unreadPill:Boolean(e.querySelector('.unread-mark')),mine:Boolean(e.querySelector(':scope > .message-reactions .reaction-count.mine')),fill:pixel(getComputedStyle(e).backgroundColor)}};
+            unreadPill:Boolean(e.querySelector('.unread-mark')),mine:Boolean(e.querySelector(':scope > .message-reactions > .reaction-count.mine')),fill:pixel(getComputedStyle(e).backgroundColor)}};
           return Object.fromEntries(Object.keys(ids).map(name=>[name,face(ids[name])]))})()`);
         for (const [touched, plain, where] of pairs) {
           const t = material[touched], u = material[plain];

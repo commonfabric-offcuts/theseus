@@ -763,10 +763,11 @@ export class MessageMenu {
       card.insertBefore(line, card.querySelector(':scope > .note-corner'));
     }
     if (!line) return;
-    let reply = line.querySelector(':scope > .message-card-reply');
+    let slot = line.querySelector(':scope > .message-reply-slot');
+    let reply = slot?.firstElementChild ?? line.querySelector(':scope > .message-card-reply');
     if (!feedPill) {
+      if (slot) { slot.remove(); reply = null; }
       if (!mayReact(item, this.viewer)) { reply?.remove(); return; }
-      if (reply?.hasAttribute('data-reply-pill')) { reply.remove(); reply = null; }
     }
     if (!reply) {
       reply = this.doc.createElement('button');
@@ -776,7 +777,7 @@ export class MessageMenu {
     }
     if (feedPill) {
       const tools = line.querySelector(':scope > .message-card-tools');
-      if (!reply.hasAttribute('data-reply-pill')) {
+      if (!slot) {
         const label = this.doc.createElement('span'), key = this.doc.createElement('kbd');
         label.className = 'message-reply-label';
         key.textContent = 'R';
@@ -784,9 +785,12 @@ export class MessageMenu {
         reply.replaceChildren(glyph('reply', this.doc, 14), label, key);
         reply.setAttribute('data-reply-pill', '');
         reply.setAttribute('aria-keyshortcuts', 'R');
+        slot = this.doc.createElement('span');
+        slot.className = 'message-reply-slot';
+        slot.append(reply);
       }
       reply.dataset.author = this.nameOf?.(item.author_id) ?? item.author_id;
-      if (reply.parentElement !== line || tools && reply.nextElementSibling !== tools) line.insertBefore(reply, tools);
+      if (slot.parentElement !== line || tools && slot.nextElementSibling !== tools) line.insertBefore(slot, tools);
       paintReplyPill(card);
       return;
     }
@@ -850,7 +854,7 @@ export class MessageMenu {
       tools.className = 'message-card-tools';
       tools.append(show, open);
       const reply = line.querySelector(':scope > .message-card-reply');
-      line.insertBefore(tools, reply?.hasAttribute('data-reply-pill') ? null : reply);
+      line.insertBefore(tools, reply);
     }
     const [show, open] = tools.children;
     if (show.hidden === full) show.hidden = !full;

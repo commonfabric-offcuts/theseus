@@ -140,7 +140,7 @@ export function paintMessageEmoji(card, item, viewer, controls) {
   if (!line) {
     line = doc.createElement('span');
     line.className = 'message-emoji';
-    foot.insertBefore(line, foot.querySelector(':scope > :is(.message-card-tools, .message-card-reply)'));
+    foot.insertBefore(line, foot.querySelector(':scope > :is(.message-card-tools, .message-card-reply, .message-reply-slot)'));
   }
   paintEmojiChips(line, item, viewer, controls);
 }

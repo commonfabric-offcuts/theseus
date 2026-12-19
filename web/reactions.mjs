@@ -90,7 +90,7 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
   let line = card.querySelector(':scope > .message-reactions');
   if (line?.dataset.key === key) return;
   const strip = line?.querySelector(':scope > .message-emoji') ?? null;
-  const reply = line?.querySelector(':scope > .message-card-reply') ?? null;
+  const reply = line?.querySelector(':scope > :is(.message-card-reply, .message-reply-slot)') ?? null;
   const tools = line?.querySelector(':scope > .message-card-tools') ?? null;
   const current = currentThumbs(item), earlier = currentOnly ? [] : earlierThumbs(item);
   const first = allowed && !item.removal && !current.length && !earlier.length;

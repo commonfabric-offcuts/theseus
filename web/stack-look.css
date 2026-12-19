@@ -2205,12 +2205,13 @@ a.cover-wait-source:hover{text-decoration:underline}
 }
 @media(hover:none),(any-pointer:coarse){
   .message-card:not([data-floating-entry],[data-floating-entry] *)>.message-reactions>.message-card-reply{display:inline-grid;--window-action-size:44px}
-  .message-card:not([data-floating-entry],[data-floating-entry] *)>.message-reactions:has(>.message-card-reply)>.reaction-first{display:inline-flex}
+  .message-card:not([data-floating-entry],[data-floating-entry] *)>.message-reactions:has(>:is(.message-card-reply,.message-reply-slot))>.reaction-first{display:inline-flex}
 }
 .reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-reply { display:none; }
 /* Chips wrap at full width. On desktop, keeping the pill in flow makes hover paint-only. */
+#messages .message-reply-slot{display:contents}
 #messages .message-card-reply[data-reply-pill]{
-  display:none;align-items:center;justify-content:center;gap:.38rem;
+  display:none;flex:none;align-items:center;justify-content:center;gap:.38rem;
   box-sizing:border-box;width:10.5rem;height:2.1rem;min-height:0;margin-inline:auto;padding:0 .5rem;
   background:#151b1c;color:#9aa6a4;border:1px solid #3d4748;border-radius:.5rem;
   box-shadow:0 6px 18px -10px rgb(0 0 0/.8);font-size:.8rem;line-height:1;
@@ -2227,14 +2228,24 @@ a.cover-wait-source:hover{text-decoration:underline}
 }
 #messages [data-reply-pill]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media(hover:hover) and (pointer:fine){
+  /* Leave gaps between reactions and give the pill the same inset on both sides. */
+  #messages .message-reactions:has(>.message-reply-slot){column-gap:0}
+  #messages .message-reactions:has(>.message-reply-slot)
+    >:not(.message-emoji,.message-reply-slot,.message-card-tools,[hidden]):has(~:not(.message-reply-slot,.message-card-tools,[hidden])),
+  #messages .message-reactions:has(>.message-reply-slot)>.message-emoji>:not([hidden]):has(~:not([hidden])){
+    margin-inline-end:.45rem
+  }
+  /* Grow only in the pill's line. A tool on its own line keeps its auto margin. */
+  #messages .message-reply-slot{display:flex;flex:1 0 auto;padding-inline:.45rem;pointer-events:none}
   #messages .message-card-reply[data-reply-pill]{display:inline-flex;height:2rem}
+  #messages .message-reply-slot>[data-reply-pill]{pointer-events:auto}
   #messages .message-card:not([data-card-reply]):hover [data-reply-pill]{
     visibility:visible;opacity:1;animation:reply-pill-enter .18s ease-out
   }
-  #messages .message-reactions:hover:not(:has(>:not([data-reply-pill]):hover))>[data-reply-pill]{
+  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-reply-pill]{
     color:#e5edeb;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent),0 6px 18px -10px rgb(0 0 0/.8)
   }
-  #messages .message-reactions:hover:not(:has(>:not([data-reply-pill]):hover))>[data-reply-pill] .message-reply-label::after{
+  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-reply-pill] .message-reply-label::after{
     content:"";position:absolute;inset-inline-start:calc(100% + 2px);width:1.5px;height:1em;
     background:currentColor;animation:reply-pill-caret 1s step-end infinite
   }
@@ -2244,7 +2255,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   #messages .message-card-reply[data-reply-pill]{width:7.25rem;height:44px}
   #messages .message-card-reply[data-reply-pill] kbd,
   #messages .message-card-reply[data-reply-pill] .message-reply-label::after{display:none}
-  #messages .message-reactions:has(>[data-reply-pill])>.message-emoji>:is(.emoji-chip,.emoji-add){min-width:44px;min-height:44px}
+  #messages .message-reactions:has(>.message-reply-slot)>.message-emoji>:is(.emoji-chip,.emoji-add){min-width:44px;min-height:44px}
 }
 @media(prefers-reduced-motion:reduce){
   #messages .message-card [data-reply-pill],[data-reply-pill] .message-reply-label::after{animation:none!important}

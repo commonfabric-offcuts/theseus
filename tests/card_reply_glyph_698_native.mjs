@@ -18,10 +18,11 @@ async function commit(request) {
 }
 
 async function checkRow(card, phone) {
-  const geometry = await card.evaluate(node => {
+  const geometry = await card.evaluate(async node => {
     const row = node.querySelector(':scope > .message-reactions');
+    const reply = row.querySelector('[data-reply-pill]');
+    await Promise.all(reply.getAnimations().map(animation => animation.finished.catch(() => {})));
     const bounds = row.getBoundingClientRect();
-    const reply = row.querySelector('.message-card-reply');
     const box = reply.getBoundingClientRect();
     const chips = [...row.querySelectorAll('[data-react="thumb"], .emoji-add, .emoji-chip')].filter(chip => chip.getClientRects().length);
     const tools = row.querySelector('.message-card-tools');
@@ -29,19 +30,30 @@ async function checkRow(card, phone) {
     const chipRects = chips.map(chip => chip.getBoundingClientRect()).filter(overlapsRow);
     const toolRect = tools?.getClientRects().length ? tools.getBoundingClientRect() : null;
     const toolsShareRow = toolRect && overlapsRow(toolRect);
+    const chipsEnd = Math.max(bounds.left, ...chipRects.map(rect => rect.right));
+    const toolsStart = toolsShareRow ? toolRect.left : bounds.right;
     return {
-      centerGap: bounds.left + bounds.width / 2 - box.left - box.width / 2,
-      chipsEnd: Math.max(bounds.left, ...chipRects.map(rect => rect.right)),
+      centerGap: (chipsEnd + toolsStart) / 2 - box.left - box.width / 2,
+      chipsEnd,
       start: box.left,
       end: box.right,
-      toolsStart: toolsShareRow ? toolRect.left : bounds.right,
+      toolsStart,
+      toolsShareRow: Boolean(toolsShareRow),
+      toolsEndGap: toolRect ? bounds.right - toolRect.right : null,
       separateLine: !chipRects.length && !toolsShareRow,
-      chips: chips.length,
+      thumb: chips.some(chip => chip.parentElement === row && chip.dataset.react === 'thumb'),
+      add: chips.some(chip => chip.classList.contains('emoji-add')),
+      clippedNames: [...row.querySelectorAll('.reaction-who, .emoji-chip')]
+        .filter(chip => chip.getClientRects().length && chip.scrollWidth > chip.clientWidth)
+        .map(chip => chip.textContent),
       width: box.width, height: box.height, border: getComputedStyle(reply).borderTopStyle,
     };
   });
-  if (geometry.separateLine) assert.ok(Math.abs(geometry.centerGap) <= 1, JSON.stringify(geometry));
-  assert.ok(geometry.chips >= 1 && geometry.chipsEnd <= geometry.start && geometry.end <= geometry.toolsStart, JSON.stringify(geometry));
+  if (!phone || geometry.separateLine) assert.ok(Math.abs(geometry.centerGap) <= 1, JSON.stringify(geometry));
+  assert.ok(geometry.chipsEnd <= geometry.start && geometry.end <= geometry.toolsStart, JSON.stringify(geometry));
+  assert.equal(geometry.thumb, true, 'the direct thumb control remains visible');
+  assert.equal(geometry.add, true, 'the Add emoji reaction control remains visible');
+  assert.deepEqual(geometry.clippedNames, []);
   assert.equal(geometry.border, 'solid');
   if (phone) assert.ok(geometry.width >= 44 && geometry.height >= 44, JSON.stringify(geometry));
   return geometry;
@@ -139,6 +151,23 @@ try {
       assert.equal(await reply.getAttribute('aria-label'), 'Reply to ' + author);
       const empty = await checkRow(card, phone);
       await card.screenshot({ path: join(output, variant + '-empty.png') });
+      let wrapped;
+      if (!phone) {
+        const footer = card.locator(':scope > .message-reactions');
+        await footer.evaluate(node => { node.style.inlineSize = '190px'; });
+        await page.mouse.move(4, 4);
+        await page.locator('body').evaluate(node => node.ownerDocument.activeElement.blur());
+        await reply.waitFor({ state: 'hidden' });
+        const initialHeight = await footerHeight(card);
+        await card.locator('.message-preview').hover();
+        await reply.waitFor();
+        wrapped = await checkRow(card, phone);
+        assert.equal(wrapped.separateLine, true, 'the pill has its own line in the narrow desktop footer');
+        assert.ok(wrapped.toolsEndGap !== null && Math.abs(wrapped.toolsEndGap) <= 1, JSON.stringify(wrapped));
+        assert.equal(await footerHeight(card), initialHeight, 'hover does not move the wrapped tools');
+        await card.screenshot({ path: join(output, variant + '-wrapped-tools.png') });
+        await footer.evaluate(node => node.style.removeProperty('inline-size'));
+      }
       await page.evaluate(() => {
         window.replyMorphs = 0;
         new MutationObserver(records => {
@@ -202,6 +231,7 @@ try {
       await reply.waitFor();
       assert.deepEqual(await chipWidths(), idleChipWidths, 'showing Reply keeps each emoji chip its full width');
       const reacted = await checkRow(card, phone);
+      if (!phone) assert.equal(reacted.toolsShareRow, true, 'the four-reaction desktop case has tools beside Reply');
       await card.screenshot({ path: join(output, variant + '-reacted.png') });
       const addReaction = card.getByRole('button', { name: 'Add emoji reaction' });
       if (!phone) {
@@ -264,8 +294,10 @@ try {
         await reply.waitFor({ state: 'hidden' });
         const idleHeight = await footerHeight(card);
         const wraps = await reply.evaluate(pill => {
-          const emoji = pill.parentElement.querySelector('.message-emoji');
-          return pill.getBoundingClientRect().top >= emoji.getBoundingClientRect().bottom;
+          const chips = [...pill.closest('.message-reactions').querySelectorAll('.emoji-chip, .emoji-add')];
+          const lastChipBottom = Math.max(...chips.filter(chip => chip.getClientRects().length)
+            .map(chip => chip.getBoundingClientRect().bottom));
+          return pill.getBoundingClientRect().top >= lastChipBottom;
         });
         assert.equal(wraps, true, 'the packed desktop footer already reserves a separate Reply line while idle');
         const denseChipWidths = await chipWidths();
@@ -275,8 +307,10 @@ try {
         const hoverHeight = await footerHeight(card);
         assert.equal(hoverHeight, idleHeight, 'hover does not resize the packed desktop footer');
         assert.deepEqual(await chipWidths(), denseChipWidths, 'hover does not resize chips in the packed desktop footer');
+        const denseRow = await checkRow(card, phone);
+        assert.equal(denseRow.toolsShareRow, true, 'the packed desktop case centers Reply beside its tools on the last line');
         await card.screenshot({ path: join(output, variant + '-dense-hover.png') });
-        dense = { idleHeight, hoverHeight, chipWidths: denseChipWidths };
+        dense = { idleHeight, hoverHeight, chipWidths: denseChipWidths, row: denseRow };
 
         const cover = page.locator(`#messages [data-cover-window-source="${root}"]`);
         await cover.getByRole('button', { name: 'Pop out cover' }).press('Enter');
@@ -343,7 +377,7 @@ try {
         }
       }
       assert.deepEqual(errors, []);
-      results.push({ variant, empty, idleEmptyHeight, rest, reacted, dense, dossierRow, coverFooter });
+      results.push({ variant, empty, idleEmptyHeight, wrapped, rest, reacted, dense, dossierRow, coverFooter });
       console.log(variant);
     } finally {
       await context.close();

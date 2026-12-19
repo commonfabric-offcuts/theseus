@@ -1,6 +1,5 @@
 export function replyPill(card) {
-  const foot = card?.querySelector?.(':scope > .message-reactions');
-  return foot?.querySelector(':scope > .message-card-reply[data-reply-pill]') ?? null;
+  return card?.querySelector?.(':scope > .message-reactions > .message-reply-slot > [data-reply-pill]') ?? null;
 }
 
 export function paintReplyPill(card) {
