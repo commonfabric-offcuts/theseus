@@ -542,12 +542,36 @@ export class OpenDossiers {
 
   get railPage() { return this.singleDossier ? this.unfiltered : this.narrowed ?? this.unfiltered; }
 
-  fullRows() {
+  // The Feed rail can be filtered, paged, or closed on a phone. Only a
+  // reader opening the whole Wheelhouse needs a complete map. Keep its
+  // private read from extending or changing the visible rail.
+  async wheelhouseRows(current) {
+    const page = this.unfiltered;
+    // Feed rows can summarize several questions as one. Use the same
+    // question counts as the whole card on the caught-up page.
+    if (!page.dirty && !page.busy && !page.error && !page.cursor && page.items.size === page.listCount &&
+        ![...page.items.values()].some(row => row.wait_counts?.questions)) return this.fullRows();
+    const items = new Map();
+    let cursor;
+    while (current()) {
+      const answer = await this.read({ limit: PAGE, one_dossier: true, ...(cursor && { cursor }) }, current);
+      if (!current()) break;
+      const before = items.size;
+      for (const row of answer.items) items.set(row.root_id, row);
+      cursor = answer.next_cursor;
+      if (!cursor && items.size === (answer.counts.open_dossiers ?? answer.counts.open))
+        return this.fullRows(items);
+      if (!cursor || items.size === before) throw Error('The full dossier list could not be confirmed.');
+    }
+    return [];
+  }
+
+  fullRows(items = this.unfiltered.items) {
     const rows = [];
-    for (const row of this.unfiltered.items.values()) {
+    for (const row of items.values()) {
       if (!this.archiveFolds.has(row.root_id)) rows.push(this.projectWait?.(row) ?? row);
     }
-    const notices = this.openNotices ? this.noticeRows() : [];
+    const notices = this.openNotices ? this.noticeRows(items) : [];
     if (notices.length < 2) return rows;
     const grouped = new Set(notices.map(row => row.root_id));
     const unread = notices.reduce((count, row) => count + row.unread, 0);
@@ -556,8 +580,8 @@ export class OpenDossiers {
       { root_id: NOTICE_DOCK_ROOT, title: 'Notices', unread, unread_through: unreadThrough, waits: false }];
   }
 
-  noticeRows() {
-    return [...this.unfiltered.items.values()].filter(row => row.notice && !this.archiveFolds.has(row.root_id) &&
+  noticeRows(items = this.unfiltered.items) {
+    return [...items.values()].filter(row => row.notice && !this.archiveFolds.has(row.root_id) &&
       !this.projectPlacement(row).kept).sort((a, b) => b.notice.seq - a.notice.seq);
   }
 
