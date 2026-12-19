@@ -144,7 +144,9 @@ def tick(store, db, now):
         finally:
             db.execute("RELEASE heartbeat")
         if prior["cadence"] == "morning":
-            state["due"] = _morning(now)
+            # Retry a delayed morning, but never skip the next local slot.
+            morning = _morning(now)
+            state["due"] = min(morning, retry) if retry is not None else morning
         elif retry is not None:
             state["due"] = retry
         _save(db, topic_id, prior, state)

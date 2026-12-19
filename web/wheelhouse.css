@@ -78,7 +78,8 @@
   white-space: nowrap;
 }
 .wh-heartbeat ~ .wh-update { margin-inline-start: 0; }
-.wh-heartbeat:hover, .wh-heartbeat[aria-expanded="true"] { border-color: var(--accent); }
+.wh-heartbeat[aria-disabled="true"] { cursor: default; opacity: .55; }
+.wh-heartbeat[aria-disabled="false"]:hover, .wh-heartbeat[aria-expanded="true"] { border-color: var(--accent); }
 .wh-heartbeat-menu {
   position: absolute;
   inset: calc(100% + 4px) 0 auto auto;

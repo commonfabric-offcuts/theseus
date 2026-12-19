@@ -27,11 +27,15 @@ export function heartbeatControl(node, doc, top, heartbeat, context) {
   const chip = node('button', 'wh-heartbeat');
   chip.type = 'button';
   chip.dataset.whFocus = 'heartbeat';
-  chip.title = 'Wheelhouse updates · ' + label;
-  chip.setAttribute('aria-label', chip.title);
   chip.setAttribute('aria-haspopup', 'menu');
   chip.setAttribute('aria-expanded', 'false');
-  chip.setAttribute('aria-disabled', String(context.savingCadence));
+  const setSaving = saving => {
+    chip.setAttribute('aria-disabled', String(saving));
+    chip.setAttribute('aria-busy', String(saving));
+    chip.title = saving ? 'Saving Wheelhouse schedule…' : 'Wheelhouse updates · ' + label;
+    chip.setAttribute('aria-label', chip.title);
+  };
+  setSaving(context.savingCadence);
   chip.append(glyph('heartbeat', doc, 15), node('span', 'wh-heartbeat-label', label));
   top.append(chip);
 
@@ -45,7 +49,7 @@ export function heartbeatControl(node, doc, top, heartbeat, context) {
   };
   let menu, listeners;
   const open = (index = selected) => {
-    if (menu || !chip.isConnected || !context.current() || context.savingCadence) return;
+    if (menu || !chip.isConnected || !context.current() || chip.getAttribute('aria-disabled') === 'true') return;
     listeners = new AbortController();
     chip.setAttribute('aria-expanded', 'true');
     const heading = 'Keep this Wheelhouse current';
@@ -102,7 +106,7 @@ export function heartbeatControl(node, doc, top, heartbeat, context) {
     event.preventDefault();
     open(event.key === 'ArrowDown' ? 0 : choices.length - 1);
   };
-  return { close, restore(key) {
+  return { close, setSaving, restore(key) {
     const index = choices.findIndex(([value]) => key === 'cadence-' + value);
     if (index >= 0) open(index);
   } };

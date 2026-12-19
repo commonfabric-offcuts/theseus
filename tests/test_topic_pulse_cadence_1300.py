@@ -180,6 +180,33 @@ class HeartbeatCase(ReaderCase):
         self.renew(START + 2 * HOUR + 1000)
         self.assertEqual(self.notices(), [("agent-b",)])
 
+    def test_morning_retries_a_hold_and_unavailable_writer_then_returns_to_seven(self):
+        with clock(START):
+            self.committed(self.schedule("morning"))
+        due = utc_ms("2027-03-14T14:00:00Z")
+        with patch("aim_next.message_edit.is_held", return_value=True):
+            self.renew(due)
+        self.assertEqual(self.notices(), [])
+        self.assertEqual(self.heartbeat()["next_due_ms"], due + 60000)
+        self.sql("UPDATE actors SET enabled=0 WHERE id='agent-a'")
+        self.renew(due + 60000)
+        self.assertEqual(self.notices(), [])
+        self.assertEqual(self.heartbeat()["next_due_ms"], due + 60000 + HOUR)
+        self.sql("UPDATE actors SET enabled=1 WHERE id='agent-a'")
+        self.renew(due + 60000 + HOUR)
+        self.assertEqual(self.notices(), [("agent-a",)])
+        tomorrow = due + 24 * HOUR
+        self.assertEqual(self.heartbeat()["next_due_ms"], tomorrow)
+        # A delayed check just before seven must keep today's slot.
+        with clock(tomorrow - HOUR):
+            self.write()
+            self.post()
+        with patch("aim_next.message_edit.is_held", return_value=True):
+            self.renew(tomorrow + 24 * HOUR - 30000)
+        self.assertEqual(self.heartbeat()["next_due_ms"], tomorrow + 24 * HOUR)
+        self.renew(tomorrow + 24 * HOUR)
+        self.assertEqual(self.notices(), [("agent-a",), ("agent-b",)])
+
     def test_lease_tick_reads_only_due_topics_in_batches_of_twenty(self):
         with sqlite3.connect(self.path) as db:
             db.executemany("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES (?,'w1','Other','owner',1)",

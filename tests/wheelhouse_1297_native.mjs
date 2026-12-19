@@ -229,7 +229,34 @@ try {
           assert.ok(await chip.evaluate(el => el === document.activeElement));
           await press(chip);
         }
-        await press(choice('Every morning'));
+        // Keep the real command pending while trying the chip again.
+        const sizeOfChip = () => chip.evaluate(el => [el.offsetWidth, el.offsetHeight]);
+        const beforeSave = await sizeOfChip();
+        let release;
+        const saving = new Promise(resolve => { release = resolve; });
+        const pause = async route => {
+          if (route.request().postDataJSON()?.kind === 'topic.pulse_cadence') await saving;
+          await route.continue();
+        };
+        await page.route('**/api/command', pause);
+        try {
+          await press(choice('Every morning'));
+          await card.getByRole('button', { name: 'Saving Wheelhouse schedule…' }).waitFor();
+          assert.equal(await chip.getAttribute('aria-disabled'), 'true');
+          assert.ok(await chip.evaluate(el => Number(getComputedStyle(el).opacity) < 1));
+          assert.deepEqual(await sizeOfChip(), beforeSave);
+          if (phone) await chip.tap({ force: true });
+          else {
+            await page.keyboard.press('ArrowDown');
+            await page.keyboard.press('Enter');
+          }
+          assert.equal(await menu.count(), 0);
+          assert.equal(await chip.getAttribute('aria-expanded'), 'false');
+          if (!round) await shot('saving');
+        } finally {
+          release();
+          await page.unroute('**/api/command', pause);
+        }
         await card.getByText('Next update at 7 AM Pacific if anything moved').waitFor();
         await press(chip);
         await press(choice('By hand'));

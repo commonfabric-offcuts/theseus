@@ -284,6 +284,7 @@ export class TopicWheelhouse {
       return saved;
     };
     this.savingCadence = true;
+    this.menu?.setSaving(true);
     try {
       const receipt = await command(request, { onChecked: answer => {
         settle(answer);
@@ -294,6 +295,7 @@ export class TopicWheelhouse {
       if (!settle(error.details) && current()) status(error);
     } finally {
       this.savingCadence = false;
+      this.menu?.setSaving(false);
       this.refresh();
     }
   }

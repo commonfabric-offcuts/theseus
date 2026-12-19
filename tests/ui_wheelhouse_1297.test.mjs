@@ -261,6 +261,8 @@ test('1300 stale visits, concurrent choices and readers without permission canno
     context: () => ({ readOnly }), status: () => {}, authority: () => authority,
     command: request => { attempts.push(request); return new Promise(resolve => { end = resolve; }); } });
   const heartbeat = { revision: 2, cadence: 'hand', can_change: true };
+  const states = [];
+  card.menu = { setSaving: saving => states.push(saving) };
   const save = (h = heartbeat, current = true, pin = authority) => card.setCadence('morning', h, () => current, pin);
   await save({ ...heartbeat, can_change: false });
   await save(heartbeat, false);
@@ -271,14 +273,17 @@ test('1300 stale visits, concurrent choices and readers without permission canno
   readOnly = false;
   assert.equal(attempts.length, 0);
   const first = save();
+  assert.deepEqual(states, [true]);
   await save();
   assert.equal(attempts.length, 1);
   end({ ...attempts[0], status: 'rejected', recorded: true, error: { code: 'REVISION_CONFLICT' } });
   await first;
+  assert.deepEqual(states, [true, false]);
   const again = save({ ...heartbeat, revision: 3 });
   assert.notEqual(attempts[0].operation_id, attempts[1].operation_id);
   assert.equal(attempts[1].expected.cadence_revision, 3);
   end({ ...attempts[1], status: 'committed', recorded: true,
     result: { topic_id: 'trail', cadence: 'morning', revision: 4 } });
   await again;
+  assert.deepEqual(states, [true, false, true, false]);
 });
