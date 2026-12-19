@@ -9604,34 +9604,44 @@ test('1429 only known eligible people supply draft names, even before team load 
   }
 });
 
-test('1429 an open cross-topic reply refreshes a pending mention from the destination roster', async () => {
-  const f = fixture(), doc = miniDocument(), field = doc.createElement('textarea');
-  const person = { actor_id: 'p-' + '1'.repeat(32), name: 'Cynthia', kind: 'human', enabled: true };
-  const topic = { ...f.topic, id: 'elsewhere', version: 2 };
-  let notify, participants = [person];
-  f.useLive({ listen(fn) { notify = fn; } });
-  f.inject({ ...f, freshness: f.fresh, outcomeMembers: [] });
-  const scope = await f.runObservation('scopedReplyRecipients')({ topic, participants: [] },
-    async name => {
+for (const source of ['participants', 'team']) {
+  test(`1429 an open cross-topic reply follows changes to the destination ${source} with wakes off`, async () => {
+    const f = fixture(), doc = miniDocument(), field = doc.createElement('textarea');
+    const person = { actor_id: 'p-' + '1'.repeat(32), name: 'Cynthia', kind: 'human', enabled: true };
+    const topic = { ...f.topic, id: 'elsewhere', workspace_id: 'w2', dossier_wake: false, version: 2 };
+    const live = stream();
+    let people = [];
+    f.useLive(live);
+    const read = async (name, args) => {
+      if (name === 'workspace_members') {
+        assert.equal(args.workspace_id, 'w2');
+        return { instance_id: 'fixture', items: source === 'team' ? people : [], next_cursor: null };
+      }
       assert.equal(name, 'topic');
-      return { instance_id: 'fixture', topic, participants };
-    }, () => true);
-  field.ownerDocument = doc;
-  field.after = node => doc.byId('composer').append(node);
-  field.focus();
-  field.value = '@cy';
-  field.selectionStart = field.selectionEnd = 3;
-  const mentions = new MentionPick({ field, members: scope.people().members, admits: () => true });
-  mentions.update();
-  assert.equal(mentions.open, false);
-  scope.followRecipients({ editor: {}, root: {}, input: { mentions }, paintRecipients() {}, paintChoice() {} });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(mentions.open, true);
-  assert.equal(mentions.list.children[0].dataset.token, 'Cynthia');
-  assert.equal(mentions.list.children[0].textContent, '@Cynthia');
-  participants = [person, { ...person, actor_id: 'p-' + '2'.repeat(32) }];
-  notify({ kind: 'commit' });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(mentions.open, false);
-  assert.equal(field.value, '@cy');
-});
+      assert.equal(args.topic_id, topic.id);
+      return { instance_id: 'fixture', topic, participants: source === 'participants' ? people : [] };
+    };
+    const scope = await f.runObservation('scopedReplyRecipients')({ topic, participants: [] }, read, () => true);
+    field.ownerDocument = doc;
+    field.after = node => doc.byId('composer').append(node);
+    field.focus();
+    field.value = '@cy';
+    field.selectionStart = field.selectionEnd = 3;
+    const mentions = new MentionPick({ field, members: scope.people().members, admits: () => true });
+    mentions.update();
+    scope.followRecipients({ editor: {}, root: {}, input: { mentions }, paintRecipients() {}, paintChoice() {} });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(mentions.open, false);
+    people = [person];
+    live.emit({ kind: 'commit' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(mentions.open, true);
+    assert.equal(mentions.list.children[0].dataset.token, 'Cynthia');
+    assert.equal(mentions.list.children[0].textContent, '@Cynthia');
+    people = [person, { ...person, actor_id: 'p-' + '2'.repeat(32) }];
+    live.emit({ kind: 'commit' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(mentions.open, false);
+    assert.equal(field.value, '@cy');
+  });
+}

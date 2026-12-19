@@ -35,7 +35,10 @@ async function openComposer(page, surface, id) {
     await page.locator('#reader[open]').waitFor();
     return { field: page.locator('#writing-body'), send: page.locator('#send-reply') };
   }
-  if (surface === 'pencil') await page.locator('#new-message').click();
+  if (surface === 'pencil') {
+    if (await page.locator('#things-open').isVisible()) await page.locator('#things-open').click();
+    await page.locator('#new-message').click();
+  }
   return { field: page.locator('#inline-writing-body'), send: page.locator('#inline-send') };
 }
 
@@ -81,8 +84,10 @@ try {
       await page.screenshot({path:`${evidence}/${key}-picker.png`});
       assert.ok(await list.getByRole('option').evaluateAll(rows=>rows.every(n=>n.scrollWidth<=n.clientWidth+1)),'long member IDs wrap without clipping');
       const bounds=await list.boundingBox();assert.ok(bounds.x>=0 && bounds.x+bounds.width<=width+1,'picker fits viewport');
-      const typed=facts.agent.slice(0,5);await field.pressSequentially(typed);await page.getByRole('option',{name:`@${facts.agent}`,exact:false}).waitFor();
-      const narrowed=await list.getByRole('option').allTextContents();assert.ok(narrowed.every(s=>s.toLowerCase().startsWith('@'+typed.toLowerCase())));
+      const typed=facts.agent.slice(0,5);await field.pressSequentially(typed);await list.locator(`[data-actor-id="${facts.agent}"]`).waitFor();
+      const narrowed=await list.getByRole('option').evaluateAll(rows=>rows.map(row=>row.dataset.actorId));
+      assert.ok(narrowed.every(id=>id.toLowerCase().startsWith(typed.toLowerCase())));
+      assert.ok((await list.innerText()).includes('@Mention Guide'), 'the picker shows the public name for an ID match');
       result.beforePick=await field.evaluate(n=>({body:n.value,whiteSpace:getComputedStyle(n).whiteSpace,selection:[n.selectionStart,n.selectionEnd]}));
       await page.keyboard.press('Tab');assert.equal(await field.inputValue(),`Please ask @${facts.agent} `);assert.equal(await list.isVisible(),false);
       assert.equal(await field.evaluate(n=>document.activeElement===n),true);assert.equal(sends.length,0,'Tab chooses without sending or moving focus');
@@ -97,7 +102,7 @@ try {
       // Put the caret inside a partial token using actual keys; choosing must
       // replace its suffix too while keeping all surrounding writing.
       await field.fill('Before @zz after');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');
-      await list.waitFor();const option=page.getByRole('option',{name:`@${facts.agent}`,exact:false});
+      await list.waitFor();const option=list.locator(`[data-actor-id="${facts.agent}"]`);
       if(width===390)await option.tap();else await option.click();
       assert.equal(await field.inputValue(),`Before @${facts.agent} after`);assert.equal(await field.evaluate(n=>document.activeElement===n),true);
       // Preserve existing prefix routing when the picker is used at the start.
@@ -105,7 +110,8 @@ try {
       await field.pressSequentially(`Exact mention send ${key}`);const body=await field.inputValue();
       await page.screenshot({path:`${evidence}/${key}.png`});
       const receipt=page.waitForResponse(r=>{try{return r.request().postDataJSON()?.kind==='message.send';}catch{return false;}});
-      await send.click();result.receipt=await(await receipt).json();assert.equal(result.receipt.status,'committed');
+      if(width===390)await send.tap();else await send.click();
+      result.receipt=await(await receipt).json();assert.equal(result.receipt.status,'committed');
       result.source=await control({method:'agent_view',actor:facts.actor,name:'source',args:{source_ref:{kind:'message',id:result.receipt.result.message_id}}});
       assert.equal(result.source.body,body);assert.equal(result.source.topic_id,'t1');
       assert.ok(result.source.addressees.some(x=>(typeof x==='string'?x:x.actor_id)===facts.agent),'leading @agent still routes through Core');
@@ -322,7 +328,9 @@ try {
         result.source = await control({ method: 'agent_view', actor: facts.actor, name: 'source',
           args: { source_ref: { kind: 'message', id: result.receipt.result.message_id } } });
         assert.equal(result.source.body, body);
-        assert.deepEqual(result.source.addressees.map(actor => typeof actor === 'string' ? actor : actor.actor_id), [person]);
+        // Starting a reply keeps the source author in To alongside the mention.
+        assert.deepEqual(result.source.addressees.map(actor => typeof actor === 'string' ? actor : actor.actor_id),
+          replying ? [facts.agent, person] : [person]);
         if (replying) assert.equal(result.source.reply_to, parent);
         assert.deepEqual(result.errors, []);
         result.pass = true;
@@ -361,11 +369,8 @@ try {
     for (const width of widths) {
       const key = '637-person-names-' + width;
       const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width === 390, isMobile: width === 390 });
-      const page = await context.newPage();
-      activePage = page;
-      page.setDefaultTimeout(6000);
+      let page;
       const result = { key, errors: [] };
-      page.on('pageerror', error => result.errors.push(error.message));
       const visibleNames = async (stage, expected = /Cynthia/) => {
         const words = await page.locator('body').innerText();
         assert.doesNotMatch(words, opaque, stage);
@@ -376,6 +381,12 @@ try {
         await page.screenshot({ path: `${evidence}/${key}-${stage}.png`, animations: 'disabled' });
       };
       const ready = async route => {
+        // Each destination has an independent document. A WebKit navigation
+        // can report the preceding document's cancelled reads on the new page.
+        if (page) await page.close();
+        page = activePage = await context.newPage();
+        page.setDefaultTimeout(6000);
+        page.on('pageerror', error => result.errors.push(error.message));
         await page.goto(origin + route);
         await page.locator('body[data-ready=true]').waitFor();
       };
@@ -402,7 +413,7 @@ try {
         await control({ method: 'actor_name', actor_id: outside, name: 'Avery' });
         await control({ method: 'actor_name', actor_id: other, name: 'Morgan' });
         await ready('/?topic=t1');
-        await page.locator('#participants').getByText('Cynthia', { exact: true }).waitFor();
+        await page.locator('.topic-header-roster').getByText('Cynthia', { exact: true }).first().waitFor({ state: 'attached' });
         const offeredCynthia = await page.locator('#addressable-names option').evaluateAll((options, id) =>
           options.find(option => option.dataset.actorId === id || option.value === id)?.value, cynthia);
         assert.equal(offeredCynthia, 'Cynthia');
@@ -412,7 +423,7 @@ try {
         await visibleNames('agents', /Mention Guide/);
         await ready('/?topic=today-fixture');
         await page.getByRole('heading', { name: 'Today', exact: true }).waitFor();
-        await page.locator('#participants').getByText('Cynthia', { exact: true }).waitFor();
+        await page.locator('.topic-header-roster').getByText('Cynthia', { exact: true }).first().waitFor({ state: 'attached' });
         await visibleNames('today');
         await ready('/?team=w1');
         await page.locator('#team-page').getByText('Cynthia', { exact: true }).first().waitFor();
@@ -443,7 +454,7 @@ try {
         await control({ method: 'actor_name', actor_id: outside, name: 'Cynthia' });
         await control({ method: 'actor_name', actor_id: other, name: 'Cynthia' });
         await ready('/?topic=t1');
-        await field.fill('Please check the second draft.');
+        await page.locator('#inline-writing-body').fill('Please check the second draft.');
         await page.locator('#inline-who-chip').click();
         if (width === 390) await page.locator('#inline-recipient-open').click();
         const choices = page.locator('#inline-recipient-chips');
@@ -464,7 +475,7 @@ try {
         assert.ok(marks.every(mark => mark.width === '10px' && mark.height === '10px'));
         assert.notEqual(marks[0].color, marks[1].color);
         if (width === 390) assert.equal(await first.evaluate(node => getComputedStyle(node).justifyContent), 'flex-start');
-        const pill = page.locator(`#participants [data-topic-team="${other}"]`);
+        const pill = page.locator(`.topic-header-roster [data-topic-team="${other}"]`);
         assert.deepEqual(await dot(pill), marks[1], 'the topic pill and To choice use the same color');
         await visibleNames('duplicate');
         await second.click();

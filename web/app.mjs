@@ -15000,7 +15000,9 @@ async function scopedReplyRecipients(opened, read, owns) {
         if (!current()) return;
         const next = checkedView(await read('topic', { topic_id: destination.id }, { readClass: 'background' }), bootstrap.instance_id);
         if (!current() || next.topic.id !== destination.id || !Array.isArray(next.participants)) return;
-        if (next.topic.dossier_wake && next.topic.dossier_wake_team !== wakeTeam) {
+        // A scoped reply does not watch its destination's workspace.
+        // Without a wake revision, a team-only change leaves the topic unchanged.
+        if (next.topic.dossier_wake_team == null || next.topic.dossier_wake_team !== wakeTeam) {
           const latestTeam = await readTeam();
           if (!current()) return;
           members = latestTeam;
