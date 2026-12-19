@@ -1299,3 +1299,37 @@ test('cover fragment parsing follows the Markdown link boundaries', () => {
   assert.equal(Object.hasOwn(blocks.at(-1), 'fragmentLinks'), false);
   assert.deepEqual(webLinksOf(render(source)), ['outside']);
 });
+
+test('rendered carets round-trip through the source map without borrowing quote delimiters', () => {
+  doc.createRange = () => ({
+    setStart(node, k) { this.start = [node, k]; }, setEnd(node, k) { this.end = [node, k]; },
+    get collapsed() { return this.start[0] === this.end[0] && this.start[1] === this.end[1]; }
+  });
+  try {
+    for (const [body, words] of [
+      ['**bold** and *more*', 'bold'], ['**bold** and *more*', 'more'],
+      ['# Header\n\n- sample', 'Header'], ['# Header\n\n- sample', 'sample'],
+      ['> line with `code`', 'code'], ['an 😀 emoji', 'an 😀 emoji'], ['> first\n> second', 'second'],
+      ['Head | Side\n---|---\nBlue | Gold', 'Gold'],
+      ['```text\r\nline\r\n```', 'line'],
+    ]) {
+      const host = render(body), from = body.indexOf(words);
+      for (let at = from; at <= from + words.length; at++) {
+        const range = format.caretRangeOf(host, at);
+        assert.ok(range.collapsed);
+        assert.equal(format.caretPosition(...range.start), at, body + ' at ' + at);
+      }
+    }
+    const body = 'Try [the **new** plan](https://example.org) now', host = render(body);
+    const link = byTag(host, 'a')[0], {start, end} = format.atomicLinkSpan(link);
+    assert.equal(body.slice(start, end), '[the **new** plan](https://example.org)');
+    for (let at = start; at <= end; at++) {
+      const range = format.caretRangeOf(host, at);
+      assert.ok(range.collapsed);
+      assert.ok(!walk(link).includes(range.start[0]));
+      assert.equal(format.sourcePosition(...range.start), at === end ? end : start);
+    }
+    const empty = render('');
+    assert.deepEqual(format.caretRangeOf(empty, 0).start, [empty, 0]);
+  } finally { delete doc.createRange; }
+});

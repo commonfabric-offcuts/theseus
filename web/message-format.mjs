@@ -951,8 +951,8 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
   return sentencePart(el(doc, 'span', 'md-block md-p', inline(block.words), span), block);
 }
 
-export function tableSourceSpan(node) { return SOURCE.get(node); }
-export function listItemSourceSpan(node) { return SOURCE.get(node); }
+export function sourceSpan(node) { return SOURCE.get(node); }
+export { sourceSpan as tableSourceSpan, sourceSpan as listItemSourceSpan };
 
 export function inheritSourceSpan(node, source, through = source) {
   const span = SOURCE.get(source);
@@ -1650,6 +1650,53 @@ export function passageSpans(text, doc = globalThis.document, displayRules = [])
   }
   SPANS.delete(key); SPANS.set(key, spans);
   return spans;
+}
+
+// A displayed label is one editing unit, even when it contains nested marks.
+export function atomicLinkSpan(node) {
+  const span = SOURCE.get(node);
+  return span?.link && (span.atomic || node.dataset?.words !== undefined) ? span : null;
+}
+
+// At the beginning of a continuation line the rendered caret follows
+// the hidden quote prefix or list indentation. Quotes use the earlier
+// boundary so that a copied line includes its original prefix.
+export function caretPosition(node, offset, end = false) {
+  const words = SOURCE.get(node)?.words;
+  if (words && offset > 0 && offset < words.text.length && words.text[offset - 1] === '\n' &&
+      words.text[offset] !== '\n') return words.pos(offset);
+  return sourcePosition(node, offset, end, false);
+}
+
+// Unlike a quotation, a caret can sit just inside the opening or closing
+// marks. Prefer the actual text boundary there. For hidden source (a marker
+// or a gap between blocks), use the nearest enclosing element boundary.
+export function caretRangeOf(host, at) {
+  function point(parent) {
+    const kids = parent.childNodes;
+    for (let i = 0; i < kids.length; i++) {
+      const child = kids[i], span = SOURCE.get(child);
+      if (child.nodeType === 3) {
+        const start = caretPosition(child, 0), end = caretPosition(child, child.data.length);
+        if (start === null || at > end) continue;
+        if (at < start) return [parent, i];
+        return [child, offsetAt(child, at, false, caretPosition)];
+      }
+      if (span && at < span.start) return [parent, i];
+      if (span && at > span.end) continue;
+      if (span?.decoration) return [parent, i];
+      if (atomicLinkSpan(child)) return [parent, i + Number(at === span.end)];
+      const inside = point(child);
+      if (inside) return inside;
+      if (span) return [parent, i + Number(at === span.end)];
+    }
+    return null;
+  }
+  const range = host.ownerDocument.createRange();
+  const here = point(host) ?? [host, at > 0 ? host.childNodes.length : 0];
+  range.setStart(...here);
+  range.setEnd(...here);
+  return range;
 }
 
 // The drawn words that show the characters from to `to` of the text a host

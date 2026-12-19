@@ -20,7 +20,7 @@ export const copyKey = (event, mac) => commandLetter(event, 'c', mac);
 const TYPED_INPUTS = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week']);
 export const typingField = node => Boolean(node && (node.tagName === 'TEXTAREA' || node.isContentEditable || node.tagName === 'INPUT' && TYPED_INPUTS.has(node.type)));
 
-// Textarea interaction only. Editor and EditorSession own writing and its acts;
+// Text field interaction only. Editor and EditorSession own writing and its acts;
 // the surface keeps context-level send, quote, note and focus routing. A
 // surface without an Editor, as the cards page's box is, gives none, and its
 // field alone holds what is written.
@@ -102,7 +102,9 @@ export class WritingInput {
   insertText(text) {
     if(this.readOnly())return;
     // Native insertion keeps the browser's Undo history, including deletions.
-    if(!this.field.ownerDocument.execCommand('insertText',false,text)) {
+    // A rendered field owns its Markdown range. execCommand could mutate
+    // its DOM without a cancelable beforeinput, bypassing the source map.
+    if(this.field.isContentEditable||!this.field.ownerDocument.execCommand('insertText',false,text)) {
       this.field.setRangeText(text,this.field.selectionStart,this.field.selectionEnd,'end');
       this.field.dispatchEvent(new Event('input',{bubbles:true}));
     }
@@ -176,6 +178,6 @@ export class WritingInput {
     // Chrome's delete command keeps native Undo without the stray line-break
     // placeholder that insertText('') leaves when the text then ends in a
     // newline; after Undo that placeholder shifts every later selection by one.
-    if(!this.field.ownerDocument.execCommand('delete'))this.insertText('');
+    if(this.field.isContentEditable||!this.field.ownerDocument.execCommand('delete'))this.insertText('');
   }
 }
