@@ -454,10 +454,20 @@ builds nodes, never markup, so nothing in a message becomes HTML; only http
 and https addresses become links (docs/links.md). A backslash before any ASCII
 punctuation shows it as written, and before anything else stays.
 
-- **Tables.** A table with a dash row keeps its columns' alignment. A table an
-  agent writes as rows of bars with no dash row is a table too: three or more
-  cells a row, two or more rows of one width, at most one blank line between
-  them; a row of another width ends it. A table drawn in box lines, as a
+- **Tables.** A table with a dash row keeps its columns' alignment. When
+  every heading is empty, the body starts directly under the top rule. The
+  first row keeps its ordinary weight. A folded preview uses the first row
+  with words. A partly filled heading still renders as a heading.
+  The pipe-table model in `web/pipe-table.mjs` reads a table's Markdown span.
+  Its rows are the visible rows, including the first row when it is a header.
+  Turning the header off keeps that row as data and writes an empty heading
+  above the alignment marks. Turning it on promotes the first row if it has
+  content. A blank first row stays visible as data. Sorting keeps a visible
+  heading fixed and preserves the order of equal keys in either direction.
+  Column moves carry the alignment with them.
+  A table without a dash row needs at least three cells per row and at least
+  two rows of the same width, with at most one blank line between them.
+  A row of another width ends it. A table drawn in box lines, as a
   terminal prints one, is kept as drawn, in a monospace block. A wide table
   scrolls inside its own box under a finger or trackpad. At 760 px and wider,
   message tables in the feed and Reader fill the available width, with a

@@ -62,7 +62,8 @@ function changedWords(doc, before, after) {
     const next = newTables[index];
     if (!next) return;
     omitSharedRows(table, next);
-    if (table.querySelector('thead').isEqualNode(next.querySelector('thead'))) {
+    const head = table.querySelector('thead'), nextHead = next.querySelector('thead');
+    if (head ? head.isEqualNode(nextHead) : !nextHead) {
       if (!table.querySelector('tbody > tr')) unchanged.add(table);
       if (!next.querySelector('tbody > tr')) unchanged.add(next);
     }
