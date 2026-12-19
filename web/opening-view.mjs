@@ -49,11 +49,11 @@ export class OpeningView {
     this.attachments=el('div',undefined,'attachments');this.attachments.id='opening-attachments';
     this.file=el('input');this.file.type='file';this.file.accept='image/png,image/jpeg,image/gif,image/webp';this.file.hidden=true;
     this.file.onchange=()=>{const file=this.file.files?.[0];this.file.value='';if(file)this.run(()=>draft.attach(file));};
-    this.addImage=button('Add image',()=>{if(draft.editable&&!draft.conflict)this.file.click();});this.addImage.id='opening-add-image';
+    this.addImage=button('Add image',()=>{if(draft.editable)this.file.click();});this.addImage.id='opening-add-image';
     // What this topic answers, and the topics already started from it, before anything is written.
     this.answers=el('section',undefined,'opening-answers');this.answers.id='opening-source';this.answers.hidden=true;
     this.answers.setAttribute('aria-label','The message this topic answers');
-    this.conflict=el('section',undefined,'pending-card');this.conflict.id='opening-conflict';this.conflict.hidden=true;
+
     this.outcome=el('section',undefined,'pending-card');this.outcome.id='opening-outcome';this.outcome.hidden=true;
     this.sendButton=button('Send',()=>this.send(),'primary');this.sendButton.id='opening-send';
     const hint=el('span','⌘↵');hint.setAttribute('aria-hidden','true');this.sendButton.append(hint);
@@ -64,7 +64,7 @@ export class OpeningView {
     const actions=el('div',undefined,'creation-actions');actions.append(this.sendButton,this.later,this.discard,this.confirm,this.keep);
     const imageRow=el('div',undefined,'creation-actions');imageRow.append(this.addImage);
     host.append(this.state,this.notice,this.answers,titleLabel,el('h2','People'),this.chips,this.membersState,this.moreMembers,this.retryMembers,
-      bodyLabel,this.attachments,this.file,imageRow,this.conflict,this.outcome,actions);
+      bodyLabel,this.attachments,this.file,imageRow,this.outcome,actions);
     draft.changed=()=>this.paint();this.paint();
   }
   async run(action){
@@ -105,11 +105,11 @@ export class OpeningView {
     this.moreMembers.hidden=d.membersNext===null;this.retryMembers.hidden=!this.membersError;
     this.membersState.textContent=this.membersError?'Outcome members are unavailable. '+this.membersError:'';this.membersState.hidden=!this.membersError;
     this.paintAttachments(editable);
-    this.addImage.disabled=!editable||Boolean(d.conflict);
-    this.paintConflict();this.paintOutcome();this.paintAnswers();
+    this.addImage.disabled=!editable;
+    this.paintOutcome();this.paintAnswers();
     const open=['editing','sending','unknown','loading','error'].includes(d.phase);
-    this.sendButton.hidden=!open||d.phase==='unknown';this.sendButton.disabled=!editable||Boolean(d.conflict);
-    this.discard.hidden=!open||this.confirming||d.phase==='unknown';this.discard.disabled=!editable||Boolean(d.conflict);
+    this.sendButton.hidden=!open||d.phase==='unknown';this.sendButton.disabled=!editable;
+    this.discard.hidden=!open||this.confirming||d.phase==='unknown';this.discard.disabled=!editable;
     this.confirm.hidden=this.keep.hidden=!this.confirming||!editable;this.later.disabled=d.phase==='sending'||d.discarding;
     this.later.textContent=['published','discarded'].includes(d.phase)?'Back to outcome':'Later';
     if(focused&&focused.hidden&&[this.sendButton,this.confirm,this.keep,this.discard].includes(focused))(this.outcome.hidden?this.title:this.outcome.querySelector('button,a')??this.later)?.focus();
@@ -156,24 +156,6 @@ export class OpeningView {
     }
     host.append(el('h3',d.started.length===1?'A topic was already started from this message':`${d.started.length} topics were already started from this message`),list,
       el('p',['published','discarded'].includes(d.phase)?'':'Continue there if it is the same question. Send starts this topic anyway.','muted'));
-  }
-  paintConflict() {
-    const d=this.draft,c=d.conflict;this.conflict.hidden=!c;
-    if(!c){this.conflict.replaceChildren();return;}
-    const key=JSON.stringify([d.localVersion,c.remote===undefined?null:c.remote?.revision??0,c.message??null]);
-    if(this.conflict.dataset.key===key)return;this.conflict.dataset.key=key;
-    const mine=el('pre',describe(d.writing,id=>this.name(id)));
-    this.conflict.replaceChildren(el('h3','This opening changed on another device'),
-      el('p','Nothing was overwritten. Choose which version to keep; the other one is replaced only when you choose.','muted'),
-      el('h3','Your writing'),mine);
-    if(c.remote===undefined){
-      this.conflict.append(el('p','The saved version could not be read. '+(c.message??''),'muted'),button('Retry reading',()=>this.run(()=>d.retryConflictRead())));
-      return;
-    }
-    this.conflict.append(el('h3',c.remote?`Saved version · revision ${c.remote.revision}`:'Saved version'),
-      el('pre',c.remote?describe(c.remote,id=>this.name(id)):'Theseus has no saved version of this opening.'),
-      button('Keep my writing',()=>this.run(()=>d.resolve('mine')),'primary'));
-    if(c.remote)this.conflict.append(button('Use the saved version',()=>this.run(()=>d.resolve('server'))));
   }
   paintOutcome() {
     const d=this.draft,host=this.outcome,key=JSON.stringify([d.phase,d.notice,Boolean(d.leftover)]);

@@ -10,11 +10,13 @@ const [out, engine = 'chromium'] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
 const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-activity.mjs', 'wheelhouse.css', 'app.mjs']);
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--opaque-people-637']);
 const { control, exit } = fixtureControl(fixture);
 let browser;
 try {
   const { origin, token, instance_id, actor, agent } = await control({ method: 'ready' });
+  const other = 'p-' + '1'.repeat(32);
+  await control({ method: 'second_reader', actor_id: other, workspace_id: 'w1' });
   const api = new Api(token, (path, init) => fetch(new URL(path, origin),
     { ...init, headers: { ...init.headers, Origin: origin } }));
   const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
@@ -33,23 +35,37 @@ try {
     release: 127, commit: 'a'.repeat(40), items: [], source: 'backfill',
     deployed_at: new Date(Date.now() - 7 * 3600000).toISOString().replace(/\.\d{3}Z$/, '+00:00') } });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
+  for (const width of [1280, 390, 1440]) for (const look of ['black', 'paper']) {
     const phone = width === 390, topic = `trail-${look}-${width}`;
-    const [seed] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Trail plans', participants: [agent] }] });
+    const nearby = topic + '-weather';
+    const [seed, weather] = await control({ method: 'navigation_topics', topics: [
+      { id: topic, title: 'Trail plans', participants: [agent, other] },
+      { id: nearby, title: 'Weather', participants: [agent] },
+    ] });
     assert.equal(seed.status, 'committed');
+    assert.equal(weather.status, 'committed');
+    const forecast = await control({ method: 'agent_pulse', operation_id: crypto.randomUUID(),
+      topic_id: nearby, sender: agent, revision: 0, args: { headline: 'Clear skies this weekend.' } });
+    assert.equal(forecast.status, 'committed', JSON.stringify(forecast));
     const ago = hours => Math.floor(Date.now() - hours * 3600000);
+    const reports = [];
     for (const hours of [22, 19, 18, 18, 15, 12, 11, 11, 11, 10, 9, 6, 6, 6]) {
       const post = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
         topic_id: topic, sender: 'person', whole_topic: true, read: true, at_ms: ago(hours),
         body: 'Trail conditions at the ridge, ' + hours + ' hours ago.' });
       assert.equal(post.status, 'committed', JSON.stringify(post));
+      reports.push(post.result.message_id);
     }
-    const ask = async (text, permission = false) => {
+    const act = async (message_id, kind, args) => {
+      const receipt = await control({ method: 'stack_act', operation_id: crypto.randomUUID(), sender: agent, message_id, kind, args });
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    };
+    const ask = async (text, permission = false, reader = actor) => {
       const receipt = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
-        topic_id: topic, sender: agent, body: text, whole_topic: true, read: false, at_ms: ago(permission ? 0 : 4.5),
-        post_args: { intent: 'ask', addressees: [actor], go_ahead: permission, divergence_reason: 'Separate trail decision.',
+        topic_id: topic, sender: agent, body: text, whole_topic: true, read: reader !== actor, at_ms: ago(permission ? 0 : 4.5),
+        post_args: { intent: 'ask', addressees: [reader], go_ahead: permission, divergence_reason: 'Separate trail decision.',
           ask_wait: { root_id: null, cover_revision: 0, questions: [
-            { actor_id: actor, text, options: permission ? [] : ['North', 'South'], default: permission ? null : 'North', reason: permission ? 'The rangers need your approval.' : null },
+            { actor_id: reader, text, options: permission ? [] : ['North', 'South'], default: permission ? null : 'North', reason: permission ? 'The rangers need your approval.' : null },
           ] } } });
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       return receipt.result.message_id;
@@ -152,13 +168,34 @@ try {
       assert.equal(await card.locator('.wh-goal').evaluate(el => el.firstChild.textContent), target);
       assert.equal(await card.locator('.wh-checks').textContent(), '1 not run yet');
       assert.equal(await card.locator('.wh-wait').count(), 0);
+      const missing = card.locator('.wh-missing'), steps = card.locator('.wh-step');
+      assert.equal(await steps.count(), 0);
+      assert.equal(await missing.textContent(), '15 dossiers have no next step');
       await shot('no-waits');
+      for (const [name, now, next] of [
+        ['Storm cleanup', 'Move the branches.', 'Reopen the hillside path.'],
+        ['North footbridge', 'Check the guardrail before walkers cross the bridge.', ''],
+        ['Ranger briefing', 'Draft the route.', 'Print the new trail map for the gate.'],
+      ]) {
+        const id = reports.shift();
+        await act(id, 'stack.name', { name });
+        await act(id, 'stack.cover', { nature: 'Build', sections: {
+          how: `| Slot | Work |\n| --- | --- |\n| Now | ${now} |\n| Next | ${next} |`,
+        } });
+      }
+      const theirs = await ask('Which campsite should we use?', false, other);
+      await act(theirs, 'stack.name', { name: 'Overnight stop' });
       const first = await ask('Which trail should we mark first?');
+      await act(first, 'stack.name', { name: 'Trail markers' });
       await putAway(first);
       await card.locator('.wh-wait').waitFor();
       const second = await ask('Send the new map to the rangers?', true);
+      await act(second, 'stack.name', { name: 'Map delivery' });
       await putAway(second);
-      const moves = [{ root_id: second, words: 'The map is ready to send.' }, { root_id: first, words: 'The north trail reopened at noon.' }];
+      const moves = [
+        { root_id: second, words: 'The map is ready to send to the rangers for tomorrow’s briefing.' },
+        { root_id: first, words: 'The north trail reopened at noon after the team cleared the last fallen tree.' },
+      ];
       await update(headline, moves);
       await request.waitFor();
       assert.equal((await api.view('topic_pulse', { topic_id: topic })).refresh.pending, false);
@@ -171,6 +208,25 @@ try {
       assert.equal(await card.locator('.wh-graph circle').count(), 3);
       assert.equal(await card.locator('.wh-graph [stroke-dasharray]').count(), 1);
       assert.doesNotMatch(await card.innerText(), /pulse/i);
+      const projection = await api.view('topic_pulse', { topic_id: topic });
+      assert.equal(projection.course.length, 5);
+      assert.equal(projection.course_missing, 12);
+      assert.equal(await missing.textContent(), '12 dossiers have no next step');
+      const labels = await card.locator('h4').allTextContents();
+      const waitsAt = labels.indexOf('Waiting on you · 2');
+      assert.deepEqual(labels.slice(waitsAt, waitsAt + 3),
+        ['Waiting on you · 2', 'Course · next steps', 'Log · latest moves']);
+      const course = await steps.evaluateAll(rows => rows.map(row => {
+        const { searchParams } = new URL(row.href);
+        const words = row.querySelector('.wh-step-words');
+        return { topic: searchParams.get('topic'), id: searchParams.get('message'), text: row.textContent,
+          marker: getComputedStyle(row, '::before').content, fits: words.scrollWidth <= words.clientWidth + 1 };
+      }));
+      assert.deepEqual(course, projection.course.map(step => ({
+        topic, id: step.root_id, fits: true, marker: step.source === 'wait' ? '""' : '"→"',
+        text: step.title + ' · ' + (step.source === 'wait' ? 'waits on ' + (step.waits_on === actor ? 'you' : 'Cynthia') + ': ' : '') + step.next,
+      })));
+      assert.equal(await card.locator('.wh-step-wait').count(), 3);
       const north = card.locator('button[data-option="North"]');
       await north.waitFor();
       assert.equal((await north.boundingBox()).height, 30);
@@ -183,6 +239,12 @@ try {
         assert.ok(log[index].fits && (!phone || log[index].wrapped), 'The full Log move must be readable on the card');
       }
       await shot('card');
+      await missing.scrollIntoViewIfNeeded();
+      await shot('course');
+      // The card lives inside a scrolling pane. Give it enough vertical room
+      // for a complete preview without changing the width under test.
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ width, height: Math.ceil((await card.boundingBox()).height) + 650 });
       const whole = () => card.screenshot({ path: join(out, `${topic}-whole.png`), animations: 'disabled' });
       // The activity read can replace the card while Playwright scrolls it
       // into view. Only reacquire a detached screenshot target.
@@ -190,6 +252,7 @@ try {
         if (!error.message.includes('Element is not attached to the DOM')) throw error;
         await whole();
       }
+      await page.setViewportSize(viewport);
       const longer = 'The team repaired the bridge and marked the eastern approach, but the rangers need your approval to send the map before tomorrow’s briefing.';
       await north.focus();
       await update(longer, moves);
@@ -197,6 +260,24 @@ try {
       assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
       assert.equal(await north.evaluate(el => el === document.activeElement), true);
       await shot('long');
+      const dock = page.locator('#open-dossiers-popup[open]');
+      const step = steps.filter({ hasText: 'Map delivery' });
+      await step.focus();
+      await update(headline, moves);
+      await card.getByText(headline, { exact: true }).waitFor();
+      assert.equal(await step.evaluate(el => el === document.activeElement), true);
+      for (let pass = 0; pass < 2; pass++) {
+        await press(missing);
+        await dock.locator(`button[data-open-dossier="${first}"]`).waitFor();
+        await page.keyboard.press('Escape');
+        await dock.waitFor({ state: 'hidden' });
+        if (phone) await step.tap();
+        else await step.press('Enter');
+        await center(second).waitFor();
+        assert.equal(await card.count(), 0);
+        await press(center(second).locator('button[data-center-put-away]'));
+        await step.waitFor();
+      }
       for (const [index, id] of [[1, first], [0, second]]) {
         await press(card.locator('.wh-move').nth(index));
         await center(id).waitFor();
@@ -211,6 +292,26 @@ try {
       await card.locator('.wh-wait').waitFor({ state: 'detached' });
       const latest = await api.view('topic_pulse', { topic_id: topic });
       assert.deepEqual(latest.asks, []);
+      assert.deepEqual(await card.locator('.wh-step-wait').allTextContents(), ['Overnight stop · waits on Cynthia: Which campsite should we use?']);
+      const switchTopic = async id => {
+        if (phone) await press(page.locator('#rail-open'));
+        const outcome = page.locator('#outline .ol-outcome[data-workspace-id="w1"]');
+        const toggle = outcome.locator('.ol-disclosure');
+        if (await toggle.getAttribute('aria-expanded') === 'false') await press(toggle);
+        await press(outcome.locator(`a[data-topic-id="${id}"]`));
+        await page.waitForURL(url => url.searchParams.get('topic') === id);
+      };
+      await switchTopic(nearby);
+      await card.getByText('Clear skies this weekend.').waitFor();
+      assert.equal(await steps.count(), 0);
+      assert.equal(await missing.textContent(), '1 dossier has no next step');
+      await act(weather.result.message_id, 'stack.cover', { nature: 'Check', sections: {
+        how: '| Slot | Work |\n| --- | --- |\n| Now | Check the wind. |\n| Next | |',
+      } });
+      await steps.filter({ hasText: 'Check the wind.' }).waitFor();
+      assert.equal(await missing.count(), 0);
+      await switchTopic(topic);
+      await steps.filter({ hasText: 'Overnight stop' }).waitFor();
       const third = await ask('Post the map at the gate?', true);
       await putAway(third);
       const permission = card.locator('.cover-answer[data-answer="yes"]');

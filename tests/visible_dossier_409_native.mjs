@@ -52,11 +52,13 @@ try {
           const phone = width < 760;
           const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme, hasTouch: phone, isMobile: phone });
           contexts.push(context);
+          await context.addInitScript(look => localStorage.setItem('theseus-look', look), phone ? 'black' : 'paper');
           const page = await context.newPage();
           page.setDefaultTimeout(10000);
           page.on('pageerror', error => result.errors.push(error.message));
           await page.goto(facts.origin + '/?topic=' + topicId);
           await page.locator('body[data-ready=true]').waitFor();
+          if (phone) await activate(page.locator('#things-open'));
           await activate(page.locator('#new-message'));
           await field(page).waitFor();
           return page;
@@ -73,14 +75,14 @@ try {
           const staleSave = commandReceipt(sender, 'draft.save', visible);
           await field(sender).fill(visible);
           assert.equal((await staleSave).error?.code, 'REVISION_CONFLICT');
-          await sender.waitForFunction(() => document.querySelector('#inline-save-state')?.textContent === 'Saved on this device');
+          await sender.locator('#inline-save-state').filter({ hasText: /^Saved on this device$/ }).waitFor();
           assert.equal(await sender.locator('#inline-send').isEnabled(), true);
           await sender.screenshot({ path: join(folder, 'visible-draft.png') });
 
           let arrived;
           const sending = new Promise(resolve => { arrived = resolve; });
           const waitForRelease = new Promise(resolve => { releaseSend = resolve; });
-          await sender.route('**/api/command', async route => {
+          await sender.route(url => url.pathname === '/api/command', async route => {
             if (route.request().postDataJSON()?.kind === 'message.send') {
               arrived();
               await waitForRelease;
@@ -90,10 +92,11 @@ try {
           const published = commandReceipt(sender, 'message.send');
           published.catch(() => {});
           await activate(sender.locator('#inline-send'));
-          await Promise.race([sending, published]);
+          assert.equal(await Promise.race([sending, published]), undefined, 'Send must wait for the late save');
           assert.equal(await field(other).inputValue(), saved, 'the other draft stays visible before commit');
+          assert.equal((await read('editor_state', scope)).draft.body, saved);
           const reopened = await open();
-          assert.equal(await field(reopened).inputValue(), saved, 'opening the draft during Send keeps its words');
+          await readValue(reopened, saved);
           const lateSave = commandReceipt(other, 'draft.save', displaced);
           await field(other).fill(displaced);
           assert.equal((await lateSave).status, 'committed');
@@ -108,31 +111,17 @@ try {
           assert.equal(page.items.filter(item => item.body === visible).length, 1);
           await readValue(other, '');
           await readValue(reopened, '');
-          const history = await read('reply_draft_history', scope);
-          assert.deepEqual(history.items[0].versions.map(draft => draft.body), [saved, displaced]);
-          const link = other.getByRole('button', { name: 'Draft history', exact: true });
-          await activate(link);
-          await other.locator('#review-content').getByText(displaced, { exact: true }).waitFor();
-          await other.screenshot({ path: join(folder, 'draft-history.png'), animations: 'disabled' });
-          const dialog = other.getByRole('dialog', { name: 'Draft history' });
-          const clear = dialog.getByRole('button', { name: 'Clear draft history for this topic' });
-          await activate(clear);
-          await dialog.getByRole('status').getByText('Draft history cleared').waitFor();
-          await link.waitFor({ state: 'hidden' });
-          assert.deepEqual((await read('reply_draft_history', scope)).items, []);
-          await other.screenshot({ path: join(folder, 'draft-history-cleared.png'), animations: 'disabled' });
-          await activate(dialog.getByRole('button', { name: 'Undo', exact: true }));
-          await dialog.getByText(displaced, { exact: true }).waitFor();
-          assert.equal(await link.isVisible(), true);
-          await activate(clear);
-          await dialog.getByRole('status').getByText('No saved drafts').waitFor();
-          await activate(dialog.getByRole('button', { name: 'Close comparison' }));
-          await link.waitFor({ state: 'hidden' });
-          await readValue(reopened, '');
-          assert.deepEqual((await read('reply_draft_history', scope)).items, []);
-          result.clearAndUndoPassed = true;
+          const state = await read('editor_state', scope);
+          assert.equal(state.draft.body, '');
+          assert.equal(Object.hasOwn(state.submissions, 'discarded_reply'), false);
+          assert.equal(Object.hasOwn(receipt.result, 'discarded_dossier_draft'), false);
+          for (const peer of [other, reopened]) {
+            assert.equal(await peer.getByText('Draft history', { exact: true }).count(), 0);
+            assert.equal(await peer.locator('#review-clear-history').count(), 0);
+          }
+          await other.screenshot({ path: join(folder, 'cleared.png'), animations: 'disabled' });
           assert.deepEqual(result.errors, []);
-          Object.assign(result, { passed: true, messageId, historyVersions: history.items[0].versions.length });
+          Object.assign(result, { passed: true, messageId });
         } catch (error) {
           result.error = error.stack;
           if (sender) await sender.screenshot({ path: join(folder, 'sender-failure.png') }).catch(() => {});

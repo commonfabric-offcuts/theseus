@@ -19,7 +19,7 @@ const changes = {
   'message.withdraw': 'withdrawing your message', 'message.resolve': 'resolving the request',
   'message.close_stale': 'closing the request', 'message.reopen_stale': 'reopening the request',
   'submission.prepare': 'preparing your reply', 'draft.save': 'saving your draft', 'note.save': 'saving your note',
-  'submission.set_aside': 'setting aside your reply', 'submission.keep_discarded_reply': 'keeping your reply',
+  'submission.set_aside': 'setting aside your reply',
   'opening.save': 'saving the topic draft', 'opening.publish': 'creating the topic', 'opening.discard': 'discarding the topic draft',
   'workspace.create': 'creating the outcome', 'workspace.update': 'changing the outcome',
   'workspace.member_set': 'changing the outcome team', 'workspace.coordinator_set': 'changing the coordinator',

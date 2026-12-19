@@ -11,6 +11,7 @@ import { mayAnswer, reactionsOf } from './reactions.mjs';
 import { groupCounts, WORD } from './targets-words.mjs';
 import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { dossierMap } from './wheelhouse-map.mjs';
 import { pair, samePin } from './upload-state.mjs';
 import { activityChart, activityPlot } from './wheelhouse-activity.mjs';
 
@@ -72,7 +73,8 @@ export async function readWheelhouse({ topicId, viewer, read, current }) {
   if (!current()) return null;
   // Never resurrect an older excerpt after the named read withdrew it.
   const visible = asks.filter(ask => ask.withheld || messages.has(ask.message_id));
-  return { pulse, refresh, activity: answer.activity, asks: visible, messages, deployments };
+  return { pulse, refresh, activity: answer.activity, asks: visible, messages, deployments,
+    course: (answer.course ?? []).slice(0, 5), missing: answer.course_missing ?? 0 };
 }
 
 // A linked go-ahead retains its original wording after an edit. Core then
@@ -88,7 +90,7 @@ export function goAheadFor(item, wait, viewer, text) {
 
 function cardFor(doc, data, context) {
   const { title, topicId, viewer, nameOf, open, current, readOnly, target, rows, topic, participants, looked } = context;
-  const { pulse, asks, activity, deployments, messages } = data;
+  const { pulse, asks, activity, deployments, messages, course, missing } = data;
   const node = (tag, className, words = '') => {
     const el = doc.createElement(tag);
     el.className = className;
@@ -117,14 +119,14 @@ function cardFor(doc, data, context) {
   card.append(top);
   if (!pulse) {
     card.append(node('div', 'wh-empty', 'No summary yet.'), node('div', 'wh-next', 'Next update after new activity…'));
-    return card;
+    return { card };
   }
   const active = workers(topic, participants, activity.end_ms);
   const byline = node('div', 'wh-byline');
   byline.append('Written by ', node('strong', '', nameOf(pulse.writer_id)), ' at ', timeNode(pulse.written_ms, doc));
   // The record does not say how many dossiers the writer consulted.
-  const count = context.count ?? rows.filter(row => !row.kept).length;
-  byline.append(` · ${count} open ${count === 1 ? 'dossier' : 'dossiers'}`);
+  const openCount = node('span', 'wh-open-count');
+  byline.append(openCount);
   card.append(node('h3', 'wh-headline', pulse.headline), byline);
   if (target) {
     const heading = node('div', 'wh-box wh-heading');
@@ -198,6 +200,33 @@ function cardFor(doc, data, context) {
     waits.append(entry);
   }
   if (waits.childElementCount) card.append(node('h4', 'wh-label', 'Waiting on you · ' + waits.childElementCount), waits);
+  if (course.length || missing) {
+    card.append(node('h4', 'wh-label', 'Course · next steps'));
+    for (const step of course) {
+      const row = link(step.root_id, '', 'wh-step');
+      // The same dossier can also appear in Log. Restore the exact link.
+      row.dataset.whFocus = 'course:' + step.root_id;
+      const text = node('span', 'wh-step-words');
+      text.append(node('strong', '', step.title), ' · ');
+      if (step.source === 'wait') {
+        row.classList.add('wh-step-wait');
+        const who = step.waits_on === viewer ? 'you' : nameOf(step.waits_on);
+        text.append(node('span', '', `waits on ${who}: ${step.next}`));
+      } else text.append(step.next);
+      row.append(text);
+      card.append(row);
+    }
+    if (missing) {
+      const button = node('button', 'wh-missing',
+        missing === 1 ? '1 dossier has no next step' : `${missing} dossiers have no next step`);
+      button.type = 'button';
+      button.dataset.whFocus = 'course:missing';
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.setAttribute('aria-controls', 'open-dossiers-popup');
+      button.onclick = () => { if (current()) context.openDock(button); };
+      card.append(button);
+    }
+  }
   if (pulse.moves.length) {
     card.append(node('h4', 'wh-label', 'Log · latest moves'));
     for (const move of pulse.moves.slice(0, 3)) {
@@ -212,6 +241,11 @@ function cardFor(doc, data, context) {
       card.append(row);
     }
   }
+  const section = node('section', 'wh-dossiers');
+  const updateMap = dossierMap(section, { node, link, current, openCount, openDock: context.openDock,
+    more: context.mapOpener });
+  updateMap(rows);
+  card.append(section);
   const people = node('div', 'wh-people');
   if (active.length) people.append(node('span', 'wh-label', 'At work'));
   for (const person of active) {
@@ -221,7 +255,7 @@ function cardFor(doc, data, context) {
   }
   people.append(node('span', 'wh-next', 'Next update after new activity…'));
   card.append(people);
-  return card;
+  return { card, updateMap };
 }
 
 // Keep the last look for this viewer and topic, constant through refreshes
@@ -238,6 +272,7 @@ export class TopicWheelhouse {
     this.observer?.disconnect();
     this.card?.remove();
     this.card = null;
+    this.updateMap = null;
   }
 
   show(host, page = host) {
@@ -315,11 +350,12 @@ export class TopicWheelhouse {
       if (data.refresh?.pending) this.request = null;
       const update = button => this.update(button, data.pulse?.revision ?? 0, current, pin);
       const context = { ...this.options, ...this.options.context(), looked, current,
+        mapOpener: this.card?.querySelector('.wh-more'),
         sending: this.sending, update,
         refresh: () => { if (current() && !visit.pending) this.refresh(); } };
       const doc = host.ownerDocument;
       const key = doc.activeElement?.dataset.whFocus;
-      const card = cardFor(doc, data, context);
+      const { card, updateMap } = cardFor(doc, data, context);
       if (data.pulse && fallback.length > 2) {
         const heading = doc.createElement('h2');
         heading.tabIndex = -1;
@@ -330,6 +366,7 @@ export class TopicWheelhouse {
       this.card?.remove();
       host.after(card);
       this.card = card;
+      this.updateMap = updateMap;
       if (key) [...card.querySelectorAll('[data-wh-focus]')].find(el => el.dataset.whFocus === key)?.focus({ preventScroll: true });
       // A local answer can update counts and the Dock before the command
       // receipt reaches its button. Let the shared saved mark finish first.
@@ -360,6 +397,7 @@ export class TopicWheelhouse {
       // On a failed read retain the ordinary caught-up controls, never old answers.
       this.card?.remove();
       this.card = null;
+      this.updateMap = null;
       host.replaceChildren(...fallback);
     }).finally(() => {
       visit.pending = false;
