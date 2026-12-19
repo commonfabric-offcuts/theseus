@@ -56,7 +56,7 @@ import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
-import { TopicWheelhouse } from './wheelhouse.mjs';
+import { TopicWheelhouse, outcomeHeading } from './wheelhouse.mjs';
 import { caughtUpDossierPage, oneDossierQueueFor, OneDossierWorkflow } from './one-dossier-workflow.mjs';
 import { reducedWritingViewport } from './compose-bar.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
@@ -215,7 +215,7 @@ let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitl
 let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let topicPins = null;
-let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
+let outcomePageLayout = null, outcomeWheelhouse = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
 let topicKnowledge = null;
@@ -226,7 +226,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose(); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose(); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.outline?.topicRename?.hasWriting || panes.things?.links?.hasUnprotectedWriting);
@@ -13243,7 +13243,10 @@ async function initializeOutcomePage(route) {
     side.append($('outcome-tools'));
     $('outcome-page').append($('outcomes-status'),$('retry-workspaces'),$('team-invite'),$('outcome-references'),$('page-here'),$('topic-navigation'),side,$('outcome-standing'),$('outcome-purpose'),$('target-panel'),$('pipeline-line'),$('also-waiting'),$('loop-panel'),$('problems-panel'));
     const pencil = $('topic-title-rename'), current = () => !retired && shell.page === thisRun;
-    configureOutcomeAnswers(current);
+    const wheelHost = document.createElement('div');
+    wheelHost.id = 'outcome-wheelhouse';
+    $('outcome-page').prepend(wheelHost);
+    configureOutcomeAnswers(current, () => outcomeWheelhouse?.refresh());
     outcomeColorPicker = new OutcomeColorPicker({ title: $('topic-title'), anchor: pencil, api, bootstrap, workspaceId: route.id, current });
     outcomeTitle = new OutcomeTitle({ host: $('topic-title-edit'), title: $('topic-title'), pencil, current,
       save: (title, workspace) => pipelineSend('workspace.update', { workspace_id: workspace.id }, { title }, { workspace_revision: workspace.version }),
@@ -13325,6 +13328,25 @@ async function initializeOutcomePage(route) {
     };
     // permitted: the latest read of the outcome let the reader see it.
     let refreshSerial=0,permitted=false;
+    let targetReady = false;
+    outcomeWheelhouse = new TopicWheelhouse({
+      bootstrap, workspaceId: route.id, viewer: bootstrap.actor, read: pipelineView,
+      authority: () => bootstrap.authority, command: (request, options) => api.command(request, options),
+      status, nameOf: displayActor, openDestination, current: () => current() && permitted && !shell.peopleFenced,
+      pill: id => participantPill(outcomeMembers?.find(person => person.actor_id === id) ?? { actor_id: id }),
+      openDock: () => {
+        outcomePageLayout.selected = null;
+        topicCards.filter(null);
+        outcomePageLayout.paint();
+        outcomePageLayout.choose('topics');
+        if (!topicCards.focus({ first: true })) $('new-topic').focus();
+      },
+      context: () => ({
+        title: onboarding.workspace.title, participants: outcomeMembers ?? [],
+        target: targetReady ? outcomeHeading(targets.view) : null,
+        readOnly: Boolean(!targetReady || onboarding.workspace.end || targets.view?.reached || targets.view?.end),
+      }),
+    });
     const outcomeTags = bootstrap.actor_kind === 'human' ? new OutcomeTags({ host: side, anchor: $('outcome-tools'), current: () => permitted && current(),
       read: async (cursor, whileBusy) => {
         const answer = checkedView(await displayView(api, 'dossier_tag_names', { workspace_id: route.id, ...(cursor ? { cursor } : {}) },
@@ -13345,11 +13367,12 @@ async function initializeOutcomePage(route) {
       current: () => !retired && shell.page === thisRun,
       onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null,
       onActorChanges: items => {
-        if (!forYouWindow) return;
-        if (!items) return forYouWindow.sourceChanged(null);
+        if (!items) return forYouWindow?.sourceChanged(null);
         for (const { resource_kind: kind, resource_id: id } of items) {
-          if (kind === 'file_carriers') forYouWindow.sourceChanged(null, id);
-          if (kind === 'edit' || kind === 'removal' || kind === 'withdrawal') forYouWindow.sourceChanged(id);
+          // An edited Ask may have only an actor signal, even with For you closed.
+          if (['edit', 'question', 'removal', 'withdrawal'].includes(kind)) outcomeWheelhouse.messageChanged(id);
+          if (kind === 'file_carriers') forYouWindow?.sourceChanged(null, id);
+          if (kind === 'edit' || kind === 'removal' || kind === 'withdrawal') forYouWindow?.sourceChanged(id);
         }
       },
     });
@@ -13373,6 +13396,7 @@ async function initializeOutcomePage(route) {
           $('topic-navigation').hidden=true;$('new-topic').disabled=true;
           // Its Notebook pages, and any open in place, go with it; a recovered read lists them again.
           $('outcome-references').hidden=true;$('page-here').hidden=true;$('outcome-standing').hidden=true;$('also-waiting').hidden=true;$('outcome-tools').hidden=true;
+          outcomeWheelhouse.clear();
           outcomeTags?.clear();
           outcomePageLayout.members([]);
           shell.topicChanged();
@@ -13396,10 +13420,14 @@ async function initializeOutcomePage(route) {
         shell.topicChanged();
       }
       if(!outcomeReferences)outcomeReferences=outcomePages(route.id,()=>run(reload));
-      const jobs = [['actors',()=>refreshDirectory(true)], ['team',()=>paintTeam(workspace,()=>reload(),members=>{outcomeMembers=members;outcomePageLayout.members(members);topicCards.repaint();})], ['standing',()=>stands(workspace)], ['targets',()=>targets.load()],
+      const jobs = [['actors',()=>refreshDirectory(true)], ['team',()=>paintTeam(workspace,()=>reload(),members=>{outcomeMembers=members;outcomePageLayout.members(members);topicCards.repaint();})], ['standing',()=>stands(workspace)], ['targets',async()=>{targetReady=await targets.load();return targetReady;}],
         ['tools',()=>outcomeTools.load()], ['tags',()=>outcomeTags?.load()], ['references',()=>outcomeReferences.load()],
         ['pipeline',()=>paintPipelineLine($('pipeline-line'),{workspace:route.id,read:pipelineView})]];
-      return (await Promise.all([rails,...jobs.filter(([key])=>dirty.has(key)).map(([,read])=>read())])).every(read=>read!==false);
+      const results = await Promise.all([rails,...jobs.filter(([key])=>dirty.has(key)).map(([,read])=>read())]);
+      if (current() && permitted && serial === refreshSerial &&
+          ['wheelhouse', 'workspace', 'actors', 'team', 'targets', 'topics', 'pipeline', 'standing'].some(key => dirty.has(key)))
+        outcomeWheelhouse.show(wheelHost);
+      return results.every(read=>read!==false);
     };
     // A commit may change the team or the outcome's revision as well as its
     // topics, and other outcomes' questions in the line above them. Back from a
@@ -13650,8 +13678,12 @@ function agentCardMessageActions(workspace, current, topicId = null) {
 
 // The Outcome and Team pages can both open For you without a topic.
 // Give their controls a fresh owner even when a topic just retired.
-function configureOutcomeAnswers(current) {
-  const refresh = () => { forYouWindow?.refresh(0); attention?.refresh(); };
+function configureOutcomeAnswers(current, wheelhouseChanged) {
+  const refresh = () => { forYouWindow?.refresh(0); attention?.refresh(); wheelhouseChanged?.(); };
+  if (wheelhouseChanged) {
+    configureQuestionStates(null);
+    configureCoverAnswers(() => ({ reactions, changed: refresh }));
+  }
   const authority = () => bootstrap.authority;
   reactions = new Reactions({
     api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority, current,

@@ -32,8 +32,8 @@
   :root[data-look=paper] #outcome-page[data-outcome-wide]{--op-notes:#f2eee5;--op-notes-ink:#27241f;--op-notes-hair:#ddd5c5;--op-notes-soft:#e9e3d5}
   @media(prefers-color-scheme:light){:root[data-look=paper] #outcome-page[data-outcome-wide]{--op-notes:#fbf8f1}}
   #outcome-page[data-outcome-wide]:not([hidden]){display:grid;column-gap:2.25rem;align-items:start;grid-template-columns:minmax(0,1fr) 13.5rem 16rem;
-    grid-template-areas:"purpose purpose purpose" "topics aside notes" "topics aside notes" "target aside notes" "pipe pipe notes" "loop loop notes" "problems problems notes";
-    grid-template-rows:auto auto 1fr auto auto auto auto;margin-top:.25rem}
+    grid-template-areas:"purpose purpose purpose" "wheelhouse wheelhouse wheelhouse" "topics aside notes" "topics aside notes" "target aside notes" "pipe pipe notes" "loop loop notes" "problems problems notes";
+    grid-template-rows:auto auto auto 1fr auto auto auto auto;margin-top:.25rem}
   #outcome-page[data-outcome-wide] #outcome-purpose{grid-area:purpose;margin:-.35rem 0 1.6rem;min-width:0}
   #outcome-page[data-outcome-wide] #topic-navigation{grid-area:topics;min-width:0}
   #outcome-page[data-outcome-wide] #outcome-aside{grid-area:aside;min-width:0}
@@ -44,7 +44,7 @@
   #outcome-page[data-outcome-wide] #pipeline-line{grid-area:pipe;margin:1.1rem 0 0 .1rem;font-size:.8rem;color:var(--op-quiet)}
   #outcome-page[data-outcome-wide] #loop-panel{grid-area:loop}
   #outcome-page[data-outcome-wide] #problems-panel{grid-area:problems}
-  #outcome-page[data-outcome-wide] #page-here:not([hidden]){grid-column:1/-1;grid-row:2;z-index:1;background:var(--paper)}
+  #outcome-page[data-outcome-wide] #page-here:not([hidden]){grid-column:1/-1;grid-row:3;z-index:1;background:var(--paper)}
   #outcome-page[data-outcome-wide] :is(#outcome-standing,#also-waiting){display:none!important}
   #outcome-page[data-outcome-wide] :is(#topic-navigation,#outcome-tools,#outcome-agents,#outcome-tags,#outcome-references)>.rail-heading{display:flex;align-items:center;justify-content:space-between;min-height:1.6rem;margin:0 0 .45rem;padding:0 .1rem}
   #outcome-page[data-outcome-wide] :is(#topics-heading,#tools-heading,#outcome-agents-heading,#outcome-tags-heading){margin:0;font-size:.66rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--op-quiet)}
@@ -116,7 +116,7 @@
 .outcome-tabs{display:none}
 @media(max-width:1099px){
   #outcome-page[data-outcome-wide]:not([hidden]){column-gap:0;grid-template-columns:minmax(0,1fr);grid-template-rows:none;
-    grid-template-areas:"purpose" "tabs" "topics" "tags" "tools" "agents" "notes" "target" "pipe" "loop" "problems"}
+    grid-template-areas:"purpose" "wheelhouse" "tabs" "topics" "tags" "tools" "agents" "notes" "target" "pipe" "loop" "problems"}
   #outcome-page[data-outcome-wide] #outcome-aside{display:contents}
   #outcome-page[data-outcome-wide] #outcome-tags{grid-area:tags}
   #outcome-page[data-outcome-wide] #outcome-tools{grid-area:tools}
@@ -155,7 +155,7 @@
   #outcome-page[data-outcome-wide] .outcome-agent-list{border-top:0;padding-top:0}
   #outcome-page[data-outcome-wide] #outcome-references{align-self:auto;margin:0}
   #outcome-page[data-outcome-wide] #outcome-tools{margin-top:1.6rem}
-  #outcome-page[data-outcome-wide] #page-here:not([hidden]){grid-row:3}
+  #outcome-page[data-outcome-wide] #page-here:not([hidden]){grid-row:4}
   #outcome-page[data-outcome-wide] :is(#topic-navigation,#outcome-agents,#outcome-references){scroll-margin-top:3.2rem}
   #outcome-page[data-outcome-wide] .outcome-topic-card{min-height:5.6rem}
 }
@@ -202,3 +202,10 @@
   #outcome-page #topic-navigation > .ol-selection-bar { inset-block-end:env(safe-area-inset-bottom,0px) }
   #outcome-page #topic-navigation > .ol-selection-bar button { min-height:44px;padding-inline:.3rem }
 }
+
+#outcome-wheelhouse { grid-area: wheelhouse; min-width: 0; }
+#outcome-wheelhouse:empty { display: none; }
+#outcome-wheelhouse .wh-mark { flex: none; white-space: nowrap; }
+#outcome-wheelhouse .wh-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#outcome-wheelhouse .wh-counts b { white-space: nowrap; }
+#outcome-wheelhouse .wh-missing { margin: 0; cursor: auto; text-decoration: none; background: transparent; }

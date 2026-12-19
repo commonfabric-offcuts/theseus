@@ -5512,7 +5512,7 @@ test('847, 852 and 879 outcome home keeps Team, Notebook and pencil without a ri
   await f.initialize();await drain();
   assertOutcomeTeamHeader(f);
   const ids=f.get('outcome-page').children.map(node=>node.id);
-  assert.deepEqual(ids,['outcomes-status','retry-workspaces','team-invite','outcome-references','page-here','topic-navigation','outcome-aside','outcome-standing','outcome-purpose','target-panel','pipeline-line','also-waiting','loop-panel','problems-panel']);
+  assert.deepEqual(ids,['outcome-wheelhouse','outcomes-status','retry-workspaces','team-invite','outcome-references','page-here','topic-navigation','outcome-aside','outcome-standing','outcome-purpose','target-panel','pipeline-line','also-waiting','loop-panel','problems-panel']);
   assert.ok(f.get('outcome-page').children.find(node=>node.id==='outcome-aside').children.includes(f.get('outcome-tools')));
   assert.equal(f.get('new-topic').children[0]?.id,pencil.id);
   assert.notEqual(f.get('new-topic').children[0],pencil);

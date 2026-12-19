@@ -2421,6 +2421,10 @@ def main():
                                              {"topic_id": topic_id}, sender=agent)
                     elif freshness and request["method"] == "tools_seed":
                         answer = tools_seed(request)
+                    elif freshness and request["method"] == "agent_outcome_pulse":
+                        answer = command("outcome.pulse", request["operation_id"], request["args"],
+                                         {"workspace_id": "w1"}, {"pulse_revision": request.get("revision", 0)},
+                                         sender=request["sender"])
                     elif freshness and request["method"] == "agent_pulse":
                         answer = command("topic.pulse", request["operation_id"], request["args"],
                                          {"topic_id": request["topic_id"]}, {"pulse_revision": request.get("revision", 0)},
