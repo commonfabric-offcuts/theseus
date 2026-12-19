@@ -274,6 +274,7 @@ export class OutlineRail {
     this.starPages = new OutlineStarPages(this);
     this.dossiers = new OutlineDossiers(this);
     this.notebookStars = new OutlineDossiers(this,{pages:true});
+    this.imageStars = new OutlineDossiers(this, { pictures: true });
     // ↑ above its first row (New outcome, the heading's pencil) and ↓ below its last go on in the side rail: up to the
     // chips and the logo block, down to Keys (arrow-reach.mjs).
     this.tree = new KeyTree({ root: this.list, doc: this.doc, column: this.host.closest('.rail') ?? this.host, rows: () => this.treeRows(), act: (action, row, rows) => this.act(action, row, rows), selectOnPress: true, also: [this.newOutcome] });
@@ -348,6 +349,7 @@ export class OutlineRail {
     this.host.hidden = !feed || !this.started;
     this.dossiers.begin();
     this.notebookStars.begin();
+    this.imageStars.begin();
     this.run += 1; this.handles = null;
     this.sidebarChanges = null;
     this.resumeOutline = null;
@@ -513,6 +515,7 @@ export class OutlineRail {
     this.starsPaused = false;
     this.dossiers.sync();
     this.notebookStars.sync();
+    this.imageStars.sync();
   }
   // Watch the authorized open workspace lists and only Notebook topics whose
   // starred pages are displayed. Personal changes cover stars/counts globally.
@@ -533,11 +536,13 @@ export class OutlineRail {
       if (!this.pages?.loaded.has(current.workspace_id)) scopes.push({ kind: 'topic', id: current.id });
     }
     for (const [id, state] of this.dossiers.states) if (state.visible !== false && state.stars.length) starredTopics.add(id);
+    const pictureTopics = new Set();
+    for (const [id, state] of this.imageStars.states) if (state.visible !== false && state.stars.length) pictureTopics.add(id);
     for (const [id, state] of this.notebookStars.states) if (state.visible !== false && state.inViewport !== false && state.stars.length) {
       pages.set(id, new Set(state.stars.map(item => item.item_id)));
       scopes.push({ kind: 'topic', id });
     }
-    return { scopes, topics, starredTopics, pages };
+    return { scopes, topics, starredTopics, pages, pictureTopics };
   }
   confirmSnapshot(bootstrap) {
     const key = this.sessionFenced() ? null : outlineSnapshotKey(bootstrap, this.sessionMarker());
@@ -571,6 +576,7 @@ export class OutlineRail {
     this.outcomes.clear();
     this.dossiers.reset();
     this.notebookStars.reset();
+    this.imageStars.reset();
     this.savedTopicPages = null;
     this.restored = false;
   }
@@ -738,7 +744,7 @@ export class OutlineRail {
   async load(dirty = null) {
     const handles = this.handles, run = this.run, outcomesKey = this.outcomesKey, mine = () => run === this.run;
     if (!handles) return true;
-    const starReads = new Set([...this.dossiers.states.values(), ...this.notebookStars.states.values()].map(state => state.busy).filter(Boolean));
+    const starReads = new Set([...this.dossiers.states.values(), ...this.notebookStars.states.values(), ...this.imageStars.states.values()].map(state => state.busy).filter(Boolean));
     const view = this.own(handles), read = args => view('workspaces', args), here = handles.workspaceId, max = handles.pageMax ?? PAGE;
     const wants = key => !dirty || dirty.has(key);
     // Keep the card list on the outcome home even when the rail is folded.
@@ -827,8 +833,10 @@ export class OutlineRail {
     }
     // Share a sync read begun during this pass, but follow any older read
     // (including More/visible-row sync) which may predate the changed window.
+    const pictures = wants('stars') || !dirty?.sidebar && wants('topics') ? this.imageStars.refresh(starReads, dirty?.pictureTopics) : [];
     const stars = [...(wants('stars') || !dirty?.sidebar && wants('topics') ? await this.dossiers.refresh(starReads, dirty?.starTopics) : []),
       ...(wants('pages') || !dirty?.sidebar && wants('topics') ? await this.notebookStars.refresh(starReads, dirty?.pageTopics) : [])];
+    stars.push(...await pictures);
     if (mine()) this.restoreSnapshotScroll(true);
     return !preferenceError && firstRead !== false && settled.every(read => read !== false) && stars.every(Boolean);
   }
@@ -1192,7 +1200,8 @@ export class OutlineRail {
       }
       if (outcome.waiting && !outcome.waiting.hidden && outcome.waiting.getClientRects().length) rows.push({el:outcome.waiting, level:2, set:outcome.li, key:'waiting:'+id, parent:outcome.name, outcome});
       if (!open) continue;
-      for (const el of outcome.topics.querySelectorAll('a[href], button, summary')) {
+      // Removed pictures have no link destination, but still offer Unstar via Shift+F10.
+      for (const el of outcome.topics.querySelectorAll('a[href], a.ol-image[data-image-key], button, summary')) {
         if (el.closest('.one-line, .ol-folder-actions')) continue;
         const footer = el.parentElement.classList.contains('ol-footer-glyphs') ? el.parentElement.railFooter : null;
         if (footer && el !== footer.current()) continue;
@@ -1215,8 +1224,8 @@ export class OutlineRail {
         let depth = 0;
         for (let branch = parentFolder; branch; branch = branch.parentElement.closest('.ol-folder')) depth++;
         const branchKey = folder ? `folder:${folder.dataset.folderId}` : 'root';
-        const rowKey = footer ? 'footer' : isFolder ? 'name' : dossiers ? (el.dataset.pageId ? 'page:' : 'dossier:') +
-          (el.dataset.pageId ?? el.dataset.dossierId ?? el.textContent) : said;
+        const rowKey = footer ? 'footer' : isFolder ? 'name' : dossiers ? (el.dataset.imageKey ? 'image:' : el.dataset.pageId ? 'page:' : 'dossier:') +
+          (el.dataset.imageKey ?? el.dataset.pageId ?? el.dataset.dossierId ?? el.textContent) : said;
         const level = 2 + depth + Number(deep) + Number(Boolean(dossiers));
         const folderRow = isFolder ? outcome.folders.rows.get(folder.dataset.folderId) : null;
         rows.push({ el, level,
@@ -2221,7 +2230,7 @@ export class OutlineRail {
     // gives the current topic list its foreground reads before any stars.
     if (this.host.hidden) this.host.hidden = false;
     for (const outcome of this.outcomes.values()) outcome.fold.syncInitial?.();
-    if (!this.starting || this.restored) { this.dossiers.sync(); this.notebookStars.sync(); }
+    if (!this.starting || this.restored) { this.dossiers.sync(); this.notebookStars.sync(); this.imageStars.sync(); }
     if (this.pages?.started || this.failed) this.handles.outcomeList?.(this.followedItems(), this.failed || null, () => this.reload());
     this.publishTopics();
     this.dimming.paintRows();
