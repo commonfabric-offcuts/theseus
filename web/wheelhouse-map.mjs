@@ -1,6 +1,8 @@
 import { attachmentTitle, messagePreview } from './message-preview.mjs';
 import { NOTICE_DOCK_ROOT } from './open-dossiers.mjs';
 
+const sizeFor = rank => rank === 0 ? 'large' : rank < 5 ? 'medium' : 'small';
+
 // The workflow supplies the full reader-specific list, including projected
 // waits. Keep its order. Only the nine displayed entries need ranking.
 export function dossierTiles(rows) {
@@ -20,7 +22,7 @@ export function dossierTiles(rows) {
     const waits = (row.wait_counts?.questions ?? 0) + (row.wait_counts?.to_accept ?? 0);
     return {
       id: row.root_id, title: attachmentTitle(row) || row.title,
-      size: rank === 0 ? 'large' : rank < 5 ? 'medium' : 'small',
+      size: sizeFor(rank),
       waiting: row.waits ? Math.max(1, waits) : 0, working: row.stage === 'Working',
       stage: row.stage || 'Open', unread: row.unread,
     };
@@ -42,8 +44,8 @@ function activityAge(last, asOf) {
 export function dossierMap(section, { node, link, current, openDock, openCount, more, details = [], asOf }) {
   const byRoot = new Map(details.map(item => [item.root_id, item]));
   let signature;
-  return rows => {
-    const data = dossierTiles(rows);
+  return (rows, openingCount) => {
+    const data = rows ? dossierTiles(rows) : { total: openingCount, tiles: null };
     const next = JSON.stringify(data);
     if (next === signature) return;
     signature = next;
@@ -52,6 +54,19 @@ export function dossierMap(section, { node, link, current, openDock, openCount, 
     if (!total) return section.replaceChildren();
     const focus = section.ownerDocument.activeElement?.dataset?.whFocus;
     const grid = node('div', 'wh-map');
+    const heading = node('h4', 'wh-label', 'Dossiers · ' + total);
+    if (!tiles) {
+      // The opening knows how many dossiers there are. Reserve the same
+      // grid without making any partial rows focusable or actionable.
+      grid.setAttribute('aria-hidden', 'true');
+      for (let i = 0; i < Math.min(total, 9); i++) {
+        const space = node('span', 'wh-tile');
+        space.dataset.size = sizeFor(i);
+        grid.append(space);
+      }
+      if (total > 9) grid.append(node('span', 'wh-tile wh-more'));
+      return section.replaceChildren(heading, grid);
+    }
     for (const tile of tiles) {
       const { id, title, size, waiting, working, stage, unread } = tile;
       const entry = link(id, '', 'wh-tile');
@@ -89,7 +104,7 @@ export function dossierMap(section, { node, link, current, openDock, openCount, 
       more.onclick = () => { if (current()) openDock(more); };
       grid.append(more);
     }
-    section.replaceChildren(node('h4', 'wh-label', 'Dossiers · ' + total), grid);
+    section.replaceChildren(heading, grid);
     if (focus) [...grid.children].find(el => el.dataset.whFocus === focus)?.focus({ preventScroll: true });
   };
 }
