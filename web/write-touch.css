@@ -4,7 +4,6 @@
    bar while reading, and gives the words the full width on a narrow page. */
 @media (pointer:coarse){
   :is(dialog.composer-home[open]:not(.notebook-mode), dialog.composer-home:not([open]):not(.notebook-mode), dialog#reader[open] #reader-composer, .card-reply-composer){--sheet-chip-h:2rem}
-  :is(dialog.composer-home[open]:not(.notebook-mode), dialog.composer-home:not([open]):not(.notebook-mode), dialog#reader[open] #reader-composer, .card-reply-composer) :is(textarea, input){font-size:1rem}
   :is(dialog#reader[open]:not([data-card-reply]) #reader-composer, .card-reply-composer) :is(.plus-button, .taller-field, .card-reply-close){width:2.5rem;min-width:2.5rem;height:2.5rem}
   :is(dialog#reader[open]:not([data-card-reply]) #reader-composer, .card-reply-composer) .compose-actions>.compose-send{height:2.5rem;padding:0 1rem;font-size:.9rem}
   .card-reply-composer .compose-actions>.compose-send{height:2.75rem}
@@ -126,5 +125,18 @@
     &>.pencil-destination>.pencil-kinds{min-width:0;flex-wrap:wrap}
     &>.pencil-destination>.pencil-kinds button{flex:none;padding-inline:.45rem}
     &>.compose-head>.save-status{max-width:100%}
+  }
+}
+
+/* Safari zooms into small fields on focus. Cover narrow windows and touch tablets,
+   including compact pickers and the Terminal look's important 13px text rule.
+   Keep larger inherited type and let writing surfaces specify a larger size. */
+@media (pointer: coarse), (max-width: 760px) {
+  :root body :is(
+    input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=hidden], [type=button], [type=submit], [type=reset]),
+    textarea, select, [contenteditable]:not([contenteditable=false])
+  ) {
+    font-size: max(16px, var(--writing-size, 1em)) !important;
+    &:not(textarea) { min-height: 44px; }
   }
 }
