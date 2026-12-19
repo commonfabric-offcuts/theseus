@@ -66,6 +66,35 @@ test('869 Option-click opens the starred dossier window without following the ra
   assert.equal(navigations.length, 1);
   assert.deepEqual(notices, ['The dossier window could not be opened here.']);
 });
+test('1415 only an unmodified Option-click floats the starred note, including when opening is refused', () => {
+  const doc = miniDocument(), windows = [], navigations = [], notices = [];
+  const outline = { doc, handles: {
+    floatStarredPage: (id, opener) => { windows.push({ id, opener }); return true; }
+  }, open: target => navigations.push(target), menus: { notice: words => notices.push(words) } };
+  const subject = Object.assign(Object.create(OutlineDossiers.prototype), { outline, pageStars: true });
+  const note = { item_id: 'note', title: 'Trail log', owner_scope: { kind: 'topic', id: 'elsewhere' } };
+  const state = { id: 't', stars: [note], box: doc.byId('pages'), links: new Map(), next: null };
+  subject.paint(state);
+  const link = state.links.get('note');
+  const click = modifiers => {
+    let prevented = false;
+    link.onclick({ button: 0, ...modifiers, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  for (const extra of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }, { defaultPrevented: true }]) {
+    assert.equal(click({ altKey: true, ...extra }), false);
+  }
+  assert.equal(click({ metaKey: true }), false);
+  assert.equal(click({ altKey: true }), true);
+  assert.deepEqual(windows, [{ id: 'note', opener: link }]);
+  assert.deepEqual(notices, []);
+  outline.handles.floatStarredPage = () => false;
+  assert.equal(click({ altKey: true }), true, 'a refused window must not follow the note link');
+  assert.deepEqual(notices, ['The note window could not be opened here.']);
+  assert.deepEqual(navigations, []);
+  assert.equal(click({}), true);
+  assert.deepEqual(navigations, [{ kind: 'topic', id: 'elsewhere', page: 'note' }]);
+});
 test('1054 the composer backdrop cannot redirect an Option-click to a star moved under the pointer', () => {
   const rect = { left: 0, right: 120, top: 0, bottom: 44 };
   const pressed = { getBoundingClientRect: () => rect };

@@ -15903,7 +15903,11 @@ async function dockNotebook(entry) {
 
 function floatStarredPage(id, opener) {
   const windows = notebookWindowsOf();
-  if (!windows.current() || !windows.desktop.matches) return false;
+  if (!windows.desktop.matches) {
+    panes.outline?.menus.notice('Widen this page to open note windows.', opener);
+    return true;
+  }
+  if (!windows.canOpen(id) || windows.draft?.dockedDraft) return false;
   void run(() => floatNotebook(id, { opener, bottomRight: true, acrossTopics: true }));
   return true;
 }
