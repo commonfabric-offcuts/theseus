@@ -13366,11 +13366,12 @@ async function initializeOutcomePage(route) {
       current: () => !retired && shell.page === thisRun,
       onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null,
       onActorChanges: items => {
-        if (!forYouWindow) return;
-        if (!items) return forYouWindow.sourceChanged(null);
+        if (!items) return forYouWindow?.sourceChanged(null);
         for (const { resource_kind: kind, resource_id: id } of items) {
-          if (kind === 'file_carriers') forYouWindow.sourceChanged(null, id);
-          if (kind === 'edit' || kind === 'removal' || kind === 'withdrawal') forYouWindow.sourceChanged(id);
+          // An edited Ask may have only an actor signal, even with For you closed.
+          if (['edit', 'question', 'removal', 'withdrawal'].includes(kind)) outcomeWheelhouse.messageChanged(id);
+          if (kind === 'file_carriers') forYouWindow?.sourceChanged(null, id);
+          if (kind === 'edit' || kind === 'removal' || kind === 'withdrawal') forYouWindow?.sourceChanged(id);
         }
       },
     });

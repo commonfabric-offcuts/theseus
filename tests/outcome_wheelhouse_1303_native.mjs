@@ -65,7 +65,15 @@ try {
   await commit({ method: 'stack_act', sender: agent, message_id: confirm.message_id, kind: 'stack.name',
     args: { name: 'Opening hours' } });
   const headline = 'The footbridge is open again and one trail decision is ready for you.';
-  await commit({ method: 'agent_outcome_pulse', sender: agent, args: { headline, moves } });
+  const first = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await first.goto(origin + '/?workspace=w1');
+    await first.locator('#outcome-wheelhouse .wh-empty').waitFor({ timeout: 10000 });
+    assert.equal(await first.locator('#target-panel').isVisible(), true);
+    await commit({ method: 'agent_outcome_pulse', sender: agent, args: { headline, moves } });
+    await first.locator('#outcome-wheelhouse .wh-headline').filter({ hasText: headline }).waitFor({ timeout: 10000 });
+    console.log('PASS', engine, 'first summary arrives on the open outcome');
+  } finally { await first.close(); }
   const workspace = { workspace_id: 'w1' };
   const read = () => api.view('outcome_pulse', workspace);
   const pipeline = (kind, args) => commit({ method: 'pipeline', kind, target: workspace, args });
@@ -106,7 +114,8 @@ try {
           if (mode === 'pipeline') {
             assert.equal(href.searchParams.get('pipeline'), 'w1');
             assert.equal(href.searchParams.get('item'), String(step.number));
-            assert.ok((await row.textContent()).startsWith(step.section === 'now' ? 'Now' : 'Next'));
+            const section = step.section === 'now' ? 'Now' : 'Next';
+            assert.equal(await row.textContent(), section + ' · #' + step.number + ' ' + step.title);
           } else {
             assert.equal(href.searchParams.get('topic'), step.topic_id);
             assert.equal(href.searchParams.get('message'), step.root_id);
@@ -189,6 +198,39 @@ try {
       } finally { await page.close(); }
     }
   }
+  // A new revision changes the actor's source without changing the outcome.
+  // The old permission must not stay actionable after its wording changes.
+  const original = 'May I add the closing time?';
+  const editAsk = await post(4, original, 0, { intent: 'ask', addressees: [actor], go_ahead: true,
+    divergence_reason: 'Separate closing decision.', ask_wait: { root_id: null, cover_revision: 0, questions: [
+      { actor_id: actor, text: original, options: [], default: null, reason: 'Approval is needed.' },
+    ] } });
+  const reader = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    reader.setDefaultTimeout(10000);
+    await reader.goto(origin + '/?workspace=w1');
+    const row = reader.locator('#outcome-wheelhouse .wh-wait[data-ask="' + editAsk.message_id + '"]');
+    const yes = row.locator('button[data-answer="yes"]');
+    await yes.waitFor();
+    const close = reader.getByRole('button', { name: 'Close For you', exact: true });
+    if (await close.isVisible()) await close.click();
+    const changed = 'May I add the holiday closing time instead?';
+    await commit({ method: 'agent_edit', sender: agent, message_id: editAsk.message_id, body: changed });
+    await yes.waitFor({ state: 'detached' });
+    await row.locator('.wh-question').filter({ hasText: changed }).waitFor();
+    await row.locator('.wh-open').waitFor();
+    console.log('PASS', engine, 'live edit retires old permission with For you closed');
+  } finally { await reader.close(); }
+  await commit({ method: 'item_738_end', state: 'archived' });
+  const archived = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    await archived.goto(origin + '/?workspace=w1');
+    const card = archived.locator('#outcome-wheelhouse .wheelhouse');
+    await card.locator('.wh-headline').waitFor({ timeout: 10000 });
+    assert.equal(await card.locator('.wh-heartbeat, .wh-update, .wh-next').count(), 0);
+    assert.equal(await archived.locator('#target-panel').isVisible(), true);
+    console.log('PASS', engine, 'archived outcome retains the card without scheduling or writing controls');
+  } finally { await archived.close(); }
 } finally {
   await browser?.close();
   fixture.stdin.end();

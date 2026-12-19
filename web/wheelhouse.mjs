@@ -299,7 +299,7 @@ function cardFor(doc, data, context) {
         const row = link(null, '', 'wh-step', { kind: 'item', id: workspaceId, item: String(step.number) });
         row.dataset.whFocus = 'course:item:' + step.number;
         const text = node('span', 'wh-step-words');
-        text.append(node('strong', '', step.section === 'now' ? 'Now' : 'Next'), ' · ' + step.number + ' ' + step.title);
+        text.append(node('strong', '', step.section === 'now' ? 'Now' : 'Next'), ' · #' + step.number + ' ' + step.title);
         row.append(text);
         card.append(row);
         continue;
