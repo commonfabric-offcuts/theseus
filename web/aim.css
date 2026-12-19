@@ -1758,8 +1758,26 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
 }
 textarea.message-edit-field:focus-visible{outline:none}
 .message-card:has(> .message-edit-in-card) > :is(.message-preview,.message-preview-cue){display:none}
-.message-edit-in-card{position:relative}
-.message-edit-in-card>.reply-echo-marker{
+.message-edit-in-card{
+  --panel:var(--message-card-surface);--line:color-mix(in srgb,var(--ink) 25%,transparent);
+  --soft:color-mix(in srgb,var(--ink) 12%,var(--panel));--on-accent:var(--message-card-surface)
+}
+.message-edit-body{position:relative;min-width:0;margin-block:.55rem}
+.message-edit-body>.message-edit-field{
+  background:transparent;outline:2px solid var(--accent);outline-offset:4px;border-radius:.45rem;
+  white-space:normal;caret-color:var(--accent);cursor:text;-webkit-user-select:text;user-select:text
+}
+.message-edit-body>.message-edit-field>.md-block~.md-block{text-indent:0}
+.message-edit-tools{
+  display:flex;flex-wrap:wrap;align-items:center;align-self:flex-start;gap:.2rem;max-width:100%;
+  padding:.25rem;border:1px solid var(--line);border-radius:.55rem;background:var(--panel);color:var(--ink)
+}
+.message-edit-tools .stack-tool{color:inherit}
+.message-edit-tools [data-act=redo] svg{transform:scaleX(-1)}
+.message-edit-tools [data-act=undo]:not(:first-child){border-inline-start:1px solid var(--line)}
+.message-edit-tools .stack-tool:not(:disabled):hover{background:var(--soft)}
+.message-edit-tools .stack-tool:disabled{opacity:.38;cursor:default;background:transparent}
+.message-edit-body>.reply-echo-marker{
   position:absolute;left:var(--edit-marker-x);top:var(--edit-marker-y);z-index:1;margin:0
 }
 .message-edit-in-card .message-edit-conflict{background:transparent}
@@ -1795,6 +1813,20 @@ textarea.message-edit-field:focus-visible{outline:none}
   flex:none;min-height:1.65rem;padding:0 .2rem;border:0;background:none;color:inherit
 }
 .message-edit-bar button:hover{background:none;text-decoration:underline}
+.message-edit-in-card .message-edit-bar{align-items:center;font-family:inherit;font-weight:500;row-gap:.2rem}
+.message-edit-in-card .message-edit-bar>.message-edit-feedback{flex:1 1 13rem}
+.message-edit-in-card .message-edit-bar .message-edit-status{max-block-size:none;overflow:visible}
+.message-edit-in-card .message-edit-actions{align-items:center;gap:.55rem}
+.message-edit-hint{color:var(--muted)}
+.message-edit-hint kbd{font:650 .75rem/1.3 ui-monospace,monospace;color:var(--ink)}
+.message-edit-in-card .message-edit-actions button{
+  min-height:1.9rem;padding:0 .75rem;font:inherit;font-size:.8rem;font-weight:600;
+  border:1px solid var(--line);border-radius:.45rem;background:var(--panel);color:var(--ink)
+}
+.message-edit-in-card .message-edit-actions [data-act=save]{background:var(--accent);color:var(--on-accent);border-color:transparent}
+@media(max-width:760px),(pointer:coarse){
+  .message-edit-tools .stack-tool,.message-edit-in-card .message-edit-actions button{min-height:44px;min-width:44px}
+}
 @media(pointer:coarse){
   .message-edit button{min-height:44px}
   /* Match the edit field without causing focus zoom on a phone. */
