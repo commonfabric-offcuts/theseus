@@ -369,12 +369,13 @@ export class ResearchHomeSections {
       panel.more.hidden = !panel.cursor;
       panel.more.disabled = false;
       panel.more.textContent = sentences ? 'More facts' : 'More rows';
-      if (!cursor) void panel.deadline.load(args, sentences ? response : null);
+      let sectionFacts = sentences ? response : null;
       if (renderer?.createSentences) {
         const opener = panel.root.contains(this.frame.card.cardOpener) ? this.frame.card.cardOpener : null;
-        await this.tableSentences(panel, renderer.createSentences, mounted).update(response, Boolean(cursor), read);
+        sectionFacts = await this.tableSentences(panel, renderer.createSentences, mounted).update(response, Boolean(cursor), read);
         if (current()) this.frame.restoreFactOpener(panel.root, opener);
       }
+      if (!cursor && current()) void panel.deadline.load(args, sectionFacts);
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {

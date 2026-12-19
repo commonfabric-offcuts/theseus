@@ -130,8 +130,52 @@ test('Table sentences rerender when only a name link changes and dismiss the rep
   await refresh();
   assert.equal(prose.text, 'Create offer');
   const dismissedOnViewChange = openName(prose.children[0]);
-  await sentences.update({ view: { rows: 'pages' } }, false);
+  const changing = sentences.update({ view: { rows: 'pages' } }, false);
   assert.equal(dismissedOnViewChange(), true);
+  assert.deepEqual(prose.children, []);
+  assert.equal(host.hidden, true);
+  await changing;
+  assert.equal(prose.text, 'Create offer', 'the same fact is visible in the new scope');
+});
+
+test('page tables page through direct facts independently of linked rows and discard obsolete reads', async () => {
+  const { host, node } = setup('section-facts');
+  const page = { id: 'home' }, wiki = { id: 'wiki' }, section = 'Sites';
+  const scope = { wiki_id: wiki.id, page_id: page.id, section };
+  const table = { view: { kind: 'table' } };
+  const reads = [];
+  const sentences = createSentences({
+    host, page, section, wiki,
+    closeNames() {},
+    readPage: async args => {
+      reads.push(args);
+      const items = args.page_subject ? [] : [{ fact_id: args.cursor ? 'second' : 'first', fact_revision: 1 }];
+      return { page, items, next_cursor: args.cursor || !items.length ? null : ['more'] };
+    },
+    renderSentences: (prose, facts) => prose.append(...facts.map(fact => node('span', '', fact.fact_id))),
+    unavailable: () => assert.fail('Access remains available'),
+  });
+  const prose = host.querySelector('.wiki-table-sentences');
+  prose.contains = () => false;
+  assert.deepEqual(reads, []);
+  const first = await sentences.update(table, false);
+  assert.equal(prose.text, 'first');
+  assert.deepEqual(first.next_cursor, ['more']);
+  await sentences.update(table, true);
+  assert.deepEqual(reads, [scope], 'fetching linked rows leaves the sentence cursor alone');
+  await host.querySelector('button').onclick();
+  assert.equal(prose.text, 'firstsecond');
+  assert.deepEqual(reads, [scope, { ...scope, cursor: ['more'] }]);
+  let finish;
+  const delayed = sentences.update(table, false, () => new Promise(resolve => { finish = resolve; }));
+  await sentences.update({ view: { rows: 'records' } }, false);
+  assert.deepEqual(reads.at(-1), { ...scope, page_subject: true });
+  finish(first);
+  await delayed;
+  assert.equal(host.hidden, true);
+  assert.deepEqual(prose.children, []);
+  await sentences.update(table, false, async () => ({ page, items: [], next_cursor: null }));
+  assert.equal(host.hidden, true, 'an empty section reserves no space above the page rows');
   assert.deepEqual(prose.children, []);
 });
 
