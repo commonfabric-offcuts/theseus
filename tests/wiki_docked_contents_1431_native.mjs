@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, engine = 'chromium'] = process.argv.slice(2);
+const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+await mkdir(output, { recursive: true });
+const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
+const { control, exit, errors } = fixtureControl(child);
+const results = [], failures = [];
+let browser;
+try {
+  const { origin } = await control({ method: 'ready' });
+  const { wiki, project_name: project } = await control({ method: 'wiki_frame_setup', discussions: true });
+  const note = 'wiki-side-notebook';
+  const saved = await control({ method: 'agent_page', operation_id: note, item_id: note,
+    topic_id: 't1', title: 'Side notebook', body: 'Notes beside the harbor Wiki.' });
+  assert.equal(saved.status, 'committed');
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+
+  const regular = ['black', 'paper'].flatMap(look => [1280, 1440, 390].map(width => [look, width, 'regular']));
+  for (const [look, width, spacing, savedWidth] of [...regular,
+    ['black', 1280, 'compact'], ['paper', 1440, 'roomy'], ['black', 1440, 'regular', 340]]) {
+    const name = [look, width, savedWidth || spacing].join('-');
+    const phone = width === 390;
+    const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, isMobile: phone, hasTouch: phone });
+    page.setDefaultTimeout(6000);
+    const press = target => phone ? target.tap() : target.click();
+    const record = { look, width, spacing, savedWidth, clicks: [], errors: [] };
+    results.push(record);
+    page.on('pageerror', error => record.errors.push(error.message));
+    try {
+      await page.addInitScript(({ look, spacing, savedWidth }) => {
+        localStorage.setItem('theseus-look', look);
+        localStorage.setItem('theseus-rail-spacing', spacing);
+        if (savedWidth) localStorage.setItem('theseus-rail-width', String(savedWidth));
+      }, { look, spacing, savedWidth });
+      await page.goto(origin + '/?topic=t1&page=' + note);
+      const sheet = page.locator('#notebook-sheet-dialog[open]');
+      await sheet.waitFor();
+      const dock = sheet.getByRole('button', { name: 'Side by side', exact: true });
+      if (phone) {
+        assert.equal(await sheet.evaluate(node => node.matches(':modal')), true);
+        await page.screenshot({ path: join(output, look + '-sheet.png') });
+        await sheet.getByRole('button', { name: 'Back, keeping your writing' }).tap();
+        await sheet.waitFor({ state: 'hidden' });
+      } else {
+        if (await dock.getAttribute('aria-pressed') !== 'true') await dock.click();
+        await page.locator('body.notebook-docked').waitFor();
+        const rail = await page.locator('#rail').boundingBox();
+        assert.equal(rail.width, savedWidth || { compact: 264, regular: 280, roomy: 288 }[spacing]);
+      }
+      await press(page.getByRole('tab', { name: /^Knowledge/ }));
+      await press(page.getByRole('button', { name: 'Harbor Field Guide Learns' }));
+      const frame = page.locator('.wiki-page-frame');
+      const contents = frame.getByRole('complementary', { name: 'Wiki Contents' });
+      for (const [title, label, fact] of [[project, project + ' New ✓ done', 'Project observation 1'],
+        ['West Pier', 'West Pier New', 'Place observation 1']]) {
+        if (phone) await contents.getByRole('button', { name: /^Contents · 6/ }).tap();
+        const link = contents.getByRole('link', { name: label, exact: true });
+        await link.scrollIntoViewIfNeeded();
+        const url = new URL(await link.getAttribute('href'), origin);
+        assert.equal(url.searchParams.get('wiki'), wiki);
+        assert.match(url.searchParams.get('page'), /^kp-/);
+        const hit = await link.evaluate(node => {
+          const r = node.getBoundingClientRect();
+          const target = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return { received: node.contains(target), target: target?.className };
+        });
+        const click = { title, hit };
+        record.clicks.push(click);
+        if (!phone) {
+          const rail = await contents.boundingBox(), notebook = await sheet.boundingBox();
+          click.rail = rail;
+          click.notebook = notebook;
+          assert.ok(rail.width >= 208 && rail.x + rail.width <= notebook.x + 1, JSON.stringify(click));
+          assert.ok(notebook.width > 0 && notebook.x + notebook.width <= width, JSON.stringify(click));
+        }
+        assert.ok(hit.received, JSON.stringify(click));
+        await press(link);
+        await page.waitForURL(url.href);
+        click.route = new URL(page.url()).search;
+        await frame.getByRole('heading', { name: title, exact: true }).waitFor();
+        await frame.getByText(fact, { exact: true }).waitFor();
+        await page.screenshot({ path: join(output, name + '-' + record.clicks.length + '.png') });
+      }
+      if (!phone) {
+        assert.equal(await dock.getAttribute('aria-pressed'), 'true');
+        await dock.click();
+        await page.locator('body:not(.notebook-docked)').waitFor();
+        await page.keyboard.press('Escape');
+        await sheet.waitFor({ state: 'hidden' });
+        const main = await page.locator('main#main').boundingBox();
+        assert.ok(Math.abs(main.x + main.width - width) <= 1);
+        assert.equal((await contents.boundingBox()).width, 288);
+      }
+      assert.deepEqual(record.errors, []);
+      console.log(engine, name, 'passed');
+    } catch (error) {
+      await page.screenshot({ path: join(output, name + '-failure.png') });
+      record.failure = error.message;
+      failures.push(error);
+      console.error(engine, name, error.message);
+    } finally {
+      await page.close();
+    }
+  }
+  await writeFile(join(output, 'results.json'), JSON.stringify({ head, engine, results }, null, 2));
+  if (failures.length) throw new AggregateError(failures);
+} finally {
+  await browser?.close();
+  await control({ method: 'stop' }).catch(() => child.kill());
+  await exit;
+  if (errors()) process.stderr.write(errors());
+}
