@@ -2465,7 +2465,12 @@ def main():
                                          {"topic_id": request["topic_id"]}, {"pulse_revision": request.get("revision", 0)},
                                          sender=request["sender"])
                     elif freshness and request["method"] == "agent_message":
-                        answer = agent_message(request)
+                        if "at_ms" in request:
+                            from unittest.mock import patch
+                            with patch("aim_next.conversation._now_ms", return_value=request["at_ms"]):
+                                answer = agent_message(request)
+                        else:
+                            answer = agent_message(request)
                     elif freshness and request["method"] == "facts_citing_files":
                         sent = agent_message({"operation_id": "cited-files", "source": "topic", "sender": "person", "body": "Harbor papers.",
                                               "attachments": request["attachments"]})

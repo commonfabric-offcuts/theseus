@@ -142,8 +142,15 @@ test('1170 reconnect starts a fresh lag window for the outstanding read', async 
   }
 });
 
-for (const kind of ['topic_knowledge', 'topic_pulse']) test(`topic change pages accept ${kind} signals for this topic only`, () => {
-  const key = { seq: 1, resource_kind: kind, resource_id: 't1', version: 1 };
+test('topic change pages accept Knowledge signals for this topic only', () => {
+  const key = { seq: 1, resource_kind: 'topic_knowledge', resource_id: 't1', version: 1 };
+  assert.deepEqual(fresh.changesPage(page(1, [key]), bootstrap, 't1', cursor(0)).items, [key]);
+  assert.throws(() => fresh.changesPage(page(1, [{ ...key, resource_id: 't2' }]), bootstrap, 't1', cursor(0)),
+    /outside this topic/);
+});
+
+test('topic change pages accept topic_pulse signals for this topic only', () => {
+  const key = { seq: 1, resource_kind: 'topic_pulse', resource_id: 't1', version: 1 };
   assert.deepEqual(fresh.changesPage(page(1, [key]), bootstrap, 't1', cursor(0)).items, [key]);
   assert.throws(() => fresh.changesPage(page(1, [{ ...key, resource_id: 't2' }]), bootstrap, 't1', cursor(0)),
     /outside this topic/);

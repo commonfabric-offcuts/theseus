@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { activityPlot } from '../web/wheelhouse-activity.mjs';
-import { readWheelhouse, workers } from '../web/wheelhouse.mjs';
+import { goAheadFor, readWheelhouse, TopicWheelhouse, workers } from '../web/wheelhouse.mjs';
 
 const hour = 3_600_000, start = 10 * hour, end = start + 24 * hour;
 const day = { start_ms: start, end_ms: end, dossier_births_ms: [start, end],
@@ -41,7 +41,7 @@ test('At work requires recent observed work by an active participant, not a pend
 });
 
 const options = { topicId: 'trail', viewer: 'reader', current: () => true };
-const answer = { topic_id: 'trail', pulse: { revision: 1 }, asks: [
+const answer = { topic_id: 'trail', activity: day, pulse: { revision: 1 }, asks: [
   { actor_id: 'reader', message_id: 'mine' }, { actor_id: 'other', message_id: 'theirs' },
   { actor_id: 'reader', message_id: 'hidden', withheld: true }] };
 
@@ -57,14 +57,14 @@ test('no summary, wrong topic and superseded reads do not fan out into message o
 });
 
 test('only the reader’s visible asks get named reads, and foreign or removed messages grant no controls', async () => {
-  for (const change of [{}, { topic_id: 'elsewhere' }, { removal: {} }, { withheld: true }, { id: 'theirs' }]) {
+  for (const change of [{}, { topic_id: 'elsewhere' }, { removal: {} }, { withdrawal: {} }, { withheld: true }, { id: 'theirs' }]) {
     const result = await readWheelhouse({ ...options, read: async (name, args) => {
       if (name === 'topic_pulse') return answer;
       if (name === 'releases') return { items: [{ deployed_ms: end }] };
       assert.deepEqual([name, args], ['topic_messages', { topic_id: 'trail', message_ids: ['mine'] }]);
       return { items: [{ id: 'mine', topic_id: 'trail', intent: 'ask', ...change }] };
     } });
-    assert.deepEqual(result.asks.map(ask => ask.message_id), ['mine', 'hidden']);
+    assert.deepEqual(result.asks.map(ask => ask.message_id), Object.keys(change).length ? ['hidden'] : ['mine', 'hidden']);
     assert.deepEqual([...result.messages.keys()], Object.keys(change).length ? [] : ['mine']);
     assert.deepEqual(result.deployments, [end]);
   }
@@ -79,4 +79,48 @@ test('leaving during a named read stops further work, including the deployment r
     return { items: [] };
   } });
   assert.equal(result, null);
+});
+
+test('an edit between the summary and message read cannot authorize an answer to changed words', () => {
+  const item = { id: 'request', revision: 1, go_ahead: true, addressees: ['reader'],
+    question: { state: 'waiting', waiting_on: ['reader'] } };
+  const linked = { ask_id: item.id, actor_id: 'reader', revision: 1, go_ahead: true,
+    text: 'Send the draft?', answer_revision: 2 };
+  assert.equal(goAheadFor(item, linked, 'reader'), linked);
+  assert.equal(goAheadFor(item, { ...linked, answer_revision: undefined }, 'reader'), null);
+  assert.equal(goAheadFor(item, { ...linked, go_ahead_changed: true }, 'reader'), null);
+  const revised = { ...item, revision: 2, body: 'Send the final report?' };
+  assert.equal(goAheadFor(revised, { ...linked, go_ahead_changed: true }, 'reader'), null);
+  assert.equal(goAheadFor(revised, undefined, 'reader', 'Send the draft?'), null);
+  assert.equal(goAheadFor(item, undefined, 'someone-else', linked.text), null);
+});
+
+test('deployment reads page by deployment time and stop when the chart day ends', async () => {
+  const cursors = [];
+  const result = await readWheelhouse({ ...options, read: async (name, args) => {
+    if (name === 'topic_pulse') return { ...answer, asks: [] };
+    assert.equal(name, 'releases');
+    cursors.push(args.cursor);
+    return args.cursor ? { items: [{ deployed_ms: start }, { deployed_ms: start - 1 }], next_cursor: 9 }
+      : { items: [{ deployed_ms: end }], next_cursor: 11 };
+  } });
+  assert.deepEqual(cursors, [undefined, 11]);
+  assert.deepEqual(result.deployments, [end, start]);
+  assert.equal(activityPlot(day, [], null).releasesKnown, false);
+});
+
+test('live changes reach an off-page Wheelhouse Ask and invalidate an in-flight read', () => {
+  const card = new TopicWheelhouse({ topicId: 'trail', bootstrap: { instance_id: 'demo', actor: 'reader',
+    authority: { authority_epoch: 1 } } });
+  let refreshed = 0;
+  card.refresh = () => ++refreshed;
+  card.messageChanged('mine');
+  card.visit = { askIds: new Set(['mine']) };
+  card.messageChanged('elsewhere');
+  assert.equal(refreshed, 0);
+  card.messageChanged('mine');
+  assert.equal(refreshed, 1);
+  card.visit = { pending: true };
+  card.messageChanged('just arriving');
+  assert.equal(refreshed, 2);
 });

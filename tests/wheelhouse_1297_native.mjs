@@ -24,7 +24,7 @@ try {
   assert.equal(order.status, 'committed');
   const target = 'The trail map reaches every ranger before the morning briefing.';
   for (const [kind, args] of [['target.propose', { text: target + '\nCheck again on Friday.' }],
-    ['check.define', { check: { check_id: 'map', name: 'Map delivery', kind: 'pass' } }]]) {
+    ['check.define', { check: { check_id: 'map', name: 'Map delivery', kind: 'pass', source: 'reported', position: 1, group_name: 'Checks' } }]]) {
     const receipt = await control({ method: 'targets', kind, args, operation_id: crypto.randomUUID() });
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
   }
@@ -36,12 +36,19 @@ try {
     const phone = width === 390, topic = `trail-${look}-${width}`;
     const [seed] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Trail plans', participants: [agent] }] });
     assert.equal(seed.status, 'committed');
+    const ago = hours => Math.floor(Date.now() - hours * 3600000);
+    for (const hours of [22, 19, 18, 18, 15, 12, 11, 11, 11, 10, 9, 6, 6, 6]) {
+      const post = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
+        topic_id: topic, sender: 'person', whole_topic: true, read: true, at_ms: ago(hours),
+        body: 'Trail conditions at the ridge, ' + hours + ' hours ago.' });
+      assert.equal(post.status, 'committed', JSON.stringify(post));
+    }
     const ask = async (text, permission = false) => {
       const receipt = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
-        topic_id: topic, sender: agent, body: text, whole_topic: true, read: false,
+        topic_id: topic, sender: agent, body: text, whole_topic: true, read: false, at_ms: ago(permission ? 0 : 4.5),
         post_args: { intent: 'ask', addressees: [actor], go_ahead: permission, divergence_reason: 'Separate trail decision.',
           ask_wait: { root_id: null, cover_revision: 0, questions: [
-            { actor_id: actor, text, options: permission ? [] : ['North', 'South'], default: permission ? null : 'North', reason: null },
+            { actor_id: actor, text, options: permission ? [] : ['North', 'South'], default: permission ? null : 'North', reason: permission ? 'The rangers need your approval.' : null },
           ] } } });
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       return receipt.result.message_id;
@@ -94,30 +101,49 @@ try {
       await card.locator('.wh-move').nth(1).waitFor();
       await card.locator('.wh-wait').nth(1).waitFor();
       await card.locator('.cover-answer[data-answer="yes"]').waitFor();
+      await card.locator('.wh-person').waitFor();
       assert.equal(await card.locator('.wh-word').textContent(), 'Not on target yet');
       assert.equal(await card.locator('.wh-counts .wh-box').count(), 3);
       assert.equal(await card.locator('.wh-graph circle').count(), 3);
       assert.equal(await card.locator('.wh-graph [stroke-dasharray]').count(), 1);
       assert.doesNotMatch(await card.innerText(), /pulse/i);
       const north = card.locator('button[data-option="North"]');
-      assert.equal(await north.evaluate(el => el.getBoundingClientRect().height), 30);
+      await north.waitFor();
+      assert.equal((await north.boundingBox()).height, 30);
       await shot('card');
       await card.screenshot({ path: join(out, `${topic}-whole.png`), animations: 'disabled' });
       const longer = 'The team repaired the bridge and marked the eastern approach, but the rangers need your approval to send the map before tomorrow’s briefing.';
+      await north.focus();
       await update(longer, moves);
       await card.getByText(longer, { exact: true }).waitFor();
       assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+      assert.equal(await north.evaluate(el => el === document.activeElement), true);
       await shot('long');
-      await press(card.locator('.wh-move').nth(1));
-      await center(first).waitFor();
-      assert.equal(await card.count(), 0);
-      await press(center(first).locator('button[data-center-put-away]'));
+      for (const [index, id] of [[1, first], [0, second]]) {
+        await press(card.locator('.wh-move').nth(index));
+        await center(id).waitFor();
+        assert.equal(await card.count(), 0);
+        await press(center(id).locator('button[data-center-put-away]'));
+      }
       await press(north);
+      await north.locator('[data-answer-mark=saved]').waitFor();
       await north.waitFor({ state: 'detached' });
       await press(card.locator('.cover-answer[data-answer="yes"]'));
+      await card.locator('.cover-answer-status[data-answer-status=saved]').waitFor({ state: 'attached' });
       await card.locator('.wh-wait').waitFor({ state: 'detached' });
       const latest = await api.view('topic_pulse', { topic_id: topic });
       assert.deepEqual(latest.asks, []);
+      const third = await ask('Post the map at the gate?', true);
+      await putAway(third);
+      const permission = card.locator('.cover-answer[data-answer="yes"]');
+      await permission.waitFor();
+      const changed = 'Post the map at the ranger station instead?';
+      const edit = await control({ method: 'agent_edit', operation_id: crypto.randomUUID(),
+        sender: agent, message_id: third, body: changed });
+      assert.equal(edit.status, 'committed', JSON.stringify(edit));
+      await permission.waitFor({ state: 'detached' });
+      await card.locator('.wh-question').filter({ hasText: changed }).waitFor();
+      await card.locator('.wh-open').waitFor();
       assert.deepEqual(errors, []);
       console.log(topic, 'passed');
     } catch (error) {

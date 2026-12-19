@@ -25,7 +25,7 @@ export function activityPlot(activity, asks, deployments, looked) {
   return {
     line: line + ' H480', last: y(480), messages: count(buckets.reduce((sum, n) => sum + n, 0)),
     births: count(births.length), ticks: births.filter(within).map(x),
-    releases: deployments.filter(within).map(x),
+    releases: (deployments ?? []).filter(within).map(x), releasesKnown: deployments !== null,
     questions: asks.map(ask => ask.since_ms).filter(within).map(x).map(at => [at, y(at)]),
     shade: looked > 0 && looked < end ? Math.max(0, x(looked)) : 480,
     hours: [0, 6, 12, 18].map(hour => start + hour * HOUR),
@@ -47,13 +47,13 @@ export function activityChart(doc, plot, working) {
   };
   const chart = node('div', 'wh-chart'), graph = node('div', 'wh-graph');
   const image = svg('svg', { viewBox: '-5 -2 490 92', preserveAspectRatio: 'none', role: 'img',
-    'aria-label': `Messages per hour over 24 hours, ${plot.questions.length} open asks for you, ${plot.releases.length} releases, ${plot.births} new dossiers` });
+    'aria-label': `Messages per hour over 24 hours, ${plot.questions.length} open asks for you, ${plot.releasesKnown ? plot.releases.length + ' releases' : 'releases unavailable'}, ${plot.births} new dossiers` });
   const id = 'wheelhouse-fill-' + ++nextChart;
   const fill = svg('linearGradient', { id, x2: '0%', y2: '100%' });
   for (const [offset, opacity] of [[0, .26], [1, .02]])
     fill.append(svg('stop', { offset, 'stop-color': 'var(--accent)', 'stop-opacity': opacity }));
   image.append(fill);
-  if (plot.shade < 480) {
+  if (plot.shade < 479) {
     image.append(svg('rect', { x: plot.shade, y: 0, width: 480 - plot.shade, height: 80, fill: 'var(--accent)', opacity: .07 }));
     const label = svg('text', { x: Math.min(386, plot.shade + 4), y: 75, fill: 'var(--muted)', 'font-size': 10 });
     label.textContent = 'since you looked';
@@ -78,7 +78,7 @@ export function activityChart(doc, plot, working) {
     legend.append(node('span', 'wh-key-' + kind, text));
   graph.append(image, axis, legend);
   const counts = node('div', 'wh-counts');
-  for (const [count, label] of [[plot.messages, 'messages, 24 h'], [plot.births, 'new dossiers'], [working, 'at work now']]) {
+  for (const [count, label] of [[plot.messages, 'messages, 24\u00a0h'], [plot.births, 'new dossiers'], [working, 'at work now']]) {
     const box = node('div', 'wh-box');
     box.append(node('b', '', count), node('span', '', label));
     counts.append(box);

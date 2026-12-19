@@ -1,5 +1,6 @@
 // The card is a projection of a reader's already caught-up topic. It has no
 // authority to answer, move or mark anything beyond the normal page actions.
+import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
@@ -35,6 +36,25 @@ async function askMessages(asks, topicId, read, current) {
   return messages;
 }
 
+// Release pages can end early at the byte budget. An unavailable series
+// must not be announced to assistive technology as zero deployments.
+async function deploymentTimes(read, current, activity) {
+  const dates = [];
+  const args = { order: 'deployment', limit: 100, before_deployed_ms: activity.end_ms + 1 };
+  while (current()) {
+    const page = await read('releases', args);
+    if (!page?.items) return null;
+    for (const row of page.items) {
+      if (row.deployed_ms < activity.start_ms) return dates;
+      dates.push(row.deployed_ms);
+    }
+    if (page.next_cursor == null) return dates;
+    if (!page.items.length || page.next_cursor === args.cursor) return null;
+    args.cursor = page.next_cursor;
+  }
+  return null;
+}
+
 export async function readWheelhouse({ topicId, viewer, read, current }) {
   const answer = await read('topic_pulse', { topic_id: topicId });
   if (!current() || answer?.topic_id !== topicId) return null;
@@ -44,10 +64,22 @@ export async function readWheelhouse({ topicId, viewer, read, current }) {
   // the reader's asks to the current messages, never to a similar excerpt.
   const messages = await askMessages(asks, topicId, read, current);
   if (!current()) return null;
-  const releases = await read('releases', { order: 'deployment', limit: 100 }).catch(() => null);
+  const deployments = await deploymentTimes(read, current, answer.activity).catch(() => null);
   if (!current()) return null;
-  return { pulse: answer.pulse, activity: answer.activity, asks, messages,
-    deployments: (releases?.items ?? []).map(row => row.deployed_ms) };
+  // Never resurrect an older excerpt after the named read withdrew it.
+  const visible = asks.filter(ask => ask.withheld || messages.has(ask.message_id));
+  return { pulse: answer.pulse, activity: answer.activity, asks: visible, messages, deployments };
+}
+
+// A linked go-ahead retains its original wording after an edit. Core then
+// withholds the answer fence. Never pair those words with a newer revision.
+export function goAheadFor(item, wait, viewer, text) {
+  if (item?.revision !== 1 || !mayAnswer(item, viewer, 'human')) return null;
+  if (wait) return wait.ask_id === item.id && wait.actor_id === viewer && wait.go_ahead &&
+    !wait.go_ahead_changed && wait.revision === item.revision &&
+    Number.isSafeInteger(wait.answer_revision) ? wait : null;
+  return { actor_id: viewer, ask_id: item.id, text, revision: item.revision,
+    go_ahead: true, answer_revision: reactionsOf(item).answer_revision };
 }
 
 function cardFor(doc, data, context) {
@@ -72,7 +104,7 @@ function cardFor(doc, data, context) {
   const byline = node('div', 'wh-byline');
   byline.append('Written by ', node('strong', '', nameOf(pulse.writer_id)), ' at ', timeNode(pulse.written_ms, doc));
   // The record does not say how many dossiers the writer consulted.
-  const count = rows.filter(row => !row.kept).length;
+  const count = context.count ?? rows.filter(row => !row.kept).length;
   byline.append(` · ${count} open ${count === 1 ? 'dossier' : 'dossiers'}`);
   card.append(node('h3', 'wh-headline', pulse.headline), byline);
   if (target) {
@@ -110,11 +142,13 @@ function cardFor(doc, data, context) {
     const question = item && questionOf(item);
     if (item && (!question?.waiting_on?.includes(viewer) || question.state !== 'waiting')) continue;
     const root = item?.stack_position?.root_id;
-    const own = row => row.ask_id === item.id && row.actor_id === viewer && row.revision === item.revision;
-    const choice = question?.choice_rows?.find(own);
+    const own = row => row.ask_id === item.id && row.actor_id === viewer;
+    const choice = question?.choice_rows?.find(row => own(row) && row.revision === item.revision);
     const wait = item?.stack_position?.cover?.waiting?.find(own);
-    const words = ask.withheld ? 'Question unavailable' : choice?.text || wait?.text || ask.excerpt || 'Question';
+    const original = wait && wait.revision === item.revision && !wait.go_ahead_changed;
+    const words = ask.withheld ? 'Question unavailable' : choice?.text || (original && wait.text) || ask.excerpt || 'Question';
     const entry = node('div', 'wh-wait');
+    entry.dataset.ask = ask.message_id;
     const description = node('div', 'wh-question', words);
     const from = titles.get(root);
     const detail = node('div', 'wh-detail');
@@ -126,15 +160,21 @@ function cardFor(doc, data, context) {
     let answers;
     if (!readOnly && item && !question.archived && !ask.checking) {
       if (choice?.can_choose) {
-        answers = choiceControls(doc, { ...choice, can_close_stale: false }, controls);
+        // The answered row leaves this list. Complete any Wiki navigation
+        // from the confirmed receipt even if the Record is off page.
+        answers = choiceControls(doc, { ...choice, can_close_stale: false },
+          { ...controls, committing: () => context.refresh });
         for (const button of answers?.querySelectorAll('button[data-option]') ?? [])
           button.toggleAttribute('data-default', button.dataset.option === choice.default);
-      } else if (mayAnswer(item, viewer, 'human') && !wait?.go_ahead_changed) {
-        answers = coverAnswers(doc, { actor_id: viewer, ask_id: item.id, text: words, revision: item.revision,
-          go_ahead: true, answer_revision: reactionsOf(item).answer_revision }, controls);
+      } else {
+        const permission = goAheadFor(item, wait, viewer, words);
+        if (permission) answers = coverAnswers(doc, permission, { ...controls,
+          answering: () => receipt => { if (receipt?.status === 'committed') context.refresh(); } });
       }
     }
-    actions.append(answers ?? link(root ?? ask.message_id, 'Open', 'wh-open'));
+    if (root) actions.append(answers ?? link(root, 'Open', 'wh-open'));
+    for (const button of actions.querySelectorAll('button, a'))
+      button.dataset.whFocus = JSON.stringify([ask.message_id, item.revision, button.dataset.option, button.dataset.answer, button.className]);
     entry.append(face(ask.by), description, actions);
     waits.append(entry);
   }
@@ -143,6 +183,7 @@ function cardFor(doc, data, context) {
     card.append(node('h4', 'wh-label', 'Log · latest moves'));
     for (const move of pulse.moves.slice(0, 3)) {
       const row = link(move.root_id, '', 'wh-move');
+      row.dataset.whFocus = move.root_id;
       const text = node('span', 'wh-move-words');
       const name = titles.get(move.root_id);
       if (name && !move.words.startsWith(name)) text.append(node('strong', '', name), ' · ');
@@ -180,7 +221,11 @@ export class TopicWheelhouse {
     this.card = null;
   }
 
-  show(host) {
+  show(host, page = host) {
+    if (this.visit?.host === host) {
+      this.visit.fallback = [...page.childNodes];
+      return this.refresh();
+    }
     this.clear();
     let looked;
     try { looked = Number(localStorage.getItem(this.key)); } catch {}
@@ -188,9 +233,15 @@ export class TopicWheelhouse {
     this.refresh();
   }
 
+  messageChanged(id) {
+    const visit = this.visit;
+    if (visit?.pending || visit?.askIds?.has(id)) this.refresh();
+  }
+
   refresh() {
     const visit = this.visit;
     if (!visit) return;
+    if (visit.holding) { visit.afterAnswer = true; return; }
     if (visit.pending) { visit.again = true; return; }
     const { host, looked, fallback } = visit;
     const current = () => this.visit === visit && host.isConnected && this.options.current();
@@ -198,19 +249,38 @@ export class TopicWheelhouse {
     visit.pending = true;
     readWheelhouse({ ...this.options, current }).then(data => {
       if (!current() || !data || visit.again) return;
-      const context = { ...this.options, ...this.options.context(), looked, current };
+      if (visit.holding) { visit.afterAnswer = true; return; }
+      visit.askIds = new Set(data.asks?.map(ask => ask.message_id));
+      const context = { ...this.options, ...this.options.context(), looked, current,
+        refresh: () => { if (current() && !visit.pending) this.refresh(); } };
       const doc = host.ownerDocument;
+      const key = doc.activeElement?.dataset.whFocus;
       const card = cardFor(doc, data, context);
       if (data.pulse && fallback.length > 2) {
         const heading = doc.createElement('h2');
         heading.tabIndex = -1;
         heading.textContent = 'You’re all caught up';
         host.replaceChildren(heading, fallback[1]);
-      }
+      } else if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
       this.observer?.disconnect();
       this.card?.remove();
       host.after(card);
       this.card = card;
+      if (key) [...card.querySelectorAll('[data-wh-focus]')].find(el => el.dataset.whFocus === key)?.focus({ preventScroll: true });
+      // A local answer can update counts and the Dock before the command
+      // receipt reaches its button. Let the shared saved mark finish first.
+      if (data.asks?.length) watchAnswerFeedback(card, () => {
+        if (!current() || card !== this.card) return;
+        visit.holding = data.asks.some(ask => {
+          const revision = data.messages.get(ask.message_id)?.revision;
+          const state = answerFeedback(doc, ask.message_id, context.viewer, revision);
+          return (state?.phase === 'sending' || state?.showingSaved) && card.contains(state.origin?.deref());
+        });
+        if (!visit.holding && visit.afterAnswer) {
+          visit.afterAnswer = false;
+          this.refresh();
+        }
+      });
       if (data.pulse && !visit.seen) {
         this.observer = new IntersectionObserver(entries => {
           if (!current() || card !== this.card || doc.hidden || !entries.some(entry => entry.isIntersecting)) return;
@@ -222,6 +292,7 @@ export class TopicWheelhouse {
       }
     }).catch(() => {
       if (!current()) return;
+      if (visit.holding) { visit.afterAnswer = true; return; }
       // On a failed read retain the ordinary caught-up controls, never old answers.
       this.card?.remove();
       this.card = null;

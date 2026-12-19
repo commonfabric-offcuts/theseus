@@ -5092,7 +5092,7 @@ function registerOneDossierWorkflow(view) {
     current: () => target() && view.enabled && !view.root && !feed.noticePage,
     pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
     context: () => ({ topic, title: topicDisplayTitle(topic), target: views.outcomeTarget,
-      participants: views.participants, rows: workflow.rows(),
+      participants: views.participants, rows: workflow.rows(), count: openDossiers?.count,
       readOnly: topic.archived || topic.replaced_by || outcomeReached }),
   });
   function syncReply(root, title) {
@@ -5257,6 +5257,8 @@ function registerOneDossierWorkflow(view) {
       if (key === caughtKey && caught?.isConnected) return;
       caughtKey = key;
       const page = caughtUpDossierPage(document, { title, count, choices, open });
+      if (!choices.next && caught?.isConnected && view.wheelhouse.visit)
+        return view.wheelhouse.show(caught, page);
       if (caught?.isConnected) caught.replaceWith(page);
       else $('messages').insertBefore(page, $('new-message-sheet'));
       caught = page;
@@ -10486,6 +10488,10 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (key === 'acts' || key === 'topic') views.resetStars();
       if (/^(withdrawal|removal):/.test(key))
         topicSharedLinks?.sourceRemoved(key.slice(key.indexOf(':') + 1));
+      // Actor changes can be the only signal for an Ask outside the loaded
+      // Record. The message handlers below can return before refreshing acts.
+      if (current() && /^(edit|question|withdrawal|removal):/.test(key))
+        singleDossier?.wheelhouse?.messageChanged(key.slice(key.indexOf(':') + 1));
       if (key.startsWith('question:')) {
         const id = key.slice('question:'.length);
         const source = registry.current?.source;
@@ -10554,7 +10560,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       }
       if (key !== 'neighbors') {
         const done = await views.refresh(key, version, read, current);
-        if (current() && done !== false && (key === 'topic' || key === 'acts' || /^(edit|question|withdrawal|removal):/.test(key)))
+        if (current() && done !== false && (key === 'topic' || key === 'acts'))
           singleDossier?.wheelhouse?.refresh();
         const retiredRevision = views.topic?.retired_revision ?? 0;
         if (key === 'topic' && done !== false && current() && paintedRetiredRevision !== retiredRevision) {
