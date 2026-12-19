@@ -26,7 +26,7 @@ import { railDensity } from './rail-density.mjs';
 import { railPrefs } from './rail-prefs.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { CardReplies } from './card-replies.mjs';
-import { replyPill } from './reply-pill.mjs';
+import { morphReply, replyMorphStart, replyPill } from './reply-pill.mjs';
 import { CoverAsks } from './cover-ask.mjs';
 import { holdsWriting, noWriting, written, WRITING_FIELDS } from './editor.mjs';
 import { same } from './cleanup.mjs';
@@ -4763,6 +4763,13 @@ function registerOneDossierWorkflow(view) {
     if (root === replyRoot) return;
     const previous = replyRoot, opening = replyOpening = {};
     replyRoot = root;
+    // A just-sent singleton can lose its bare framing after the menu's
+    // paint. Give its newly centered card the same foot as a loaded one.
+    const entry = root && messageEntries.get(root);
+    if (entry?.closest('[data-center-dossier]')) {
+      const item = feedMessages().get(root);
+      if (item) menu?.paintCardReactions(cardIn(entry), item);
+    }
     const afterFirstPaint = Boolean(previous && root);
     if (previous) {
       const presentation = owner.cards.get(previous), previousReply = replies.surface(presentation);
@@ -6787,7 +6794,10 @@ async function openMessageReader(id, card) {
 }
 async function replyInCard(id, card, timing = beginTiming('reply_open'), opener = null) {
   const center = stackFeed?.singleDossierWorkflow?.view;
-  if (center?.enabled && center.root === id) inline?.chooseKind('dossier-reply');
+  const docked = center?.enabled && center.root === id;
+  // Choosing Reply can hide the touch pill or scroll the page on focus.
+  const origin = docked && opener ? replyMorphStart(opener) : null;
+  if (docked) inline?.chooseKind('dossier-reply');
   const request = ++cardReplyRequest, readerRequest = opening;
   let entry = messageEntries.get(id);
   if (!card?.getClientRects?.().length) entry = stackFeed?.land(id) ?? entry;
@@ -6803,6 +6813,13 @@ async function replyInCard(id, card, timing = beginTiming('reply_open'), opener 
     if (request !== cardReplyRequest || readerRequest !== opening || retired || !card.isConnected || registry.disposed) return;
     timingCall(timing, 'finish', 'failed', 'unknown');
     return openSource({ kind: 'message', id }, card, act);
+  }
+  if (p && docked && opener && request === cardReplyRequest && center.root === id &&
+      inline?.hostedReplyField === document.activeElement && cardReplies.surface(p)?.field === document.activeElement) {
+    // The hosted card reply uses display:contents. Reveal and animate the
+    // sheet around it, keeping the starting point where the press happened.
+    inline.root.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    if (origin) morphReply({ ...origin, x: window.scrollX, y: window.scrollY }, inline.root, true);
   }
   if (p && registry.isCurrent(p)) {
     marks.read(act, () => registry.isCurrent(p)); openedHere(id); releaseTopArrivals();
