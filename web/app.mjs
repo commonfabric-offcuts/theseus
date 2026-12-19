@@ -11504,8 +11504,7 @@ async function initialize() {
       topicAgents?.day?.paintComposer();
       topicAgents?.page?.topicRoster?.paintFirst();
     },
-    starBehindComposerBackdrop: event => panes.outline?.dossiers.starBehindBackdrop(event),
-    composerBackdropClicked: (event, star) => panes.outline?.dossiers.openWindowFromBackdrop(event, star),
+    ...composerStarCallbacks(),
     recipientsPainted: names => { if (here?.conversation || answering.size) answeredBy(inline, $('inline-composer').querySelector('.audience'), names, Boolean(here?.conversation)); },
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
@@ -13448,7 +13447,7 @@ async function initializeOutcomePage(route) {
       open: (name, opener) => outcomePencil.openTag(name, opener),
     }) : null;
     outcomePencil = new OutcomePencil({ api, bootstrap, live: () => live, actorName: displayActor, displayRules, workspace: () => permitted && !retired ? onboarding.workspace : null,
-      button: $('new-message'), sheet: $('new-message-sheet'),
+      button: $('new-message'), sheet: $('new-message-sheet'), starCallbacks: composerStarCallbacks(),
       recovery: { state: reviewState, changed: invalidateComparison, open: (...args) => run(() => showVersions(...args)) },
       search: pencilSearchOptions(route.id) });
     outcomePencil.available();
@@ -15899,6 +15898,13 @@ async function dockNotebook(entry) {
   const sheet = notebookSheetOf();
   const page = windows.detach(entry);
   return page && sheet.open(page.item, { beside: true, opener: entry.opener, adopted: page });
+}
+
+function composerStarCallbacks() {
+  return {
+    starBehindComposerBackdrop: event => panes.outline?.dossiers.starBehindBackdrop(event),
+    composerBackdropClicked: (event, star) => panes.outline?.dossiers.openWindowFromBackdrop(event, star),
+  };
 }
 
 function floatStarredPage(id, opener) {

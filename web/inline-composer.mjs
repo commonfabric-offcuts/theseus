@@ -253,8 +253,11 @@ export class InlineComposer {
       outside = null;
       if (!press || event.target !== this.sheet) return;
       putBack();
-      if (!this.sheet.open && press.star) this.callbacks.composerBackdropClicked?.(event, press.star);
-      else if (!this.sheet.open && press.compose) press.compose(event);
+      if (!this.sheet.open && press.star) {
+        // The pressed star may also be the keyboard opener. Its new focus
+        // belongs to the window load. Keep popReturnFocus for aria-expanded.
+        if (this.callbacks.composerBackdropClicked?.(event, press.star)) this.popOpener = null;
+      } else if (!this.sheet.open && press.compose) press.compose(event);
     });
     this.sheet?.addEventListener('wheel', event => this.scrollRail(event), { passive: false });
     if (!cardReply) this.pencilInput = new PencilInput(this);

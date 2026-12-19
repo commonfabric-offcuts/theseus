@@ -10,7 +10,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [output, engine] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine));
 await mkdir(output, { recursive: true });
-const build = pencilBuild(['outline-dossiers.mjs', 'notebook-windows.mjs']);
+const build = pencilBuild(['outline-dossiers.mjs', 'notebook-windows.mjs', 'inline-composer.mjs', 'outcome-pencil.mjs']);
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -49,7 +49,8 @@ try {
   }, { instance, actor });
   const routes = {
     today: 'topic=today', outcome: 'workspace=w1', other: 'topic=trails', notebook: 'topic=t1&page=schedule',
-    links: 'topic=trails', composer: 'topic=trails', narrow: 'topic=trails',
+    links: 'topic=trails', composer: 'topic=trails', outcomeComposer: 'workspace=w1',
+    keyboard: 'topic=trails', folded: 'topic=trails', narrow: 'topic=trails',
   };
   for (const look of ['black', 'paper']) for (const [name, route] of Object.entries(routes)) {
     const label = look + '-' + name;
@@ -98,18 +99,63 @@ try {
           const box = await notice.boundingBox();
           assert.ok(box.y >= 0 && box.y + box.height <= 900);
           assert.equal(await page.locator('.notebook-window').count(), 0);
-        } else if (name === 'composer') {
-          await page.locator('#new-message').click();
+        } else if (name === 'folded') {
+          await option('inspection');
+          await focused('inspection');
+          const window = panel('inspection');
+          const first = await window.elementHandle();
+          await window.locator('.floating-window-header').click();
+          assert.equal(await window.getAttribute('data-folded'), 'true');
+          await option('inspection');
+          await focused('inspection');
+          assert.equal(await window.getAttribute('data-folded'), 'false');
+          assert.ok(await first.evaluate(node => node.contains(document.activeElement)));
+        } else if (['composer', 'outcomeComposer', 'keyboard'].includes(name)) {
+          if (name === 'keyboard') {
+            await note.focus();
+            await page.keyboard.press('Alt+m');
+          } else await page.locator('#new-message').click();
+          const dialog = page.locator('#new-message-sheet[open]');
+          await dialog.waitFor();
           const field = page.locator('#inline-writing-body');
           const draft = 'Check the east trail too.';
-          await field.fill(draft);
+          if (name !== 'outcomeComposer') await field.fill(draft);
+          // Hold the note read until the dialog's queued close event has
+          // finished. Its opener is the same rail link in the keyboard case.
+          let release;
+          const ready = new Promise(resolve => { release = resolve; });
+          const noteRead = request => {
+            if (!request.url().endsWith('/api/view')) return false;
+            const query = request.postDataJSON();
+            return query.name === 'memory_current' && query.args.item_id === 'inspection';
+          };
+          if (name === 'keyboard') {
+            await page.route('**/api/view', async route => {
+              if (noteRead(route.request())) await ready;
+              await route.continue();
+            });
+            await dialog.evaluate(node => {
+              node.addEventListener('close', () => { window.pencilClosed = true; }, { once: true });
+            });
+          }
           const box = await note.boundingBox();
-          await page.keyboard.down('Alt');
-          try { await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); }
-          finally { await page.keyboard.up('Alt'); }
+          try {
+            await page.keyboard.down('Alt');
+            try {
+              await Promise.all([
+                name === 'keyboard' && page.waitForRequest(noteRead),
+                page.mouse.click(box.x + box.width / 2, box.y + box.height / 2),
+              ]);
+            } finally { await page.keyboard.up('Alt'); }
+            await dialog.waitFor({ state: 'hidden' });
+            if (name === 'keyboard') {
+              await page.waitForFunction(() => window.pencilClosed);
+              assert.ok(await note.evaluate(node => node === document.activeElement), 'close keeps focus on the star');
+            }
+          } finally { release(); }
           await focused('inspection');
-          assert.equal(await field.inputValue(), draft);
-          assert.equal(await page.locator('#new-message-sheet').evaluate(node => node.open), false);
+          if (name !== 'outcomeComposer') assert.equal(await field.inputValue(), draft);
+          if (name === 'composer') await page.locator('#new-message[aria-expanded="false"]').waitFor();
         } else {
           await option('inspection');
           await focused('inspection');

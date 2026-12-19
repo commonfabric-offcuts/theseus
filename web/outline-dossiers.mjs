@@ -470,9 +470,11 @@ export class OutlineDossiers {
   }
 
   openWindowFromBackdrop(event, pressed) {
-    if (!option(event) || !pressed) return;
+    if (!option(event) || !pressed) return false;
     const link = this.outline.doc.elementFromPoint(event.clientX, event.clientY)?.closest(starredRow);
-    if (link === pressed) this.openWindow(link);
+    if (link !== pressed) return false;
+    this.openWindow(link);
+    return true;
   }
 
   paint(state) {
@@ -506,12 +508,13 @@ export class OutlineDossiers {
       link.pageTarget=target;
       link.starTitle = title;
       if(this.pageStars)link.notebookScope=star.owner_scope??{kind:'topic',id:state.id};
-      let words = link.querySelector('.ol-dossier-words');
-      if (!words) {
-        words = doc.createElement('span'); words.className = 'ol-dossier-words';
-      }
-      words.replaceChildren(title);
-      link.replaceChildren('★ ', words);
+      const prior = link.querySelector('.ol-dossier-words');
+      const words = prior ?? doc.createElement('span');
+      if (!prior) words.className = 'ol-dossier-words';
+      if (words.textContent !== title) words.replaceChildren(title);
+      // Detaching a pressed title can cancel the browser's click. Only
+      // dossier rows need to clear and rebuild their unread badge here.
+      if (!this.pageStars || !prior) link.replaceChildren('★ ', words);
       link.unreadTarget = null;
       let counted = '';
       if (!this.pageStars) {
