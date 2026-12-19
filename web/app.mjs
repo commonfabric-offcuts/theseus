@@ -5171,7 +5171,7 @@ function registerOneDossierWorkflow(view) {
       return () => target() && landingSerial === serial;
     },
     trashedRoots: () => feed.state.trashedRoots,
-    archive: (root, departure, restored) => target() && feed.archiveSingleDossier(root, restored),
+    archive: (root, departure, restored) => target() && feed.archiveSingleDossier(root, restored, departure),
     undo: (restore, ready) => feed.remember(() => {
       if (target() && view.enabled) void Promise.resolve(restore()).catch(status);
     }, { kind: 'put-dossier-away', ready }),
@@ -5353,6 +5353,7 @@ function feedOf() {
     doneFiling: addDoneFiling,
     archiveFiling: (item, at, title) => wikiFilingChoice(item, at, title),
     focusOpenHeading: views?.dossierPaging ? () => openDossiers?.focusHeading() : null,
+    foldArchive: root => openDossiers?.foldArchive(root),
     keptDossierRow: root => openDossiers?.visibleRailRow(root),
     keptSwipeArrival: root => openDossiers?.beginKeptSwipe(root),
     currentDossier: views?.dossierPaging ? root => openDossiers?.setCurrent(root) : null,

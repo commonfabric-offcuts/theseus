@@ -95,9 +95,9 @@ export class OneDossierWorkflow {
     const visible = rows.filter(({ root_id, placement, kept }) => {
       const result = this.dismissed.get(root_id);
       if (!result) return true;
-      if (result.trashed ? placement?.trash_revision > result.trash_revision :
+      if (!result.pending && (result.trashed ? placement?.trash_revision > result.trash_revision :
         kept || placement?.aside_revision >= result.aside_revision ||
-        placement?.observed_through > result.through) return true;
+        placement?.observed_through > result.through)) return true;
       stale.set(root_id, result);
       return false;
     });
@@ -176,42 +176,61 @@ export class OneDossierWorkflow {
     if (!this.centered(root)) return null;
     const allowKept = this.view.inspectingKept;
     const current = this.sameSelection();
-    let result, destination, still;
+    let result, destination, still, preview, cleared;
+    const selectNext = async departure => {
+      if (!current() || !this.centered(root)) return this.view.notify();
+      destination = this.choices().next?.root_id ?? null;
+      if (!destination) {
+        this.view.clear();
+        still = this.sameSelection();
+        return;
+      }
+      const opening = this.advance(root, destination, departure, true);
+      // A cold read can outlast the entire Archive flight. Retire the
+      // original and its Reply target while the new selection loads.
+      cleared = result.pending && this.centered(root);
+      if (cleared) this.view.clear();
+      // open starts navigation synchronously, even for a cold dossier.
+      still = this.sameSelection();
+      const advance = this.advancing = { root, still };
+      let opened = false;
+      try { opened = await opening; }
+      finally {
+        if (this.advancing === advance) this.advancing = null;
+        if (still() && !this.disposed && this.view.enabled) {
+          // A stale destination can be missing even after selection. A
+          // successful Notices landing intentionally has no dossier root.
+          if (!opened && (this.centered(root) || this.centered(destination))) this.view.clear();
+          destination = this.view.root;
+          cleared = false;
+        }
+      }
+    };
     return {
+      // Archive starts the same navigation as a committed dismissal. The
+      // receipt only fences stale rows, even if a newer selection now owns the page.
+      preview: departure => {
+        // A second Archive can start before this receipt. The starred row
+        // can stay visible in Dossiers but must leave the question queue.
+        result = { pending: true };
+        this.dismissed.set(root, result);
+        preview = selectNext(departure).catch(this.failed);
+      },
       commit: async (receipt, departure = null) => {
         if (this.disposed) return;
         const { through, aside_revision, trashed, trash_revision } = receipt;
         result = { through, aside_revision, trashed, trash_revision };
         this.dismissed.set(root, result);
-        if (!current() || !this.centered(root)) return this.view.notify();
-        destination = this.choices().next?.root_id ?? null;
-        if (!destination) {
-          this.view.clear();
-          still = this.sameSelection();
-          return;
+        if (preview) {
+          this.view.notify();
+          return preview;
         }
-        // Keep the departing selection through a cold read, including Undo
-        // while the old section is gone and the new one is still loading.
-        const opening = this.advance(root, destination, departure, true);
-        // open starts navigation synchronously, even for a cold dossier.
-        still = this.sameSelection();
-        const advance = this.advancing = { root, still };
-        let opened = false;
-        try { opened = await opening; }
-        finally {
-          if (this.advancing === advance) this.advancing = null;
-          if (still() && !this.disposed && this.view.enabled) {
-            // A stale destination can be missing even after selection. A
-            // successful Notices landing intentionally has no dossier root.
-            if (!opened && (this.centered(root) || this.centered(destination))) this.view.clear();
-            destination = this.view.root;
-          }
-        }
+        return selectNext(departure);
       },
       restored: () => {
         if (this.disposed) return;
         if (this.dismissed.get(root) === result) this.dismissed.delete(root);
-        if (still?.() && (this.centered(destination) || this.centered(root))) {
+        if (still?.() && (this.centered(destination) || this.centered(root) || cleared && this.centered(null))) {
           // Opening the original also supersedes an unfinished advance.
           void Promise.resolve(this.view.open(root, { allowKept })).catch(this.failed);
         } else this.view.notify();
@@ -279,7 +298,28 @@ export class OneDossierWorkflow {
       }
       return false;
     }
-    const removed = archived || Boolean(trash);
+    // Archive owns a reversible selection and a revision-fenced write.
+    // Keep the next dossier interactive while that write is in flight.
+    if (archived) {
+      if (this.pendingDeparture) return false;
+      const dismissal = this.dismissal(root);
+      let receipt;
+      try {
+        const saving = this.archive(root, departure, dismissal.restored);
+        if (!saving) return false;
+        dismissal.preview(departure);
+        receipt = await saving;
+        if (!receipt) return false;
+        await dismissal.commit(receipt);
+        return true;
+      } catch (error) {
+        if (!this.disposed && view.enabled) this.failed(error);
+        return false;
+      } finally {
+        if (!receipt) dismissal.restored();
+      }
+    }
+    const removed = Boolean(trash);
     this.pendingRoot = root;
     let preview, previewing, stillPreviewing, pendingUndo, restoreQueue;
     let confirmed = false, undoRequested = false;
@@ -289,14 +329,7 @@ export class OneDossierWorkflow {
       return view.open(root, { allowKept });
     };
     try {
-      if (archived) {
-        const dismissal = this.dismissal(root);
-        const receipt = await this.archive(root, departure, dismissal.restored);
-        if (!receipt) return false;
-        confirmed = true;
-        await dismissal.commit(receipt, departure);
-        return true;
-      } else if (trash) {
+      if (trash) {
         // A swipe waits on setTrash's own receipt and Undo. Only the
         // shared put-away step below should advance this selection.
         if (!await trash()) return false;

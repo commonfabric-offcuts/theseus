@@ -773,7 +773,8 @@ EDIT_NUDGE_POSTS = 64
 class MessageEdit:
     def _view_post_edit_hint(self, db, actor, args):
         """Give the agent an edit fence using only message metadata."""
-        if set(args) not in ({"message_id"}, {"topic_id", "reply_to"}):
+        check_ask = set(args) == {"message_id", "include_open_ask"} and args["include_open_ask"] is True
+        if not check_ask and set(args) not in ({"message_id"}, {"topic_id", "reply_to"}):
             raise Refusal("INVALID_ARGUMENT", "Name the posted message or the topic and public message you are replying to")
         result = {"instance_id": self.instance_id, "edit": None}
         if self._actor(db, actor)["kind"] != "agent":
@@ -789,6 +790,9 @@ class MessageEdit:
 
         if "message_id" in args:
             result["edit"] = editable(_identifier(args["message_id"], "message_id"))
+            if check_ask and result["edit"]:
+                question = self._question_value(db, actor, args["message_id"])
+                result["open_ask"] = bool(question and question["state"] == "waiting")
             return result
 
         from .delivery import _now_ms
