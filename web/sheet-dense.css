@@ -234,13 +234,16 @@ dialog.composer-home[open]:not(.notebook-mode){
   .compose-head>.who-chip{grid-area:who;min-width:0;max-width:16rem;min-height:0;height:var(--sheet-chip-h);display:inline-flex;align-items:center;gap:.3rem;padding:0 .5rem 0 .55rem;
     border:1px solid var(--sheet-hair);border-radius:.45rem;background:transparent;font-size:.75rem;font-weight:600}
   .compose-head>.who-chip::before{content:"";order:2;flex:none;width:.4rem;height:.4rem;margin-top:-.15rem;border:solid var(--sheet-quiet);border-width:0 1.4px 1.4px 0;transform:rotate(45deg)}
-  /* The action and arrow stay visible even when a name fills the chip. */
-  .who-chip-label{display:flex;min-width:0}
-  .who-chip-label>span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-  .who-chip-label>span:empty{display:none}
-  .who-chip-action:has(+.who-chip-name:not(:empty)){flex:none;margin-inline-end:.3em}
-  .who-chip-audience{flex:none;max-width:max(0px,100% - 8em)}
-  .who-chip-audience::before{content:"";margin-inline-start:.3em}
+  /* Card and wiki replies clone the markup but use Reader's chip layout. */
+  #inline-who-chip {
+    .who-chip-label { display: flex; min-width: 0; }
+    .who-chip-label > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .who-chip-label > span:empty { display: none; }
+    .who-chip-action:has(+ .who-chip-name:not(:empty)) { flex: none; margin-inline-end: .3em; }
+    /* Leave room for the verb and name. A short name gives the rest back to the audience. */
+    .who-chip-audience { flex: 1 0 max(0px, 100% - 8em); max-width: max-content; }
+    .who-chip-audience::before { content: ""; margin-inline-start: .3em; }
+  }
   .compose-head>.who-chip:hover{background:var(--soft)}
   .compose-head>.who-chip.whispering{border-style:dashed;border-color:var(--whisper-line)}
   .compose-head>.to-note{grid-area:to;flex:none;padding:0;font-size:.72rem;color:var(--sheet-quiet)}
@@ -309,9 +312,13 @@ dialog.composer-home[open]:not(.notebook-mode){
 /* A docked Notebook or a resize can narrow the sheet while the viewport is wide. */
 @media (min-width:761px) {
   /* In the feed the mode tabs share this row. Spend the gaps on the recipient. */
-  #new-message-sheet:not([open]):not(.notebook-mode) #inline-composer:has(> .compose-head .who-chip-name:not(:empty)) {
-    column-gap: .25rem;
-    > .compose-head > .who-chip:not([hidden]) { min-width: 6.25rem; }
+  #new-message-sheet:not([open]):not(.notebook-mode):has(> #inline-composer > .compose-head > #inline-who-chip:not([hidden]) .who-chip-name:not(:empty)) {
+    container: pencil-sheet / inline-size;
+    > #inline-composer {
+      column-gap: .25rem;
+      .pencil-kinds button { padding-inline: .45rem; }
+      > .compose-head > .who-chip:not([hidden]) { min-width: 6.25rem; }
+    }
   }
   /* Give the active pencil's recipient its space before the save sign.
      Warnings still get their original content-sized track. */
@@ -362,7 +369,7 @@ dialog.composer-home[open]:not(.notebook-mode){
   }
   /* Leave room for the full audience line when the controls share a row. */
   @container pencil-sheet (width < 584px) {
-    #new-message-sheet[open][data-width-edges]:not(.notebook-mode) >
+    #new-message-sheet:is([open][data-width-edges], :not([open])):not(.notebook-mode) >
       #inline-composer:not(:has(>#inline-retry:not([hidden]))):where(:not([data-kind=dossier-reply])) {
       grid-template-columns:var(--plus-width,1.75rem) minmax(0,1fr) fit-content(min(10rem,30cqi)) auto auto auto;
       grid-template-areas:

@@ -158,6 +158,9 @@ assert.equal(headers.length, results.length * 2);
 for (const row of headers) {
   assert.ok(row.fits && row.titled && row.accessible && row.ellipsis, JSON.stringify(row));
   assert.equal(row.clipped, row.length === 300, JSON.stringify(row));
+  if (row.key.endsWith('-sheet') || row.key.endsWith('-docked')) {
+    assert.ok(row.audienceFits, JSON.stringify(row));
+  }
 }
 if (headers.length) console.log('Pencil Ask and Tell passed', headers.length, 'header checks');
 for (const row of results) {
@@ -190,10 +193,12 @@ async function checkRecipientHeader(page, { key, phone, press, choice }) {
         const style = getComputedStyle(label), arrow = getComputedStyle(button, '::before');
         const box = button.getBoundingClientRect(), text = label.getBoundingClientRect();
         const words = label.parentElement, composer = button.closest('.composer');
+        const audience = button.querySelector('.who-chip-audience');
         // The button's touch target extends beyond its border. Measure the label against the arrow.
         const arrowSpace = box.right - words.getBoundingClientRect().right;
         return {
           width: box.width, nameWidth: text.width, clipped: label.scrollWidth > label.clientWidth,
+          audienceFits: audience.clientWidth > 0 && audience.scrollWidth <= audience.clientWidth + 1,
           ellipsis: style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && style.overflow === 'hidden',
           fits: text.width >= 18 && text.left >= verb.getBoundingClientRect().right - 1 &&
             arrowSpace >= parseFloat(arrow.width) && arrow.content !== 'none' &&
@@ -204,6 +209,16 @@ async function checkRecipientHeader(page, { key, phone, press, choice }) {
       });
       headers.push({ key, action, id, length: name.length, titled, accessible, ...layout });
       await page.screenshot({ path: join(output, [key, id, action].join('-') + '.png') });
+      // At 1200 px both side rails still show, leaving less room than at 1280.
+      if (key.endsWith('-inline') && id === people[0][0] && action === 'Ask') {
+        const viewport = page.viewportSize();
+        await page.setViewportSize({ ...viewport, width: 1200 });
+        const fits = await page.locator('#inline-composer').evaluate(form =>
+          form.scrollWidth <= form.clientWidth + 1 &&
+          form.querySelector('#inline-send').getBoundingClientRect().right <= form.getBoundingClientRect().right);
+        await page.setViewportSize(viewport);
+        assert.ok(fits, key + ' keeps Send inside the narrow desktop feed');
+      }
     }
   }
 }
