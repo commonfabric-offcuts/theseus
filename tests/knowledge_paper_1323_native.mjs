@@ -30,7 +30,7 @@ async function inspect(browser, origin, conversation, look, colorScheme, phone =
   const name = [look || 'bookends', colorScheme, phone ? 'phone' : 'desktop'].join('-');
   const report = readings[name] = {};
   const context = await browser.newContext({ colorScheme, reducedMotion: 'reduce', deviceScaleFactor: 2,
-    hasTouch: phone, isMobile: phone, viewport: { width: phone ? 390 : 1440, height: 900 } });
+    hasTouch: phone, isMobile: phone, viewport: { width: phone ? 390 : look === 'black' ? 1280 : 1440, height: 900 } });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   page.on('pageerror', error => issues.push(name + ' ' + error.message));
@@ -77,7 +77,8 @@ async function inspect(browser, origin, conversation, look, colorScheme, phone =
         background = getComputedStyle(node).backgroundColor;
       return { ink: style.color, background, line: style.borderBottomColor, scheme: style.colorScheme,
         focus: style.getPropertyValue('--focus').trim(), panel: style.getPropertyValue('--panel').trim(),
-        inMenu: Boolean(el.closest('[role=menu]')), inCard: Boolean(el.closest('.things-sec')) };
+        inMenu: Boolean(el.closest('[role=menu]')), inCard: Boolean(el.closest('.things-sec')),
+        inLinks: Boolean(el.closest('.things-sec[data-key=previews]')) };
     }, pseudo);
     const l1 = luminance(sample.ink), l2 = luminance(sample.background);
     sample.contrast = (Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05);
@@ -90,13 +91,20 @@ async function inspect(browser, origin, conversation, look, colorScheme, phone =
     } else {
       verify(sample.panel === rootPanel, 'must retain the page palette');
     }
-    if (look === 'paper' || sample.inMenu || colorScheme === 'dark')
+    if (look === 'paper' || sample.inMenu || colorScheme === 'dark' || (look === 'black' && sample.inLinks))
       verify(sample.contrast >= 4.5, 'contrast ' + sample.contrast.toFixed(2));
   }
   async function checkForm(state) {
     await check(state + ' label', form.locator('label').first(), { background: paper });
-    for (const type of ['url', 'text', 'submit', 'button'])
-      await check(state + ' ' + type, form.locator('[type=' + type + ']'), { background: panel });
+    for (const type of ['url', 'text', 'submit', 'button']) {
+      const control = form.locator('[type=' + type + ']');
+      await check(state + ' ' + type, control, { background: panel });
+      if (look === 'black' && (type === 'submit' || type === 'button')) {
+        await control.hover();
+        await check(state + ' ' + type + ' hover', control);
+        await page.mouse.move(0, 0);
+      }
+    }
     assert.equal(await form.locator('[type=submit]').textContent(), state === 'add' ? 'Add link' : 'Save');
     await photo(links, state);
     if (state === 'add') {
@@ -111,6 +119,12 @@ async function inspect(browser, origin, conversation, look, colorScheme, phone =
   try {
     if (!phone) {
       await open('empty-paper');
+      if (look === 'black') {
+        const add = links.locator('.link-create');
+        await add.hover();
+        await check('add link hover', add);
+        await page.mouse.move(0, 0);
+      }
       await links.locator('.link-create').click();
       await form.locator('[type=url]').fill('https://www.google.com/search?q=housing&sourceid=chrome&ie=UTF-8');
       await check('placeholder', form.locator('[type=text]'), { background: panel }, '::placeholder');
@@ -126,13 +140,33 @@ async function inspect(browser, origin, conversation, look, colorScheme, phone =
       await form.getByRole('button', { name: 'Cancel' }).click();
     }
     await open('t1');
+    if (phone && look === 'black') {
+      const row = links.locator('a.outcome-link').first();
+      await check('add link', links.locator('.link-create'));
+      await check('link title rest', row.locator('.link-title'));
+      await check('link site rest', row.locator('.knowledge-link-site'));
+      await photo(links, 'links');
+      await links.locator('.link-create').tap();
+      await check('add submit', form.locator('[type=submit]'));
+      await check('add button', form.locator('[type=button]'));
+      await photo(links, 'add');
+      return;
+    }
     for (const [key, selector] of Object.entries(rows)) {
       const card = shelf.locator('[data-key=' + key + ']');
       const row = card.locator(selector).first();
       await row.waitFor();
       if (!phone) {
+        const checkLinkWords = async state => {
+          if (look !== 'black' || key !== 'previews') return;
+          await check('link title ' + state, row.locator('.link-title'));
+          await check('link site ' + state, row.locator('.knowledge-link-site'));
+        };
+        await checkLinkWords('rest');
         await row.hover();
         await check(key + ' hover', row, { background: hover });
+        await checkLinkWords('hover');
+        if (look === 'black' && key === 'previews') await photo(links, 'hover');
         const moreRows = card.locator('.knowledge-resource-more');
         if (await moreRows.isVisible()) await check(key + ' expand', moreRows);
         if (key === 'previews') {
@@ -216,6 +250,7 @@ try {
   for (const scheme of ['dark', 'light']) {
     await inspect(browser, origin, conversation, 'paper', scheme);
     await inspect(browser, origin, conversation, 'paper', scheme, true);
+    await inspect(browser, origin, conversation, 'black', scheme, true);
     for (const look of ['black', '']) await inspect(browser, origin, conversation, look, scheme);
   }
   assert.deepEqual(issues, []);

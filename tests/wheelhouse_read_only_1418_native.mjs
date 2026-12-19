@@ -13,6 +13,7 @@ const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
 let browser;
+const unexpectedFooters = [];
 
 try {
   const { origin, token, instance_id, agent } = await control({ method: 'ready' });
@@ -33,6 +34,15 @@ try {
           topics: [{ id: topic, title: 'After the trail', participants: [agent] }] });
         assert.equal(seed.status, 'committed');
         const headline = 'The trail is ready.';
+        // A recent post from someone else gives the written card an At work
+        // row. The other cases have no workers and should lose the whole footer.
+        const atWork = written && state === 'replaced';
+        if (atWork) {
+          const post = await control({ method: 'agent_message', operation_id: topic + '-work',
+            topic_id: topic, sender: agent, body: 'The trail is open.', whole_topic: true, read: true,
+            post_args: { divergence_reason: 'Separate trail status report.' } });
+          assert.equal(post.status, 'committed', JSON.stringify(post));
+        }
         if (written) {
           const pulse = await control({ method: 'agent_pulse', operation_id: topic + '-pulse',
             topic_id: topic, sender: agent, revision: 0, args: { headline } });
@@ -94,6 +104,7 @@ try {
             if (written) await card.getByRole('heading', { name: headline }).waitFor();
             else await card.locator('.wh-empty').waitFor();
             await card.getByRole('button', { name: 'Update now', exact: true }).waitFor();
+            if (written) assert.equal(await card.locator('.wh-next').textContent(), 'Updates by hand');
             if (!written && width === 390) {
               await card.getByRole('button', { name: 'Wheelhouse updates · By hand' }).press('ArrowDown');
               const option = card.getByRole('menuitemradio', { name: /^By hand/ });
@@ -105,6 +116,15 @@ try {
             await card.getByRole('heading', { name: headline }).waitFor();
             await card.locator('.wh-update').waitFor({ state: 'detached' });
             assert.equal(await card.locator('.wh-empty').count(), 0);
+            const footer = card.locator('.wh-people');
+            if (atWork) {
+              assert.equal(await footer.locator('.wh-label').textContent(), 'At work');
+              assert.ok((await footer.locator('.wh-person').textContent()).includes(agent));
+            }
+            if (await card.locator('.wh-next').count() || await footer.count() !== Number(atWork)) {
+              unexpectedFooters.push({ topic, footer: await footer.allTextContents() });
+            }
+            await card.screenshot({ path: join(out, topic + '-card.png'), animations: 'disabled' });
           } else {
             if (state !== 'reached') {
               await pulseResponse.finished();
@@ -136,3 +156,4 @@ try {
   fixture.stdin.end();
   await exit;
 }
+assert.deepEqual(unexpectedFooters, [], 'Read-only cards retain only an occupied At work row');
