@@ -188,7 +188,7 @@ class EffectsRunnerCase(unittest.TestCase):
             self.runner = runner
             return runner.run()
 
-    def hosted_binding_loop(self, preflight_fault=None):
+    def hosted_binding_loop(self, preflight_fault=None, live_revision=None):
         # Exercise claim order, the held guard, durable settlement and the
         # sibling's dispatch. Substitute only the native hosted child.
         self.create_topic()
@@ -216,9 +216,19 @@ class EffectsRunnerCase(unittest.TestCase):
             host.next_deadline.return_value = None
             runner = api.EffectsLoop(self.profile, self.store, guard, self.wait, self.routes,
                 selected_executable=str(self.broker), clock=self.clock, emit=self.trace.append,
-                hosted=frozenset(self.routes), profile_path=self.profile_path)
+                hosted=frozenset(self.routes), profile_path=self.profile_path, live_revision=live_revision)
             result = runner.run()
         return result, checked, [call.args[0]['recipient_id'] for call in host.dispatch.call_args_list]
+
+    def test_source_retention_cannot_stop_a_hosted_wake_when_a_worker_is_unavailable(self):
+        sources = self.api().runner_sources
+        module = self.root / 'runner-sources' / ('a' * 40) / 'aim_next' / 'runner_sources.py'
+        with mock.patch.object(sources, '__file__', str(module)), mock.patch.object(sources, 'threading') as pool:
+            pool.Thread.return_value.start.side_effect = RuntimeError('unavailable')
+            result, _, dispatched = self.hosted_binding_loop(live_revision='b' * 40)
+        pool.Thread.return_value.start.assert_called_once_with()
+        self.assertEqual(result['status'], 'stopped')
+        self.assertIn('agent-b', dispatched)
 
     def test_hosted_binding_fault_rechecks_once_without_logging_exception_text(self):
         def transient(actor, count):

@@ -63,6 +63,25 @@ class HostedSeatCore(unittest.TestCase):
         self.sql("UPDATE hosted_seats SET end_state='ending' WHERE agent_id=?", (agent_id,))
         self.assertFalse(permission('owner'))
 
+    def test_startup_source_pins_include_a_seat_before_its_first_profile_write(self):
+        self.added()
+        with self.store.runner_guard('fixture-host') as guard:
+            token = self.store.acquire_runner(guard)['runner_token']
+            seat = self.store.hosted_seat_claim(guard, token)['seat']
+            directory = self.path.parent / 'hosted-runner'
+            plan = dict(cli='/runner-sources/' + 'a' * 40 + '/bin/aim-next', codex_home='/home',
+                        config=str(directory / 'seats' / seat['id'] / 'route.json'),
+                        profile='/profile', cwd='/work', codex_executable='/agent')
+            self.store.hosted_seat_step(guard, token, seat['id'], seat['version'], 'profile', {'plan': plan})
+            self.assertNotIn('source_pins', self.store.runner_schedule([]))
+            self.assertIsNone(self.store.runner_schedule([], source_directory=directory / 'moved')['source_pins'])
+            expected = {'revisions': ['a' * 40], 'seats': [seat['id']]}
+            for state in ('preparing', 'refused', 'pending', 'ready'):
+                self.sql("UPDATE hosted_seats SET state=? WHERE id=?", (state, seat['id']))
+                self.assertEqual(self.store.runner_schedule([], source_directory=directory)['source_pins'], expected)
+            self.sql("UPDATE hosted_seats SET end_state='ended' WHERE id=?", (seat['id'],))
+            self.assertEqual(self.store.runner_schedule([], source_directory=directory)['source_pins'], {'revisions': [], 'seats': []})
+
     def test_one_recorded_act_invites_with_exact_role_and_waits_for_host(self):
         role = 'Read Δ evidence.\n\nRetain trailing spaces.  '
         result = self.added(role=role)
