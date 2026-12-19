@@ -211,9 +211,15 @@ export class OpeningDraft {
         if(!this.pendingSave){
           this.pendingSave={version:this.localVersion,envelope:this.envelope('opening.save',{opening_revision:revision},
             {workspace_id:this.workspace,topic_id:this.topic,...writingOf(this.writing),...(this.source?{source_message_id:this.source}:{})})};
-          // A reload may interrupt even a successful save before its reply.
-          // If local storage fails, still give Core a chance to save online.
-          await this.persist().catch(()=>{});
+          // A reload may interrupt a successful save before its reply.
+          // A text-only row left behind would then overwrite a newer edit.
+          // Allow an online-only save only if no such row can survive.
+          try{await this.persist();}
+          catch(error){
+            if(await this.store.get(this.opening).catch(()=>true)){
+              this.pendingSave=null;throw error;
+            }
+          }
         }
         const entry=this.pendingSave;
         revision=await this.acceptSave(entry,await this.api.command(copy(entry.envelope)));

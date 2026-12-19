@@ -360,8 +360,11 @@ The browser client (`web/opening.mjs`, `web/opening-view.mjs`,
   pending save, including any new operation on a later revision. On load,
   it replays an unconfirmed save from the current authority with its original
   operation ID before saving newer writing. This also covers typing back to
-  the previously saved text while a change is in flight. Background reads
-  follow Core without scheduling another tab's device writing. If the opening is already
+  the previously saved text while a change is in flight. If the device
+  cannot store the request, Web can still save online when it confirms
+  there is no local row that could later replay old text. Background reads
+  follow Core without scheduling another tab's device writing.
+  If the opening is already
   published or discarded, the writing stays visible as leftover until the
   person removes it. Rows written before the lost save was kept omit it.
 - A save whose answer was lost is re-sent with the same operation ID before

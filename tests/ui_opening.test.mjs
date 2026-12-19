@@ -287,6 +287,27 @@ test('after a restore an older or missing opening accepts the pending device wri
   }
 });
 
+test('a storage fault cannot leave a text-only copy behind a confirmed online save',async()=>{
+  const h=harness(),d=h.draft();await d.load();d.edit({title:'T'});await d.save();
+  d.edit({body:'Local words'});await d.persisting;
+  assert.equal(h.store.rows.get('o1').save,null);
+  h.store.fail='Device full';
+  await d.save();await d.save();
+  assert.equal(d.status,'Not saved yet');assert.match(d.notice,/Device full/);assert.equal(d.pendingSave,null);
+  assert.equal(h.commands('opening.save').length,1);
+  assert.equal(h.core.openings.get('o1').body,'');
+  h.store.fail=null;await d.save();assert.equal(d.status,'Saved');assert.equal(h.store.rows.size,0);
+  const phone=harness({core:h.core}).draft();await phone.load();phone.edit({body:'Phone'});await phone.save();
+  const next=h.draft();await next.load();await h.timers.fire();assert.equal(next.writing.body,'Phone');
+  // Without a surviving row, unavailable local storage still permits online saving.
+  h.store.fail='Device full';next.edit({body:'Online'});await next.save();
+  assert.equal(h.core.openings.get('o1').body,'Online');assert.equal(next.status,'Saved');
+  h.store.get=async()=>{throw Error('Device unavailable');};
+  next.edit({body:'Uncertain device copy'});await next.save();
+  assert.equal(h.core.openings.get('o1').body,'Online');assert.equal(next.status,'Not saved yet');
+  assert.equal(next.unprotected,true);assert.match(next.device,/keep this page open/);
+});
+
 test('a delayed follow cannot roll back a later save, and a lost receipt cannot replace newer writing',async()=>{
   const h=harness(),d=h.draft();await d.load();d.edit({title:'T'});await d.save();
   const phone=harness({core:h.core}).draft();await phone.load();
