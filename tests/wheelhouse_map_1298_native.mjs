@@ -8,7 +8,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
-const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-map.mjs', 'wheelhouse.css', 'app.mjs']);
+const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-map.mjs', 'wheelhouse.css', 'team-page.css', 'app.mjs']);
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
@@ -134,20 +134,71 @@ try {
       assert.equal(await more.textContent(), '+3 in Dossiers');
       assert.equal(await tiles.count(), 9);
       assert.equal(await grid.locator('[data-size=large]').count(), 1);
-      const background = el => getComputedStyle(el).backgroundColor;
-      assert.notEqual(await waiting.evaluate(background), await tile(working).evaluate(background));
-      if (look === 'black') assert.equal(await tile(working).evaluate(background), 'rgb(11, 11, 11)');
-      assert.equal(await grid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), phone ? 4 : 6);
-      assert.ok(await grid.evaluate(el => [el, el.closest('.wheelhouse')].every(box => box.scrollWidth <= box.clientWidth + 1)));
-      const layout = await line.evaluate(el => {
-        const style = getComputedStyle(el);
-        return { size: style.fontSize, clamp: style.webkitLineClamp,
-          lines: Math.round(el.getBoundingClientRect().height / parseFloat(style.lineHeight)) };
+      // Live refills replace the map. Read the mounted tiles together so
+      // WebKit never measures an old element after it has been detached.
+      const layout = await page.evaluate(({ working, waiting }) => {
+        const one = (root, selector) => {
+          const matches = root.querySelectorAll(selector);
+          if (matches.length !== 1) throw new Error(`Expected one ${selector}, found ${matches.length}`);
+          return matches[0];
+        };
+        const map = one(document, '#messages .wheelhouse .wh-map');
+        const find = id => one(map, '[data-wh-focus="tile-' + id + '"]');
+        const work = find(working), ask = find(waiting);
+        const stage = one(work, '.wh-tile-stage'), style = getComputedStyle(stage);
+        return {
+          work: getComputedStyle(work).backgroundColor, ask: getComputedStyle(ask).backgroundColor,
+          columns: getComputedStyle(map).gridTemplateColumns.split(' ').length,
+          fits: [map, map.closest('.wheelhouse')].every(box => box.scrollWidth <= box.clientWidth + 1),
+          stage: { size: style.fontSize, clamp: style.webkitLineClamp,
+            lines: Math.round(stage.getBoundingClientRect().height / parseFloat(style.lineHeight)) },
+          question: getComputedStyle(one(ask, '.wh-tile-stage')).whiteSpace,
+        };
+      }, { working, waiting: question.message_id });
+      assert.notEqual(layout.ask, layout.work);
+      if (look === 'black') assert.equal(layout.work, 'rgb(11, 11, 11)');
+      assert.equal(layout.columns, phone ? 4 : 6);
+      assert.ok(layout.fits);
+      assert.deepEqual(layout.stage, { size: '12px', clamp: '2', lines: 2 });
+      assert.equal(layout.question, 'nowrap');
+      // Sticky positioning takes effect before the pin observer runs. Sample
+      // in the scroll task itself, even if the next screenshot catches up.
+      const pinned = page.locator('.topic-header-bar[data-phone][data-pinned]');
+      if (phone) {
+        // Let the return from the question dossier finish before scrolling.
+        await page.evaluate(async () => {
+          window.scrollTo({ top: 0, behavior: 'instant' });
+          for (let i = 0; i < 5; ++i) await new Promise(requestAnimationFrame);
+        });
+        await pinned.waitFor({ state: 'detached' });
+      }
+      const firstFrame = await card.evaluate(el => {
+        el.scrollIntoView({ block: 'end' });
+        const bar = document.querySelector('.topic-header-bar[data-phone]');
+        return bar && getComputedStyle(bar).backgroundColor;
       });
-      assert.deepEqual(layout, { size: '12px', clamp: '2', lines: 2 });
-      assert.equal(await waiting.locator('.wh-tile-stage').evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
-      await card.evaluate(el => el.scrollIntoView({ block: 'end' }));
       await shot('map');
+      if (phone) {
+        assert.match(firstFrame, /^rgb\(/, 'the sticky phone bar is opaque on the first map frame');
+        await pinned.waitFor();
+        assert.match(await pinned.evaluate(el => getComputedStyle(el).backgroundColor), /^rgb\(/, 'the settled bar stays opaque');
+        await shot('pinned');
+        const wait = card.locator('.wh-wait');
+        await wait.evaluate(el => el.scrollIntoView({ block: 'start' }));
+        const header = await pinned.boundingBox();
+        assert.ok(Math.abs(header.y) <= 1, 'phone bar stays at the top');
+        const prompt = await wait.locator('.wh-question').boundingBox();
+        assert.ok(prompt.y >= header.y + header.height, 'question clears the pinned bar');
+        const answers = wait.locator('.wh-actions').getByRole('button');
+        assert.equal(await answers.count(), 3);
+        for (const button of await answers.all()) {
+          const box = await button.boundingBox();
+          assert.ok(box.y >= header.y + header.height && box.y + box.height <= page.viewportSize().height);
+          await button.tap({ trial: true });
+        }
+        assert.ok((await grid.boundingBox()).y < page.viewportSize().height, 'map in view with the answers');
+        await shot('answers');
+      }
       await mark(false);
       await tile(working).locator('.wh-tile-dot').waitFor({ state: 'detached' });
       assert.equal(await tile(working).locator('.wh-tile-meta').textContent(), '1 · 6 min');

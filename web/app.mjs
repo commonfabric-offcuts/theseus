@@ -26,6 +26,7 @@ import { railDensity } from './rail-density.mjs';
 import { railPrefs } from './rail-prefs.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { CardReplies } from './card-replies.mjs';
+import { replyPill } from './reply-pill.mjs';
 import { CoverAsks } from './cover-ask.mjs';
 import { holdsWriting, noWriting, written, WRITING_FIELDS } from './editor.mjs';
 import { same } from './cleanup.mjs';
@@ -6784,7 +6785,7 @@ async function openMessageReader(id, card) {
   const fromCardReply = cardReplies?.from(id) ?? false;
   return openSource({ kind: 'message', id }, card, marks.capture(id), 'reply', null, { fromCardReply });
 }
-async function replyInCard(id, card, timing = beginTiming('reply_open')) {
+async function replyInCard(id, card, timing = beginTiming('reply_open'), opener = null) {
   const center = stackFeed?.singleDossierWorkflow?.view;
   if (center?.enabled && center.root === id) inline?.chooseKind('dossier-reply');
   const request = ++cardReplyRequest, readerRequest = opening;
@@ -6795,7 +6796,7 @@ async function replyInCard(id, card, timing = beginTiming('reply_open')) {
   const act = marks.capture(id);
   clearVisitNew(id);
   let p;
-  try { p = await (timing ? cardReplies.open(id, card, { timing }) : cardReplies.open(id, card)); }
+  try { p = await (timing || opener ? cardReplies.open(id, card, { timing, opener }) : cardReplies.open(id, card)); }
   catch {
     // The Reader can show a source refusal alongside authorized kept writing.
     // An old failed click must not replace a newer card or Reader opening.
@@ -11840,7 +11841,7 @@ async function initialize() {
     },
     navigate: () => releaseTopArrivals(),
     reply: (id, card) => run(() => replyMessage(id, card)),
-    inlineReply: (id, card) => run(() => replyInCard(id, card)),
+    inlineReply: (id, card) => run(() => replyInCard(id, card, undefined, replyPill(card))),
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)),
     // A thumbs-up on a reply deals with its stack up to it (stack-feed.mjs).
     // What Theseus answered without taking a card's 👍 or answer is said with its card (stack-feed.mjs notTaken).
