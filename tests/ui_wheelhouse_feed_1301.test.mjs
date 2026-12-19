@@ -7,19 +7,23 @@ test('the Feed strip needs only the summary and counts only waits for this reade
   const reads = [];
   const mine = { message_id: 'mine', actor_id: 'r' }, hidden = { ...mine, withheld: true, message_id: 'hidden' };
   const pulse = { headline: 'The bridge is open.' }, activity = { capped: true };
+  const refresh = { pending: true }, heartbeat = { cadence: 'hand', revision: 2 };
   const result = await readWheelhouse({ viewer: 'r', topicId: 'a', compact: true, current: () => true,
     read: async (name, args) => {
       reads.push([name, args]);
-      return { topic_id: 'a', pulse, activity, asks: [mine, { ...mine, checking: true }, { actor_id: 'b' }, hidden], course: [{ title: 'Survey' }] };
+      return { topic_id: 'a', pulse, refresh, heartbeat, activity, asks: [mine, { ...mine, checking: true }, { actor_id: 'b' }, hidden], course: [{ title: 'Survey' }], tiles: [{ root_id: 'map' }] };
     } });
   assert.deepEqual(reads, [['topic_pulse', { topic_id: 'a' }]]);
-  assert.deepEqual(result, { pulse, activity, asks: [mine, hidden] });
+  assert.deepEqual(result, { pulse, refresh, heartbeat, activity, asks: [mine, hidden] });
+  const empty = await readWheelhouse({ viewer: 'r', topicId: 'a', compact: true, current: () => true,
+    read: async () => ({ topic_id: 'a', pulse: null, refresh, heartbeat }) });
+  assert.deepEqual(empty, { pulse: null, refresh, heartbeat });
 });
 
 test('duplicate Feed notifications share a visit and a late summary cannot paint after a mode switch', async () => {
   let finish, reads = 0, paints = 0;
   const wheelhouse = new TopicWheelhouse({ topicId: 'a', bootstrap: { instance_id: 'demo', actor: 'r',
-    authority: { authority_epoch: 1 } }, current: feed => feed, context: () => { paints++; },
+    authority: { authority_epoch: 1 } }, authority: () => ({ authority_epoch: 1 }), current: feed => feed, context: () => { paints++; },
     read: () => { reads++; return new Promise(resolve => { finish = resolve; }); } });
   const host = { isConnected: true, childNodes: [] };
   wheelhouse.showFeed(host);
@@ -76,7 +80,7 @@ test('a complete Feed rail still needs exact question counts when one dossier ha
 test('a rejected background read cannot cancel a newer request to open the whole card', async () => {
   let reject, reads = 0;
   const wheelhouse = new TopicWheelhouse({ topicId: 'a', bootstrap: { instance_id: 'demo', actor: 'r',
-    authority: { authority_epoch: 1 } }, current: feed => feed,
+    authority: { authority_epoch: 1 } }, authority: () => ({ authority_epoch: 1 }), current: feed => feed,
     read: () => { reads++; return new Promise((_, fail) => { reject = fail; }); } });
   wheelhouse.showFeed({ isConnected: true, childNodes: [] });
   wheelhouse.card = { classList: { contains: () => true }, remove() {} };
@@ -88,4 +92,33 @@ test('a rejected background read cannot cancel a newer request to open the whole
   assert.equal(wheelhouse.visit.expanded, true);
   wheelhouse.clear();
   reject(Error('Left Feed'));
+});
+
+test('a failed expansion rereads the strip after a concurrent Update now settles', async () => {
+  const authority = { authority_id: 'owner', authority_epoch: 1 };
+  const reads = [];
+  let rejectUpdate;
+  const wheelhouse = new TopicWheelhouse({
+    topicId: 'a', bootstrap: { instance_id: 'demo', actor: 'r', authority },
+    authority: () => authority, current: feed => feed, context: () => ({}), status() {},
+    command: () => new Promise((_, reject) => { rejectUpdate = reject; }),
+    read: async name => {
+      reads.push(name);
+      if (name === 'releases') return { items: [] };
+      if (!wheelhouse.visit.expanded) wheelhouse.clear(); // Stop before painting the recovered strip.
+      return { topic_id: 'a', pulse: { revision: 1 }, refresh: { pending: false }, asks: [], activity: { end_ms: 1 } };
+    },
+    feedRows: async () => { throw Error('Map unavailable'); },
+  });
+  const button = { setAttribute() {} };
+  wheelhouse.visit = { feed: true, expanded: false, host: { isConnected: true } };
+  wheelhouse.card = { classList: { contains: name => name === 'wh-compact' }, remove() {},
+    querySelector: () => ({ removeAttribute() {} }) };
+  const sending = wheelhouse.update(button, 1, () => true, authority);
+  wheelhouse.visit.expanded = true;
+  wheelhouse.refresh();
+  rejectUpdate(Error('Offline'));
+  await sending;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reads, ['topic_pulse', 'releases', 'topic_pulse', 'releases', 'topic_pulse']);
 });

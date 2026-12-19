@@ -1130,6 +1130,8 @@ VIEW_PATHS = {
 }
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
+    "aim_next/pulse_cadence.py": ("the last sequence is an internal watermark only. A refresh requires a public, "
+                                  "active message outside its hold. No message or watermark is projected", 2),
     "aim_next/topic_pulse.py": ("VISIBLE and recipient check before the activity cap, visible effective parents "
                                 "for births, no projection of the old cutoff row, visible messages and parents before the Course limit", 4),
     "aim_next/team.py": ("card topic reads recheck topic access and choose public, visible posts before the page limit; excerpts use only selected sequence IDs; last-writing and delivery holds use readable public messages; captured delivery range fences private or unreadable hosted turns", 7),

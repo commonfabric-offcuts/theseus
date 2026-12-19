@@ -45,7 +45,8 @@ try {
     const posts = [];
     for (const body of ['Camping permits', 'Road closures', 'First aid', 'Base camp', 'Signage',
       'Fire watch', 'Maintenance', 'Volunteer training', 'Trail surveys', 'Bridge repairs', 'Ranger schedule']) {
-      const post = await commit({ method: 'agent_message', sender: 'person', topic_id: topic, whole_topic: true, read: true, body });
+      const post = await commit({ method: 'agent_message', sender: 'person', topic_id: topic, whole_topic: true,
+        at_ms: Date.now() - (90 - posts.length * 6) * 60_000, read: true, body });
       posts.push(post);
     }
     // The topic also has a conversation. Keep the first of our eleven
@@ -56,9 +57,11 @@ try {
       args: { through: closed.seq, clear_new: true } });
     const working = posts.at(-2).message_id;
     const reply = await commit({ method: 'agent_message', sender: agent, topic_id: topic, read: true,
-      body: 'The new decking arrived.', reply_to: working, reply_without_quote: 'A delivery update.' });
+      at_ms: Date.now() - 6 * 60_000, body: 'The new decking arrived.', reply_to: working, reply_without_quote: 'A delivery update.' });
+    const status = 'Checking the eastern approach before reopening the footbridge';
     await commit({ method: 'stack_act', sender: agent, kind: 'stack.cover', message_id: working,
-      args: { nature: 'Tracking', stands: 'Repairing the bridge', sections: { what: 'Check the eastern approach.' }, waiting: [] } });
+      args: { nature: 'Tracking', stands: 'Repairing the bridge',
+        sections: { how: `| Slot | Work |\n| --- | --- |\n| Now | ${status} |\n| Next | Reopen the trail |` }, waiting: [] } });
     await commit({ method: 'agent_pulse', sender: agent, topic_id: topic, revision: 0, args: {
       headline: 'Trail crews are replacing the footbridge before the weekend.',
       moves: [{ root_id: working, words: 'The new decking arrived.' }] } });
@@ -90,7 +93,11 @@ try {
       // should require looking up messages for individual tiles.
       assert.ok(reads.some(read => read.name === 'topic_pulse'));
       assert.deepEqual(reads.filter(read => read.name === 'topic_messages' && read.args.message_ids), []);
-      assert.equal(await tile(working).locator('.wh-tile-stage').textContent(), 'Working');
+      const line = tile(working).locator('.wh-tile-stage');
+      assert.equal(await line.textContent(), status);
+      assert.equal(await tile(working).locator('.wh-tile-meta').textContent(), '1 · 6 min');
+      assert.match(await tile(working).getAttribute('aria-label'), /1 reply · Last activity 6 min ago/);
+      assert.match(await tile(posts.at(-1).message_id).locator('.wh-tile-meta').textContent(), /^0 · 30 min$/);
       assert.notEqual(await tile(working).evaluate(el => getComputedStyle(el).boxShadow), 'none');
       await tile(working).focus();
       await commit({ method: 'stack_act', kind: 'stack.name', sender: actor, message_id: working, args: { name: 'Footbridge repair' } });
@@ -111,7 +118,8 @@ try {
       };
       await mark(true);
       await tile(working).locator('.wh-tile-dot').waitFor();
-      assert.equal(await tile(working).locator('.wh-tile-meta').textContent(), '1 unread');
+      assert.equal(await tile(working).locator('.wh-tile-meta').textContent(), '1 · 6 min');
+      assert.match(await tile(working).getAttribute('aria-label'), /1 unread/);
       const text = 'Which trail should reopen first?';
       const question = await commit({ method: 'agent_message', sender: agent, topic_id: topic, body: text,
         whole_topic: true, read: false, post_args: { intent: 'ask', addressees: [actor],
@@ -131,11 +139,19 @@ try {
       if (look === 'black') assert.equal(await tile(working).evaluate(background), 'rgb(11, 11, 11)');
       assert.equal(await grid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), phone ? 4 : 6);
       assert.ok(await grid.evaluate(el => [el, el.closest('.wheelhouse')].every(box => box.scrollWidth <= box.clientWidth + 1)));
+      const layout = await line.evaluate(el => {
+        const style = getComputedStyle(el);
+        return { size: style.fontSize, clamp: style.webkitLineClamp,
+          lines: Math.round(el.getBoundingClientRect().height / parseFloat(style.lineHeight)) };
+      });
+      assert.deepEqual(layout, { size: '12px', clamp: '2', lines: 2 });
+      assert.equal(await waiting.locator('.wh-tile-stage').evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
       await card.evaluate(el => el.scrollIntoView({ block: 'end' }));
       await shot('map');
       await mark(false);
       await tile(working).locator('.wh-tile-dot').waitFor({ state: 'detached' });
-      assert.equal(await tile(working).locator('.wh-tile-meta').textContent(), '');
+      assert.equal(await tile(working).locator('.wh-tile-meta').textContent(), '1 · 6 min');
+      assert.doesNotMatch(await tile(working).getAttribute('aria-label'), /unread/);
       assert.doesNotMatch(await grid.innerText(), /\b0 unread\b/);
       await press(more);
       await page.locator('#open-dossiers-popup[open]').waitFor();

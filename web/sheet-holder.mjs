@@ -20,4 +20,28 @@ export function holdPlace(dialog) {
   }
   Object.assign(holder.style, { height: `${dialog.getBoundingClientRect().height}px`, marginTop: style.marginTop, marginBottom: style.marginBottom });
   dialog.before(holder);
+  // A phone sheet can grow after opening, for example as the field grows.
+  // The last card must still scroll clear of the whole sheet.
+  const feed = dialog.parentElement, view = doc.defaultView;
+  if (feed && view.ResizeObserver) {
+    // Leave More and any older cards in place. Count the holder as bottom
+    // space only if there is no content below it.
+    let frame;
+    const measure = () => {
+      frame = null;
+      const box = holder.getBoundingClientRect();
+      const held = box.bottom >= feed.getBoundingClientRect().bottom - 1
+        ? box.height + parseFloat(holder.style.marginTop) : 0;
+      const tail = dialog.getBoundingClientRect().height - held + 'px';
+      if (feed.style.getPropertyValue('--phone-sheet-tail') !== tail) feed.style.setProperty('--phone-sheet-tail', tail);
+    };
+    const size = new view.ResizeObserver(() => { frame ??= view.requestAnimationFrame(measure); });
+    size.observe(dialog, { box: 'border-box' });
+    size.observe(feed);
+    dialog.addEventListener('close', () => {
+      size.disconnect();
+      if (frame != null) view.cancelAnimationFrame(frame);
+      feed.style.removeProperty('--phone-sheet-tail');
+    }, { once: true });
+  }
 }

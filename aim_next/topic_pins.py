@@ -97,6 +97,7 @@ def _reply_counts(db, actor, branches, unread):
         _PIN_MEMBERS +
         ", unread(id,amount) AS MATERIALIZED (SELECT key,value FROM json_each(:unread)) "
         "SELECT p.branch,count(CASE WHEN m.id<>p.branch AND r.kind IS NOT 'unsent' THEN 1 END) AS replies,"
+        "max(CASE WHEN r.kind IS NOT 'unsent' THEN m.sent_ms END) AS last_ms,"
         "sum(CASE WHEN m.id<>p.branch AND r.kind IS NOT 'unsent' THEN coalesce(u.amount,0) ELSE 0 END) AS unread,"
         "max(CASE WHEN " + ARCHIVE_RETURN.replace(":through", "p.through")
         + " THEN 1 ELSE 0 END) AS reopened "
