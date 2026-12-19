@@ -91,18 +91,27 @@ function positionTray(tray, doc, host) {
     // A reload row can be wider than the For you panel or the dialog.
     const fitRight = edge => update ? Math.min(edge, win.innerWidth - inset - tray.offsetWidth) : edge;
     const reload = update && phone.matches && sheet && (!local || host === sheet);
-    reserve(reload ? (local ? feed : sheet) : null, reload ? height() + 2 * gap : 0);
+    const raised = local && reload;
+    const visibleTop = win.visualViewport?.offsetTop ?? 0;
     const visibleBottom = win.visualViewport
       ? Math.round(win.visualViewport.offsetTop) + Math.round(win.visualViewport.height) : win.innerHeight;
+    // Leave the 9rem writing box intact. On very short screens wait until
+    // the row fits below the pinned bar with room for the feed footer.
+    const bar = raised && doc.querySelector('.topic-header-bar[data-pinned]');
+    const clearTop = bar ? Math.max(visibleTop, bar.getBoundingClientRect().bottom) + 2 * inset : visibleTop;
+    const defer = raised && visibleBottom - host.getBoundingClientRect().height - gap - clearTop < update.offsetHeight;
+    tray.toggleAttribute('data-defer-reload', !!defer);
+    // Retain the measured height for the composer while deferred, without
+    // reserving an invisible row at the end of the feed.
+    reserve(reload ? (raised && !defer ? feed : sheet) : null, reload ? height() + 2 * gap : 0);
     const placeAbove = (box, edge) => {
       // The open phone sheet is fixed to the visible bottom. WebKit can
       // still report its old scroll offset while the feed gets shorter after
       // a keyboard pan. Match the rounded viewport used by trackKeyboard.
-      const raised = local && reload;
       const above = (raised ? visibleBottom - box.height : box.top) - gap;
       // Above the raised sheet the top inset is optional. If several
       // notices need to scroll, keep their scrollport outside the writing.
-      const room = above - (win.visualViewport?.offsetTop ?? 0) - (raised ? 0 : inset);
+      const room = above - visibleTop - (raised ? 0 : inset);
       if (!box.height || (raised ? room <= 0 : room < height()) || (reload && above > visibleBottom)) return false;
       placeAt(edge, win.innerHeight - above, room);
       return true;

@@ -2315,16 +2315,18 @@ html[data-things-open] body>.message-menu-list{z-index:26}
     margin-top:calc(max(2rem,var(--phone-notice-room,0px)) + var(--arrival-room,0px));
   }
   /* Keep the footer scrollable between the pinned header and the notice,
-     even when the keyboard leaves very little space. On the shortest
-     screens keep one row of the scrollable composer visible. */
+     even when the keyboard leaves very little space. */
   #new-message-sheet[open]:has(> .toast-tray > [data-reload]) > #inline-composer {
-    --pencil-height-limit:max(4.5rem,calc(var(--vv-height,100dvh) - var(--phone-notice-room,0px) - var(--topic-bar-clearance,3rem) - 3rem));
+    --pencil-height-limit:max(9rem,calc(var(--vv-height,100dvh) - var(--phone-notice-room,0px) - var(--topic-bar-clearance,3rem) - 3rem));
     max-height:var(--pencil-height-limit);
   }
   #messages:has(> #new-message-sheet[open]) {
     margin-block-end:max(0px,calc(var(--phone-sheet-tail,0px) + var(--phone-notice-room,0px)
       + 100dvh - var(--vv-height,100dvh) - var(--vv-top,0px)));
   }
+  /* Keep the reload row measurable so the same offer can return on resize. */
+  .toast-tray[data-defer-reload] > [data-reload] { visibility:hidden; }
+  .toast-tray[data-defer-reload]:has(> [data-reload]:only-child) { pointer-events:none; }
   .toast-tray { justify-items:stretch; }
   .toast-tray:not([data-local]):has(> [data-reload]) {
     bottom:var(--toast-bottom,calc(4rem + env(safe-area-inset-bottom)));

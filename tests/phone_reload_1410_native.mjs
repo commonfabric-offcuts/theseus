@@ -70,7 +70,7 @@ try {
     const measure = async (name, reload, width = 390) => {
       phase = name;
       await settle();
-      const writing = await sheet.boundingBox(), card = await last.boundingBox(), row = await notice.count() ? await notice.boundingBox() : null;
+      const writing = await sheet.boundingBox(), card = await last.boundingBox(), row = await notice.isVisible() ? await notice.boundingBox() : null;
       console.log(look, phase, width, JSON.stringify({ writing, card, row }));
       assert.equal(!!row, reload);
       if (reload) {
@@ -145,7 +145,7 @@ try {
     // Pan twice at the bottom of the feed. The shorter scroll range can
     // move the page while WebKit is placing the fixed sheet and notice.
     const pan = [[512, 0, 'resize'], [512, 34, 'scroll']];
-    for (const [height, offsetTop, event] of [...pan, ...pan, [320, 0, 'resize'], [220, 0, 'resize'], [844, 0, 'resize']]) {
+    for (const [height, offsetTop, event] of [...pan, ...pan, [320, 0, 'resize'], [220, 0, 'resize'], [320, 0, 'resize'], [220, 0, 'resize'], [512, 0, 'resize'], [844, 0, 'resize']]) {
       await page.evaluate(({ height, offsetTop, event }) => {
         Object.defineProperties(visualViewport, {
           height: { configurable: true, value: height }, offsetTop: { configurable: true, value: offsetTop },
@@ -156,9 +156,12 @@ try {
         for (let i = 0; i < 60; i++) {
           await new Promise(requestAnimationFrame);
           const box = document.querySelector('#new-message-sheet').getBoundingClientRect();
-          const toast = document.querySelector('.connection-toast').getBoundingClientRect();
-          if (Math.abs(box.bottom - visualViewport.offsetTop - visualViewport.height) < 1 &&
-              Math.abs(box.top - toast.bottom - 8) < 1 && toast.top >= visualViewport.offsetTop) return true;
+          const offer = document.querySelector('.connection-toast');
+          const toast = offer.getBoundingClientRect();
+          if (Math.abs(box.bottom - visualViewport.offsetTop - visualViewport.height) >= 1) continue;
+          const deferred = getComputedStyle(offer).visibility === 'hidden';
+          if (visualViewport.height === 220 ? deferred && box.height >= 144 :
+              !deferred && Math.abs(box.top - toast.bottom - 8) < 1 && toast.top >= visualViewport.offsetTop) return true;
         }
         return false;
       });
@@ -172,32 +175,24 @@ try {
         await settle();
         assert.ok((await last.boundingBox()).y >= top, 'footer clears the pinned header');
       }
-      await measure('keyboard-' + height + '-' + offsetTop, true);
+      await measure('keyboard-' + height + '-' + offsetTop, height !== 220);
       if (height === 220) {
-        // Both rows of writing controls must still scroll into reach.
-        for (const selector of ['#inline-send', '#inline-writing-body']) {
-          const control = sheet.locator(selector);
-          await control.evaluate(el => el.scrollIntoView({ block: 'center' }));
-          await settle();
-          assert.ok(await control.evaluate(el => {
-            const r = el.getBoundingClientRect(), box = el.closest('dialog').getBoundingClientRect();
-            const y = (Math.max(box.top, r.top) + Math.min(box.bottom, r.bottom)) / 2;
-            return el.contains(document.elementFromPoint(r.left + r.width / 2, y));
-          }), selector + ' scrolls into reach');
-        }
-        // Reproduce the former 9rem floor. The row fits above the sheet
-        // only when the tray can use the last few pixels of top inset.
-        const composer = sheet.locator('#inline-composer');
-        await composer.evaluate(el => el.style.setProperty('--pencil-height-limit', '9rem'));
-        await settle();
-        const box = await sheet.boundingBox(), row = await notice.boundingBox();
-        assert.ok(row.y >= 0 && row.y < 16 && Math.abs(box.y - row.y - row.height - 8) < 1);
+        assert.ok(await notice.isHidden(), 'the update waits while writing needs the space');
+        assert.equal(await sheet.getByRole('button', { name: 'Reload', exact: true }).count(), 0);
+        assert.ok(await sheet.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          return ['#inline-send', '#inline-writing-body'].every(selector => {
+            const control = el.querySelector(selector), r = control.getBoundingClientRect();
+            return r.top >= box.top && r.bottom <= box.bottom &&
+              control.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+          });
+        }), 'Send and the draft are in reach together without scrolling the composer');
+      } else {
         assert.ok(await notice.evaluate(el => [...el.querySelectorAll('a,button')].every(control => {
           const r = control.getBoundingClientRect();
-          return r.height >= 44 && [r.top + 1, r.bottom - 1].every(y =>
+          return [r.top + 1, r.bottom - 1].every(y =>
             control.contains(document.elementFromPoint(r.left + r.width / 2, y)));
-        })), 'the tray exposes the full height of every reload action');
-        await composer.evaluate(el => el.style.removeProperty('--pencil-height-limit'));
+        })), 'the full height of every reload action is reachable');
       }
     }
     await notice.getByRole('button', { name: 'Dismiss update notice' }).tap();
