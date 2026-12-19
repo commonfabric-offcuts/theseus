@@ -1659,7 +1659,9 @@ a.topic-header-tab { text-decoration: none; }
   font-variant-numeric: tabular-nums;
 }
 .topic-knowledge-count[hidden] { display: none; }
-:is(.topic-knowledge, .wiki-filing) {
+/* Links reuse the dark Knowledge palette in Black on either system appearance. */
+:is(.topic-knowledge, .wiki-filing),
+:root[data-look=black] .knowledge-resources .things-sec[data-key=previews] {
   --knowledge-ink: #ebe6de;
   --knowledge-muted: #a29d94;
   --knowledge-paper: #171d20;
@@ -2045,6 +2047,9 @@ dialog.wiki-filing {
 .knowledge-resources .things-sec {
   margin: 0; padding: .25rem .7rem .4rem; min-inline-size: 0;
   border: 1px solid var(--knowledge-line); border-radius: .625rem; background: var(--knowledge-paper);
+}
+:root[data-look=black] .knowledge-resources .things-sec[data-key=previews] {
+  color: var(--knowledge-ink);
 }
 /* Knowledge borrows the rail's controls, but the cards and their phone
    selection bar sit on paper even when the surrounding page is dark. */
