@@ -55,11 +55,11 @@ export function cardPaletteParts(items, { reader = false } = {}) {
       groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
       groupRows(pick(['pin-message', ...quote.choices.keys(), 'File to wiki…']), [readerPin, quote]),
       groupRows(pick([...layout.choices.keys()]), [layout]),
-      pick(['Quote selection', 'Discarded reply drafts', 'Withdraw question']),
+      pick(['Quote selection', 'Withdraw question']),
     ] : [
       groupRows(pick(['open-reader']), [open]),
       groupRows(pick(['File to wiki…', 'pin-message', ...quote.choices.keys(), 'split']), [quote]),
-      pick(['Show full message', 'Discarded reply drafts', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
+      pick(['Show full message', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
     ],
     keys: reader ? pick(readerKeys.flatMap(([, keys]) => keys)) : [], link: null, danger: [],
   };

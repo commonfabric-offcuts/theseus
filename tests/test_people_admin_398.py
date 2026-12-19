@@ -132,6 +132,31 @@ class PeopleAdminCase(unittest.TestCase):
             self.assertEqual(self.http("/api/bootstrap", session=first)[0], 401)
             self.assertEqual(self.http("/api/bootstrap", session=other_key)[0], 401)
 
+    def test_new_people_start_in_one_dossier_without_changing_existing_preferences(self):
+        field = "steady_dossier_order"
+        owner = self.signed("owner", 7)
+        existing = self.signed("alice", 8)
+        self.sql("DELETE FROM metadata WHERE key=?", (field + ":alice",))
+        enabled = {"enabled": True, "revision": 1}
+        disabled = {"enabled": False, "revision": 0}
+        change = dict(v=1, instance_id=self.store.instance_id, operation_id="existing-owner-one",
+                      kind="dossier_order.set", target={}, args={"enabled": True},
+                      expected={"authority": self.pin, "order_revision": 0})
+        self.command(change, owner)
+
+        register = self.envelope("register", "register-new-reader", args={"name": "New Reader"})
+        person = self.command(register, owner)["person"]
+        first = self.signed(person["id"], 9)
+        self.assertEqual(self.http("/api/bootstrap", session=first)[2][field], enabled)
+        self.assertEqual(self.http("/api/bootstrap", session=owner)[2][field], enabled)
+        self.assertEqual(self.http("/api/bootstrap", session=existing)[2][field], disabled)
+
+        self.command(dict(change, operation_id="new-reader-chooses-feed", args={"enabled": False},
+                          expected={"authority": self.pin, "order_revision": 1}), first)
+        self.assertEqual(self.command(register, owner)["person"], person)
+        self.assertEqual(self.http("/api/bootstrap", session=first)[2][field],
+                         {"enabled": False, "revision": 2})
+
     def test_add_is_atomic_and_names_are_unique_among_people(self):
         self.local.people_listener = None
         request = self.envelope("register", "no-people-origin", args={"name": "Never"})

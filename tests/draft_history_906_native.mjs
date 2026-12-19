@@ -32,7 +32,7 @@ try {
   }, { media_id: secondImage }, { media_revision: 0 });
   const attachments = [facts.media[0].id, secondImage, facts.media[1].id].map(id => ({ id }));
 
-  async function seedHistory(scope, key, words, files = []) {
+  async function sendOverDraft(scope, key, words, files = []) {
     const state = await api.view('editor_state', scope);
     const draft_id = state.draft?.id ?? 'draft-' + key;
     const saved = await command('draft.save', 'save-' + key, {
@@ -50,85 +50,43 @@ try {
 
   for (const [name, launcher, width] of [['desktop', chromium, 1280], ['phone', webkit, 390]]) {
     const source = await control({
-      method: 'agent_message', sender: 'person', whole_topic: true, body: 'Draft history ' + name,
+      method: 'agent_message', sender: 'person', whole_topic: true, body: 'Check the workshop notes on ' + name,
       operation_id: 'history-source-' + name
     });
     const id = source.result.message_id, scope = { source_ref: { kind: 'message', id }, topic_id: 't1' };
     const words = 'An earlier saved draft on ' + name;
-    await seedHistory(scope, name, words, attachments);
+    await sendOverDraft(scope, name, words, attachments);
     const browser = await launcher.launch({ executablePath: width === 1280 ? process.env.AIM_CHROME : process.env.AIM_WEBKIT });
     try {
-      const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: width === 390 });
+      const phone = width === 390;
+      const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: phone, isMobile: phone,
+        reducedMotion: 'reduce', colorScheme: phone ? 'dark' : 'light' });
+      await page.addInitScript(look => localStorage.setItem('theseus-look', look), phone ? 'black' : 'paper');
       page.setDefaultTimeout(12000);
       const readerURL = facts.origin + '/?topic=t1&message=' + id;
-      const history = async () => (await api.view('reply_draft_history', scope)).items;
-      const menu = page.locator('#reader[open] #reader-menu');
-      const menuEntry = page.getByRole('menuitem', { name: 'Discarded reply drafts' });
-      const dialog = page.getByRole('dialog', { name: 'Discarded reply drafts' });
-      const clear = dialog.getByRole('button', { name: 'Clear draft history for this topic' });
-      await page.goto(readerURL);
-      await menu.click();
-      await menuEntry.click();
-      await dialog.getByText(words, { exact: true }).waitFor();
-      const heading = dialog.getByRole('heading', { name: 'Discarded reply drafts' });
-      assert.deepEqual(await heading.evaluate(node => ({
-        focused: document.activeElement === node, outline: getComputedStyle(node).outlineStyle
-      })), { focused: true, outline: 'none' });
-      await dialog.getByText('2 images', { exact: true }).waitFor();
-      await dialog.getByText('document.html', { exact: true }).waitFor();
-      assert.ok(!(await dialog.textContent()).includes(attachments[0].id));
-      await page.screenshot({ path: join(out, name + '-history.png'), animations: 'disabled' });
-      await clear.click();
-      await dialog.getByRole('status').filter({ hasText: 'Draft history cleared' }).waitFor();
-      assert.deepEqual(await history(), []);
-      await page.screenshot({ path: join(out, name + '-cleared.png'), animations: 'disabled' });
-      await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
-      await dialog.getByText(words, { exact: true }).waitFor();
-      assert.equal((await history()).length, 1);
-      await clear.click();
-      await dialog.getByText('No saved drafts', { exact: true }).waitFor();
-      await dialog.getByRole('button', { name: 'Close comparison' }).click();
-      await menu.click();
-      await page.getByRole('menu', { name: 'This message' }).waitFor();
-      assert.equal(await menuEntry.count(), 0);
-      await page.goto(readerURL);
-      assert.deepEqual(await history(), []);
-      const later = 'A later replaced draft on ' + name;
-      await seedHistory(scope, name + '-later', later);
-      await page.goto(readerURL);
-      await menu.click();
-      await menuEntry.click();
-      await dialog.getByText(later, { exact: true }).waitFor();
-      assert.equal(await dialog.getByText(words, { exact: true }).count(), 0);
-
-      const clearOperations = [];
-      await page.route('**/api/command', async route => {
-        const command = route.request().postDataJSON();
-        if (command?.kind !== 'reply_draft_history.clear') { await route.continue(); return; }
-        clearOperations.push(command.operation_id);
-        if (clearOperations.length > 1) { await route.continue(); return; }
-        const response = await route.fetch();
-        assert.equal((await response.json()).status, 'committed');
-        await route.abort('failed');
+      const requests = [];
+      page.on('request', request => {
+        if (request.method() === 'POST' && /reply_draft_history|keep_discarded_reply/.test(request.postData() ?? ''))
+          requests.push(request.url());
       });
-      await clear.click();
-      await dialog.getByRole('status').waitFor();
-      await page.waitForFunction(() => !document.querySelector('#review-clear-history').disabled);
-      assert.equal(clearOperations.length, 1);
-      assert.deepEqual(await history(), []);
-      await dialog.getByRole('button', { name: 'Close comparison' }).click();
-      const newest = 'Draft replaced after a lost Clear receipt on ' + name;
-      await seedHistory(scope, name + '-after-lost-clear', newest);
-      await menu.click();
-      await menuEntry.click();
-      await dialog.getByText(newest, { exact: true }).waitFor();
-      assert.deepEqual(clearOperations, [clearOperations[0], clearOperations[0]]);
-      await clear.click();
-      await dialog.getByRole('status').filter({ hasText: 'Draft history cleared' }).waitFor();
-      assert.equal(clearOperations.length, 3);
-      assert.notEqual(clearOperations[2], clearOperations[0]);
-      assert.deepEqual(await history(), []);
-      console.log(name + ' passed attachment labels, Clear, Undo, expiry, later history, and a lost Clear receipt');
+      await page.goto(readerURL);
+      const field = page.locator('#reader[open] #writing-body');
+      await field.waitFor();
+      assert.equal(await field.inputValue(), '');
+      const opener = page.locator('#reader-menu');
+      if (phone) await opener.tap();
+      else await opener.click();
+      const menu = page.locator('#reader .reader-palette');
+      await menu.waitFor();
+      assert.equal(await menu.getByText('Discarded reply drafts').count(), 0);
+      assert.equal(await page.locator('#review-clear-history').count(), 0);
+      assert.equal(await page.getByText(words, { exact: true }).count(), 0);
+      await page.screenshot({ path: join(out, name + '-menu.png'), animations: 'disabled' });
+      const state = await api.view('editor_state', scope);
+      assert.deepEqual(state.draft.attachments, []);
+      assert.equal(Object.hasOwn(state.submissions, 'discarded_reply'), false);
+      assert.deepEqual(requests, []);
+      console.log(name + ' Reader menu and empty reply passed after sending over words and attachments');
     } finally {
       await browser.close();
     }

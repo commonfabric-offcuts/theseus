@@ -46,13 +46,31 @@ const answer = { topic_id: 'trail', activity: day, pulse: { revision: 1 }, asks:
   { actor_id: 'reader', message_id: 'hidden', withheld: true }] };
 
 test('no summary, wrong topic and superseded reads do not fan out into message or release reads', async () => {
-  for (const [data, current, expected] of [[{ ...answer, pulse: null }, true, { pulse: null }],
+  const refresh = { pending: true, requested_ms: 127 };
+  for (const [data, current, expected] of [[{ ...answer, pulse: null, refresh }, true, { pulse: null, refresh }],
     [{ ...answer, topic_id: 'elsewhere' }, true, null], [answer, false, null]]) {
     const result = await readWheelhouse({ ...options, current: () => current, read: async (name, args) => {
       assert.deepEqual([name, args], ['topic_pulse', { topic_id: 'trail' }]);
       return data;
     } });
     assert.deepEqual(result, expected);
+  }
+});
+
+test('Course preserves Core order, titles and missing count without requesting dossier records', async () => {
+  const course = Array.from({ length: 6 }, (_, i) => ({
+    root_id: 'd-' + i, title: 'Trail ' + i, next: 'Print map ' + i,
+    source: i < 2 ? 'wait' : 'next', waits_on: ['reader', 'other'][i] ?? null,
+  }));
+  for (const extra of [{ course, course_missing: 7 }, { course: [], course_missing: 1 }, {}]) {
+    const calls = [];
+    const result = await readWheelhouse({ ...options, read: async name => {
+      calls.push(name);
+      return name === 'topic_pulse' ? { ...answer, asks: [], ...extra } : { items: [] };
+    } });
+    assert.deepEqual(calls, ['topic_pulse', 'releases']);
+    assert.deepEqual(result.course, extra.course?.slice(0, 5) ?? []);
+    assert.equal(result.missing, extra.course_missing ?? 0);
   }
 });
 
@@ -123,4 +141,106 @@ test('live changes reach an off-page Wheelhouse Ask and invalidate an in-flight 
   card.visit = { pending: true };
   card.messageChanged('just arriving');
   assert.equal(refreshed, 2);
+});
+
+test('Wheelhouse retries the captured revision and operation, and never requests from a stale or closed card', async () => {
+  const authority = { authority_id: 'a', authority_epoch: 'one' };
+  const attempts = [], errors = [];
+  let readOnly = true;
+  const card = new TopicWheelhouse({ ...options, bootstrap: { instance_id: 'demo', actor: 'reader', authority },
+    context: () => ({ readOnly }), status: err => errors.push(err.message), authority: () => authority,
+    command: async request => {
+      attempts.push(structuredClone(request));
+      if (attempts.length === 1) throw Error('Lost answer.');
+      return { ...request, status: 'committed', recorded: true,
+        result: { topic_id: 'trail', revision: request.expected.pulse_revision } };
+    } });
+  const button = { setAttribute() {} };
+  await card.update(button, 0, () => true, authority);
+  readOnly = false;
+  await card.update(button, 0, () => false, authority);
+  assert.equal(attempts.length, 0);
+  const first = card.update(button, 0, () => true, authority);
+  await card.update(button, 0, () => true, authority);
+  await first;
+  assert.equal(attempts.length, 1);
+  assert.deepEqual(errors, ['Lost answer.']);
+  await card.update(button, 0, () => true, authority);
+  assert.deepEqual(attempts[1], attempts[0]);
+  assert.equal(attempts[0].kind, 'topic.pulse_refresh');
+  assert.deepEqual(attempts[0].target, { topic_id: 'trail' });
+  assert.deepEqual(attempts[0].expected, { pulse_revision: 0, authority });
+  await card.update(button, 1, () => true, authority);
+  assert.notEqual(attempts[2].operation_id, attempts[0].operation_id);
+  assert.equal(attempts[2].expected.pulse_revision, 1);
+});
+
+test('a confirmed Wheelhouse refusal leaves the same revision available for a fresh attempt', async () => {
+  const authority = { authority_id: 'a', authority_epoch: 'one' };
+  const attempts = [], errors = [];
+  const card = new TopicWheelhouse({ ...options, bootstrap: { instance_id: 'demo', actor: 'reader', authority },
+    context: () => ({}), status: err => errors.push(err.message), authority: () => authority,
+    command: async request => {
+      attempts.push(request.operation_id);
+      const error = { message: 'No writer is available.' };
+      const receipt = { ...request, recorded: true, status: 'rejected', error };
+      if (attempts.length === 1) throw Object.assign(Error(error.message), { details: receipt });
+      return receipt;
+    } });
+  for (let i = 0; i < 3; i++) await card.update({ setAttribute() {} }, 1, () => true, authority);
+  assert.equal(new Set(attempts).size, 3);
+  assert.deepEqual(errors, Array(3).fill('No writer is available.'));
+});
+
+test('an unconfirmed Wheelhouse update can start afresh only from a card read under the new authority', async () => {
+  const before = { authority_id: 'a', authority_epoch: 'one' };
+  const after = { ...before, authority_epoch: 'two' };
+  const attempts = [], errors = [];
+  let active = before, reads = 0;
+  const card = new TopicWheelhouse({ ...options, bootstrap: { instance_id: 'demo', actor: 'reader', authority: before },
+    context: () => ({}), status: err => errors.push(err.message), authority: () => active,
+    command: async request => {
+      attempts.push(request);
+      if (attempts.length === 1) throw Error('Lost answer.');
+      return { ...request, status: 'committed', recorded: true, result: { topic_id: 'trail', revision: 1 } };
+    } });
+  card.refresh = () => { reads++; };
+  const press = pin => card.update({ setAttribute() {} }, 1, options.current, pin);
+  await press(before);
+  active = after;
+  await press(before);
+  assert.equal(attempts.length, 1);
+  assert.equal(reads, 2);
+  await press(after);
+  assert.deepEqual(errors, ['Lost answer.']);
+  assert.deepEqual(attempts.map(request => request.expected.authority), [before, after]);
+  assert.notEqual(attempts[0].operation_id, attempts[1].operation_id);
+});
+
+test('only a matching recorded Wheelhouse revision conflict silently rereads an overtaking summary', async () => {
+  const authority = { authority_id: 'a', authority_epoch: 'one' };
+  const attempts = [], errors = [];
+  let reads = 0;
+  const card = new TopicWheelhouse({ ...options, bootstrap: { instance_id: 'demo', actor: 'reader', authority },
+    context: () => ({}), status: err => errors.push(err.message), authority: () => authority,
+    command: async request => {
+      attempts.push(request.operation_id);
+      const error = { code: 'REVISION_CONFLICT', message: 'Writing changed.' };
+      const receipt = { ...request, status: 'rejected', recorded: true, error };
+      if (attempts.length === 1) throw Object.assign(Error(error.message), { details: receipt });
+      if (attempts.length === 3) return { ...receipt, operation_id: 'another' };
+      if (attempts.length === 4) return { ...receipt, recorded: false };
+      return receipt;
+    } });
+  card.refresh = () => { reads++; };
+  const press = () => card.update({ setAttribute() {} }, 1, options.current, authority);
+  await press();
+  await press();
+  assert.equal(reads, 2);
+  assert.deepEqual(errors, []);
+  await press();
+  await press();
+  assert.deepEqual(errors, ['Writing changed.', 'Writing changed.']);
+  assert.equal(new Set(attempts).size, 3);
+  assert.equal(attempts[2], attempts[3]);
 });
