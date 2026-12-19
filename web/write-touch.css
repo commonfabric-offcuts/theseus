@@ -138,6 +138,9 @@
     textarea, select, [contenteditable]:not([contenteditable=false i]), .cover-ask-size
   ) {
     font-size: max(16px, var(--writing-size, 1em)) !important;
-    &:is(input:not([type=file], [type=image]), select, .message-edit-field) { min-height: 44px; }
+    &:is(input:not([type=file], [type=image]), .message-edit-field) { min-height: 44px; }
+    /* WebKit can paint a native single-line menu shorter than its min-height.
+       Override the compact chip height, leaving list boxes at their own size. */
+    &:is(select:not([multiple], [size]:not([size="1"]))) { height: 2.75rem !important; }
   }
 }

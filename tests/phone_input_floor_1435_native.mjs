@@ -50,11 +50,14 @@ try {
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [390, 1280]) for (const look of ['black', 'paper']) {
     const phone = width === 390;
-    const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
-    page.setDefaultTimeout(9000);
-    page.on('pageerror', error => failures.push(error.message));
-    await page.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+    const context = await browser.newContext({ viewport: { width, height: 844 }, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+    await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+    let page;
     const visit = async (route = 'topic=t1') => {
+      await page?.close();
+      page = await context.newPage();
+      page.setDefaultTimeout(9000);
+      page.on('pageerror', error => failures.push(error.message));
       await page.goto(origin + '/?' + route);
       await page.locator('body[data-ready=true]').waitFor();
     };
@@ -160,7 +163,7 @@ try {
       await page.screenshot({ path: join(output, 'error.png') });
       throw error;
     } finally {
-      await page.close();
+      await context.close();
     }
   }
   // Exercise each side of the media query independently, including Terminal's
