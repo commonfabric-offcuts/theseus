@@ -121,6 +121,23 @@ export class SingleDossierView {
     return this.workflow.next([{ root_id: first, unread: 1, unread_through: page.oldest_unread?.seq }]);
   }
 
+  // Unlike the eight held folders, the first Dock page has the real
+  // per-row question and unread indicators. A question here wins over
+  // every later row. New alone needs proof no later question can win.
+  firstPageRoot(answer, { explicit, saved, openingPage }) {
+    const rows = this.rows(this.dock.queueRows(answer.items, { firstPage: true }));
+    const preferred = explicit ?? saved?.root;
+    // Put-away may pass over a question but allow a newer reply to
+    // reappear as New. Ask the queue for questions alone on a prefix.
+    const questionsOnly = answer.next_cursor && !(openingPage?.commit_seq === answer.commit_seq &&
+      openingPage?.counts?.wait_counts?.questions === 0);
+    const root = preferred ?? this.workflow.next(questionsOnly ? rows.map(row => ({ ...row, unread: 0 })) : rows);
+    const choice = rows.find(row => row.root_id === root);
+    // A single notice may join a group at the end of the full list.
+    if (!choice || choice.kept || choice.notice) return null;
+    return root;
+  }
+
   openRestored(root, { still, serial, explicit, saved }) {
     const options = root === explicit ? { restore: false } : root === saved?.root ? { savedPlace: saved } : { focus: false };
     return this.open(root, { still, serial, ...options });

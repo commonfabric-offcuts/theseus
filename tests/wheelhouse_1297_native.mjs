@@ -328,19 +328,22 @@ try {
       await press(choice('After activity'));
       await card.locator('.wh-next time').waitFor();
       await shot('card');
-      await missing.scrollIntoViewIfNeeded();
+      // A late activity read can replace the card while Playwright scrolls
+      // it for either preview. Reacquire only a detached target, once.
+      const preview = async action => {
+        try { await action(); } catch (error) {
+          if (!error.message.includes('Element is not attached to the DOM')) throw error;
+          await action();
+        }
+      };
+      await preview(() => missing.scrollIntoViewIfNeeded());
+      assert.equal(await missing.textContent(), '12 dossiers have no next step');
       await shot('course');
       // The card lives inside a scrolling pane. Give it enough vertical room
       // for a complete preview without changing the width under test.
       const viewport = page.viewportSize();
       await page.setViewportSize({ width, height: Math.ceil((await card.boundingBox()).height) + 650 });
-      const whole = () => card.screenshot({ path: join(out, `${topic}-whole.png`), animations: 'disabled' });
-      // The activity read can replace the card while Playwright scrolls it
-      // into view. Only reacquire a detached screenshot target.
-      try { await whole(); } catch (error) {
-        if (!error.message.includes('Element is not attached to the DOM')) throw error;
-        await whole();
-      }
+      await preview(() => card.screenshot({ path: join(out, `${topic}-whole.png`), animations: 'disabled' }));
       await page.setViewportSize(viewport);
       const longer = 'The team repaired the bridge and marked the eastern approach, but the rangers need your approval to send the map before tomorrow’s briefing.';
       await north.focus();

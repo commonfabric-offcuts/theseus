@@ -50,7 +50,7 @@ function fixture(t, { phone = false, expanded = true, items = null } = {}) {
     // Topic transport is inert by default. Individual cases supply a pending
     // read; badge paint itself must never invoke a Core read or command.
     loadTopics: outcome => { reads.push(outcome.id); return Promise.resolve(true); },
-    topicLine() {}, dossiers: { sync() {} }, notebookStars: { sync() {} }, dimming: { paintRows() {} },
+    topicLine() {}, dossiers: { sync() {} }, notebookStars: { sync() {} }, imageStars: { sync() {} }, dimming: { paintRows() {} },
   });
   rail.build(); host.hidden = false;
   for (const item of data) rail.opened.set(item.id, expanded);

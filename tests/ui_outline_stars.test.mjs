@@ -205,7 +205,7 @@ test('the two visible star projections share one read and follow a byte-limited 
   const outline = { handles, async read(name, { topic_ids }) {
     calls.push({ name, topic_ids });
     const topic_id = topic_ids[0];
-    return { instance_id: 'instance', items: [{ topic_id, stars: topic_id + '-dossiers', memory_stars: topic_id + '-pages' }],
+    return { instance_id: 'instance', items: [{ topic_id, stars: topic_id + '-dossiers', memory_stars: topic_id + '-pages', image_stars: topic_id + '-pictures' }],
       next_cursor: topic_ids.length > 1 ? topic_id : null };
   } };
   const pages = new OutlineStarPages(outline);
@@ -213,8 +213,10 @@ test('the two visible star projections share one read and follow a byte-limited 
     pages.first(handles, 'stars', 't', () => true),
     pages.first(handles, 'memory_stars', 't', () => true),
     pages.first(handles, 'memory_stars', 'u', () => true),
+    pages.first(handles, 'image_stars', 't', () => true),
+    pages.first(handles, 'image_stars', 'u', () => true),
   ]);
-  assert.deepEqual(answers, ['t-dossiers', 't-pages', 'u-pages']);
+  assert.deepEqual(answers, ['t-dossiers', 't-pages', 'u-pages', 't-pictures', 'u-pictures']);
   assert.deepEqual(calls, [
     { name: 'outline_star_pages', topic_ids: ['t', 'u'] },
     { name: 'outline_star_pages', topic_ids: ['u'] },
