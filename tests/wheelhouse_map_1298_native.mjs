@@ -95,7 +95,6 @@ try {
       assert.deepEqual(reads.filter(read => read.name === 'topic_messages' && read.args.message_ids), []);
       const line = tile(working).locator('.wh-tile-stage');
       assert.equal(await line.textContent(), status);
-      assert.equal(await line.evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
       assert.equal(await tile(working).locator('.wh-tile-meta').textContent(), '1 · 6 min');
       assert.match(await tile(working).getAttribute('aria-label'), /1 reply · Last activity 6 min ago/);
       assert.match(await tile(posts.at(-1).message_id).locator('.wh-tile-meta').textContent(), /^0 · 30 min$/);
@@ -140,6 +139,13 @@ try {
       if (look === 'black') assert.equal(await tile(working).evaluate(background), 'rgb(11, 11, 11)');
       assert.equal(await grid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), phone ? 4 : 6);
       assert.ok(await grid.evaluate(el => [el, el.closest('.wheelhouse')].every(box => box.scrollWidth <= box.clientWidth + 1)));
+      const layout = await line.evaluate(el => {
+        const style = getComputedStyle(el);
+        return { size: style.fontSize, clamp: style.webkitLineClamp,
+          lines: Math.round(el.getBoundingClientRect().height / parseFloat(style.lineHeight)) };
+      });
+      assert.deepEqual(layout, { size: '12px', clamp: '2', lines: 2 });
+      assert.equal(await waiting.locator('.wh-tile-stage').evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
       await card.evaluate(el => el.scrollIntoView({ block: 'end' }));
       await shot('map');
       await mark(false);
