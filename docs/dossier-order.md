@@ -96,20 +96,6 @@ indicator for this topic. Those extra fields let the Dock show a pencil
 before the dossier is loaded and let the queue ignore New marks already
 cleared by putting it away.
 
-When the center is empty and there is no new arrival, Wheelhouse shows the
-latest summary for this topic below the caught-up heading. The outcome's
-target appears once, inside the card. The graph spans the last 24 hours.
-Dots mark open questions for this reader, ticks mark new dossiers and
-diamonds mark deployments. Shading starts at this reader's previous look
-at the card on this device. A plus after a count means the activity read
-reached its limit.
-
-The card uses the current questions and their answer controls. Each Log
-link opens its dossier in the center. At work names the active participant
-Core most recently saw working in this topic within the hour. Before the
-first summary, the ordinary caught-up choices remain available. A new
-arrival takes precedence over the card.
-
 Before a swipe to the Dock, the next dossier is laid out off screen. On
 release, a copy leaves from the drag position and follows a fixed path for
 440 ms. The prepared dossier fades in beneath it. If the next dossier is
@@ -123,3 +109,19 @@ confirmed post in the center, including when the pencil’s `#` picker names
 that topic. Scrolling or pressing a key while the send completes does not
 cancel the opening. Choosing another dossier or leaving the topic takes
 precedence. A post to a different destination keeps its Open dossier link.
+
+### Wheelhouse
+
+When the center is empty and there is no new arrival, Wheelhouse shows the
+latest summary for this topic below the caught-up heading. The outcome's
+target appears once, inside the card. The graph spans the last 24 hours.
+Dots mark open questions for this reader, ticks mark new dossiers and
+diamonds mark deployments. Shading starts at this reader's previous look
+at the card on this device. A plus after a count means the activity read
+reached its limit.
+
+The card uses the current questions and their answer controls. Each Log
+link opens its dossier in the center. At work names the active participant
+Core most recently saw working in this topic within the hour. Before the
+first summary, the ordinary caught-up choices remain available. A new
+arrival takes precedence over the card.
