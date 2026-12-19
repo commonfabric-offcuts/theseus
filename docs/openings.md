@@ -363,7 +363,10 @@ The browser client (`web/opening.mjs`, `web/opening-view.mjs`,
   the previously saved text while a change is in flight. If the device
   cannot store the request, Web can still save online when it confirms
   there is no local row that could later replay old text. Background reads
-  follow Core without scheduling another tab's device writing.
+  follow Core without scheduling another tab's device writing. Until the
+  person edits, a tab can only resave the exact device row it recovered.
+  Replacing that row and clearing acknowledged writing each compare the
+  stored row in the same transaction, preserving newer writing in other tabs.
   If the opening is already
   published or discarded, the writing stays visible as leftover until the
   person removes it. Rows written before the lost save was kept omit it.

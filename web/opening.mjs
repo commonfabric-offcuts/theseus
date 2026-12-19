@@ -66,15 +66,24 @@ export class OpeningDraft {
   // An envelope captured under a replaced authority can never be accepted again.
   current(envelope){const a=envelope?.expected?.authority,b=this.bootstrap.authority;return a?.authority_id===b.authority_id&&a.authority_epoch===b.authority_epoch;}
   // Writes are serialized; a queued write captures the newest state when it runs.
-  persist() {
+  persist({input=false}={}) {
+    // Only new edits and their dispatch may take the shared slot. A late
+    // receipt can update or remove only the row this tab last held.
+    if(input)this.persistInput=true;
     if(this.persistQueued)return this.persistQueued;
     ++this.persistCount;
     const next=this.persisting.catch(()=>{}).then(async()=>{
       this.persistQueued=null;
-      const version=this.localVersion,row=this.row();
+      const version=this.localVersion,row=this.row(),take=this.persistInput;
+      this.persistInput=false;
       try {
-        await (row.writing||row.publish||row.save?this.store.put(row):this.store.remove(this.opening));
+        const keep=row.writing||row.publish||row.save;
+        const written=keep?await this.store.put(row,take?undefined:this.deviceRow):
+          await this.store.remove(this.opening,this.deviceRow);
+        if(written===false)return false;
+        this.deviceRow=keep?row:null;
         this.keptVersion=Math.max(this.keptVersion,version);this.storageError=null;
+        return true;
       } catch(error){this.storageError=error.message;throw error;}
       finally{--this.persistCount;this.changed();}
     });
@@ -100,6 +109,7 @@ export class OpeningDraft {
     return this.phase;
   }
   async adopt(server,row) {
+    this.deviceRow=row;this.recovering=false;
     this.base=server?.revision??0;this.writing=server?writingOf(server):blankWriting();this.receipt=server?.receipt??null;
     if(server)this.source=server.source;
     this.localVersion=this.savedVersion=this.keptVersion=0;this.publish=this.leftover=this.pendingSave=null;this.media.clear();
@@ -120,7 +130,7 @@ export class OpeningDraft {
     const replay=kept&&lost?.kind==='opening.save'&&lost.target?.opening_id===this.opening&&this.current(lost)&&
       Number.isSafeInteger(expected)&&expected>=row.base&&validWriting(lost.args);
     if(unacknowledged||replay){
-      this.writing=copy(kept);this.localVersion=this.keptVersion=1;
+      this.recovering=true;this.writing=copy(kept);this.localVersion=this.keptVersion=1;
       // A restore can move Core behind the old device copy. Start fresh
       // instead of granting Discard a revision this device has never seen.
       this.base=row.base<=this.base?row.base:0;
@@ -173,8 +183,8 @@ export class OpeningDraft {
     if(!patch||Object.keys(patch).some(key=>!fields.includes(key)))throw Error('Only the title, participants, message and images can change.');
     const next={...this.writing,...copy(patch)};
     if(!validWriting(next))throw Error('This change is not valid opening writing.');
-    this.writing=next;this.localVersion++;this.refusal=null;
-    this.persist().catch(()=>{});
+    this.recovering=false;this.writing=next;this.localVersion++;this.refusal=null;
+    this.persist({input:true}).catch(()=>{});
     this.schedule();
     this.changed();
   }
@@ -214,11 +224,23 @@ export class OpeningDraft {
           // A reload may interrupt a successful save before its reply.
           // A text-only row left behind would then overwrite a newer edit.
           // Allow an online-only save only if no such row can survive.
-          try{await this.persist();}
+          let kept;
+          try{kept=await this.persist({input:!this.recovering});}
           catch(error){
-            if(await this.store.get(this.opening).catch(()=>true)){
+            if(this.recovering||await this.store.get(this.opening).catch(()=>true)){
               this.pendingSave=null;throw error;
             }
+          }
+          if(kept===false){
+            // An untouched tab is only recovering the row it loaded. Its
+            // owner has since replaced or settled it. Never retry the old
+            // fragment or publish different words on the original Send.
+            this.pendingSave=null;
+            const server=await this.read();
+            if(this.recovering){
+              await this.adopt(server,null);this.checkMedia();
+            }
+            break;
           }
         }
         const entry=this.pendingSave;
@@ -301,7 +323,8 @@ export class OpeningDraft {
       // A topic answering a message names the topics already started from it that the person was shown.
       if(this.source&&!this.startedRead)await this.loadSource().catch(()=>{});
       this.publish={envelope:this.envelope('opening.publish',{opening_revision:this.base},this.source?{seen:this.started.map(t=>t.id)}:{})};
-      await this.persist(); // The exact envelope is durable here before it is dispatched.
+      // Never overwrite a different tab’s unsaved writing with a publish envelope.
+      if(await this.persist()===false)throw Error('Writing changed in another tab. Reopen this opening before sending.');
     } catch(error){
       this.publish=null;if(this.phase==='sending')this.phase='editing';this.changed();throw error;
     }

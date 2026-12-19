@@ -104,9 +104,12 @@ function memoryStore() {
   const rows=new Map(),log=[];
   return {rows,log,fail:null,
     async get(id){log.push(['get',id]);return copy(rows.get(id)??null);},
-    async put(row){log.push(['put',copy(row)]);if(this.fail)throw Error(this.fail);
+    async put(row,expected){log.push(['put',copy(row)]);if(this.fail)throw Error(this.fail);
+      if(expected!==undefined&&JSON.stringify(rows.get(row.opening)??null)!==JSON.stringify(expected))return false;
       assert.ok(validDeviceRow(row,{instanceId:'fixture',actor:'person',opening:row.opening}),'device rows keep their documented shape');rows.set(row.opening,copy(row));},
-    async remove(id){log.push(['remove',id]);if(this.fail)throw Error(this.fail);rows.delete(id);}};
+    async remove(id,expected){log.push(['remove',id]);if(this.fail)throw Error(this.fail);
+      if(expected!==undefined&&JSON.stringify(rows.get(id)??null)!==JSON.stringify(expected))return false;
+      rows.delete(id);}};
 }
 function manualTimers() {
   const pending=new Map();let next=0;
@@ -255,6 +258,81 @@ test('typing back to the saved words while an edit is in flight survives reload'
   const next=h.draft();await next.load();finish();await next.save();await next.save();
   assert.deepEqual([next.status,next.writing.body,h.core.openings.get('o1').body],['Saved','A','A']);
   assert.equal(h.core.openings.get('o1').revision,3);
+});
+
+test('an untouched tab never saves a recovered fragment after another tab replaces or clears its row',async()=>{
+  for(const saved of [true,false]){
+    const h=harness(),a=h.draft();await a.load();a.edit({title:'T'});await a.save();
+    a.edit({body:'Half typed'});await a.persisting;
+    const second=harness({core:h.core,store:h.store}),b=second.draft();await b.load();
+    assert.equal(b.writing.body,'Half typed');
+    a.edit({body:'Completed version'});await a.persisting;
+    if(saved)await a.leave('outcome','Later');
+    await b.follow();await second.timers.fire();await settled(b);
+    assert.equal(second.commands('opening.save').length,0);
+    assert.equal(b.writing.body,saved?'Completed version':'');
+    if(!saved){
+      assert.equal(h.store.rows.get('o1').writing.body,'Completed version');
+      await a.save();await b.follow();
+    }
+    assert.deepEqual([b.base,b.status,b.writing.body],[2,'Saved','Completed version']);
+    assert.equal(h.core.openings.get('o1').revision,2);
+    assert.equal(h.store.rows.size,0);
+  }
+});
+
+test('recovery rechecks its row after a stale save and never sends different writing',async()=>{
+  for(const sending of [false,true]){
+    const h=harness(),a=h.draft();await a.load();a.edit({title:'T'});await a.save();
+    a.edit({body:'Half typed'});await a.persisting;
+    const second=harness({core:h.core,store:h.store}),b=second.draft();await b.load();
+    const gate=defer(),started=defer();
+    second.api.hooks['opening.save']=async(_,send)=>{started.resolve();await gate.promise;return send();};
+    const saving=sending?b.send():b.save();await started.promise;
+    a.edit({body:'Completed version'});await a.save();
+    gate.resolve();await saving;await settled(b);
+    assert.equal(second.commands('opening.save').length,1);
+    assert.equal(second.commands('opening.publish').length,0);
+    assert.deepEqual([b.base,b.phase,b.writing.body],[2,'editing','Completed version']);
+    assert.equal(h.core.openings.get('o1').revision,2);
+    assert.equal(h.store.rows.size,0);
+  }
+});
+
+test('typing in the recovering tab makes its own writing eligible for a normal retry',async()=>{
+  const h=harness(),a=h.draft();await a.load();a.edit({title:'T'});await a.save();
+  a.edit({body:'Half typed'});await a.persisting;
+  const second=harness({core:h.core,store:h.store}),b=second.draft();await b.load();
+  a.edit({body:'Completed version'});await a.save();
+  b.edit({body:'Genuine edit'});await second.timers.fire();await settled(b);
+  assert.equal(h.core.openings.get('o1').body,'Genuine edit');
+  assert.equal(b.base,3);
+});
+
+test('Send never replaces a different tab’s unconfirmed writing with a publish request',async()=>{
+  const h=harness(),a=h.draft();await a.load();a.edit({title:'T'});await a.save();
+  const second=harness({core:h.core,store:h.store}),b=second.draft();await b.load();
+  b.edit({body:'New device writing'});await b.persisting;
+  await assert.rejects(a.send(),/another tab/);
+  assert.equal(h.commands('opening.publish').length,0);
+  const reload=second.draft();await reload.load();await reload.save();
+  assert.equal(h.core.openings.get('o1').body,'New device writing');
+});
+
+test('a late acknowledgement cannot erase newer device writing from another tab',async()=>{
+  for(const stillTyping of [false,true]){
+    const h=harness(),a=h.draft();await a.load();a.edit({title:'T'});await a.save();
+    const second=harness({core:h.core,store:h.store}),b=second.draft();await b.load();
+    const gate=defer(),started=defer();
+    h.api.hooks['opening.save']=async(_,send)=>{const result=send();started.resolve();await gate.promise;return result;};
+    a.edit({body:'First save'});const saving=a.save();await started.promise;
+    if(stillTyping){a.edit({body:'Unsaved first tab'});await a.persisting;}
+    b.edit({body:'Unsaved second tab'});await b.persisting;
+    gate.resolve();await saving;
+    assert.equal(h.store.rows.get('o1')?.writing.body,'Unsaved second tab');
+    const reload=second.draft();await reload.load();await reload.save();
+    assert.equal(h.core.openings.get('o1').body,'Unsaved second tab');
+  }
 });
 
 test('a background follow never schedules another tab’s device writing or reopens a closed editor',async()=>{
@@ -723,6 +801,20 @@ function fakeIndexedDB({durability='strict'}={}) {
     return request;
   }};
 }
+
+test('shared IndexedDB replaces or clears only the specific recovered opening row',async()=>{
+  const opts={instanceId:'fixture',actor:'person',indexedDB:fakeIndexedDB()};
+  const a=await openOpeningStore(opts),b=await openOpeningStore(opts);
+  const original={format:1,instanceId:'fixture',actor:'person',opening:'o1',workspace:'w1',topic:'t1',base:1,
+    writing:{title:'T',body:'Half typed',participants:[],attachments:[]},publish:null,save:null};
+  const newer={...original,writing:{...original.writing,body:'Completed'}};
+  await a.put(original);
+  const recovered=await b.get('o1');
+  await a.put(newer);
+  assert.equal(await b.put(original,recovered),false);assert.equal(await b.remove('o1',recovered),false);
+  assert.deepEqual(await a.get('o1'),newer);assert.equal(await a.remove('o1',newer),true);
+  assert.equal(await b.put(original,recovered),false);assert.equal(await a.get('o1'),null);
+});
 
 test('the device store is its own database keyed by instance, actor and opening, with strict durability',async()=>{
   const indexedDB=fakeIndexedDB(),mine=await openOpeningStore({instanceId:'fixture',actor:'person',indexedDB});
