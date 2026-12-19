@@ -111,7 +111,7 @@ try {
       await north.waitFor();
       assert.equal((await north.boundingBox()).height, 30);
       const log = await card.locator('.wh-move-words').evaluateAll(rows => rows.map(row => ({
-        text: row.textContent, fits: row.scrollWidth <= row.clientWidth + 1,
+        text: row.textContent, fits: row.scrollWidth <= row.clientWidth + 1 && row.scrollHeight <= row.clientHeight + 1,
         wrapped: row.offsetHeight > parseFloat(getComputedStyle(row).fontSize) * 2,
       })));
       for (const [index, move] of moves.entries()) {
@@ -119,7 +119,13 @@ try {
         assert.ok(log[index].fits && (!phone || log[index].wrapped), 'The full Log move must be readable on the card');
       }
       await shot('card');
-      await card.screenshot({ path: join(out, `${topic}-whole.png`), animations: 'disabled' });
+      const whole = () => card.screenshot({ path: join(out, `${topic}-whole.png`), animations: 'disabled' });
+      // The activity read can replace the card while Playwright scrolls it
+      // into view. Only reacquire a detached screenshot target.
+      try { await whole(); } catch (error) {
+        if (!error.message.includes('Element is not attached to the DOM')) throw error;
+        await whole();
+      }
       const longer = 'The team repaired the bridge and marked the eastern approach, but the rangers need your approval to send the map before tomorrow’s briefing.';
       await north.focus();
       await update(longer, moves);
