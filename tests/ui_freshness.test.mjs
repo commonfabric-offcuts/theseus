@@ -216,6 +216,22 @@ test('411 actor catch-up applies off-topic file and workspace changes before adv
   ]);
 });
 
+test('Wheelhouse request changes are accepted only for the current topic', async () => {
+  for (const kind of ['topic_pulse_refresh', 'topic_pulse_cadence']) for (const id of ['t1', 'elsewhere']) {
+    const { f, paints, states } = fixture({ api: { view: async () =>
+      page(1, [{ resource_kind: kind, resource_id: id, version: 1, seq: 1 }]) } });
+    await f.request();
+    if (id === 't1') {
+      assert.deepEqual(paints, [{ key: kind + ':t1', version: 1 }]);
+      assert.deepEqual(states, [{ kind: 'current', message: '' }]);
+    } else {
+      assert.deepEqual(paints, []);
+      assert.equal(states.at(-1).kind, 'diagnostic');
+    }
+    f.dispose();
+  }
+});
+
 test('411 a backwards actor window does not authorize retained reads', async () => {
   const { f, states } = fixture({
     actorCheckpoint: actorCursor(5), actorTarget: 8,
@@ -815,4 +831,18 @@ test('1005 initial failure and first retry stay quiet; exhausted retry recovers 
   await f.request(); assert.equal(states.at(-1).kind,'retry'); assert.equal([...times.jobs.values()][0].ms,2000);
   fail = false; await f.request(); assert.equal(states.at(-1).kind,'current'); assert.equal(f.failures,0);
   const before = states.length; fail = true; await f.request(); assert.equal(states.length,before); f.dispose();
+});
+
+test('a combined or forced refresh never inherits a local Archive event', () => {
+  const { f } = fixture();
+  f.invalidate('acts', 3);
+  assert.equal(f.dirty.get('acts').actsVersion, 3);
+  f.invalidate('acts', 3, true);
+  assert.equal(f.dirty.get('acts').actsVersion, undefined);
+  f.invalidate('acts', 4);
+  assert.equal(f.dirty.get('acts').actsVersion, undefined);
+  f.invalidate('topic', 0, false, 3);
+  assert.equal(f.dirty.get('topic').actsVersion, 3);
+  f.invalidate('topic');
+  assert.equal(f.dirty.get('topic').actsVersion, undefined);
 });

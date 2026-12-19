@@ -3,13 +3,18 @@
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
+import { glyph } from './glyphs.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
+import { waitingDots } from './outcome-conversation.mjs';
 import { questionOf } from './question-state.mjs';
 import { mayAnswer, reactionsOf } from './reactions.mjs';
 import { groupCounts, WORD } from './targets-words.mjs';
 import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { dossierMap } from './wheelhouse-map.mjs';
+import { pair, samePin } from './upload-state.mjs';
 import { activityChart, activityPlot } from './wheelhouse-activity.mjs';
+import { heartbeatControl, nextUpdate } from './wheelhouse-heartbeat.mjs';
 
 export function workers(topic, participants, end) {
   // Membership alone is not evidence of work. Core may set observed just
@@ -58,7 +63,8 @@ async function deploymentTimes(read, current, activity) {
 export async function readWheelhouse({ topicId, viewer, read, current }) {
   const answer = await read('topic_pulse', { topic_id: topicId });
   if (!current() || answer?.topic_id !== topicId) return null;
-  if (answer.pulse === null) return { pulse: null };
+  const { pulse, refresh, heartbeat } = answer;
+  if (pulse === null) return { pulse, refresh, heartbeat };
   const asks = answer.asks.filter(ask => ask.actor_id === viewer);
   // The summary contains neither answer fences nor deployment dates. Match
   // the reader's asks to the current messages, never to a similar excerpt.
@@ -68,8 +74,9 @@ export async function readWheelhouse({ topicId, viewer, read, current }) {
   if (!current()) return null;
   // Never resurrect an older excerpt after the named read withdrew it.
   const visible = asks.filter(ask => ask.withheld || messages.has(ask.message_id));
-  return { pulse: answer.pulse, activity: answer.activity, asks: visible, messages, deployments,
-    course: (answer.course ?? []).slice(0, 5), missing: answer.course_missing ?? 0 };
+  return { pulse, refresh, heartbeat, activity: answer.activity, asks: visible, messages, deployments,
+    course: (answer.course ?? []).slice(0, 5), missing: answer.course_missing ?? 0,
+    tiles: answer.tiles ?? [] };
 }
 
 // A linked go-ahead retains its original wording after an edit. Core then
@@ -96,17 +103,33 @@ function cardFor(doc, data, context) {
   card.setAttribute('aria-label', 'Wheelhouse');
   const top = node('div', 'wh-top');
   top.append(node('span', 'wh-mark', 'Wheelhouse'), node('span', 'wh-title', '· ' + title));
+  if (!readOnly) {
+    if (data.heartbeat) context.menu = heartbeatControl(node, doc, top, data.heartbeat, context);
+    const button = node('button', 'wh-update');
+    button.type = 'button';
+    button.dataset.whFocus = 'update';
+    const pending = data.refresh?.pending;
+    const label = pending ? 'Waiting for a Wheelhouse update' : 'Update now';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-disabled', String(Boolean(pending || context.sending)));
+    button.append(pending ? waitingDots(doc, label) : glyph('refresh', doc, 15));
+    button.onclick = () => {
+      if (button.getAttribute('aria-disabled') === 'false' && button.isConnected && current()) context.update(button);
+    };
+    top.append(button);
+  }
   card.append(top);
   if (!pulse) {
-    card.append(node('div', 'wh-empty', 'No summary yet.'), node('div', 'wh-next', 'Next update after new activity…'));
-    return card;
+    card.append(node('div', 'wh-empty', 'No summary yet.'), nextUpdate(node, doc, data.heartbeat));
+    return { card };
   }
   const active = workers(topic, participants, activity.end_ms);
   const byline = node('div', 'wh-byline');
   byline.append('Written by ', node('strong', '', nameOf(pulse.writer_id)), ' at ', timeNode(pulse.written_ms, doc));
   // The record does not say how many dossiers the writer consulted.
-  const count = context.count ?? rows.filter(row => !row.kept).length;
-  byline.append(` · ${count} open ${count === 1 ? 'dossier' : 'dossiers'}`);
+  const openCount = node('span', 'wh-open-count');
+  byline.append(openCount);
   card.append(node('h3', 'wh-headline', pulse.headline), byline);
   if (target) {
     const heading = node('div', 'wh-box wh-heading');
@@ -221,6 +244,11 @@ function cardFor(doc, data, context) {
       card.append(row);
     }
   }
+  const section = node('section', 'wh-dossiers');
+  const updateMap = dossierMap(section, { node, link, current, openCount, openDock: context.openDock,
+    more: context.mapOpener, details: data.tiles, asOf: activity.end_ms });
+  updateMap(rows);
+  card.append(section);
   const people = node('div', 'wh-people');
   if (active.length) people.append(node('span', 'wh-label', 'At work'));
   for (const person of active) {
@@ -228,9 +256,9 @@ function cardFor(doc, data, context) {
     member.append(face(person.actor_id), nameOf(person.actor_id));
     people.append(member);
   }
-  people.append(node('span', 'wh-next', 'Next update after new activity…'));
+  people.append(nextUpdate(node, doc, data.heartbeat));
   card.append(people);
-  return card;
+  return { card, updateMap };
 }
 
 // Keep the last look for this viewer and topic, constant through refreshes
@@ -243,10 +271,13 @@ export class TopicWheelhouse {
   }
 
   clear() {
+    this.menu?.close();
+    this.menu = null;
     this.visit = null;
     this.observer?.disconnect();
     this.card?.remove();
     this.card = null;
+    this.updateMap = null;
   }
 
   show(host, page = host) {
@@ -266,6 +297,86 @@ export class TopicWheelhouse {
     if (visit?.pending || visit?.askIds?.has(id)) this.refresh();
   }
 
+  async setCadence(value, heartbeat, current, pin) {
+    const { authority, bootstrap, topicId, command, status } = this.options;
+    if (this.savingCadence || !current() || !heartbeat.can_change || this.options.context().readOnly ||
+        value === heartbeat.cadence) return;
+    if (!samePin(pin, authority())) return this.refresh();
+    const prior = this.cadenceRequest;
+    if (!prior || prior.args.cadence !== value || prior.expected.cadence_revision !== heartbeat.revision ||
+        !samePin(pin, prior.expected.authority)) {
+      this.cadenceRequest = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+        kind: 'topic.pulse_cadence', target: { topic_id: topicId }, args: { cadence: value },
+        expected: { cadence_revision: heartbeat.revision, authority: pair(pin) } };
+    }
+    const request = this.cadenceRequest;
+    const settle = receipt => {
+      if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== request.instance_id ||
+          receipt.kind !== request.kind || receipt.recorded !== true) return false;
+      const saved = receipt.status === 'committed' && receipt.result?.topic_id === topicId &&
+        receipt.result.cadence === value && receipt.result.revision === heartbeat.revision + 1;
+      if (!saved && receipt.status !== 'rejected') return false;
+      if (this.cadenceRequest === request) this.cadenceRequest = null;
+      return saved;
+    };
+    this.savingCadence = true;
+    this.menu?.setSaving(true);
+    try {
+      const receipt = await command(request, { onChecked: answer => {
+        settle(answer);
+        if (current()) this.refresh();
+      } });
+      if (!settle(receipt)) throw Error(receipt?.error?.message || 'The Wheelhouse schedule was not confirmed.');
+    } catch (error) {
+      if (!settle(error.details) && current()) status(error);
+    } finally {
+      this.savingCadence = false;
+      this.menu?.setSaving(false);
+      this.refresh();
+    }
+  }
+
+  async update(button, revision, current, pin) {
+    const { authority, bootstrap, topicId, command, status } = this.options;
+    if (this.sending || !current() || this.options.context().readOnly) return;
+    // Never send from a card read on an earlier connection. A fresh card
+    // can start a new request, but must never rebind an unconfirmed one.
+    if (!samePin(pin, authority())) return this.refresh();
+    if (this.request?.expected.pulse_revision !== revision || !samePin(pin, this.request.expected.authority)) {
+      this.request = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+        kind: 'topic.pulse_refresh', target: { topic_id: topicId }, args: {},
+        expected: { pulse_revision: revision, authority: pair(pin) } };
+    }
+    const request = this.request;
+    this.sending = true;
+    button.setAttribute('aria-disabled', 'true');
+    const settle = receipt => {
+      if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== request.instance_id ||
+          receipt.kind !== request.kind || receipt.recorded !== true) return false;
+      const committed = receipt.status === 'committed' && receipt.result?.topic_id === topicId &&
+        receipt.result.revision === revision;
+      if (!committed && receipt.status !== 'rejected') return false;
+      if (this.request === request) this.request = null;
+      // A matching recorded conflict means the requested update arrived
+      // first. Reread it without showing a writing error to the reader.
+      return committed || receipt.error?.code === 'REVISION_CONFLICT';
+    };
+    try {
+      const receipt = await command(request, { onChecked: answer => {
+        settle(answer);
+        if (current()) this.refresh();
+      } });
+      if (!settle(receipt)) throw Error(receipt?.error?.message || 'The Wheelhouse update request was not confirmed.');
+    } catch (error) {
+      if (!settle(error.details) && current()) status(error);
+    } finally {
+      this.sending = false;
+      // Only a fresh read can turn the glyph into dots. A changed summary
+      // might already have overtaken the command receipt.
+      this.refresh();
+    }
+  }
+
   refresh() {
     const visit = this.visit;
     if (!visit) return;
@@ -275,15 +386,23 @@ export class TopicWheelhouse {
     const current = () => this.visit === visit && host.isConnected && this.options.current();
     if (!current()) return;
     visit.pending = true;
+    const pin = pair(this.options.authority());
     readWheelhouse({ ...this.options, current }).then(data => {
       if (!current() || !data || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
       visit.askIds = new Set(data.asks?.map(ask => ask.message_id));
+      if (data.refresh?.pending) this.request = null;
+      const update = button => this.update(button, data.pulse?.revision ?? 0, current, pin);
       const context = { ...this.options, ...this.options.context(), looked, current,
+        mapOpener: this.card?.querySelector('.wh-more'),
+        sending: this.sending, update, savingCadence: Boolean(this.savingCadence),
+        setCadence: value => this.setCadence(value, data.heartbeat, current, pin),
         refresh: () => { if (current() && !visit.pending) this.refresh(); } };
       const doc = host.ownerDocument;
       const key = doc.activeElement?.dataset.whFocus;
-      const card = cardFor(doc, data, context);
+      this.menu?.close();
+      const { card, updateMap } = cardFor(doc, data, context);
+      this.menu = context.menu;
       if (data.pulse && fallback.length > 2) {
         const heading = doc.createElement('h2');
         heading.tabIndex = -1;
@@ -294,6 +413,8 @@ export class TopicWheelhouse {
       this.card?.remove();
       host.after(card);
       this.card = card;
+      this.updateMap = updateMap;
+      this.menu?.restore(key);
       if (key) [...card.querySelectorAll('[data-wh-focus]')].find(el => el.dataset.whFocus === key)?.focus({ preventScroll: true });
       // A local answer can update counts and the Dock before the command
       // receipt reaches its button. Let the shared saved mark finish first.
@@ -322,8 +443,11 @@ export class TopicWheelhouse {
       if (!current()) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
       // On a failed read retain the ordinary caught-up controls, never old answers.
+      this.menu?.close();
+      this.menu = null;
       this.card?.remove();
       this.card = null;
+      this.updateMap = null;
       host.replaceChildren(...fallback);
     }).finally(() => {
       visit.pending = false;

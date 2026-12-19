@@ -192,7 +192,48 @@ Repeat the same operation to recover the original receipt. A stale revision
 returns `REVISION_CONFLICT` with the current `pulse_revision`. Unchanged
 words and moves at the current revision keep the original writer and time.
 
-Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, activity, asks, course, course_missing, relevant_versions}`.
+**Update now** on an empty or populated Wheelhouse sends `topic.pulse_refresh`
+with target `{topic_id}` and empty arguments. The card supplies the displayed
+`expected.pulse_revision` (zero when empty) to avoid requesting an update
+after newer words have arrived. Without that field Core uses the current revision.
+Theseus privately asks the last writer, falling back to the outcome coordinator.
+The recipient must be an enabled agent who can read this topic and receive
+a private notice. If neither qualifies, the command returns `PULSE_NO_RECIPIENT`.
+
+The receipt contains `{topic_id, revision, requested, refresh}`. Only the first
+request for that revision sets `requested` to true and wakes the agent. Every
+reader sees the same `refresh` object with `pending` and `requested_ms` (null
+when idle). The dots remain through a repeated write with identical content.
+A changed summary clears them. The request leaves the reader's feed and
+attention counts alone.
+
+### Wheelhouse heartbeat
+
+The topic creator, outcome owner or coordinator can set the shared schedule
+on an open topic with `topic.pulse_cadence`, target `{topic_id}`, arguments
+`{cadence}` and `expected.cadence_revision` from the card. The command returns
+`{topic_id, cadence, revision, changed}`. The schedule has its own revision,
+starting at zero. Choosing the same setting leaves its revision alone.
+
+- **By hand** (`hand`, the default) leaves updates to **Update now**.
+- **After activity** (`after_activity`) requests an update on new public
+  writing, at least an hour after the last changed summary. Further messages
+  share that deadline. An idle topic waits for new writing.
+- **Every morning** (`morning`) checks at 7 AM Pacific local time, including
+  across daylight saving changes. A late check covers missed mornings once.
+
+The existing runner lease checks up to 20 due topics in time order. Only
+a public message still readable since the latest summary can prompt an
+update. Whispers, unsent messages and a private update notice never count.
+The same pending request covers both scheduled and manual updates.
+
+Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, activity, asks, course, course_missing, refresh, heartbeat, tiles, relevant_versions}`.
+The `heartbeat` object gives `cadence`, `revision`, `can_change`, the eligible
+`writer_id` (null if none), whether that writer is the outcome coordinator
+(`coordinator`), and `next_due_ms`. This time is the earliest eligible update
+after activity or the next morning slot. It is null for manual updates or
+when there is no time restriction.
+
 `relevant_versions.topic_pulse` tracks the stored revision, starting at zero.
 A dossier move, join or unsend can change which links are visible without
 changing that revision. Before the first write, `pulse` is null.
@@ -232,6 +273,13 @@ can change without a new summary revision.
   its participants. The activity chart's 24-hour window does not apply.
 - `course_missing` counts dossiers in the same 50 that have no cover or no
   actionable step. Steps beyond the five shown still count as present.
+- `tiles` gives details for the first nine open dossiers in the reader’s
+  Dossiers order. Closed stars and the Notices group are skipped. A lone
+  notice stays in place. Each entry gives `root_id`, visible `replies`,
+  the latest visible message time `last_ms` (null if untimed), and the
+  cover’s `now` text (null if absent). A held root has no detail entry.
+  The map matches by ID and keeps stage and unread for unmatched rows,
+  so neither the rail nor a separate request needs to count replies.
 
 In One dossier at a time, the Wheelhouse card shows Course between
 Waiting on you and Log. A dot marks a wait and the text names who can

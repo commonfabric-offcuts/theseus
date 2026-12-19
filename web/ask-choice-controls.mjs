@@ -1,4 +1,5 @@
 import { attemptOf, notTaken, NOT_TAKEN, unconfirmed } from './api.mjs';
+import { swipeLanding } from './after-paint.mjs';
 import { clock, spokenNode, timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
 import { glyph } from './glyphs.mjs';
@@ -419,12 +420,15 @@ function watchChoiceShape(group, chips) {
   if (!Resize) return () => {};
   let observer = choiceObservers.get(doc);
   if (!observer) {
-    observer = new Resize(entries => {
+    const resized = entries => {
+      const landing = swipeLanding(doc.defaultView);
+      if (landing) return void landing.then(() => resized(entries));
       for (const { target } of entries) {
         if (target.isConnected) choiceLayouts.get(target)?.();
         else observer.unobserve(target);
       }
-    });
+    };
+    observer = new Resize(resized);
     choiceObservers.set(doc, observer);
   }
   let width = 0;

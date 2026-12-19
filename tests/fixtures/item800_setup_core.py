@@ -12,6 +12,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+# Match ui_http when the extracted navigation_topics branch imports its helper.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aim_next import Store, initialize
 from aim_next.stacks import KINDS as STACK_KINDS, current_acts
 
