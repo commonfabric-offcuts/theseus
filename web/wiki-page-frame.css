@@ -41,7 +41,7 @@
 
 .wiki-page-frame {
   display: grid;
-  /* Give the page 16rem before growing Contents, including beside a docked Notebook. */
+  /* Give the page 16rem before growing Contents. */
   grid-template-columns: minmax(0, 1fr) clamp(13rem, calc(100% - 16rem), 18rem);
   margin-block-start: -1.25rem;
   color: var(--knowledge-ink);
@@ -98,6 +98,26 @@
 .topic-knowledge .wiki-link-tool:is(:hover, [aria-expanded=true]) {
   border-color: var(--knowledge-line);
   color: var(--knowledge-ink);
+}
+/* The rail and dock can leave a phone-sized frame on a desktop. Keep
+   Contents expanded after the article when two columns no longer fit. */
+@media (min-width: 1280px) and (pointer: fine) {
+  body:is(.notebook-docked, :has(> .notebook-draft-sheet.notebook-docked[open])) .wiki-page-frame {
+    container: docked-wiki / inline-size;
+  }
+}
+@container docked-wiki (width < 37.5rem) {
+  .wiki-page, .wiki-contents { grid-column: 1 / -1; }
+  .wiki-contents { border-inline-start: 0; border-block-start: 1px solid var(--knowledge-line); }
+}
+/* Leave the link tools beside the avatar and give title and actions
+   their own rows, including just above the two-column breakpoint. */
+@container docked-wiki (max-width: 47rem) {
+  .wiki-page-header { padding-inline-end: 0; }
+  .wiki-page-headline { flex-direction: column; align-items: stretch; min-inline-size: 100%; }
+  .wiki-page-avatar[hidden] + .wiki-page-name { padding-block-start: 2.5rem; }
+  .wiki-page-header:not([data-long-title]) > .wiki-page-actions { max-inline-size: 100%; }
+  .wiki-page-header .wiki-page-title { font-size: 1.5rem; }
 }
 .wiki-copy-notice {
   position: absolute;
@@ -262,6 +282,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@container docked-wiki (max-width: 47rem) {
+  .topic-knowledge .wiki-page-actions .wiki-tell {
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 .wiki-keeps { margin: .75rem 0 1.25rem; }
 .wiki-keeps-line { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
