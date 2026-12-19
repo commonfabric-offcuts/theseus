@@ -95,10 +95,11 @@ COURSE_ACTIVITY = (
     " WHERE m.topic_id=:topic AND " + VISIBLE + " ORDER BY m.seq DESC")
 
 
-def _course_roots(db, actor, topic_id, roots):
+def _course_roots(db, actor, topic_id, roots, *, message_limit=None):
     placement = VisibleWaitDossiers(db, actor, roots)
     selected, seen = [], set()
-    for row in db.execute(COURSE_ACTIVITY, {"topic": topic_id, "actor": actor}):
+    query = COURSE_ACTIVITY + (" LIMIT :probe" if message_limit is not None else "")
+    for row in db.execute(query, {"topic": topic_id, "actor": actor, "probe": message_limit}):
         parent = row["parent"]
         if parent in seen:
             continue
@@ -114,8 +115,10 @@ def _course_roots(db, actor, topic_id, roots):
     return selected
 
 
-def _course(db, actor, topic, roots):
-    ids = _course_roots(db, actor, topic["id"], roots)
+def _course(db, actor, topic, roots, *, first_only=False):
+    # Bound repeated replies when visiting many topics on the outcome.
+    probe = LIMITS["pulse_course_messages"] if first_only else None
+    ids = _course_roots(db, actor, topic["id"], roots, message_limit=probe)
     acts = current_acts(db, actor, ids, source_items=False, section_times=False, context={"roots": roots})
     covers = {root: act["cover"] for root, act in acts.items() if act.get("cover")}
     # Only a referenced item can meet a wait without a cover revision.
@@ -140,7 +143,8 @@ def _course(db, actor, topic, roots):
             mine.append(line)
         else:
             others.append(line)
-    lines = (mine + others + steps)[:LIMITS["pulse_course_lines"]]
+    # Fetch and mark opening titles only for lines this reader receives.
+    lines = (mine + others + steps)[:1 if first_only else LIMITS["pulse_course_lines"]]
     _, titles = dossier_openings(db, actor, topic, [line["root_id"] for line in lines], acts)
     for line in lines:
         line["title"] = titles[line["root_id"]]["title"]

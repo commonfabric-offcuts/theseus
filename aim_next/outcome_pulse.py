@@ -2,12 +2,14 @@ from __future__ import annotations
 
 """The outcome Wheelhouse and its append-only summaries."""
 
-from . import delivery, pulse_cadence
-from .contract import READABLE, Refusal
+import json
+
+from . import delivery, pipeline_slices, pulse_cadence
+from .contract import LIMITS, READABLE, Refusal
 from .message_edit import mark, revision, withheld, words
 from .stacks import StackRoots
 from .standing_conversation import excerpt
-from .topic_pulse import HOUR_MS, _activity, _latest, _refresh
+from .topic_pulse import HOUR_MS, _activity, _course, _latest, _refresh
 from .unfollow import Routes
 
 
@@ -38,6 +40,75 @@ RECENT_TOPICS = (
     "WHERE t.workspace_id=:workspace AND " + READABLE +
     " AND (SELECT m.sent_ms FROM messages m INDEXED BY topic_messages WHERE m.topic_id=t.id "
     "ORDER BY m.seq DESC LIMIT 1)>=:start")
+
+
+# The open topic list has a stable order independent of private activity.
+# A topic's own visible messages decide which of its dossiers leads.
+COURSE_TOPICS = (
+    "SELECT t.id,t.workspace_id,substr(t.title,1,:chars) AS title "
+    "FROM topics t INDEXED BY workspace_topic_order CROSS JOIN workspaces w ON w.id=t.workspace_id "
+    "WHERE t.workspace_id=:workspace AND t.archived=0 AND (t.state='done')=0 AND t.kind='topic' "
+    "AND t.replaced_by IS NULL AND " + READABLE +
+    " ORDER BY t.list_position DESC,t.id DESC LIMIT :limit")
+
+
+# Match Pipeline._shipped before applying the limit. The order index can
+# contain years of shipped items. Seek their completion by item number
+# without loading sources, descriptions, forecasts or release history.
+COURSE_ITEMS = (
+    "SELECT i.number,i.title,i.section FROM pipeline_items i INDEXED BY pipeline_order "
+    "WHERE i.workspace_id=:workspace AND i.section=:section AND i.finished_note='' "
+    "AND (:ships=0 OR NOT EXISTS (SELECT 1 FROM source_cover_releases r WHERE r.item=i.number)) "
+    "AND i.number NOT IN (SELECT value FROM json_each(:tracked)) "
+    "AND NOT EXISTS (SELECT 1 FROM pipeline_piece_members m CROSS JOIN pipeline_stage_entries e "
+    "ON e.piece_id=m.piece_id WHERE m.workspace_id=i.workspace_id AND m.number=i.number AND e.left_outcome='done') "
+    "ORDER BY i.candidate_group,i.position,i.number LIMIT :limit")
+
+
+def _completed_trackers(db, workspace_id):
+    # A tracking parent can finish without its own shipment. Only the
+    # explicit slice graph participates, including any enclosing bundles.
+    rules = pipeline_slices.read(db, workspace_id)
+    if not any(rule["mode"] == "tracking" for rule in rules.values()):
+        return []
+    numbers = set(rules)
+    for rule in rules.values():
+        numbers.update(rule["children"])
+    rows = db.execute("SELECT j.value,(SELECT max(release) FROM source_cover_releases WHERE item=j.value) "
+                      "FROM json_each(?) j", (json.dumps(sorted(numbers)),))
+    shipped = {number: {"release": release} for number, release in rows if release is not None}
+    settled = pipeline_slices.resolve(rules, shipped)
+    return [number for number, result in settled.items() if result.get("tracking_done")]
+
+
+def _pipeline_course(db, pipeline):
+    workspace_id = pipeline["workspace_id"]
+    ships = pipeline["ships_in_releases"]
+    tracked = _completed_trackers(db, workspace_id) if ships else []
+    lines = []
+    for section in ("now", "next"):
+        remaining = LIMITS["pulse_course_lines"] - len(lines)
+        if not remaining:
+            break
+        rows = db.execute(COURSE_ITEMS, {"workspace": workspace_id, "section": section, "limit": remaining,
+                                         "ships": ships, "tracked": json.dumps(tracked)})
+        lines.extend(dict(row) for row in rows)
+    return lines
+
+
+def _topic_course(db, actor, workspace_id, roots):
+    topics = db.execute(COURSE_TOPICS, {"workspace": workspace_id, "actor": actor,
+                                        "chars": LIMITS["topic_list_title_chars"],
+                                        "limit": LIMITS["pulse_course_topics"]})
+    lines, missing = [], 0
+    for topic in topics:
+        first, gaps = _course(db, actor, topic, roots, first_only=True)
+        missing += gaps
+        if first:
+            lines.append(dict(first[0], topic_id=topic["id"], topic_title=topic["title"]))
+            if len(lines) == LIMITS["pulse_course_lines"]:
+                break
+    return lines, missing
 
 
 class OutcomePulse:
@@ -103,9 +174,17 @@ class OutcomePulse:
         revision = row["revision"] if row else 0
         topic = self._conversation_of(db, workspace_id)
         now = delivery._now_ms()
+        roots = StackRoots(db, actor)
+        pipeline = self._pipeline_row(db, workspace_id)
+        if pipeline and pipeline["enabled"]:
+            kind, course, missing = "pipeline", _pipeline_course(db, pipeline), 0
+        else:
+            kind = "topics"
+            course, missing = _topic_course(db, actor, workspace_id, roots)
         topics = db.execute(RECENT_TOPICS, {"actor": actor, "workspace": workspace_id, "start": now - 24 * HOUR_MS})
         return {"instance_id": self.instance_id, "workspace_id": workspace_id,
-                "pulse": self._pulse_summary(db, actor, row, workspace_id, StackRoots(db, actor)),
+                "pulse": self._pulse_summary(db, actor, row, workspace_id, roots),
+                "course_kind": kind, "course": course, "course_missing": missing,
                 "refresh": _refresh(db, workspace_id, revision, outcome=True),
                 "heartbeat": pulse_cadence.project(self, db, topic, actor, row, workspace=workspace),
                 "activity": _activity(db, actor, (t["id"] for t in topics), now),
