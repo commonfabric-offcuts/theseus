@@ -38,8 +38,9 @@ try {
   for (const width of [1280, 390, 1440]) for (const look of ['black', 'paper']) {
     const phone = width === 390, topic = `trail-${look}-${width}`;
     const nearby = topic + '-weather';
+    const title = 'Week of Dec 14 • Trail plans';
     const [seed, weather] = await control({ method: 'navigation_topics', topics: [
-      { id: topic, title: 'Trail plans', participants: [agent, other] },
+      { id: topic, title, participants: [agent, other] },
       { id: nearby, title: 'Weather', participants: [agent] },
     ] });
     assert.equal(seed.status, 'committed');
@@ -156,6 +157,14 @@ try {
       const headline = 'The footbridge is open again and two trail decisions are ready for you.';
       await update(headline);
       await card.getByText(headline, { exact: true }).waitFor();
+      const header = await card.locator('.wh-top').evaluate(top => {
+        const mark = top.querySelector('.wh-mark'), title = top.querySelector('.wh-title');
+        const lines = el => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
+        return { mark: lines(mark), title: lines(title), text: title.textContent,
+          truncated: title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis',
+          fits: top.scrollWidth <= top.clientWidth };
+      });
+      assert.deepEqual(header, { mark: 1, title: 1, text: '· ' + title, truncated: phone, fits: true });
       await request.waitFor();
       const secondTab = phone ? null : await context.newPage();
       try {

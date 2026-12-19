@@ -578,7 +578,10 @@ The people strip gives way to a single-line title button that sends you back to
 the top. The same bar height supplies the page's top scroll padding and the
 clearance used by message, dossier and sent-message landings. Record follow and
 the New below button keep the start of their on-screen arrival below the bar.
-The current phone header reserves no pinned-bar space.
+On phones the tab bar has an opaque background from the first frame of
+scrolling, even before the compact title appears. The page’s top scroll
+padding keeps Wheelhouse questions and answers below the bar when you
+scroll them into view.
 
 ## New arrivals above the reading place (785)
 

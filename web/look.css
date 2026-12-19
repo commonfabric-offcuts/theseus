@@ -181,6 +181,9 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     --note: #262626;
     --alert: #ff8a80;
   }
+  /* The system can still be light. Match the dark fallback for untinted names. */
+  .person-pill:where(:not(.own-pill)) { background: var(--agent-tag, #252b2e); }
+  .person-pill.own-pill { box-shadow: 0 0 0 1px var(--line); }
   .rail { background: #070707; }
   main#main { background: var(--look-bench); }
   dialog.notebook-sheet-dialog {
