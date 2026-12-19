@@ -168,7 +168,7 @@ test('993 direct outcome home falls back to flat cards when the folder tree is t
   const stars = { states: new Map(), refresh: async () => [] };
   const outline = Object.assign(Object.create(OutlineRail.prototype), {
     doc: f.doc, run: 1, outcomes: new Map(), bootstrap, pages, restored: true, listRead: false,
-    dossiers: stars, notebookStars: stars, read,
+    dossiers: stars, notebookStars: stars, imageStars: stars, read,
     handles: { route: { kind: 'workspace', id: 'w' }, workspaceId: 'w', view: read,
       readable: () => true, outcomeTopics: values => f.cards.paint(values) },
     isOpen: () => false,
@@ -205,7 +205,7 @@ test('945 page ID retirement leaves the retained owner intact and late page call
   const body=named('body');body.root=true;f.doc.body=body;f.doc.getElementById=id=>body.querySelector('#'+id);
   const host=named('outline'),old=named('topic-navigation'),child=named('topics');old.append(child);host.append(f.parts.host);body.append(host,old);
   const outline=Object.assign(Object.create(OutlineRail.prototype),{doc:f.doc,menus:{reset(){}},host,run:0,
-    dossiers:{begin(){}},notebookStars:{begin(){}},outcomes:new Map([['w',{rail:f.rail}]]),paintHeader(){}});
+    dossiers:{begin(){}},notebookStars:{begin(){}},imageStars:{begin(){}},outcomes:new Map([['w',{rail:f.rail}]]),paintHeader(){}});
   const retired=retiredIds(f.doc);assert.equal(retired.get('topics'),child);assert.equal([...retired.values()].includes(f.parts.host),false);
   outline.begin(false);old.remove();
   const fresh=named('topics'),nav=named('topic-navigation');nav.append(fresh);body.append(nav);
@@ -220,7 +220,7 @@ test('847 a directly reached outcome uses its provisional outline row as the top
     handles:{workspaceId:'outside',workspaceTitle:'Outside',view:async()=>({instance_id:'847-test',items:[],next_cursor:null})},run:1,
     pages:new WorkspacePages('847-test'),paint(){},isOpen:()=>true,outcome:item=>item,
     loadTopics:item=>read.push(['topics',item.id]),readConversation:item=>read.push(['conversation',item.id]),
-    dossiers:{refresh:async()=>[]},notebookStars:{refresh:async()=>[]}});
+    dossiers:{refresh:async()=>[]},notebookStars:{refresh:async()=>[]},imageStars:{states:new Map(),refresh:async()=>[]}});
   await outline.load();
   assert.deepEqual(read,[['topics','outside'],['conversation','outside']]);
 });
