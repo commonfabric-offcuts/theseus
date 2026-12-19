@@ -4915,12 +4915,24 @@ function registerOneDossierWorkflow(view) {
   const open = id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); };
   view.wheelhouse = new TopicWheelhouse({
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
-    bootstrap, topicId, viewer: bootstrap.actor, open, read: readRecordCover, nameOf: displayActor,
+    bootstrap, topicId, viewer: bootstrap.actor, read: readRecordCover, nameOf: displayActor,
+    open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
+    openTarget: openTopicTarget,
+    current: inFeed => target() && !feed.noticePage && (inFeed ?
+      !view.enabled && !shell.peopleFenced && topic.kind === 'topic' : view.enabled && !view.root && !view.loading && !view.returning),
+    feedRows: async current => {
+      const rows = await openDossiers.wheelhouseRows(current);
+      return current() ? workflow.rows(view.rows(rows)) : [];
+    },
+    hold: paint => {
+      const bounds = view.feedHost.getBoundingClientRect();
+      const holdHeader = topicHeaderInView() || bounds.height > 0 && bounds.top >= 0 && bounds.top < innerHeight;
+      keepListAnchor(paint, null, { incoming: true, holdHeader });
+    },
     openDock: opener => openDossiers.open(openDossiers.heading, opener),
-    current: () => target() && view.enabled && !view.root && !feed.noticePage && !view.loading && !view.returning,
     pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
-    context: () => ({ topic, title: topicDisplayTitle(topic), target: views.outcomeTarget,
-      participants: views.participants, rows: workflow.rows(),
+    context: inFeed => ({ topic, title: topicDisplayTitle(topic), target: views.outcomeTarget,
+      participants: views.participants, rows: inFeed ? null : workflow.rows(),
       readOnly: topic.archived || topic.replaced_by || outcomeReached }),
   });
   function syncReply(root, title) {
@@ -5063,6 +5075,7 @@ function registerOneDossierWorkflow(view) {
         openDossiers?.paint();
         openDossiers?.invalidate();
       }
+      if (view.enabled && view.wheelhouse.visit?.feed) view.wheelhouse.clear();
       // Hidden tabs have no layout boxes. That is not a dismissal.
       if (view.enabled && (feed.list.hidden || topicAgents || topicKnowledgeHost)) return;
       const root = view.enabled && view.root && view.section() ? view.root : null;
@@ -5098,7 +5111,8 @@ function registerOneDossierWorkflow(view) {
         $('messages').insertBefore(loading, $('new-message-sheet'));
       }
       if (!choices || view.root || feed.noticePage || waiting) {
-        view.wheelhouse.clear();
+        if (view.feedHost && !view.enabled && !feed.noticePage) view.wheelhouse.showFeed(view.feedHost);
+        else view.wheelhouse.clear();
         caught?.remove();
         caught = null;
         return;
@@ -6120,12 +6134,14 @@ function topicForYouCount(record) {
 const topicDisplayTitle = record => record.outcome_title ?? record.title;
 const withTopicDisplayTitle = record => record.outcome_title ? { ...record, title: record.outcome_title } : record;
 
+function openTopicTarget(event) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  return openDestination({ kind: 'workspace', id: topic.workspace_id }, views.outcomeTarget?.workspace_title);
+}
+
 function paintCurrentTarget() {
-  const goal = views.outcomeTarget;
-  paintTopicTarget($('topic-target'), goal, event => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault(); return openDestination({ kind: 'workspace', id: topic.workspace_id }, goal.workspace_title);
-  });
+  paintTopicTarget($('topic-target'), views.outcomeTarget, openTopicTarget);
 }
 
 function paintHeader(current) {
@@ -9529,6 +9545,8 @@ async function openDockNotices({ restorePrevious = true, serial = ++landingSeria
     feed.noticePage = { roots, header, detail, previous, requests: new Map(), topicId: paging.topicId, authority,
       controls: [close, archive], putAway: archived => run(() => changeDockNotices(archived)) };
     feed.list.setAttribute('data-notices-page', '');
+    // Feed already has a null selection, so clear() may not notify us.
+    if (singleDossier?.wheelhouse?.visit?.feed) singleDossier.wheelhouse.clear();
     dock.setNoticesOpen(true);
     panes.things?.leave();
     singleDossier?.clear();
@@ -10123,6 +10141,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     desktopTopicBar?.setAvailable(false);
     topicUnavailable = true; ++listAccessEpoch;
     topicPins?.dispose(); topicPins = null;
+    singleDossier?.wheelhouse?.clear();
     imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
     topicSharedLinks?.refresh({ clear: true });
     dossierHeads?.invalidate();
@@ -12408,12 +12427,19 @@ async function initialize() {
       },
       center: (root, still) => singleDossier?.enabled ? openSingleDossier(root, { restore: false, focus: false, still, fromPins: true }) : false,
     });
-    const pins = topicPins;
+    const pins = topicPins, view = singleDossier;
     stackFeed.pinItems = item => pins.menuItems(item);
     readThrough.pinsShown = () => pins.readShown();
     readThrough.pinsChanged = () => pins.schedule();
     void initialWriting.then(() => {
-      if (current()) afterPaint(window, () => () => { if (current()) void pins.start(); });
+      if (current()) afterPaint(window, () => () => {
+        if (!current()) return;
+        void pins.start();
+        if (view?.wheelhouse) {
+          view.feedHost = $('feed-wheelhouse');
+          if (!view.enabled && !stackFeed.noticePage) view.wheelhouse.showFeed(view.feedHost);
+        }
+      });
     });
   }
   const forYouMedia = watchForYouViewport();
