@@ -158,6 +158,7 @@ assert.equal(headers.length, results.length * 2);
 for (const row of headers) {
   assert.ok(row.fits && row.titled && row.accessible && row.ellipsis, JSON.stringify(row));
   assert.equal(row.clipped, row.length === 300, JSON.stringify(row));
+  if ('sendFits' in row) assert.ok(row.sendFits, row.key + ' keeps Send inside the narrow desktop feed');
   if (row.key.endsWith('-sheet') || row.key.endsWith('-docked')) {
     assert.ok(row.audienceFits, JSON.stringify(row));
   }
@@ -207,18 +208,17 @@ async function checkRecipientHeader(page, { key, phone, press, choice }) {
             label.scrollHeight <= label.clientHeight + 1 && box.right <= innerWidth && box.left >= 0,
         };
       });
-      headers.push({ key, action, id, length: name.length, titled, accessible, ...layout });
       await page.screenshot({ path: join(output, [key, id, action].join('-') + '.png') });
       // At 1200 px both side rails still show, leaving less room than at 1280.
       if (key.endsWith('-inline') && id === people[0][0] && action === 'Ask') {
         const viewport = page.viewportSize();
         await page.setViewportSize({ ...viewport, width: 1200 });
-        const fits = await page.locator('#inline-composer').evaluate(form =>
+        layout.sendFits = await page.locator('#inline-composer').evaluate(form =>
           form.scrollWidth <= form.clientWidth + 1 &&
           form.querySelector('#inline-send').getBoundingClientRect().right <= form.getBoundingClientRect().right);
         await page.setViewportSize(viewport);
-        assert.ok(fits, key + ' keeps Send inside the narrow desktop feed');
       }
+      headers.push({ key, action, id, length: name.length, titled, accessible, ...layout });
     }
   }
 }
