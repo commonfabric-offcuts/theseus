@@ -1069,7 +1069,7 @@ VIEW_PATHS = {
     "deliveries": "the reader's own deliveries; a whisper is delivered to its one other person",
     "delivery": "the reader's own delivery",
     "attention": "the reader's own deliveries; a whisper never waits",
-    "outcome_pulse": "workspace readers only, public moves, own For you questions and recipient-only whisper activity",
+    "outcome_pulse": "workspace readers only, public moves, own questions, reader-visible Course and recipient-only whisper activity",
     "topic_pulse": "public shared moves, reader-only open asks, reader-visible Course and recipient-only whispers in live activity",
     "topic_unread": "the reader's own deliveries",
     "dossier_oldest_unread": "the topic and canonical root pass _topic and _message_access; the existing starred_unread query uses only the reader's visible deliveries and marks",

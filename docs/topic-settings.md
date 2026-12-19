@@ -297,12 +297,29 @@ count of dossiers without a next step to open the Dock.
 
 Read `outcome_pulse {workspace_id}` as the owner or a member of the outcome.
 The view returns `instance_id`, `workspace_id`, `pulse`, `activity`, `asks`,
-`refresh`, `heartbeat` and `relevant_versions.outcome_pulse`. The revision
-starts at zero. Each move includes its current `topic_id` on read. The
+`course_kind`, `course`, `course_missing`, `refresh`, `heartbeat` and
+`relevant_versions.outcome_pulse`. The revision starts at zero.
+Each move includes its current `topic_id` on read. The
 24-hour chart counts the newest 3,000 eligible messages across the outcome,
 with the same recipient-only whisper rule and cutoff as a topic. Each open
 For you question includes its `topic_id`, `root_id`, `message_id`, `actor_id`,
 `by`, `since_ms`, `excerpt` and `withheld`. A question can outlive the chart.
+
+The live `course` contains at most five entries, even before the first
+summary. The chart's 24-hour cutoff does not apply.
+
+- With an enabled pipeline, `course_kind` is `pipeline`. Entries contain
+  `number`, `title` and `section` in pipeline order, Now followed by Next.
+  Finished items are skipped. An empty pipeline gives an empty list.
+  `course_missing` is zero.
+- Otherwise `course_kind` is `topics`. Core takes the first Course line
+  from each readable open topic in the flat topic list's order, skipping
+  Conversation, Done and archived topics. Each line adds `topic_id` and
+  `topic_title` to the topic Course fields. Reader-specific waits keep
+  their priority within the topic. Core stops after five lines or 50 topics,
+  checking up to 3,000 visible messages and 50 open dossiers per topic.
+  `course_missing` sums the dossiers without a step in those checks,
+  including topics that supplied no line.
 
 Use `outcome.pulse`, `outcome.pulse_refresh` and `outcome.pulse_cadence` with
 target `{workspace_id}`. Arguments, revision checks and receipts follow the
