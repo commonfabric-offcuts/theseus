@@ -45,11 +45,11 @@ message words from retained source and options, without a reload, a Core read,
 or a writing/session repaint. Later card expansion also uses that choice.
 Notebook reading and writing in progress do not opt in.
 
-While a message is drawn with a rule on, native selection Copy uses the existing
-quote projection (`Reader.selectedPassage` or `FeedPassages.selected`) at the
-actual Range endpoints. It copies that exact body slice as plain text, retaining
-original whitespace and covered Markdown syntax, including the existing atomic
-named-link behavior. It adds no drawn paragraph separators and does not trim.
+While a message is drawn with a rule on, native selection Copy uses the source
+map at the actual Range endpoints. It retains original whitespace and covered
+Markdown syntax, including the existing atomic named-link behavior, and omits
+parsed blockquote prefixes and hidden legacy reply headings. It adds no drawn
+paragraph separators and does not trim. Return keeps the exact quoted body slice.
 It never substitutes the whole body for a selected fragment. Off leaves native
 selected Copy alone. Cross-message selections, writing, Notebook content,
 lit-passage Copy, whole-message Copy and fence Copy retain their existing paths.
