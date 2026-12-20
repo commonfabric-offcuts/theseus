@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import sys
 from threading import Thread
@@ -34,9 +35,13 @@ def seed(case, size, surface):
     else:
         ids.append("agent-b")
     labels = ["Relay", "Watcher", "Scribe", "Long name " * 30]
-    for index in range(size - len(ids)):
+    additions = size - len(ids)
+    for index in range(additions):
         actor = f"workshop-{index:02d}"
-        case.member(actor, labels[index] if index < len(labels) else f"Contributor {index + 1}")
+        name = labels[index] if index < len(labels) else f"Contributor {index + 1}"
+        if os.environ.get("AIM_WHEELHOUSE_FAILURES") == "1" and index == additions - 1:
+            name = "Workshop producer"
+        case.member(actor, name)
         ids.append(actor)
     colors = ["violet", "olive", "blue", "cyan", "rose", "green", "indigo", "peach"]
     for index, actor in enumerate(ids):

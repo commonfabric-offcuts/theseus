@@ -1037,6 +1037,14 @@ dialog.agent-calendar-dialog {
   font-weight: normal;
 }
 .agent-wheelhouse-note { color: var(--wheelhouse-ink); font: .66rem ui-monospace, monospace; }
+.agent-wheelhouse-retry {
+  padding: .2rem .3rem;
+  border: 0;
+  background: none;
+  color: var(--wheelhouse-ink);
+  font: .66rem ui-monospace, monospace;
+  text-decoration: underline;
+}
 .agent-wheelhouse-rows {
   --wheelhouse-name: 11rem;
   display: grid;
@@ -1086,9 +1094,21 @@ dialog.agent-calendar-dialog {
   gap: 3px;
 }
 .agent-wheelhouse-bars {
+  position: relative;
   align-self: stretch;
   align-items: center;
   touch-action: pan-y;
+}
+.agent-wheelhouse-bars[data-unread]::before {
+  content: "—";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--wheelhouse-ink);
+  opacity: .65;
+  text-align: center;
+  pointer-events: none;
 }
 .agent-wheelhouse-hour {
   display: flex;

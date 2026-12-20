@@ -57,6 +57,10 @@ function outputDate(doc, ms, timeOnly = false) {
   return time;
 }
 
+function attributionWords(recorded, day) {
+  return new Date(recorded).toDateString() === day ? attributionClock.format(recorded) : date.format(recorded);
+}
+
 function outputAttribution(doc, author, recorded) {
   const footer = node(doc, 'span', 'agent-output-attribution');
   if (author.color) footer.classList.add('agent-' + author.color);
@@ -68,7 +72,7 @@ function outputAttribution(doc, author, recorded) {
   const time = outputDate(doc, recorded);
   if (time) {
     time.title = date.format(recorded) + ' · ' + clock.format(recorded);
-    if (new Date(recorded).toDateString() === new Date().toDateString()) time.textContent = attributionClock.format(recorded);
+    time.textContent = attributionWords(recorded, new Date(Date.now()).toDateString());
     footer.append('·', time);
   }
   return footer;
@@ -207,7 +211,7 @@ export class TeamCardOutputs {
     this.views = new Map();
     this.cache = new Map();
     this.team = new Set();
-    this.previewStarted = shareTeam ? new Map() : null;
+    this.previewReads = shareTeam ? new Map() : null;
   }
 
   setTeam(ids) {
@@ -216,10 +220,10 @@ export class TeamCardOutputs {
   }
 
   async refreshTeam() {
-    if (this.readingTeam || this.disposed || this.doc.visibilityState !== 'visible' || !this.previewStarted) return;
+    if (this.readingTeam || this.disposed || this.doc.visibilityState !== 'visible' || !this.previewReads) return;
     const team = this.team;
     const now = Date.now();
-    const due = [...team].filter(actor => now - (this.previewStarted.get(actor) ?? -Infinity) >= MINUTE);
+    const due = [...team].filter(actor => this.previewDue(actor, now));
     if (!due.length) return;
     this.readingTeam = true;
     try {
@@ -230,8 +234,33 @@ export class TeamCardOutputs {
       }
     } finally {
       this.readingTeam = false;
-      if (team !== this.team) void this.refreshTeam();
+      if (this.retryTeamPending) {
+        this.retryTeamPending = false;
+        void this.retryTeam();
+      } else if (team !== this.team) void this.refreshTeam();
     }
+  }
+
+  previewDue(actor, now) {
+    const read = this.previewReads.get(actor);
+    return !read?.pending && now - (read?.started ?? -Infinity) >= MINUTE;
+  }
+
+  teamReadFailed(actor) {
+    return this.previewReads?.get(actor)?.failed === true;
+  }
+
+  retryTeam() {
+    if (!this.previewReads) return;
+    if (this.readingTeam) {
+      this.retryTeamPending = true;
+      return;
+    }
+    for (const actor of this.team) {
+      const read = this.previewReads.get(actor);
+      if (read?.failed && !read.pending) read.started = -Infinity;
+    }
+    return this.refreshTeam();
   }
 
   paintTeam(host, entries, status, fallback) {
@@ -243,6 +272,15 @@ export class TeamCardOutputs {
     });
     arrangeCardFocusRows(this.doc, host, [...fresh.children], fallback, { preferNeighbor: true });
     this.teamPhotos.prune?.(host);
+  }
+
+  refreshTeamDates(host, now) {
+    const day = new Date(now).toDateString();
+    if (this.teamOutputDay === day) return;
+    this.teamOutputDay = day;
+    for (const time of host.querySelectorAll('.agent-output-attribution time')) {
+      cardText(time, attributionWords(Date.parse(time.dateTime), day));
+    }
   }
 
   section(page, row, name, { compact = false, limit = compact ? 3 : previewSize, fold = false } = {}) {
@@ -315,25 +353,37 @@ export class TeamCardOutputs {
   }
 
   async load(ids) {
-    if (this.previewStarted) {
+    if (this.previewReads) {
       const now = Date.now();
-      ids = ids.filter(actor => now - (this.previewStarted.get(actor) ?? -Infinity) >= MINUTE);
+      ids = ids.filter(actor => this.previewDue(actor, now));
       if (!ids.length) return;
-      for (const actor of ids) this.previewStarted.set(actor, now);
+      for (const actor of ids) {
+        this.previewReads.set(actor, { started: now, pending: true, failed: this.teamReadFailed(actor) });
+      }
     }
+    const unread = new Set(ids);
     try {
       const answer = await this.read('workspace_team_card_outputs', {
         workspace_id: this.workspace, actor_ids: ids, time_zone: this.timeZone, allow_missing: true,
       });
       if (this.disposed) return;
       for (const item of answer.items) {
-        if (!ids.includes(item.actor_id) || !Array.isArray(item.outputs)) continue;
+        if (!Array.isArray(item.outputs) || !unread.delete(item.actor_id)) continue;
         this.cache.set(item.actor_id, item);
         const view = this.views.get(item.actor_id);
         if (view) this.paint(view, item);
       }
-      this.teamUpdated?.();
-    } catch { /* Keep the previous reading until the next visible refresh. */ }
+    } catch { /* Keep the previous card reading until the next refresh. */ }
+    finally {
+      if (this.previewReads) {
+        for (const actor of ids) {
+          const read = this.previewReads.get(actor);
+          read.pending = false;
+          read.failed = unread.has(actor);
+        }
+      }
+      if (!this.disposed) this.teamUpdated?.();
+    }
   }
 
   observe(grid) {

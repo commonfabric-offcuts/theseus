@@ -28,10 +28,11 @@ export function wheelhouseActivity(agents, activityOf) {
   const rows = readings.map(({ agent, hours }) => {
     const counts = new Map(hours.map(hour => [hour.start_ms, hour.act_count]));
     const shares = starts.map(start => counts.get(start));
-    const acts = shares.reduce((sum, count) => sum + (count ?? 0), 0);
-    peak = Math.max(peak, ...shares.map(count => count ?? 0));
+    const loaded = shares.length > 0 && shares.every(count => count !== undefined);
+    const acts = loaded ? shares.reduce((sum, count) => sum + count, 0) : 0;
+    if (loaded) peak = Math.max(peak, ...shares);
     total += acts;
-    return { agent, hours: shares, total: acts };
+    return { agent, hours: shares, total: acts, loaded };
   });
   rows.sort((left, right) => right.total - left.total);
   return { starts, rows, peak, total };
@@ -57,15 +58,17 @@ export class AgentWheelhouse {
     this.waits = node(doc, 'span', 'agent-wheelhouse-waits');
     summary.append(team, this.summary, this.waits);
     this.hoursNote = node(doc, 'span', 'agent-wheelhouse-note');
-    const hours = this.heading('12 hours', this.hoursNote);
+    this.retryHours = this.retryButton('activity', () => calendar.retryTeam());
+    const hours = this.heading('12 hours', this.hoursNote, this.retryHours);
     this.rows = node(doc, 'ul', 'agent-wheelhouse-rows');
     this.rows.setAttribute('role', 'list');
     this.axis = node(doc, 'li', 'agent-wheelhouse-axis');
     this.axis.setAttribute('aria-hidden', 'true');
     this.axisHours = node(doc, 'div', 'agent-wheelhouse-axis-hours');
     this.axis.append(this.axisHours);
-    const outputNote = node(doc, 'span', 'agent-wheelhouse-note', 'newest 6 across the team');
-    const outputHeading = this.heading('Outputs', outputNote);
+    this.outputsNote = node(doc, 'span', 'agent-wheelhouse-note');
+    this.retryOutputs = this.retryButton('outputs', () => outputs.retryTeam());
+    const outputHeading = this.heading('Outputs', this.outputsNote, this.retryOutputs);
     this.tiles = node(doc, 'div', 'agent-output-grid agent-wheelhouse-outputs');
     this.emptyOutputs = node(doc, 'p', 'agent-wheelhouse-note', 'No outputs in the last two weeks');
     this.emptyOutputs.hidden = true;
@@ -87,10 +90,26 @@ export class AgentWheelhouse {
     this.resize.observe(root);
   }
 
-  heading(label, note) {
+  heading(label, note, retry) {
     const heading = node(this.doc, 'h2', 'agent-wheelhouse-heading');
-    heading.append(node(this.doc, 'span', 'agent-card-label', label), note);
+    note.tabIndex = -1;
+    heading.append(node(this.doc, 'span', 'agent-card-label', label), note, retry);
     return heading;
+  }
+
+  retryButton(section, action) {
+    const retry = node(this.doc, 'button', 'agent-wheelhouse-retry', 'Retry');
+    retry.type = 'button';
+    retry.hidden = true;
+    retry.setAttribute('aria-label', 'Retry reading team ' + section);
+    retry.onclick = action;
+    return retry;
+  }
+
+  coverage(note, retry, words, failed) {
+    cardText(note, words);
+    if (!failed && this.doc.activeElement === retry) note.focus({ preventScroll: true });
+    retry.hidden = !failed;
   }
 
   setTeam(members, waitingByAgent, page) {
@@ -116,10 +135,13 @@ export class AgentWheelhouse {
     this.waits.hidden = !waiting;
     cardText(this.waits, waiting ? `${waiting} waiting on you` : '');
 
-    const layout = wheelhouseActivity(this.members, actor => this.calendar.team.get(actor)?.activity);
+    const hoursFailed = actor => this.calendar.teamRange(actor)?.failed;
+    const layout = wheelhouseActivity(this.members, actor => hoursFailed(actor) ? null : this.calendar.team.get(actor)?.activity);
     const { starts, total } = layout;
     this.starts = starts;
-    cardText(this.hoursNote, starts.length ? words(total, 'act') + ' · one scale for everyone' : 'Reading activity…');
+    const hoursRead = layout.rows.filter(row => row.loaded).length;
+    this.coverage(this.hoursNote, this.retryHours, hoursRead === count ? words(total, 'act') + ' · one scale for everyone'
+      : `${hoursRead} of ${count} agents`, this.members.some(agent => hoursFailed(agent.actor_id)));
     const next = new Map();
     const authors = new Map();
     for (const row of layout.rows) {
@@ -145,17 +167,21 @@ export class AgentWheelhouse {
     while (this.axisHours.children.length > starts.length) this.axisHours.lastElementChild.remove();
     if (this.tipSlot && this.root.contains(this.tipSlot) && !this.tipSlot.hasAttribute('data-unread-hour')) this.readTip();
     else this.clearTip();
-    this.paintOutputs(wheelhouseOutputs(this.members.map(agent => authors.get(agent.actor_id)),
-      actor => this.outputs.cache.get(actor)));
+    const outputAuthors = this.members.map(agent => authors.get(agent.actor_id))
+      .filter(author => !this.outputs.teamReadFailed(author.actor) && this.outputs.cache.has(author.actor));
+    this.coverage(this.outputsNote, this.retryOutputs, outputAuthors.length === count ? 'newest 6 across the team'
+      : `newest from ${outputAuthors.length} of ${count} agents`, this.members.some(agent => this.outputs.teamReadFailed(agent.actor_id)));
+    this.paintOutputs(wheelhouseOutputs(outputAuthors, actor => this.outputs.cache.get(actor)), outputAuthors.length === count, now);
   }
 
-  paintOutputs(entries) {
-    this.emptyOutputs.hidden = Boolean(entries.length) || !this.members.every(agent => this.outputs.cache.has(agent.actor_id));
+  paintOutputs(entries, complete = false, now = Date.now()) {
+    this.emptyOutputs.hidden = Boolean(entries.length) || !complete;
     const key = JSON.stringify(entries);
     if (key !== this.outputKey) {
       this.outputs.paintTeam(this.tiles, entries, this.outputStatus, this.mounted.values().next().value?.row);
       this.outputKey = key;
     }
+    this.outputs.refreshTeamDates(this.tiles, now);
   }
 
   mountRow(actor) {
@@ -253,16 +279,17 @@ export class AgentWheelhouse {
       if (color) view.row.classList.add('agent-' + color);
       view.color = color;
     }
-    const loaded = row.hours.some(count => count !== undefined);
+    const { loaded } = row;
     const total = row.total ? words(row.total, 'act') : loaded ? 'idle' : '—';
     cardText(view.name, name);
     cardAttribute(view.pill, 'title', name);
     cardAttribute(view.pill, 'aria-label', name);
-    cardAttribute(view.row, 'aria-label', name + ' · ' + (loaded ? total : 'Activity is loading'));
+    cardAttribute(view.row, 'aria-label', name + ' · ' + (loaded ? total : 'Activity unavailable'));
     cardText(view.total, total);
+    view.bars.toggleAttribute('data-unread', !loaded);
     const slots = new Map();
     for (const [index, start] of starts.entries()) {
-      const count = row.hours[index];
+      const count = loaded ? row.hours[index] : undefined;
       let slot = view.slots.get(start);
       if (!slot) {
         slot = node(doc, 'span', 'agent-wheelhouse-hour');

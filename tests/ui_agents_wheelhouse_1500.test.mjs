@@ -34,7 +34,10 @@ test('every team row compares the same 12 instants at the busiest hour’s scale
   const rolled = wheelhouseActivity(agents, actor => readings.get(actor));
   assert.equal(rolled.starts.at(-1), start + 12 * HOUR);
   assert.deepEqual(rolled.starts.slice(0, -1), projected.starts.slice(1));
-  assert.equal(rolled.rows.find(row => row.agent === agents[1]).hours[4], 4);
+  const older = rolled.rows.find(row => row.agent === agents[1]);
+  assert.equal(older.hours[4], 4);
+  assert.equal(older.loaded, false);
+  assert.equal(rolled.total, 12);
 });
 
 test('the team output previews merge exactly to six, including an offscreen agent', () => {
@@ -170,4 +173,59 @@ test('a visible card joining the team shares its already-read hours', async cont
   assert.equal(reads, 1);
   assert.equal(calendar.team.get(actor).ranges, card.ranges);
   assert.equal(calendar.team.get(actor).activity, activity);
+});
+
+test('a failed second calendar batch can retry without discarding or rereading the first', async context => {
+  context.mock.method(Date, 'now', () => Date.parse('2026-12-20T20:00:00Z'));
+  const doc = miniDocument();
+  doc.visibilityState = 'visible';
+  const release = Promise.withResolvers();
+  const calls = [];
+  const calendar = new TeamCardCalendar({ host: { ownerDocument: doc }, workspace: 'sample', visible: new Set(),
+    async read(name, { actor_ids, start_date }) {
+      calls.push(actor_ids);
+      if (calls.length === 2) {
+        await release.promise;
+        throw Error('The second batch could not be read');
+      }
+      return { start_date, items: actor_ids.map(actor_id => ({ actor_id, days: [], activity: { hours: hours(0, () => 1) } })) };
+    },
+  });
+  calendar.setTeam(ids);
+  await calendar.refresh();
+  assert.deepEqual(calls, [ids.slice(0, 8), ids.slice(8)]);
+  assert.equal(calendar.teamRange(ids[11]).failed, undefined);
+  assert.ok(calendar.team.get(ids[0]).activity);
+  release.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calendar.teamRange(ids[11]).failed, true);
+  await calendar.retryTeam();
+  assert.deepEqual(calls[2], ids.slice(8));
+  assert.equal(calendar.teamRange(ids[11]).failed, false);
+  assert.ok(calendar.team.get(ids[11]).activity);
+});
+
+test('a failed refresh marks cached output previews partial until the missing agents are read', async context => {
+  let now = Date.parse('2026-12-20T20:00:00Z');
+  context.mock.method(Date, 'now', () => now);
+  const doc = miniDocument();
+  doc.visibilityState = 'visible';
+  const calls = [];
+  const outputs = new TeamCardOutputs({ host: { ownerDocument: doc }, workspace: 'sample', shareTeam: true,
+    async read(name, { actor_ids }) {
+      calls.push(actor_ids);
+      if (calls.length === 4) throw Error('The second batch could not be refreshed');
+      return { items: actor_ids.map(actor_id => ({ actor_id, outputs: [actor_id] })) };
+    },
+  });
+  outputs.setTeam(ids);
+  await outputs.refreshTeam();
+  now += 60_000;
+  await outputs.refreshTeam();
+  assert.equal(outputs.teamReadFailed(ids[11]), true);
+  assert.equal(outputs.teamReadFailed(ids[0]), false);
+  assert.deepEqual(outputs.cache.get(ids[11]).outputs, [ids[11]]);
+  await outputs.retryTeam();
+  assert.deepEqual(calls, [ids.slice(0, 8), ids.slice(8), ids.slice(0, 8), ids.slice(8), ids.slice(8)]);
+  assert.equal(outputs.teamReadFailed(ids[11]), false);
 });

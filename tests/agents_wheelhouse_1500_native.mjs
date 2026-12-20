@@ -9,6 +9,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const [output, mode] = process.argv.slice(2);
 assert.ok(output);
 const baseline = mode === 'baseline';
+const failureProbe = process.env.AIM_WHEELHOUSE_FAILURES === '1';
 const surface = process.env.AIM_WHEELHOUSE_SURFACE ?? 'conversation';
 await mkdir(output, { recursive: true });
 const engines = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
@@ -73,6 +74,79 @@ function newestFrom(answers, ids) {
   const ordered = ids.flatMap(id => answers.flatMap(answer => answer.items
     .filter(item => item.actor_id === id).flatMap(item => item.outputs.map(output => ({ id, output })))));
   return ordered.sort((a, b) => b.output.recorded_ms - a.output.recorded_ms).slice(0, 6);
+}
+
+async function checkPartialAndMidnight(page, fixture, { label }) {
+  const stages = new Map([
+    ['workspace_team_card_calendar', []],
+    ['workspace_team_card_outputs', []],
+  ]);
+  const release = Promise.withResolvers(), errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/api/view', async route => {
+    const { name, args } = route.request().postDataJSON();
+    const batches = stages.get(name);
+    if (!batches) return route.continue();
+    batches.push(args.actor_ids);
+    if (batches.length !== 2) return route.continue();
+    await release.promise;
+    return route.fulfill({ status: 503, json: { error: { code: 'UNAVAILABLE', message: 'The second batch is unavailable.' } } });
+  });
+  const wheelhouse = page.locator('.agent-wheelhouse');
+  const activityNote = wheelhouse.locator('.agent-wheelhouse-heading').nth(0).locator('.agent-wheelhouse-note');
+  const outputNote = wheelhouse.locator('.agent-wheelhouse-heading').nth(1).locator('.agent-wheelhouse-note');
+  const activityRetry = page.getByRole('button', { name: 'Retry reading team activity' });
+  const outputRetry = page.getByRole('button', { name: 'Retry reading team outputs' });
+  const tiles = wheelhouse.locator('.agent-wheelhouse-outputs .file-tile');
+  const shot = phase => wheelhouse.screenshot({ path: join(output, `${label}-${phase}.png`) });
+  try {
+    await page.goto(fixture.origin + '/?' + new URLSearchParams({ topic: fixture.conversation, view: 'agents' }));
+    await activityNote.filter({ hasText: /^8 of 12 agents$/ }).waitFor();
+    await outputNote.filter({ hasText: /^newest from 8 of 12 agents$/ }).waitFor();
+    assert.equal(await activityRetry.count(), 0);
+    assert.equal(await outputRetry.count(), 0);
+    assert.equal(await wheelhouse.locator('.agent-wheelhouse-bars[data-unread]').count(), 4);
+    assert.equal(await tiles.filter({ hasText: 'Workshop producer' }).count(), 0);
+    assert.ok(await tiles.count() > 0);
+  } finally { release.resolve(); }
+  await activityRetry.waitFor();
+  await outputRetry.waitFor();
+  assert.equal(await activityNote.textContent(), '8 of 12 agents');
+  assert.equal(await outputNote.textContent(), 'newest from 8 of 12 agents');
+  const partialNames = await tiles.locator('.file-name').allTextContents();
+  await shot('partial');
+  await activityRetry.click();
+  await outputRetry.click();
+  await activityNote.filter({ hasText: /one scale for everyone/ }).waitFor();
+  await outputNote.filter({ hasText: 'newest 6 across the team' }).waitFor();
+  assert.equal(await wheelhouse.locator('.agent-wheelhouse-bars[data-unread]').count(), 0);
+  assert.equal(await tiles.filter({ hasText: 'Workshop producer' }).count(), 6);
+  assert.equal(await activityRetry.count(), 0);
+  assert.equal(await outputRetry.count(), 0);
+  for (const batches of stages.values()) {
+    assert.deepEqual(batches.map(batch => batch.length), [8, 4, 4]);
+    assert.deepEqual(batches[2], batches[1]);
+  }
+  await shot('recovered');
+  const newest = tiles.first();
+  const time = newest.locator('time');
+  const sameTile = await newest.elementHandle();
+  const before = await time.textContent();
+  assert.match(before, /^\d{2}:\d{2}$/);
+  const { midnight, date } = await time.evaluate(node => {
+    const recorded = new Date(node.dateTime);
+    const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(recorded);
+    recorded.setHours(24, 1, 0, 0);
+    return { midnight: recorded.getTime(), date };
+  });
+  await newest.focus();
+  await page.clock.setFixedTime(midnight);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await time.filter({ hasText: date }).waitFor();
+  assert.equal(await sameTile.evaluate(tile => tile === document.activeElement), true);
+  assert.deepEqual(errors, []);
+  await shot('midnight');
+  return { label, partialNames, recovered: await tiles.count(), before, after: await time.textContent() };
 }
 
 async function checkPage(page, fixture, sample, size, engine) {
@@ -285,6 +359,7 @@ async function checkPage(page, fixture, sample, size, engine) {
 }
 
 for (const size of [1, 6, 12]) {
+  if (failureProbe && size !== 12) continue;
   if (!['chromium', 'webkit'].some(engine => configurations(engine, size).length)) continue;
   const child = spawn('/usr/bin/python3', ['-IB', fixturePath, String(size), surface]);
   const fixture = fixtureControl(child);
@@ -303,7 +378,8 @@ for (const size of [1, 6, 12]) {
           const page = await context.newPage();
           page.setDefaultTimeout(12000);
           try {
-            reports.push(await checkPage(page, ready, sample, size, engine));
+            reports.push(failureProbe ? await checkPartialAndMidnight(page, ready, sample) :
+              await checkPage(page, ready, sample, size, engine));
             console.log(sample.label, baseline ? 'Release 1059 frame taken' : 'wheelhouse passed');
           } catch (error) {
             failures.push(new Error(sample.label, { cause: error }));

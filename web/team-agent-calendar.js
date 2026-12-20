@@ -81,6 +81,22 @@ export class TeamCardCalendar {
     }));
   }
 
+  teamRange(actor) {
+    return this.team.get(actor)?.ranges.get(calendarStart(this.today, true));
+  }
+
+  retryTeam() {
+    if (this.reading) {
+      this.retryTeamPending = true;
+      return;
+    }
+    for (const actor of this.team.keys()) {
+      const range = this.teamRange(actor);
+      if (range?.failed) range.started = -Infinity;
+    }
+    return this.refresh();
+  }
+
   mount(card, row, { bars = false, activityAfter = null } = {}) {
     const previous = this.cards.get(row.actor_id);
     const shared = bars ? this.team.get(row.actor_id) : null;
@@ -308,6 +324,7 @@ export class TeamCardCalendar {
       if (requested.size === BATCH) break;
     }
     const actor_ids = [...requested.keys()];
+    const unread = new Set(actor_ids);
     for (const ranges of requested.values()) ranges.set(start, { ...ranges.get(start), started: now });
     this.reading = true;
     try {
@@ -322,6 +339,7 @@ export class TeamCardCalendar {
         const state = this.cards.get(item.actor_id);
         const member = this.team?.get(item.actor_id);
         if (state?.ranges !== ranges && member?.ranges !== ranges) continue;
+        unread.delete(item.actor_id);
         ranges.get(start).days = item.days;
         if (member?.ranges === ranges) member.activity = item.activity;
         if (state?.ranges === ranges) {
@@ -330,13 +348,17 @@ export class TeamCardCalendar {
           if (state.start === start) this.paint(state);
         }
       }
-      if (this.team?.size) this.teamUpdated?.();
     } catch {
       // The next visibility refresh can retry without disturbing the card.
     } finally {
+      for (const [actor, ranges] of requested) ranges.get(start).failed = unread.has(actor);
       this.reading = false;
+      if (!this.disposed && this.team?.size) this.teamUpdated?.();
       // Recheck the local date after a response, which may have crossed midnight.
-      void this.refresh();
+      if (this.retryTeamPending) {
+        this.retryTeamPending = false;
+        void this.retryTeam();
+      } else void this.refresh();
     }
   }
 
