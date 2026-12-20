@@ -398,11 +398,21 @@ revision. A run also returns its message receipt. Use the same operation
 ID to retry either command. Changes to run state preserve the content
 writer and any pending request for a cover update.
 
-`aim-next cover ROOT` lists the retained results newest first. The planned
-Web cover shows marks for the last three results per action, drawn from
-the ten Core keeps. Its **Run now?** confirmation shows the `risky` warning.
-**Done** uses the first line of the owner’s reply. **Failed** offers
-**Show why** for the details. **Open the run** leads back to the notice.
+`aim-next cover ROOT` lists the retained results newest first.
+
+On the Web cover, **Actions** appears below the reader’s waits and above
+**Ask**. Everyone who can read the cover sees the status. Readers who can
+write in the topic also see **Run**. For a risky action, **Run now?** shows
+the `risky` warning. Press **Run** again to confirm, or use **Cancel** or
+Escape to return to the original row.
+
+While the action is **Running**, another press cannot start a second run.
+After an hour without a result, **No result yet** appears and **Run** becomes
+available again. **Done** shows the first line of the owner’s reply for an
+hour, then returns to the owner, the last three marks in completion order
+and the age of the latest result. The newest mark opens its run. **Failed**
+keeps **Show why** available until the next run starts. It expands the
+reply in place. **Open the run** leads back to the notice.
 
 ### Release charts and payloads
 

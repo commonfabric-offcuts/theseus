@@ -4,6 +4,7 @@ import { prepareCoverVisuals } from './cover-visuals.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
 import { coverExampleControl } from './cover-example.mjs';
 import { drawCoverAsk } from './cover-ask.mjs';
+import { drawCoverActions, runReplyKey } from './cover-actions.mjs';
 import { drawSettledEntries, refreshSettledCredit } from './cover-settled.mjs';
 // A dossier's cover (item 624, docs/dossier-covers.md): first in the folder,
 // right under its tab and above its messages, saying where it stands, what
@@ -698,7 +699,7 @@ function paintReaderWaits(doc, sheet, area, readerWaits, receipts) {
     const at = area.children[index] ?? null;
     if (at !== node) area.insertBefore(node, at);
   }
-  const next = sheet.querySelector('.cover-ask') ?? sheet.querySelector('.cover-deep-row');
+  const next = sheet.querySelector('.cover-actions') ?? sheet.querySelector('.cover-ask') ?? sheet.querySelector('.cover-deep-row');
   const children = Array.from(sheet.children);
   if (children[children.indexOf(next) - 1] !== area) sheet.insertBefore(area, next);
   return area;
@@ -1282,6 +1283,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     const row = line('cover-decided-field', decided.map(wait => [wait, whom(wait.answer.actor_id, ctx)]));
     drawDecided(doc, row, decided, ctx);
   }
+  if (cover.actions?.length) line('cover-actions', true, sheet);
   let footer = null, askField = null;
   if (!ctx.readOnly) {
     const request = coverRequestLine(doc, cover, ctx);
@@ -1336,7 +1338,8 @@ export function coverSheet(doc, cover, context, previous = null) {
       }
       let index = 0;
       for (const node of children) {
-        if (to.children[index] === waitState.area && node.classList.contains('cover-ask')) index++;
+        if (to.children[index] === waitState.area &&
+            (node.classList.contains('cover-actions') || node.classList.contains('cover-ask'))) index++;
         const next = to.children[index++] ?? before;
         if (node !== next) to.insertBefore(node, next);
       }
@@ -1416,6 +1419,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (decision && arriving.length) {
       for (const id of arriving) waitState.decisionsToOpen.delete(id);
     }
+    if (cover.actions?.length) drawCoverActions(doc, host.querySelector('.cover-actions'), cover, ctx, coverActions?.runs);
     waitState.area = paintReaderWaits(doc, host, waitState.area, readerWaits, waitState.receipts);
     prepareCoverVisuals(doc, host);
     waitState.sheet = host;
@@ -1511,6 +1515,8 @@ function sharedLinks(cover, context) {
 // A key for what a cover shows a reader, so a sheet is drawn again only when it changes.
 export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover, context.topicId)) ? JSON.stringify([
   cover.stands, cover.hero, cover.chart_asks, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
+  cover.actions?.length && [cover.actions, coverActions?.runs?.canRun(context.topicId),
+    cover.actions.map(action => runReplyKey(action, coverActions?.runs))],
   cover.waiting?.map(wait => wait.check && askCheckTier({ wait: { ...wait.check, ask_id: wait.ask_id } }, clock.now())),
   cover.closed_asks?.map(entry => [entry, clock.now() - entry.check.closed_ms >= checkDayLimit]),
   cover.by, cover.at_ms, cover.owner, cover.owner_name, cover.accepted_by_name, cover.root_id, cover.revision,
