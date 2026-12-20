@@ -65,11 +65,13 @@ export class TopicPins {
         }
       });
     }
-    // An image page may change private pins while this topic is in the back/forward cache.
-    win?.addEventListener?.('pageshow', event => { if (event.persisted) void this.refresh(); }, { signal: this.abort.signal });
-    this.doc.addEventListener?.('visibilitychange', () => {
-      if (this.doc.visibilityState === 'visible') this.workspaceChanged();
-    }, { signal: this.abort.signal });
+    // A separate picture tab can add the first private pin or remove the last
+    // without emitting a change key. Coalesce tab, window and history returns.
+    const onReturn = () => { if (this.doc.visibilityState === 'visible') this.schedule(true); };
+    const options = { signal: this.abort.signal };
+    win?.addEventListener?.('pageshow', event => { if (event.persisted) onReturn(); }, options);
+    win?.addEventListener?.('focus', onReturn, options);
+    this.doc.addEventListener?.('visibilitychange', onReturn, options);
     this.header = this.node('h2', 'topic-pins-heading');
     this.list = this.node('div', 'topic-pins-list');
     this.more = this.button('', async () => { this.expanded = !this.expanded; this.paint(); });
@@ -121,7 +123,12 @@ export class TopicPins {
   // No item means the changes cursor expired. Recheck every open panel.
   changed(item) {
     if (item && !summaryChanges.has(item.resource_kind)) return;
-    if (item && topicChanges.has(item.resource_kind) && item.resource_id !== this.topicId) return;
+    if (item && topicChanges.has(item.resource_kind) && item.resource_id !== this.topicId) {
+      // A second move names the previous and new topics, not the original one.
+      if (item.resource_kind === 'dossier_move' && [...this.rows.values()].some(({ pin }) =>
+        pin.kind === 'picture' && pin.moved && pin.destination?.id === item.resource_id)) this.schedule();
+      return;
+    }
     for (const row of this.rows.values()) {
       if (!row.open) continue;
       if (item && (!panelChanges.has(item.resource_kind) ||

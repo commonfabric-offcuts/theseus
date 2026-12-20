@@ -15,6 +15,10 @@ const picture = (id = 'plan', attachment_id = 'map') => ({
 async function fixture(t, records = [picture(), page]) {
   const doc = miniDocument(), host = doc.byId('pins');
   host.ownerDocument = doc;
+  const events = new EventTarget();
+  doc.addEventListener = events.addEventListener.bind(events);
+  doc.dispatchEvent = events.dispatchEvent.bind(events);
+  doc.defaultView = new EventTarget();
   const reads = [], writes = [], opened = [];
   const pins = new pinModule.TopicPins({ host, topicId: topic_id, bootstrap: { instance_id: 'test' },
     current: () => true, run: job => job(), openPage: (...args) => opened.push(args),
@@ -122,18 +126,66 @@ test('rename preserves the focused page and losing it moves focus to the survivi
   assert.deepEqual(f.opened, ['feed']);
 });
 
+async function expectRefresh(pins, notify) {
+  const refresh = pins.refresh.bind(pins);
+  const painted = new Promise(resolve => { pins.refresh = () => resolve(refresh()); });
+  notify();
+  assert.ok(pins.timer, 'expected a scheduled summary read');
+  assert.ok(await painted);
+  pins.refresh = refresh;
+}
+
+test('returning from a separate picture tab picks up private unpin and pin, including an empty list', async t => {
+  const { doc, pins, records, rows, reads } = await fixture(t, [picture()]);
+  const file = { ...picture(), topic_id };
+  for (const pinned of [false, true]) {
+    doc.visibilityState = 'hidden';
+    doc.dispatchEvent(new Event('visibilitychange'));
+    assert.ok(!pins.timer);
+    if (pinned) records.push(picture());
+    else records.pop();
+    await expectRefresh(pins, () => {
+      doc.visibilityState = 'visible';
+      doc.dispatchEvent(new Event('visibilitychange'));
+      assert.ok(pins.timer, 'visibility alone schedules a read');
+      doc.defaultView.dispatchEvent(new Event('focus'));
+    });
+    assert.equal(rows().length, Number(pinned));
+    assert.equal(pins.pictureItems(file)[0].label, pinned ? 'Unpin' : 'Pin to top');
+  }
+  assert.deepEqual(reads, Array(3).fill(['topic_pins', { topic_id }]));
+  pins.dispose();
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.ok(!pins.timer);
+});
+
+test('a second dossier move follows the pinned picture destination and ignores unrelated moves', async t => {
+  const { pins, records, rows, reads, opened } = await fixture(t, [picture()]);
+  const move = id => pins.changed({ resource_kind: 'dossier_move', resource_id: id });
+  const moved = id => ({ id: 'plan', attachment_id: 'map', kind: 'picture', moved: true,
+    destination: { id, title: id } });
+  records[0] = moved('Inlet');
+  await expectRefresh(pins, () => move(topic_id));
+  const [row] = rows();
+  assert.equal(row.title.textContent, 'Moved to Inlet ›');
+  move('Elsewhere');
+  assert.ok(!pins.timer);
+  records[0] = moved('Cove');
+  await expectRefresh(pins, () => { move('Inlet'); move('Cove'); });
+  assert.equal(row.title.textContent, 'Moved to Cove ›');
+  await row.button.onclick();
+  assert.deepEqual(opened[0][0], { topic_id: 'Cove', source_ref: picture().source_ref,
+    attachment: { id: 'map' }, useMessagePictures: true });
+  move('Inlet');
+  assert.ok(!pins.timer);
+  assert.deepEqual(reads, Array(3).fill(['topic_pins', { topic_id }]));
+});
+
 test('undo restores the only outcome page pin live, while unpin and a move back stop watching', async t => {
   const outcome = { ...page, scope_kind: 'workspace', scope_id: 'w' };
   const { doc, pins, records, rows } = await fixture(t, [outcome]);
   doc.visibilityState = 'visible';
-  const refresh = pins.refresh.bind(pins);
-  async function change() {
-    const painted = new Promise(resolve => { pins.refresh = () => resolve(refresh()); });
-    pins.workspaceChanged();
-    assert.ok(pins.timer, 'watch for outcome page changes even with no visible rows');
-    assert.ok(await painted);
-    pins.refresh = refresh;
-  }
+  const change = () => expectRefresh(pins, () => pins.workspaceChanged());
   records.pop();
   await change();
   assert.equal(rows().length, 0);

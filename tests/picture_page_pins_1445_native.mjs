@@ -262,13 +262,21 @@ async function check(width, look, label) {
     await page.keyboard.press('Delete');
     await renamed.waitFor({ state: 'detached' });
     assert.ok(await picture.evaluate(n => n === document.activeElement));
-    const [destination] = await control({ method: 'navigation_topics', topics: [{ id: 'inlet', title: 'Inlet' }] });
-    committed(destination);
-    await command('stack.move', { message_id: map }, { topic_id: 'inlet' },
+    const destinations = await control({ method: 'navigation_topics', topics: [
+      { id: 'inlet', title: 'Inlet' }, { id: 'cove', title: 'Cove' }] });
+    destinations.forEach(committed);
+    const moved = await command('stack.move', { message_id: map }, { topic_id: 'inlet' },
       { source_topic_id: topic_id, move_revision: source.dossier.move_revision });
-    const away = strip.locator('.topic-pin-open').filter({ hasText: 'Moved to Inlet' });
+    const first = boxes.filter({ hasText: 'Moved to Inlet' });
+    await first.waitFor();
+    assert.equal(await first.locator('img').count(), 0);
+    await command('stack.move', { message_id: map }, { topic_id: 'cove' },
+      { source_topic_id: 'inlet', move_revision: moved.move_revision });
+    const away = boxes.filter({ hasText: 'Moved to Cove' });
     await away.waitFor();
+    assert.equal(await first.count(), 0);
     assert.equal(await away.locator('img').count(), 0);
+    row.steps.push('followed a second move from Inlet to Cove');
     await finishCommands();
     navigating = phone;
     await press(away);
@@ -286,6 +294,38 @@ async function check(width, look, label) {
     await away.waitFor({ state: 'detached' });
     row.steps.push('Delete, move, reopen and remove');
     assert.equal(await boxes.count(), 2);
+    if (!phone && engine === 'chromium') {
+      // The automation defaults keep every tab focused. Let Chromium report
+      // actual tab focus so returning to the topic exercises a browser event.
+      await visit(origin + '/?topic=cove&message=' + map + '&land=dossier');
+      await tile.waitFor();
+      const session = await page.context().newCDPSession(page);
+      await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+      assert.equal(await boxes.count(), 0);
+      const opened = page.context().waitForEvent('page', { timeout: 9000 });
+      await tile.click({ button: 'middle' });
+      const tab = await opened;
+      try {
+        tab.on('pageerror', error => row.errors.push(error.message));
+        await tab.locator('#image-page img[alt="Coast trail.png"]').waitFor();
+        for (const [label, message, pinned] of [['Pin to top', 'Pinned to top.', true], ['Unpin', 'Unpinned.', false]]) {
+          await tab.bringToFront();
+          await page.waitForFunction(() => !document.hasFocus());
+          await button(tab, 'Picture actions').click();
+          await tab.getByRole('menuitem', { name: label, exact: true }).click();
+          await tab.locator('.image-page-notice').filter({ hasText: message }).waitFor();
+          await page.bringToFront();
+          await page.waitForFunction(() => document.hasFocus());
+          await picture.waitFor({ state: pinned ? 'visible' : 'detached' });
+          await showPicture();
+          await menu.waitFor();
+          assert.equal(await menu.getByRole('menuitem').first().textContent(), pinned ? 'Unpin' : 'Pin to top');
+          await page.keyboard.press('Escape');
+          await menu.waitFor({ state: 'hidden' });
+        }
+        row.steps.push('separate tab toggled the only pin and updated the card menu');
+      } finally { await tab.close(); await session.detach(); }
+    }
     await finishCommands();
     assert.deepEqual(row.errors, []);
     assert.deepEqual(row.writes.slice(0, 2), [
