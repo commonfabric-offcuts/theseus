@@ -298,7 +298,12 @@ the schedule for a reader who can change it. Read-only topics omit both
 controls. Questions and Moving are available even before the first write.
 
 The status line shows how many questions need the reader’s answer, or
-**All clear**. The same question controls appear in both topic layouts.
+**All clear**. In both topic layouts, a question card shows the writer,
+time, question and available answers. **Reply…** opens a written reply to
+that question. **More** reads the individual message to show the explanation,
+links, attachments and a link to its dossier. **Less** closes the details.
+A summary refresh uses the viewer’s named waiting messages and keeps open
+details for unchanged questions without reading their full text again.
 Moving lists dossiers with unread news first, each with a dot, then other
 Working dossiers. Each group keeps Dossiers order. Show all reveals any
 titles beyond the first six. In Feed, a live refresh of an expanded list

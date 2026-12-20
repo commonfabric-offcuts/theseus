@@ -4,6 +4,8 @@ import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { forYouWords } from './for-you-row.mjs';
+import { splitInlineSentence } from './message-format.mjs';
+import { topicQuestion } from './wheelhouse-question.mjs';
 import { glyph } from './glyphs.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
@@ -31,13 +33,12 @@ export function outcomeHeading(view) {
   return { text: view.target?.text, word: view.word, counts: view.counts };
 }
 
-async function askMessages(asks, topicId, read, current, feed = false) {
+async function askMessages(asks, topicId, read, current) {
   const ids = [...new Set(asks.filter(ask => !ask.withheld).map(ask => ask.message_id))];
   const messages = new Map();
   for (let i = 0; i < ids.length; i += 100) {
     const pages = await readNamedMessagePages(ids.slice(i, i + 100),
-      message_ids => read('topic_messages', { topic_id: topicId, message_ids,
-        ...(feed && { include_dossier_title: true }) }), current);
+      message_ids => read('topic_messages', { topic_id: topicId, message_ids }), current);
     for (const { page, batch } of pages ?? []) {
       for (const item of page?.items ?? []) {
         if (item.topic_id === topicId && batch.includes(item.id) && item.intent === 'ask' &&
@@ -134,7 +135,7 @@ export async function readTopicSummary(options) {
   const data = await readWheelhouse({ ...options, compact: true });
   if (!data || !options.current()) return null;
   const { topicId, read, current } = options;
-  const messages = await askMessages(data.asks ?? [], topicId, read, current, options.feed);
+  const messages = await askMessages(data.asks ?? [], topicId, read, current);
   if (!current()) return null;
   const asks = (data.asks ?? []).filter(ask => {
     if (ask.withheld) return true;
@@ -196,14 +197,15 @@ function firstSummaryWords({ refresh, heartbeat }) {
   return 'The first summary comes after new activity.';
 }
 
-export function waitingQuestion(doc, ask, prompt, revision) {
+export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false) {
   const words = ask.withheld ? 'Question unavailable' : prompt || ask.excerpt || 'Question';
   // Pulse excerpts can end mid-address. Treat the For You preview boundary
   // as a possible cut too, counting Unicode characters as Core does.
   const partial = !prompt || [...words].length >= 280;
   const question = doc.createElement('div');
   question.className = 'wh-question';
-  question.append(...forYouWords(doc, words, { partial }));
+  const formatted = forYouWords(doc, words, { partial });
+  question.append(...(openingOnly && !prompt ? splitInlineSentence(doc, formatted)[0] : formatted));
   // Refresh replaces the card. Two links can share a label or destination.
   for (const [index, link] of question.querySelectorAll('a').entries())
     link.dataset.whFocus = JSON.stringify([ask.message_id, revision, 'link', index, link.href]);
@@ -292,25 +294,29 @@ function cardFor(doc, data, context) {
     const prompt = choice?.text || (original && wait.text);
     const entry = node('div', 'wh-wait');
     entry.dataset.ask = ask.message_id;
-    const description = waitingQuestion(doc, ask, prompt, item?.revision);
+    const description = waitingQuestion(doc, ask, prompt, item?.revision, !workspaceId);
     const plainWords = description.textContent;
     const detail = node('div', 'wh-detail');
-    labels.push(titles => {
-      const from = workspaceId ? titles.get(ask.topic_id) : titles.get(root) ?? item?.dossier_title;
-      if (from && from !== plainWords) detail.prepend(from, ' · ');
-    });
-    detail.append('asked by ', nameOf(ask.by));
+    detail.append(nameOf(ask.by));
     if (Number.isSafeInteger(ask.since_ms)) detail.append(' · ', timeNode(ask.since_ms, doc));
-    description.append(detail);
+    if (workspaceId) {
+      detail.prepend('asked by ');
+      labels.push(titles => {
+        const from = titles.get(ask.topic_id);
+        if (from && from !== plainWords) detail.prepend(from, ' · ');
+      });
+      description.append(detail);
+    }
     const actions = node('div', 'wh-actions');
     const controls = { viewer, topicId: workspaceId ? ask.topic_id : topicId, nameOf, current: () => current() && card.isConnected, showReason: false };
     let answers;
-    if (!readOnly && item && !question.archived && !ask.checking) {
+    const canReply = !readOnly && item && !question.archived && !ask.checking;
+    if (canReply) {
       if (choice?.can_choose) {
         // The answered row leaves this list. Complete any Wiki navigation
         // from the confirmed receipt even if the Record is off page.
         answers = choiceControls(doc, { ...choice, can_close_stale: false },
-          { ...controls, committing: () => context.refresh, otherLabel: 'Other…',
+          { ...controls, committing: () => context.refresh, otherLabel: workspaceId ? 'Other…' : 'Reply…',
             otherReply: workspaceId ? (_, opener) =>
               context.openDestination({ ...destination, land: 'question' }, plainWords, opener) : undefined });
         for (const button of answers?.querySelectorAll('button[data-option]') ?? [])
@@ -322,10 +328,15 @@ function cardFor(doc, data, context) {
       }
     }
     if (answers) answers.setAttribute('aria-label', plainWords);
-    if (root) actions.append(answers ?? link(root, 'Open', 'wh-open', destination));
+    if (workspaceId) {
+      if (root) actions.append(answers ?? link(root, 'Open', 'wh-open', destination));
+      entry.append(face(ask.by), description, actions);
+    } else {
+      if (answers) actions.append(answers);
+      topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context });
+    }
     for (const button of actions.querySelectorAll('button, a'))
       button.dataset.whFocus = JSON.stringify([ask.message_id, item?.revision, button.dataset.option, button.dataset.answer, button.className]);
-    entry.append(face(ask.by), description, actions);
     waits.append(entry);
   }
   if (!workspaceId) {
@@ -342,15 +353,7 @@ function cardFor(doc, data, context) {
     const section = node('section', 'wh-moving');
     const paint = movingList(section, { node, link, current, openDock: context.openDock,
       more: context.mapOpener, visit: context.visit, expand: context.feedRows, failed: context.status });
-    const updateMap = list => {
-      if (!list) return;
-      if (labels.length) {
-        const source = Array.isArray(list) ? list : list.items;
-        const titles = new Map(source.map(row => [row.root_id, row.title]));
-        for (const label of labels.splice(0)) label(titles);
-      }
-      paint(list);
-    };
+    const updateMap = list => { if (list) paint(list); };
     updateMap(rows);
     card.append(section);
     return { card, updateMap };
@@ -514,7 +517,7 @@ export class TopicWheelhouse {
     this.clear();
     let looked;
     try { looked = Number(localStorage.getItem(this.key)); } catch {}
-    this.visit = { host, looked, feed, opening, showAll: false, fallback: [...host.childNodes] };
+    this.visit = { host, looked, feed, opening, showAll: false, disclosures: new Map(), fallback: [...host.childNodes] };
     this.refresh();
   }
 
@@ -663,7 +666,11 @@ export class TopicWheelhouse {
         setCadence: value => this.setCadence(value, data.heartbeat, current, pin),
         refresh: () => { if (current() && !visit.pending) this.refresh(); } };
       const doc = host.ownerDocument;
-      const key = doc.activeElement?.dataset.whFocus;
+      const active = doc.activeElement;
+      const key = active?.dataset.whFocus;
+      for (const id of visit.disclosures.keys()) {
+        if (!data.messages?.has(id) || !visit.askIds.has(id)) visit.disclosures.delete(id);
+      }
       this.menu?.close();
       const { card, updateMap } = cardFor(doc, data, context);
       this.menu = context.menu;
@@ -681,7 +688,9 @@ export class TopicWheelhouse {
       this.card = card;
       this.updateMap = updateMap;
       this.menu?.restore(key);
-      if (key) {
+      // An expanded panel moves intact. Restore its actual link or thumbnail.
+      if (active && card.contains(active)) active.focus({ preventScroll: true });
+      else if (key) {
         const match = [...card.querySelectorAll('[data-wh-focus]')].find(el => el.dataset.whFocus === key);
         const overflow = feed && key.startsWith('moving:') ? card.querySelector('.wh-show-all') : null;
         (match ?? overflow)?.focus({ preventScroll: true });
@@ -712,6 +721,7 @@ export class TopicWheelhouse {
     }).catch(() => {
       if (!current() || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
+      visit.disclosures.clear();
       if (feed || this.options.workspaceId) {
         this.menu?.close();
         this.menu = null;
