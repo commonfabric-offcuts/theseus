@@ -98,7 +98,7 @@ test('a read-only shelf uses all its slots and narrowing keeps a focused tile vi
 test('a refresh that moves a focused wiki into the overflow keeps it visible and focused', async () => {
   const panel = home();
   panel.wikiSlots = 3;
-  await panel.loadWikis(null, () => page);
+  await panel.loadWikis(null, () => ({ ...page, items: [...page.items, wiki('four', 'Boats')], wiki_count: 4 }));
   panel.wikiRows.children[0].focus();
   // Like a browser, ignore focus() on a hidden element.
   const button = panel.button.bind(panel);
@@ -108,8 +108,8 @@ test('a refresh that moves a focused wiki into the overflow keeps it visible and
     tile.focus = () => { if (!tile.hidden) focus(); };
     return tile;
   };
-  await panel.loadWikis(null, () => ({ ...page, items: [...page.items, wiki('four', 'Boats')].reverse() }));
-  const moved = panel.wikiRows.children[3];
+  await panel.loadWikis(null, () => ({ ...page, items: [...page.items].reverse() }));
+  const moved = panel.wikiRows.children[2];
   assert.equal(panel.doc.activeElement, moved);
   assert.equal(moved.hidden, false);
   assert.equal(panel.wikiMore.hidden, true);
