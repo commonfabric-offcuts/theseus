@@ -56,6 +56,7 @@ import math
 import re
 
 from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size
+from .operation_records import NOT_RUN_NOTICE
 from .delivery import _now_ms
 from .dossier_attachment_titles import AttachmentTitles, wordless_sql
 from .whispers import VISIBLE, visible
@@ -317,11 +318,13 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
                     "JOIN workspaces w ON w.id=t.workspace_id LEFT JOIN actors a ON a.id=w.owner_id WHERE t.id=?",
                     (row["topic_id"],)).fetchone()
             owner = owners[row["topic_id"]]
-            value = cover_values.stored_value(row["value"])
+            raw = json.loads(row["value"])
+            credit = raw.get("revision_entry", {}).get("credit", {})
+            value = cover_values.stored_value(raw)
             if section_times and value.get("sections") and "section_written_ms" not in value:
                 value["section_written_ms"] = cover_values.section_written_times(db, row["message_id"], value)
-            acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
-                                               row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
+            acts["cover"] = cover_values.shown(db, actor, value, credit.get("by", row["actor_id"]),
+                                               credit.get("at_ms", row["at_ms"]), owner["owner_id"], archived=bool(owner["archived"]),
                                                root=row["message_id"], owner_name=owner["owner_name"])
             if acts["cover"] and value.get("hero"):
                 hero = value["hero"]
@@ -478,7 +481,8 @@ def awaiting_fields(db, actor, topic, items):
             "WHERE d.message_id IN (%s) AND d.revision=1 AND a.kind='agent'" % marks, ids)}
         answered = {row[0] for row in db.execute(
             "SELECT DISTINCT m.reply_to FROM messages m INDEXED BY message_reply_links WHERE m.reply_to IN (%s) "
-            "AND m.author_id<>:actor AND %s" % (",".join(":m%d" % n for n in range(len(ids))), VISIBLE),
+            "AND m.author_id<>:actor AND %s" % (",".join(":m%d" % n for n in range(len(ids))), VISIBLE)
+            + " AND " + NOT_RUN_NOTICE.format(m="m"),
             dict({"actor": actor}, **{"m%d" % n: mid for n, mid in enumerate(ids)}))}
         answered |= {row[0] for row in db.execute(
             "SELECT DISTINCT r.message_id FROM message_reactions r JOIN actors a ON a.id=r.actor_id "
