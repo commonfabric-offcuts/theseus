@@ -126,7 +126,8 @@ export class ImagePage {
       notice.setAttribute('role', 'status');
       this.closePictureMenu();
       this.addActions(actions, notice, media, frame);
-      this.host.replaceChildren(actions, notice, frame);
+      frame.append(notice);
+      this.host.replaceChildren(actions, frame);
       if (previousUrl) URL.revokeObjectURL(previousUrl);
       if (this.run.pictures.length > 1) {
         const counter = doc.createElement('span'); counter.className = 'picture-run-position';
@@ -155,6 +156,7 @@ export class ImagePage {
   }
 
   closePictureMenu() {
+    clearTimeout(this.noticeTimer);
     this.menuRequest?.abort();
     this.cancelHold?.();
     this.menu?.close(false);
@@ -164,7 +166,12 @@ export class ImagePage {
     const doc = actions.ownerDocument, win = doc.defaultView;
     const ref = this.ref, url = this.url;
     const active = () => this.current() && this.ref === ref && this.url === url;
-    const report = error => { if (active()) status.textContent = error?.message ?? error ?? ''; };
+    const report = message => {
+      if (!active()) return;
+      clearTimeout(this.noticeTimer);
+      status.textContent = message?.message ?? message ?? '';
+      this.noticeTimer = setTimeout(() => { status.textContent = ''; }, message?.message ? 8000 : 3000);
+    };
     const read = () => verifiedImage(this.handles, ref, active, media);
     const [copy] = attachmentMenuItems({ doc, inline: true, label: 'Image', read, current: active, notice: report });
     const button = label => {

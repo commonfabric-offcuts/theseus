@@ -99,9 +99,6 @@ async function check(width, look, label) {
       await press(first);
       await menu.waitFor({ state: 'hidden' });
     };
-    const pinSaved = async () => {
-      await page.locator('.image-page-notice').filter({ hasText: /Pinned to top|Unpinned/ }).waitFor();
-    };
     const showPicture = async () => {
       await tile.scrollIntoViewIfNeeded();
       if (!phone) return tile.click({ button: 'right' });
@@ -201,12 +198,33 @@ async function check(width, look, label) {
       await page.locator('#image-page img[alt="Coast trail.png"]').waitFor();
       navigating = false;
       const more = button(page, 'Picture actions');
-      await press(more);
-      await choose('Unpin', 'page-picture-unpin');
-      await pinSaved();
-      await press(more);
-      await choose('Pin to top', 'page-picture-pin');
-      await page.getByText('Pinned to top.', { exact: true }).waitFor();
+      const notice = page.locator('.image-page-notice');
+      const geometry = () => page.locator('#image-page').evaluate(host => {
+        const box = selector => {
+          const { x, y, width, height } = host.querySelector(selector).getBoundingClientRect();
+          return { x, y, width, height };
+        };
+        return { actions: box('.image-page-actions'), frame: box('.image-page-frame'),
+          image: box('.image-page-view img'), count: box('.picture-run-position') };
+      });
+      const initial = await geometry();
+      row.feedback = { initial };
+      await capture('viewer');
+      for (const [label, message, step] of [['Unpin', 'Unpinned.', 'unpin'], ['Pin to top', 'Pinned to top.', 'pin']]) {
+        await press(more);
+        await choose(label, 'page-picture-' + step);
+        await notice.filter({ hasText: message }).waitFor();
+        const bounds = await notice.boundingBox();
+        const layout = await geometry();
+        row.feedback[step] = { bounds, layout };
+        await capture('confirmed-' + step);
+        assert.deepEqual(layout, initial);
+        assert.equal(bounds.x, initial.frame.x + 12);
+        assert.ok(bounds.y >= initial.frame.y && bounds.y < initial.frame.y + 16);
+        assert.equal(await notice.evaluate(n => getComputedStyle(n).pointerEvents), 'none');
+      }
+      await notice.waitFor({ state: 'hidden' });
+      assert.deepEqual(await geometry(), initial);
       await visit(topicURL);
     } else {
       await viewer.locator('.floating-window-body img').waitFor();

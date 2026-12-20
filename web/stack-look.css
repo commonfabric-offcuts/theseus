@@ -2929,6 +2929,14 @@ button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;paddi
 #image-page{overflow-wrap:anywhere}
 .title-row .image-page-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .image-page-frame{position:relative}
+.image-page-notice{
+  position:absolute;top:.5rem;left:max(.75rem,env(safe-area-inset-left));right:max(.75rem,env(safe-area-inset-right));
+  width:fit-content;max-width:calc(100% - 1.5rem);box-sizing:border-box;pointer-events:none;
+}
+.image-page-notice:not(:empty){
+  padding:.25rem .6rem;border-radius:.5rem;background:var(--panel);color:var(--ink);
+  box-shadow:0 1px 5px #0003;font-size:.85rem;line-height:1.4;
+}
 .image-page-frame[data-picture-run] .image-page-view:not([data-actual-size])>img{
   max-block-size:calc(100dvh - 13rem);object-fit:contain;
 }
