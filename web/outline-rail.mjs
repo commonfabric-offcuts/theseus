@@ -249,10 +249,14 @@ export class OutlineRail {
     this.reload = (dirty = null) => { if (dirty) mergeSidebarDirty(pending, dirty); else full = true; return reload().then(() => result); };
     this.paintWaitingFavicon = waitingFavicon(doc);
     this.build();
+    // Navigation Timing describes the whole document. Only a strip
+    // enabled at initial reload may restore a set without the current page.
+    this.restoreMonograms = this.oneOutcome && doc.defaultView.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload';
     // The outline survives in-place moves, but the Prefs panel does not.
     // Observe the same switch for a press, Reset, and Undo.
     const Observer = doc.defaultView.MutationObserver;
     if (Observer) new Observer(() => {
+      this.restoreMonograms = false;
       if (!this.handles) return;
       this.filter = null;
       this.paint();
@@ -763,6 +767,7 @@ export class OutlineRail {
   async load(dirty = null) {
     const handles = this.handles, run = this.run, outcomesKey = this.outcomesKey, mine = () => run === this.run;
     if (!handles) return true;
+    const openBefore = this.single?.open;
     const starReads = new Set([...this.dossiers.states.values(), ...this.notebookStars.states.values(), ...this.imageStars.states.values()].map(state => state.busy).filter(Boolean));
     const view = this.own(handles), read = args => view('workspaces', args), here = handles.workspaceId, max = handles.pageMax ?? PAGE;
     const wants = key => !dirty || dirty.has(key);
@@ -824,6 +829,9 @@ export class OutlineRail {
     this.listRead = true;
     this.restored = false;
     this.paint();
+    // Counts can remove the selected outcome from New. Its replacement
+    // needs its own topics even if the change named only the old outcome.
+    const newlyOpen = id => this.filter === 'new' && this.single?.open.has(id) && !openBefore?.has(id);
     const reads = [];
     // A restored snapshot may omit this outcome until the workspace list arrives.
     const revealed = wantsHere && !first && handles.outcomeTopics ? this.outcomes.get(here) : null;
@@ -832,7 +840,7 @@ export class OutlineRail {
     // person's workspaces list. Its provisional outline row owns its topics too.
     for (const item of this.shownItems()) {
       const newlyShown = this.filter === 'new' && previous?.has(item.id) && !this.following?.has(item.id);
-      if (!newlyShown && (!wants('topics') || dirty?.topicWorkspaces && !dirty.topicWorkspaces.has(item.id))) continue;
+      if (!newlyShown && !newlyOpen(item.id) && (!wants('topics') || dirty?.topicWorkspaces && !dirty.topicWorkspaces.has(item.id))) continue;
       if (!this.isOpen(item.id) || !shownUnder(this.filter, item, this.following)) continue;
       const outcome = this.outcome(item);
       if (outcome === first && !handles.outcomeTopics) continue;
@@ -848,7 +856,7 @@ export class OutlineRail {
     for (const outcome of this.outcomes.values()) {
       const changed = (dirty?.has('topics') || dirty?.has('counts')) &&
         (!dirty.topicWorkspaces?.size || dirty.topicWorkspaces.has(outcome.id));
-      if (changed || !outcome.folders.projected && this.pages.loaded.has(outcome.id)) this.refreshFolders(outcome);
+      if (changed || newlyOpen(outcome.id) || !outcome.folders.projected && this.pages.loaded.has(outcome.id)) this.refreshFolders(outcome);
     }
     // Share a sync read begun during this pass, but follow any older read
     // (including More/visible-row sync) which may predate the changed window.
@@ -2194,12 +2202,13 @@ export class OutlineRail {
     const available = this.oneOutcome && items.length > 1
       ? items.filter(item => shownUnder(this.filter, item, this.following)) : null;
     if (available) {
-      this.single ??= new SoftMonograms(this);
+      this.single ??= new SoftMonograms(this, { restoreSelection: this.restoreMonograms });
       this.single.prepare(available);
     } else if (this.single) {
       this.single.dispose();
       this.single = null;
     }
+    if (this.single || this.listRead) this.restoreMonograms = false;
     // The outcome that holds the focus stays where it is, and the others move around it, so the focus stays.
     const focused = [...this.list.children].find(li => li.contains(this.doc.activeElement)) ?? null;
     items.forEach(item => {

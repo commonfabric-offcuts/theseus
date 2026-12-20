@@ -327,6 +327,18 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
       await leave(() => page.reload());
       await ready();
       await verify('garden-4', 'garden-5');
+      await page.locator('#ol-topics-garden-4 .ol-topic-more').waitFor();
+      await fifth.scrollIntoViewIfNeeded();
+      await top();
+      await capture('restored');
+      // On a reloaded document only initial startup restores the exact set.
+      await toggle('');
+      await toggle('on');
+      await verify('garden-3', 'garden-4', 'garden-5');
+      await page.locator('#ol-topics-garden-3 a[aria-current=page]').waitFor();
+      await fifth.scrollIntoViewIfNeeded();
+      await top();
+      await capture('reenabled');
       await third.click();
       if (phone) {
         // Exercise the pointer timer and the synthesized click after release.

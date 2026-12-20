@@ -5,6 +5,7 @@ import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OutlineRail, Opened } from '../web/outline-rail.mjs';
+import { sidebarInvalidation } from '../web/sidebar-refresh.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { Element, matches } from './fixtures/mini_dom.mjs';
 import { book, scopeOf } from '../web/outline-order.mjs';
@@ -80,7 +81,7 @@ const memory = () => {
 const item = (id, extra = {}) => ({ id, title: 'Outcome ' + id, title_truncated: false, owner_id: 'reader', version: 1, unread: 2, addressed: 0, light: null, conversation_id: null, ...extra });
 const contexts = new WeakSet();
 
-async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fixture-902', phone = false, here = 'w1', outcomes = null, topicRows = null, beforeTopics = null, navigationCurrent = null, openingTiming = null } = {}) {
+async function fixture(t, { storage = memory(), monograms = null, actor = 'reader', instance = 'fixture-902', phone = false, here = 'w1', outcomes = null, topicRows = null, beforeTopics = null, navigationCurrent = null, openingTiming = null } = {}) {
   if (!contexts.has(t)) {
     contexts.add(t);
     const previous = globalThis.document, listeners = new Set(book.listeners), scopes = new Map(book.scopes);
@@ -104,6 +105,12 @@ async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fi
   doc.body.append(create);
   const rail = doc.createElement('aside'); rail.id = 'rail'; rail.className = 'rail'; doc.body.append(rail);
   const host = doc.createElement('div'); host.id = 'outline'; rail.append(host);
+  if (monograms) {
+    doc.documentElement = { dataset: { oneOutcome: monograms.on ? 'on' : '' } };
+    doc.defaultView.ResizeObserver = class { observe() {} disconnect() {} };
+    doc.defaultView.performance = { getEntriesByType: () => [{ type: monograms.navigation }] };
+    host.style = { removeProperty() {} };
+  }
   globalThis.document = doc;
   const reads = [], moves = [], rows = outcomes ?? [item('w1'), item('w2'), item('w3', { unread: 0, cover_waiting: 1 })];
   let refuseTopics = false;
@@ -134,6 +141,7 @@ async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fi
     assert.fail('Unexpected read: ' + name);
   };
   const outline = new OutlineRail({ host, doc, storage, read, open: (target, title) => { moves.push([target, title]); return true; } });
+  if (monograms) outline.list.before = node => host.insertBefore(node, outline.list);
   const handles = id => ({ bootstrap: { instance_id: instance, actor }, workspaceId: id, workspaceTitle: 'Outcome ' + id,
     route: { kind: 'workspace', id }, navigationCurrent, view: read, api: { command() { assert.fail('Disclosure sent a command'); } } });
   const flush = async () => {
@@ -921,4 +929,66 @@ test('1505 clearing an empty New filter keeps the selected tree, scroll memory a
   assert.deepEqual([...outline.single.open], ['w2']);
   assert.equal(outline.single.scrolls.get('w2'), 90);
   assert.equal(outline.single.anchor, 'w2');
+});
+
+test('1505 scoped read marks load the newly visible unread tree without changing the saved set', async t => {
+  const ids = ['w1', 'w2', 'w3'];
+  const f = await fixture(t, {
+    monograms: { on: true, navigation: 'navigate' },
+    outcomes: ids.map(id => item(id, { unread: 1 })),
+    topicRows: Object.fromEntries(ids.map(id => [id, [
+      { id: 't-' + id, title: id, workspace_id: id, unread: 1, state: 'active' },
+    ]])),
+  });
+  const { outline, storage } = f;
+  outline.pressMonogram('w1', 'only');
+  outline.setFilter('new');
+  await f.flush();
+  const saved = storage.getItem(outline.single.key);
+  const topicReads = id => f.reads.filter(([name, args]) => name === 'workspace_topics' && args.workspace_id === id).length;
+  assert.deepEqual([...outline.single.open], ['w1']);
+  assert.equal(topicReads('w2'), 0);
+  const view = outline.handles.view;
+  outline.handles.view = (name, args, lane) => name !== 'workspace_counts' ? view(name, args, lane) : Promise.resolve({
+    instance_id: outline.bootstrap.instance_id,
+    items: args.workspace_ids.map(id => ({ id, unread: id === 'w1' ? 0 : 1,
+      addressed: 0, cover_waiting: 0, light: null, build: { unread: 0, addressed: 0 } })),
+  });
+  const dirty = sidebarInvalidation([{ scope: { kind: 'actor' },
+    items: [{ resource_kind: 'mark', resource_id: 't-w1' }] }], outline.changeContext());
+  assert.deepEqual([...dirty.topicWorkspaces], ['w1']);
+  assert.equal(await outline.reload(dirty), true);
+  assert.deepEqual([...outline.single.open], ['w2']);
+  assert.equal(topicReads('w2'), 1);
+  assert.ok(f.outcome('w2').parts.host.querySelector('a[data-topic-id="t-w2"]'));
+  assert.equal(await outline.reload(dirty), true);
+  assert.equal(topicReads('w2'), 1, 'another mark outside the open tree does not reload it');
+  assert.equal(topicReads('w3'), 0, 'other closed unread trees remain lazy');
+  assert.equal(storage.getItem(outline.single.key), saved);
+  outline.setFilter(null);
+  assert.deepEqual([...outline.single.open], ['w1']);
+});
+
+test('1505 a reloaded document restores the exact set once, then explicit On includes the current topic', async t => {
+  const storage = memory();
+  storage.setItem('aim-next.monograms.["fixture-902","reader"]', '["w2"]');
+  const f = await fixture(t, { storage, monograms: { on: true, navigation: 'reload' } });
+  const { doc, outline } = f;
+  assert.deepEqual([...outline.single.open], ['w2']);
+  doc.documentElement.dataset.oneOutcome = '';
+  outline.paint();
+  await f.arrive('w3', 'topic');
+  doc.documentElement.dataset.oneOutcome = 'on';
+  outline.paint();
+  assert.deepEqual([...outline.single.open], ['w2', 'w3']);
+  assert.deepEqual(JSON.parse(storage.getItem(outline.single.key)), ['w2', 'w3']);
+});
+
+test('1505 first enable after reloading with the switch Off also includes the current outcome', async t => {
+  const storage = memory();
+  storage.setItem('aim-next.monograms.["fixture-902","reader"]', '["w2"]');
+  const f = await fixture(t, { storage, monograms: { on: false, navigation: 'reload' } });
+  f.doc.documentElement.dataset.oneOutcome = 'on';
+  f.outline.paint();
+  assert.deepEqual([...f.outline.single.open], ['w1', 'w2']);
 });

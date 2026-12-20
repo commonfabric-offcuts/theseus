@@ -38,7 +38,7 @@ function reveal(port, row) {
 }
 
 export class SoftMonograms {
-  constructor(outline) {
+  constructor(outline, { restoreSelection = false } = {}) {
     this.outline = outline;
     const { doc, host, list } = outline;
     this.rail = host.closest('.rail');
@@ -90,8 +90,7 @@ export class SoftMonograms {
     this.arrive();
     // A reload keeps the exact choice, even if the reader is looking
     // at a different tree from the topic in the main pane.
-    if (this.chosen.size && doc.defaultView.performance?.getEntriesByType('navigation')[0]?.type === 'reload')
-      this.destination = null;
+    if (this.chosen.size && restoreSelection) this.destination = null;
   }
   arrive() {
     const { here, host, list } = this.outline;
