@@ -150,7 +150,8 @@ delivery; it does not mean the topic is complete or that a wake was accepted.
 
 Every agent reply, including raw `command`, prepared sends, `reply`,
 `post --reply-to` and `whisper --reply-to`, names an exact passage or states
-why it carries no quote. Read its current raw body/revision, then pass
+why it carries no quote. Read the parent’s current raw body and revision.
+The CLI accepts `--quote TEXT` to select the first exact match. You can also pass
 `--quote-revision N --quote-start S --quote-end E` (Unicode code-point offsets,
 start inclusive and end exclusive) or `--without-quote REASON`. Core inserts
 the blockquote or the visible omission reason and records its provenance.
@@ -201,7 +202,7 @@ above; `binding`, `view` and `command` are unchanged.
 | `new-outcome --title TITLE [--kind reach\|keep] [--purpose TEXT] [--team A,B]` | Creates an outcome the actor owns, with the team as members. Without `--kind` it is an outcome to keep until its owner chooses on its page ([targets.md](targets.md#two-kinds-of-outcome)). |
 | `link-add OUTCOME URL [--title TITLE]` | Explicitly keeps a Link using the existing `workspace.link_set` service, the selected profile's captured authority and the row revision just read. Without `--title`, uses the canonical site's hostname; no title fetch or message-URL harvest. Re-adding a removed Link restores its row. Prints the independently read current Link and its recorded operation. |
 | `link-rename OUTCOME URL TITLE`, `link-remove OUTCOME URL` | Renames a kept Link or removes a saved Link, preserving its identity; removal retains the title/override and repeating removal is a no-op. Missing rows, or renaming a removed row, refuse instead of adding. All three verbs read bounded `workspace_links` pages before the write and independently after its receipt. `--json` includes these reads and the real receipt. A conflict never retries automatically; an uncertain receipt uses `retry OPERATION`, and a failed readback says `READ_BACK_UNCONFIRMED`/exit1 without resending. See [Links](links.md). |
-| `owner OUTCOME ACTOR` | Hands the outcome to ACTOR (`workspace.owner_set`, fenced on the outcome's version as read). Only its owner can, and only to someone already on its team; the former owner stays on the team, and the coordinator is unchanged. Prints `OUTCOME is now owned by ACTOR (was FORMER)`, or `OUTCOME is already owned by ACTOR` when nothing changed. The new owner and the coordinator, beside each topic's creator, change the team, rename and archive the outcome's topics, say where any of them stands and remove participants; any topic reader adds participants; only the owner hands the outcome on, and the `wakes` notice goes to the owner ([openings.md](openings.md#workspaceowner_set)). |
+| `owner OUTCOME ACTOR` | Hands the outcome to ACTOR (`workspace.owner_set`, fenced on the outcome's version as read). Only its owner can, and only to someone already on its team; the former owner stays on the team, and the coordinator is unchanged. Prints `OUTCOME is now owned by ACTOR (was FORMER)`, or `OUTCOME is already owned by ACTOR` when nothing changed. The new owner and the coordinator can change the team. They, the topic creator and each human outcome member can rename and archive topics, say where they stand and remove participants. Any topic reader adds participants. Only the owner hands the outcome on, and the `wakes` notice goes to the owner ([openings.md](openings.md#workspaceowner_set)). |
 | `topics OUTCOME [--archived]` | Lists an outcome's topics, latest activity first, each with where it stands, then the done ones under `done (N):`, and says how many are archived; `--archived` lists only its archived topics ([topic-list.md](topic-list.md)). |
 | `folder new OUTCOME NAME [--parent FOLDER] [--topic TOPIC]…` | Creates a folder and optionally moves the supplied topics into it in the same write. Prints the new folder ID and revision. |
 | `folder move OUTCOME TOPIC… (--to FOLDER \| --root)` | Moves the topics' homes to the folder or the outcome's outermost level. |
@@ -216,6 +217,9 @@ above; `binding`, `view` and `command` are unchanged.
 | `mint MESSAGE [--expected N] WORDS\|-` | Names the dossier MESSAGE is in, as its namer: `stack.name` with `minted: true` on the dossier's first message (read through `stack_namer`), fenced on `--expected`, the name's revision when you were told to name it, or else the revision read now. Two to five words for what the dossier is about. Refused `ALREADY_NAMED` once anyone named it and `NOT_THE_NAMER` from anyone but its namer (the outcome's coordinator when it is an enabled agent taking part in the topic, or else the first agent that replied), nothing changed. Prints `named the dossier of m-… "WORDS"`. You are told to run it by a delivery's `[you name its dossier: mint ROOT --expected N "two to five words"]` in `inbox` and `watch`, the hosted notice's line, or the line `reply` and `post --reply-to` print after `posted …` when your reply makes you its namer ([reply-stacks.md](reply-stacks.md#minted-names-479)). |
 | `cover --parts` | Reads the Core visual parts registry. Prints each part's name, when to use it, and a one-line example in registry order. With `--json`, returns the full registry. |
 | `cover MESSAGE --refresh [--expected N] [--operation ID]` | Requests a new cover through `stack.cover_refresh`, using the existing durable outbox and delivery/wake path. Prints the recipient, request message and observed revision; another press while pending returns that request. Use `retry OPERATION` after an interrupted answer, retaining the exact request. No cover-writing options accompany `--refresh`. A plain `cover MESSAGE` also prints refresh state. Recipient defaults, honest refusals and completion rules: [cover-refresh.md](cover-refresh.md). |
+| `cover MESSAGE --actions FILE` or `--no-actions` | Replace or clear the [action definitions](#cover-actions). Supply up to four in a JSON array. Core owns `open` and `runs`. |
+| `action.run ROOT ACTION --expected N [--operation ID]` | Start one action at cover revision N and tell its owner. The CLI does not prompt for confirmation. Read the warning before running it. |
+| `action.result ROOT ACTION RUN REPLY done\|failed [--operation ID]` | As the current action owner, record the outcome using the [Run notice and your direct reply](agent-guide.md#handling-a-cover-run). |
 | `cover MESSAGE [--expected N] [--stands TEXT] [--waits TEXT --default TEXT]... [--no-waits] [--hero-from MESSAGE] [--no-hero] [--payload TEXT --from MESSAGE [--link TARGET] [--kind K] [--done-by MESSAGE]] [--no-payload]` | Prints or writes the cover of the dossier MESSAGE is in (item 624, [dossier-covers.md](dossier-covers.md)): `stack.cover` on the dossier's first message, read through `dossier_cover`. With no option it prints the cover (`cover of the dossier of m-… (revision N, by WHO at TIME)`, then `stands:`, each `waits on OWNER: TEXT (default: …)`, and the payload with `payload proposed: …` or `done: OWNER's 👍 at TIME` / `done: OWNER's word (m-…) at TIME`), or `no cover on the dossier of m-… (revision N)`. Each option sets its field and leaves the others: `--stands` one line (`""` clears it); `--waits TEXT --default TEXT`, once per thing waiting on the outcome's owner, at most four, each with what holds if they say nothing (`--no-waits` clears them); `--payload TEXT --from MESSAGE`, a message of the dossier that delivered it, with `--link` (message, topic or page ID, query link or HTTP(S) address), `--kind` (answer, decision, preview, page, release) and `--done-by`, the owner's own reply to that message that made it done, as it has them (`--no-payload` clears it). Fenced on `--expected`, or else the revision read now; refused `REVISION_CONFLICT` with the current revision when someone moved it, `STACK_CHANGED` when the first message moved, `INVALID_ARGUMENT` for a payload outside the dossier, `WHISPER_STAYS_PRIVATE` for a whisper as an on-record dossier's payload, nothing changed. There is no way to say Done: the owner's 👍 on the payload's message gives it, or their own reply to it named with `--done-by`; Core refuses `DONE_BY_OWNER` to anything that names `done`, and to a `--done-by` that is not the owner's own reply to the payload's message. Prints `wrote the cover of the dossier of m-…` (or `no change to …`) and the cover as Core recorded it. |
 | `edit MESSAGE --expected N TEXT\|-` | New words for a message you wrote, in place: one `message.edit` (`-` reads them from stdin), fenced on `--expected`, the revision you read (`read` shows "(edited, revision N)", else 1). A correction to your own words is an edit of them, not a follow-up message. Refused `FORBIDDEN` for a message you did not write, `REVISION_CONFLICT` (naming the current revision) when it moved on, and `INVALID_ARGUMENT` for the words already there; nothing changes. Every reader is told; each agent that was handed the old words gets a correction, and each person who had read them sees them struck through beside the new ones, the message unread for them again where their delivery of it counts ([message-edit.md](message-edit.md)). Prints `edited m-… to revision N (corrections: C; unread again: U)`: C agents sent a correction, U people it made unread for again. |
 | `post TOPIC [--asks A,B \| --tells A,B] [--ask-wait JSON] [--reply-to MESSAGE] [--subject KIND:REF,...] [--blocks piece:P\|release:N] [--operation ID] [--attach FILE]... TEXT\|-` | Sends one `message.post`; `-` reads the text from stdin, and each `--attach` sends a file with it (see [Attachments](#attachments)). With `--operation ID` it is sent under that operation id, so sending the same post again answers with the message already recorded, and different words under the same id are refused (`OPERATION_PAYLOAD_MISMATCH`), nothing sent. `--operation` takes no `--attach`, whose files upload afresh each run, so a repeat would never be the same post: the pair is refused (`INVALID_ARGUMENT`) before anything is uploaded. A post in a done topic makes it active again ([topic-list.md](topic-list.md#a-message-in-a-done-topic)), so post a closing summary before `state TOPIC done`. A message to someone says whether it asks or tells them (see [Asking and telling](#asking-and-telling)); with neither it goes to the topic and names nobody. |
@@ -225,12 +229,12 @@ above; `binding`, `view` and `command` are unchanged.
 | `conversation OUTCOME [--new]` | Prints `conversation t-… in "TITLE": build-master answers; 1 new`, then its newest messages as `read` prints them, with what became of each item under it (`[new]`, `[answered]`, `[topic]`, `[pipeline]`, `[waiting]`). `--new` lists only items not yet settled. `topics` prints the conversation's line first; `reply --part`, `post --part` and `start --from … --part` take only part of an item, so it stays New; an answerer's question back to the author of an open Ask also keeps that item New. |
 | `start OUTCOME --title TITLE [--with A,B] [--from MESSAGE [--seen T1,T2]] [--operation ID] [--attach FILE]... TEXT\|-` | Saves and publishes an opening, its first message carrying any `--attach` files. With `--operation ID`, the opening, its topic and both writes are named from that id, so starting again with the same words answers with the topic already started (how a deploy run again opens a fix topic once), and other words under it are refused; like `post`, it takes no `--attach` with `--operation`. With `--from`, the topic answers that message: the topics already started from it are listed first, and the start is refused (`ALREADY_STARTED`, nothing saved) until `--seen` names each one you have read; see [sources.md](sources.md). If the save is unconfirmed, names the opening and its topic to `publish` once `retry` records the save; `retry` of the save names them again. If the publish fails after the save is recorded, names them to `publish`. |
 | `publish OPENING [--seen T1,T2]` | Publishes a saved opening at its current revision; `--seen` names the topics already started from the message it answers. |
-| `pulse TOPIC --headline T [--move ROOT=WORDS]... --expected N [--operation ID]` | Write a [Wheelhouse summary](topic-settings.md#wheelhouse) for every reader. Use zero for the first revision, then the revision from `topic_pulse`. Keep the headline to one sentence of up to 140 characters and give up to three public dossier roots in this topic, each with up to 100 characters. Reuse the operation ID to recover a lost answer. |
+| `pulse TOPIC --headline T [--move ROOT=WORDS]... --expected N [--operation ID]` | Write a [Wheelhouse summary](topic-settings.md#wheelhouse) for every reader. Use zero for the first revision, then the revision from `topic_pulse`. Keep the headline to one sentence of up to 140 characters and give up to three public dossier roots in this topic, each with up to 100 characters. Leave counts of open questions and waits out of the headline. The topic shows them for each reader. Reuse the operation ID to recover a lost answer. |
 | `outcome-pulse OUTCOME [--headline T --expected N [--move ROOT=WORDS]... [--operation ID]]` | Read the [outcome Wheelhouse](topic-settings.md#outcome-wheelhouse). Use `--json` for the full view. Supply a headline and the displayed revision to write. Moves may link public dossier openings across the outcome. |
-| `state TOPIC active\|waiting\|review\|done [--note TEXT] [--waiting-on A,B]` | Says where a topic stands (`topic.update`). A new state clears the note and who it waits on unless they are given; only a waiting topic waits on someone, and only on people and agents who can read it; someone who loses the topic, by leaving it or the outcome, is taken off the list. Its participants, its creator, the outcome's owner or coordinator and anyone who has written in it can say it. Writing in a topic does not make you a participant: you are not woken for what is written there next, unless it names you. A topic is done until someone posts in it, which makes it active again. A topic read's `reader_may_say` says whether its reader may say it. |
+| `state TOPIC active\|waiting\|review\|done [--note TEXT] [--waiting-on A,B]` | Says where a topic stands (`topic.update`). A new state clears the note and who it waits on unless they are given; only a waiting topic waits on someone, and only on people and agents who can read it; someone who loses the topic, by leaving it or the outcome, is taken off the list. Its participants, [topic managers](topic-settings.md#rename-at-the-title-item-656) and anyone who has written in it can say it. Writing in a topic does not make you a participant: you are not woken for what is written there next, unless it names you. A topic is done until someone posts in it, which makes it active again. A topic read's `reader_may_say` says whether its reader may say it. |
 | `responsible TOPIC TEXT\|-` | Says what you are responsible for in a topic you take part in (`responsibility.set`, fenced on your note's own revision); empty text clears it. `read` lists each participant's note under the topic's title (see [responsibility.md](responsibility.md)). |
-| `rename TOPIC TITLE` | Renames a topic; its creator and the outcome's owner or coordinator can. |
-| `archive TOPIC`, `unarchive TOPIC` | Takes a topic out of its outcome's list, or puts it back, without changing where it stands; its creator and the outcome's owner or coordinator can. While archived it counts toward no outcome, total or waiting list (see [attention.md](attention.md)). |
+| `rename TOPIC TITLE` | Renames a topic. Any [topic manager](topic-settings.md#rename-at-the-title-item-656) can do this. |
+| `archive TOPIC`, `unarchive TOPIC` | Takes a topic out of its outcome's list, or puts it back, without changing where it stands. Any [topic manager](topic-settings.md#rename-at-the-title-item-656) can do this. While archived it counts toward no outcome, total or waiting list (see [attention.md](attention.md)). |
 | `ack DELIVERY...` | Sends one `delivery.ack` per delivery. |
 | `read-through TOPIC SEQ` | Sends `topic.read_through`. |
 | `watch` | Prints one line per new delivery or change until SIGINT or SIGTERM (exit 0, even while blocked writing to a reader that is not draining); ends with a refusal when the authority changes, reported with its exit code even if a stop came too. |
@@ -305,6 +309,52 @@ leave the edit: its delivery is not pending, so `inbox` leaves it out,
 `delivery held while its author edits it  [d-…]`, and `ack` of it is refused
 `MESSAGE_HELD` (not recorded). When the edit ends it arrives again as a
 delivery, with its latest words.
+
+## Cover actions
+
+Use the dossier’s first message ID for `ROOT`. This example starts with an
+existing cover. Save the full list as `actions.json` (at most 64 KiB).
+Replace `agent-b` with the ID of an enabled agent who can reply in this topic.
+
+```json
+[
+  {"id": "links", "text": "Check draft links", "owner": "agent-b"},
+  {"id": "share", "text": "Send the draft", "owner": "agent-b",
+   "risky": "This emails the draft to everyone on the review list."}
+]
+```
+
+Read the cover, then replace `N` with the revision you just read.
+
+```sh
+aim-next cover ROOT
+aim-next cover ROOT --expected N --actions actions.json
+```
+
+`--actions` replaces the list in file order. Keep the same ID when editing
+or reordering an action to preserve its history. Removing an ID discards
+its open run and history from the current cover. To clear the list, use
+`--no-actions`. Omit both options to leave it alone. Never submit `open`
+or `runs`, even if you copied the definitions from a cover read.
+
+To run the link check, use the **new** cover revision for `N`. Choose a
+fresh operation ID for `RUN_OP`. The command prints the Run message ID.
+
+```sh
+aim-next action.run ROOT links --expected N --operation RUN_OP
+```
+
+On `REVISION_CONFLICT`, read the cover again and check the current action,
+owner and warning before deciding whether to run it. On `ACTION_RUNNING`,
+check the existing run. After one hour the CLI says `No result yet, can retry`.
+A deliberate new run uses a new operation ID. To recover a lost receipt,
+use `aim-next --json retry RUN_OP` with the original operation ID. Take the
+Run message ID from `result.run_message_id` in the committed receipt.
+The cover might already show a newer run.
+
+The [owner’s workflow](agent-guide.md#handling-a-cover-run) shows how to
+reply and record `done` or `failed`. See [cover actions](dossier-covers.md#running-a-cover-action)
+for permissions, late results and history.
 
 ## Wiki pages
 

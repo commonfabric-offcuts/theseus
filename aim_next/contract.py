@@ -52,6 +52,29 @@ def organises(record, actor):
     return actor is not None and actor in (record["owner_id"], record["coordinator_id"])
 
 
+def topic_management_roles(db, actor, workspace_ids):
+    """Fetch the reader's roles once for all outcomes represented on a topic page."""
+    return {row["id"]: row for row in db.execute(
+        "SELECT w.id,w.owner_id,w.coordinator_id,EXISTS ("
+        "SELECT 1 FROM workspace_members m JOIN actors a ON a.id=m.actor_id "
+        "WHERE m.workspace_id=w.id AND m.actor_id=? AND a.kind='human') AS human_member "
+        "FROM workspaces w WHERE w.id IN (SELECT value FROM json_each(?))",
+        (actor, json.dumps(workspace_ids)))}
+
+
+def manages_topic(db, topic, actor, *, roles=None):
+    """Topic management adds human outcome members without granting outcome rights."""
+    if actor is None:
+        return False
+    workspace = topic["workspace_id"]
+    role = topic if roles is None else roles[workspace]
+    if topic["creator_id"] == actor or organises(role, actor):
+        return True
+    if roles is None:
+        role = topic_management_roles(db, actor, [workspace])[workspace]
+    return bool(role["human_member"])
+
+
 class StoreError(Exception):
     """An unusable store or a non-business storage failure."""
 

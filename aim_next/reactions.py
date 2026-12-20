@@ -43,6 +43,7 @@ import json
 
 from .whispers import visible
 from .contract import READABLE, Refusal, _identifier, _json, _prefix, _revision
+from .operation_records import NOT_RUN_NOTICE
 from .delivery import _now_ms
 from .emoji_reactions import normalize_emoji
 from .message_edit import current_words, edited, held_refusal, is_held, revision
@@ -110,7 +111,7 @@ def answered_since(db, topic, actor, message, *, excluding=None):
     excluded_arg = (excluding,) if excluding is not None else ()
     if db.execute("SELECT 1 FROM messages m INDEXED BY message_reply_links WHERE reply_to=? AND author_id=? "
                   "AND seq<? AND (private_to IS NULL OR private_to=?) "
-                  + excluded +
+                  + excluded + "AND " + NOT_RUN_NOTICE.format(m="m") + " " +
                   "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
                   "AND (m.intent IS NOT 'ask' OR NOT EXISTS (SELECT 1 FROM metadata WHERE key=?||m.id)) "
                   "AND (m.seq<? OR NOT EXISTS (SELECT 1 FROM conversation_takes k WHERE k.item_id=m.reply_to "

@@ -44,6 +44,21 @@ export function caretRect(field, width) {
   } finally { mirror.remove(); }
 }
 
+export function revealFieldCaret(field) {
+  const maximum = field.scrollHeight - field.clientHeight;
+  if (maximum <= 0) return;
+  const style = field.ownerDocument.defaultView.getComputedStyle(field);
+  const box = field.getBoundingClientRect();
+  const clientTop = box.top + field.clientTop;
+  const area = {
+    top: clientTop + parseFloat(style.paddingTop),
+    bottom: clientTop + field.clientHeight - parseFloat(style.paddingBottom),
+  };
+  // The mirror has no scrollbar, so give it the textarea's text width.
+  const width = Math.min(box.width, field.clientWidth + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth));
+  field.scrollTop += caretRevealBy(caretRect(field, width), area, field.scrollTop, maximum);
+}
+
 function reveal(field, host) {
   const doc = field.ownerDocument, view = doc.defaultView, caret = caretRect(field);
   if (!caret) return;

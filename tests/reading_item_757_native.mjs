@@ -26,10 +26,10 @@ export async function readingItem757Checks({ check, until, control, view, facts,
     return at && JSON.stringify(at.rows) === JSON.stringify(rows757(cover));
   }, 'current loaded cover has the actual item identities and states');
   const showItems = async (p, selector, input) => {
-    const summary = selector + ' .cover-linked-items > summary';
-    if (await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(summary)}) && !document.querySelector(${JSON.stringify(summary)}).parentElement.open)`)) {
+    const summary = selector + ' .cover-deep-toggle';
+    if (await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(summary)}) && document.querySelector(${JSON.stringify(summary)}).getAttribute('aria-expanded') === 'false')`)) {
       await centre(p, summary); await press(p, input, summary);
-      await until(() => p.evaluate(`document.querySelector(${JSON.stringify(summary)})?.parentElement.open`), 'native press opens the linked item group');
+      await until(() => p.evaluate(`document.querySelector(${JSON.stringify(summary)})?.getAttribute('aria-expanded') === 'true'`), 'native press opens the linked item group');
     }
   };
   const inspectSheet = async (p, selector, cover, input = 'laptop') => {
