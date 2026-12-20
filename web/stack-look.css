@@ -1801,6 +1801,51 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   overflow: visible;
   scrollbar-gutter: auto;
 }
+.cover-actions{display:grid;gap:.4rem;margin-block:.35rem;grid-column:1 / -1;white-space:normal}
+.cover-actions-heading{color:var(--muted);font-size:.69rem;letter-spacing:.1em}
+.cover-action{
+  display:flex;align-items:center;flex-wrap:wrap;gap:.5rem .8rem;min-width:0;
+  padding:.6rem .75rem;border-inline-start:2px solid var(--line);border-radius:0 .4rem .4rem 0;
+  background:color-mix(in srgb,var(--ink) 4%,transparent);color:var(--ink);overflow-wrap:anywhere
+}
+.cover-action-words{flex:1 1 15rem;min-width:0}
+.cover-action-label{display:block;font-size:.94rem;font-weight:650}
+.cover-action-status{margin-top:.1rem;font-size:.78rem;color:var(--muted)}
+.dossier-cover .cover-action-status .cover-action-time{font:inherit;color:inherit;white-space:nowrap}
+.cover-action-status>a{white-space:nowrap}
+.cover-action:is([data-phase=confirm],[data-phase=done]) .cover-action-status{color:var(--ink)}
+.cover-action-mark{padding:.1rem .18rem;font-weight:700;color:var(--ink)}
+.cover-action .cover-action-failed,.cover-action-error{color:var(--alert)}
+.cover-action-controls{display:flex;flex-wrap:wrap;align-items:center;gap:.55rem;font-size:.86rem}
+.cover-action-controls:empty{display:none}
+.cover-action button{font:inherit;color:var(--ink);background:none;padding:0;border:0;cursor:pointer}
+.cover-action .cover-action-run{
+  min-width:55px;min-height:32px;padding:.25rem .8rem;border:1px solid color-mix(in srgb,var(--ink) 22%,transparent);
+  border-radius:2rem;font-weight:650
+}
+.cover-action[data-phase=confirm] .cover-action-run{background:var(--ink);color:var(--paper)}
+.cover-action-run[aria-disabled=true]{cursor:default;color:var(--muted)}
+.cover-action-run[aria-disabled=true]::before{
+  content:'';display:inline-block;width:.72em;height:.72em;margin-right:.4em;
+  border:1.5px solid currentColor;border-top-color:transparent;border-radius:50%
+}
+@media(prefers-reduced-motion:no-preference){
+  .cover-action-run[aria-disabled=true]::before{animation:cover-action-spin 1.2s linear infinite}
+}
+@keyframes cover-action-spin{to{transform:rotate(1turn)}}
+.cover-action .cover-action-why,.cover-action a{text-decoration:underline;text-underline-offset:.15em;color:var(--ink)}
+.cover-action a.cover-action-mark{color:var(--ink);text-decoration:none}
+.cover-action :is(button,a):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.cover-action :is(button,a):not([aria-disabled=true]):hover{background-color:var(--soft)}
+.cover-action[data-phase=confirm] .cover-action-run:hover{background-color:color-mix(in srgb,var(--ink) 90%,var(--paper))}
+.cover-action-detail,.cover-action-error{flex-basis:100%;min-width:0;font-size:.85rem}
+.cover-action-detail{padding:.5rem .65rem;border-radius:.35rem;background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.cover-action-detail>a{display:block;width:fit-content;margin-top:.3rem;color:var(--muted)}
+.cover-action-reply{white-space:pre-line}
+@media(max-width:500px),(pointer:coarse){
+  .cover-action-controls{flex-basis:100%}
+  .cover-action .cover-action-controls button{min-height:44px;min-width:60px}
+}
 .cover-reader-waits{
   display:grid;gap:.3rem;min-width:0;margin-block:.35rem;
   color:var(--ink);font-size:.8rem;font-weight:400;white-space:normal

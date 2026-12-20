@@ -1,0 +1,261 @@
+// Core projects at most four actions and ten completions per action. Only
+// the result we're actually showing needs its reply, by exact source ID.
+import { linkNode } from './links.mjs';
+import { inlineNodes, markSourceDecoration } from './message-format.mjs';
+import { replyWords } from './reply-basis.mjs';
+import { clock } from './times.mjs';
+
+const minute = 60_000, hour = 60 * minute, day = 24 * hour;
+const sections = new WeakMap();
+
+function age(ms) {
+  if (ms < minute) return 'just now';
+  if (ms < hour) return Math.floor(ms / minute) + ' min ago';
+  if (ms < day) return Math.floor(ms / hour) + ' h ago';
+  return Math.floor(ms / day) + ' d ago';
+}
+
+function runPhase(action, now) {
+  if (action.open) return now - action.open.at_ms < hour ? 'running' : 'silent';
+  const last = action.runs.at(-1);
+  if (last?.outcome === 'failed') return 'failed';
+  return last && now - last.at_ms < hour ? 'done' : 'ready';
+}
+
+export function runReplyKey(action, services) {
+  const last = !action.open && action.runs.at(-1);
+  if (!last) return null;
+  const reply = services?.knownReply?.(last.reply_message_id);
+  return reply && [reply.revision, reply.current_revision, reply.preview, !!reply.withheld, !!reply.removal, !!reply.withdrawal];
+}
+
+export function runServices({ api, binding, changed, canRun, knownReply, readReply }) {
+  return {
+    canRun, knownReply, readReply,
+    request(root, id, revision) {
+      const { instance_id, authority: { authority_id, authority_epoch } } = binding();
+      return { v: 1, instance_id, operation_id: crypto.randomUUID(), kind: 'action.run',
+        target: { message_id: root }, args: { action_id: id },
+        expected: { cover_revision: revision, authority: { authority_id, authority_epoch } } };
+    },
+    async send(request, accept) {
+      const checked = receipt => {
+        if (receipt?.instance_id !== request.instance_id || receipt.operation_id !== request.operation_id ||
+            receipt.kind !== request.kind || !receipt.recorded) throw Error('Unconfirmed run');
+        accept(receipt);
+        changed();
+      };
+      checked(await api.command(structuredClone(request), { describe: () => 'running a cover action', onChecked: checked }));
+    },
+  };
+}
+
+function createRow(doc) {
+  const make = (tag, name, text) => {
+    const node = doc.createElement(tag);
+    node.className = name;
+    if (text !== undefined) node.textContent = text;
+    if (tag === 'button') node.type = 'button';
+    return node;
+  };
+  const row = make('div', 'cover-action');
+  const words = make('div', 'cover-action-words'), label = make('strong', 'cover-action-label');
+  const status = make('div', 'cover-action-status'), controls = make('div', 'cover-action-controls');
+  const run = make('button', 'cover-action-run', 'Run'), cancel = make('button', 'cover-action-cancel', 'Cancel');
+  const prompt = make('strong', 'cover-action-prompt', 'Run now?');
+  const why = make('button', 'cover-action-why'), detail = make('div', 'cover-action-detail');
+  const error = make('div', 'cover-action-error');
+  status.setAttribute('aria-live', 'polite');
+  error.setAttribute('role', 'status');
+  words.append(label, status);
+  row.append(words, controls);
+  let action, ctx, services, revision, timer, request, confirmed;
+  let busy = false, confirming = false, expanded = false, notice = '', painted;
+  const writable = () => !!(ctx.viewer && !ctx.readOnly && ctx.rootId && Number.isSafeInteger(revision) &&
+    services?.canRun(ctx.topicId));
+  const current = () => confirmed ? { ...action, open: confirmed } : action;
+  const openRun = (result, text = 'Open the run ›') => linkNode(doc, text, {
+    route: { kind: 'topic', id: ctx.topicId, message: result.run_message_id }, written: true,
+  });
+
+  function showReply(host, last, credit = null) {
+    const id = last.reply_message_id;
+    const fill = reply => {
+      if (!row.contains(host)) return;
+      const body = reply && (reply.source_ref?.id ?? reply.id) === id && reply.topic_id === ctx.topicId &&
+        !reply.withheld && !reply.removal && !reply.withdrawal && replyWords(reply.body ?? '', reply.reply_basis, true).trim();
+      if (!body) { host.replaceChildren('Reply unavailable'); return; }
+      // A retained action ID can change owners after this reply.
+      if (credit) credit.textContent = ctx.nameOf(reply.author_id ?? reply.author ?? action.owner) + ': ';
+      host.replaceChildren(...inlineNodes(credit ? body : body.split(/\r?\n/, 1)[0], { doc }));
+    };
+    const known = services?.knownReply?.(id);
+    if ((known && !known.preview) || !services?.readReply) return fill(known);
+    host.append('Loading reply…');
+    services.readReply(last.reply_source).then(fill, () => fill(null));
+  }
+
+  function paintStatus(phase, last, owner, when) {
+    status.replaceChildren();
+    detail.remove();
+    const time = make('time', 'cover-action-time', when);
+    if (last) time.dateTime = new Date(last.at_ms).toISOString();
+    if (phase === 'confirm') status.append(action.risky);
+    else if (phase === 'sending') status.append('Starting…');
+    else if (phase === 'running') status.append((writable() ? '' : 'Running… · ') + owner + ' is on it · started ', time);
+    else if (phase === 'silent') status.append("No result yet · " + owner + " didn't reply within an hour · ", openRun(last));
+    else if (phase === 'done') {
+      const first = make('span', 'cover-action-reply');
+      status.append('✓ Done ', time, ' · ', first, ' · ', openRun(last));
+      showReply(first, last);
+    } else if (phase === 'failed') {
+      const failed = make('span', 'cover-action-failed', '✗ Failed ');
+      failed.append(time);
+      why.textContent = expanded ? 'Hide why' : 'Show why';
+      why.setAttribute('aria-expanded', String(expanded));
+      status.append(failed, ' · ', why);
+      if (expanded) {
+        const reply = make('span', 'cover-action-reply'), credit = make('strong', '');
+        detail.replaceChildren(credit, reply, openRun(last));
+        row.append(detail);
+        showReply(reply, last, credit);
+      }
+    } else {
+      status.append(owner);
+      if (!last) return;
+      status.append(' · ');
+      for (const result of action.runs.slice(-3)) {
+        const failed = result.outcome === 'failed', mark = failed ? '✗' : '✓';
+        const node = result === last ? openRun(result, mark) : make('span', '', mark);
+        node.className = 'cover-action-mark' + (failed ? ' cover-action-failed' : '');
+        node.setAttribute('aria-label', (result === last ? 'Open the run · ' : '') + (failed ? 'Failed' : 'Done'));
+        status.append(node);
+      }
+      status.append(' · last run ', time);
+    }
+  }
+
+  function paint() {
+    clock.clearTimeout(timer);
+    const now = clock.now(), value = current(), last = value.open ?? value.runs.at(-1);
+    const write = writable(), state = runPhase(value, now), running = state === 'running';
+    if (!write || running) confirming = false;
+    const phase = busy ? 'sending' : confirming ? 'confirm' : state;
+    const owner = ctx.nameOf(action.owner);
+    const active = doc.activeElement;
+    const key = JSON.stringify([phase, action, write, owner, expanded, runReplyKey(value, services)]);
+    row.dataset.phase = phase;
+    if (key !== painted) {
+      painted = key;
+      paintStatus(phase, last, owner, last && age(now - last.at_ms));
+      if (active === why && row.contains(why)) why.focus({ preventScroll: true });
+    }
+    if (write) {
+      if (!controls.contains(run)) controls.append(run);
+      if (confirming) {
+        if (!controls.contains(cancel)) { controls.insertBefore(prompt, run); controls.append(cancel); }
+      } else { prompt.remove(); cancel.remove(); }
+      run.textContent = busy ? 'Starting…' : running ? 'Running…' : 'Run';
+      run.setAttribute('aria-label', (confirming ? 'Run now' : run.textContent) + ' · ' + action.text);
+      run.setAttribute('aria-disabled', String(busy || running));
+    } else controls.replaceChildren();
+    if (notice) { error.textContent = notice; if (!row.contains(error)) row.append(error); }
+    else error.remove();
+    if (active === cancel && !confirming && write) run.focus({ preventScroll: true });
+    const time = status.querySelector('time');
+    if (!time) return;
+    // Tick relative words in place. Only a phase boundary replaces the line.
+    time.textContent = age(now - last.at_ms);
+    const unit = now - last.at_ms < hour ? minute : now - last.at_ms < day ? hour : day;
+    const ref = new WeakRef(update);
+    timer = clock.setTimeout(() => ref.deref()?.tick(), unit - Math.max(0, now - last.at_ms) % unit);
+    timer?.unref?.();
+  }
+
+  function cancelRun() {
+    confirming = false;
+    paint();
+    run.focus({ preventScroll: true });
+  }
+  cancel.onclick = event => { event.stopPropagation(); cancelRun(); };
+  controls.onkeydown = event => {
+    if (event.key === 'Escape' && confirming) { event.stopPropagation(); event.preventDefault(); cancelRun(); }
+    if (['Enter', ' '].includes(event.key)) {
+      event.stopPropagation();
+      if (event.repeat) event.preventDefault();
+    }
+  };
+  why.onclick = event => { event.stopPropagation(); expanded = !expanded; paint(); };
+  run.onclick = async event => {
+    event.stopPropagation();
+    if (!row.isConnected || busy || !writable() || ctx.current?.() === false ||
+        runPhase(current(), clock.now()) === 'running' || event.detail > 1) return;
+    notice = '';
+    if (action.risky && !confirming) { confirming = true; paint(); run.focus({ preventScroll: true }); return; }
+    confirming = false;
+    busy = true;
+    paint();
+    const sent = request ??= services.request(ctx.rootId, action.id, revision);
+    try {
+      await services.send(sent, receipt => {
+        if (request !== sent) return; // Core's newer cover already arrived.
+        request = null;
+        busy = false;
+        if (receipt.status === 'committed') { confirmed = receipt.result; notice = ''; }
+        else if (receipt.error?.code === 'ACTION_RUNNING') notice = 'This action is already running.';
+        else if (receipt.error?.code === 'REVISION_CONFLICT') notice = 'The cover changed. Check the latest run.';
+        else notice = receipt.error?.message ?? 'Couldn’t start this run.';
+        paint();
+      });
+    } catch {
+      if (request !== sent) return;
+      busy = false;
+      notice = 'Run unconfirmed. Press Run to retry the same request.';
+      paint();
+    }
+  };
+
+  const update = {
+    row,
+    tick() { if (row.isConnected) paint(); },
+    show(next, context, runtime, version) {
+      if (revision !== version) {
+        request = confirmed = null;
+        busy = false;
+        notice = '';
+      }
+      if (action?.text !== next.text || action?.owner !== next.owner || action?.risky !== next.risky ||
+          action?.open?.run_message_id !== next.open?.run_message_id ||
+          action?.runs.at(-1)?.run_message_id !== next.runs.at(-1)?.run_message_id) {
+        confirming = expanded = false;
+      }
+      action = next; ctx = context; services = runtime; revision = version;
+      label.textContent = action.text;
+      paint();
+    },
+  };
+  return update;
+}
+
+export function drawCoverActions(doc, host, cover, context, services) {
+  let rows = sections.get(host);
+  if (!rows) {
+    markSourceDecoration(host);
+    host.append(doc.createElement('strong'));
+    host.children[0].className = 'cover-actions-heading';
+    sections.set(host, rows = new Map());
+  }
+  host.children[0].textContent = '↻ ACTIONS · ' + cover.actions.length;
+  const focused = doc.activeElement;
+  for (const [id, item] of rows) {
+    if (!cover.actions.some(a => a.id === id)) { item.row.remove(); rows.delete(id); }
+  }
+  cover.actions.forEach((action, index) => {
+    const item = rows.get(action.id) ?? createRow(doc);
+    rows.set(action.id, item);
+    const next = host.children[index + 1];
+    if (next !== item.row) host.insertBefore(item.row, next ?? null);
+    item.show(action, context, services, cover.revision);
+  });
+  if (focused && host.contains(focused) && doc.activeElement !== focused) focused.focus({ preventScroll: true });
+}

@@ -390,6 +390,18 @@ revision. A run also returns its message receipt. Use the same operation
 ID to retry either command. Changes to run state preserve the content
 writer and any pending request for a cover update.
 
+On Web, Actions sits below the reader's waits and above Ask. Readers who
+can write see Run. For a risky action the second press confirms the warning,
+and Cancel or Escape returns to the original row. An open run replaces the
+status line for everyone. At one hour, No result yet links to that run
+and Run becomes available again.
+
+Done shows the reply's first line for an hour, then returns to the owner,
+the last three marks in completion order and the age of the latest result.
+The newest mark opens its run. Failed keeps Show why until another run
+starts. The explanation opens in place. Both result states link to the
+run message, and read the reply by ID from the cover's bounded history.
+
 The release chart writer can supply `chart_asks` alongside `stands`. Each
 entry names an item number, recipient actor ID and Ask message ID. Core keeps
 only readable public Asks that still wait on the recipient. A new `stands`
