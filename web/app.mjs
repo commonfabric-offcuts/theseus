@@ -4742,6 +4742,10 @@ function registerOneDossierWorkflow(view) {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
     bootstrap, topicId, viewer: bootstrap.actor, read: readRecordCover, nameOf: displayActor,
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
+    reply: (row, opener) => run(() => replyToChoice(row, opener)),
+    attachment: (file, ref, current) => isPictureAttachment(file)
+      ? drawCoverImage(file, ref.id, topicId, 'wh-picture')
+      : sentAttachmentControl(file, ref, current, status, { topicId }),
     current: inFeed => target() && !feed.noticePage && (inFeed ?
       !view.enabled && !shell.peopleFenced && topic.kind === 'topic' : view.enabled && !view.root && !view.waitingForCenter),
     feedRows: async (current, all = false) => {
