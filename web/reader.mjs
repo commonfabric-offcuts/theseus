@@ -322,9 +322,7 @@ export class Reader {
       if (event.pointerType !== 'touch' && event.button === 0 && this.source) this.light(event.target, event.shiftKey, true, event);
     });
     this.sourceBody.addEventListener('code-copy', () => {
-      const here = this.pointer;
-      this.disarm();
-      this.pointer = here;
+      this.disarm({ keepPointer: true });
     });
     this.sourceBody.addEventListener('mousedown', event => { if (event.shiftKey && event.button === 0 && this.hover) event.preventDefault(); });
     // The message wears its focus ring only when a keyboard user Tabs onto it,
@@ -881,9 +879,9 @@ export class Reader {
     return mapped ?? Number(end ? span.dataset.end : span.dataset.start);
   }
 
-  disarm() {
+  disarm({ keepPointer = false } = {}) {
     this.hover = null;
-    this.pointer = null;
+    if (!keepPointer) this.pointer = null;
     clearLitField(this.passageField, this.sourceBody.ownerDocument, READER_PASSAGE, DESIGNED_PASSAGE);
     this.passageField = null;
     globalThis.CSS?.highlights?.delete(READER_PASSAGE);
@@ -911,6 +909,7 @@ export class Reader {
     this.lastTop = now;
     if (now === before || now < before && now >= body.scrollHeight - body.clientHeight - 1) return;
     this.kept = null;
+    if (this.hover && this.hoverWhileWriting()) this.disarm({ keepPointer: true });
   }
   room() {
     const box = this.sourceBody.getBoundingClientRect(), style = getComputedStyle(this.sourceBody);
@@ -1057,7 +1056,8 @@ export class Reader {
       this.field.scrollTop = this.field.scrollHeight;
     }
     if (showQuestion) this.field.scrollTop = 0;
-    this.disarm();
+    // The browser can report the same pointer again as the reply lays out.
+    this.disarm({ keepPointer: atCaret });
     this.keepAbove(place);
   }
 
@@ -1933,7 +1933,7 @@ export class Reader {
       // Keep the writing's selection. The dialog's cancel path clears the
       // window selection, which can also clear the textarea caret in WebKit.
       event.preventDefault();
-      this.disarm();
+      this.disarm({ keepPointer: true });
       return;
     }
     if (target !== this.field && target.closest(QUOTE_STOPS)) {

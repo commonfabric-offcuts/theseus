@@ -12,6 +12,7 @@ const { control, exit, errors } = fixtureControl(fixture);
 const words = 'The ferry leaves at noon.';
 const quote = '> ' + words;
 const cases = [];
+const faults = [];
 let browser;
 await mkdir(output, { recursive: true });
 
@@ -36,7 +37,6 @@ try {
   }, facts.instance_id);
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
-  const faults = [];
   page.on('pageerror', error => faults.push(error.message));
   await page.goto(`${facts.origin}/?topic=${topic}&message=${id}`);
   const reader = page.locator('#reader[open]');
@@ -47,17 +47,17 @@ try {
 
   const lit = () => source.locator('.hover-quote').count();
   const away = () => reader.locator('#reader-title').hover();
-  const hover = async () => {
-    await passage.scrollIntoViewIfNeeded();
-    const at = await passage.evaluate(element => {
+  const hover = async (target = passage) => {
+    await target.scrollIntoViewIfNeeded();
+    const at = await target.evaluate(element => {
       const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
       const range = document.createRange();
       range.setStart(text, 1); range.setEnd(text, 2);
       const box = range.getBoundingClientRect();
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     });
-    await page.mouse.move(at.x - 4, at.y);
-    await page.mouse.move(at.x, at.y);
+    await target.page().mouse.move(at.x - 4, at.y);
+    await target.page().mouse.move(at.x, at.y);
   };
   const draft = async (value, start = value.length, end = start) => {
     await away();
@@ -79,7 +79,7 @@ try {
       step.passed = true;
     } catch (error) {
       step.error = error.message;
-      await page.screenshot({ path: join(output, 'failure.png') });
+      await context.pages().at(-1).screenshot({ path: join(output, 'failure.png') });
       throw error;
     }
   };
@@ -219,6 +219,47 @@ try {
     await reader.locator('#writing-attachments').getByText('ferry.png', { exact: false }).first().waitFor();
     assert.equal(await field.inputValue(), '');
   });
+
+  await check('scrolling the source disarms a passage that leaves the pointer', async () => {
+    const passages = Array.from({ length: 60 }, (_, i) => `Passage ${i + 1} about the harbor.`);
+    const long = await control({ method: 'agent_message', sender: 'person', source: 'topic', topic_id: topic,
+      operation_id: 'reader-hover-long-source', body: passages.join('\n\n') });
+    assert.equal(long.status, 'committed', JSON.stringify(long));
+    const scrolledPage = await context.newPage();
+    scrolledPage.setDefaultTimeout(8000);
+    scrolledPage.on('pageerror', error => faults.push(error.message));
+    await scrolledPage.goto(`${facts.origin}/?topic=${topic}&message=${long.result.message_id}`);
+    const scrolledReader = scrolledPage.locator('#reader[open]');
+    const scrolledSource = scrolledReader.locator('#source-body');
+    const scrolledField = scrolledReader.locator('#writing-body');
+    const scrollLight = scrolledSource.locator('.hover-quote');
+    const first = scrolledSource.getByText(passages[0], { exact: true });
+    await first.waitFor();
+    await scrolledField.fill('Writing');
+    await hover(first);
+    assert.equal(await scrollLight.count(), 1);
+    await first.evaluate(element => {
+      const source = element.closest('#source-body');
+      const observe = () => {
+        if (element.getBoundingClientRect().bottom > source.getBoundingClientRect().top) return;
+        source.dataset.scrollTestSeen = 'true';
+        source.removeEventListener('scroll', observe);
+      };
+      source.addEventListener('scroll', observe);
+    });
+    await scrolledPage.mouse.wheel(0, 660);
+    await scrolledReader.locator('#source-body[data-scroll-test-seen=true]').waitFor();
+    assert.equal(await scrollLight.count(), 0, 'a passage above the source viewport is no longer armed');
+    await scrolledPage.keyboard.press('Enter');
+    assert.equal(await scrolledField.inputValue(), 'Writing\n');
+    assert.equal(await scrolledField.evaluate(box => box.selectionStart), 8);
+    const next = scrolledSource.getByText(passages[35], { exact: true });
+    await hover(next);
+    assert.equal(await scrollLight.count(), 1);
+    await scrolledPage.keyboard.press('Enter');
+    const replayed = 'Writing\n\n> ' + passages[35];
+    assert.ok((await scrolledField.inputValue()).startsWith(replayed), 'a fresh pointer move can arm a visible passage');
+  });
   assert.ok(cases.length);
   assert.deepEqual(faults, []);
   await context.close();
@@ -226,6 +267,6 @@ try {
   await browser?.close();
   fixture.stdin.end();
   const fixtureExit = await exit;
-  await writeFile(join(output, 'report.json'), JSON.stringify({ engine, cases, fixtureExit, errors: errors() }, null, 2) + '\n');
+  await writeFile(join(output, 'report.json'), JSON.stringify({ engine, cases, faults, fixtureExit, errors: errors() }, null, 2) + '\n');
   assert.deepEqual(fixtureExit, { code: 0, signal: null });
 }
