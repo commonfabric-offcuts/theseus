@@ -104,7 +104,16 @@ export function bindPencilReplyTab(host, composer) {
 export function pencilWritingKey(event, composer) {
   const { field, mode, kind, root } = composer;
   if (event.target !== field) return false;
-  if (event.key === 'Tab') return pencilModeTab(event, composer);
+  if (event.key === 'Tab') {
+    // While the receipt is present, expose its one action before cycling modes.
+    const link = composer.routedReceipt?.link;
+    if (!link?.isConnected || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        event.metaKey || event.ctrlKey || event.altKey) return pencilModeTab(event, composer);
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) link.focus({ preventScroll: true });
+    return true;
+  }
   const up = event.key === 'ArrowUp', down = event.key === 'ArrowDown';
   if (!(up || down) || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
       event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || field.readOnly || !composer.admits()) return false;
@@ -170,6 +179,7 @@ export function pencilKey(event, composer) {
     }
     return true;
   }
+  if (event.target?.closest?.('#inline-post-destination-open')) return false;
   // A floating pencil has one active editor, even with focus on a toolbar
   // control or a tab. Search owns Command-Return for opening a result.
   if (sheet?.open && composer.popped && !composer.agentDay && composer.mode !== 'search' &&
