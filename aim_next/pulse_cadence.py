@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from . import message_edit
-from .contract import Refusal, _json, _revision, organises
+from .contract import Refusal, _json, _revision, manages_topic, organises
 from .health import HEALTH_ACTOR
 from .removal import ACTIVE
 from .schedule_timing import plan_local_slot
@@ -106,7 +106,7 @@ def project(store, db, topic, actor, current, *, workspace=None):
     if outcome:
         can_change = organises(workspace, actor) and not store._closed(db, workspace["id"])
     else:
-        can_change = (organises(topic, actor) or topic["creator_id"] == actor) and not (
+        can_change = manages_topic(db, topic, actor) and not (
             topic["archived"] or topic["replaced_by"] is not None or store._closed(db, topic["workspace_id"]))
     due = (_earliest(current) or None) if state["cadence"] == "after_activity" else state.get("due")
     return {"cadence": state["cadence"], "revision": state["revision"], "next_due_ms": due,

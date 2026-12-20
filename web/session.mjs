@@ -566,6 +566,9 @@ export class EditorSession {
       replySource: options.replySource, replyArchiveConfirmed: options.replyArchiveConfirmed, design: options.design,
       agentPageAddressee: options.agentPageAddressee, whisperAddressee: options.whisperAddressee });
     item.authority = authorityPair(this.authority);
+    // Keep the recall scope with the local submission so a later receipt can
+    // record the send after recovery. The Core envelope contains the same writing.
+    if (options.sendHistory) item.sendHistory = options.sendHistory;
     // The page hears of the reply once it is under way, so it is never shown in doubt.
     const sending = this.start(item, options);
     return sending;

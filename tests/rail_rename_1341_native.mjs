@@ -17,10 +17,10 @@ try {
   const truth = id => control({ method: 'agent_view', actor, name: 'topic', args: { topic_id: id } }).then(({ topic }) => topic);
   const topics = [{ id: 'rename-1341', title: 'Field recordings' }, { id: 'adjacent-1341', title: 'Reading log' }];
   assert((await control({ method: 'navigation_topics', topics })).every(each => each.status === 'committed'));
-  const [owned, organized, other] = await Promise.all([
+  const [owned, organized, invited] = await Promise.all([
     control({ method: 'own_topic', operation_id: '1341-own', title: 'A topic I created' }),
     control({ method: 'agent_topic', operation_id: '1341-organized', coordinator: true, title: 'A topic I organize', body: 'A first note.' }),
-    control({ method: 'agent_topic', operation_id: '1341-other', team: true, title: 'A topic I can read', body: 'A first note.' }),
+    control({ method: 'agent_topic', operation_id: '1341-other', team: true, title: 'A topic shared with my team', body: 'A first note.' }),
   ]);
   const made = await control({ method: 'folder', kind: 'folder.create', target: { workspace_id: 'w1' },
     args: { name: 'Recordings', topic_ids: [topics[1].id] }, operation_id: '1341-folder' });
@@ -140,7 +140,7 @@ try {
     assert.equal(await folderName.textContent(), 'Renamed folder');
     results.push('Standalone folder toggle then open-folder rename');
 
-    for (const allowed of [owned, organized]) {
+    for (const allowed of [owned, organized, invited]) {
       await ensureOpen(allowed.workspace_id);
       await name(allowed.topic_id).dblclick();
       await topicInput.waitFor();
@@ -150,14 +150,10 @@ try {
       await page.waitForURL(url => url.searchParams.get('topic') === allowed.topic_id);
       await page.locator('body[data-ready=true] #topic-title').filter({ hasText: (await truth(allowed.topic_id)).title }).waitFor();
     }
-    await ensureOpen(other.workspace_id);
-    await name(other.topic_id).dblclick();
-    await page.waitForURL(url => url.searchParams.get('topic') === other.topic_id);
-    assert.equal(await topicInput.count(), 0);
     await outcome('w1').locator(':scope > .ol-row > .ol-conversation-control').dblclick();
     assert.equal(await topicInput.count(), 0);
     assert.deepEqual(faults, []);
-    results.push('Creator, coordinator, forbidden topic and Conversation');
+    results.push('Creator, coordinator, invited person and Conversation');
   }
 } catch (error) {
   failure = error;

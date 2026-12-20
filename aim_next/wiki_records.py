@@ -6,7 +6,7 @@ import uuid
 
 from . import wiki_cadence
 from .changes import latest_workspace_resource_change
-from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision, organises
+from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision, manages_topic
 from .invite import name_key
 from .knowledge import RESEARCH_AGENT_KEY, _knowledge_text
 from .delivery import _now_ms
@@ -102,7 +102,7 @@ def kept_cursor(section, cursor):
 
 class WikiRecords:
     def _wiki_may_create(self, db, topic, actor):
-        return (topic['creator_id'] == actor or organises(topic, actor)) and not self._closed(db, topic['workspace_id'])
+        return manages_topic(db, topic, actor) and not self._closed(db, topic['workspace_id'])
 
     def _wiki(self, db, actor, wiki_id, *, include_archived=False, include_schedule=False):
         wiki_id = _identifier(wiki_id, 'wiki_id')

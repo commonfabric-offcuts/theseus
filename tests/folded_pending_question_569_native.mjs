@@ -238,9 +238,9 @@ try {
           await opener.hover();
           await edit.click();
         }
-        const field = entry.locator('.message-edit-in-card textarea');
+        const field = entry.locator('.message-edit-in-card .message-edit-field');
         await field.waitFor();
-        const original = await field.inputValue();
+        const original = await field.evaluate(el => el.value);
         assert.ok(original.endsWith(question), 'Edit opens the question and its original reply basis');
         assert.equal(await field.evaluate(input => input === document.activeElement), true);
         assert.equal(await dossier.getAttribute('data-fold'), 'folded', 'only this question unfolds');
@@ -263,11 +263,11 @@ try {
             'the answer keeps the opened question in its place');
           assert.equal(await field.evaluate(input => input === document.activeElement), true);
           assert.deepEqual(await field.evaluate(selected), beforeAnswer, 'the answer keeps the editor selection');
-          assert.ok((await field.inputValue()).endsWith(savedQuestion));
+          assert.ok((await field.evaluate(el => el.value)).endsWith(savedQuestion));
         }
         const saving = page.waitForResponse(response => response.request().method() === 'POST' &&
           response.request().postDataJSON()?.kind === 'message.edit');
-        const save = entry.getByRole('button', { name: 'Save the edit' });
+        const save = entry.getByRole('button', { name: 'Done' });
         if (width === 390) await save.tap();
         else await save.click();
         const correction = await (await saving).json();
@@ -344,9 +344,9 @@ try {
         const rootWait = rootDossier.locator('.stack-pending-question');
         const rootEntry = rootDossier.locator(`[data-id="${first}"]`);
         await rootWait.getByRole('button', { name: /You asked:.*courtyard/ }).press('e');
-        const edit = rootEntry.locator('.message-edit-in-card textarea');
+        const edit = rootEntry.locator('.message-edit-in-card .message-edit-field');
         await edit.waitFor();
-        assert.equal(await edit.inputValue(), question);
+        assert.equal(await edit.evaluate(el => el.value), question);
         assert.equal(await rootWait.evaluate(row => row.previousElementSibling.dataset.id), first);
         assert.equal(await rootDossier.getAttribute('data-fold'), 'folded');
         await edit.press('Escape');
