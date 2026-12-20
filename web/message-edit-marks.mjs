@@ -35,8 +35,9 @@ export function markTools({field, tools, node, control, mac}) {
   // Retain only the original source selection, and abandon it on a new draft.
   let pending;
   function close(refocus) {
-    form.hidden = true;
     pending = null;
+    buttons.get('link').setAttribute('aria-expanded', 'false');
+    form.hidden = true;
     if (refocus) field.focus({preventScroll: true});
   }
   cancel.onclick = () => close(true);
@@ -49,7 +50,7 @@ export function markTools({field, tools, node, control, mac}) {
     event.stopPropagation();
   };
   form.addEventListener('focusout', event => {
-    if (event.relatedTarget && !form.contains(event.relatedTarget)) close(false);
+    if (!form.contains(event.relatedTarget)) close(false);
   });
   form.onsubmit = event => {
     event.preventDefault();
@@ -66,11 +67,13 @@ export function markTools({field, tools, node, control, mac}) {
 
   function run({kind, type}) {
     if (locked()) return;
+    if (kind === 'link' && pending) return close(true);
     const range = selection();
     if (!range.can(kind)) return;
     if (kind === 'link' && !range.active.has('link')) {
       pending = {body: field.value, range};
       address.value = error.textContent = '';
+      buttons.get('link').setAttribute('aria-expanded', 'true');
       form.hidden = false;
       address.focus();
       return;
@@ -82,7 +85,10 @@ export function markTools({field, tools, node, control, mac}) {
   for (const command of commands) {
     const {kind, name, label, key} = command;
     const button = control(label, kind, 'stack-tool');
-    if (kind === 'link') button.append(glyph('link', field.ownerDocument));
+    if (kind === 'link') {
+      button.append(glyph('link', field.ownerDocument));
+      button.setAttribute('aria-expanded', 'false');
+    }
     button.setAttribute('aria-label', name);
     button.setAttribute('aria-keyshortcuts', (mac ? 'Meta+' : 'Control+') + key.toUpperCase());
     button.onmousedown = event => event.preventDefault();

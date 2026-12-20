@@ -224,8 +224,16 @@ export function renderedInput(field, {body = '', caret} = {}) {
     restored = new view.StaticRange(range);
   }
 
-  function setSelectionRange(start, end) {
+  // Continuing a replacement at the inside edge is independent of Undo's
+  // word grouping. A newly placed caret at that same edge types outside.
+  let editing = null;
+  function breakTyping() {
+    editing = null;
     history.breakTyping();
+  }
+
+  function setSelectionRange(start, end) {
+    breakTyping();
     saved = bounds(field.value, units, start, end);
     restore();
     field.dispatchEvent(new view.Event('select', {bubbles: true}));
@@ -234,6 +242,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   const snapshot = () => ({body: field.value, caret: read() ?? saved});
 
   function paint({body, caret}) {
+    editing = null;
     ({runs, units} = draw(field, body));
     saved = bounds(body, units, caret.start, caret.end);
     restore();
@@ -270,9 +279,24 @@ export function renderedInput(field, {body = '', caret} = {}) {
     paint({body, caret: {start: at, end: at}});
   }
 
-  function editRange(text, {start, end}, continuing = false) {
-    const edit = inlineEdit(field, bounds(field.value, units, start, end), text, continuing);
-    replace(edit.text, edit.start, edit.end, edit.caret);
+  function editRange(text, range) {
+    const {start, end} = bounds(field.value, units, range.start, range.end);
+    const edge = start === end && start === editing?.at && !/[\r\n]/.test(text) ? editing.edge : null;
+    // Markdown cannot close emphasis on whitespace. Keep spaces outside
+    // until the next word, so the intermediate draft and Undo both render.
+    const space = edge !== null && /^\s+$/.test(text);
+    if (edge !== null && edge < start && text && !space) {
+      const outside = afterMarks(runs, edge);
+      const words = field.value.slice(outside, start) + text;
+      replace(words + field.value.slice(edge, outside), edge, start, edge + words.length);
+    } else {
+      const edit = inlineEdit(field, {start, end}, text, edge !== null && !space);
+      replace(edit.text, edit.start, edit.end, edit.caret);
+    }
+    if (space) editing = {edge, at: saved.end};
+    else if ((start !== end || edge !== null) && afterMarks(runs, saved.end) !== saved.end) {
+      editing = {edge: saved.end, at: saved.end};
+    }
   }
 
   Object.defineProperties(field, {
@@ -313,7 +337,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   function apply(type, text, range) {
     if (!range || locked()) return;
     const before = snapshot();
-    editRange(text, range, type === 'insertText' && history.continuesWord(range.start, text));
+    editRange(text, range);
     history.record(before, {body: field.value, caret: saved}, type, text);
     notify(type, text || null);
   }
@@ -449,7 +473,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   field.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || composing) return;
     const {key, code, ctrlKey, metaKey, altKey, shiftKey} = event;
-    if (/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(key)) history.breakTyping();
+    if (/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(key)) breakTyping();
     // Match either command modifier. Shift changes the direction for Z.
     const z = commandLetter({key, code, ctrlKey, metaKey, altKey}, 'z', metaKey);
     const y = commandLetter(event, 'y', false);
@@ -461,15 +485,15 @@ export function renderedInput(field, {body = '', caret} = {}) {
       setSelectionRange(0, field.value.length);
     }
   }, {signal});
-  field.addEventListener('blur', () => history.breakTyping(), {signal});
-  field.addEventListener('pointerdown', () => history.breakTyping(), {signal});
+  field.addEventListener('blur', breakTyping, {signal});
+  field.addEventListener('pointerdown', breakTyping, {signal});
   field.addEventListener('focus', restore, {signal});
   doc.addEventListener('selectionchange', () => {
     const range = selection();
     if (!range || sameRange(restored, range)) return;
     const next = read(range);
     if (!next) return;
-    if (next.start !== saved.start || next.end !== saved.end) history.breakTyping();
+    if (next.start !== saved.start || next.end !== saved.end) breakTyping();
     saved = next;
     restored = null;
     if ([range.startContainer, range.endContainer].some(node =>

@@ -80,3 +80,36 @@ test('combining emphasis preserves the inner mark and selection when the outer m
       {body: 'plan', caret: {start: 0, end: 4}});
   }
 });
+
+test('nested emphasis respects authored underscores and intraword boundaries', () => {
+  for (const [body, start, end, kind, expected] of [
+    ['__one two__', 2, 5, 'em', '__*one* two__'],
+    ['_one two_', 1, 4, 'strong', '_**one** two_'],
+    ['**foobar**', 5, 8, 'em', '**foo*bar***'],
+    ['*foobar*', 4, 7, 'strong', '*foo**bar***'],
+  ]) {
+    const edit = toggle(body, start, end, kind);
+    assert.equal(edit?.body, expected);
+    const {caret} = edit;
+    const range = markSelection(expected, runs(expected), caret.start, caret.end);
+    assert.ok(range.active.has('em') && range.active.has('strong'));
+    assert.deepEqual(toggleMark(expected, range, kind), {body, caret: {start, end}});
+  }
+});
+
+test('removing the outer mark splits an inner mark and keeps the selected words', () => {
+  for (const [body, start, end, expected] of [
+    ['**_one two_**', 3, 6, '_one_ **_two_**'],
+    ['**_one two_**', 7, 10, '**_one_** _two_'],
+    ['**_one two three_**', 7, 10, '**_one_** _two_ **_three_**'],
+    ['**first _one two_ last**', 2, 12, 'first _one_ **_two_ last**'],
+  ]) {
+    const edit = toggle(body, start, end, 'strong');
+    assert.equal(edit?.body, expected);
+    const {caret} = edit;
+    assert.equal(expected.slice(caret.start, caret.end), body.slice(start, end));
+    const range = markSelection(expected, runs(expected), caret.start, caret.end);
+    assert.ok(!range.active.has('strong'));
+    assert.equal(runs(expected).filter(run => run.kind === 'em').length, (expected.split('_').length - 1) / 2);
+  }
+});

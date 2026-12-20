@@ -81,21 +81,32 @@ function unwrap(body, run, {start, end, runs}) {
   // either side and keep spaces outside the newly split delimiters.
   const collapsed = start === end;
   let a = collapsed ? left : Math.max(start, left), b = collapsed ? right : Math.min(end, right);
-  // A selection of all the words in a nested mark may exclude its
-  // delimiters. Keep them together as we remove the surrounding mark.
+  // Keep a fully selected child intact. At either cut through a child,
+  // close it inside out and reopen it outside in around the selected text.
+  let beforeClose = '', selectedOpen = '', selectedClose = '', afterOpen = '';
   for (let i = runs.length - 1; i >= 0; i--) {
     const child = runs[i];
     if (child.left === undefined || child.start < left || child.end > right ||
         child.end <= a || child.start >= b) continue;
-    if (a > child.left || b < child.right) return null;
-    a = Math.min(a, child.start);
-    b = Math.max(b, child.end);
+    const open = body.slice(child.start, child.left), close = body.slice(child.right, child.end);
+    if (a <= child.left) a = Math.min(a, child.start);
+    else {
+      beforeClose += close;
+      selectedOpen = open + selectedOpen;
+    }
+    if (b >= child.right) b = Math.max(b, child.end);
+    else {
+      selectedClose += close;
+      afterOpen = open + afterOpen;
+    }
   }
   const before = body.slice(left, a), after = body.slice(b, right);
   const opening = body.slice(run.start, left), closing = body.slice(right, run.end);
   const wrap = text => text ? opening + text + closing : '';
-  const prefix = body.slice(0, run.start) + wrap(before.trimEnd()) + before.slice(before.trimEnd().length);
-  const suffix = after.slice(0, after.length - after.trimStart().length) + wrap(after.trimStart()) + body.slice(run.end);
+  const prefix = body.slice(0, run.start) + wrap(before.trimEnd() + beforeClose) +
+    before.slice(before.trimEnd().length) + selectedOpen;
+  const suffix = selectedClose + after.slice(0, after.length - after.trimStart().length) +
+    wrap(afterOpen + after.trimStart()) + body.slice(run.end);
   const shift = prefix.length - a;
   return {body: prefix + body.slice(a, b) + suffix,
     caret: {start: Math.max(start, left) + shift, end: Math.min(end, right) + shift}};
@@ -106,26 +117,33 @@ export function toggleMark(body, selection, kind, address = '') {
   const {start, end, active} = selection;
   if (active.has(kind)) return unwrap(body, active.get(kind), selection);
   const words = body.slice(start, end);
-  let open, close;
   if (kind === 'link') {
     address = address.trim();
     if (!address || /[\s<>\\]/.test(address)) return null;
-    open = '[';
-    close = '](' + address + ')';
-  } else if (kind === 'code') {
-    const ticks = codeFence(words), pad = /^`|`$/.test(words) ? ' ' : '';
-    open = ticks + pad;
-    close = pad + ticks;
-  } else {
-    const nested = active.has('em') || active.has('strong');
-    open = close = (nested ? '_' : '*').repeat(kind === 'strong' ? 2 : 1);
+    return wrap('[', '](' + address + ')');
   }
-  const next = body.slice(0, start) + open + words + close + body.slice(end);
-  // The renderer decides whether this is a valid named link or mark in
-  // context. Never strand a pair of visible delimiters in the draft.
-  const line = next.lastIndexOf('\n', start - 1) + 1, newline = next.indexOf('\n', start);
-  const span = inlineSpanAt(next.slice(line, newline < 0 ? next.length : newline), start - line);
-  if (span?.kind !== kind || span.end + line !== end + open.length + close.length) return null;
-  return {body: next, caret: kind === 'link' ? {start, end: start + span.end - span.start}
-    : {start: start + open.length, end: end + open.length}};
+  if (kind === 'code') {
+    const ticks = codeFence(words), pad = /^`|`$/.test(words) ? ' ' : '';
+    return wrap(ticks + pad, pad + ticks);
+  }
+  // Prefer the other delimiter inside emphasis. An underscore cannot
+  // open mid-word, so also try asterisks in the actual line context.
+  const outer = active.get('em') ?? active.get('strong');
+  const width = kind === 'strong' ? 2 : 1;
+  if (outer && body[outer.start] === '*') {
+    const nested = wrap('_'.repeat(width));
+    if (nested) return nested;
+  }
+  return wrap('*'.repeat(width));
+
+  function wrap(open, close = open) {
+    const next = body.slice(0, start) + open + words + close + body.slice(end);
+    // The renderer decides whether this is a valid named link or mark in
+    // context. Never strand a pair of visible delimiters in the draft.
+    const line = next.lastIndexOf('\n', start - 1) + 1, newline = next.indexOf('\n', start);
+    const span = inlineSpanAt(next.slice(line, newline < 0 ? next.length : newline), start - line);
+    if (span?.kind !== kind || span.end + line !== end + open.length + close.length) return null;
+    return {body: next, caret: kind === 'link' ? {start, end: start + span.end - span.start}
+      : {start: start + open.length, end: end + open.length}};
+  }
 }

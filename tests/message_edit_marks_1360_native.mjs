@@ -112,6 +112,37 @@ try {
       await check(original.replace('lunch', '**lunch**'), 7, 12);
       await command('z');
       await check(original, 5, 10);
+      // Typing inside an existing mark survives word boundaries. Undo of
+      // the second word must leave valid emphasis, including its space.
+      for (const phrase of ['hot lunch', "don't"]) {
+        await command('b');
+        await page.keyboard.type(phrase);
+        await check(original.replace('lunch', '**' + phrase + '**'), 7 + phrase.length);
+        if (phrase === 'hot lunch') {
+          await command('z');
+          await check(original.replace('lunch', '**hot** '), 13);
+        }
+        for (let n = 0; n < 6 && !await undo.isDisabled(); n++) await command('z');
+        assert.ok(await undo.isDisabled());
+        await check(original, 5, 10);
+      }
+      await select(5, 14);
+      await press(bold);
+      await command('i');
+      const both = original.replace('lunch for', '**_lunch for_**');
+      await check(both, 8, 17);
+      await select(8, 13);
+      await active(bold, true);
+      await active(italic, true);
+      await press(bold);
+      await check(original.replace('lunch for', '_lunch_ **_for_**'), 6, 11);
+      await active(bold, false);
+      await active(italic, true);
+      await press(undo);
+      await check(both, 8, 13);
+      await command('z');
+      await command('z');
+      await check(original, 5, 14);
       for (const [tool, key, delimiter, tag] of [[bold, 'b', '**', 'strong'], [italic, 'i', '*', 'em'], [code, 'e', '`', 'code']]) {
         await select(5, 10);
         const marked = original.replace('lunch', delimiter + 'lunch' + delimiter);
@@ -138,6 +169,15 @@ try {
         await check(original, 7);
         await command('z');
         await check(marked, left + 2);
+        await select(right);
+        await page.keyboard.press('Backspace');
+        await check(marked.replace('lunch', 'lunc'), right - 1);
+        await page.keyboard.type('h');
+        await check(marked, right);
+        await command('z');
+        await command('z');
+        await check(marked, right);
+        await select(left + 2);
         // Move a real browser caret to the final character of a text node.
         await field.locator(tag).evaluate(el => {
           getSelection().collapse(el.firstChild, el.firstChild.length);
@@ -161,6 +201,16 @@ try {
         assert.ok(await undo.isDisabled());
       }
       const address = card.getByRole('textbox', {name: 'Link address'});
+      for (const outside of [link, card.locator('.message-edit-status')]) {
+        await press(link);
+        assert.equal(await link.getAttribute('aria-expanded'), 'true');
+        await address.fill('https://example.org/partial');
+        await press(outside);
+        await address.waitFor({state: 'hidden'});
+        assert.equal(await link.getAttribute('aria-expanded'), 'false');
+        assert.ok(await undo.isDisabled());
+        await check(original, 5, 10);
+      }
       await press(link);
       await address.fill('https://example.org/schedule');
       await address.press('Escape');
@@ -229,7 +279,7 @@ try {
       await field.waitFor({state: 'detached'});
       assert.equal((await source(agent)).body, linked);
       assert.deepEqual(problems, []);
-      console.log(key, 'toolbar, shortcuts, selection, history, edges, link unit and saved source passed');
+      console.log(key, 'toolbar, shortcuts, selection, nested marks, replacement typing, history, edges, link dismissal, link unit and saved source passed');
     } catch (error) {
       await page.screenshot({path: join(output, key + '-failure.png')});
       console.error(key, problems, acts);
