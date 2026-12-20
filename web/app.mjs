@@ -5408,7 +5408,7 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
       if (root && root !== id && views.dossierPaging) {
         // Even a resident root needs its dossier layout and continuation.
         // Fetch the exact member if it falls before that page.
-        if (!await loadDossierMembers(root, null, null, current) || !current()) return false;
+        if (!await loadDossierMembers(root, null, null, current, { keepEarlier: views.messages.has(root) }) || !current()) return false;
         return views.messages.has(id) || await loadDossierMembers(root, null, id, current);
       }
       cursor = source.seq + 1;
@@ -8819,7 +8819,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   }
 }
 async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true,
-  { background = false, pin = null, stopAt = null, keepPage = false, batch = null } = {}) {
+  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const returning = keepPage && !background && singleDossier?.returning?.place?.root === root;
@@ -8866,7 +8866,11 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
         const applied = views.messagesPage(page, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, sparse: true,
           draw: false, windowReadStart, reserveArrival: keepPage, ...(background ? { windowEpoch: epoch } : {}) });
         if (!applied) return false;
-        if (!wanted) paging.replies.set(root, page.next_cursor);
+        // Refreshing the layout for an address must not send Earlier back
+        // over pages already read. A null cursor means we reached the start.
+        const earlier = keepEarlier ? paging.replies.get(root) : undefined;
+        if (!wanted && (earlier === undefined || page.next_cursor === null ||
+            earlier !== null && page.next_cursor < earlier)) paging.replies.set(root, page.next_cursor);
       }
       paintViews('messages');
       return true;

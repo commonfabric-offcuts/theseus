@@ -33,9 +33,9 @@ function fixture({ row = true, visible = true, projected = 'ask', resident = tru
     views: { messages, dossierPaging: {}, messagesPage: () => true }, feedMessages: () => messages,
     bootstrap: { actor: 'reader' }, ownWithdrawnQuestion: () => false, CSS: { escape: id => id },
     checkedView: value => value, api: { view: (name, args) => { calls.push([name, args]); return {}; } },
-    loadDossierMembers: async (root, cursor, wanted, current) => {
+    loadDossierMembers: async (root, cursor, wanted, current, options) => {
       assert.ok(current());
-      calls.push(['page', root, cursor, wanted]);
+      calls.push(['page', root, cursor, wanted, options?.keepEarlier]);
       if (wanted === 'ask') messages.set(wanted, ask);
       return true;
     },
@@ -63,8 +63,32 @@ test('1482 a visible cover question receives the only reveal and the final ancho
 test('1482 an older member of a resident dossier gets its layout page and exact reply before Record opens', async () => {
   const f = fixture({ row: false, resident: false });
   assert.equal(await f.jump(), true);
-  assert.deepEqual(f.calls, [['page', 'root', null, null], ['page', 'root', null, 'ask'],
+  assert.deepEqual(f.calls, [['page', 'root', null, null, true], ['page', 'root', null, 'ask', undefined],
     ['open', { full: true, landing: true, record: true }], 'focus card', 'reveal card', ['anchor', true], 'light card']);
+});
+
+test('1482 refreshing layout preserves the next Earlier cursor, even after reaching the first reply', async () => {
+  const read = between('async function loadDossierMembers(', 'async function dossierRootForMessage(');
+  for (const [prior, expected] of [[10, 10], [null, null], [45, 30], [undefined, 30]]) {
+    const replies = new Map(prior === undefined ? [] : [['root', prior]]);
+    const queries = [];
+    const load = run(read + '\nreturn loadDossierMembers;', {
+      views: { dossierPaging: { topicId: 'topic', replies }, messages: new Map([['root', {}]]), messagesPage: () => true },
+      registry: { cleanup: { foreground: () => ({ release() {}, read: fn => fn() }) } },
+      listAccessEpoch: 1, openDossierPage: () => true, windowTargets: new Set(), bootstrap: {},
+      pressHold: { over() {} }, paintViews() {}, checkedView: value => value,
+      api: { view: (name, args) => {
+        queries.push(args);
+        return { items: [{ topic_id: 'topic', stack_position: { root_id: 'root' } }], next_cursor: 30 };
+      } },
+    });
+    assert.ok(await load('root', null, null, () => true, { keepEarlier: true }));
+    assert.equal(replies.get('root'), expected);
+    if (expected !== null) {
+      await load('root', replies.get('root'));
+      assert.equal(queries[1].cursor, expected);
+    }
+  }
 });
 
 test('1482 a hidden card or substitute projected message cannot receive the question jump', async () => {
