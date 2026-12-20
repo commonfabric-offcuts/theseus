@@ -9,8 +9,9 @@ import { dismissMenuIn, messageMenuContains } from './message-menu.mjs';
 
 // A later workspace read can fill in the title while the link has focus.
 export function paintTopicOutcome(eyebrow, id, title, open) {
+  const label = title ?? '';
   if (!id || eyebrow.hidden) {
-    eyebrow.replaceChildren(title);
+    eyebrow.replaceChildren(label);
     return;
   }
   const target = { kind: 'workspace', id };
@@ -18,11 +19,12 @@ export function paintTopicOutcome(eyebrow, id, title, open) {
   if (!link) {
     link = eyebrow.ownerDocument.createElement('a');
     link.className = 'topic-outcome-link';
+    link.append(eyebrow.ownerDocument.createElement('span'));
     eyebrow.replaceChildren(link);
   }
   link.href = routeHref(target);
-  link.textContent = title;
-  link.onclick = event => followPlainLink(event, () => open(target, title));
+  link.querySelector('span').textContent = label;
+  link.onclick = event => followPlainLink(event, () => open(target, label));
 }
 
 const GAP = 6;

@@ -70,10 +70,12 @@ try {
         const geometry = await eyebrow.evaluate(node => {
           const link = node.querySelector('a'), el = link ?? node;
           const box = el.getBoundingClientRect(), heading = document.querySelector('#topic-title').getBoundingClientRect();
-          const style = getComputedStyle(el);
-          return { x: box.left, right: box.right, h: box.height, gap: heading.top - box.bottom,
-            clipped: el.scrollWidth > el.clientWidth, overflow: document.documentElement.scrollWidth - innerWidth,
-            ellipsis: style.textOverflow, decoration: style.textDecorationLine, color: style.color, parentColor: getComputedStyle(node).color };
+          const style = getComputedStyle(el), label = link?.querySelector('span') ?? el;
+          const row = node.getBoundingClientRect();
+          return { x: box.left, right: box.right, h: box.height, gap: heading.top - row.bottom,
+            titleTop: heading.top, rowHeight: row.height, lineHeight: parseFloat(getComputedStyle(node).lineHeight),
+            clipped: label.scrollWidth > label.clientWidth, overflow: document.documentElement.scrollWidth - innerWidth,
+            ellipsis: getComputedStyle(label).textOverflow, decoration: style.textDecorationLine, color: style.color, parentColor: getComputedStyle(node).color };
         });
         info.links.push({ id, geometry });
         assert.ok(geometry.x >= 0 && geometry.right <= width + 1 && geometry.gap >= -1 && geometry.overflow <= 1, JSON.stringify(geometry));
@@ -87,7 +89,6 @@ try {
         assert.equal(await eyebrow.textContent(), title);
         assert.equal(geometry.decoration, 'none');
         assert.equal(geometry.color, geometry.parentColor);
-        if (phone) assert.ok(geometry.h >= 44);
         if (long) assert.ok(geometry.clipped && geometry.ellipsis === 'ellipsis');
         if (!phone) {
           await link.hover();
@@ -97,7 +98,21 @@ try {
         }
         await page.keyboard.press('Tab');
         await link.focus();
-        assert.ok(await link.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle === 'solid'));
+        assert.ok(await link.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el.querySelector('span')).outlineStyle === 'solid'));
+        if (phone) {
+          assert.ok(geometry.h >= 44 && Math.abs(geometry.rowHeight - geometry.lineHeight) < 1, JSON.stringify(geometry));
+          const hits = await link.evaluate(el => {
+            const box = el.getBoundingClientRect(), x = box.left + box.width / 2;
+            const owns = (node, x, y) => node.contains(document.elementFromPoint(x, y));
+            const controls = ['#rail-open', '#phone-note', '#things-open', '#topic-menu', '#topic-title'].map(selector => {
+              const node = document.querySelector(selector), b = node.getBoundingClientRect();
+              return owns(node, b.left + b.width / 2, selector.startsWith('#topic-') ? b.top + 2 : b.bottom - 2);
+            });
+            return { top: owns(el, x, box.top + 1), bottom: owns(el, x, box.bottom - 1), controls };
+          });
+          assert.deepEqual(hits, { top: true, bottom: true, controls: [true, true, true, true, true] });
+          info.links.at(-1).hits = hits;
+        }
         await shot(page, long ? 'long-focus' : 'focus');
         const marker = randomUUID();
         await page.evaluate(value => { document.outcomeLinkTest = value; }, marker);
@@ -119,7 +134,7 @@ try {
               const probe = await visit('topic=' + id);
               const source = probe.locator('#workspace-name a');
               await source.evaluate(el => window.addEventListener('auxclick', event => {
-                if (event.target === el && event.button === 1 && !event.defaultPrevented)
+                if (el.contains(event.target) && event.button === 1 && !event.defaultPrevented)
                   sessionStorage.setItem('middleHref', el.getAttribute('href'));
               }));
               await probe.waitForLoadState('networkidle');
@@ -132,14 +147,16 @@ try {
             const menu = await visit('topic=' + id);
             const menuLink = menu.locator('#workspace-name a');
             await menuLink.evaluate(el => window.addEventListener('contextmenu', event => {
-              if (event.target === el && !event.defaultPrevented) el.dataset.menu = 'native';
+              if (el.contains(event.target) && !event.defaultPrevented) el.dataset.menu = 'native';
             }));
             await menuLink.click({ button: 'right' });
             assert.equal(await menuLink.getAttribute('data-menu'), 'native');
             await menu.close();
           }
-          if (phone) await link.tap();
-          else await link.click();
+          if (phone) {
+            const box = await link.boundingBox();
+            await link.tap({ position: { x: box.width / 2, y: 2 } });
+          } else await link.click();
         }
         await land(page, workspace, title);
         assert.equal(await page.evaluate(() => document.outcomeLinkTest), marker);
@@ -214,8 +231,10 @@ try {
         while (await field.inputValue() !== words && Date.now() < until) await page.waitForTimeout(50);
         assert.equal(await field.inputValue(), words);
         info.draftRestored = true;
-        if (phone) await link.tap();
-        else await link.click();
+        if (phone) {
+          const box = await link.boundingBox();
+          await link.tap({ position: { x: box.width / 2, y: box.height - 2 } });
+        } else await link.click();
         await land(page, 'garden', shortTitle);
         info.repeated = true;
         await page.close();

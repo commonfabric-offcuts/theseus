@@ -5884,7 +5884,7 @@ for (const name of ['workspace', 'wakes', 'workspace_members']) test('886 ' + na
   if (name === 'workspace') {
     const link = s.f.get('workspace-name').firstElementChild;
     assert.equal(link.tagName, 'A');
-    assert.equal(link.textContent, 'w1');
+    assert.equal(link.querySelector('span').textContent, 'w1');
     assert.equal(link.href, '?workspace=w1');
   }
   if (name === 'workspace_members') assert.equal(s.f.runObservation('outcomeMembers'), null);

@@ -17,6 +17,9 @@ const click = (options = {}) => ({
 test('1498 the provisional outcome becomes a link, keeping focus and plain title on later reads', () => {
   const host = header(), visits = [];
   const paint = (id, title) => paintTopicOutcome(host, id, title, (...args) => visits.push(args));
+  paint(null, undefined);
+  assert.equal(host.text, '');
+  assert.equal(host.querySelector('a'), null);
   paint(null, 'Loading');
   assert.equal(host.text, 'Loading');
   assert.equal(host.querySelector('a'), null);
@@ -25,6 +28,8 @@ test('1498 the provisional outcome becomes a link, keeping focus and plain title
   assert.equal(host.text, 'Conversation');
   assert.equal(host.querySelector('a'), null);
   host.hidden = false;
+  paint('w1', null);
+  assert.equal(host.querySelector('a').text, '');
   paint('w1', 'Early title');
   const link = host.querySelector('a');
   assert.equal(link.href, '?workspace=w1');
