@@ -3,6 +3,7 @@
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
+import { forYouWords } from './for-you-row.mjs';
 import { glyph } from './glyphs.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
@@ -137,7 +138,7 @@ function stripFor(doc, node, card, data, context, active, toggle) {
     const state = node('a', 'wh-mini wh-word', targetMini(target));
     state.dataset.word = target.word;
     state.dataset.whFocus = 'target';
-    state.title = 'Open ' + target.workspace_title;
+    state.setAttribute('aria-label', state.textContent + ' · Open ' + target.workspace_title);
     state.href = routeHref({ kind: 'workspace', id: target.workspace_id });
     state.onclick = context.openTarget;
     counts.append(state);
@@ -154,6 +155,20 @@ function firstSummaryWords({ refresh, heartbeat }) {
   if (heartbeat?.cadence === 'hand') return 'Press ↻ for a first summary.';
   if (heartbeat?.cadence === 'morning') return 'The first summary comes at 7 AM.';
   return 'The first summary comes after new activity.';
+}
+
+export function waitingQuestion(doc, ask, prompt, revision) {
+  const words = ask.withheld ? 'Question unavailable' : prompt || ask.excerpt || 'Question';
+  // Pulse excerpts can end mid-address. Treat the For You preview boundary
+  // as a possible cut too, counting Unicode characters as Core does.
+  const partial = !prompt || [...words].length >= 280;
+  const question = doc.createElement('div');
+  question.className = 'wh-question';
+  question.append(...forYouWords(doc, words, { partial }));
+  // Refresh replaces the card. Two links can share a label or destination.
+  for (const [index, link] of question.querySelectorAll('a').entries())
+    link.dataset.whFocus = JSON.stringify([ask.message_id, revision, 'link', index, link.href]);
+  return question;
 }
 
 function cardFor(doc, data, context) {
@@ -182,7 +197,6 @@ function cardFor(doc, data, context) {
     button.dataset.whFocus = 'update';
     const pending = data.refresh?.pending;
     const label = pending ? 'Waiting for a Wheelhouse update' : 'Update now';
-    button.title = label;
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-disabled', String(Boolean(pending || context.sending)));
     button.append(pending ? waitingDots(doc, label) : glyph('refresh', doc, 15));
@@ -256,14 +270,15 @@ function cardFor(doc, data, context) {
     const choice = question?.choice_rows?.find(row => own(row) && row.revision === item.revision);
     const wait = item?.stack_position?.cover?.waiting?.find(own);
     const original = wait && wait.revision === item.revision && !wait.go_ahead_changed;
-    const words = ask.withheld ? 'Question unavailable' : choice?.text || (original && wait.text) || ask.excerpt || 'Question';
+    const prompt = choice?.text || (original && wait.text);
     const entry = node('div', 'wh-wait');
     entry.dataset.ask = ask.message_id;
-    const description = node('div', 'wh-question', words);
+    const description = waitingQuestion(doc, ask, prompt, item?.revision);
+    const plainWords = description.textContent;
     const detail = node('div', 'wh-detail');
     labels.push(titles => {
       const from = titles.get(workspaceId ? ask.topic_id : root);
-      if (from && from !== words) detail.prepend(from, ' · ');
+      if (from && from !== plainWords) detail.prepend(from, ' · ');
     });
     detail.append('asked by ', nameOf(ask.by));
     if (Number.isSafeInteger(ask.since_ms)) detail.append(' · ', timeNode(ask.since_ms, doc));
@@ -278,15 +293,16 @@ function cardFor(doc, data, context) {
         answers = choiceControls(doc, { ...choice, can_close_stale: false },
           { ...controls, committing: () => context.refresh, otherLabel: 'Other…',
             otherReply: workspaceId ? (_, opener) =>
-              context.openDestination({ ...destination, land: 'question' }, words, opener) : undefined });
+              context.openDestination({ ...destination, land: 'question' }, plainWords, opener) : undefined });
         for (const button of answers?.querySelectorAll('button[data-option]') ?? [])
           button.toggleAttribute('data-default', button.dataset.option === choice.default);
       } else {
-        const permission = goAheadFor(item, wait, viewer, words);
+        const permission = goAheadFor(item, wait, viewer, plainWords);
         if (permission) answers = coverAnswers(doc, permission, { ...controls,
           answering: () => receipt => { if (receipt?.status === 'committed') context.refresh(); } });
       }
     }
+    if (answers) answers.setAttribute('aria-label', plainWords);
     if (root) actions.append(answers ?? link(root, 'Open', 'wh-open', destination));
     for (const button of actions.querySelectorAll('button, a'))
       button.dataset.whFocus = JSON.stringify([ask.message_id, item?.revision, button.dataset.option, button.dataset.answer, button.className]);
@@ -338,11 +354,9 @@ function cardFor(doc, data, context) {
       row.dataset.whFocus = move.root_id;
       const text = node('span', 'wh-move-words');
       text.append(move.words);
-      row.title = move.words;
       labels.push(titles => {
         const name = titles.get(workspaceId ? move.topic_id : move.root_id);
         if (name && !move.words.startsWith(name)) text.prepend(node('strong', '', name), ' · ');
-        row.title = text.textContent;
       });
       row.append(text);
       card.append(row);
