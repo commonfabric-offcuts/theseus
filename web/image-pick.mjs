@@ -234,7 +234,9 @@ function reservePicture(image, picture, win) {
   image.dataset.pictureSizing = '';
   image.style.visibility = 'hidden';
   image.hidden = false;
-  image.dispatchEvent(new win.Event('picture-size', { bubbles: true }));
+  const size = new win.Event('picture-size', { bubbles: true, cancelable: true });
+  // An enclosing strip can request a frame to apply its row layout.
+  return image.dispatchEvent(size) ? null : pictureLayout(win);
 }
 
 async function renderDisplayPicture(image, display) {
@@ -250,9 +252,10 @@ async function renderDisplayPicture(image, display) {
       picture.pixels = { width: bitmap.width, height: bitmap.height };
       picture.size = shownSize(bitmap.width, bitmap.height, picture.scale);
     }
-    if (!image.hasAttribute('src')) {
-      if (image.hidden) reservePicture(image, picture, win);
-      await pictureLayout(win);
+    if (image.hidden) display.layout = reservePicture(image, picture, win);
+    if (display.layout) {
+      await display.layout;
+      display.layout = null;
       if (!current()) return;
     }
     const box = pictureBox(image, win);
@@ -359,7 +362,7 @@ const show = (image, picture, row, inlineName, alt, decorative, later) => {
   }
   const win = image.ownerDocument.defaultView;
   if (picture.sizeable && win?.ResizeObserver && typeof win.createImageBitmap === 'function') {
-    if (picture.pixels) reservePicture(image, picture, win);
+    if (picture.pixels) display.layout = reservePicture(image, picture, win);
     display.observer = observeDisplayPicture(image);
     refreshDisplayPicture(image);
   } else showCopy(image, display);
@@ -377,6 +380,10 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
 } = {}) {
   letGo();
   if (imageSource?.source_ref?.kind === 'message') row.imageWindowSource = imageSource;
+  const source = row.imageWindowSource;
+  const cacheKey = source?.source_ref?.kind === 'message' && source.source_ref.id &&
+    source.attachment?.id && source.attachment.sha256
+    ? JSON.stringify(['message', source.source_ref.id, source.attachment.id, source.attachment.sha256]) : key;
   let image = row.querySelector(':scope > img.image-thumb');
   if (image?.dataset.key === key) { if (!inlineName) place(image); return; }
   if (image?.dataset.cardImageControl !== undefined) {
@@ -404,17 +411,18 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
     };
   }
   place(image);
-  if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName, alt, decorative, later); return; }
+  const kept = pictures.get(cacheKey);
+  if (kept) { show(image, kept, row, inlineName, alt, decorative, later); return; }
   const shown = image;
   readInTurn(async () => {
     if (!shown.isConnected) return null;
-    let picture = pictures.get(key);
+    let picture = pictures.get(cacheKey);
     if (!picture) {
       const blob = await load();
       if (!blob || !shown.isConnected) return null;
       const png = await pngPicture(blob);
       if (!shown.isConnected) return null;
-      picture = keep(key, blob, png);
+      picture = keep(cacheKey, blob, png);
     }
     picture.images.add(shown);
     placed.add(shown);

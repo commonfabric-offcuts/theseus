@@ -95,6 +95,7 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
   const loaded = event => {
     const image = event.target, tile = image.parentElement;
     if (!image.matches?.('img.image-thumb') || tile?.parentElement !== strip) return;
+    if (event.type === 'picture-size') event.preventDefault();
     if (event.type === 'error') {
       pictureUnavailable(tile);
       image.remove();

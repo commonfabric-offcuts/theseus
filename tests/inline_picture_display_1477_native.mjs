@@ -25,7 +25,22 @@ function instrument(instance) {
   localStorage.setItem(JSON.stringify(['aim-next', instance, 'reader-layout', 'mode']), 'wide');
   const state = window.pictureEvidence = {
     decodes: [], held: 0, peakHeld: 0, peakPixels: 0, created: [], revoked: [], firstWholeCopies: [],
+    pinnedAndWhole: [],
   };
+  document.addEventListener('load', event => {
+    const image = event.target;
+    if (!image.matches?.('img.image-thumb')) return;
+    const surface = image.closest('#topic-pins') ? 'pinned'
+      : image.closest('[data-whole-pictures]') ? 'whole' : null;
+    if (surface) {
+      const pin = document.querySelector('#topic-pins .topic-pin-thumbnail');
+      const photo = pin?.querySelector('img'), glyph = pin?.querySelector('.glyph');
+      const visible = node => node?.getClientRects().length && getComputedStyle(node).visibility === 'visible';
+      const pinPaint = visible(photo) && photo.complete && photo.naturalWidth ? 'picture'
+        : visible(glyph) ? 'glyph' : pin ? 'blank' : 'absent';
+      state.pinnedAndWhole.push({ surface, pinPaint, millisecond: performance.now() });
+    }
+  }, true);
   const bitmaps = new WeakMap(), copies = new WeakMap();
   const make = window.createImageBitmap;
   window.createImageBitmap = async (...args) => {
@@ -275,11 +290,12 @@ try {
     const sample = { viewport, faults: [] };
     report.cases.push(sample);
     await context.addInitScript(instrument, facts.instance_id);
-    const visit = async route => {
+    const visit = async (route, observe = () => {}) => {
       const tab = await context.newPage();
       currentPage = tab;
       tab.setDefaultTimeout(16000);
       tab.on('pageerror', error => sample.faults.push(error.message));
+      observe(tab);
       await tab.goto(facts.origin + route);
       return tab;
     };
@@ -367,7 +383,12 @@ try {
     await viewer.close();
 
     report.phase = width + ' whole-picture first copy';
-    page = await visit('/?topic=' + wholeTopic);
+    const sharedReads = [];
+    page = await visit('/?topic=' + wholeTopic, tab => tab.on('request', request => {
+      if (new URL(request.url()).pathname !== '/api/media/read') return;
+      const { media_id, source_ref } = request.postDataJSON();
+      if (media_id === wholeSource.attachments[0].id && source_ref?.id === whole) sharedReads.push(media_id);
+    }));
     const strip = card(whole).locator('[data-whole-pictures]');
     await strip.scrollIntoViewIfNeeded();
     sample.whole = await geometry(strip.locator('img.image-thumb[src]'), 1);
@@ -377,13 +398,30 @@ try {
       assert.ok(sample.wholeAssignments[0].width > 150);
       assert.deepEqual(sample.wholeAssignments[0].raster, [sample.whole[0].width, sample.whole[0].height]);
     }
-    await page.screenshot({ path: join(output, width + '-whole-strip.png') });
 
     report.phase = width + ' pinned picture';
     const pin = page.locator('#topic-pins').getByRole('button', { name: 'harbor-1.png, Picture' });
     const pinnedThumb = pin.locator('img.image-thumb[src]');
     await pin.scrollIntoViewIfNeeded();
     sample.pinned = await geometry(pinnedThumb, 1);
+    sample.pinnedAndWhole = await page.evaluate(() => pictureEvidence.pinnedAndWhole);
+    sample.sharedMediaReads = sharedReads.length;
+    if (mode !== 'control') {
+      assert.equal(sample.sharedMediaReads, 1, 'the Pinned icon and feed share one verified read');
+      assert.ok(sample.pinnedAndWhole.every(entry => entry.pinPaint !== 'blank'), JSON.stringify(sample.pinnedAndWhole));
+    }
+    // The first feed measurement above precedes scrolling back to the same
+    // place for both review frames.
+    sample.pinnedAndWholeFrame = await page.evaluate(async () => {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return {
+        scrollY,
+        pinTop: document.querySelector('#topic-pins').getBoundingClientRect().top + scrollY,
+        stripTop: document.querySelector('.message-card [data-whole-pictures]').getBoundingClientRect().top + scrollY,
+      };
+    });
+    await page.screenshot({ path: join(output, width + '-whole-strip.png') });
     await page.screenshot({ path: join(output, width + '-pinned-picture.png') });
 
     report.phase = width + ' Knowledge Files';

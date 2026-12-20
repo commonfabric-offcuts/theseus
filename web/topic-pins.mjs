@@ -313,10 +313,18 @@ export class TopicPins {
     thumb.loadThumbnail = () => {
       if (!this.current() || row.thumbKey !== key || !thumb.isConnected) return;
       paintThumb(thumb, key, () => this.current() && this.thumbnail(pin), image => {
-        image.loading = 'lazy';
+        image.onload = async () => {
+          const source = image.src;
+          try {
+            if (typeof image.decode === 'function') await image.decode();
+          } catch { return; }
+          if (image.src === source && image.isConnected) image.dataset.pinPictureReady = '';
+        };
         image.onerror = () => image.remove();
         thumb.append(image);
-      }, { decorative: true, later: true });
+      }, { decorative: true, imageSource: {
+        source_ref: pin.source_ref, attachment: { ...pin.attachment, id: pin.attachment_id },
+      } });
     };
     if (this.visible) this.visible.observe(thumb);
     else thumb.loadThumbnail();
