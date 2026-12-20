@@ -504,8 +504,15 @@ also keeps `attachment_id` so two pictures on one message pin independently.
   two eligible scopes follows the page. Deleted pages, pages moved out
   of scope and pages the reader cannot read disappear.
 
-The page requests one summary after the reply box is ready. Opening a row
-reads its content through `topic_messages` with read marks. A message pin
+The page requests one summary after the reply box is ready. **Pin to top**
+and **Unpin** lead the picture and Notebook page menus in a topic.
+A picture row shows the file name and loads its thumbnail when visible.
+Selecting it opens the picture window on desktop or the picture page on
+a phone. The viewer checks the source message again, including after a
+move. A page row opens the current Notebook page. Neither expands in the
+list. Press Delete on a focused row or use its × button to remove a pin.
+
+An inline panel reads its content through `topic_messages` with read marks. A message pin
 requests only the pinned ID. Its **Open in topic** link shows the live reply
 count from the summary and takes the reader to the message in the feed.
 Opening the pin leaves unseen replies unread. In one-dossier

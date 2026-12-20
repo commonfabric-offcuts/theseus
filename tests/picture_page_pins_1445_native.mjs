@@ -1,0 +1,247 @@
+// Run from either checkout for matching before/after frames. Each case owns its fixture.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { Api } from '../web/api.mjs';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine, filter = '.', mode = 'after'] = process.argv.slice(2);
+const before = mode === 'before';
+const build = pencilBuild(['topic-pins.mjs', 'stack-look.css', 'image-page.mjs', 'notebook-page.mjs']);
+const launcher = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
+const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+const button = (container, name) => container.getByRole('button', { name, exact: true });
+const committed = receipt => {
+  assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  return receipt.result;
+};
+
+async function check(width, look, label) {
+  const phone = width === 390;
+  const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+  const { control, exit, errors } = fixtureControl(fixture);
+  const row = { label, mode, version: browser.version(), errors: [], steps: [], writes: [] };
+  const path = name => join(out, label + '-' + name);
+  let page;
+  try {
+    const { origin, token, instance_id } = await control({ method: 'ready' });
+    const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+      { ...init, headers: { ...init.headers, Origin: origin } }));
+    const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+    const topic_id = 't1', item_id = 'field-notes';
+    const command = async (kind, target, args, expected = {}) => committed(await api.command({
+      v: 1, instance_id, operation_id: crypto.randomUUID(), kind, target, args,
+      expected: { ...expected, authority: { authority_id, authority_epoch } },
+    }));
+    const post = async (body, options) => committed(await control({ method: 'agent_message',
+      operation_id: crypto.randomUUID(), topic_id, sender: 'person', body, ...options })).message_id;
+    const root = await post('A walk along the coast', { whole_topic: true });
+    const reply = await post('Meet by the south gate at nine.', { reply_to: root });
+    const map = await post('Here is the new route.', { source: 'topic',
+      attachments: [{ name: 'Coast trail.png', png: [150, 105] }, { name: 'Overlook.png', png: [96, 84] }] });
+    const source = await api.view('source', { source_ref: { kind: 'message', id: map } });
+    const attachment_id = source.attachments[0].id;
+    const note = { title: 'Field notes', body: '## Birdwatching\n\nBring binoculars for the heron colony.', attachments: [], references: [] };
+    await command('memory.create', { item_id, owner_scope: { kind: 'topic', id: topic_id } }, note, { item_revision: 0 });
+    const seed = (kind, target) => command('topic_pin.set', { topic_id, ...target }, { kind, pinned: true });
+    await seed('dossier', { message_id: root });
+    await seed('message', { message_id: reply });
+    page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, isMobile: phone, hasTouch: phone,
+      colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
+    page.setDefaultTimeout(9000);
+    page.on('pageerror', e => row.errors.push(e.message));
+    page.on('request', r => {
+      if (r.method() !== 'POST') return;
+      const request = r.postDataJSON();
+      if (request?.kind === 'topic_pin.set') row.writes.push([request.target, request.args]);
+    });
+    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    const topicURL = origin + '/?topic=t1&message=' + map + '&land=dossier';
+    const visit = async url => {
+      await page.goto(url);
+      await page.locator('body[data-ready=true]').waitFor();
+      assert.equal(await page.locator('html').getAttribute('data-look'), look);
+    };
+    const press = async target => {
+      await target.scrollIntoViewIfNeeded();
+      if (phone) await target.tap();
+      else await target.click();
+    };
+    const capture = async name => {
+      await page.screenshot({ path: path(name + '.png'), animations: 'disabled' });
+      row.steps.push(name);
+    };
+    const strip = page.locator('#topic-pins'), boxes = strip.locator('.topic-pin-open');
+    const picture = button(strip, 'Coast trail.png, Picture'), book = button(strip, 'Field notes, Page');
+    const tile = page.locator('.message-card[data-id="' + map + '"] .card-image img').first();
+    const sheet = page.locator('.notebook-sheet'), viewer = page.locator('.image-window');
+    const menu = page.getByRole('menu');
+    const choose = async (label, frame) => {
+      await menu.waitFor();
+      const first = menu.getByRole('menuitem').first();
+      if (frame) await capture(frame);
+      if (before) { await page.keyboard.press('Escape'); return; }
+      assert.equal(await first.textContent(), label, JSON.stringify(await menu.allTextContents()));
+      await press(first);
+      await menu.waitFor({ state: 'hidden' });
+    };
+    const pinSaved = async () => {
+      await page.locator('.image-page-notice').filter({ hasText: /Pinned to top|Unpinned/ }).waitFor();
+    };
+    const showPicture = async () => {
+      await tile.scrollIntoViewIfNeeded();
+      if (!phone) return tile.click({ button: 'right' });
+      const point = await tile.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      });
+      if (engine === 'chromium') {
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+        await menu.waitFor();
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await cdp.detach();
+        row.longPress = 'Chromium touch input';
+      } else {
+        const event = { pointerId: 3, isPrimary: true, pointerType: 'touch', button: 0, clientX: point.x, clientY: point.y };
+        await tile.dispatchEvent('pointerdown', { ...event, buttons: 1 });
+        await menu.waitFor();
+        await tile.dispatchEvent('pointerup', event);
+        row.longPress = 'WebKit touch pointer events';
+      }
+    };
+    await visit(topicURL);
+    row.build = await verifyPencilBuild(page, build);
+    await boxes.nth(1).waitFor();
+    await showPicture();
+    await choose('Pin to top', 'picture-menu');
+    if (before) await seed('picture', { message_id: map, attachment_id });
+    else await picture.waitFor();
+    await visit(origin + '/?topic=t1&page=' + item_id);
+    await sheet.locator('.notebook-menu').waitFor();
+    await sheet.locator('.deck-card').first().waitFor();
+    await press(sheet.locator('.notebook-menu'));
+    await choose('Pin to top', 'page-menu');
+    if (before) { await seed('page', { item_id }); await visit(topicURL); }
+    else {
+      await boxes.nth(3).waitFor({ state: 'attached' });
+      await press(sheet.locator('.notebook-sheet-close'));
+      await sheet.waitFor({ state: 'hidden' });
+    }
+    if (!before) await visit(topicURL);
+    await boxes.nth(3).waitFor();
+    await strip.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    if (!before) await picture.locator('img').evaluate(img => img.decode());
+    row.names = await boxes.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')));
+    await capture('list');
+    if (before) {
+      assert.notEqual(row.names[2], 'Coast trail.png, Picture');
+      return;
+    }
+    assert.deepEqual(row.names.slice(2), ['Coast trail.png, Picture', 'Field notes, Page']);
+    assert.match(row.names[0], /Dossier$/);
+    assert.match(row.names[1], /Message/);
+    for (const target of [book, picture]) {
+      assert.equal(await target.getAttribute('aria-expanded'), null);
+      assert.equal(await target.locator('.topic-pin-kind').isVisible(), !phone);
+      assert.equal(await target.locator('[title]').count(), 0);
+    }
+    assert.equal(await book.locator('svg').count(), 2);
+    assert.ok(await picture.locator('img').evaluate(img => img.naturalWidth > 0 && img.width <= 32 && img.height <= 32));
+    assert.ok(await strip.evaluate(n => n.scrollWidth <= n.clientWidth + 1));
+    await book.focus();
+    await page.keyboard.press('Enter');
+    await sheet.locator('.notebook-menu').waitFor();
+    await sheet.locator('.deck-card').first().waitFor();
+    await press(sheet.locator('.notebook-menu'));
+    await choose('Unpin');
+    await book.waitFor({ state: 'detached' });
+    await press(sheet.locator('.notebook-menu'));
+    await choose('Pin to top');
+    await boxes.nth(3).waitFor({ state: 'attached' });
+    await press(sheet.locator('.notebook-sheet-close'));
+    await sheet.waitFor({ state: 'hidden' });
+    await book.focus();
+    await command('memory.revise', { item_id }, { ...note, title: 'Sunday notes' }, { item_revision: 1 });
+    const renamed = button(strip, 'Sunday notes, Page');
+    await renamed.waitFor();
+    assert.ok(await renamed.evaluate(n => document.activeElement === n));
+    row.steps.push('opened, toggled and renamed the same page with focus');
+    await press(picture);
+    if (phone) {
+      await page.locator('#image-page img[alt="Coast trail.png"]').waitFor();
+      const more = button(page, 'Picture actions');
+      await press(more);
+      await choose('Unpin', 'page-picture-unpin');
+      await pinSaved();
+      await press(more);
+      await choose('Pin to top', 'page-picture-pin');
+      await page.locator('.image-page-notice').getByText('Pinned to top.', { exact: true }).or(
+        page.getByText('Pinned to top.', { exact: true })).first().waitFor();
+      await visit(topicURL);
+    } else {
+      await viewer.locator('.floating-window-body img').waitFor();
+      const more = button(viewer, 'More image actions');
+      await press(more);
+      await choose('Unpin', 'window-unpin');
+      await picture.waitFor({ state: 'detached' });
+      await press(more);
+      await choose('Pin to top', 'window-pin');
+      await picture.waitFor();
+      await press(button(viewer, 'Close window'));
+      await viewer.waitFor({ state: 'hidden' });
+    }
+    await renamed.focus();
+    await page.keyboard.press('Delete');
+    await renamed.waitFor({ state: 'detached' });
+    assert.ok(await picture.evaluate(n => n === document.activeElement));
+    const moved = committed(await control({ method: 'navigation_topics', topics: [{ id: 'inlet', title: 'Inlet' }] }).then(a => a[0]));
+    assert.ok(moved);
+    committed(await control({ method: 'stack_act', sender: 'person', kind: 'stack.move', message_id: map,
+      operation_id: crypto.randomUUID(), args: { topic_id: 'inlet' } }));
+    const away = strip.locator('.topic-pin-open').filter({ hasText: 'Moved to Inlet' });
+    await away.waitFor();
+    assert.equal(await away.locator('img').count(), 0);
+    await press(away);
+    if (phone) {
+      await page.locator('#image-page img[alt="Coast trail.png"]').waitFor();
+      await visit(origin + '/?topic=t1');
+    } else {
+      await viewer.locator('.floating-window-body img').waitFor();
+      await press(button(viewer, 'Close window'));
+    }
+    const remove = away.locator('..').locator('.topic-pin-remove');
+    if (!phone) await away.hover();
+    await press(remove);
+    await away.waitFor({ state: 'detached' });
+    row.steps.push('Delete, move, reopen and remove');
+    assert.equal(await boxes.count(), 2);
+    assert.deepEqual(row.errors, []);
+    assert.deepEqual(row.writes.slice(0, 2), [
+      [{ topic_id, message_id: map, attachment_id }, { kind: 'picture', pinned: true }],
+      [{ topic_id, item_id }, { kind: 'page', pinned: true }],
+    ]);
+  } catch (error) {
+    await page?.screenshot({ path: path('failure.png') }).catch(() => {});
+    row.error = String(error);
+    throw error;
+  } finally {
+    await writeFile(path('result.json'), JSON.stringify(row, null, 2));
+    await page?.close();
+    fixture.stdin.end();
+    assert.deepEqual(await exit, { code: 0, signal: null }, errors());
+  }
+}
+
+try {
+  await mkdir(out, { recursive: true });
+  for (const width of [1280, 390]) for (const look of ['black', 'paper']) {
+    const label = [engine, width, look].join('-');
+    if (!new RegExp(filter).test(label)) continue;
+    await check(width, look, label);
+    console.log(label, mode, 'passed');
+  }
+} finally { await browser.close(); }

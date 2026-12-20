@@ -108,11 +108,10 @@ test('rename preserves the focused page and losing it moves focus to the survivi
   note.button.focus();
   f.records[1] = { ...page, title: 'Sunday plan' };
   const refresh = f.pins.refresh.bind(f.pins);
-  await new Promise(resolve => {
-    f.pins.refresh = async () => resolve(await refresh());
-    f.pins.changed({ resource_kind: 'memory', resource_id: page.id });
-  });
-  f.pins.refresh = refresh;
+  f.pins.changed({ resource_kind: 'memory', resource_id: page.id });
+  assert.ok(f.pins.timer, 'the rename schedules a bounded read');
+  clearTimeout(f.pins.timer);
+  await refresh();
   assert.equal(note.button.getAttribute('aria-label'), 'Sunday plan, Page');
   assert.equal(f.doc.activeElement, note.button);
   f.records.pop();
