@@ -1780,7 +1780,8 @@ export class InlineComposer {
     } else if (warning && !unconfirmed) paintSaveStatus(status, warning, 'attention');
     else paintSaveStatus(status, unconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message,
       unconfirmed ? '' : state.sign);
-    if (this.callbacks.savedAt) paintSaveTime(status, unconfirmed || !compact || warning || this.routedReceipt
+    if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign ||
+      warning || showingReceipt
       ? null : this.callbacks.savedAt(editor));
     const retryRecovery = editor.openingRecovery === 'retry';
     this.$('retry').textContent = retryRecovery ? 'Retry recovery' : 'Retry access';
