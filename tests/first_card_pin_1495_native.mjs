@@ -168,10 +168,12 @@ try {
         if (!round) {
           await strip.scrollIntoViewIfNeeded();
           await snap('both');
-          await show('more');
-          await checkMenu(['Unpin whole dossier', 'Cover card', 'Unpin this card']);
-          await snap('unpin');
-          await dismiss();
+          for (const action of ['more', 'pin']) {
+            await show(action);
+            await checkMenu(['Unpin whole dossier', 'Cover card', 'Unpin this card']);
+            await snap(action === 'pin' ? 'unpin-hover' : 'unpin');
+            await dismiss();
+          }
         }
         await press(first);
         const panel = strip.locator('.topic-pin-panel:visible');
