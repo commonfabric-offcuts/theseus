@@ -238,6 +238,44 @@ async function run(page, origin, root, topic, sample, key, phone, actor, agent) 
   }
   await shot('open');
   await stored();
+  if (sample === samples.fix) {
+    const links = body.locator('.cover-link-row');
+    const quiet = async () => {
+      assert.equal(await toggle.getAttribute('data-news'), null);
+      assert.equal(await toggle.getAttribute('aria-description'), null);
+    };
+    await press(toggle);
+    await page.waitForLoadState('networkidle');
+    await quiet();
+    assert.equal(await links.count(), 0);
+    for (const [i, name] of ['first', 'next'].entries()) {
+      await commit({ method: 'agent_message', operation_id: topic + '-link-' + name,
+        topic_id: topic, source: 'topic', sender: agent, reply_to: root,
+        reply_without_quote: 'Share a map for the route.',
+        body: '[Trail ' + name + '](https://example.test/preview/' + name + ')' });
+      await links.nth(i).waitFor({ state: 'attached' });
+      await sheet.locator('.cover-deep-toggle[data-news]').waitFor();
+      assert.equal(await toggle.getAttribute('aria-description'), 'Details updated');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      await shot('link-' + name);
+      await press(toggle);
+      await quiet();
+      await links.nth(i).waitFor();
+      assert.equal(await links.first().locator('.cover-delivery-title').textContent(), 'Trail ' + name);
+      if (i === 0) {
+        // A populated initial snapshot is quiet too, even though the rows are new to this mount.
+        await press(toggle);
+        await page.waitForLoadState('networkidle');
+        await page.reload();
+        await ready();
+        await links.first().waitFor({ state: 'attached' });
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+        await quiet();
+      }
+    }
+    await shot('link-open');
+    row.links = 'Quiet initial snapshots, first and next links signal, opening clears both';
+  }
   if (sample === samples.table) {
     await body.locator('.cover-row-choice').first().press('Space');
     assert.equal(await body.locator('.cover-row-choice-send').isEnabled(), true);

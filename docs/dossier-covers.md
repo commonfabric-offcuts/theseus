@@ -482,13 +482,16 @@ The sheet shows:
   them in place. Each row opens the link by its title and the source message
   by its credit. The payload's own address appears once. Whispered sources
   carry a Whisper tag and follow their source's access;
-- the reader’s asks above **Deep dive** and previews to accept inside it.
-  Waits on someone else keep that person’s name.
+- the reader’s questions and previews awaiting their acceptance above the
+  Ask field. Other payloads appear inside **Deep dive**. Waits on someone
+  else keep that person’s name.
 
 The feed and cover windows use the same reader-scoped `topic_links` data
 as the topic rail. This read follows the first card and serves every cover
-on the topic. Message changes refresh it. A narrow sheet moves the credit
-under the title and a touch row stays at least 44 pixels high.
+on the topic. The first snapshot is quiet. A new shared link after that,
+including the first link after an empty read, marks the closed switch on
+its dossier until opened. Message changes refresh the list. A narrow sheet
+moves the credit under the title and a touch row stays at least 44 pixels high.
 
 A message on its own takes no cover. If someone wrote one on it, its payload's
 pill and a "waits on" pill show under who wrote it. Only New shows no cover.

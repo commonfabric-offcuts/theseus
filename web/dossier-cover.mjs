@@ -792,7 +792,7 @@ export function paintSharedCoverLinks(doc, options) {
       const before = [...body.children].find(child => following.some(name => child.classList.contains(name)));
       body.insertBefore(row, before ?? null);
     }
-    if (items.length) drawCoverLinks(doc, row, items, context, options);
+    if (items.length && drawCoverLinks(doc, row, items, context, options)) kept.deep.news();
     kept.deep.button.hidden = !kept.deep.body.children.length;
     restoreCoverScroll(sheet, top);
   }
@@ -970,7 +970,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     const placeholder = line('cover-links', true);
     const prior = sameScope && [...kept.rows.keys()].find(row => row.classList.contains('cover-links'));
     const section = prior || placeholder;
-    drawCoverLinks(doc, section, links, ctx);
+    if (drawCoverLinks(doc, section, links, ctx)) deep.news();
     if (prior) preferred.set(placeholder, prior);
   };
   const structured = structuredCover(cover);

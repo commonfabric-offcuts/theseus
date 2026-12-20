@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
-import { coverSheet } from '../web/dossier-cover.mjs';
+import { configureCoverActions, coverSheet, paintSharedCoverLinks } from '../web/dossier-cover.mjs';
+import { TopicSharedLinks } from '../web/topic-shared-links.mjs';
 
 const ctx = { topicId: 'trail', rootId: 'map', viewer: 'ranger', nameOf: id => id };
 const example = { owner: 'ranger', by: 'painter', revision: 1, root_id: 'map', waiting: [],
@@ -96,4 +97,77 @@ test('1454 two current questions retain their choices and Reply action without c
   reply.onclick({ stopPropagation() {} });
   assert.deepEqual(replies, [['first', reply]]);
   assert.ok(waiting.every(row => row.can_close_stale));
+});
+
+function mountedLinks(t) {
+  const doc = miniDocument(), host = doc.byId('host');
+  doc.querySelectorAll = selector => host.querySelectorAll(selector);
+  const data = { ...example, payload: { kind: 'answer', text: 'Guide', link: 'https://example.org/guide' } };
+  let items = [], fullPaint = false;
+  const links = new TopicSharedLinks({
+    topicId: ctx.topicId, limit: 10, current: () => true,
+    read: async () => ({ topic_id: ctx.topicId, items, next_cursor: null }),
+    changed: options => {
+      if (fullPaint) coverSheet(doc, data, ctx, sheet);
+      else paintSharedCoverLinks(doc, options);
+    },
+  });
+  configureCoverActions({ sharedLinks: root => links.dossiers.get(root) });
+  t.after(() => configureCoverActions(null));
+  const sheet = coverSheet(doc, data, ctx);
+  host.append(sheet);
+  const toggle = sheet.querySelector('.cover-deep-toggle');
+  return {
+    sheet, toggle, repaint: () => coverSheet(doc, data, ctx, sheet),
+    update(rows, full = false) {
+      items = rows;
+      fullPaint = full;
+      return links.armed ? links.refresh() : links.start();
+    },
+    check(expected, count) {
+      assert.equal(sheet.querySelectorAll('.cover-link-row').length, count);
+      assert.equal(toggle.getAttribute('data-news') !== null, expected);
+      assert.equal(toggle.getAttribute('aria-description'), expected ? 'Details updated' : null);
+    },
+    press() { toggle.onclick({ stopPropagation() {} }); },
+  };
+}
+
+const link = (seq, root = ctx.rootId) => ({
+  seq, root_id: root, author_id: 'guide', message_id: 'link-' + seq, sent_ms: 1000 + seq, position: 0,
+  url: 'https://example.org/trail/' + seq, title: 'Trail ' + seq, kind: 'WEB', topic_first: true,
+});
+
+test('1454 a shared link marks its own closed dossier once, until opened', async t => {
+  const f = mountedLinks(t);
+  const a = link(1), b = link(2), other = link(3, 'elsewhere');
+  await f.update([a]);
+  f.check(false, 1);
+  await f.update([b, a]);
+  f.check(true, 2);
+  f.repaint();
+  f.check(true, 2);
+  f.press();
+  f.check(false, 2);
+  f.press();
+  await f.update([b, a]);
+  await f.update([other, b, a]);
+  await f.update([{ ...link(4), url: 'https://example.org/guide' }, other, { ...b, title: 'Better title' }, a]);
+  f.check(false, 2);
+  await f.update([link(5), b, a], true);
+  f.check(true, 3);
+  f.press();
+  await f.update([link(6), link(5), b, a]);
+  f.press();
+  f.check(false, 4);
+});
+
+test('1454 the first shared link after an empty snapshot is news even when it creates the Links section', async t => {
+  const f = mountedLinks(t);
+  await f.update([]);
+  f.check(false, 0);
+  await f.update([link(1)]);
+  f.check(true, 1);
+  f.press();
+  f.check(false, 1);
 });
