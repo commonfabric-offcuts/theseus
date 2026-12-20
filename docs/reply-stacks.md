@@ -506,27 +506,36 @@ also keeps `attachment_id` so two pictures on one message pin independently.
 - Moved messages give `moved` and a `destination` with id, workspace_id
   and title when readable, otherwise null. Moved pictures appear only
   for a readable destination and carry no picture content.
-- Pages give the current Notebook title preview in `title`, `revision`,
+- Pages give the current Notebook title preview in `title` (up to 512 characters,
+  with `title_cut` for longer titles),
+  the first 160 characters in `excerpt`, the revision’s `edited_ms`, `revision`,
   `scope_kind` (`topic` or `workspace`) and `scope_id`. A move within the
   two eligible scopes follows the page. Deleted pages, pages moved out
   of scope and pages the reader cannot read disappear.
 
 The page requests one summary after the reply box is ready. **Pin to top**
 and **Unpin** lead the picture and Notebook page menus in a topic.
-A picture row shows the file name and loads its thumbnail when visible.
-Selecting it opens the picture window on desktop or the picture page on
-a phone. The viewer checks the source message again, including after a
-move. A page row opens the current Notebook page. Neither expands in the
-list. Press Delete on a focused row or use its × button to remove a pin.
+The strip shows five icons in pin order. **+N more** reveals the rest.
+Press an icon to open its panel under the icons, or press again to fold it.
+Several panels can stay open in pin order. Each panel has controls to open
+a window, show the pin menu and fold. Hover or focus an icon for its menu
+and ×. On touch, hold the icon for the menu. Delete on a focused icon also
+unpins. Undo pins the item again at the end of the list if its kind and
+topic still permit it. A moved item cannot be pinned in its old topic.
 
-The browser remembers which inline panels are open on this device, separately
-for each instance, reader, topic, pin kind and pinned message. A title press
-saves that choice immediately. Unpinning clears it on this device.
-Hiding overflow rows leaves it intact. Only
-visible rows restore their panels, after the summary arrives. If local storage
-is unavailable the toggles still work for the current visit.
+Pictures load when visible. The panel shows the whole picture and opens
+the viewer when pressed. After a move the viewer rechecks the source
+message in its new topic. A page panel reads `memory_current` for the
+same page, scope and revision to show the opening lines, length and time
+of the edit. **Open page** goes to the Notebook.
 
-An inline panel reads its content through `topic_messages` with read marks.
+The browser remembers each open panel on this device, separately for
+each instance, reader, topic, pin kind, item and picture attachment.
+Unpinning clears the choice on this device. Hiding overflow icons leaves
+it intact. Only visible pins restore panels after the summary arrives.
+If local storage is unavailable, toggles still work for the current visit.
+
+Message, cover and dossier panels read `topic_messages` with read marks.
 A cover pin requests just the current root and uses the feed’s cover, including
 its Ask field, quote, footer and refresh request. The cover alone never marks
 the opening message read. Opening the reply composer brings the original
@@ -536,7 +545,7 @@ messages. A message pin
 requests only the pinned ID. Its **Open in topic** link shows the live reply
 count from the summary and takes the reader to the message in the feed.
 Opening the pin leaves unseen replies unread. In one-dossier
-view, selecting a dossier brings it to the center. Changes made on another
+view, **Open in topic** brings the dossier to the center. Changes made on another
 device appear on the next visit.
 
 ## Personal tag switches
