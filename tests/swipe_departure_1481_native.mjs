@@ -82,13 +82,16 @@ try {
       const bar = center.locator('.stack-head').first();
       await bar.scrollIntoViewIfNeeded();
       const box = await bar.boundingBox();
-      const x = Math.round(box.x + 55), y = Math.round(box.y + 10);
+      // Keep both desktop wheel events inside the tab after the 64 px pull.
+      const x = Math.round(box.x + (phone ? 55 : 124)), y = Math.round(box.y + 10);
       const metaKey = action !== 'Dock', shiftKey = action === 'Trash';
       if (!phone) await page.mouse.move(x, y);
       await page.evaluate(() => {
         const source = document.querySelector('#messages > [data-center-dossier]');
         const origin = source.getBoundingClientRect().left;
         const trace = window.trace = { origin, flights: [], fades: [], samples: [] };
+        trace.wheel = [];
+        document.addEventListener('wheel', e => trace.wheel.push([e.deltaX, e.deltaY, e.metaKey, e.shiftKey, e.timeStamp, e.target.tagName]), true);
         const animate = Element.prototype.animate;
         Element.prototype.animate = function (keys, options) {
           if (this.matches('.shelf-ghost') && options.duration === 440)
