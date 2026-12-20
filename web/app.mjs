@@ -4879,10 +4879,9 @@ function registerOneDossierWorkflow(view) {
     },
     // Closing the current dossier supersedes a slower Dock jump, just like opening another.
     cancelLanding: () => { landingSerial++; },
-    cancelled: root => {
-      if (!target()) return;
-      const title = feed.dossierName(root);
-      showDossierUndo(document, `Couldn’t save ${title ? '“' + title + '”' : 'that swipe'}. Later swipes were cancelled.`, null, title);
+    cancelled: () => {
+      if (target()) showDossierUndo(document, 'Swipe failed. Later actions were cancelled.',
+        null, undefined, undefined, { tone: 'trouble' });
     },
     sameInteraction: () => {
       const gesture = dossierIntent, serial = landingSerial;

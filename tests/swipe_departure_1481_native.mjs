@@ -227,8 +227,8 @@ try {
       } else if (action === 'Trash') assert.equal(trace.flights.length, 0);
       if (chain) {
         await visible(next);
-        const third = await bar.boundingBox();
-        await page.mouse.move(third.x + 124, third.y + 10);
+        // Wait for the new name bar to settle and receive pointer events.
+        await bar.hover({ position: { x: 124, y: 10 } });
         await page.mouse.wheel(-96, 0);
         await visible(roots[0]);
         await page.locator('.shelf-ghost').waitFor({ state: 'detached' });
@@ -245,9 +245,10 @@ try {
         if (cancel) {
           assert.equal(answer.error.code, 'STACK_CHANGED');
           await visible(result.docked);
-          const notice = page.locator('.kept-dossier-toast').filter({ hasText: 'Later swipes were cancelled.' });
+          const notice = page.locator('.kept-dossier-toast [role=status]').filter({ hasText: 'Later actions were cancelled.' });
           await notice.waitFor();
           result.notice = await notice.innerText();
+          assert.ok(await notice.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight));
           assert.deepEqual(result.commands, [['stack.clear_new', result.docked]]);
         } else {
           assert.equal((await receipt).status, 'committed');

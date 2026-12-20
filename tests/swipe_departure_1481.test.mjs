@@ -123,7 +123,7 @@ for (const cold of [false, true]) {
 }
 
 for (const action of ['Archive', 'Trash']) {
-  for (const result of ['confirm', 'refuse first', 'refuse second', 'choose another', 'undo early', 'reopen']) {
+  for (const result of ['confirm', 'refuse first', 'refuse second', 'choose another', 'undo early', 'undo then refuse', 'reopen']) {
     test(action + ' during a pending Dock clear flies at release and respects ' + result, async () => {
       const clear = Promise.withResolvers(), moves = [], writes = [], undos = [], cancelled = [];
       let serial = 0, restore;
@@ -172,8 +172,9 @@ for (const action of ['Archive', 'Trash']) {
       assert.equal(view.root, 'c');
       if (result === 'choose another') view.open('other');
       if (result === 'reopen') view.open('b');
-      if (result === 'undo early') undos.pop()();
-      if (result === 'refuse first') clear.reject(Error('clear refused'));
+      if (result === 'undo early' || result === 'undo then refuse') undos.pop()();
+      const refused = result === 'refuse first' || result === 'undo then refuse';
+      if (refused) clear.reject(Error('clear refused'));
       else clear.resolve(1);
       await pending;
       await new Promise(resolve => setImmediate(resolve));
@@ -184,7 +185,7 @@ for (const action of ['Archive', 'Trash']) {
         assert.equal(view.root, 'c');
         restore();
       }
-      assert.equal(view.root, result === 'choose another' ? 'other' : result === 'refuse first' ? 'a' : 'b');
+      assert.equal(view.root, result === 'choose another' ? 'other' : refused ? 'a' : 'b');
       assert.deepEqual(cancelled, result === 'refuse first' ? ['a'] : []);
       assert.equal(flow.dismissed.size, 0);
     });
@@ -194,7 +195,8 @@ for (const action of ['Archive', 'Trash']) {
 const settled = () => new Promise(resolve => setImmediate(resolve));
 
 for (const action of ['Archive', 'Trash']) {
-  for (const result of ['save', 'refuse first', 'refuse second', 'undo third', 'refuse mid-flight']) {
+  for (const result of ['save', 'refuse first', 'refuse second', 'undo third', 'refuse mid-flight',
+    'close', 'close then refuse', 'close then undo', 'close while saving']) {
     test('Dock, ' + action + ', Dock save in order and respect ' + result, async () => {
       const first = Promise.withResolvers(), second = Promise.withResolvers();
       const lift = Promise.withResolvers(), landing = Promise.withResolvers();
@@ -209,7 +211,7 @@ for (const action of ['Archive', 'Trash']) {
       const same = () => { const at = serial; return () => at === serial; };
       const flow = new OneDossierWorkflow({
         view, topic: 'trail', queue: new OneDossierQueue(), preloaded: () => true,
-        sameInteraction: same, sameSelection: same, onChange() {},
+        sameInteraction: same, sameSelection: same, onChange() {}, cancelLanding() { ++serial; },
         clearNew(root, through) {
           assert.equal(through, root + '-last');
           writes.push(root);
@@ -267,6 +269,25 @@ for (const action of ['Archive', 'Trash']) {
       }
       landing.resolve();
       await flow.flight;
+      if (result.startsWith('close')) {
+        const close = () => flow.putAway({ advance: false });
+        if (result !== 'close while saving') await close();
+        first.resolve(1);
+        await pending;
+        await settled();
+        if (result === 'close while saving') await close();
+        if (result === 'close then undo') undos.pop()();
+        assert.deepEqual(writes, ['a', 'b']);
+        assert.equal(view.root, 'c');
+        const refused = result === 'close then refuse', undone = result === 'close then undo';
+        second.resolve(!refused && { through: 2, aside_revision: 1 });
+        await settled();
+        assert.deepEqual(writes, refused || undone ? ['a', 'b'] : ['a', 'b', 'c']);
+        assert.equal(view.root, refused ? 'b' : undone ? 'c' : null);
+        assert.deepEqual(cancelled, refused ? ['b'] : []);
+        assert.equal(flow.pendingDeparture, false);
+        return;
+      }
       await dock();
       assert.deepEqual(moves, ['a', 'b', 'c']);
       assert.deepEqual(writes, ['a']);

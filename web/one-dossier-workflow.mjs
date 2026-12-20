@@ -301,7 +301,10 @@ export class OneDossierWorkflow {
   // Each gesture selects at lift. Only the head of the line can write,
   // and only while the reader is still following these automatic advances.
   queueSwipe({ root, through, departure, archived, trash, allowKept }) {
+    this.discardFollowUp();
     const line = this.swipes ??= { waiting: [] };
+    // A new swipe replaces an unsent Close on this same visible dossier.
+    if (line.close) this.view.putAwayRoot = line.close = null;
     const center = this.dismissal(root);
     const landing = this.leaving(root, departure, { archived, trash: Boolean(trash) });
     this.holdFlight(landing);
@@ -315,6 +318,13 @@ export class OneDossierWorkflow {
   // gesture above it, even as earlier writes begin in the background.
   reserveSwipeUndo(line) {
     line.undo?.discard?.();
+    if (line.close) {
+      line.undo = this.undo(() => {
+        this.view.putAwayRoot = line.close = null;
+        this.reserveSwipeUndo(line);
+      });
+      return;
+    }
     const last = line.waiting.at(-1);
     line.undo = last && this.undo(() => {
       if (line.waiting.at(-1) !== last) return;
@@ -365,13 +375,16 @@ export class OneDossierWorkflow {
     if (!confirmed && this.flight) await this.flight;
     line.undo?.discard?.();
     this.swipes = null;
+    if (line.close) this.view.putAwayRoot = null;
     for (const item of line.waiting) item.center.release();
     if (!confirmed) {
       previous.center?.release();
-      if ((previous.center || line.waiting.length) && current()) {
+      if (current()) {
         void Promise.resolve(this.view.open(previous.root, { allowKept: previous.allowKept })).catch(this.failed);
       }
-      if (!this.disposed && line.waiting.length) this.cancelled(previous.root);
+      if (!this.disposed && (line.waiting.length || line.close)) this.cancelled(previous.root);
+    } else if (line.close?.still() && this.centered(line.close.root)) {
+      void this.putAway(line.close);
     }
     if (!this.disposed) this.view.notify();
   }
@@ -412,6 +425,16 @@ export class OneDossierWorkflow {
     const allowKept = view.inspectingKept;
     const root = view.root, through = observedMessage ?? view.lastMessage();
     if (!root || !through || !this.centered(root)) return false;
+    if (!advance && this.swipes?.still()) {
+      // Explicit Close stops on this dossier. Keep its read boundary
+      // behind every swipe, even if the first clear has already settled.
+      this.cancelLanding();
+      this.swipes.still = this.sameSelection();
+      view.putAwayRoot = root;
+      this.swipes.close = { root, advance, departure, observedMessage: through, still: this.sameInteraction() };
+      this.reserveSwipeUndo(this.swipes);
+      return false;
+    }
     if (advance && departure?.swipe &&
         (this.swipes ? this.swipes.still() : this.pending && root === this.pendingPreview)) {
       this.queueSwipe({ root, through, departure, archived, trash, allowKept });
