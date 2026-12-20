@@ -43,18 +43,33 @@ async function exercise(context, sample, control) {
   }
   sample.served = await verifyPencilBuild(a, build);
   const screenshot = async (page, label) => {
-    // Require a visible, stable, unobstructed field in both builds. A phone
-    // may still be laying out the feed when it first exposes the textbox.
-    await page.locator(selector).click({ trial: true });
-    await page.waitForFunction(selector => {
-      const field = document.querySelector(selector), box = field.getBoundingClientRect();
-      return box.top >= 0 && box.bottom <= innerHeight &&
-        document.elementFromPoint(box.left + box.width/2, box.top + box.height/2) === field;
-    }, selector);
+    // Reload can restore the feed's reading line after the first paint.
+    // Bring the box into view like a reader scrolling back to the composer.
+    // Keep a capture only if the field was visible throughout the shot.
+    const field = page.locator(selector);
+    const bounds = () => field.evaluate(element => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      if (y < 0 || y + height > innerHeight ||
+          document.elementFromPoint(x + width/2, y + height/2) !== element) return null;
+      return { x, y, width, height };
+    });
+    let frame;
+    for (let i = 0; i < 5; i++) {
+      await field.scrollIntoViewIfNeeded();
+      await field.click({ trial: true });
+      const box = await bounds();
+      if (!box) continue;
+      const value = await field.inputValue();
+      await page.screenshot({ path: out + '/' + sample.label + '-' + label + '.png' });
+      const after = await bounds();
+      if (after && Math.abs(after.y - box.y) < 1 && await field.inputValue() === value) {
+        frame = { value, box };
+        break;
+      }
+    }
+    assert.ok(frame, 'The writing box moved while capturing ' + label);
     sample.frames ??= {};
-    sample.frames[label] = { value: await page.locator(selector).inputValue(),
-      box: await page.locator(selector).boundingBox() };
-    await page.screenshot({ path: out + '/' + sample.label + '-' + label + '.png' });
+    sample.frames[label] = frame;
     if (!before) assert.equal(await page.locator('#inline-review-versions').isVisible(), false);
   };
   const left = 'Friday at noon', right = 'Friday at two', offline = 'Friday at three, typed offline';
