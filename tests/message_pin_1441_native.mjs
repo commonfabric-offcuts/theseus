@@ -73,6 +73,7 @@ try {
       const press = async node => {
         if (!phone) return node.click();
         await node.scrollIntoViewIfNeeded();
+        await page.evaluate(() => { window.tapPosition = null; });
         await page.waitForFunction(target => {
           const rect = target.getBoundingClientRect();
           const point = [rect.left + rect.width / 2, rect.top + rect.height / 2];
