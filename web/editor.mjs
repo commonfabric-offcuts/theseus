@@ -247,6 +247,8 @@ export class Editor {
     // reply to this exact operation binds both tabs to the winning slot.
     if (id !== target.id || !note && result.generation !== target.generation) {
       if (ticket.draft.revision !== 0 || target.revision !== 0 || revision < 2 || id === target.id) return false;
+      // The local successor still awaits its own generation and revision.
+      if (pending && this.draft.id === target.id && this.draft.revision === null) this.draft.id = id;
       target.id = id;
       if (!note) target.generation = result.generation;
     }

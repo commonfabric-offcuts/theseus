@@ -320,34 +320,43 @@ export class EditorRegistry {
     const p = composer ? this.inline : reader ?? this.cards.get(id), editor = p?.editors.reply;
     if (!p || !editor || this.disposed || (composer
       ? p.topic.id !== id || !editor.visibleReply
-      : this.pendingOpen || p.closing || (reader ? !editor.visibleReply : p.hidden || this.current))) return true;
-    const session = this.sessionFor(editor), fence = session.sharedReplyFence();
-    if (!fence) {
-      if (editor.visibleReply) session.sharedRefreshDue = true;
-      return true;
-    }
-    session.sharedRefreshDue = false;
+      : this.pendingOpen || p.closing || !reader && (p.hidden || this.current))) return true;
+    const session = this.sessionFor(editor), fence = session.sharedReplyFence({ forSave: true });
+    // A pending send can hold the reply. The private note has a separate
+    // session and can still take a clean update under the same authority.
+    session.sharedRefreshDue = !fence && editor.visibleReply;
+    // A Notebook reply cannot take a peer update while its own save is
+    // outstanding. Re-read after the receipt, even if the note updates now.
+    if (!fence && reader && !editor.visibleReply && (editor.dirty || session.unsettledSave()))
+      session.sharedSaveDue = true;
+    if (!fence && !reader?.editors.note) return true;
+    const authority = fence?.authority ?? {
+      authority_id: this.runtime.current.authority_id, authority_epoch: this.runtime.current.authority_epoch,
+    };
     const held = () => current() && (composer ? this.inline === p && !this.disposed
       : this.isCurrent(p, editor)) && !p.closing &&
       this.sessions.get(editor.key) === session;
     const bound = b => b?.instance_id === this.bootstrap.instance_id && b.actor === this.bootstrap.actor &&
-      same({ authority_id: b.authority?.authority_id, authority_epoch: b.authority?.authority_epoch }, fence.authority);
+      same({ authority_id: b.authority?.authority_id, authority_epoch: b.authority?.authority_epoch }, authority);
     if (!bound(await read('bootstrap', {})) || !held()) return true;
     const args = { source_ref: editor.context.sourceRef, topic_id: editor.context.topicId };
     const state = await read('editor_state', { ...args, limit: 20, unsent: true });
     this.validateState(state, args.source_ref, args.topic_id);
-    if (!held() || !state.source_available || !state.destination_available) return true;
+    if (!held() || !state.source_available) return true;
     const note = reader?.editors.note;
     const noteUpdated = note && this.sessionFor(note).acceptSharedSave(state.note);
     const updated = { updated: true, presentation: p, reader: Boolean(reader) };
-    if (!state.draft) return noteUpdated ? updated : true;
+    if (!fence || !state.destination_available || !state.draft) return noteUpdated ? updated : true;
     // An edit while reading either box still needs this confirmation.
     // Let freshness retry against the new writing while it is on screen.
-    if (!same(session.sharedReplyFence(), fence)) return !editor.visibleReply;
+    if (!same(session.sharedReplyFence({ forSave: true }), fence)) {
+      if (noteUpdated) { session.sharedRefreshDue = editor.visibleReply; return updated; }
+      return !editor.visibleReply;
+    }
     const previous = fence.snapshot.draft.reply_through;
     const through = state.submissions.reply_through;
     const visible = Number.isSafeInteger(previous) && Number.isSafeInteger(through);
-    if (visible ? through <= previous : state.draft.generation === editor.draft.generation) {
+    if (visible ? through <= previous : !editor.draft.revision || state.draft.generation === editor.draft.generation) {
       if (session.acceptSharedSave(state.draft, through) || noteUpdated) return updated;
       return true;
     }

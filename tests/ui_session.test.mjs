@@ -2135,3 +2135,23 @@ test('973 clearing a card reply keeps its slot, clears both copies and restores 
   editor.submissions.push({ id: 'held', status: 'refused' });
   assert.equal(await registry.clearCardReply(card), null, 'a send in doubt cannot be discarded');
 });
+
+for (const autosave of [false, true]) test('219 Send joins a competing first save exactly once, autosave=' + autosave, async t => {
+  const f = await fixture(t);
+  const first = await f.api.command(f.command('draft.save', 'peer-first',
+    { source_ref: f.context.sourceRef, topic_id: 't1', generation: 'peer-g', body: 'Peer words' },
+    { draft_id: 'peer-draft' }, { draft_revision: 0 }));
+  assert.equal(first.status, 'committed');
+  f.editor.edit({ body: 'Mine' });
+  if (autosave) await f.session.save();
+  const item = await f.session.send();
+  assert.equal(item.status, 'confirmed');
+  assert.equal(f.calls.filter(x => x.kind === 'draft.save').length, 1);
+  const prepare = f.calls.find(x => x.kind === 'submission.prepare');
+  assert.equal(prepare.args.draft_id, 'peer-draft');
+  assert.equal(prepare.args.saved_reply.generation, 'peer-g');
+  assert.equal(prepare.expected.draft_revision, 2);
+  assert.equal(f.editor.draft.id, 'peer-draft');
+  assert.notEqual(f.editor.draft.generation, 'peer-g');
+  assert.equal((await f.api.view('topic_messages', { topic_id: 't1' })).items.at(-1).body, 'Mine');
+});

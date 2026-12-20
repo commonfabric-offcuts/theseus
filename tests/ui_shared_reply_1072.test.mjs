@@ -612,3 +612,51 @@ test('219 a peer save received before our own receipt gets a fresh read after th
   assert.equal((await refresh()).updated, true);
   assert.equal(a.editor.draft.body, 'Peer edit');
 });
+
+test('219 a busy reply does not delay an independent Reader note update', async t => {
+  const f = await fixture(t);
+  const open = async tab => (await tab.registry.open(f.source, { topicId: 't1', mode: 'note' })).editors;
+  const a = await open(f.a), b = await open(f.b);
+  const replySession = f.b.registry.sessionFor(b.reply);
+  replySession.sends.set('busy', Promise.resolve());
+  try {
+    assert.equal(replySession.sharedReplyFence({ forSave: true }), null);
+    a.note.edit({ body: 'Call on Thursday' });
+    assert.equal((await f.a.registry.flush(a.note)).status, 'committed');
+    assert.equal((await f.refresh()).updated, true);
+    assert.equal(b.note.draft.body, 'Call on Thursday');
+    assert.equal(b.reply.draft.body, '1072 exact shared writing');
+  } finally { replySession.sends.delete('busy'); }
+});
+
+test('219 Notebook Reader follows the first saved reply and note from a second tab', async t => {
+  const f = await fixture(t), ref = { kind: 'memory', id: 'fixture-notebook', revision: 1 };
+  const open = async tab => (await tab.registry.open(ref, { topicId: 't1', mode: 'note' })).editors;
+  const a = await open(f.a), b = await open(f.b);
+  assert.equal(b.reply.draft.revision, 0);
+  assert.equal(b.reply.visibleReply, false);
+  for (const kind of ['note', 'reply']) {
+    a[kind].edit({ body: 'New ' + kind });
+    assert.equal((await f.a.registry.flush(a[kind])).status, 'committed');
+    assert.equal((await f.b.registry.refreshSharedReply(ref.id, f.reader)).updated, true);
+    assert.equal(b[kind].draft.body, 'New ' + kind);
+    assert.equal(b[kind].draft.id, a[kind].draft.id);
+    assert.equal(b[kind].dirty, false);
+  }
+
+  const send = f.api.command.bind(f.api), session = f.a.registry.sessionFor(a.reply);
+  f.api.command = async (envelope, ...options) => {
+    const receipt = await send(envelope, ...options);
+    if (envelope.kind === 'draft.save' && envelope.args.body === 'Saved before the peer') {
+      b.reply.edit({ body: 'Later Notebook words' });
+      await f.b.registry.flush(b.reply);
+      await f.a.registry.refreshSharedReply(ref.id, f.reader);
+      assert.equal(session.sharedSaveDue, true);
+    }
+    return receipt;
+  };
+  a.reply.edit({ body: 'Saved before the peer' });
+  await f.a.registry.flush(a.reply);
+  assert.equal((await f.a.registry.refreshSharedReply(ref.id, f.reader)).updated, true);
+  assert.equal(a.reply.draft.body, 'Later Notebook words');
+});

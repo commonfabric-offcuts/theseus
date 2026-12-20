@@ -372,9 +372,19 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
     Array.isArray(s.submissions) && s.submissions.every(item => item?.status === 'confirmed' && !item.detached) &&
     Array.isArray(s.attempts) && s.attempts.every(entry => entry && !entry.detached && (entry.receipt?.status === 'committed' ||
       entry.ticket && !entry.receipt && ['draft.save', 'note.save'].includes(entry.envelope?.kind)));
+  // One unsaved value per live editor. Two tabs may both be offline.
+  // Only replace this writer's entry, never another tab's outstanding
+  // operation. An acknowledgement removes just the entry it settled.
+  const otherWriters = (box, owner) => (box?.pending ?? []).filter(row => row.writerId !== owner);
   const clearOwnBox = (store, get, key) => {
     const id = boxId(key);
-    get(id, box => { if (box?.pending?.writerId === writerId) store.delete(id); });
+    get(id, box => {
+      if (!box) return;
+      const pending = otherWriters(box, writerId);
+      if (pending.length === box.pending.length) return;
+      if (pending.length) store.put({ id, pending });
+      else store.delete(id);
+    });
   };
   const journal = new RecoveryJournal({
     put: (row, guard = () => true, timing) => transact('readwrite', (store, _finish, get) => {
@@ -389,8 +399,13 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
           // Only an unconfirmed save needs its original operation id on reload.
           row.snapshot.attempts = row.snapshot.attempts.filter(entry => !entry.receipt);
           row.snapshot.submissions = [];
-          request = store.put({ id: boxId(row.editorKey), pending: row });
-          if (existing) store.delete(row.id);
+          const id = boxId(row.editorKey);
+          get(id, box => {
+            if (!guard()) throw Error('The editor changed while keeping this text.');
+            const saved = store.put({ id, pending: [row, ...otherWriters(box, writerId)] });
+            if (saved && putDone) saved.onsuccess = () => putDone();
+            if (existing) store.delete(row.id);
+          });
         } else {
           clearOwnBox(store, get, row.editorKey);
           request = store.put(row);
@@ -404,7 +419,7 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
         if (row && (!valid(row, key) || writer !== writerId || row.superseded_by)) throw Error('Recovery identity does not match this document.');
         if (row) return finish(row);
         get(boxId(key), box => {
-          const pending = box?.pending;
+          const pending = box?.pending.find(item => item.writerId === writerId);
           if (pending?.writerId === writerId && valid(pending, key)) finish(pending);
         });
       });
@@ -675,22 +690,28 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
     previousWriter !== writerId && /^[0-9a-f-]{36}$/.test(previousWriter ?? '') ? previousWriter : null;
   // Never race an active tab or take a pending publication. On upgrade,
   // this tab's previous writer may still hold its unsaved text at the old
-  // per-writer address. It can only move into an empty box on reload.
+  // per-writer address. Only that same tab can move it on reload.
   journal.resumeUnsaved = key => journal.enqueue(scopedKey(key), async () => {
     const id = boxId(key);
     const read = (get, done) => get(id, box => {
-      if (box || !reloadWriter) return done(box?.pending, false);
-      get(JSON.stringify([key, reloadWriter]), row => done(row, true));
+      const pending = box?.pending ?? [];
+      const own = pending.find(row => row.writerId === reloadWriter);
+      if (own || !reloadWriter) return done(own ?? pending[0], box);
+      get(JSON.stringify([key, reloadWriter]), row => {
+        if (valid(row, key) && row.active === 1 && !row.superseded_by && plain(row.snapshot) &&
+            row.snapshot.localVersion > row.snapshot.ackVersion) return done(row, box, true);
+        done(pending[0], box);
+      });
     });
     const saved = await transact('readonly', (_store, finish, get) => read(get, row => finish(row)));
     if (!valid(saved, key) || saved.active !== 1 || saved.superseded_by || !plain(saved.snapshot) ||
         !(saved.snapshot.localVersion > saved.snapshot.ackVersion) || saved.writerId === writerId) return null;
     return borrow(saved.writerId, granted => {
       if (!granted || !held.has(writerId)) return null;
-      return transact('readwrite', (store, finish, get) => read(get, (current, legacy) => {
+      return transact('readwrite', (store, finish, get) => read(get, (current, box, legacy) => {
         if (current?.stamp !== saved.stamp || current.id !== saved.id) return;
         const resumed = { ...saved, id: journal.id(key), writerId, stamp: crypto.randomUUID() };
-        store.put({ id, pending: resumed });
+        store.put({ id, pending: [resumed, ...otherWriters(box, saved.writerId)] });
         if (legacy) store.delete(saved.id);
         finish(resumed);
       }));

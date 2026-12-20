@@ -7,7 +7,7 @@ from . import delegation
 from .operation_records import operation_fingerprint, record_operation
 from .authority import AuthorityError
 
-from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size
+from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _revision
 from .conversation import INTENT_REQUIRED
 from .data_subjects import DATA_DRAFT_KINDS, check_subject
 from . import addressing, message_design, reply_passages, whispers
@@ -331,15 +331,20 @@ class Drafts:
                 shown = args["saved_reply"]
                 source = snapshot["source_ref"]
                 if (act is not None or self._actor_kind(db, actor) != "human" or
-                        source["kind"] in ("topic", "new_topic") or not isinstance(shown, dict) or
-                        shown.get("source_ref") != source or "opening" in shown or "wiki_subject" in shown):
+                        source["kind"] == "new_topic" or not isinstance(shown, dict) or
+                        shown.get("source_ref") != source or "opening" in shown or snapshot.get("pencil_destination") or
+                        ("wiki_subject" in shown and source["kind"] != "topic")):
                     raise Refusal("INVALID_ARGUMENT", "The writing must match the private reply source")
                 if shown.get("generation") != row["generation"]:
                     raise Refusal("REPLY_ALREADY_PREPARED", "This reply has already been prepared")
                 snapshot = self._writing(shown)
                 snapshot["source_ref"] = source
-                if source["kind"] in DATA_DRAFT_KINDS:
+                if source["kind"] in ("topic", *DATA_DRAFT_KINDS):
                     _check_topic_composition(snapshot)
+            else:
+                # An older client sends only an ID. If its saved writing was
+                # replaced, we cannot infer which words the sender saw.
+                _revision(envelope["expected"], "draft_revision", row["revision"])
             if snapshot["source_ref"]["kind"] == "topic":
                 latest = self._latest_dossier_submission(db, writer, row["source_key"], row["topic_id"])
                 if latest and latest["status"] is None and not latest["aside"] and latest["visible"]:

@@ -118,7 +118,7 @@ export class EditorSession {
     if (e.unavailable || e.conflict || e.journalError || this.recovery || this.sends.size ||
         this.registered?.() === false ||
         !same(authorityPair(this.authority), authorityPair(this.runtime.current)) ||
-        e.context.kind === 'reply' && !this.sharedReplyFence()) return false;
+        e.context.kind === 'reply' && !this.sharedReplyFence({ forSave: true })) return false;
     const previous = currentImages(e);
     this.sharedSaveDue = false;
     e.draft = { body: '', attachments: [], quotes: [], addressees: [], caret: { start: 0, end: 0 },
@@ -136,7 +136,7 @@ export class EditorSession {
 
   // Keep the exact local writing and cycle while checking the other device's
   // publication. The current reply may have edits Core has never seen.
-  sharedReplyFence() {
+  sharedReplyFence({ forSave = false } = {}) {
     const e = this.editor, images = currentImages(e);
     const visible = e.visibleReply;
     const settledRefusal = item => item.status === 'refused' && !item.waitingForBox &&
@@ -144,7 +144,7 @@ export class EditorSession {
     const imageWork = visible
       ? imageBarrier(e) || this.uploads?.running?.size || images.some(image => !this.uploads?.pinned?.(image))
       : uploadWork(e) || images.some(image => !e.passiveImages || image.origin !== 'retained-ref' || image.bytes_ref || image.attempts.length);
-    if (e.context.kind !== 'reply' || !e.draft.generation || (!visible && (!(e.draft.revision > 0) || e.dirty)) ||
+    if (e.context.kind !== 'reply' || !e.draft.generation || (!visible && ((!forSave && !(e.draft.revision > 0)) || e.dirty)) ||
         (visible ? e.sendConflict : e.conflict) || this.sends.size ||
         e.unavailable || this.recovery || imageWork || this.registered?.() === false ||
         e.submissions.some(item => item.detached || item.status !== 'confirmed' &&
@@ -689,8 +689,10 @@ export class EditorSession {
     } else {
       if (!await this.saveBeforePrepare(item, timing)) return false;
       expected.draft_revision = item.snapshot.revision;
-      if (item.sourceRef.kind !== 'topic')
-        args.saved_reply = { ...this.replyWriting(item.snapshot, item.sourceRef), generation: item.snapshot.generation };
+      // A first save can join the peer's canonical slot. Freeze the words,
+      // ID and generation together after that save has settled.
+      args.draft_id = item.snapshot.id;
+      args.saved_reply = { ...this.replyWriting(item.snapshot, item.sourceRef), generation: item.snapshot.generation };
     }
     if (typeof item.replyArchiveConfirmed === 'boolean') expected.reply_archive_confirmed = item.replyArchiveConfirmed;
     const envelope = this.envelope('submission.prepare', item.prepareOperationId,
@@ -713,8 +715,8 @@ export class EditorSession {
     // Core would publish. Credit only the exact committed slot/revision and
     // effective writing; a genuinely later edit still requires its own save.
     const saved = [...this.attempts].reverse().find(entry => entry.ticket && !entry.detached &&
-      entry.receipt?.status === 'committed' && entry.ticket.draft.id === item.snapshot.id &&
-      entry.ticket.draft.generation === item.snapshot.generation &&
+      entry.receipt?.status === 'committed' && entry.receipt.result?.draft_id === item.snapshot.id &&
+      entry.receipt.result.generation === item.snapshot.generation &&
       entry.receipt.result?.draft_revision === item.snapshot.revision &&
       same(entry.ticket.sourceRef, item.sourceRef) && same(sharedWriting(entry.ticket.draft), sharedWriting(item.snapshot)));
     if (saved) item.savedVersion = item.localVersion;

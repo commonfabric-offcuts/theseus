@@ -43,6 +43,17 @@ async function exercise(context, sample, control) {
   }
   sample.served = await verifyPencilBuild(a, build);
   const screenshot = async (page, label) => {
+    // Require a visible, stable, unobstructed field in both builds. A phone
+    // may still be laying out the feed when it first exposes the textbox.
+    await page.locator(selector).click({ trial: true });
+    await page.waitForFunction(selector => {
+      const field = document.querySelector(selector), box = field.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight &&
+        document.elementFromPoint(box.left + box.width/2, box.top + box.height/2) === field;
+    }, selector);
+    sample.frames ??= {};
+    sample.frames[label] = { value: await page.locator(selector).inputValue(),
+      box: await page.locator(selector).boundingBox() };
     await page.screenshot({ path: out + '/' + sample.label + '-' + label + '.png' });
     if (!before) assert.equal(await page.locator('#inline-review-versions').isVisible(), false);
   };

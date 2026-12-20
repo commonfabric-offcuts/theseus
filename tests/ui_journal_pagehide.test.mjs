@@ -315,24 +315,33 @@ test('219 one unsaved box survives reload, late saves, and actor switches withou
   for (const editor of boxes) {
     const snapshot = () => ({ ...editor.snapshot(), activeAuthority: { authority_id: 'a', authority_epoch: 'e' }, attempts: [] });
     editor.edit({ body: 'Old' });
-    await a.save(snapshot());
+    const old = snapshot();
+    old.attempts.push({ ticket: editor.saveTicket('offline-save'),
+      envelope: { kind: editor.context.kind === 'reply' ? 'draft.save' : 'note.save', operation_id: 'offline-save' } });
+    await a.save(old);
     editor.edit({ body: 'Typed offline' });
     await b.save(snapshot());
     await b.save(snapshot());
     assert.equal(await a.resumeUnsaved(editor.key), null);
     await assert.rejects(async () => other.resumeUnsaved(editor.key), /actor/);
-    assert.equal(await a.own(editor.key), null);
+    assert.equal((await a.own(editor.key)).snapshot.draft.body, 'Old');
+    assert.equal([...rows.values()].find(row => row.pending?.[0].editorKey === editor.key).pending.length, 2);
     editor.ackVersion = editor.localVersion;
-    await a.save(snapshot());
-    assert.equal((await b.own(editor.key)).snapshot.draft.body, 'Typed offline');
+    const ack = editor.context.kind === 'note' ? a : b;
+    await ack.save(snapshot());
+    assert.equal((await ack.own(editor.key)).snapshot.ackVersion, editor.localVersion);
+    assert.equal([...rows.values()].find(row => row.pending?.[0].editorKey === editor.key).pending.length, 1);
   }
   assert.equal([...rows.values()].filter(row => row.pending).length, 2);
-  b.close();
+  a.close(); b.close();
   await new Promise(resolve => setImmediate(resolve));
   const reload = await tab();
   for (const editor of boxes) {
     const restored = await reload.resumeUnsaved(editor.key);
-    assert.equal(restored.snapshot.draft.body, 'Typed offline');
+    if (editor.context.kind === 'reply') {
+      assert.equal(restored.snapshot.draft.body, 'Old');
+      assert.equal(restored.snapshot.attempts[0].envelope.operation_id, 'offline-save');
+    } else assert.equal(restored.snapshot.draft.body, 'Typed offline');
     assert.equal(restored.writerId, reload.writerId);
     await reload.save({ ...restored.snapshot, ackVersion: restored.snapshot.localVersion });
   }

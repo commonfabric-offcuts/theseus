@@ -190,8 +190,14 @@ class StoreCase(unittest.TestCase):
             self.assertEqual(noted["result"], {"note_id": "n1", "note_revision": index})
         state = self.store.view("owner", "editor_state", {"source_ref": source, "topic_id": "t1"})
         self.assertEqual((state["draft"]["body"], state["note"]["body"]), ("Third", "Third note"))
-        self.assertEqual(self.prepare("d1", "t1", revision=1)["status"], "committed")
-        self.assertEqual(self.store.view("owner", "submission", {"submission_id": "s1"})["body"], "Third")
+        unsafe = self.prepare("d1", "t1", revision=1, submission="unsafe", send_op="unsafe-send")
+        self.assertEqual(unsafe["error"]["code"], "REVISION_CONFLICT")
+        prepared = self.command("submission.prepare", {
+            "draft_id": "d1", "submission_id": "s1", "send_operation_id": "send-one",
+            "saved_reply": {"source_ref": source, "body": "First", "generation": "gA"}},
+            target={"topic_id": "t1"}, expected={"draft_revision": 1})
+        self.assertEqual(prepared["status"], "committed", prepared)
+        self.assertEqual(self.store.view("owner", "submission", {"submission_id": "s1"})["body"], "First")
 
     def test_old_save_conflicts_and_preparation_retries_return_same_successor(self):
         source = self.create_topic()
