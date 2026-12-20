@@ -146,7 +146,6 @@ export class OutcomeKnowledgeSections {
       this.status.textContent = this.items.length ? '' : 'No pages yet.';
       this.retry.hidden = true;
       this.paint();
-      this.owner.paintSummary();
       if (moreFocused && this.more.hidden) this.list.children[start]?.firstElementChild.focus();
       return true;
     } catch (error) {
@@ -158,7 +157,6 @@ export class OutcomeKnowledgeSections {
         this.cursor = null;
         this.recent = null;
         this.paint();
-        this.owner.paintSummary();
       } else {
         this.retryMore = more;
         this.retry.hidden = false;
