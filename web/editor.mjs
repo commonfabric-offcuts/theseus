@@ -62,7 +62,8 @@ export function keyAction(event, { context, menuActive = false, quoteArmed = fal
   if (event.metaKey && event.shiftKey && writingEmpty && ['reader', 'reply'].includes(context)) return 'return-gallery';
   if (event.metaKey) return event.shiftKey ? 'send-stay' : 'send-return';
   if (event.altKey && context === 'reply') return 'send-stay';
-  if (!event.shiftKey && quoteArmed && context === 'reader') return 'quote';
+  if (!event.shiftKey && quoteArmed &&
+      (context === 'reader' || context === 'reply' && !event.ctrlKey)) return 'quote';
   return context === 'reader' ? 'native' : 'newline';
 }
 

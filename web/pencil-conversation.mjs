@@ -94,10 +94,15 @@ export class PencilConversation {
 
   published(answer, pending, { keepForRecovery = false } = {}) {
     const { id: topicId } = answer.topic, { message_id: rootId } = answer;
-    this.result = { topicId, rootId, ...(pending.target ? { target: pending.target } : {}),
-      href: routeHref({ kind: 'topic', id: topicId, message: rootId, land: 'dossier' }) };
+    const href = routeHref({ kind: 'topic', id: topicId, message: rootId, land: 'dossier' });
+    // A route belongs to one message. Only the Conversation tab hosts
+    // a dossier in place of the editor until the next question.
+    if (pending.target) {
+      if (!keepForRecovery) this.remember(null);
+      return { target: pending.target, href };
+    }
+    this.result = { topicId, rootId, href };
     this.words = 'Sent';
-    if (pending.target && !keepForRecovery) this.remember(null);
   }
 
   async checkSelected(current, settle) {
@@ -121,7 +126,7 @@ export class PencilConversation {
     }
   }
 
-  async send(draft, { target = this.pending?.target, addressing = {} } = {}) {
+  async send(draft, { target = this.pending?.target, addressing = {}, historyScope = null } = {}) {
     if (this.sending || this.checking || this.result || !target && (this.loading || !this.destination && !this.pending)) return null;
     this.sending = true;
     this.words = 'Sending…';
@@ -149,7 +154,7 @@ export class PencilConversation {
               pencil_draft: { id: draft.id, generation: draft.generation, revision: draft.revision } } : {}) },
           args: { body, attachments, quotes, ...(target ? addressing : {}) },
         };
-        this.remember({ request, writing, ...(target ? { target } : {}) });
+        this.remember({ request, writing, ...(target ? { target } : {}), ...(historyScope ? { historyScope } : {}) });
       }
       const { request } = dispatched = this.pending;
       const answer = await sent(this.api, request, () => { uncertain = true; }, AGAIN);

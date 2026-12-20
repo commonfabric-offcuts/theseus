@@ -32,10 +32,10 @@ def _answer_reply(db, ask, owner, start):
     # Apply the same direct-reply fences as answered_since. A written reply
     # to a human go-ahead can qualify only through its recorded answer act.
     return db.execute(
-        "SELECT m.id,m.seq,m.author_id,m.private_to,m.sent_ms,o.kind='message.answer' AS explicit "
+        "SELECT m.id,m.seq,m.author_id,m.private_to,m.sent_ms,:go_ahead AND o.kind='message.answer' AS explicit "
         "FROM messages m INDEXED BY message_reply_links "
-        "LEFT JOIN operations o ON :go_ahead AND o.actor_id=m.author_id AND o.id=m.operation_id "
-        "WHERE m.reply_to=:ask AND m.author_id=:owner "
+        "LEFT JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id "
+        "WHERE m.reply_to=:ask AND m.author_id=:owner AND o.kind IS NOT 'action.run' "
         "AND (m.private_to IS NULL OR m.private_to=:writer) "
         "AND (:closed_ms IS NULL OR m.sent_ms<:closed_ms) "
         "AND (m.intent IS NOT 'ask' OR NOT EXISTS (SELECT 1 FROM metadata WHERE key=:question_back||m.id)) "

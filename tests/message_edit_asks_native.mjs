@@ -76,7 +76,7 @@ async function scenario(browser, origin, engine, look) {
     const preview = card.locator(':scope > .message-preview');
     const position = { x: 50, y: 10 };
     await (mobile ? preview.tap({ position }) : preview.click({ position }));
-    const field = card.locator('.message-edit-in-card textarea');
+    const field = card.locator('.message-edit-in-card .message-edit-field');
     try {
       await field.waitFor();
     } catch (error) {
@@ -92,7 +92,7 @@ async function scenario(browser, origin, engine, look) {
     const response = tab.waitForResponse(reply => {
       try { return reply.request().postDataJSON()?.kind === 'message.edit'; } catch { return false; }
     });
-    await press(card.getByRole('button', { name: 'Save the edit' }));
+    await press(card.getByRole('button', { name: 'Done' }));
     const reply = await response, receipt = await reply.json();
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     await field.waitFor({ state: 'detached' });

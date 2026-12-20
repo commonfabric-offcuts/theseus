@@ -114,9 +114,9 @@ try {
         return { x: rect.left + 1, y: rect.top + rect.height / 2 };
       });
       await page.mouse.dblclick(hit.x, hit.y);
-      const edit = page.locator(`[data-id="${ownId}"] .message-edit-in-card textarea`);
+      const edit = page.locator(`[data-id="${ownId}"] .message-edit-in-card .message-edit-field`);
       await edit.waitFor();
-      assert.equal(await edit.inputValue(), `Own message ${width}`);
+      assert.equal(await edit.evaluate(el => el.value), `Own message ${width}`);
       await edit.press('Escape');
       assert.equal(await page.locator('#reader').evaluate(el => el.open), false);
     }
