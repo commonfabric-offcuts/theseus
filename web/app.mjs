@@ -2,7 +2,7 @@ import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoot
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { afterPaint, holdAfterPaint } from './after-paint.mjs';
-import { TopicPins } from './topic-pins.mjs';
+import { TopicPins, picturePagePin } from './topic-pins.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, finishUnpainted, timingCall } from './action-timing.mjs';
 import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
 import { fileArchive } from './image-rail-menu.mjs';
@@ -8028,6 +8028,7 @@ function showReaderMenu(p, at, host, selected, confirmed) {
         page?.menuItems({rail:true}).find(item=>item.key===key&&!item.disabled)?.act();
       }
     });
+    if (!source.deleted) items.unshift(...pagePinItems(ref.id, source.owner_scope));
     items.push(...notebookReaderMenuItems(source,act,copy));
   }
   if (reader.quotable) items.push({ label: 'Quote selection', glyph: 'quote', act: () => reader.quote() });
@@ -10550,6 +10551,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
   live?.listen(event => {
     if (event.state === 'live') topicState?.reconnected();
     if (refreshesContent(event)) {
+      topicPins?.workspaceChanged();
       if (topicKnowledge?.cardId && topicKnowledge.cardTopicId !== topic.id)
         freshness.invalidate('knowledge_card', 0, true);
       freshness.request({ contentChanged: true });
@@ -10833,7 +10835,7 @@ async function initialize() {
     writeAsk: (...args) => coverAsks.mount(...args),
     makeRule: (id, topicId, button, quote) => run(() => askFromCover(id, topicId, button, quote, 'tony-hands')),
     sendChoices: sendCoverChoices, useExample: bootstrap.actor_kind === 'human' ? useCoverAsExample : null });
-  configureAttachmentMenus(messageAttachmentMenuActions);
+  configureAttachmentMenus(messageAttachmentMenuActions, picturePinItems);
   configureImageWindows((ref, opener) => {
     // Keep a separate editing sheet open with its writing and choices intact.
     if (opener.closest('dialog:modal:not(#reader, .agent-card-output-sheet)')) openImageTab(ref, opener, bootstrap);
@@ -12373,6 +12375,9 @@ async function initialize() {
         return api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
           kind: 'topic_pin.set', target, expected: { authority: { authority_id, authority_epoch } }, args });
       },
+      openPicture: openImageWindow,
+      openPage: (id, opener) => openNotebook(id, { opener }),
+      thumbnail: pin => cardImageBytes(pin.id)(pin.attachment),
       nameOf: displayActor, displayRules, onScreen, active: readingAllowed,
       see: (item, revision) => readThrough.seenMessage(item.topic_id, { id: item.id, seq: item.seq, revision }),
       openTopic: (destination, message, opener) => openDestination({ ...topicTarget(destination.id, message), land: 'dossier' },
@@ -12626,13 +12631,16 @@ function readyRails(workspaceId, handles = {}, options = {}) {
       if (!retired && !topicUnavailable && topic?.id === result.topic_id && result.version >= topic.version) topicState?.advance(result);
     },
     undoTopicClose: id => topicClosing.undo(id),
-    floatStarredPage, floatStarredDossier, captureImageStar,
+    floatStarredPage, floatStarredDossier, captureImageStar, picturePinItems,
     floatStarredImage: (ref, opener) => {
       const windows = imageWindowsForPage();
       if (!windows.desktop.matches) return panes.outline?.menus.notice('Widen this page to open picture windows.', opener);
       windows.open(ref, opener, null, { bottomRight: true });
     },
-    notebookMenu: (source, row, choose) => notebookRailMenu().items(source, choose, row.ownerDocument, row),
+    notebookMenu: (source, row, choose) => [
+      ...(!source.deleted ? pagePinItems(source.source_ref.id, source.owner_scope) : []),
+      ...notebookRailMenu().items(source, choose, row.ownerDocument, row),
+    ],
     notebookMenuAction: (source, key, label, row, commands, notice) => notebookRailMenu().act(source, key, label, row, commands, shell.handles, notice),
     markMenu: markFromRail, captureArchiveReading: (root, through, topicId) => topic?.id === topicId ? captureArchiveReading(root, through) : null,
     menuChanged: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null, ...handles }, options);
@@ -15450,6 +15458,14 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
   return forYouWindow;
 }
 
+function pagePinItems(id, scope) {
+  return topicPins?.pageItems(id, scope, topic?.workspace_id) ?? [];
+}
+
+function picturePinItems(image) {
+  return topicPins?.pictureItems(image) ?? [];
+}
+
 function captureImageStar(topicId) {
   return panes.outline?.imageStars.captureChange(topicId);
 }
@@ -15460,7 +15476,7 @@ function imageWindowsForPage() {
   const current = imageWindows = new ImageWindows({
     layer: $('message-windows'), scope: topic ? 'topic:' + topic.id : JSON.stringify([route.kind, route.id, route.member]),
     current: imageWindowsCurrent, nameOf: displayActor, notice: status, changed: () => messageWindows?.scheduleReading(),
-    handles: { api, bootstrap, captureImageStar, current: imageWindowsCurrent, view: pipelineView, inTurn: job => readInTurn(job, { first: true }) },
+    handles: { api, bootstrap, captureImageStar, picturePinItems, current: imageWindowsCurrent, view: pipelineView, inTurn: job => readInTurn(job, { first: true }) },
     openMessage: (destination, opener) => run(() => openDestination(destination, 'the image’s message', opener)),
   });
   const refresh = reloader(() => current.refresh());
@@ -15514,6 +15530,9 @@ async function initializeImagePage(route) {
   const ref = takePictureRun(window, bootstrap, route);
   const page = new ImagePage({ host, route, ref, title: $('topic-title'), byline: $('topic-description'),
     nameOf: displayActor, current: () => !retired, handles: { api, bootstrap, captureImageStar, current: imageWindowsCurrent,
+    pagePin: bootstrap.actor_kind === 'human' ? (media, active) => picturePagePin(media, {
+      view: pipelineView, send: (target, args) => pipelineSend('topic_pin.set', target, args),
+    }, active) : null,
     view: (name, args) => pipelineView(name, args), inTurn: job => job() } });
   window.addEventListener('pagehide', () => page.dispose());
   await followCommits(() => page.load())();
@@ -15684,7 +15703,7 @@ function notebookSheetOf() {
   notebookSheet = new NotebookSheet({
     read: pipelineView,
     make: (id, host, header, idSuffix, revisionShown) =>
-      new NotebookPage({ host, header, item: id, read: pipelineView, send: pipelineSend, askIn: notebookAskIn, api, bootstrap,
+      new NotebookPage({ host, header, item: id, pagePinItems, read: pipelineView, send: pipelineSend, askIn: notebookAskIn, api, bootstrap,
         startNotebook: options => notebookStartsOf().show(options), viewPreference: notebookViewsOf(), deleteUI: notebookDeleting,
         idSuffix: idSuffix + '-' + id, shortKeys: true, revisionShown, passages: notebookPassagesOf(),
         place: async scope => ({ href: routeHref({ kind: scope.kind, id: scope.id, page: id }), title: '' }) }),
@@ -15875,7 +15894,7 @@ function notebookWindowsOf() {
     externalStarChanges: shellOwnsActorChanges,
     sheetOwns: id => Boolean(wikiNotebookSheets?.get(id)?.current || notebookSheet?.current?.item === id || notebookSheet?.leaving.has(id)),
     make: (id, host, header, mode, closeDeleted) => new NotebookPage({
-      host, header, item: id, read: (name, args) => windows.readView(name, args), send: pipelineSend,
+      host, header, item: id, pagePinItems, read: (name, args) => windows.readView(name, args), send: pipelineSend,
       askIn: scope => notebookAskIn(scope, { reuseCurrentTopic: true }), api, bootstrap,
       startNotebook: options => notebookStartsOf().show(options), viewPreference: notebookViewsOf(),
       deleteUI: notebookDeleting, closeDeleted, mode, idSuffix: '-window-' + id, shortKeys: true,
