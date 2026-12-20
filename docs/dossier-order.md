@@ -127,6 +127,9 @@ release, a copy leaves from the drag position and follows a fixed path for
 440 ms. The prepared dossier fades in beneath it. If the next dossier is
 still loading, the copy leaves on time and the new dossier fades in when
 available. The Dock, focus and background layout updates wait for landing.
+If the previous Dock clear is still pending, the next Archive or Trash
+swipe flies immediately. Its write waits for the clear to succeed. Undo
+can cancel the queued swipe before that write starts.
 Only a confirmed clear changes the queue. Reopening a dossier during that
 wait keeps the reader’s new selection. Reduced motion skips the flight.
 

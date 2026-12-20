@@ -2510,10 +2510,10 @@ export class StackFeed {
     // Archived stars keep their Dock row. A One Dossier drag already
     // captured a clipped copy with the translation applied exactly once.
     const swipeDock = dock && departure?.swipe && this.singleDossierWorkflow;
-    const dockFlight = dock && !swipeDock ? this.archiveShelf()?.departing(section, { dock: true }) : null;
+    const dockFlight = dock && !swipeDock && !departure?.flown ? this.archiveShelf()?.departing(section, { dock: true }) : null;
     const archiving = below && !position.below && !done && !keep && undoable;
     const toShelf = archiving && !kept;
-    const flight = toShelf && !phoneSwipe ? departure ?? this.departSingleDossier(section)
+    const flight = departure?.flown ? null : toShelf && !phoneSwipe ? departure ?? this.departSingleDossier(section)
       : below && (!kept || railRow) ? this.archiveShelf()?.departing(section) ?? null : null;
     const fold = toShelf ? this.foldArchive?.(root) : null;
     const swipeFlight = phoneSwipe?.release(dockFlight ?? flight);
@@ -2675,7 +2675,7 @@ export class StackFeed {
       // for a dossier closed by a quiet placement update.
       closeUp(this.list, () => this.arrange(undefined, false));
       if (swipeDock) swipeDock.holdFlight(swipeDock.leaving(root, departure));
-      else if (dock && this.shelf) queueMicrotask(() => {
+      else if (dock && this.shelf && !departure?.flown) queueMicrotask(() => {
         // The containing card action restores the feed's anchor before
         // choosing a visible target, especially the non-sticky phone button.
         const closed = () => !this.gone && this.list.isConnected && !this.list.hidden &&

@@ -121,3 +121,70 @@ for (const cold of [false, true]) {
     assert.deepEqual(moves, ['one', 'two']);
   });
 }
+
+for (const action of ['Archive', 'Trash']) {
+  for (const result of ['confirm', 'refuse first', 'refuse second', 'choose another', 'undo early', 'reopen']) {
+    test(action + ' during a pending Dock clear flies at release and respects ' + result, async () => {
+      const clear = Promise.withResolvers(), moves = [], writes = [], undos = [];
+      let serial = 0, restore;
+      const view = {
+        enabled: true, root: 'a', lastMessage: () => 'last', notify() {}, preload() {},
+        rows: () => ['a', 'b', 'c'].map(root_id => ({ root_id, unread: 1 })),
+        clear() { this.root = null; },
+        open(root) { ++serial; this.root = root; },
+      };
+      const same = () => { const at = serial; return () => at === serial; };
+      const second = { swipe: {}, rect: { left: 95 } };
+      const flow = new OneDossierWorkflow({
+        view, topic: 'trail', queue: new OneDossierQueue(), preloaded: () => true,
+        sameInteraction: same, sameSelection: same, onChange() {},
+        clearNew(root) { writes.push(root); return clear.promise; },
+        leaving(root, copy) {
+          if (root === 'b') assert.equal(copy, second);
+          moves.push(root);
+          return Promise.resolve(true);
+        },
+        archive(root, departure, undo) {
+          writes.push(root);
+          restore = undo;
+          return result === 'refuse second' ? false : { through: 2, aside_revision: 1 };
+        },
+        undo(fn) {
+          undos.push(fn);
+          return Object.assign(fn, { discard() { undos.splice(undos.indexOf(fn), 1); } });
+        },
+        failed(error) { assert.equal(error.message, 'clear refused'); },
+      });
+      const pending = flow.putAway({ departure: { swipe: {} } });
+      assert.equal(view.root, 'b');
+      await flow.flight;
+      const trash = action === 'Trash' ? async center => {
+        writes.push('b');
+        restore = center.restored;
+        if (result === 'refuse second') return false;
+        await center.commit({ trashed: true, trash_revision: 1 });
+        return true;
+      } : null;
+      await flow.putAway({ departure: second, archived: !trash, trash });
+      assert.deepEqual(moves, ['a', 'b']);
+      assert.deepEqual(writes, ['a']);
+      assert.equal(view.root, 'c');
+      if (result === 'choose another') view.open('other');
+      if (result === 'reopen') view.open('b');
+      if (result === 'undo early') undos.pop()();
+      if (result === 'refuse first') clear.reject(Error('clear refused'));
+      else clear.resolve(1);
+      await pending;
+      await new Promise(resolve => setImmediate(resolve));
+      const started = result === 'confirm' || result === 'refuse second';
+      assert.deepEqual(writes, started ? ['a', 'b'] : ['a']);
+      assert.deepEqual(moves, ['a', 'b']);
+      if (result === 'confirm') {
+        assert.equal(view.root, 'c');
+        restore();
+      }
+      assert.equal(view.root, result === 'choose another' ? 'other' : 'b');
+      assert.equal(flow.dismissed.size, 0);
+    });
+  }
+}

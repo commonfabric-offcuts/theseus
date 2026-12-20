@@ -9,7 +9,7 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium', mode, filter = ''] = process.argv.slice(2);
-const base = mode === 'control';
+const base = mode === 'control', queued = mode === 'queued' || mode === 'held';
 await mkdir(out, { recursive: true });
 const build = pencilBuild(['one-dossier-swipe.mjs', 'one-dossier-workflow.mjs', 'stack-feed.mjs']);
 const { [engine]: type } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -44,6 +44,7 @@ try {
     try {
       const [seed] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Trail reports' }] });
       assert.equal(seed.status, 'committed');
+      const roots = [];
       let starred;
       for (const body of ['West trail', 'North gate', 'River crossing']) {
         const post = await control({ method: 'agent_message', topic_id: topic, operation_id: randomUUID(),
@@ -53,6 +54,7 @@ try {
               options: ['Open · Mark done', 'Keep closed'], default: 'Keep closed', reason: null, closes: 0 }] },
           } });
         assert.equal(post.status, 'committed', JSON.stringify(post.error));
+        roots.push(post.result.message_id);
         if (scenario === 'starred' && body === 'River crossing') {
           starred = post.result.message_id;
           const star = await api.command({ v: 1, instance_id, operation_id: randomUUID(),
@@ -63,6 +65,10 @@ try {
       }
       await page.route('**/api/command', async route => {
         const command = route.request().postDataJSON();
+        if (queued && command.kind === 'stack.clear_new') {
+          result.docked = command.target.message_id;
+          await gate.promise;
+        }
         if (command.kind !== kind) return route.continue();
         writes.push(command.target.message_id);
         if (writes.length === 1) {
@@ -84,10 +90,19 @@ try {
       const prepared = page.locator('#messages > [data-prepared-dossier]');
       await center.waitFor();
       await prepared.waitFor({ state: 'attached' });
-      const root = await center.getAttribute('data-dossier'), next = await prepared.getAttribute('data-dossier');
+      let root = await center.getAttribute('data-dossier'), next = await prepared.getAttribute('data-dossier');
       const visible = id => page.locator('#messages > [data-center-dossier][data-dossier="' + id + '"]').waitFor();
       assert.ok(next && root && next !== root);
       if (starred) assert.equal(root, starred);
+      if (queued) {
+        const first = await center.locator('.stack-head').first().boundingBox();
+        await page.mouse.move(first.x + 124, first.y + 10);
+        await page.mouse.wheel(-96, 0);
+        await visible(next);
+        await page.locator('.shelf-ghost').waitFor({ state: 'detached' });
+        assert.equal(result.docked, root);
+        [root, next] = [next, roots.find(id => id !== root && id !== next)];
+      }
       const bar = center.locator('.stack-head').first();
       await bar.scrollIntoViewIfNeeded();
       const box = await bar.boundingBox();
@@ -164,6 +179,16 @@ try {
         if (metaKey) await page.keyboard.up('Meta');
       }
       await observed('released');
+      if (queued) {
+        // Keep the preceding Dock clear gated through a paint of the next release.
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+        result.beforeClear = await page.evaluate(() => ({
+          first: window.trace.first,
+          center: document.querySelector('#messages > [data-center-dossier]')?.dataset.dossier,
+          flights: window.trace.flights.length,
+        }));
+        assert.deepEqual(writes, []);
+      }
       if (scenario === 'save' || starred) {
         await page.waitForTimeout(120);
         await shot('moving');
@@ -176,11 +201,16 @@ try {
       if (reduced) {
         assert.deepEqual(trace.flights, []);
         assert.deepEqual(trace.fades, []);
+      } else if (mode === 'held') {
+        assert.equal(trace.first, null);
+        assert.equal(trace.center, root);
+        assert.equal(trace.flights.length, 0);
       } else if (!base || action === 'Dock') {
         assert.equal(trace.flights.length, 1);
         assert.ok(Math.abs(trace.first - trace.shifted) <= 1);
         assert.ok(Math.abs(trace.flights[0].x - trace.shifted) <= 1);
-        assert.equal(trace.center, next);
+        if (!queued) assert.equal(trace.center, next);
+        else assert.notEqual(result.beforeClear.center, root);
         assert.equal(trace.fades.length, 1);
         assert.equal(trace.fades[0].root, next);
         assert.deepEqual(trace.fades[0].keys, [{ opacity: .55 }, { opacity: 1 }]);
@@ -189,6 +219,11 @@ try {
       gate.resolve();
       const answer = await receipt;
       assert.equal(answer.status, refused ? 'rejected' : 'committed', JSON.stringify(answer.error));
+      if (queued) {
+        await page.locator('.shelf-ghost').waitFor({ state: 'detached' });
+        result.afterClear = await page.evaluate(() => window.trace.flights.length);
+        assert.equal(result.afterClear, 1);
+      }
       if (!refused) {
         await visible(next);
         if (scenario === 'save' || starred) await shot('next');
@@ -213,7 +248,12 @@ try {
       throw error;
     } finally { gate.resolve(); await page.close(); }
   }
-  for (const width of [390, 1280]) for (const look of ['black', 'paper']) {
+  if (queued) {
+    for (const look of ['black', 'paper']) for (const action of ['Archive', 'Trash']) {
+      await run(1280, look, action, 'save');
+      if (mode !== 'held') await run(1280, look, action, 'refuse');
+    }
+  } else for (const width of [390, 1280]) for (const look of ['black', 'paper']) {
     for (const action of ['Dock', 'Archive', 'Trash']) {
       await run(width, look, action, 'save');
       if (action === 'Archive') await run(width, look, action, 'starred');

@@ -4891,9 +4891,11 @@ function registerOneDossierWorkflow(view) {
     undo: (restore, ready) => feed.remember(() => {
       if (target() && view.enabled) void Promise.resolve(restore()).catch(status);
     }, { kind: 'put-dossier-away', ready }),
-    leaving: (root, departure, { trash = false } = {}) => {
-      // Trash has no surviving Dock row. Fly to the offscreen-row corner.
-      const node = trash ? null : view.flightTarget(root);
+    leaving: (root, departure, { trash = false, archived = false } = {}) => {
+      // Queued Archive has no shelf replica yet. Only a kept star has a
+      // surviving Dock row. Other archives and Trash fly to the corner.
+      const dock = !trash && (!archived || feed.keepArchivedStarred && feed.state.starred.has(root));
+      const node = dock ? view.flightTarget(root) : null;
       if (!node && !departure?.swipe) return;
       const options = { dock: () => node && target() && view.enabled && view.flightTarget(root) === node, viewport: true };
       if (!departure?.swipe) {
