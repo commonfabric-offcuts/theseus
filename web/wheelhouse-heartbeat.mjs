@@ -24,6 +24,10 @@ export function heartbeatControl(node, doc, top, heartbeat, context) {
   const selected = choices.findIndex(([value]) => value === cadence);
   if (selected < 0) return;
   const label = choices[selected][1] + (cadence === 'after_activity' ? ' · hourly' : '');
+  if (!context.workspaceId && can_change === false) {
+    top.append(node('span', 'wh-cadence-label', label));
+    return;
+  }
   const chip = node('button', 'wh-heartbeat');
   chip.type = 'button';
   chip.dataset.whFocus = 'heartbeat';

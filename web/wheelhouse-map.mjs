@@ -32,6 +32,69 @@ export function dossierTiles(rows) {
   return { tiles, total };
 }
 
+// The Dock projection already accounts for this reader’s waits and stage.
+// Hidden Working rows belong to Show all, never to the footer count.
+export function movingDossiers(rows) {
+  const moving = [];
+  let more = 0;
+  for (const row of rows) {
+    if (row.kept || row.root_id === NOTICE_DOCK_ROOT) continue;
+    if (row.stage === 'Working') moving.push({
+      id: row.root_id, title: attachmentTitle(row) || row.title, unread: row.unread > 0,
+    });
+    else more++;
+  }
+  return { moving, more };
+}
+
+export function movingList(section, { node, link, current, openDock, more, visit }) {
+  let signature;
+  return function paint(rows) {
+    const { moving, more: count } = movingDossiers(rows);
+    const next = JSON.stringify([moving, count, visit.showAll]);
+    if (signature === next) return;
+    signature = next;
+    const doc = section.ownerDocument;
+    const focus = section.contains(doc.activeElement) && doc.activeElement?.dataset.whFocus;
+    const children = [];
+    if (moving.length) children.push(node('h4', 'wh-label', 'Moving'));
+    for (const item of visit.showAll ? moving : moving.slice(0, 6)) {
+      const entry = link(item.id, item.title, 'wh-moving-row');
+      entry.dataset.whFocus = 'moving:' + item.id;
+      if (item.unread) {
+        entry.dataset.unread = '';
+        entry.setAttribute('aria-label', item.title + ' · unread');
+      }
+      children.push(entry);
+    }
+    if (!visit.showAll && moving.length > 6) {
+      const show = node('button', 'wh-show-all', 'Show all');
+      show.type = 'button';
+      show.dataset.whFocus = 'show-all';
+      show.onclick = () => {
+        if (!current() || !show.isConnected) return;
+        visit.showAll = true;
+        paint(rows);
+        section.querySelectorAll('.wh-moving-row')[6]?.focus({ preventScroll: true });
+      };
+      children.push(show);
+    }
+    if (count) {
+      // The Dock holds this element for positioning and focus restoration.
+      more ??= node('button', 'wh-more');
+      more.type = 'button';
+      more.dataset.whFocus = 'more-dossiers';
+      more.textContent = count + ' more in Dossiers ›';
+      more.setAttribute('aria-haspopup', 'dialog');
+      more.setAttribute('aria-controls', 'open-dossiers-popup');
+      more.onclick = () => { if (current()) openDock(more); };
+      children.push(more);
+    }
+    section.replaceChildren(...children);
+    if (focus) children.find(el => el.dataset.whFocus === focus)?.focus({ preventScroll: true });
+  };
+}
+
 export function recentWork(work, end) {
   return work?.observed && Number.isSafeInteger(work.seen_ms) && end - work.seen_ms <= 3_600_000;
 }

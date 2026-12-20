@@ -546,9 +546,8 @@ export class OpenDossiers {
   // An empty Map is also the initial state while the first list is in flight.
   get hasFullRows() { return this.unfiltered.listCount !== undefined; }
 
-  // The Feed rail can be filtered, paged, or closed on a phone. Only a
-  // reader opening the whole Wheelhouse needs a complete map. Keep its
-  // private read from extending or changing the visible rail.
+  // The Feed rail can be filtered, paged, or closed on a phone. Keep the
+  // summary’s complete list independent of what the rail is displaying.
   async wheelhouseRows(current) {
     const page = this.unfiltered;
     // Feed rows can summarize several questions as one. Use the same

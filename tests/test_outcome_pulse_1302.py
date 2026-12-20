@@ -104,6 +104,8 @@ class OutcomePulseCase(ReaderCase):
         self.assertEqual([r[:3] for r in rows], [("pulse-refresh:outcome:w1:1", "agent-b", self.conversation),
                                                   (f"pulse-refresh:{self.conversation}:1", "agent-b", self.conversation)])
         self.assertIn("aim-next outcome-pulse w1 --expected 1", rows[0][3])
+        self.assertNotIn("counts of open questions", rows[0][3])
+        self.assertIn("counts of open questions", rows[1][3])
         self.assertEqual(self.sql("SELECT recipient_id FROM deliveries WHERE message_id=?", (rows[0][4],)),
                          [("agent-b",)])
         self.assertNotIn(rows[0][4], json.dumps(self.store.view("owner", "topic_messages", self.chat)))

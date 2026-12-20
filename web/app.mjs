@@ -4740,7 +4740,6 @@ function registerOneDossierWorkflow(view) {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
     bootstrap, topicId, viewer: bootstrap.actor, read: readRecordCover, nameOf: displayActor,
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
-    openTarget: openTopicTarget,
     current: inFeed => target() && !feed.noticePage && (inFeed ?
       !view.enabled && !shell.peopleFenced && topic.kind === 'topic' : view.enabled && !view.root && !view.waitingForCenter),
     feedRows: async current => {
@@ -4754,9 +4753,7 @@ function registerOneDossierWorkflow(view) {
     },
     openDock: opener => openDossiers.open(openDossiers.heading, opener),
     pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
-    context: inFeed => ({ topic, title: topicDisplayTitle(topic), target: views.outcomeTarget,
-      participants: views.participants, rows: inFeed || view.loading ? null : workflow.rows(),
-      openingCount: view.quietOpening?.counts.open,
+    context: inFeed => ({ rows: inFeed || view.loading ? null : workflow.rows(),
       readOnly: topic.archived || topic.replaced_by || outcomeReached }),
   });
   function syncReply(root, title) {
@@ -4960,13 +4957,15 @@ function registerOneDossierWorkflow(view) {
       }
       caughtKey = key;
       const page = caughtUpDossierPage(document, { choices, open });
-      if (!choices.next && caught?.isConnected && view.wheelhouse.visit)
+      // While nothing is centered the summary owns both new and passed
+      // questions. Keep the ordinary arrival buttons only as a read fallback.
+      if (caught?.isConnected && view.wheelhouse.visit)
         return view.wheelhouse.show(caught, page, { opening: !rows });
+      page.hidden = true;
       if (caught?.isConnected) caught.replaceWith(page);
       else $('messages').insertBefore(page, $('new-message-sheet'));
       caught = page;
-      if (choices.next) view.wheelhouse.clear();
-      else if (!rows) view.wheelhouse.show(page, page, { opening: true });
+      if (!rows) view.wheelhouse.show(page, page, { opening: true });
       else afterPaint(window, () => {
         if (target() && caught === page && page.isConnected && !view.root && !view.loading)
           view.wheelhouse.show(page);
