@@ -101,7 +101,7 @@ try {
           frame.phase = 'content growth while folded';
           const reply = await control({ method: 'agent_message', sender: agent, join: true,
             topic_id: topic, operation_id: topic + '-growth', reply_to: id, addressees: [actor],
-            reply_without_quote: 'An additional part of the workshop plan.', whole_topic: true,
+            reply_without_quote: 'An additional part of the workshop plan.',
             body: 'The updated schedule includes extra breaks.\n\nBring the handouts and note which items need a response.',
           });
           assert.equal(reply.status, 'committed', JSON.stringify(reply));
