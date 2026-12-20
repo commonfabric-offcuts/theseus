@@ -460,10 +460,9 @@ agent's edit, at the revision the person had read.
 
 ## The web page
 
-On a lit own editable message, Edit’s pencil takes the place of Reply in the
-toolbar. It invokes the menu’s Edit and follows its availability. Tab reaches
-it before the other bar buttons. A message in a pop-out or cover window has no
-reply footer actions for its author.
+Edit stays in ⋯ for your own editable messages. In Single Dossier the
+centered card also offers Edit in place of Reply in its footer. A message
+in a pop-out or cover window has no reply footer actions for its author.
 
 On a desktop, one click on your own editable words starts Edit on release
 with the caret at the clicked source character. The second click of a
