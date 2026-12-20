@@ -2076,12 +2076,20 @@ dialog.wiki-filing {
 :root[data-look=paper] .knowledge-materials > .things-selection-bar {
   background: var(--paper); color: var(--ink); border-radius: .625rem; padding-inline-start: .7rem;
 }
-.knowledge-resources .things-sec > :is(summary, .rail-heading) { gap: .4rem; height: auto; margin: 0; padding: .2rem 0; min-block-size: 2.65rem; cursor: default; text-transform: none; }
+.knowledge-resources .things-sec > :is(summary, .rail-heading) {
+  flex-wrap: wrap; gap: .125rem .4rem; height: auto; margin: 0; padding: .2rem 0;
+  min-block-size: 2.65rem; cursor: default; text-transform: none;
+}
 .knowledge-resources :is(.things-disclosure, .sum:empty) { display: none; }
-.knowledge-resources .things-sec > :is(summary, .rail-heading) .things-section-name { margin: 0; font-size: .6875rem; letter-spacing: .075em; }
+.knowledge-resources .things-sec > :is(summary, .rail-heading) .things-section-name {
+  flex: none; max-inline-size: 100%; overflow-wrap: normal;
+  margin: 0; font-size: .6875rem; letter-spacing: .075em;
+}
 .knowledge-resources .things-sec:not([data-key=images]) .things-section-name { text-transform: uppercase; }
 .knowledge-resources .things-sec > :is(summary, .rail-heading) .sum { order: 0; margin: 0 auto 0 0; }
 .knowledge-resources .things-sec > :is(summary, .rail-heading) .notebook-create {
+  /* Reserve the same room for each action so narrow cards stack them together. */
+  flex-basis: 5.5rem; justify-items: end;
   order: 1; margin: 0 0 0 auto; inline-size: auto; min-block-size: 2rem; padding: .2rem .35rem;
   font-size: .78125rem; font-weight: 600; color: var(--knowledge-accent); white-space: nowrap;
 }
