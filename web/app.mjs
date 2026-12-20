@@ -15708,7 +15708,7 @@ async function initializeDeckPage(route) {
   $('deck-page').hidden=false;
   await followCommits(()=>page.load())();
   if(route.card && page.base)page.pickCardId(route.card);
-  if(route.write==='new' && page.base && !page.base.body && !page.readOnly) page.start();
+  if(route.write==='new' && page.base && !page.base.body && !page.readOnly) page.focusAfterRename();
   document.body.dataset.ready='true';
 }
 // An outcome's Measurements: every check's readings by release (docs/targets.md). The rail
@@ -16043,7 +16043,7 @@ function notebookWindowsOf() {
       passages: notebookPassagesOf(), place: async scope => ({ href: routeHref({ ...scope, page: id }), title: '' }),
     }),
     openFull: page => openDestination({ kind: 'cards', id: page.item, ...(page.mode === 'text' && { view: 'text' }) }, 'the Notebook page'),
-    openMobile: (id, options) => notebookSheetOf().open(id, { ...options, mode: 'cards', fullScreen: true }),
+    openMobile: (id, options) => notebookSheetOf().open(id, { ...options, fullScreen: true }),
     dock: entry => run(() => dockNotebook(entry)),
     open: (route, opener) => openNotebook(route.id, { write: route.write, opener }),
     read: pipelineView,
@@ -16085,7 +16085,7 @@ async function openNotebook(id, options = {}) {
     if (options.mode) page.switchView(options.mode);
     if (options.card) page.pickCardId(options.card);
     if (options.write === 'first') page.focusAfterRename();
-    else if (options.write === 'new' && page.base && !page.base.body && !page.readOnly && !page.editing) page.start();
+    else if (options.write === 'new' && page.base && !page.base.body && !page.readOnly && !page.editing) page.focusAfterRename();
     else inline.focus(page, false);
     return true;
   }
