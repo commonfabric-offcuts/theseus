@@ -43,6 +43,7 @@ test('one summary keeps two pictures on a message, reused media and a page with 
   const [a, b, c, note] = f.rows();
   for (const row of f.rows()) {
     assert.equal(row.button.getAttribute('aria-expanded'), null);
+    assert.equal(row.host.getAttribute('data-dimmed'), null);
     await row.button.onclick();
     assert.ok(row.panel.hidden);
   }

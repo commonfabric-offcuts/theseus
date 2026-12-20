@@ -52,7 +52,16 @@ async function check(width, look, label) {
     page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, isMobile: phone, hasTouch: phone,
       colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
     page.setDefaultTimeout(9000);
-    page.on('pageerror', e => row.errors.push(e.message));
+    // WebKit reports same-origin reads cancelled by a full document change.
+    // Keep them in the evidence, and fail all errors outside navigation.
+    let navigating = false;
+    row.cancelledViews = [];
+    page.on('pageerror', e => {
+      const line = (e.stack ?? e.message).split('\n')[0];
+      if (engine === 'webkit' && navigating && line === 'Fetch API cannot load ' + origin + '/api/view due to access control checks.')
+        row.cancelledViews.push(line);
+      else row.errors.push(line);
+    });
     page.on('request', r => {
       if (r.method() !== 'POST') return;
       const request = r.postDataJSON();
@@ -61,7 +70,9 @@ async function check(width, look, label) {
     await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     const topicURL = origin + '/?topic=t1&message=' + map + '&land=dossier';
     const visit = async url => {
+      navigating = true;
       await page.goto(url);
+      navigating = false;
       await page.locator('body[data-ready=true]').waitFor();
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
     };
@@ -146,6 +157,7 @@ async function check(width, look, label) {
     assert.match(row.names[1], /Message/);
     for (const target of [book, picture]) {
       assert.equal(await target.getAttribute('aria-expanded'), null);
+      assert.equal(await target.locator('..').getAttribute('data-dimmed'), null);
       assert.equal(await target.locator('.topic-pin-kind').isVisible(), !phone);
       assert.equal(await target.locator('[title]').count(), 0);
     }
@@ -166,21 +178,35 @@ async function check(width, look, label) {
     await sheet.waitFor({ state: 'hidden' });
     await book.focus();
     await command('memory.revise', { item_id }, { ...note, title: 'Sunday notes' }, { item_revision: 1 });
-    const renamed = button(strip, 'Sunday notes, Page');
+    let renamed = button(strip, 'Sunday notes, Page');
     await renamed.waitFor();
     assert.ok(await renamed.evaluate(n => document.activeElement === n));
     row.steps.push('opened, toggled and renamed the same page with focus');
+    if (!phone) {
+      const seen = page.waitForResponse(async response => {
+        if (!response.url().endsWith('/api/view') || response.request().postDataJSON().name !== 'topic_pins') return false;
+        const summary = await response.json();
+        return summary.pins?.some(pin => pin.id === item_id && pin.scope_kind === 'workspace');
+      }, { timeout: 9000 });
+      await command('memory.move', { item_id }, { owner_scope: { kind: 'workspace', id: 'w1' } }, { item_revision: 2 });
+      await seen;
+      await command('memory.revise', { item_id }, { ...note, title: 'Outcome notes' }, { item_revision: 3 });
+      renamed = button(strip, 'Outcome notes, Page');
+      await renamed.waitFor();
+      row.steps.push('followed page into outcome and observed subsequent rename');
+    }
+    navigating = phone;
     await press(picture);
     if (phone) {
       await page.locator('#image-page img[alt="Coast trail.png"]').waitFor();
+      navigating = false;
       const more = button(page, 'Picture actions');
       await press(more);
       await choose('Unpin', 'page-picture-unpin');
       await pinSaved();
       await press(more);
       await choose('Pin to top', 'page-picture-pin');
-      await page.locator('.image-page-notice').getByText('Pinned to top.', { exact: true }).or(
-        page.getByText('Pinned to top.', { exact: true })).first().waitFor();
+      await page.getByText('Pinned to top.', { exact: true }).waitFor();
       await visit(topicURL);
     } else {
       await viewer.locator('.floating-window-body img').waitFor();
@@ -198,16 +224,18 @@ async function check(width, look, label) {
     await page.keyboard.press('Delete');
     await renamed.waitFor({ state: 'detached' });
     assert.ok(await picture.evaluate(n => n === document.activeElement));
-    const moved = committed(await control({ method: 'navigation_topics', topics: [{ id: 'inlet', title: 'Inlet' }] }).then(a => a[0]));
-    assert.ok(moved);
-    committed(await control({ method: 'stack_act', sender: 'person', kind: 'stack.move', message_id: map,
-      operation_id: crypto.randomUUID(), args: { topic_id: 'inlet' } }));
+    const [destination] = await control({ method: 'navigation_topics', topics: [{ id: 'inlet', title: 'Inlet' }] });
+    committed(destination);
+    await command('stack.move', { message_id: map }, { topic_id: 'inlet' },
+      { source_topic_id: topic_id, move_revision: source.dossier.move_revision });
     const away = strip.locator('.topic-pin-open').filter({ hasText: 'Moved to Inlet' });
     await away.waitFor();
     assert.equal(await away.locator('img').count(), 0);
+    navigating = phone;
     await press(away);
     if (phone) {
       await page.locator('#image-page img[alt="Coast trail.png"]').waitFor();
+      navigating = false;
       await visit(origin + '/?topic=t1');
     } else {
       await viewer.locator('.floating-window-body img').waitFor();

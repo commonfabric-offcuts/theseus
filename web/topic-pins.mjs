@@ -66,6 +66,9 @@ export class TopicPins {
     }
     // An image page may change private pins while this topic is in the back/forward cache.
     win?.addEventListener?.('pageshow', event => { if (event.persisted) void this.refresh(); }, { signal: this.abort.signal });
+    this.doc.addEventListener?.('visibilitychange', () => {
+      if (this.doc.visibilityState === 'visible') this.workspaceChanged();
+    }, { signal: this.abort.signal });
     this.header = this.node('h2', 'topic-pins-heading');
     this.list = this.node('div', 'topic-pins-list');
     this.more = this.button('', async () => { this.expanded = !this.expanded; this.paint(); });
@@ -107,6 +110,12 @@ export class TopicPins {
     this.timer = setTimeout(() => { this.timer = null; void this.refresh(); }, 160);
   }
 
+  // A page moved to the outcome stays pinned, but its subsequent revisions
+  // no longer appear on this topic's changes cursor.
+  workspaceChanged() {
+    if (this.hasWorkspacePage && this.doc.visibilityState === 'visible') this.schedule();
+  }
+
   // No item means the changes cursor expired. Recheck every open panel.
   changed(item) {
     if (item && !summaryChanges.has(item.resource_kind)) return;
@@ -145,6 +154,7 @@ export class TopicPins {
       if (!answer) return false;
       if (!Array.isArray(answer.pins)) throw Error('Pins could not be read.');
       this.hasTrashedPins = answer.has_trashed_pins === true;
+      this.hasWorkspacePage = answer.pins.some(pin => pin.kind === 'page' && pin.scope_kind === 'workspace');
       const focus = this.doc.activeElement;
       const before = [...this.rows.values()].filter(row => !row.host.hidden);
       const focused = before.findIndex(row => row.host.contains(focus));
@@ -168,8 +178,8 @@ export class TopicPins {
         const neighbor = shown[Math.min(focused, shown.length - 1)];
         if (neighbor) neighbor.button.focus({ preventScroll: true });
         else this.focusFeed?.();
-      } else if (focused >= 0 && focus.isConnected && this.doc.activeElement !== focus) {
-        focus.focus({ preventScroll: true });
+      } else if (focused >= 0 && this.doc.activeElement !== focus) {
+        (focus.isConnected ? focus : before[focused].button).focus({ preventScroll: true });
       } else if (focus === this.more && this.more.hidden) {
         if (next.size) [...next.values()].at(-1).button.focus({ preventScroll: true });
         else this.focusFeed?.();
@@ -316,7 +326,7 @@ export class TopicPins {
       row.kind.textContent = pin.moved && !pin.destination ? '' : label;
       // The phone hides visible kind labels. A dossier and its cover can share a title.
       row.button.setAttribute('aria-label', [row.title.textContent, row.unread.textContent, row.kind.textContent].filter(Boolean).join(', '));
-      row.host.toggleAttribute('data-dimmed', pin.moved || pin.dimmed);
+      row.host.toggleAttribute('data-dimmed', Boolean(pin.moved || pin.dimmed));
       row.button.setAttribute('aria-disabled', String(Boolean(pin.moved && !pin.destination)));
       if (pin.moved || direct(pin)) row.button.removeAttribute('aria-expanded');
       else row.button.setAttribute('aria-expanded', String(Boolean(row.open)));
