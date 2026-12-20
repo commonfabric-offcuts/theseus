@@ -29,6 +29,8 @@ async function exercise(page, origin, look, colorScheme, width) {
   async function check(action, selected, hovered = '') {
     const key = [look, colorScheme, width, action, hovered || selected].join('-');
     await tab(selected).and(page.locator('[aria-selected=true]')).waitFor();
+    // Knowledge loads the count separately. Capture its final width in both builds.
+    if (selected === 'Knowledge') await page.locator('.topic-knowledge-count').waitFor();
     if (hovered) {
       // Changing views can move the tab strip out from under the pointer.
       await tab(hovered).hover();
@@ -55,7 +57,7 @@ async function exercise(page, origin, look, colorScheme, width) {
     report.frames.push({ key, states });
     assert.deepEqual(states.map(s => s.name), ['Feed', 'Agents', 'Knowledge']);
     assert.deepEqual(states.filter(s => s.selected).map(s => s.name), [selected]);
-    if (hovered) assert.deepEqual(states.filter(s => s.hover).map(s => s.name), [hovered]);
+    if (!phone) assert.deepEqual(states.filter(s => s.hover).map(s => s.name), hovered ? [hovered] : []);
     for (const s of states) {
       const expect = (ok, reason) => { if (!ok) report.failures.push(key + ' ' + s.name + ' ' + reason); };
       expect(s.background === clear, 'background');
