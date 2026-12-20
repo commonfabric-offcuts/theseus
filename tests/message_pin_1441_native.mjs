@@ -73,7 +73,7 @@ try {
       await buttons.nth(1).waitFor();
       row.assets = await verifyPencilBuild(page, build);
       assert.equal(await page.evaluate(() => document.documentElement.dataset.look), look);
-      await strip.evaluate(node => node.scrollIntoView({ block: 'start' }));
+      await strip.scrollIntoViewIfNeeded();
       row.requests.length = 0;
       await press(buttons.first());
       const source = panel.locator(`[data-pin-message="${message}"]`);
@@ -83,7 +83,7 @@ try {
           'Message + ' + count + (count === 1 ? ' reply' : ' replies'), count);
         // On the control the summary paints before the branch read finishes.
         if (row.requests.some(args => args.dossier_branch)) await panel.locator('[data-pin-message]').nth(count).waitFor();
-        await strip.evaluate(node => node.scrollIntoView({ block: 'start' }));
+        await strip.scrollIntoViewIfNeeded();
         await screenshot(String(count));
         const summary = await control({ method: 'agent_view', actor, name: 'topic_pins', args: { topic_id } });
         row.states.push({ count, unread: summary.pins[0].unread,
