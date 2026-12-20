@@ -3,8 +3,7 @@ import { checkedView, readFailure } from './freshness.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { messageLink, pageLink, placeLink } from './links.mjs';
 import { menuDoor } from './menu-door.mjs';
-import { formatWords } from './message-format.mjs';
-import { shownTime } from './times.mjs';
+import { pinPanel, pinPagePreview } from './pin-panel.mjs';
 import { pinTile } from './pin-tile.mjs';
 import { glyph } from './glyphs.mjs';
 import { paintThumb } from './image-pick.mjs';
@@ -353,12 +352,7 @@ export class TopicPins {
     line.append(open, remove, actions);
     menuDoor(line, target => open.contains(target) ? open : null, (button, at) => this.menu(row, button, at));
 
-    const panel = row.panel = this.node('div', 'topic-pin-panel');
-    panel.hidden = true;
-    row.head = this.node('div', 'topic-pin-head');
-    row.heading = this.node('span', 'topic-pin-heading');
-    row.headIcon = this.node('span', 'topic-pin-head-icon');
-    row.headIcon.append(glyph(symbol, this.doc));
+    const { panel } = Object.assign(row, pinPanel(this, symbol));
     const launch = this.control('topic-pin-launch', 'Open in window', 'copy', anchor => this.launch(row, anchor));
     const more = this.control('topic-pin-menu', 'Pin actions', null, menu);
     more.setAttribute('aria-haspopup', 'menu');
@@ -366,7 +360,7 @@ export class TopicPins {
       open.focus({ preventScroll: true });
       return this.toggle(row);
     });
-    row.head.append(row.headIcon, row.heading, launch, more, fold);
+    row.head.append(launch, more, fold);
     host.append(line, panel);
     return row;
   }
@@ -668,24 +662,13 @@ export class TopicPins {
     const { pin } = row;
     const page = await this.currentPage(pin, current, readClass);
     if (!page || !current()) return;
-    const preview = this.node('div', 'topic-pin-preview');
-    // Clip the rendered preview too. Even a single line may be very long.
-    const text = page.body.slice(0, 4096).split(/\r?\n/, 16).join('\n');
-    formatWords(preview, text);
-    // A clipped action must not take focus. Keep the excerpt itself readable.
-    for (const link of preview.querySelectorAll('a')) link.replaceWith(...link.childNodes);
-    for (const button of preview.querySelectorAll('button')) button.remove();
-    let lines = page.body ? 1 : 0;
-    for (let i = page.body.indexOf('\n'); i >= 0; i = page.body.indexOf('\n', i + 1)) lines++;
-    const words = lines + (lines === 1 ? ' line' : ' lines') +
-      (Number.isFinite(pin.edited_ms) ? ' · edited ' + shownTime(pin.edited_ms) : '');
-    const foot = this.node('div', 'topic-pin-page-foot');
+    const { preview, foot, fade } = pinPagePreview(this, page, pin.edited_ms);
     const link = this.button('Open page ›', () => current() && this.openPage(pin.id, link));
-    foot.append(this.node('span', 'muted', words), link);
+    foot.append(link);
     this.hold(() => {
       row.heading.textContent = row.fullTitle = page.title || pin.title;
       this.panelBody(row, preview, foot);
-      preview.toggleAttribute('data-fade', preview.scrollHeight > preview.clientHeight || text.length < page.body.length);
+      fade();
     });
   }
 

@@ -78,7 +78,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.matches?.('a[href]') && at.querySelector('.inline-code-linked')) return null;
   if (at?.closest?.('.agent-card-waits, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;
   if (at?.closest?.('.agent-wheelhouse') && at.matches('.agent-wheelhouse-row, button, a[href]')) return null;
-  if (at?.matches?.('.topic-header-tabs [role="tab"]') && returnShown(at, doc)) return null;
+  if (at?.matches?.('.topic-header-tabs [role="tab"], .team-filter[role="tab"]') && returnShown(at, doc)) return null;
   if (at?.closest?.('.topic-knowledge') && at.matches?.('button, a[href], summary, [role="button"]')) return null;
   if (at?.closest?.('.message-window-reference') || at?.matches?.('.message-pop-out, .message-window button, .message-window a[href]')) return null;
   // An interactive cover can also be pinned outside the message list.
@@ -91,7 +91,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.closest?.('.archive-trash') && at.matches?.('summary, button')) return null;
   if (at?.matches?.('.tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
   if (at?.matches?.('.open-dossiers-below, .topic-first-message')) return null;
-  if (at?.matches?.('.ol-topic-more') && returnShown(at, doc)) return null;
+  if (at?.matches?.('.ol-topic-more, .ol-tile') && returnShown(at, doc)) return null;
   if (at?.matches?.('#things button[data-open-dossier]') && !at.closest('[inert], [hidden]') &&
       (doc.documentElement.hasAttribute('data-things-open') || returnShown(at, doc))) return null;
   if (at?.matches?.('[data-card-image-control], .edit-echo-controls button, button[data-react="thumb"], button.ask-choice-close, button.ask-choice-reopen') &&

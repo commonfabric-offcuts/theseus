@@ -295,25 +295,60 @@ export class TeamPage {
     this.filter = filters[0];
     this.retiredPage = { items: [], next: null, request: 0, revision: null, loading: false, error: '' };
     this.filterBar = el(doc, 'div', 'team-filters');
-    this.filterBar.setAttribute('role', 'group');
-    this.filterBar.setAttribute('aria-label', 'Filter Team');
     this.filterBar.hidden = true;
+    const filterRow = el(doc, 'div', 'team-filter-row');
+    this.filterTabs = el(doc, 'div', 'team-filter-tabs');
+    this.filterTabs.setAttribute('role', 'tablist');
+    this.filterTabs.setAttribute('aria-label', 'Filter Team');
+    filterRow.append(this.filterTabs);
+    this.filterBar.append(filterRow);
     this.filterButtons = filters.map(filter => {
-      const button = el(doc, 'button', 'team-filter', filter.label);
+      const button = el(doc, 'button', 'team-filter topic-header-tab', filter.label);
       button.type = 'button';
+      button.id = 'team-filter-' + filter.id;
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-controls', 'team-filter-panel');
+      const count = el(doc, 'span', 'topic-knowledge-count');
+      count.hidden = true;
+      button.append(' ', count);
       button.addEventListener('click', () => {
         this.filter = filter;
         this.paint();
+        this.revealSelectedFilter();
         void this.refreshRetired({ retry: true });
       });
-      this.filterBar.append(button);
+      this.filterTabs.append(button);
       return button;
+    });
+    this.filterTabs.addEventListener('keydown', event => {
+      const index = this.filterButtons.indexOf(event.target);
+      if (index < 0 || event.defaultPrevented || event.isComposing ||
+          event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const last = this.filterButtons.length - 1;
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? last
+        : event.key === 'ArrowLeft' ? (index === 0 ? last : index - 1)
+        : event.key === 'ArrowRight' ? (index === last ? 0 : index + 1) : null;
+      if (next === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const button = this.filterButtons[next];
+      button.focus({ preventScroll: true });
+      button.click();
     });
     this.note = el(doc, 'p', 'team-note', 'Opening Team…');
     this.note.setAttribute('role', 'status');
     this.creationFailure = el(doc, 'div');
     this.creationFailure.hidden = true;
     this.grid = el(doc, 'div', 'team-grid');
+    if (!topicAgents?.roster) {
+      this.filterPanel = el(doc, 'div', 'team-filter-panel');
+      this.filterPanel.id = 'team-filter-panel';
+      const Resize = doc.defaultView?.ResizeObserver;
+      if (Resize) {
+        this.filterResize = new Resize(() => this.revealSelectedFilter());
+        this.filterResize.observe(this.filterTabs);
+      }
+    }
     this.createdHere = [];
     if (topicAgents?.topicId || openAgentDay) {
       const repaintOrder = () => queueMicrotask(() => {
@@ -366,7 +401,7 @@ export class TeamPage {
       this.overview.append(this.heading, this.explanation);
       controls.append(this.overview);
       this.seats = el(doc, 'span', 'team-seat-count');
-      this.filterBar.append(this.seats);
+      filterRow.append(this.seats);
     }
     if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current, undoCurrent, createAgent});
     if (this.management) this.management.add.onclick = () => void this.openCreation();
@@ -377,7 +412,12 @@ export class TeamPage {
       host.append(this.topicRoster.host);
     }
     if (this.cards?.wheelhouse) host.append(this.cards.wheelhouse.root);
-    host.append(this.filterBar, this.note, this.creationFailure, this.grid, this.moreRetired);
+    host.append(this.filterBar);
+    const panelContents = [this.note, this.creationFailure, this.grid, this.moreRetired];
+    if (this.filterPanel) {
+      this.filterPanel.append(...panelContents);
+      host.append(this.filterPanel);
+    } else host.append(...panelContents);
     if (!this.topicRoster) this.additions = new TeamAdditions({ host, workspace, read, reload, add, current,
       focusMember: id => this.buttons.get(id)?.get('more'),
       exclude: id => this.arrival?.agent.id === id || this.draft?.confirmed?.agent.id === id });
@@ -387,6 +427,62 @@ export class TeamPage {
 
   backTarget() {
     return this.topicAgents?.backFocus?.() ?? this.back;
+  }
+
+  stopFilterResize() {
+    this.filterResize?.disconnect();
+  }
+
+  revealSelectedFilter() {
+    const strip = this.filterTabs;
+    if (this.filterBar.hidden || !(strip.scrollWidth > strip.clientWidth)) return;
+    const selected = this.filterButtons[filters.indexOf(this.filter)].getBoundingClientRect();
+    const bounds = strip.getBoundingClientRect();
+    const style = this.doc.defaultView.getComputedStyle(strip);
+    const start = bounds.left + parseFloat(style.paddingLeft);
+    const end = bounds.right - parseFloat(style.paddingRight);
+    const left = selected.left < start ? selected.left - start : selected.right > end ? selected.right - end : 0;
+    if (left) strip.scrollBy({ left, behavior: 'instant' });
+  }
+
+  paintFilterCount(index, count) {
+    const badge = this.filterButtons[index].querySelector('.topic-knowledge-count');
+    const words = count?.toLocaleString() ?? '';
+    if (badge.textContent === words) return false;
+    badge.textContent = words;
+    badge.hidden = count == null;
+    return true;
+  }
+
+  retiredFilterCount() {
+    const page = this.retiredPage;
+    if (page.revision != null && page.revision === this.answer?.retired_revision &&
+        !page.loading && !page.error && page.next === null) return page.items.length;
+    return null;
+  }
+
+  paintFilters(roster) {
+    this.filterBar.hidden = !this.answer || Boolean(this.topicRoster);
+    if (this.filterBar.hidden) return;
+    let changed = false;
+    for (const [index, filter] of filters.entries()) {
+      const count = filter.id === 'retired' ? this.retiredFilterCount() : teamFilterRows(roster, filter.id).length;
+      if (this.paintFilterCount(index, count)) changed = true;
+      const button = this.filterButtons[index];
+      const selected = filter === this.filter;
+      if (button.getAttribute('aria-selected') !== String(selected)) {
+        button.setAttribute('aria-selected', String(selected));
+        button.tabIndex = selected ? 0 : -1;
+        changed = true;
+      }
+    }
+    const tab = this.filterButtons[filters.indexOf(this.filter)];
+    if (this.filterPanel.getAttribute('aria-labelledby') !== tab.id) {
+      this.filterPanel.setAttribute('aria-labelledby', tab.id);
+      this.filterPanel.setAttribute('role', 'tabpanel');
+      this.filterPanel.tabIndex = 0;
+    }
+    if (changed) this.revealSelectedFilter();
   }
 
   paintOverview(answer) {
@@ -613,6 +709,11 @@ export class TeamPage {
       this.management?.paint(null);
       Object.assign(this.retiredPage, { request: this.retiredPage.request + 1, items: [], next: null, revision: null, loading: false, error: '' });
       this.filterBar.hidden = true;
+      if (this.filterPanel) {
+        this.filterPanel.removeAttribute('role');
+        this.filterPanel.removeAttribute('aria-labelledby');
+        this.filterPanel.removeAttribute('tabindex');
+      }
       if (!this.topicAgents) this.back.textContent = '← Outcome';
       this.buttons.clear();
       this.grid.replaceChildren();
@@ -633,6 +734,7 @@ export class TeamPage {
   refreshRetired({ retry = false } = {}) {
     if (!this.answer || this.filter.id !== 'retired') return;
     const page = this.retiredPage;
+    if (page.loading && page.loadingRevision === this.answer.retired_revision) return;
     if (page.revision !== this.answer.retired_revision || (retry && page.error)) return this.loadRetired(true);
   }
 
@@ -641,6 +743,7 @@ export class TeamPage {
     if (!first && (page.loading || page.next === null)) return;
     const request = ++page.request;
     page.loading = true;
+    page.loadingRevision = this.answer?.retired_revision;
     page.error = '';
     const cursor = first ? null : page.next;
     this.paint();
@@ -665,6 +768,7 @@ export class TeamPage {
       if (this.current() && page.request === request) {
         page.loading = false;
         if (this.filter.id === 'retired') this.paint();
+        else if (this.paintFilterCount(filters.length - 1, this.retiredFilterCount())) this.revealSelectedFilter();
       }
     }
   }
@@ -683,13 +787,8 @@ export class TeamPage {
     const roster = this.answer?.items ?? [];
     this.topicRoster?.paint(this.answer);
     const all = this.topicRoster && this.answer ? this.topicRoster.rows(roster) : roster;
-    this.filterBar.hidden = !this.answer || Boolean(this.topicRoster);
+    this.paintFilters(all);
     const selected = this.filter;
-    for (const [index, filter] of filters.entries()) {
-      const button = this.filterButtons[index];
-      button.textContent = filter.id === 'retired' ? filter.label : `${filter.label} · ${teamFilterRows(all, filter.id).length}`;
-      button.setAttribute('aria-pressed', String(filter === selected));
-    }
     const retired = selected.id === 'retired';
     const page = this.retiredPage;
     const visible = this.draft && !this.topicRoster ? all.filter(row => !this.draft.pendingMember(row.actor_id)) : all;
