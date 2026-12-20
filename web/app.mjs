@@ -14009,7 +14009,7 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
     return page.load(timing);
   }, live, onError: failed });
   const stop = teamRefresh.dispose;
-  teamRefresh.dispose = () => { stop(); cards.dispose(); };
+  teamRefresh.dispose = () => { stop(); page.stopFilterResize(); cards.dispose(); };
   shell.guard(() => cards.holdsRetirement());
   colors.listen(() => { if (!retired) page.paintIdentityColors(); });
   await Promise.all([colors.load('foreground').catch(() => {}), teamRefresh.refresh(), directoryRead?.catch(() => {})]);
@@ -14159,7 +14159,6 @@ function closeTopicKnowledge(force = false) {
     topicTabScroll.route = isKnowledgeRoute(topicNavigation?.current) ? topicNavigation.current : null;
     topicTabScroll.factsOpen = Boolean(topicKnowledge?.factsOpen);
     topicTabScroll.expandedResources = panes.things?.knowledgeResourceExpansion();
-    topicTabScroll.outcomePages = topicKnowledge?.outcomeSections?.pagePosition();
   }
   topicKnowledgeHost = null;
   for (const key of ['knowledge', 'knowledge_card', 'wiki_discussions', 'wiki_documents', 'wiki_photos'])
@@ -14286,7 +14285,6 @@ function showTopicKnowledge(restoreScroll = false) {
       host, topic, ...controls, discussion: wikiDiscussionControls(current),
       outcome: outcome ? {
         makePage: notebookCreator,
-        position: topicTabScroll.outcomePages,
         openPage: (id, opener) => run(() => openNotebook(id, { opener })),
         openTag: bootstrap.actor_kind === 'human' ? (name, opener) => {
           if (!current()) return;
@@ -14313,7 +14311,7 @@ function showTopicKnowledge(restoreScroll = false) {
     });
     topicKnowledge = shown;
     const sections = shown.outcomeSections;
-    const resources = panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
+    const resources = panes.things?.mountKnowledgeResources(shown, topicTabScroll.expandedResources);
     if (sections) {
       const changes = new OutcomeChanges({ api, bootstrap, workspaceId: topic.workspace_id, current });
       const baseline = changes.baseline().catch(() => false);
@@ -14381,6 +14379,7 @@ function closeTopicAgents(restore = true, { force = false, switchingTabs = false
   showing.refresh?.dispose();
   showing.day?.dispose();
   showing.cards?.dispose();
+  showing.page?.stopFilterResize();
   showing.page?.closeSheet();
   showing.host.replaceChildren();
   showing.host.classList.remove('topic-agents-page');

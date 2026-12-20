@@ -167,3 +167,19 @@ test('loading the last wiki page respects focus moved to another control during 
   assert.equal(panel.wikiRows.children[3].hidden, false);
   assert.equal(panel.doc.activeElement, panel.newWikiButton);
 });
+
+test('a topic without wikis only opens its fact list on request', () => {
+  const panel = home();
+  panel.wikiCount = 0;
+  for (const n of [0, 3]) {
+    panel.factCount = panel.unplaced = n;
+    panel.paintSummary();
+    panel.paintHomeView();
+    assert.equal(panel.home.dataset.view, 'cards');
+    assert.equal(panel.allCount.textContent, n ? '· 3 · by subject ›' : '· 0 ›');
+    panel.showFacts(true, false);
+    assert.equal(panel.home.dataset.view, 'facts');
+    assert.ok(!panel.factsBack.hidden);
+    panel.showFacts(false, false);
+  }
+});
