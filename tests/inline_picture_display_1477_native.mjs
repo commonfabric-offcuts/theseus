@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { fixtureControl } from './fixture_control.mjs';
+import { Api } from '../web/api.mjs';
 
 const [output, engine, mode = 'candidate'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine));
@@ -12,6 +13,7 @@ const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--images', '--media']);
 const { control, exit, errors } = fixtureControl(fixture);
 const topic = 'display-pictures', wholeTopic = 'whole-display-picture';
+const questionTopic = 'wheelhouse-display-picture';
 const note = 'display-picture-notebook';
 const report = { engine, mode, cases: [] };
 const violations = [];
@@ -192,6 +194,7 @@ async function sharedDisplay(page) {
   const [retina] = await geometry(marked, 1, 742, 298);
   assert.equal(await page.evaluate(() => sharedDisplayReadCount), 1);
   assert.equal(initial.src, reuse.src);
+  assert.equal(await page.evaluate(url => pictureEvidence.created.find(item => item.url === url).type, initial.src), 'image/jpeg');
   const colors = await first.evaluate(img => {
     const canvas = document.createElement('canvas');
     canvas.width = 10; canvas.height = 10;
@@ -224,8 +227,12 @@ async function sharedDisplay(page) {
 
 try {
   const facts = await control({ method: 'ready' });
+  await control({ method: 'coordinator', coordinator: facts.agent, operation_id: 'harbor-fixture-coordinator' });
+  const api = new Api(facts.token, (path, init) => fetch(new URL(path, facts.origin),
+    { ...init, headers: { ...init.headers, Origin: facts.origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Six harbor charts' },
-    { id: wholeTopic, title: 'A whole chart' }] });
+    { id: wholeTopic, title: 'A whole chart' }, { id: questionTopic, title: 'Harbor decisions', participants: [facts.agent] }] });
   const photos = Array.from({ length: 6 }, (_, index) => ({ name: 'harbor-' + (index + 1) + '.png', png: [3200, 3016] }));
   const baseline = await send({ operation_id: 'six-harbor-charts', topic_id: topic, sender: facts.agent, join: true,
     body: 'Six charts of the harbor.', attachments: photos });
@@ -237,9 +244,26 @@ try {
     body: 'A whole chart of the harbor.', attachments: [photos[0]] });
   const { items } = await control({ method: 'agent_view', actor: facts.actor, name: 'topic_messages',
     args: { topic_id: topic, limit: 10 } });
-  const originalHash = items.find(item => item.id === baseline)?.attachments?.[0]?.sha256;
+  const original = items.find(item => item.id === baseline)?.attachments?.[0];
+  const originalHash = original?.sha256;
   assert.match(originalHash ?? '', /^[0-9a-f]{64}$/);
   report.originalSha256 = originalHash;
+
+  const wholeSource = await api.view('source', { kind: 'message', id: whole });
+  const pinned = await api.command({ v: 1, instance_id: facts.instance_id, operation_id: 'pin-whole-chart',
+    kind: 'topic_pin.set', target: { topic_id: wholeTopic, message_id: whole, attachment_id: wholeSource.attachments[0].id },
+    args: { kind: 'picture', pinned: true }, expected: { authority: { authority_id, authority_epoch } } });
+  assert.equal(pinned.status, 'committed', JSON.stringify(pinned.error));
+  const question = 'Which chart should we use?';
+  const wheelAsk = await send({ operation_id: 'choose-a-harbor-chart', topic_id: questionTopic, sender: facts.agent,
+    whole_topic: true, body: question + '\n\nLook at the chart before choosing.',
+    post_args: { intent: 'ask', addressees: [facts.actor], go_ahead: false, attachments: [{ id: original.id }],
+      divergence_reason: 'Separate harbor decision for the native file check.',
+      ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: facts.actor, text: question,
+        options: ['Harbor', 'Coast'], default: 'Harbor', reason: null }] } } });
+  const pulse = await control({ method: 'agent_pulse', topic_id: questionTopic, sender: facts.agent,
+    operation_id: 'harbor-question-pulse', revision: 0, args: { headline: 'The harbor charts are ready.', moves: [] } });
+  assert.equal(pulse.status, 'committed', JSON.stringify(pulse.error));
   await control({ method: 'outcome_reference', operation_id: note, item_id: note, title: 'Harbor Notebook',
     body: `## Chart\nThe harbor at noon.\n![harbor-1.png](attachment:${note}-media-0)`, attachments: [photos[0]] });
 
@@ -312,6 +336,23 @@ try {
       assert.deepEqual(sample.feedRetained.map(image => image.src), sample.feed.map(image => image.src));
       if (mode !== 'control') assert.ok(sample.widerReader[0].width > before.width);
       await page.screenshot({ path: join(output, width + '-reader-wider.png') });
+
+      report.phase = width + ' slight Reader shrink';
+      const previous = sample.widerReader[0].cssWidth;
+      const decodesBefore = await page.evaluate(() => pictureEvidence.decodes.length);
+      await divider.press('Shift+ArrowLeft');
+      await page.waitForFunction(previous => {
+        const image = document.querySelector('#reader[open] .reader-picture img');
+        return image && image.getBoundingClientRect().width < previous - 5;
+      }, previous);
+      // Let the resize observer and the trailing copy request run. The
+      // existing copy should cover the smaller area without another decode.
+      await page.waitForTimeout(250);
+      sample.slightShrink = await geometry(readPictures, 6, 0, 0, false);
+      if (mode !== 'control') {
+        assert.deepEqual(sample.slightShrink.map(image => image.src), sample.widerReader.map(image => image.src));
+        assert.equal(await page.evaluate(() => pictureEvidence.decodes.length), decodesBefore);
+      }
     }
 
     report.phase = width + ' verified original in a new tab';
@@ -335,6 +376,61 @@ try {
       assert.equal(sample.wholeAssignments.length, 1, JSON.stringify(sample.wholeAssignments));
       assert.ok(sample.wholeAssignments[0].width > 150);
       assert.deepEqual(sample.wholeAssignments[0].raster, [sample.whole[0].width, sample.whole[0].height]);
+    }
+    await page.screenshot({ path: join(output, width + '-whole-strip.png') });
+
+    report.phase = width + ' pinned picture';
+    const pin = page.locator('#topic-pins').getByRole('button', { name: 'harbor-1.png, Picture' });
+    const pinnedThumb = pin.locator('img.image-thumb[src]');
+    await pin.scrollIntoViewIfNeeded();
+    sample.pinned = await geometry(pinnedThumb, 1);
+    await page.screenshot({ path: join(output, width + '-pinned-picture.png') });
+
+    report.phase = width + ' Knowledge Files';
+    await page.getByRole('tab', { name: /^Knowledge/ }).click();
+    const files = page.locator('.knowledge-resources [data-key=images]');
+    const tile = files.locator('[data-rail-image="' + wholeSource.attachments[0].id + '"]');
+    const fileThumb = tile.locator('img.image-thumb[src]');
+    sample.knowledge = await geometry(fileThumb, 1);
+    await tile.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, width + '-knowledge-files.png') });
+
+    report.phase = width + ' picture viewer';
+    if (width === 390) await fileThumb.tap();
+    else await fileThumb.click();
+    const pictureWindow = page.locator(width === 390 ? '#image-page img[src]' : '.image-window img[src]').first();
+    await pictureWindow.waitFor();
+    const pictureSrc = await pictureWindow.evaluate(async image => {
+      await image.decode();
+      return image.src;
+    });
+    assert.equal(await urlHash(page, pictureSrc), originalHash);
+    await page.screenshot({ path: join(output, width + '-picture-viewer.png') });
+
+    report.phase = width + ' Wheelhouse question file';
+    page = await visit('/?topic=' + questionTopic);
+    const wait = page.locator(':is(#feed-wheelhouse, #messages) .wh-wait[data-ask="' + wheelAsk + '"]:visible');
+    await wait.getByRole('button', { name: 'More', exact: true }).press('Enter');
+    const questionFiles = wait.locator('.wh-files');
+    const questionThumb = questionFiles.locator('img.image-thumb[src]');
+    sample.wheelhouse = await geometry(questionThumb, 1);
+    await questionFiles.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, width + '-wheelhouse-file.png') });
+    if (mode !== 'control') {
+      await questionFiles.evaluate(strip => { strip.style.width = '72px'; });
+      await page.waitForFunction(previous => {
+        const image = document.querySelector('.wh-files img.image-thumb');
+        return image?.complete && image.naturalWidth < previous && image.naturalWidth > 0;
+      }, sample.wheelhouse[0].width);
+      const [narrow] = await geometry(questionThumb, 1);
+      sample.wheelhouseNarrow = narrow;
+      await questionFiles.evaluate(strip => strip.style.removeProperty('width'));
+      await page.waitForFunction(previous => {
+        const image = document.querySelector('.wh-files img.image-thumb');
+        return image?.complete && image.naturalWidth > previous;
+      }, narrow.width);
+      [sample.wheelhouseRegrown] = await geometry(questionThumb, 1);
+      assert.equal(sample.wheelhouseRegrown.width, sample.wheelhouse[0].width);
     }
 
     report.phase = width + ' Notebook original fallback';

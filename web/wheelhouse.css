@@ -492,8 +492,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
 .wh-topic .wh-files { display: flex; flex-wrap: wrap; gap: .625rem; margin-block: .625rem; }
 .wh-topic .wh-files > span { display: inline-flex; max-width: 100%; }
 .wh-topic .wh-files img.image-thumb:not([hidden]) {
-  width: auto;
-  max-width: min(100%, 12rem);
+  width: var(--picture-source-width, auto);
+  max-width: min(100%, 12rem, calc((8rem - 2px) * var(--picture-source-ratio, 1000) + 2px));
   height: auto;
   max-height: 8rem;
   object-fit: contain;

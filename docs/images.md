@@ -46,7 +46,8 @@ A thumbnail whose row has gone skips its read.
 Large JPEGs and still PNGs use a display copy sized for their painted area and
 the device pixel ratio. Layout uses the original image dimensions and density
 before the first copy, and a larger surface can get a larger copy. The decode
-that makes a copy takes a turn in the same queue. The page keeps the original
+that makes a copy takes a turn in the same queue. Nearby smaller sizes can
+reuse their copy while a larger collapse releases it. The page keeps the original
 bytes for opening and releases them once the last thumbnail using them leaves.
 Animated formats and originals already within the display size use their
 original bytes. The Reader's Open button can read directly and may meet a busy

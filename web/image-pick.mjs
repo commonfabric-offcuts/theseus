@@ -68,6 +68,7 @@ function letGo() {
         picture.images.delete(image);
         const display = displays.get(image);
         if (display) {
+          image.ownerDocument.defaultView?.clearTimeout(display.resizeTimer);
           display.observer?.unobserve(image);
           releaseCopy(picture, display.copy);
           displays.delete(image);
@@ -225,6 +226,10 @@ function pictureLayout(win) {
 
 function reservePicture(image, picture, win) {
   if (picture.png) setInlinePictureSize(image, picture.size);
+  image.width = picture.size.width;
+  image.height = picture.size.height;
+  image.style.setProperty('--picture-source-width', picture.size.width + 'px');
+  image.style.setProperty('--picture-source-ratio', picture.pixels.width / picture.pixels.height);
   image.style.aspectRatio = picture.pixels.width + ' / ' + picture.pixels.height;
   image.dataset.pictureSizing = '';
   image.style.visibility = 'hidden';
@@ -254,6 +259,11 @@ async function renderDisplayPicture(image, display) {
     if (!box) return;
     const size = displayPictureSize(picture.pixels, box, win.devicePixelRatio || 1, box.fit);
     if (!size) return;
+    const currentCopy = display.copy;
+    // A small shrink can keep the pixels it already has. Release a large
+    // copy on collapse so the resting view stays small.
+    if (currentCopy && currentCopy.width >= size.width && currentCopy.height >= size.height &&
+        currentCopy.width * currentCopy.height <= 2 * size.width * size.height) return;
     if (size.width === picture.pixels.width && size.height === picture.pixels.height) {
       showCopy(image, display);
       return;
@@ -272,10 +282,11 @@ async function renderDisplayPicture(image, display) {
         context.drawImage(bitmap, 0, 0, size.width, size.height);
         bitmap.close();
         bitmap = null;
-        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        const jpeg = picture.blob.type === 'image/jpeg';
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, jpeg ? 'image/jpeg' : 'image/png', jpeg ? 0.92 : undefined));
         if (!current()) return;
         if (!blob) throw Error('Could not make a display copy.');
-        copy = { key, url: URL.createObjectURL(blob), users: 0 };
+        copy = { ...size, key, url: URL.createObjectURL(blob), users: 0 };
         picture.copies.set(key, copy);
       } finally {
         canvas.width = canvas.height = 0;
@@ -309,7 +320,13 @@ function observeDisplayPicture(image) {
   let observer = pictureObservers.get(win);
   if (!observer) {
     observer = new win.ResizeObserver(entries => {
-      for (const { target } of entries) refreshDisplayPicture(target);
+      for (const { target } of entries) {
+        const display = displays.get(target);
+        if (!display) continue;
+        // Let consecutive drag frames settle before decoding another copy.
+        win.clearTimeout(display.resizeTimer);
+        display.resizeTimer = win.setTimeout(() => refreshDisplayPicture(target), 80);
+      }
     });
     pictureObservers.set(win, observer);
     const watchScale = () => {
@@ -320,7 +337,7 @@ function observeDisplayPicture(image) {
         watchScale();
       }, { once: true });
     };
-    watchScale();
+    if (typeof win.matchMedia === 'function') watchScale();
   }
   observer.observe(image);
   return observer;
