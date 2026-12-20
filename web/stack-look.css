@@ -1815,7 +1815,8 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .cover-action-status>a{white-space:nowrap}
 .cover-action:is([data-phase=confirm],[data-phase=done]) .cover-action-status{color:var(--ink)}
 .cover-action-mark{padding:.1rem .18rem;font-weight:700;color:var(--ink)}
-.cover-action .cover-action-failed,.cover-action-error{color:var(--alert)}
+/* The cover uses a dark panel even on Paper with a light system. */
+.cover-action .cover-action-failed,.cover-action-error{color:#ff8a80}
 .cover-action-controls{display:flex;flex-wrap:wrap;align-items:center;gap:.55rem;font-size:.86rem}
 .cover-action-controls:empty{display:none}
 .cover-action button{font:inherit;color:var(--ink);background:none;padding:0;border:0;cursor:pointer}
@@ -1823,7 +1824,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   min-width:55px;min-height:32px;padding:.25rem .8rem;border:1px solid color-mix(in srgb,var(--ink) 22%,transparent);
   border-radius:2rem;font-weight:650
 }
-.cover-action[data-phase=confirm] .cover-action-run{background:var(--ink);color:var(--paper)}
+.cover-action[data-phase=confirm] .cover-action-run{background:var(--ink);color:var(--panel)}
 .cover-action-run[aria-disabled=true]{cursor:default;color:var(--muted)}
 .cover-action-run[aria-disabled=true]::before{
   content:'';display:inline-block;width:.72em;height:.72em;margin-right:.4em;
@@ -1837,7 +1838,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .cover-action a.cover-action-mark{color:var(--ink);text-decoration:none}
 .cover-action :is(button,a):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .cover-action :is(button,a):not([aria-disabled=true]):hover{background-color:var(--soft)}
-.cover-action[data-phase=confirm] .cover-action-run:hover{background-color:color-mix(in srgb,var(--ink) 90%,var(--paper))}
+.cover-action[data-phase=confirm] .cover-action-run:hover{background-color:color-mix(in srgb,var(--ink) 90%,var(--panel))}
 .cover-action-detail,.cover-action-error{flex-basis:100%;min-width:0;font-size:.85rem}
 .cover-action-detail{padding:.5rem .65rem;border-radius:.35rem;background:color-mix(in srgb,var(--ink) 6%,transparent)}
 .cover-action-detail>a{display:block;width:fit-content;margin-top:.3rem;color:var(--muted)}

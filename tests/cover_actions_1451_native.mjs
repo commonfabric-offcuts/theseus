@@ -12,7 +12,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium', ...flags] = process.argv.slice(2);
 const before = flags.includes('--before');
-const build = pencilBuild(['dossier-cover.mjs', 'stack-look.css', 'times.mjs', ...before ? [] : ['cover-actions.mjs']]);
+const build = pencilBuild(['dossier-cover.mjs', 'stack-look.css', 'pane-keys.mjs', 'times.mjs', ...(before ? [] : ['cover-actions.mjs'])]);
 const driver = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
 await mkdir(out, { recursive: true });
 const fixture = fileURLToPath(new URL('./fixtures/ui_http.py', import.meta.url));
@@ -72,9 +72,37 @@ async function exercise(context, key, topic, phone, origin, reader, data) {
   const sheet = locator(page), row = sheet.locator('.cover-action'), run = row.locator('.cover-action-run');
   const phase = (name, card = sheet) => card.locator('.cover-action[data-phase="' + name + '"]').waitFor();
   const press = node => phone ? node.tap() : node.click();
+  const contrast = async node => {
+    const ratio = await node.evaluate(target => {
+      // Composite the translucent row over the actual cover panel in both looks.
+      const ctx = document.createElement('canvas').getContext('2d');
+      const luminance = () => {
+        const rgb = Array.from(ctx.getImageData(0, 0, 1, 1).data, channel => channel / 255);
+        const [r, g, b] = rgb.map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+        return .2126 * r + .7152 * g + .0722 * b;
+      };
+      for (const layer of [target.closest('.dossier-cover'), target.closest('.cover-action'), target]) {
+        ctx.fillStyle = getComputedStyle(layer).backgroundColor;
+        ctx.fillRect(0, 0, 1, 1);
+      }
+      const back = luminance();
+      ctx.fillStyle = getComputedStyle(target).color;
+      ctx.fillRect(0, 0, 1, 1);
+      const ink = luminance();
+      return (Math.max(ink, back) + .05) / (Math.min(ink, back) + .05);
+    });
+    assert.ok(ratio >= 4.5, 'Text contrast ' + ratio);
+    return ratio;
+  };
   const shot = async (name, card = sheet) => {
     await card.page().mouse.move(1, 1);
-    await card.evaluate(async node => { await document.fonts.ready; node.scrollTop = 0; await new Promise(requestAnimationFrame); });
+    await card.evaluate(async node => {
+      await document.fonts.ready;
+      node.scrollTop = 0;
+      node.scrollIntoView({ block: 'center' });
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    });
     assert.ok(await card.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     await card.screenshot({ path: join(out, key + '-' + name + '.png'), animations: 'disabled' });
     record.shots.push(name);
@@ -135,6 +163,7 @@ async function exercise(context, key, topic, phone, origin, reader, data) {
     await phase('confirm');
     assert.ok(await run.evaluate(b => b === document.activeElement && b.matches(':focus-visible') && getComputedStyle(b).outlineStyle !== 'none'));
     await shot('confirm-focus');
+    record.confirmContrast = await contrast(run);
     const read = await context.newPage(), readSheet = locator(read);
     track(read);
     await launch(read, reader.origin);
@@ -172,6 +201,7 @@ async function exercise(context, key, topic, phone, origin, reader, data) {
     await phase('failed');
     await phase('failed', readSheet);
     await shot('failed');
+    record.failedContrast = await contrast(row.locator('.cover-action-failed'));
     await press(row.locator('.cover-action-why'));
     await row.locator('.cover-action-detail .cover-action-reply strong').waitFor();
     assert.match(await row.innerText(), /needs a new sign/);
