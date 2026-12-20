@@ -1075,10 +1075,22 @@ invited the agent from the page, then the reserved human owner. An agent
 invitation falls through to the reserved owner. Team membership and outcome ownership grant access to the outcome's
 work. The prompt uses the agent's own ownership record.
 
-`agent_prompt` takes `{actor_id, version?}`. It returns `prompt`, with
-`version`, `body`, `editor_id`, `recorded_ms` and `source_kind`, or null
+An enabled agent can read and save another agent’s current prompt when
+the recorded owner directly addresses it in a readable message. Supply
+`because_message_id` to both operations. The message must be the owner’s
+own, still present and newer than the latest saved version. A direct
+whisper from the owner also qualifies. The target must work in the
+message’s outcome and be named in the current words, the recipients, or
+the dossier’s name, opening or parent. Core checks again inside the save
+transaction. Roles, older versions, history and seat-file import remain
+owner-only. In Team, Restore loads an earlier version into the editor.
+Saving it appends a new version and preserves the intervening edits.
+
+`agent_prompt` takes `{actor_id, version?, because_message_id?}`. It returns `prompt`, with
+`version`, `body`, `editor_id`, `editor_name`, `recorded_ms` and `source_kind`, or null
 when there is no current prompt. `current_version` is zero before the first
-save. The response also gives `may_edit` and `seat_file_imported`.
+save. A cited version includes `because_message_id` and `because_topic_id`,
+both null when the reader cannot open the source. The response also gives `may_edit` and `seat_file_imported`.
 `agent_prompt_history` takes `{actor_id, cursor?, limit?}` and pages the same
 version metadata newest first, without bodies. A version can be opened by
 its exact number in `agent_prompt`.

@@ -582,7 +582,7 @@ export class TeamPage {
           if (!this.canEdit(row)) this.closeSheet();
           else {
             this.editor.showTeamRead('');
-            this.editor.showApplied(row.prompt?.applied_version);
+            this.editor.showUpdates(row);
           }
         } else if (category) this.openList(row, category, action);
         else this.menu(row);
