@@ -4742,12 +4742,14 @@ function registerOneDossierWorkflow(view) {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
     bootstrap, topicId, viewer: bootstrap.actor, read: readRecordCover, nameOf: displayActor,
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
-    openTarget: openTopicTarget,
     current: inFeed => target() && !feed.noticePage && (inFeed ?
       !view.enabled && !shell.peopleFenced && topic.kind === 'topic' : view.enabled && !view.root && !view.waitingForCenter),
-    feedRows: async current => {
-      const rows = await openDossiers.wheelhouseRows(current);
-      return current() ? workflow.rows(view.rows(rows)) : [];
+    feedRows: async (current, all = false) => {
+      const rows = await (all ? openDossiers.wheelhouseRows(current) : openDossiers.feedSummary(current));
+      if (!current()) return [];
+      // A bounded summary is not a complete Dock snapshot. It cannot
+      // confirm outstanding dismissal receipts for absent roots.
+      return Array.isArray(rows) ? workflow.rows(view.rows(rows)) : rows;
     },
     hold: paint => {
       const bounds = view.feedHost.getBoundingClientRect();
@@ -4756,12 +4758,10 @@ function registerOneDossierWorkflow(view) {
     },
     openDock: opener => openDossiers.open(openDossiers.heading, opener),
     pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
-    context: inFeed => ({ topic, title: topicDisplayTitle(topic), target: views.outcomeTarget,
-      participants: views.participants, rows: inFeed || view.loading ? null : workflow.rows(),
-      openingCount: view.quietOpening?.counts.open,
+    context: inFeed => ({ rows: inFeed || view.loading ? null : workflow.rows(),
       readOnly: topic.archived || topic.replaced_by || outcomeReached }),
   });
-  function syncReply(root, title) {
+  function syncReply(root) {
     if (root === replyRoot) return;
     const previous = replyRoot, opening = replyOpening = {};
     replyRoot = root;
@@ -4808,8 +4808,12 @@ function registerOneDossierWorkflow(view) {
         if (!field) return;
         reply.enableReplyDestinations(composer);
         resting = field.value === '' && reply.editor?.draft?.attachments?.length === 0;
-        field.placeholder = `Reply in ${title}…`;
-        field.setAttribute('aria-label', field.placeholder);
+        // The reply can open before the dock loads. Keep the name through
+        // subsequent composer paints without putting it in the empty field.
+        const title = openDossiers?.titleOf(root) || feed.dossierName(root) || dossierPreview(p.source);
+        reply.callbacks.replyLabel = title ? `Reply in ${title}` : 'Write a reply';
+        field.placeholder = 'Write a reply…';
+        field.setAttribute('aria-label', reply.callbacks.replyLabel);
         if (!composer.dossierPencilOpen && opening.focus === document.activeElement && !host.hidden)
           field.focus({ preventScroll: true });
       } catch (error) {
@@ -4912,7 +4916,7 @@ function registerOneDossierWorkflow(view) {
       // Hidden tabs have no layout boxes. That is not a dismissal.
       if (view.enabled && (feed.list.hidden || topicAgents || topicKnowledgeHost)) return;
       const root = view.enabled && view.root && view.section() ? view.root : null;
-      syncReply(root, root && openDossiers?.titleOf(root) || 'this dossier');
+      syncReply(root);
       // A live read may retire the center before a local dismissal or
       // answer finishes. Leave the next selection and Undo to its owner.
       const selected = view.root;
@@ -4962,13 +4966,14 @@ function registerOneDossierWorkflow(view) {
       }
       caughtKey = key;
       const page = caughtUpDossierPage(document, { choices, open });
-      if (!choices.next && caught?.isConnected && view.wheelhouse.visit)
+      // While nothing is centered the summary owns both new and passed
+      // questions. Keep the ordinary arrival buttons only as a read fallback.
+      if (caught?.isConnected && view.wheelhouse.visit)
         return view.wheelhouse.show(caught, page, { opening: !rows });
       if (caught?.isConnected) caught.replaceWith(page);
       else $('messages').insertBefore(page, $('new-message-sheet'));
       caught = page;
-      if (choices.next) view.wheelhouse.clear();
-      else if (!rows) view.wheelhouse.show(page, page, { opening: true });
+      if (!rows) view.wheelhouse.show(page, page, { opening: true });
       else afterPaint(window, () => {
         if (target() && caught === page && page.isConnected && !view.root && !view.loading)
           view.wheelhouse.show(page);
@@ -11144,6 +11149,7 @@ async function initialize() {
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
       currentChanged: syncForYouDossier, chooseView: bootstrap.actor_kind === 'human' ? chooseDossierView : null,
       openNotices: openDockNotices,
+      feedInvalidated: () => singleDossier?.wheelhouse?.feedRowsChanged(),
       rowsChanged: () => {
         syncDockNotices();
         singleDossier?.returning?.retry?.();
