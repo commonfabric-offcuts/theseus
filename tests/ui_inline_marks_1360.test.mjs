@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { formatNodes } from '../web/message-format.mjs';
-import { afterMarks, inlineRuns, markSelection, toggleMark } from '../web/inline-marks.mjs';
+import { afterMarks, inlineRuns, insertAfterMarks, markSelection, toggleMark } from '../web/inline-marks.mjs';
 
 function runs(body) {
   const doc = miniDocument(), create = doc.createElement;
@@ -41,6 +41,48 @@ test('single words split an existing run and a caret removes all of it', () => {
   assert.equal(afterMarks(runs('***both***'), 7), 10);
   assert.equal(afterMarks(runs('**one *two* three**'), 10), 11);
   assert.equal(afterMarks(runs('a *word*'), 5), 5);
+});
+
+test('typing past closing marks keeps the typed letters plain and preserves valid authored syntax', () => {
+  for (const [source, text, expected] of [
+    ['_lunch_', 'box', '*lunch*box'],
+    ['__lunch__', 'box', '**lunch**box'],
+    ['**_lunch_**', 'box', '***lunch***box'],
+    ['*__lunch__*', 'box', '***lunch***box'],
+    ['**pack _lunch_**', 'box', '**pack *lunch***box'],
+    ['_a_b_', '字', '*a_b*字'],
+    ['_lunch_', ' next', '_lunch_ next'],
+    ['**_lunch_**', '!', '**_lunch_**!'],
+  ]) {
+    const body = '⛵️\n\n' + source + ' today', marks = runs(body);
+    for (const at of [marks.at(-1).right, marks[0].end]) {
+      const edit = insertAfterMarks(body, marks, at, text);
+      const next = body.slice(0, edit.start) + edit.text + body.slice(edit.end);
+      assert.equal(next, '⛵️\n\n' + expected + ' today');
+      assert.equal(edit.caret, next.indexOf(' today'));
+      assert.deepEqual(runs(next).map(run => run.kind).sort(), marks.map(run => run.kind).sort());
+      assert.equal(runs(next)[0].end, edit.caret - text.length);
+    }
+  }
+});
+
+test('removing part of an underscored word keeps only the remaining letters marked', () => {
+  for (const [kind, delimiter] of [['em', '_'], ['strong', '__']]) {
+    const original = 'first\n\n' + delimiter + 'foobar' + delimiter + ' next';
+    const left = original.indexOf('foobar');
+    for (const [start, end] of [[0, 3], [2, 4], [3, 6]]) {
+      const {body, caret} = toggle(original, left + start, left + end, kind);
+      const words = 'foobar', stars = '*'.repeat(delimiter.length);
+      const wrap = part => part ? stars + part + stars : '';
+      const expected = wrap(words.slice(0, start)) + words.slice(start, end) + wrap(words.slice(end));
+      assert.equal(body, 'first\n\n' + expected + ' next');
+      assert.equal(body.slice(caret.start, caret.end), words.slice(start, end));
+      assert.deepEqual(runs(body).map(run => [run.kind, body.slice(run.left, run.right)]),
+        [words.slice(0, start), words.slice(end)].filter(Boolean).map(part => [kind, part]));
+    }
+    assert.equal(toggle(delimiter + 'one two' + delimiter, delimiter.length, delimiter.length + 3, kind).body,
+      'one ' + delimiter + 'two' + delimiter);
+  }
 });
 
 test('named links take the complete source as one unit and unwrap only their own label', () => {

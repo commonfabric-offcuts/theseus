@@ -4,7 +4,7 @@ import {
   atomicLinkSpan, caretPosition, caretRangeOf, drawnText, formatWords, literalTextAt,
   markSourceDecoration, sourceSpan,
 } from './message-format.mjs';
-import { afterMarks, inlineRuns } from './inline-marks.mjs';
+import { afterMarks, inlineRuns, insertAfterMarks } from './inline-marks.mjs';
 import { RenderedHistory } from './rendered-history.mjs';
 import { commandLetter, onMac, selectAllKey } from './writing-input.mjs';
 
@@ -150,7 +150,7 @@ function bounds(value, units, start, end) {
 function inlineEdit(field, {start, end}, text, continuing) {
   let close = '', open = '';
   if (start === end) {
-    if (text && !continuing) start = end = afterMarks(field.inlineRuns, start);
+    if (text && !continuing) return insertAfterMarks(field.value, field.inlineRuns, start, text);
   } else {
     const value = field.value;
     // Expand an emptied inner run before testing its parent. At a

@@ -30,6 +30,41 @@ export function afterMarks(runs, at) {
   return at;
 }
 
+// Pairing depends on both neighbours, including punctuation outside a
+// proposed run. Check the whole line with the same parser as the drawing.
+function fits(body, start, end, kind) {
+  const line = body.lastIndexOf('\n', start - 1) + 1, newline = body.indexOf('\n', start);
+  const span = inlineSpanAt(body.slice(line, newline < 0 ? body.length : newline), start - line);
+  return span?.kind === kind && span.end + line === end;
+}
+
+export function insertAfterMarks(body, runs, at, text) {
+  const end = afterMarks(runs, at);
+  const edit = {start: end, end, text, caret: end + text.length};
+  // A new letter can invalidate the outer pair in **_word_** as well
+  // as a simple _word_. Walk only the marks closing at this edge.
+  const marks = [];
+  let edge = end;
+  for (const run of runs) {
+    if (run.end !== edge || (run.kind !== 'em' && run.kind !== 'strong')) continue;
+    marks.push(run);
+    edge = run.right;
+  }
+  if (!marks.some(run => body[run.start] === '_')) return edit;
+  const {start, kind} = marks[0];
+  if (fits(body.slice(0, end) + text + body.slice(end), start, end, kind)) return edit;
+  // Same-width stars can close inside a word. Only rewrite mapped
+  // delimiters, never underscores belonging to the words themselves.
+  const source = body.slice(start, end).split('');
+  for (const run of marks) {
+    if (body[run.start] !== '_') continue;
+    const width = run.kind === 'strong' ? 2 : 1;
+    source.fill('*', run.start - start, run.start - start + width);
+    source.fill('*', run.end - start - width, run.end - start);
+  }
+  return {...edit, start, text: source.join('') + text};
+}
+
 export function markSelection(body, runs, start, end) {
   const active = new Map(), blocked = new Set();
   const collapsed = start === end;
@@ -102,14 +137,21 @@ function unwrap(body, run, {start, end, runs}) {
   }
   const before = body.slice(left, a), after = body.slice(b, right);
   const opening = body.slice(run.start, left), closing = body.slice(right, run.end);
-  const wrap = text => text ? opening + text + closing : '';
-  const prefix = body.slice(0, run.start) + wrap(before.trimEnd() + beforeClose) +
-    before.slice(before.trimEnd().length) + selectedOpen;
-  const suffix = selectedClose + after.slice(0, after.length - after.trimStart().length) +
-    wrap(afterOpen + after.trimStart()) + body.slice(run.end);
-  const shift = prefix.length - a;
-  return {body: prefix + body.slice(a, b) + suffix,
-    caret: {start: Math.max(start, left) + shift, end: Math.min(end, right) + shift}};
+  const split = (open, close) => {
+    const wrap = text => text ? open + text + close : '';
+    const first = wrap(before.trimEnd() + beforeClose), last = wrap(afterOpen + after.trimStart());
+    const prefix = body.slice(0, run.start) + first + before.slice(before.trimEnd().length) + selectedOpen;
+    const middle = body.slice(a, b) + selectedClose + after.slice(0, after.length - after.trimStart().length);
+    const tail = prefix.length + middle.length, next = prefix + middle + last + body.slice(run.end);
+    if (first && !fits(next, run.start, run.start + first.length, kind)) return null;
+    if (last && !fits(next, tail, tail + last.length, kind)) return null;
+    const shift = prefix.length - a;
+    return {body: next, caret: {start: Math.max(start, left) + shift, end: Math.min(end, right) + shift}};
+  };
+  const edit = split(opening, closing);
+  if (edit || !opening.startsWith('_')) return edit;
+  const stars = '*'.repeat(opening.length);
+  return split(stars, stars);
 }
 
 export function toggleMark(body, selection, kind, address = '') {
@@ -140,10 +182,9 @@ export function toggleMark(body, selection, kind, address = '') {
     const next = body.slice(0, start) + open + words + close + body.slice(end);
     // The renderer decides whether this is a valid named link or mark in
     // context. Never strand a pair of visible delimiters in the draft.
-    const line = next.lastIndexOf('\n', start - 1) + 1, newline = next.indexOf('\n', start);
-    const span = inlineSpanAt(next.slice(line, newline < 0 ? next.length : newline), start - line);
-    if (span?.kind !== kind || span.end + line !== end + open.length + close.length) return null;
-    return {body: next, caret: kind === 'link' ? {start, end: start + span.end - span.start}
+    const finish = end + open.length + close.length;
+    if (!fits(next, start, finish, kind)) return null;
+    return {body: next, caret: kind === 'link' ? {start, end: finish}
       : {start: start + open.length, end: end + open.length}};
   }
 }

@@ -143,6 +143,49 @@ try {
       await command('z');
       await command('z');
       await check(original, 5, 14);
+      // A fresh caret after either nesting order types outside both marks,
+      // even when the new word would invalidate an underscore delimiter.
+      for (const keys of [['b', 'i'], ['i', 'b']]) {
+        await select(5, 10);
+        for (const key of keys) await command(key);
+        const marked = await value();
+        await select(13);
+        await page.keyboard.type('box');
+        const checkEdge = async () => {
+          await check(original.replace('lunch', '***lunch***box'), 19);
+          for (const tag of ['strong', 'em']) assert.equal(await field.locator(tag).innerText(), 'lunch');
+          assert.ok((await field.innerText()).includes('Pack lunchbox for Friday.'));
+        };
+        await checkEdge();
+        await command('z');
+        await check(marked, 13);
+        await press(redo);
+        await checkEdge();
+        for (let n = 0; n < 3; n++) await command('z');
+        await check(original, 5, 10);
+      }
+      for (const [key, tag, delimiter] of [['i', 'em', '_'], ['b', 'strong', '__']]) {
+        await select(5, 10);
+        const authored = delimiter + 'foobar' + delimiter;
+        await page.keyboard.insertText(authored);
+        const start = 8 + delimiter.length;
+        await select(start, start + 3);
+        await command(key);
+        const stars = '*'.repeat(delimiter.length), plain = 8 + 2 * stars.length;
+        const checkSplit = async () => {
+          await check(original.replace('lunch', stars + 'foo' + stars + 'bar'), plain, plain + 3);
+          assert.equal(await field.locator(tag).innerText(), 'foo');
+          assert.equal(await page.evaluate(() => getSelection().toString()), 'bar');
+        };
+        await checkSplit();
+        await command('z');
+        await check(original.replace('lunch', authored), start, start + 3);
+        await press(redo);
+        await checkSplit();
+        await command('z');
+        await command('z');
+        await check(original, 5, 10);
+      }
       for (const [tool, key, delimiter, tag] of [[bold, 'b', '**', 'strong'], [italic, 'i', '*', 'em'], [code, 'e', '`', 'code']]) {
         await select(5, 10);
         const marked = original.replace('lunch', delimiter + 'lunch' + delimiter);
