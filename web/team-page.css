@@ -2020,12 +2020,13 @@ dialog.wiki-filing {
   --muted: var(--knowledge-muted);
   --line: #d6d0c4;
   --soft: #ece7dc;
-  --row-hover: var(--soft);
+  --row-hover: inherit;
   --row-current: #e9e3d5;
   --focus: var(--knowledge-accent);
   --accent: var(--knowledge-accent);
   --warn: var(--highlight-text-light);
   --warn-bg: var(--highlight-soft-light);
+  @media (prefers-color-scheme: dark) { --row-hover: var(--soft); }
 }
 :root[data-look=paper] .knowledge-materials > .things-selection-bar {
   background: var(--paper); color: var(--ink); border-radius: .625rem; padding-inline-start: .7rem;
@@ -2120,6 +2121,7 @@ dialog.wiki-filing {
 }
 .outcome-knowledge-page-row::after { content: '›'; grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--knowledge-muted); }
 .topic-knowledge .outcome-knowledge-page-row:is(:hover, :focus-visible) { background: var(--soft); }
+:root[data-look=paper] .outcome-knowledge-page-row:is(:hover, :focus-visible) { background: var(--row-hover); }
 .outcome-knowledge-page-title { font-size: .8125rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .outcome-knowledge-page-edit { font-size: .78125rem; color: var(--knowledge-muted); overflow-wrap: anywhere; }
 #outcome-knowledge-tags { margin-block: 0 .2rem; }
