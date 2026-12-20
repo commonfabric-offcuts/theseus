@@ -1,0 +1,328 @@
+// Run this driver against both checkouts. --before records the unmodified
+// rail with the same fixture, viewport, system appearance and saved folds.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [output, engine = 'chromium'] = process.argv.slice(2);
+const before = process.argv.includes('--before');
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const build = pencilBuild(['rails.css', 'look.mjs', 'rail-prefs.mjs', 'pane-keys.mjs', 'outline-rail.mjs',
+  ...(before ? [] : ['soft-monograms.mjs'])]);
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = [];
+let browser;
+const long = 'Long ' + 'm'.repeat(295);
+const names = ['Community garden', 'Harbor cleanup', 'School garden', 'Tomato club', 'Inland walks',
+  'Civic grounds', 'Trail makers', long, 'Beach walks', 'Ferry service', 'Bus stop', 'Fresh bread',
+  'Autumn leaves', 'Rest day', 'Public pool', 'Garden tools', 'Museum opening', 'Open market', 'Youth sports'];
+const pref = '.look-switch[data-switch=oneOutcome]';
+const tile = id => '.ol-tile[aria-controls="ol-topics-' + id + '"]';
+const current = '.ol-outcome[data-open]:not([hidden])';
+const key = 'theseus-one-outcome';
+const frames = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+
+async function colors(origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6500);
+  try {
+    for (const [id, color] of [['garden-1', 'Green'], ['garden-2', 'Blue']]) {
+      await page.goto(origin + '/?workspace=' + id);
+      await page.locator('body[data-ready=true]').waitFor();
+      await page.getByRole('button', { name: 'Color for this outcome', exact: true }).click();
+      const response = page.waitForResponse(r => r.request().method() === 'POST' &&
+        r.request().postDataJSON()?.kind === 'outcome.color_set');
+      await page.getByRole('dialog', { name: 'Outcome color' }).getByRole('button', { name: color, exact: true }).click();
+      assert.equal((await (await response).json()).status, 'committed');
+    }
+  } finally { await page.close(); }
+}
+
+async function seed(from, to, agent, actor) {
+  const workspaces = names.slice(from - 1, to - 1).map((title, i) => ({ id: 'garden-' + (from + i), title, team: [agent] }));
+  await control({ method: 'navigation_workspaces', workspaces });
+  if (from > 1) return;
+  const topics = ['Bulb planting', 'Photo day', 'Signage', 'Field trip', 'Lunch tasting', 'Greenhouse',
+    'Greenhouse vent fix', 'Worm bin', 'Parent volunteers', 'Raised beds', 'Bed 3 soil mix', 'Class schedule',
+    'New planting', 'Roof garden', 'Seed bank', 'Tree care', 'Garden shed', 'Tool library', 'Winter garden',
+    'Tool order', 'Seed swap', 'Outdoor classroom', 'Flower beds', 'Mulch delivery', 'Gates'];
+  await control({ method: 'navigation_topics', topics: [
+    ...topics.map((title, i) => ({ id: 'school-' + i, workspace_id: 'garden-3', title })),
+    { id: 'water', title: 'Seaside parking', workspace_id: 'garden-2' },
+    { id: 'seeds', title: 'Rain barrels', workspace_id: 'garden-1' },
+  ] });
+  let parent;
+  for (const name of ['Summer', 'Watering rota', 'Weekdays']) {
+    const result = await control({ method: 'folder', kind: 'folder.create', args: { name, parent_id: parent },
+      target: { workspace_id: 'garden-3' }, operation_id: 'folders-' + name.split(' ')[0] });
+    parent = result.result.folder.id;
+  }
+  for (const id of ['water', 'seeds']) {
+    const body = id === 'water' ? 'Can we meet at the pier?' : 'Rain barrels are ready.';
+    await control({ method: 'agent_message', whole_topic: true, topic_id: id, join: true, operation_id: 'post-' + id,
+      body, post_args: { divergence_reason: 'Separate update about the next visit.',
+        ...(id === 'water' ? { addressees: [actor], intent: 'ask',
+          ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: actor, text: body,
+            options: ['Yes', 'No'], default: 'Yes', reason: null }] } } : {}) } });
+  }
+}
+
+async function check(origin, size, width, look, colorScheme, navigate = false) {
+  const phone = width === 390;
+  const name = [size, width, look, colorScheme].join('-') + (navigate ? '-navigation' : '');
+  const result = { name, errors: [] };
+  if (!navigate) report.push(result);
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, isMobile: phone,
+    hasTouch: phone, colorScheme, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(6500);
+  let leaving = false;
+  const leave = async action => {
+    leaving = true;
+    try { await action(); } finally { leaving = false; }
+  };
+  // Only the outgoing WebKit document can cancel pending fixture views.
+  // Keep exact occurrences separate from errors while the page is active.
+  page.on('pageerror', error => {
+    const message = error.stack?.split('\n')[0] ?? error.message;
+    if (engine === 'webkit' && leaving && message === 'Fetch API cannot load ' + origin + '/api/view due to access control checks.')
+      (result.unload ??= []).push(message);
+    else result.errors.push(message);
+  });
+  const capture = async suffix => {
+    await frames(page);
+    await page.screenshot({ path: join(output, name + '-' + suffix + '.png') });
+  };
+  const ready = async () => {
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.waitForFunction(n => document.querySelectorAll('.ol-outcome').length === n &&
+      !document.documentElement.hasAttribute('data-rails-reading'), size);
+    if (phone && !await page.locator('#rail.open').count()) await page.locator('#rail-open').tap();
+    await page.locator('#outline').waitFor();
+    await frames(page);
+  };
+  const top = () => page.locator('#rail').evaluate(el => { el.scrollTop = 0; });
+  const saved = () => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('aim-next.outline-open.'))
+    .map(k => [k, localStorage.getItem(k)]));
+  const toggle = async value => {
+    if (!await page.locator('.rail-prefs[open]').count()) await page.locator('.rail-prefs summary').click();
+    await page.locator(pref + ' button[data-value="' + value + '"]').click();
+    assert.equal(await page.evaluate(k => localStorage.getItem(k) || '', key), value);
+    await page.locator('.rail-prefs summary').click();
+    await top();
+    await frames(page);
+  };
+  try {
+    await page.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+    await page.goto(origin + '/?topic=' + (size === 1 ? 't1' : 'school-9'));
+    await ready();
+    if (size === 1) result.build = await verifyPencilBuild(page, build);
+    const strip = page.locator('.ol-strip');
+    const active = page.locator(current);
+    const verify = async id => {
+      await page.locator(tile(id) + '[aria-current=true]').waitFor();
+      assert.equal(await active.count(), 1);
+      assert.equal(await active.getAttribute('data-workspace-id'), id);
+      assert.equal(await page.locator('.ol-tile').count(), size);
+      assert.equal(await page.locator('.ol-tile[aria-current=true][data-dot]').count(), 0);
+    };
+    if (navigate) {
+      await toggle('on');
+      if (phone) await page.locator('#rail-close').tap();
+      const arrival = async (topic, id) => {
+        await page.waitForURL(url => url.searchParams.get('topic') === topic);
+        await ready();
+        await verify(id);
+        await capture('from-' + topic);
+        if (phone) await page.locator('#rail-close').tap();
+      };
+      await page.locator(phone ? '#phone-for-you' : '.for-you-window .floating-window-title').first().click();
+      const panel = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
+      const scope = panel.locator('.for-you-scope-link');
+      await scope.waitFor();
+      const question = panel.locator('.for-you-list-row').filter({ hasText: 'Seaside parking' });
+      if (!await question.isVisible()) await scope.click();
+      await question.locator('a.for-you-dossier').click();
+      await arrival('water', 'garden-2');
+      await page.locator('#inline-writing-body').press('Alt+s');
+      const sheet = page.locator('#new-message-sheet');
+      await sheet.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: /All my outcomes/ }).click();
+      await sheet.locator('#inline-search-query').fill('Rain barrels');
+      await sheet.getByRole('option').filter({ hasText: 'Rain barrels' }).first().click();
+      await arrival('seeds', 'garden-1');
+      await page.goBack();
+      await arrival('water', 'garden-2');
+      await page.goForward();
+      await arrival('seeds', 'garden-1');
+      await leave(() => page.goto(origin + '/?topic=school-9'));
+      await arrival('school-9', 'garden-3');
+      result.arrivals = ['For you', 'Search', 'Back', 'Forward', 'link'];
+      if (phone) await page.locator('#rail-open').tap();
+      const other = page.locator(tile('garden-1'));
+      const label = await other.getAttribute('aria-label');
+      const place = await active.boundingBox();
+      await control({ method: 'agent_message', whole_topic: true, topic_id: 'seeds', operation_id: 'live-' + width,
+        body: 'The second barrel arrived.', post_args: { divergence_reason: 'Separate delivery on the next visit.' } });
+      await page.waitForFunction(({ selector, label }) => {
+        const b = document.querySelector(selector);
+        return b.dataset.dot === 'new' && b.getAttribute('aria-label') !== label;
+      }, { selector: tile('garden-1'), label });
+      await verify('garden-3');
+      assert.deepEqual(await active.boundingBox(), place);
+      report.find(row => row.name === name.replace('-navigation', '')).arrivals = [...result.arrivals, 'live update'];
+      return;
+    }
+    const rows = page.locator('.ol-outcome');
+    if (size > 1) {
+      for (const id of ['garden-1', 'garden-3']) {
+        const fold = page.locator('.ol-outcome[data-workspace-id="' + id + '"] .ol-disclosure').first();
+        if (await fold.getAttribute('aria-expanded') === 'false') await fold.click();
+      }
+      await page.locator('#ol-topics-garden-1 a[data-topic-id=seeds]').waitFor();
+      await page.locator('#ol-topics-garden-3 a[data-topic-id=school-9]').waitFor();
+      await top();
+    }
+    await capture('off');
+    result.rail = await page.locator('#rail').boundingBox();
+    result.off = await rows.evaluateAll(lis => lis.map(li => [li.dataset.workspaceId, li.hasAttribute('data-open'),
+      li.offsetTop, li.offsetHeight, li.offsetWidth]));
+    assert.equal(await page.locator('.ol-strip').count(), 0);
+    if (before) return;
+    const initial = await saved();
+    assert.equal(await page.locator(pref + ' [aria-pressed=true]').textContent(), 'Off');
+    await toggle('on');
+    if (size === 1) {
+      assert.equal(await page.locator('.ol-strip').count(), 0);
+      await capture('one');
+      return;
+    }
+    await verify('garden-3');
+    await capture('on');
+    result.metrics = await page.evaluate(() => {
+      const rect = s => document.querySelector(s).getBoundingClientRect();
+      return { strip: rect('.ol-strip'), tile: rect('.ol-tile'), face: rect('.ol-tile span'),
+        tree: rect('.ol-outcome[data-open]>.ol-topics'), keys: rect('.ol-keys'), foot: rect('.rail-foot'),
+        letters: [...document.querySelectorAll('.ol-tile')].map(e => e.textContent),
+        dots: [...document.querySelectorAll('.ol-tile[data-dot]')].map(e => [e.dataset.dot, e.getAttribute('aria-label')]) };
+    });
+    console.log(name, JSON.stringify(result.metrics));
+    assert.equal(result.metrics.strip.width, phone ? 52 : 40);
+    assert.equal(result.metrics.tile.height, phone ? 44 : 28);
+    assert.equal(result.metrics.face.width, 28);
+    assert.ok(Math.abs(result.metrics.tree.bottom - (phone ? 844 : 900)) < 2);
+    assert.ok(result.metrics.keys.top >= result.metrics.tree.bottom);
+    assert.notEqual(await page.locator(tile('garden-1')).textContent(), await page.locator(tile('garden-6')).textContent());
+    assert.equal(await page.locator(tile('garden-1')).getAttribute('data-color'), 'green');
+    assert.equal(await page.locator(tile('garden-2')).getAttribute('data-color'), 'blue');
+    assert.equal(await page.locator(tile('garden-2')).getAttribute('data-dot'), 'waiting');
+    assert.equal(await page.locator(tile('garden-1')).getAttribute('data-dot'), 'new');
+    // Expand a long tree, keep its nested folders and verify both scrollports
+    // are independent from the rail that contains the Prefs panel.
+    const tree = active.locator(':scope > .ol-topics');
+    await active.locator('.ol-topic-more').filter({ hasText: 'more topics' }).click();
+    for (const title of ['Summer', 'Watering rota']) {
+      const folder = active.locator('.ol-folder-name').filter({ hasText: title });
+      if (await folder.getAttribute('aria-expanded') !== 'true') await folder.click();
+    }
+    await active.locator('.ol-folder-name').filter({ hasText: 'Weekdays' }).waitFor();
+    await top();
+    const outer = page.locator('#rail');
+    await tree.evaluate(el => { el.scrollTop = 80; });
+    await frames(page);
+    const position = await tree.evaluate(el => el.scrollTop);
+    assert.ok(position > 0);
+    assert.equal(await outer.evaluate(el => el.scrollTop), 0);
+    assert.ok(await tree.evaluate(el => el.hasAttribute('data-scrolled')));
+    await page.locator(tile('garden-1')).click();
+    await verify('garden-1');
+    await page.locator(tile('garden-3')).click();
+    await verify('garden-3');
+    await frames(page);
+    assert.equal(await tree.evaluate(el => el.scrollTop), position);
+    await active.locator('.ol-folder-name').filter({ hasText: 'Weekdays' }).waitFor();
+    result.restored = position;
+    if (size === 20) {
+      const last = strip.locator('button').last();
+      await last.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await last.getAttribute('aria-current'), 'true');
+      assert.ok(await strip.evaluate(el => el.scrollTop > 0));
+      assert.equal(await outer.evaluate(el => el.scrollTop), 0);
+      await capture('last');
+      await page.locator(tile('garden-3')).click();
+    }
+    await outer.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await frames(page);
+    assert.ok(await page.locator('.rail-prefs summary').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight + 1));
+    await capture('foot');
+    await top();
+    const harbor = page.locator(tile('garden-2'));
+    if (!phone) await harbor.hover();
+    else await harbor.focus();
+    await page.locator('.ol-strip-tip').waitFor();
+    await capture('hover');
+    await harbor.focus();
+    await page.keyboard.press('ArrowDown');
+    assert.ok(await page.locator(tile('garden-3')).evaluate(e => e.matches(':focus')));
+    await verify('garden-3');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Enter');
+    await verify('garden-2');
+    assert.ok(await harbor.evaluate(e => e.matches(':focus')));
+    await page.locator(tile('garden-8')).focus();
+    assert.equal(await page.locator('.ol-strip-tip').textContent(), long);
+    await capture('long');
+    await page.keyboard.press('Space');
+    await verify('garden-8');
+    await page.locator(tile('garden-3')).click();
+    await verify('garden-3');
+    await leave(() => page.reload());
+    await ready();
+    await verify('garden-3');
+    await toggle('');
+    assert.equal(await page.locator('.ol-strip').count(), 0);
+    assert.deepEqual(await saved(), initial);
+    assert.deepEqual(await rows.evaluateAll(lis => lis.map(li => [li.dataset.workspaceId, li.hasAttribute('data-open')])),
+      result.off.map(row => row.slice(0, 2)));
+  } catch (error) {
+    await capture('failure');
+    console.log(result.errors);
+    throw error;
+  } finally {
+    await leave(() => page.close());
+    assert.deepEqual(result.errors, []);
+  }
+}
+
+try {
+  const { origin, agent, actor } = await control({ method: 'ready' });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const size of [1, 9, 20]) {
+    if (size > 1) await seed(size === 9 ? 1 : 9, size, agent, actor);
+    if (size === 9) await colors(origin);
+    for (const width of [1440, 390]) for (const look of ['black', 'paper']) for (const scheme of ['dark', 'light']) {
+      if (process.env.SMOKE && (look === 'paper' || scheme === 'light')) continue;
+      if (process.env.SMOKE && size !== 20) continue;
+      await check(origin, size, width, look, scheme);
+    }
+  }
+  if (!before) {
+    // The phone's For you button appears only when something is waiting here.
+    const body = 'Do we need the extra bulbs?';
+    await control({ method: 'agent_message', whole_topic: true, topic_id: 'school-9', join: true,
+      operation_id: 'local-question', body, post_args: { addressees: [actor], intent: 'ask',
+        divergence_reason: 'Decide how many bulbs to order.',
+        ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: actor, text: body,
+          options: ['Yes', 'No'], default: 'No', reason: null }] } } });
+    for (const width of [1440, 390]) await check(origin, 20, width, 'black', 'dark', true);
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await writeFile(join(output, 'summary.json'), JSON.stringify(report, null, 2));
+  assert.equal((await exit).code, 0, errors());
+}

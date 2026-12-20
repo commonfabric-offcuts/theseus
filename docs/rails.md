@@ -48,7 +48,7 @@ the same type sizes as on desktop with 44 px rows for outcomes, folders,
 topics and stars. The light's halo and the waiting total show when a question
 is waiting. Roomy keeps its second line for status and actions on phones.
 
-Each outcome has a disclosure chevron, its light and name, and a speech balloon
+By default, each outcome has a disclosure chevron, its light and name, and a speech balloon
 beside the name. Pressing the name opens the same page as the balloon and unfolds
 the topics. On that page, pressing the name folds or unfolds the topics in place.
 On a phone, navigation closes the rail and folding leaves it open. The chevron
@@ -56,6 +56,20 @@ always toggles the topics in place. The balloon opens the Conversation, or the
 existing page for a legacy outcome. It carries the number of items waiting
 on you in that outcome when the number is positive. On a phone it has a 44 px
 target and stays beside the shortened name.
+
+With **One outcome at a time** on in Prefs, a reader with multiple outcomes
+can switch trees using the initials beside the open tree. A ring marks the
+open outcome. A dot marks new activity elsewhere and turns amber for a wait.
+Hover or focus for the full name and counts. ↑ and ↓ move focus, and Return
+or Space switches trees without leaving the page. Opening a topic from
+anywhere picks its outcome. The strip and tree scroll separately, and each
+tree keeps its place until the page reloads. Scroll the rail past the tree
+for Keys, the account line and Prefs.
+
+The switch defaults to Off on this device (`theseus-one-outcome`). Switching
+trees leaves each outcome's saved disclosure alone. While the strip is
+visible, the open tree stays open, including during fold-all and open-all.
+Turning the switch off restores the usual disclosures.
 
 Outcome and folder rows reveal New folder and New topic on hover or keyboard
 focus. On a phone both controls show on an open outcome. Right from an open
