@@ -8,7 +8,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const [output, engine] = process.argv.slice(2);
 const { [engine]: launcher } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-const afterTimer = 1850;
+const afterTimer = 950;
 const results = [];
 await mkdir(output, { recursive: true });
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -16,13 +16,12 @@ const isForYou = request => request.method() === 'POST' && request.url().endsWit
   request.postDataJSON()?.name === 'for_you';
 
 async function signsOfClear(panel) {
-  const empty = panel.locator('.for-you-empty');
-  await empty.waitFor();
-  assert.equal(await panel.isVisible(), true, 'the empty floater stays visible for a moment');
+  await panel.locator('[data-answer-mark=saved], [data-answer-status=saved]').first().waitFor();
   const started = performance.now();
-  await panel.waitFor({ state: 'hidden', timeout: 5000 });
+  await panel.getByRole('button', { name: 'Close window', exact: true }).waitFor();
   const waited = performance.now() - started;
-  assert.ok(waited >= 1150, `the floater waited only ${Math.round(waited)} ms after it showed empty`);
+  assert.equal(await panel.getAttribute('data-folded'), 'true');
+  assert.ok(await panel.isVisible(), 'the minimized bar stays visible');
   return Math.round(waited);
 }
 
@@ -104,7 +103,7 @@ try {
           await Promise.all([page.waitForRequest(isForYou), answer(ids.at(-1))]);
           await panel.locator('.for-you-empty').waitFor();
           await page.waitForTimeout(afterTimer);
-          assert.equal(await panel.isVisible(), true, 'a pending read keeps the empty floater open');
+          assert.equal(await panel.getAttribute('data-folded'), 'false', 'a pending read keeps the empty floater open');
           result.pendingKept = true;
           const arrived = await ask('a new arrival');
           releaseRead();
@@ -113,7 +112,7 @@ try {
           assert.equal(await row(arrived).isVisible(), true, 'a new arrival keeps the floater open');
           result.arrivalKept = true;
           await answer(arrived);
-          await panel.locator('.for-you-empty').waitFor();
+          await row(arrived).locator('[data-answer-mark=saved], [data-answer-status=saved]').first().waitFor();
           const incoming = await ask('before the empty timer fires');
           await row(incoming).waitFor();
           await page.waitForTimeout(afterTimer);
@@ -121,8 +120,10 @@ try {
           result.emptyTimerCanceled = true;
           await answer(incoming);
         }
-        result.closeDelayMs = await signsOfClear(panel);
+        result.foldDelayMs = await signsOfClear(panel);
         if (entry === 'topic') {
+          await panel.getByRole('button', { name: 'Close window', exact: true }).click();
+          await panel.waitFor({ state: 'hidden' });
           const [refreshed] = await Promise.all([
             page.waitForResponse(response => isForYou(response.request()) && response.ok()),
             control({ method: 'for-you-auto-close-note' }),

@@ -242,6 +242,7 @@ export class ImageRailMenu {
       const anchor = row.querySelector('img') ?? row;
       this.pending = null;
       const items = [
+        ...(inline ? handles.picturePinItems?.(image) ?? [] : []),
         ...attachmentMenuItems({ doc: rail.doc, inline, label, read, open: () => row.click(), current: active,
           address: () => inline ? imageAddress(image) : placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
           notice: words => this.notice(words) }),

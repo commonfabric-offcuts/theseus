@@ -8,6 +8,7 @@ and is fenced like any other act. Each field can be set or cleared on its own:
 
 - `stands`: lines of where things stand (item 769);
 - `waiting`: what waits on the outcome's owner, each with the default that holds if they say nothing;
+- `actions`: ordered definitions whose open run and history only Core can write.
 - `hero`: the message and media IDs of the chosen picture, resolved for each reader.
 - `payload`: what the dossier produced, in words, optionally a link and a kind, and the message that delivered it.
 - `sections`: optional Markdown for Why, What, How, When, Who, Where, Settled and Log, shown in that order.
@@ -19,6 +20,7 @@ a named reply counts because it is the owner's own reply to that message. Until 
 """
 
 import json
+import re
 from contextlib import closing
 
 from .choice_context import choice_context
@@ -31,7 +33,7 @@ from .whispers import VISIBLE
 
 # What an empty cover stands at: the act's value before anyone wrote one, and after every field is cleared.
 EMPTY_COVER = {"stands": None, "waiting": [], "payload": None}
-FIELDS = ("stands", "waiting", "payload", "sections", "nature", "chart_asks", "hero_from")
+FIELDS = ("stands", "waiting", "actions", "payload", "sections", "nature", "chart_asks", "hero_from")
 COVER_SECTIONS = ("why", "what", "how", "when", "who", "where", "settled", "log")
 COVER_KIND_GUIDANCE = {
     "Question": "Find an answer or gather facts.",
@@ -53,6 +55,9 @@ DEFAULT_CHARS = 200
 PAYLOAD_CHARS = 500
 LINK_CHARS = 2000
 WAITS = 4
+ACTIONS = 4
+ACTION_TEXT_CHARS = 80
+ACTION_WARNING_CHARS = 200
 # What a payload is, when its writer says: a closed set the page names in words.
 PAYLOAD_KINDS = ("answer", "decision", "preview", "page", "release")
 DONE_REFUSED = ("Done is the owner's to give: their 👍 on the payload's message, or their own reply to it, named as done_by. "
@@ -113,6 +118,60 @@ def _waiting(value):
     return waits
 
 
+def _action_line(value, name, limit):
+    if isinstance(value, str) and (len(value) > limit or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", value)):
+        raise Refusal("INVALID_ARGUMENT", "%s takes one line of at most %d characters" % (name, limit))
+    return _line(value, name, limit)
+
+
+def _actions(value):
+    """Only writer-supplied definitions. Retained state comes from the fenced cover."""
+    if not isinstance(value, list) or len(value) > ACTIONS:
+        raise Refusal("INVALID_ARGUMENT", "actions is a list of at most %d definitions" % ACTIONS)
+    actions, ids = [], set()
+    for entry in value:
+        if isinstance(entry, dict) and ("open" in entry or "runs" in entry):
+            raise Refusal("INVALID_ARGUMENT", "Only Core records open and runs on a cover action")
+        if not isinstance(entry, dict) or not {"id", "text", "owner"} <= set(entry) <= {"id", "text", "owner", "risky"}:
+            raise Refusal("INVALID_ARGUMENT", "A cover action needs id, text, owner and optionally a risky warning")
+        key = entry["id"]
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", key) or key in ids:
+            raise Refusal("INVALID_ARGUMENT", "Each action ID must be unique and start with a letter or digit. "
+                          "Use up to 64 ASCII letters, digits, dots, hyphens or underscores.")
+        ids.add(key)
+        action = {"id": key, "text": _action_line(entry["text"], "Action text", ACTION_TEXT_CHARS),
+                  "owner": _identifier(entry["owner"], "action owner")}
+        if "risky" in entry:
+            action["risky"] = _action_line(entry["risky"], "Action warning", ACTION_WARNING_CHARS)
+        actions.append(action)
+    return actions
+
+
+def action_definition(action):
+    """Only these authored fields count towards cover refresh."""
+    return {key: action[key] for key in ("id", "text", "owner", "risky") if key in action}
+
+
+def shown_action(action):
+    return dict(action_definition(action), open=action.get("open"), runs=action.get("runs", []))
+
+
+def cover_actions(db, definitions, previous):
+    """Check the new owners and carry forward only the run state for each retained ID."""
+    by_id = {action["id"]: action for action in previous}
+    actions = []
+    for definition in definitions:
+        if not db.execute("SELECT 1 FROM actors WHERE id=? AND kind='agent' AND enabled=1",
+                          (definition["owner"],)).fetchone():
+            raise Refusal("INVALID_ARGUMENT", "Each cover action needs an enabled agent as owner")
+        old = by_id.get(definition["id"], {})
+        action = dict(definition, open=old.get("open"), runs=old.get("runs", []))
+        if old.get("superseded"):
+            action["superseded"] = old["superseded"]
+        actions.append(action)
+    return actions
+
+
 def _payload(value):
     """The payload as written: its words, its message, its link and kind or None, and done_by, the owner's reply its
     writer names as the word that made it done, or None. Core checks done_by and adds the message's sequence and Done."""
@@ -137,11 +196,11 @@ def written(args):
     """The fields a write sets, validated: {field: value}, each present field set (None or [] clears it). Done is
     refused wherever it is named, and a write names at least one field."""
     if not isinstance(args, dict) or not args:
-        raise Refusal("INVALID_ARGUMENT", "A cover write sets its nature or sets or clears stands, waiting, hero, payload or sections")
+        raise Refusal("INVALID_ARGUMENT", "A cover write sets its nature or sets or clears stands, waiting, actions, hero, payload or sections")
     if "done" in args:
         raise Refusal("DONE_BY_OWNER", DONE_REFUSED)
     if set(args) - set(FIELDS):
-        raise Refusal("INVALID_ARGUMENT", "A cover holds nature, stands, waiting, hero, payload and sections")
+        raise Refusal("INVALID_ARGUMENT", "A cover holds nature, stands, waiting, actions, hero, payload and sections")
     fields = {}
     if "nature" in args:
         fields["nature"] = cover_nature(args["nature"])
@@ -165,6 +224,8 @@ def written(args):
             raise Refusal("INVALID_ARGUMENT", "Too many chart Ask references")
     if "waiting" in args:
         fields["waiting"] = _waiting(args["waiting"])
+    if "actions" in args:
+        fields["actions"] = _actions(args["actions"])
     if "hero_from" in args:
         source = args["hero_from"]
         fields["hero_from"] = None if source is None else _identifier(source, "hero_from")
@@ -235,6 +296,8 @@ def section_written_times(db, message_id, value):
 def changed_cover_fields(before, after):
     """Names of fields that differ after normalization, including individual sections."""
     changed = [key for key in ("stands", "waiting", "payload") if before.get(key, EMPTY_COVER[key]) != after.get(key, EMPTY_COVER[key])]
+    if before.get("actions") != after.get("actions"):
+        changed.append("actions")
     if before.get("hero") != after.get("hero"):
         changed.append("hero")
     if "stands" not in changed and before.get("chart_asks") != after.get("chart_asks"):
@@ -247,7 +310,8 @@ def changed_cover_fields(before, after):
 
 
 def has_cover_words(value):
-    return bool(value["stands"] or value["waiting"] or value["payload"] or value.get("hero") or value.get("sections"))
+    return bool(value["stands"] or value["waiting"] or value["payload"] or value.get("hero") or value.get("sections")
+                or value.get("actions"))
 
 
 def owners_word(db, owner, message_id, done_by):
@@ -382,6 +446,8 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
             wait["answer_revision"] = answer[0] if answer else 0
     cover = {"stands": value["stands"], "waiting": waiting,
              "payload": dict(payload) if payload is not None else None, "by": by, "at_ms": at_ms, "owner": owner}
+    if value.get("actions"):
+        cover["actions"] = [shown_action(action) for action in value["actions"]]
     if closed_asks:
         cover["closed_asks"] = closed_asks
     chart_asks, release_by_workspace = [], {}

@@ -2,6 +2,7 @@ import { EditorRegistry } from './app-session.mjs';
 import { Editor } from './editor.mjs';
 import { checkedView } from './freshness.mjs';
 import { InlineComposer } from './inline-composer.mjs';
+import { SendHistory } from './send-history.mjs';
 import { openJournal } from './journal.mjs';
 import { conversationReadThrough } from './sheet-dossier.mjs';
 import { pencilShortcut } from './pencil-keys.mjs';
@@ -74,8 +75,10 @@ export class OutcomePencil {
     const fallback = { topic: { id: workspace.id, title: workspace.title }, editors: { reply: empty } };
     const registry = editor => editor === empty ? null : this.registry;
     const readThrough = conversationReadThrough(api, bootstrap);
+    const sendHistory = new SendHistory({ instanceId, actor: bootstrap.actor,
+      epoch: () => (this.registry?.runtime.current ?? bootstrap.authority)?.authority_epoch, storage: () => localStorage });
     const composer = new InlineComposer({
-      instanceId,
+      instanceId, sendHistory,
       search: this.search,
       ...this.starCallbacks,
       conversation: { api, bootstrap, workspaceId: workspace.id, sourceTopicId: topicId ?? workspace.id,
