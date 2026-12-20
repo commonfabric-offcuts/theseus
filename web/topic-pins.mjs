@@ -1,29 +1,71 @@
 import { coverOf, coverSheet } from './dossier-cover.mjs';
 import { checkedView, readFailure } from './freshness.mjs';
 import { glyph } from './glyphs.mjs';
+import { paintThumb } from './image-pick.mjs';
 import { paintByline } from './message-attribution.mjs';
 import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 
-const keyFor = (id, kind) => JSON.stringify([id, kind]);
+const keyFor = (id, kind, attachmentId) => JSON.stringify([id, kind, attachmentId]);
+const pinKey = pin => keyFor(pin.id, pin.kind, pin.attachment_id);
+const direct = pin => pin.kind === 'page' || pin.kind === 'picture';
+
+function pinTarget(topic_id, pin) {
+  if (pin.kind === 'page') return { topic_id, item_id: pin.id };
+  return { topic_id, message_id: pin.id, ...(pin.kind === 'picture' && { attachment_id: pin.attachment_id }) };
+}
+
+function pinChoice(pin, pinned, change) {
+  return { key: 'pin-' + pin.kind, label: pinned ? 'Unpin' : 'Pin to top',
+    glyph: pinned ? 'unpin' : 'pin', act: () => change(pin, !pinned) };
+}
+
+async function writePin(send, topicId, pin, pinned) {
+  const receipt = await send(pinTarget(topicId, pin), { kind: pin.kind, pinned });
+  if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The pin change could not be confirmed.');
+}
+
+// A phone's picture page has no topic list. Read just the verified message's
+// bounded Pins summary when opening its menu, including after stepping pictures.
+export async function picturePagePin({ source, attachment }, { view, send }, current) {
+  const topicId = source.topic_id;
+  const pin = { kind: 'picture', id: source.source_ref.id, attachment_id: attachment.id };
+  const answer = await view('topic_pins', { topic_id: topicId });
+  if (!current() || answer.topic_id !== topicId || !Array.isArray(answer.pins)) return null;
+  return pinChoice(pin, answer.pins.some(row => pinKey(row) === pinKey(pin)),
+    (item, pinned) => current() && writePin(send, topicId, item, pinned));
+}
+
 const INITIAL_ROWS = 5;
 const replyCount = count => (count ?? 0) + (count === 1 ? ' reply' : ' replies');
 const footerText = count => (count > 0 ? replyCount(count) + ' · ' : '') + 'Open in topic ›';
 const topicChanges = new Set(['acts', 'topic', 'dossier_move', 'whisper', 'source_cover']);
-const summaryChanges = new Set([...topicChanges, 'delivery', 'mark', 'edit', 'removal', 'withdrawal']);
+const summaryChanges = new Set([...topicChanges, 'delivery', 'mark', 'edit', 'removal', 'withdrawal',
+  'memory', 'workspace', 'file_carriers', 'edit_session']);
 const lostContent = new Set(['whisper', 'removal', 'withdrawal', 'dossier_move']);
 const panelChanges = new Set([...lostContent, ...topicChanges, 'edit']);
 
 export class TopicPins {
   constructor({ host, topicId, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview = openMessage,
-    center, see, onScreen, active, run, focusFeed, hold = paint => paint() }) {
+    openPicture, openPage, thumbnail, center, see, onScreen, active, run, focusFeed, hold = paint => paint() }) {
     Object.assign(this, { host, topicId, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview,
-      center, see, onScreen, active, run, focusFeed, hold });
+      openPicture, openPage, thumbnail, center, see, onScreen, active, run, focusFeed, hold });
     this.doc = host.ownerDocument;
     this.rows = new Map();
     this.pending = new Set();
     this.abort = new AbortController();
+    const win = this.doc.defaultView;
+    if (win?.IntersectionObserver) {
+      this.visible = new win.IntersectionObserver(entries => {
+        for (const entry of entries) if (entry.isIntersecting) {
+          this.visible.unobserve(entry.target);
+          entry.target.loadThumbnail?.();
+        }
+      });
+    }
+    // An image page may change private pins while this topic is in the back/forward cache.
+    win?.addEventListener?.('pageshow', event => { if (event.persisted) void this.refresh(); }, { signal: this.abort.signal });
     this.header = this.node('h2', 'topic-pins-heading');
     this.list = this.node('div', 'topic-pins-list');
     this.more = this.button('', async () => { this.expanded = !this.expanded; this.paint(); });
@@ -53,14 +95,15 @@ export class TopicPins {
 
   dispose() {
     this.abort.abort();
+    this.visible?.disconnect();
     clearTimeout(this.timer);
     this.host.hidden = true;
     this.host.replaceChildren();
     this.rows.clear();
   }
 
-  schedule() {
-    if (!this.started || (!this.rows.size && !this.hasTrashedPins) || this.timer || this.abort.signal.aborted) return;
+  schedule(force = false) {
+    if (!this.started || (!force && !this.rows.size && !this.hasTrashedPins) || this.timer || this.abort.signal.aborted) return;
     this.timer = setTimeout(() => { this.timer = null; void this.refresh(); }, 160);
   }
 
@@ -82,7 +125,8 @@ export class TopicPins {
         row.panel.replaceChildren();
       }
     }
-    this.schedule();
+    // A page can return from Trash or the last picture from an edit hold.
+    this.schedule(!item || item.resource_kind === 'memory' || item.resource_kind === 'edit_session');
   }
 
   async view(name, args, readClass, current = this.current) {
@@ -101,17 +145,35 @@ export class TopicPins {
       if (!answer) return false;
       if (!Array.isArray(answer.pins)) throw Error('Pins could not be read.');
       this.hasTrashedPins = answer.has_trashed_pins === true;
+      const focus = this.doc.activeElement;
+      const before = [...this.rows.values()].filter(row => !row.host.hidden);
+      const focused = before.findIndex(row => row.host.contains(focus));
       const next = new Map();
       for (const pin of answer.pins) {
-        const key = keyFor(pin.id, pin.kind);
+        const key = pinKey(pin);
         const row = this.rows.get(key) ?? this.makeRow(pin);
         if (row.pin.moved !== pin.moved || row.pin.root_id !== pin.root_id) this.close(row);
         row.pin = pin;
         next.set(key, row);
       }
-      for (const [key, row] of this.rows) if (!next.has(key)) { this.close(row); row.host.remove(); }
+      for (const [key, row] of this.rows) if (!next.has(key)) {
+        if (row.thumb) this.visible?.unobserve(row.thumb);
+        this.close(row);
+        row.host.remove();
+      }
       this.rows = next;
       this.paint();
+      if (focused >= 0 && (!before[focused].host.isConnected || before[focused].host.hidden)) {
+        const shown = [...next.values()].filter(row => !row.host.hidden);
+        const neighbor = shown[Math.min(focused, shown.length - 1)];
+        if (neighbor) neighbor.button.focus({ preventScroll: true });
+        else this.focusFeed?.();
+      } else if (focused >= 0 && focus.isConnected && this.doc.activeElement !== focus) {
+        focus.focus({ preventScroll: true });
+      } else if (focus === this.more && this.more.hidden) {
+        if (next.size) [...next.values()].at(-1).button.focus({ preventScroll: true });
+        else this.focusFeed?.();
+      }
       for (const row of next.values()) if (row.open && row.refreshPanel) {
         row.refreshPanel = false;
         const opened = row.open;
@@ -138,18 +200,33 @@ export class TopicPins {
       const pinned = this.rows.has(keyFor(item.id, kind));
       const label = !pinned ? title : kind === 'message' ? 'Unpin' : 'Unpin ' + title.toLowerCase();
       return { key: 'pin-' + kind, label, glyph: pinned ? 'unpin' : 'pin',
-        act: () => this.run(() => this.set(item.id, kind, !pinned)) };
+        act: () => this.run(() => this.set({ id: item.id, kind }, !pinned)) };
     });
   }
 
-  async set(id, kind, pinned) {
-    const key = keyFor(id, kind);
-    if (!this.current() || this.pending.has(key)) return;
+  pictureItems({ source_ref, attachment, topic_id }) {
+    if (topic_id !== this.topicId || source_ref?.kind !== 'message' || !source_ref.id || !attachment?.id || attachment.removal) return [];
+    return this.directItems({ kind: 'picture', id: source_ref.id, attachment_id: attachment.id });
+  }
+
+  pageItems(id, scope, workspace) {
+    if (!id || !(scope?.kind === 'topic' && scope.id === this.topicId ||
+        scope?.kind === 'workspace' && scope.id === workspace)) return [];
+    return this.directItems({ kind: 'page', id });
+  }
+
+  directItems(pin) {
+    if (!this.current() || this.abort.signal.aborted) return [];
+    return [pinChoice(pin, this.rows.has(pinKey(pin)), (item, pinned) => this.run(() => this.set(item, pinned)))];
+  }
+
+  async set(pin, pinned) {
+    const key = pinKey(pin);
+    if (!this.current() || this.abort.signal.aborted || this.pending.has(key)) return;
     this.pending.add(key);
     try {
-      const receipt = await this.send({ topic_id: this.topicId, message_id: id }, { kind, pinned });
+      await writePin(this.send, this.topicId, pin, pinned);
       if (!this.current()) return;
-      if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The pin change could not be confirmed.');
       await this.loading;
       const confirmed = await (this.started ? this.refresh() : this.start());
       if (!confirmed && this.current()) throw Error('The pin change is saved. Reopen the topic to update its Pins.');
@@ -167,7 +244,14 @@ export class TopicPins {
     row.title = this.node('span', 'topic-pin-title');
     row.unread = this.node('span', 'topic-pin-unread');
     row.kind = this.node('span', 'topic-pin-kind');
-    open.append(glyph('pin', this.doc), row.title, row.unread, row.kind);
+    open.append(glyph('pin', this.doc));
+    if (pin.kind === 'page') open.append(glyph('draft', this.doc));
+    if (pin.kind === 'picture') {
+      row.thumb = this.node('span', 'topic-pin-thumbnail');
+      row.thumb.setAttribute('aria-hidden', 'true');
+      open.append(row.thumb);
+    }
+    open.append(row.title, row.unread, row.kind);
     open.onkeydown = event => {
       if (event.key !== 'Delete' || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
@@ -185,6 +269,29 @@ export class TopicPins {
     return row;
   }
 
+  paintThumbnail(row, show) {
+    const { thumb, pin } = row;
+    const key = !pin.moved && pin.attachment && JSON.stringify([pin.source_ref, pin.attachment_id, pin.attachment.sha256]);
+    if (row.thumbKey !== key) {
+      this.visible?.unobserve(thumb);
+      thumb.replaceChildren(glyph('image', this.doc));
+      thumb.hidden = !key;
+      row.thumbKey = key;
+      thumb.loadThumbnail = null;
+    }
+    if (!key || !show || !this.thumbnail || thumb.loadThumbnail) return;
+    thumb.loadThumbnail = () => {
+      if (!this.current() || row.thumbKey !== key || !thumb.isConnected) return;
+      paintThumb(thumb, key, () => this.current() && this.thumbnail(pin), image => {
+        image.loading = 'lazy';
+        image.onerror = () => image.remove();
+        thumb.append(image);
+      }, { decorative: true, later: true });
+    };
+    if (this.visible) this.visible.observe(thumb);
+    else thumb.loadThumbnail();
+  }
+
   paint() {
     const rows = [...this.rows.values()];
     this.host.hidden = !rows.length;
@@ -198,7 +305,8 @@ export class TopicPins {
       const show = Boolean(this.expanded) || index < INITIAL_ROWS;
       if (!show && row.open) this.close(row);
       row.host.hidden = !show;
-      const label = pin.kind === 'dossier' ? 'Dossier' : pin.kind === 'cover' ? 'Cover card' :
+      const label = pin.kind === 'page' ? 'Page' : pin.kind === 'picture' ? 'Picture' :
+        pin.kind === 'dossier' ? 'Dossier' : pin.kind === 'cover' ? 'Cover card' :
         'Message + ' + replyCount(pin.replies);
       if (row.footer) row.footer.textContent = footerText(pin.replies);
       row.title.textContent = pin.moved ? pin.destination ? 'Moved to ' + pin.destination.title + ' ›' : 'Moved' :
@@ -210,23 +318,15 @@ export class TopicPins {
       row.button.setAttribute('aria-label', [row.title.textContent, row.unread.textContent, row.kind.textContent].filter(Boolean).join(', '));
       row.host.toggleAttribute('data-dimmed', pin.moved || pin.dimmed);
       row.button.setAttribute('aria-disabled', String(Boolean(pin.moved && !pin.destination)));
-      if (pin.moved) row.button.removeAttribute('aria-expanded');
+      if (pin.moved || direct(pin)) row.button.removeAttribute('aria-expanded');
       else row.button.setAttribute('aria-expanded', String(Boolean(row.open)));
       if (this.list.children[index] !== row.host) this.list.insertBefore(row.host, this.list.children[index] ?? null);
+      if (row.thumb) this.paintThumbnail(row, show);
     }
   }
 
-  async unpin(row) {
-    const focused = row.host.contains(this.doc.activeElement);
-    const rows = [...this.rows.values()].filter(candidate => !candidate.host.hidden);
-    const index = rows.indexOf(row);
-    await this.set(row.pin.id, row.pin.kind, false);
-    if (focused && !row.host.isConnected) {
-      const next = rows[index + 1]?.button ?? rows[index - 1]?.button;
-      if (next?.isConnected && !next.closest('[hidden]')) next.focus();
-      else if (!this.more.hidden) this.more.focus();
-      else this.focusFeed?.();
-    }
+  unpin(row) {
+    return this.set(row.pin, false);
   }
 
   close(row) {
@@ -243,9 +343,18 @@ export class TopicPins {
   }
 
   async toggle(row) {
-    const pin = row.pin, key = keyFor(pin.id, pin.kind);
+    const pin = row.pin, key = pinKey(pin);
     const still = () => this.current() && this.rows.get(key) === row && !row.host.hidden;
     if (!still()) return;
+    if (pin.kind === 'page') return this.openPage(pin.id, row.button);
+    if (pin.kind === 'picture') {
+      if (pin.moved && !pin.destination) return;
+      // A moved pin exposes only the two IDs and readable destination.
+      // The viewer rechecks that message before showing the picture.
+      return this.openPicture({ topic_id: pin.moved ? pin.destination.id : this.topicId,
+        source_ref: { kind: 'message', id: pin.id }, attachment: pin.attachment ?? { id: pin.attachment_id },
+        useMessagePictures: true }, row.button);
+    }
     if (pin.moved) {
       if (pin.destination) await this.openTopic(pin.destination, pin.id, row.button);
       return;

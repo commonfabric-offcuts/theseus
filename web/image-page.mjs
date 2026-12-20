@@ -1,6 +1,8 @@
 import { imageDensity } from './image-view.mjs';
 import { attachmentMenuItems, verifiedImage } from './image-rail-menu.mjs';
 import { paintPictureStar } from './image-stars.mjs';
+import { menuDoor } from './menu-door.mjs';
+import { openMessageMenu } from './message-menu.mjs';
 import { imageUpdate } from './image-update.mjs';
 import { messageLink } from './links.mjs';
 import { messageWriter } from './message-attribution.mjs';
@@ -55,6 +57,7 @@ export class ImagePage {
   }
   dispose() {
     ++this.serial;
+    this.closePictureMenu();
     this.resize?.disconnect();
     this.host.querySelector('.image-page-view img')?.removeAttribute('src');
     this.host.replaceChildren();
@@ -121,7 +124,8 @@ export class ImagePage {
       const notice = doc.createElement('span');
       notice.className = 'image-page-notice';
       notice.setAttribute('role', 'status');
-      this.addActions(actions, notice, media);
+      this.closePictureMenu();
+      this.addActions(actions, notice, media, frame);
       this.host.replaceChildren(actions, notice, frame);
       if (previousUrl) URL.revokeObjectURL(previousUrl);
       if (this.run.pictures.length > 1) {
@@ -150,7 +154,13 @@ export class ImagePage {
     }
   }
 
-  addActions(actions, status, media) {
+  closePictureMenu() {
+    this.menuRequest?.abort();
+    this.cancelHold?.();
+    this.menu?.close(false);
+  }
+
+  addActions(actions, status, media, frame) {
     const doc = actions.ownerDocument, win = doc.defaultView;
     const ref = this.ref, url = this.url;
     const active = () => this.current() && this.ref === ref && this.url === url;
@@ -164,6 +174,36 @@ export class ImagePage {
       actions.append(element);
       return element;
     };
+    if (this.handles.pagePin) {
+      const more = button('⋯');
+      more.setAttribute('aria-label', 'Picture actions');
+      more.setAttribute('aria-haspopup', 'menu');
+      const show = async at => {
+        this.menuRequest?.abort();
+        const request = this.menuRequest = new AbortController();
+        const cancel = event => {
+          if (event.type === 'pointerdown' || event.key === 'Escape') request.abort();
+        };
+        for (const type of ['pointerdown', 'keydown'])
+          doc.addEventListener(type, cancel, { capture: true, signal: request.signal });
+        const pin = await this.handles.pagePin(media, active).catch(() => null);
+        if (request.signal.aborted || !active()) return;
+        request.abort();
+        const items = attachmentMenuItems({ doc, inline: true, label: 'Image', read, address: () => win.location.href,
+          current: active, notice: report });
+        if (pin) items.unshift({ ...pin, act: async () => {
+          if (this.changingPin || !active()) return;
+          this.changingPin = true;
+          try { await pin.act(); report(pin.glyph === 'pin' ? 'Pinned to top.' : 'Unpinned.'); }
+          catch (error) { report(error); }
+          finally { this.changingPin = false; }
+        } });
+        this.menu = openMessageMenu({ anchor: more, at, label: 'Image', items, sheet: true,
+          requirePress: Boolean(at), doc, win });
+      };
+      more.onclick = () => show(null);
+      this.cancelHold = menuDoor(frame, () => active() ? frame : null, (_, at) => show(at));
+    }
     button('Copy image').onclick = () => copy.act();
     const star = button('☆ Star');
     star.className = 'picture-star';
