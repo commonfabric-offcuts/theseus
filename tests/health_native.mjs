@@ -15,7 +15,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
   const healthPage = async (suffix, setup = {}) => { const p = await page(suffix, null, true, { url: facts.origin + '/?health', ...setup }); await ready(p); return p; };
   const readLink = p => p.evaluate(`(()=>{const a=document.getElementById('health-link'),s=getComputedStyle(a),b=a.getBoundingClientRect(),root=getComputedStyle(document.documentElement);
     const swatch=document.createElement('span');swatch.style.color='var(--alert)';document.body.append(swatch);const alert=getComputedStyle(swatch).color;swatch.remove();
-    return {text:a.textContent,red:a.classList.contains('red'),label:a.getAttribute('aria-label'),color:s.color,alert,edges:[s.borderLeftWidth,s.borderTopWidth],height:b.height,visible:b.width>0&&b.height>0}})()`);
+    return {text:a.textContent,red:a.classList.contains('red'),label:a.getAttribute('aria-label'),color:getComputedStyle(a,'::after').backgroundColor,alert,edges:[s.borderLeftWidth,s.borderTopWidth],height:b.height,visible:b.width>0&&b.height>0}})()`);
   const readPage = p => p.evaluate(`(()=>{const top=document.querySelector('.health-top');const lines=[...document.querySelectorAll('.health-line')];
     return {top:top?[...top.querySelectorAll('p')].map(n=>n.textContent):null,bad:top?.classList.contains('health-bad')??null,
       lines:lines.map(d=>({key:d.dataset.key,bad:d.classList.contains('bad'),summary:d.querySelector('summary').textContent,details:[...d.querySelectorAll('p')].map(n=>n.textContent)}))}})()`);
@@ -254,14 +254,14 @@ export async function healthChecks({ check, page, until, control, view, facts, s
   // drawer on a phone). Lit, it keeps the alert colour there and opens Health, at every phone width and a laptop, in
   // light and dark. It needs the runner the fixture starts in "the link is quiet while nothing is red": run alone, run
   // that case with it.
-  await check('health lit at the foot of the side rail, below its last section, keeps the alert colour and opens Health, at 320, 375, 390 and a laptop, light and dark', async () => {
+  await check('health lights Settings at the foot of the side rail and its link in the dialog, at 320, 375, 390 and a laptop, light and dark', async () => {
     const sizes = [['320', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true }], ['375', { width: 375, height: 812, deviceScaleFactor: 2, mobile: true }],
       ['390', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }], ['laptop', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }]];
     // Where the link is, read from the page as drawn: in the rail, the last of the three under the workspace name, and
     // below everything else on show there.
-    const placed = p => p.evaluate(`(()=>{const a=document.getElementById('health-link'),foot=a.parentElement,rail=document.getElementById('rail'),shown=e=>e.getClientRects().length>0;
+    const placed = p => p.evaluate(`(()=>{const a=document.getElementById('settings-open'),foot=a.parentElement,rail=document.getElementById('rail'),shown=e=>e.getClientRects().length>0;
       const others=[...rail.children].filter(e=>e!==foot&&shown(e)),top=foot.getBoundingClientRect().top;
-      return {inRail:foot.parentElement===rail,last:foot.lastElementChild===a,afterName:Boolean(foot.querySelector('#instance-label ~ #health-link')),
+      return {inRail:foot.parentElement===rail,last:foot.lastElementChild===a,afterName:Boolean(foot.querySelector('#instance-label ~ #settings-open')),
         below:others.length>0&&others.every(e=>top>=e.getBoundingClientRect().bottom-0.5),order:[...rail.children].filter(shown).map(e=>e.id||e.classList[0])}})()`);
     await control({ method: 'health', action: 'fail', count: 3, reason: 'deadline' });
     const seen = [];
@@ -289,9 +289,13 @@ export async function healthChecks({ check, page, until, control, view, facts, s
             await until(() => quiet(p, "document.getElementById('rail').classList.contains('open')"), `${where}: "☰ Outcomes" opens the drawer`);
           }
           const lit = await until(async () => { const l = await readLink(p); return l.red && l; }, `${where}: the link is lit`);
-          await p.evaluate("document.getElementById('health-link').scrollIntoView({block:'center'})");
+          await p.evaluate("document.getElementById('settings-open').scrollIntoView({block:'center'})");
+          assert.equal(await p.evaluate("document.getElementById('settings-open').classList.contains('red')"), true);
           await shot(p, `health-foot-${width}-${theme}`);
           const at = await placed(p);
+          await press('#settings-open');
+          await until(() => quiet(p, "document.getElementById('settings-dialog').open"), 'Settings opens');
+          await p.evaluate("document.getElementById('health-link').scrollIntoView({block:'center'})");
           await press('#health-link');
           await until(() => quiet(p, `location.search === '?health' && document.body.dataset.ready === 'true' && document.getElementById('health-link').getAttribute('aria-current') === 'page'`),
             `${where}: a press opens Health, which marks its link as the page`);
@@ -299,7 +303,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
           // Health itself, a page with no rail: the foot at its end.
           await p.evaluate('scrollTo(0, document.documentElement.scrollHeight)');
           await shot(p, `health-page-${width}-${theme}`);
-          const end = await p.evaluate(`(()=>{const foot=document.getElementById('health-link').parentElement,main=document.querySelector('main'),shown=e=>e.getClientRects().length>0;
+          const end = await p.evaluate(`(()=>{const foot=document.getElementById('settings-open').parentElement,main=document.querySelector('main'),shown=e=>e.getClientRects().length>0;
             return {inMain:foot.parentElement===main,last:[...main.children].filter(shown).at(-1)===foot}})()`);
           seen.push({ where, lit, at, there, end, errors: p.errors });
           await p.close();

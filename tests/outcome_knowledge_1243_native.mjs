@@ -107,15 +107,19 @@ try {
           assert.equal(await panel.locator('.topic-wiki-choice').count(), 4);
           await assertKnowledgeWidth(page, 'Regular');
           if (!phone) {
-            await page.locator('#rail .rail-prefs > summary').click();
+            await page.locator('#settings-open').click();
+            await page.locator('#settings-dialog [data-section="Side rail"]').click();
             const spacing = page.getByRole('group', { name: 'Rail spacing' });
             await spacing.getByRole('button', { name: 'Compact', exact: true }).click();
+            await page.keyboard.press('Escape');
             await assertKnowledgeWidth(page, 'Compact');
             const resize = page.getByRole('separator', { name: 'Rail width' });
             await resize.press('ArrowRight');
             await assertKnowledgeWidth(page, 'Custom width');
             await resize.dblclick({ position: { x: 2, y: 20 } });
+            await page.locator('#settings-open').click();
             await spacing.getByRole('button', { name: 'Regular', exact: true }).click();
+            await page.keyboard.press('Escape');
           }
           await panel.getByRole('button', { name: /New wiki/ }).waitFor();
           const boxes = panel.locator('.knowledge-resources');

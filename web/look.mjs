@@ -1,4 +1,4 @@
-// The look of the surfaces on this device (designer prototype), in Prefs at the rail's foot. Each is kept
+// The look of the surfaces on this device (designer prototype), in Settings. Each is kept
 // in localStorage (with no storage it holds for the page) and set as a data attribute on <html>:
 // - Bookends | Paper | Black (data-look; look.css), with independent agent pills and cards.
 // - Highlight: the same position in the palette for the chosen pill style.
@@ -92,11 +92,11 @@ const paint = s => {
   });
   s.el?.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.value === s.value)));
 };
-// An in-place move copies the footer without listeners. Move the original
+// An in-place move copies the dialog without listeners. Move the original
 // controls into their new rows and discard the inert copies.
 function mount() {
   if (SWITCHES.every(s => s.el?.isConnected)) return;
-  const foot = document.querySelector('.rail-foot');
+  const foot = document.querySelector('#settings-dialog') ?? document.querySelector('.rail-foot');
   if (!foot) return;
   for (const s of SWITCHES) {
     const row = s.attr === 'lightColour' ? 'pointerLight' : s.attr;
