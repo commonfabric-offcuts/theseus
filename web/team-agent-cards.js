@@ -216,7 +216,7 @@ export class TeamCardViews {
     if (entry && this.retiring.get(actor) === entry.card) return this.register(page, row, entry);
     const name = page.identityName?.(row) ?? actorName(row);
     const color = page.color(actor, row.kind === 'person' ? 'human' : 'agent');
-    const waiting = !page.topicAgents?.topicId && page.waitSummary?.(actor);
+    const waiting = page.workspaceWaits && page.waitSummary(actor);
     const signature = cardSignature(row, page, name, color, waiting);
     const mode = JSON.stringify([page.workspace, page.topicAgents?.topicId, row.kind, row.seat_state === 'ended',
       Boolean(row.retired), Boolean(page.send)]);
@@ -274,7 +274,7 @@ export class TeamCardViews {
       card.dataset.cardLook = 'agent';
       const title = element(doc, 'h2', 'person-pill');
       title.append(page.button(row, 'agent', name, event => {
-        if (page.topicRoster && (event.metaKey || event.ctrlKey)) {
+        if (page.topicAgents?.topicId && (event.metaKey || event.ctrlKey)) {
           const href = routeHref({ kind: 'conversation', id: page.workspace, member: actor });
           this.win.open(href, '_blank', 'noopener,noreferrer');
           return;
@@ -297,7 +297,7 @@ export class TeamCardViews {
     entry.dot.dataset.teamIdentity = actor;
     entry.dot.dataset.teamIdentityKind = row.kind === 'person' ? 'human' : 'agent';
     card.append(header);
-    if (page.topicAgents?.topicId) {
+    if (page.topicAgents?.topicId && !page.workspaceWaits) {
       entry.waitHost = element(doc, 'section', 'agent-card-waits');
       entry.waitHost.hidden = true;
     }

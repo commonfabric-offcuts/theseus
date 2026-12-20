@@ -9,8 +9,8 @@ const node = (doc, tag, cls, text) => {
 // The directory already names agents across the instance. Outside cards only
 // use those names, and never read the agents' scopes, holds or prompt state.
 export class TeamAdditions {
-  constructor({ host, workspace, read, reload, add, current, focusMember, focusScope, exclude = () => false }) {
-    Object.assign(this, { workspace, read, reload, add, current, focusMember, focusScope, exclude, doc: host.ownerDocument });
+  constructor({ host, workspace, read, reload, add, current, focusMember, exclude = () => false }) {
+    Object.assign(this, { workspace, read, reload, add, current, focusMember, exclude, doc: host.ownerDocument });
     this.attempts = new Map();
     this.pending = new Set();
     this.confirmed = new Map();
@@ -31,17 +31,6 @@ export class TeamAdditions {
     host.append(this.section, this.notice);
   }
 
-  show(outside) {
-    const open = Boolean(outside && this.snapshot);
-    this.section.hidden = !open;
-    if (open === Boolean(this.directory)) return;
-    this.directory = open ? { rows: new Map(), next: null } : null;
-    this.grid.replaceChildren();
-    this.note.textContent = '';
-    this.more.hidden = true;
-    if (open) void this.next();
-  }
-
   focus() {
     if (this.section.hidden) return;
     this.heading.focus({ preventScroll: true });
@@ -49,18 +38,32 @@ export class TeamAdditions {
   }
 
   paint(snapshot) {
+    const changed = this.snapshot?.directory_agents !== snapshot?.directory_agents;
     this.snapshot = Number.isSafeInteger(snapshot?.workspace_revision) ? snapshot : null;
+    this.section.hidden = !this.snapshot;
+    if (!this.snapshot || changed) {
+      // Discard any in-flight page along with its cursor. Ordinary team
+      // updates keep the directory pages the reader has already opened.
+      this.directory = null;
+      this.grid.replaceChildren();
+      this.note.textContent = '';
+      this.more.hidden = true;
+    }
     if (!this.snapshot) {
-      this.show(false);
-      this.notice.textContent = '';
+      this.heading.textContent = this.notice.textContent = '';
       return;
     }
     const current = snapshot.items.filter(row => row.kind !== 'person' && row.enabled !== false && row.seat_state !== 'ended').length;
     const count = Number.isSafeInteger(snapshot.directory_agents) ? Math.max(0, snapshot.directory_agents - current) : null;
-    this.heading.textContent = count === null ? 'Outside this team' : `Outside this team · ${count}`;
+    const label = snapshot.title ? `Not on ${snapshot.title}'s team` : 'Outside this team';
+    this.heading.textContent = count === null ? label : `${label} · ${count}`;
     for (const [id, version] of this.confirmed) if (snapshot.workspace_revision >= version) this.confirmed.delete(id);
     for (const row of snapshot.items) this.attempts.delete(row.actor_id);
-    this.paintCards();
+    if (this.directory) this.paintCards();
+    else {
+      this.directory = { rows: new Map(), next: null };
+      void this.next();
+    }
   }
 
   async next() {
@@ -91,7 +94,7 @@ export class TeamAdditions {
       this.more.textContent = 'More agents';
       if (this.doc.activeElement === this.more) {
         const first = [...this.grid.querySelectorAll('[data-outside-actor]')].find(card => added.has(card.dataset.outsideActor));
-        (first?.querySelector('button:not([hidden])') ?? first ?? (directory.next === null ? this.focusScope() : this.more))?.focus();
+        (first?.querySelector('button:not([hidden])') ?? first ?? (directory.next === null ? this.heading : this.more))?.focus();
       }
       this.more.hidden = directory.next === null;
     } catch (error) {
@@ -117,7 +120,7 @@ export class TeamAdditions {
     if (focused) {
       const card = cards.find(card => card.element.dataset.outsideActor === focused);
       const target = card ? active.dataset.addActor && !card.button.hidden ? card.button : card.element
-        : this.focusMember(focused) ?? this.focusScope();
+        : this.focusMember(focused) ?? this.heading;
       target?.focus({ preventScroll: Boolean(card) });
     }
     if (!this.directory.pending && !this.directory.failed) {

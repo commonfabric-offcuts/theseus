@@ -19,9 +19,73 @@ test('the Team URL round trips without reusing the outcome route', () => {
 });
 
 test('the Team header counts agents and visible managed seats', () => {
-  assert.equal(teamSummary({owner_id:'owner', hosted_seats:{in_use:4,limit:8}, items:[
+  assert.deepEqual(teamSummary({owner_id:'owner', hosted_seats:{in_use:4,limit:8}, items:[
     {actor_id:'owner', kind:'person', name:'Tony'}, {actor_id:'one',kind:'hosted'}, {actor_id:'two',kind:'mac'},
-  ]}), '2 agents and Tony · 4 of 8 hosted seats in use');
+  ]}), { team: '2 agents and Tony', seats: '4 of 8 hosted seats in use' });
+});
+
+test('Conversation shows the whole team and a separate, addable directory across filters', async () => {
+  const doc = miniDocument();
+  const host = Object.assign(doc.byId('team'), { ownerDocument: doc });
+  const reads = [], adds = [];
+  const answer = { title: 'Release work', workspace_id: 'w1', topic_id: 'conversation', owner_id: 'owner',
+    coordinator_id: 'one', hosted_seats: { in_use: 1, limit: 8 }, workspace_revision: 1,
+    may_add_members: true, directory_agents: 2, items: [
+      { actor_id: 'owner', kind: 'person', name: 'Tony' }, { actor_id: 'one', kind: 'hosted', name: 'Builder' },
+    ] };
+  const page = new TeamPage({ host, workspace: 'w1', topicAgents: { topicId: 'conversation', back() {} },
+    read: async (view, args) => {
+      reads.push([view, args]);
+      if (view === 'workspace_team') return structuredClone(answer);
+      assert.equal(view, 'actors');
+      return { items: [{ id: 'one', kind: 'agent' }, { id: 'two', name: 'Editor', kind: 'agent' }], next_cursor: null };
+    },
+    add: async (actor, revision, operation_id) => {
+      adds.push([actor, revision]);
+      answer.items.push({ actor_id: actor, name: 'Editor', kind: 'mac' });
+      answer.workspace_revision++;
+      return { operation_id, recorded: true, status: 'committed',
+        result: { actor_id: actor, workspace_id: 'w1', present: true, version: 2 } };
+    }, reload: () => page.load() });
+  page.grid.contains = page.additions.grid.contains = () => false;
+  const visible = () => page.grid.children.map(card => card.dataset.teamActor);
+  assert.equal(await page.load(), true);
+  assert.deepEqual(reads, [['workspace_team', { workspace_id: 'w1', directory_count: true, workspace_waits: true }],
+    ['actors', { kind: 'agent', with_runtime: true }]]);
+  assert.equal(page.topicRoster, undefined);
+  assert.equal(page.heading.textContent, 'Release work team · 1 agent and Tony');
+  assert.equal(page.explanation.textContent, 'The conversation follows the team · Builder answers here; the others answer when named');
+  assert.equal(page.filterBar.hidden, false);
+  assert.deepEqual(visible(), ['one', 'owner']);
+  page.filterButtons[2].listeners.click();
+  assert.deepEqual(visible(), []);
+  assert.equal(page.additions.section.hidden, false);
+  assert.equal(page.additions.heading.textContent, "Not on Release work's team · 1");
+  assert.deepEqual(page.additions.grid.children.map(card => card.dataset.outsideActor), ['two']);
+  answer.coordinator_id = null;
+  await page.additions.join({ id: 'two', name: 'Editor' });
+  assert.deepEqual(adds, [['two', 1]]);
+  assert.deepEqual(visible(), ['two']);
+  assert.equal(page.heading.textContent, 'Release work team · 2 agents and Tony');
+  assert.equal(page.explanation.textContent, 'The conversation follows the team · Name an agent to get an answer');
+  assert.equal(page.additions.heading.textContent, "Not on Release work's team · 0");
+  assert.equal(page.additions.grid.children.length, 0);
+  assert.equal(reads.length, 3);
+  answer.coordinator_id = 'owner';
+  await page.load();
+  assert.equal(page.explanation.textContent, 'The conversation follows the team · Tony answers here; the others answer when named');
+  answer.owner_id = 'one';
+  answer.directory_agents++;
+  await page.load();
+  assert.equal(page.heading.textContent, 'Release work team · 2 agents including Builder (owner)');
+  assert.equal(reads.filter(([name]) => name === 'actors').length, 2, 'a changed directory count refreshes only the first page');
+  assert.equal(reads.at(-1)[1].cursor, undefined);
+  page.read = async () => { throw Object.assign(Error('Access denied'), { code: 'FORBIDDEN' }); };
+  assert.equal(await page.load(), false);
+  assert.equal(page.heading.textContent, '');
+  assert.equal(page.additions.section.hidden, true);
+  assert.equal(page.additions.heading.textContent, '');
+  assert.equal(page.grid.children.length, 0);
 });
 
 test('Team shows the owner first, then sorts cards by the displayed name', () => {
@@ -77,7 +141,7 @@ test('the Retired filter keeps the old identity separate from its replacement', 
   assert.deepEqual(teamFilterRows([historic, replacement], 'retired'), [historic]);
 });
 
-test('returning to This team refreshes Retired only when its cached roster is stale', async () => {
+test('returning from Everyone refreshes Retired only when its cached roster is stale', async () => {
   const doc = miniDocument();
   const host = Object.assign(doc.byId('team'), { ownerDocument: doc });
   const retiredReads = [];
@@ -103,17 +167,17 @@ test('returning to This team refreshes Retired only when its cached roster is st
   await Promise.resolve();
   assert.deepEqual(visible(), ['formerly-retired']);
 
-  team.allAgents.onclick();
+  team.filterButtons[0].listeners.click();
   revision = '2/0';
   assert.equal(await team.load(), true);
-  assert.equal(retiredReads.length, 1, 'an All agents refresh leaves the Retired roster alone');
-  team.thisTeam.onclick();
+  assert.equal(retiredReads.length, 1, 'an Everyone refresh leaves the Retired roster alone');
+  retired.listeners.click();
   await Promise.resolve();
   assert.deepEqual(visible(), ['formerly-retired', 'newly-retired']);
   assert.deepEqual(retiredReads, [{ workspace_id: 'w1' }, { workspace_id: 'w1' }]);
 
-  team.allAgents.onclick();
-  team.thisTeam.onclick();
+  team.filterButtons[0].listeners.click();
+  retired.listeners.click();
   assert.equal(retiredReads.length, 2, 'an unchanged revision keeps its cached roster');
 });
 
