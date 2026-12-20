@@ -254,7 +254,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
   // drawer on a phone). Lit, it keeps the alert colour there and opens Health, at every phone width and a laptop, in
   // light and dark. It needs the runner the fixture starts in "the link is quiet while nothing is red": run alone, run
   // that case with it.
-  await check('health lights Settings at the foot of the side rail and its link in the dialog, at 320, 375, 390 and a laptop, light and dark', async () => {
+  await check('health lit at the foot of the side rail lights Settings and its link in the dialog, at 320, 375, 390 and a laptop, light and dark', async () => {
     const sizes = [['320', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true }], ['375', { width: 375, height: 812, deviceScaleFactor: 2, mobile: true }],
       ['390', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }], ['laptop', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }]];
     // Where the link is, read from the page as drawn: in the rail, the last of the three under the workspace name, and

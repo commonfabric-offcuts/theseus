@@ -356,7 +356,7 @@
         <button type="button" data-section="Notifications"><span aria-hidden="true">◔</span>Notifications</button>
         <h3>This Theseus</h3>
         <a id="settings-people" hidden><span aria-hidden="true">☺</span>People</a>
-        <a id="health-link" class="health-link" href="?health">Health<span class="health-detail sr-only"> · checking</span></a>
+        <a id="health-link" class="health-link" href="?health">Health · checking</a>
       </nav>
       <div class="prefs-footer">Kept on this device: Appearance, Reading, Side rail, Gestures.
         <button type="button">Reset to defaults</button>
@@ -429,7 +429,10 @@
           <div class="pref-row" data-pref="notifications">
             <strong>Notifications</strong>
             <span id="pref-notifications"></span>
-            <span class="notification-choice"><b role="status"></b><button id="notify" type="button" hidden>Turn on</button></span>
+            <span class="notification-choice">
+              <b role="status"></b>
+              <button id="notify" type="button" hidden>Turn on notifications</button>
+            </span>
           </div>
         </section>
         <div class="settings-results" aria-live="polite" hidden></div>

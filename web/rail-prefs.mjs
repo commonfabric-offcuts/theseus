@@ -104,7 +104,17 @@ export function railPrefs(doc) {
     if (sections.some(button => button.dataset.section === last)) section = last;
   } catch { /* Page only. */ }
 
+  // Keep the Health anchor usable during startup. Once its own sidebar
+  // row is mounted, keep the live status alongside the visible name.
+  const health = panel.querySelector('#health-link');
+  const detail = doc.createElement('span');
+  detail.className = 'health-detail sr-only';
+  detail.textContent = health.textContent.slice('Health'.length);
+  health.replaceChildren('Health', detail);
+
   const notify = panel.querySelector('#notify');
+  notify.setAttribute('aria-label', notify.textContent);
+  notify.textContent = 'Turn on';
   let permission = () => undefined;
   function showPermission() {
     const value = permission();
