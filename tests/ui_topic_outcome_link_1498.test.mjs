@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { paintTopicOutcome } from '../web/topic-header-bar.mjs';
+import { returnIntent } from '../web/pane-keys.mjs';
 import { TopicNavigation } from '../web/topic-navigation.mjs';
 
 function header() {
@@ -47,6 +48,19 @@ test('1498 the provisional outcome becomes a link, keeping focus and plain title
   paint(null, 'Unavailable');
   assert.equal(host.querySelector('a'), null);
   assert.equal(host.text, 'Unavailable');
+});
+
+test('1498 Return on the outcome link stays native when its label draws the focus ring', () => {
+  const host = header();
+  paintTopicOutcome(host, 'w1', 'Garden', () => {});
+  const link = host.querySelector('a');
+  link.focus();
+  const doc = host.ownerDocument;
+  doc.querySelector = () => null;
+  link.closest = () => null;
+  link.matches = selector => selector.split(', ').includes('a.' + link.className + '[href]') && !!link.href;
+  const feed = doc.createElement('div');
+  assert.equal(returnIntent({ key: 'Enter', target: link }, doc, feed), null);
 });
 
 test('1498 modified, secondary and already handled clicks bypass in-app outcome navigation', () => {
