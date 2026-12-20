@@ -369,8 +369,16 @@ test('862 actual rail wiring provides shared Notebook owners and topic arrivals 
   const topicClosing={start(){assert.equal(calls.length,1,'rails are ready before recovery starts');closing.push(['start']);},send(...args){closing.push(['send',...args]);return 'kept';}};
   const newPersonMarker = 'theseus-new-person:reader';
   const env={shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},captureImageStar(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
+  const pin = { key: 'pin-page', label: 'Pin to top' };
+  let inTopic = false;
+  env.picturePinItems = () => [];
+  env.pagePinItems = (id, scope) => inTopic && id === 'p' && scope.id === 't' ? [pin] : [];
   appFunction('function readyRails(', '// A notification opens',env,'readyRails')('w');
   const ports=calls[0],choose=()=>{};assert.deepEqual(ports.notebookMenu(f.record,f.row,choose),[f.record,choose]);assert.equal(ports.topicMenuAction,env.runTopicMenuAction);
+  assert.equal(ports.picturePinItems, env.picturePinItems);
+  inTopic = true;
+  assert.deepEqual(ports.notebookMenu(f.record, f.row, choose), [pin, f.record, choose]);
+  assert.equal(ports.notebookMenu({ ...f.record, deleted: true }, f.row, choose).includes(pin), false);
   assert.equal(ports.floatStarredPage,env.floatStarredPage);
   assert.equal(ports.floatStarredDossier,env.floatStarredDossier);
   assert.equal(ports.railReadOrder,railReadOrder);
