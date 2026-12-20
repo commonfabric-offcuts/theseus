@@ -182,6 +182,23 @@ const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
 const TASK = /^\[([ xX])\][ \t]+/;
 const QUOTE = /^ {0,3}>[ \t]?(.*)$/;
+
+export const listIndentColumns = indent => indent.replace(/\t/g, '  ').length;
+
+export function listLineParts(text) {
+  const item = ITEM.exec(text);
+  if (!item) return null;
+  const [, indent, marker, words] = item, task = TASK.exec(words);
+  const afterMarker = text.length - words.length;
+  return { indent, marker, content: afterMarker + (task?.[0].length ?? 0),
+    checkAt: task ? afterMarker + 1 : null, checked: task ? task[1] !== ' ' : null };
+}
+
+export function quoteLinePrefix(text) {
+  const quote = QUOTE.exec(text);
+  return quote ? text.length - quote[1].length : 0;
+}
+
 const BOX = /^[ \t]*[─-╿]/;
 const DASHES = /^:?-+:?$/;
 // A quote in a quote nests this deep; deeper, its words are a paragraph.
@@ -238,8 +255,11 @@ const nextRow = (lines, i, width) => {
   return k < lines.length && looseWidth(lines[k]) === width ? k : -1;
 };
 const looseStart = (lines, i) => { const width = looseWidth(lines[i]); return width > 0 && nextRow(lines, i, width) >= 0; };
-const startsBlock = (lines, i, images = null) => fenceOpen(lines[i].text, lines[i + 1]?.text) || HEADING.test(lines[i].text) || RULE.test(lines[i].text) || ITEM.test(lines[i].text) ||
-  QUOTE.test(lines[i].text) || tableStart(lines, i) || boxStart(lines, i) || looseStart(lines, i) || Boolean(images?.of(lines[i].text));
+export function hasBlockMarker(text, next) {
+  return Boolean(fenceOpen(text, next) || HEADING.test(text) || RULE.test(text) || ITEM.test(text) || QUOTE.test(text));
+}
+const startsBlock = (lines, i, images = null) => hasBlockMarker(lines[i].text, lines[i + 1]?.text) ||
+  tableStart(lines, i) || boxStart(lines, i) || looseStart(lines, i) || Boolean(images?.of(lines[i].text));
 
 // A heading's words, without its marks or a closing run of #s.
 function headingWords(line, opening) {
@@ -334,7 +354,7 @@ function blocksOf(m, partial, depth, meter, images = null) {
         tick(meter, text.length + 1);
         if (item) {
           const task = TASK.exec(item[3]), at = lines[j].s + text.length - item[3].length + (task ? task[0].length : 0);
-          items.push({ depth: Math.floor(item[1].replace(/\t/g, '  ').length / 2), marker: item[2], task: task ? (task[1] === ' ' ? 'open' : 'done') : null,
+          items.push({ depth: Math.floor(listIndentColumns(item[1]) / 2), marker: item[2], task: task ? (task[1] === ' ' ? 'open' : 'done') : null,
             parts: [m.slice(at, lines[j].e)], ...span(j, j) });
         } else if (/^[ \t]/.test(text) && !startsBlock(lines, j, images)) {
           // A line carried on under an item joins it, without its indent.
@@ -656,6 +676,12 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   };
   read(0, n, true);
   return spans;
+}
+
+// Let the editor verify a proposed delimiter or find the exact end of a
+// named label using the same escape, nesting and destination rules as readLine.
+export function inlineSpanAt(text, offset) {
+  return readInlineSpans(Mapped.of(text))[offset];
 }
 
 function readLine(m, { doc = globalThis.document, partial = false, meter, spans = null, linkLabelRanges = false,
