@@ -152,7 +152,8 @@ async function checkPartialAndMidnight(page, fixture, { label }) {
 async function checkPage(page, fixture, sample, size, engine) {
   const { label, width } = sample;
   const wheelhouse = page.locator('.agent-wheelhouse');
-  const grid = page.locator(surface === 'team' ? '#team-page > .team-grid' : '.topic-agents-list > .team-grid');
+  const gallery = surface === 'team' ? '#team-page' : '.topic-agents-list';
+  const grid = page.locator(`${gallery} > .team-grid, ${gallery} > .team-filter-panel > .team-grid`);
   const reads = [], replies = [], errors = [];
   page.on('request', request => {
     if (request.method() !== 'POST' || !request.url().endsWith('/api/view')) return;
@@ -188,7 +189,7 @@ async function checkPage(page, fixture, sample, size, engine) {
       const at = siblings.indexOf(root);
       return { controlsFirst: first('.team-management-controls') >= 0 && first('.team-management-controls') < at,
         rosterFirst: first('.topic-agent-roster') >= 0 && first('.topic-agent-roster') < at,
-        beforeCards: at < first('.team-filters') && at < first('.team-grid') };
+        beforeCards: at < first('.team-filters') && at < first('.team-filter-panel, .team-grid') };
     });
     assert.deepEqual(order, { controlsFirst: true, rosterFirst: surface === 'topic', beforeCards: true });
     await page.waitForFunction(({ size, row, hour }) => {

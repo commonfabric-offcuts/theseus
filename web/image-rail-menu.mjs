@@ -180,7 +180,7 @@ export class ImageRailMenu {
     }, { clearSecondarySelection: true });
     rail.doc.addEventListener('pointerdown', event => {
       this.holdOpened = false;
-      this.touchDown = event.pointerType === 'touch' && files.contains(event.target);
+      this.touchDown = event.pointerType === 'touch' && (rail.knowledgeResources ?? files).contains(event.target);
       if (this.pending && !this.pending.contains(event.target)) this.cancelPending();
     }, true);
     rail.doc.addEventListener('pointerup', () => { this.touchDown = false; }, true);
@@ -242,15 +242,18 @@ export class ImageRailMenu {
       const anchor = row.querySelector('img') ?? row;
       this.pending = null;
       const items = [
+        ...(row.openResource ? [{ label: image.download ? 'Download file' : 'Open in window', glyph: 'openpage',
+          act: () => perform(row.openResource) }] : []),
         ...(inline ? handles.picturePinItems?.(image) ?? [] : []),
-        ...attachmentMenuItems({ doc: rail.doc, inline, label, read, open: () => row.click(), current: active,
+        ...attachmentMenuItems({ doc: rail.doc, inline, label, read, open: row.openResource ? null : () => row.click(), current: active,
           address: () => inline ? imageAddress(image) : placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
           notice: words => this.notice(words) }),
         ...(star ? [pictureStarItem(rail.doc, handles, star, active, words => this.notice(words))] : []),
         ...railTileTagChoice(row, () => perform(() => handles.tagRailResource?.(row, anchor))),
         ...(plan ? [this.archive.item(handles, plan, active, (words, undo) => this.notice(words, undo))] : []),
       ];
-      this.menu = openMessageMenu({ anchor, at, label, items, sheet: true, status: archiveError?.message ?? null,
+      this.menu = openMessageMenu({ anchor, at, label, items, sheet: true,
+        ...(row.openResource && { heading: row.title, markExpanded: false }), status: archiveError?.message ?? null,
         doc: rail.doc, win: rail.win });
       // The rail is itself a phone overlay. Keep its shared menu above that
       // actual layer; the page's ordinary menu layer is underneath the rail.

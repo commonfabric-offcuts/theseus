@@ -3273,7 +3273,7 @@ main:has(#messages[data-notices-page]) .new-above,
 :root[data-look=paper] #main:has(> .topic-pins:not([hidden])) > .topic-header-bar:not([data-phone], [data-pinned]) {
   background-color: var(--look-floor);
 }
-:is(.topic-pins, .topic-wiki-grid) {
+:is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {
   isolation: isolate;
   --pin-icon: 64px;
   --pin-ground: var(--look-bench, var(--paper));
@@ -3285,7 +3285,7 @@ main:has(#messages[data-notices-page]) .new-above,
   box-shadow: inset 0 2px 5px rgb(0 0 0 / .55), inset 0 1px 1px rgb(0 0 0 / .5), inset 0 -1px 0 rgb(255 255 255 / .05);
 }
 .topic-pins { margin-block: 1.5rem 2.75rem; padding: .8rem 1rem .7rem; }
-:root[data-look=paper] :is(.topic-pins, .topic-wiki-grid) {
+:root[data-look=paper] :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {
   --pin-ground: var(--look-floor);
   --pin-fill: color-mix(in srgb, var(--pin-ground) 93%, #6b6250);
   box-shadow: inset 0 2px 4px rgb(60 50 30 / .18), inset 0 1px 1px rgb(60 50 30 / .14), inset 0 -1px 0 rgb(255 255 255 / .9);
@@ -3521,7 +3521,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   .topic-pins-more:not([hidden]), .topic-pin-panel > .topic-pin-source, .topic-pin-page-foot button { min-height: 44px; }
 }
 @media (max-width: 760px) {
-  :is(.topic-pins, .topic-wiki-grid) { --pin-icon: 54px; }
+  :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) { --pin-icon: 54px; }
   .topic-pins { padding: .65rem .5rem .55rem; }
   .topic-pins-lead { position: static; padding-inline-start: .3rem; margin-bottom: .2rem; }
   .topic-pins-list { --lead: 0px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
