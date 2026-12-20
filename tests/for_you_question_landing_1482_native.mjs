@@ -28,8 +28,6 @@ try {
     expected: { order_revision, authority: { authority_id, authority_epoch } },
   }));
   await mode(true, 0);
-  const away = 't-evening';
-  await control({ method: 'navigation_topics', topics: [{ id: away, title: 'Evening workshop' }] });
   async function workshop(topic, title, count, groups) {
     const [created] = await control({ method: 'navigation_topics', topics: [{ id: topic, title, participants: [agent] }] });
     const root = committed(created).message_id;
@@ -58,6 +56,7 @@ try {
   for (const [scenario, data] of [['cover', folded], ['older', busy], ['exchange', folded],
     ['record', folded], ['coverRecord', folded]]) {
     const { topic, root, ask, tail } = data;
+    const away = data === busy ? folded.topic : busy.topic;
     const onCover = scenario.startsWith('cover');
     if (scenario === 'record') {
       await mode(false, 1);
@@ -93,8 +92,11 @@ try {
       }, { look, key, root, tail, hide: !onCover });
       const section = page.locator('#messages .reply-stack[data-dossier="' + root + '"]');
       const open = async () => {
-        if (phone) await page.locator('.for-you-chip[aria-haspopup=dialog]').tap();
-        else {
+        if (phone) {
+          await page.locator('#phone-for-you[aria-haspopup=dialog]').tap();
+          if (from === 'cross') await page.locator('#for-you-sheet')
+            .getByRole('button', { name: /more in this outcome|Show this outcome/ }).tap();
+        } else {
           const title = page.locator('.for-you-window .floating-window-title');
           await title.waitFor();
           if (await title.getAttribute('aria-expanded') !== 'true') await title.click();
@@ -139,9 +141,9 @@ try {
         await page.waitForFunction(() => document.querySelector('#messages .waiting-landing:focus'), null,
           { timeout: 2500 }).catch(() => {});
         const first = await snapshot();
-        await page.screenshot({ path: join(out, label + '.png') });
         await page.waitForTimeout(450);
         const final = await snapshot();
+        await page.screenshot({ path: join(out, label + '.png') });
         const requests = reads.slice(start);
         report.checks.push({ label, before, first, final, requests });
         const check = (ok, reason) => { if (!ok) report.failures.push(label + ' ' + reason); };

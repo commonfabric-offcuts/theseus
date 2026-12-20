@@ -21,13 +21,14 @@ function fixture({ row = true, visible = true, projected = 'ask', resident = tru
     name,
   });
   const cover = target('cover', row), card = target('card', visible);
+  const document = { activeElement: cover };
   const section = { querySelector: selector => selector === '[data-question-source="ask"]' ? cover : null };
   card.closest = selector => selector === '.reply-stack' ? section : null;
   const messages = new Map([['root', { id: 'root' }]]);
   const ask = { id: 'ask', stack_position: { root_id: 'root' } };
   if (resident) messages.set('ask', ask);
   const env = {
-    windowReadSerial: 0, listAccessEpoch: 1, windowTargets: new Set(), document: {}, retired: false,
+    windowReadSerial: 0, listAccessEpoch: 1, windowTargets: new Set(), document, retired: false,
     topicUnavailable: false, topic: { id: 'topic' }, singleDossier: null, shell: {}, messageWindows: null,
     registry: { generation: 1, cleanup: { foreground: () => ({ release() {}, read: fn => fn() }) } },
     views: { messages, dossierPaging: {}, messagesPage: () => true }, feedMessages: () => messages,
@@ -44,12 +45,14 @@ function fixture({ row = true, visible = true, projected = 'ask', resident = tru
     opened: node => node, reveal: (node, options) => { calls.push(['open', options]); return node; },
     revealLanding: node => calls.push('reveal ' + node.name),
     rememberListAnchor: landing => calls.push(['anchor', landing]),
+    keepListAnchor: paint => paint(),
     openSource: source => { calls.push(['reader', source.id]); return true; },
     matchMedia: () => ({ matches: false }), setTimeout() {},
   };
-  const land = run(handlers + '\nreturn landOnMessage;', env);
+  const [land, header, move] = run(handlers + `
+    return [landOnMessage, () => holdFeedHeader(() => {}, true), () => windowReadSerial++];`, env);
   const source = { topic_id: 'topic', seq: 4, source_ref: { kind: 'message', id: 'ask' }, dossier: { root_id: 'root' } };
-  return { calls, jump: () => land('ask', { source, exact: true, question: true }) };
+  return { calls, header, move, document, jump: () => land('ask', { source, exact: true, question: true }) };
 }
 
 test('1482 a visible cover question receives the only reveal and the final anchor, twice', async () => {
@@ -57,6 +60,19 @@ test('1482 a visible cover question receives the only reveal and the final ancho
   for (let i = 0; i < 2; i++) {
     assert.equal(await f.jump(), true);
     assert.deepEqual(f.calls.splice(0), ['focus cover', 'reveal cover', ['anchor', true], 'light cover']);
+  }
+});
+
+test('1482 a late Feed header preserves the question until another gesture or focus change', async () => {
+  for (const release of [f => f.move(), f => { f.document.activeElement = null; }]) {
+    const f = fixture();
+    await f.jump();
+    f.calls.length = 0;
+    f.header();
+    assert.deepEqual(f.calls.splice(0), ['reveal cover', ['anchor', true]]);
+    release(f);
+    f.header();
+    assert.deepEqual(f.calls, []);
   }
 });
 
