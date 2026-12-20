@@ -88,6 +88,7 @@ try {
   assert.deepEqual(saved.pages.Ferries.map(f => f.fact_id), [review.first.fact_id]);
   await capture('recorded');
   await submit(undo, 'knowledge.record_undo');
+  await page.locator('.kept-dossier-toast').getByText('Undone · back in Proposed', { exact: true }).waitFor();
   const reopened = page.locator('#messages .dossier-cover').getByRole('group', { name: question, exact: true });
   const restoredLine = reopened.getByText('Undone · back in Proposed', { exact: true });
   await restoredLine.waitFor();
@@ -115,6 +116,7 @@ try {
     node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight), 'Phone shows the full page name');
   await capture('recorded-390');
   await submit(phoneUndo, 'knowledge.record_undo');
+  await page.locator('.kept-dossier-toast').getByText('Undone · back in Proposed', { exact: true }).waitFor();
   await phoneLine.waitFor();
   assert.equal(await choice(question).isEnabled(), true);
   assert.equal(await page.getByText(/^✓ Recorded in Travel Accounts/).count(), 0);

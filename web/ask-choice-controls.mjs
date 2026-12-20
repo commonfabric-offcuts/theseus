@@ -7,7 +7,7 @@ import { withoutInlineEmphasis } from './message-format.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit, watchAskReviewAge } from './ask-check-age.mjs';
 import { prepareDetachedDone } from './mark-done.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
-import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback,
+import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback, clearAnswerFeedbackReply,
   answerRefusal, paintAnswerMark, paintAnswerStatus, recordAnswerForWaitCount, watchAnswerFeedback } from './answer-feedback.mjs';
 
 const keyOf = row => JSON.stringify([row.ask_id, row.actor_id]);
@@ -136,6 +136,7 @@ export class AskChoices {
         showDossierUndo(doc, saved.error?.message || 'Could not undo recording.', null, undefined, undefined, { tone: 'trouble' });
       } else {
         this.removeReply(receipt.result.choice.reply_id);
+        clearAnswerFeedbackReply(doc, receipt.result.choice.reply_id);
         this.refresh(request.target.message_id);
         showDossierUndo(doc, 'Undone · back in Proposed', null, undefined, undefined, { tone: 'done' });
       }
