@@ -66,13 +66,17 @@ try {
       await line.getByRole('button', { name: 'Summary updates · ' + label, exact: true }).waitFor();
       assert.equal(await chip.locator('.wh-heartbeat-label').innerText(), label);
       assert.equal(await chip.locator('svg').isVisible(), false);
-      const box = await line.evaluate(el => {
-        const rect = selector => el.closest('.wh-topic').querySelector(selector).getBoundingClientRect();
+      // A live repaint can detach a locator between resolution and measurement.
+      // Find and measure the current byline in one browser task.
+      const box = await page.evaluate(selector => {
+        const card = document.querySelector(selector);
+        const el = card.querySelector('.wh-byline');
+        const rect = child => card.querySelector(child).getBoundingClientRect();
         const button = rect('.wh-heartbeat'), refresh = rect('.wh-update');
         return { width: button.width, height: button.height, gap: rect('.wh-summary > svg').top - el.getBoundingClientRect().bottom,
           follows: button.left >= refresh.right || button.top >= refresh.bottom,
           overflow: el.scrollWidth - el.clientWidth };
-      });
+      }, selector);
       assert.ok(box.follows && box.overflow <= 1, JSON.stringify(box));
       if (phone) assert.ok(box.width >= 44 && box.height >= 44 && box.gap >= 0, JSON.stringify(box));
       return box;
