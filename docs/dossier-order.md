@@ -127,9 +127,12 @@ release, a copy leaves from the drag position and follows a fixed path for
 440 ms. The prepared dossier fades in beneath it. If the next dossier is
 still loading, the copy leaves on time and the new dossier fades in when
 available. The Dock, focus and background layout updates wait for landing.
-If the previous Dock clear is still pending, the next Archive or Trash
-swipe flies immediately. Its write waits for the clear to succeed. Undo
-can cancel the queued swipe before that write starts.
+If a Dock clear is still pending, each following swipe flies immediately.
+These choices save in order. Undo can cancel the latest swipe before its
+write starts. If a write fails, the card finishes its flight and returns
+to the center unless you chose another dossier. Later unsaved swipes
+are cancelled, their dossiers return to the list, and a notice explains
+what happened.
 Only a confirmed clear changes the queue. Reopening a dossier during that
 wait keeps the reader’s new selection. Reduced motion skips the flight.
 

@@ -59,6 +59,7 @@ import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { TopicWheelhouse, outcomeHeading } from './wheelhouse.mjs';
+import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { caughtUpDossierPage, oneDossierQueueFor, OneDossierWorkflow } from './one-dossier-workflow.mjs';
 import { reducedWritingViewport } from './compose-bar.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
@@ -4878,6 +4879,11 @@ function registerOneDossierWorkflow(view) {
     },
     // Closing the current dossier supersedes a slower Dock jump, just like opening another.
     cancelLanding: () => { landingSerial++; },
+    cancelled: root => {
+      if (!target()) return;
+      const title = feed.dossierName(root);
+      showDossierUndo(document, `Couldn’t save ${title ? '“' + title + '”' : 'that swipe'}. Later swipes were cancelled.`, null, title);
+    },
     sameInteraction: () => {
       const gesture = dossierIntent, serial = landingSerial;
       return () => target() && dossierIntent === gesture && landingSerial === serial;

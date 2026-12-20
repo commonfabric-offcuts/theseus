@@ -9,7 +9,7 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium', mode, filter = ''] = process.argv.slice(2);
-const base = mode === 'control', queued = mode === 'queued' || mode === 'held';
+const base = mode === 'control', chain = mode === 'chain', queued = chain || mode === 'queued' || mode === 'held';
 await mkdir(out, { recursive: true });
 const build = pencilBuild(['one-dossier-swipe.mjs', 'one-dossier-workflow.mjs', 'stack-feed.mjs']);
 const { [engine]: type } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -46,7 +46,9 @@ try {
       assert.equal(seed.status, 'committed');
       const roots = [];
       let starred;
-      for (const body of ['West trail', 'North gate', 'River crossing']) {
+      const reports = ['West trail', 'North gate', 'River crossing'];
+      if (chain) reports.unshift('Lake bridge');
+      for (const body of reports) {
         const post = await control({ method: 'agent_message', topic_id: topic, operation_id: randomUUID(),
           sender: agent, join: true, whole_topic: true, body, read: true, post_args: {
             divergence_reason: 'Separate trail report.', intent: 'ask', addressees: [actor],
@@ -65,9 +67,16 @@ try {
       }
       await page.route('**/api/command', async route => {
         const command = route.request().postDataJSON();
-        if (queued && command.kind === 'stack.clear_new') {
+        if (chain && [kind, 'stack.clear_new'].includes(command.kind))
+          (result.commands ??= []).push([command.kind, command.target.message_id]);
+        if (queued && !result.docked && command.kind === 'stack.clear_new') {
           result.docked = command.target.message_id;
           await gate.promise;
+          if (scenario === 'cancel') {
+            // Core rejects a message boundary from a different dossier.
+            command.args.through_message_id = roots.find(id => id !== result.docked);
+            return route.continue({ postData: JSON.stringify(command) });
+          }
         }
         if (command.kind !== kind) return route.continue();
         writes.push(command.target.message_id);
@@ -101,7 +110,7 @@ try {
         await visible(next);
         await page.locator('.shelf-ghost').waitFor({ state: 'detached' });
         assert.equal(result.docked, root);
-        [root, next] = [next, roots.find(id => id !== root && id !== next)];
+        [root, next] = [next, chain ? roots.at(-3) : roots.find(id => id !== root && id !== next)];
       }
       const bar = center.locator('.stack-head').first();
       await bar.scrollIntoViewIfNeeded();
@@ -216,6 +225,42 @@ try {
         assert.deepEqual(trace.fades[0].keys, [{ opacity: .55 }, { opacity: 1 }]);
         assert.ok(trace.samples.length > 2 && trace.samples.some(([, opacity]) => opacity < .9));
       } else if (action === 'Trash') assert.equal(trace.flights.length, 0);
+      if (chain) {
+        await visible(next);
+        const third = await bar.boundingBox();
+        await page.mouse.move(third.x + 124, third.y + 10);
+        await page.mouse.wheel(-96, 0);
+        await visible(roots[0]);
+        await page.locator('.shelf-ghost').waitFor({ state: 'detached' });
+        assert.deepEqual(result.commands, [['stack.clear_new', result.docked]]);
+        result.beforeSave = await page.evaluate(() => window.trace.flights.length);
+        assert.equal(result.beforeSave, 2);
+        const cancel = scenario === 'cancel';
+        const last = page.waitForResponse(r => r.url().endsWith('/api/command') &&
+          r.request().postDataJSON()?.kind === 'stack.clear_new' &&
+          r.request().postDataJSON().target.message_id === (cancel ? result.docked : next));
+        gate.resolve();
+        const answer = await (await last).json();
+        assert.equal(answer.status, cancel ? 'rejected' : 'committed');
+        if (cancel) {
+          assert.equal(answer.error.code, 'STACK_CHANGED');
+          await visible(result.docked);
+          const notice = page.locator('.kept-dossier-toast').filter({ hasText: 'Later swipes were cancelled.' });
+          await notice.waitFor();
+          result.notice = await notice.innerText();
+          assert.deepEqual(result.commands, [['stack.clear_new', result.docked]]);
+        } else {
+          assert.equal((await receipt).status, 'committed');
+          await visible(roots[0]);
+          assert.deepEqual(result.commands, [['stack.clear_new', result.docked], [kind, root], ['stack.clear_new', next]]);
+        }
+        result.afterClear = await page.evaluate(() => window.trace.flights.length);
+        result.center = await center.getAttribute('data-dossier');
+        assert.equal(result.afterClear, 2);
+        assert.deepEqual(faults, []);
+        await shot('result');
+        return;
+      }
       gate.resolve();
       const answer = await receipt;
       assert.equal(answer.status, refused ? 'rejected' : 'committed', JSON.stringify(answer.error));
@@ -248,7 +293,12 @@ try {
       throw error;
     } finally { gate.resolve(); await page.close(); }
   }
-  if (queued) {
+  if (chain) {
+    for (const action of ['Archive', 'Trash']) {
+      await run(1280, 'black', action, 'save');
+      await run(1280, 'paper', action, 'cancel');
+    }
+  } else if (queued) {
     for (const look of ['black', 'paper']) for (const action of ['Archive', 'Trash']) {
       await run(1280, look, action, 'save');
       if (mode !== 'held') await run(1280, look, action, 'refuse');

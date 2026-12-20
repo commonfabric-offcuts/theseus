@@ -125,7 +125,7 @@ for (const cold of [false, true]) {
 for (const action of ['Archive', 'Trash']) {
   for (const result of ['confirm', 'refuse first', 'refuse second', 'choose another', 'undo early', 'reopen']) {
     test(action + ' during a pending Dock clear flies at release and respects ' + result, async () => {
-      const clear = Promise.withResolvers(), moves = [], writes = [], undos = [];
+      const clear = Promise.withResolvers(), moves = [], writes = [], undos = [], cancelled = [];
       let serial = 0, restore;
       const view = {
         enabled: true, root: 'a', lastMessage: () => 'last', notify() {}, preload() {},
@@ -151,8 +151,9 @@ for (const action of ['Archive', 'Trash']) {
         },
         undo(fn) {
           undos.push(fn);
-          return Object.assign(fn, { discard() { undos.splice(undos.indexOf(fn), 1); } });
+          return Object.assign(fn, { discard() { if (undos.includes(fn)) undos.splice(undos.indexOf(fn), 1); } });
         },
+        cancelled(root) { cancelled.push(root); },
         failed(error) { assert.equal(error.message, 'clear refused'); },
       });
       const pending = flow.putAway({ departure: { swipe: {} } });
@@ -183,8 +184,108 @@ for (const action of ['Archive', 'Trash']) {
         assert.equal(view.root, 'c');
         restore();
       }
-      assert.equal(view.root, result === 'choose another' ? 'other' : 'b');
+      assert.equal(view.root, result === 'choose another' ? 'other' : result === 'refuse first' ? 'a' : 'b');
+      assert.deepEqual(cancelled, result === 'refuse first' ? ['a'] : []);
       assert.equal(flow.dismissed.size, 0);
+    });
+  }
+}
+
+const settled = () => new Promise(resolve => setImmediate(resolve));
+
+for (const action of ['Archive', 'Trash']) {
+  for (const result of ['save', 'refuse first', 'refuse second', 'undo third', 'refuse mid-flight']) {
+    test('Dock, ' + action + ', Dock save in order and respect ' + result, async () => {
+      const first = Promise.withResolvers(), second = Promise.withResolvers();
+      const lift = Promise.withResolvers(), landing = Promise.withResolvers();
+      const moves = [], writes = [], cancelled = [], undos = [];
+      let serial = 0;
+      const view = {
+        enabled: true, root: 'a', lastMessage() { return this.root + '-last'; }, notify() {}, preload() {},
+        rows: () => ['a', 'b', 'c', 'd'].map(root_id => ({ root_id, unread: 1 })),
+        clear() { this.root = null; ++serial; },
+        open(root) { ++serial; this.root = root; },
+      };
+      const same = () => { const at = serial; return () => at === serial; };
+      const flow = new OneDossierWorkflow({
+        view, topic: 'trail', queue: new OneDossierQueue(), preloaded: () => true,
+        sameInteraction: same, sameSelection: same, onChange() {},
+        clearNew(root, through) {
+          assert.equal(through, root + '-last');
+          writes.push(root);
+          return root === 'a' ? first.promise : 3;
+        },
+        leaving(root) {
+          moves.push(root);
+          if (root === 'a') return lift.promise;
+          if (root === 'b') return landing.promise;
+          return Promise.resolve(true);
+        },
+        archive(root, departure) {
+          assert.equal(departure.flown, true);
+          writes.push(root);
+          return second.promise;
+        },
+        undo(fn) {
+          undos.push(fn);
+          return Object.assign(fn, { discard() { if (undos.includes(fn)) undos.splice(undos.indexOf(fn), 1); } });
+        },
+        cancelled(root) { cancelled.push(root); },
+        failed(error) { assert.equal(error.message, 'clear refused'); },
+      });
+      const dock = () => flow.putAway({ departure: { swipe: {} } });
+      const pending = dock();
+      const overlap = result === 'refuse mid-flight';
+      if (overlap) {
+        // A's receipt is already waiting for its own flight when B leaves.
+        first.resolve(1);
+        await settled();
+      } else {
+        lift.resolve();
+        await flow.flight;
+      }
+      const trash = action === 'Trash' ? async center => {
+        writes.push('b');
+        if (!await second.promise) return false;
+        await center.commit({ trashed: true, trash_revision: 1 });
+        return true;
+      } : null;
+      await flow.putAway({ departure: { swipe: {} }, archived: !trash, trash });
+      assert.equal(view.root, 'c');
+      if (overlap) {
+        lift.resolve();
+        second.resolve(false);
+        await settled();
+        assert.deepEqual(writes, ['a', 'b']);
+        assert.equal(view.root, 'c');
+        landing.resolve();
+        await pending;
+        await settled();
+        assert.equal(view.root, 'b');
+        assert.equal(flow.dismissed.size, 0);
+        return;
+      }
+      landing.resolve();
+      await flow.flight;
+      await dock();
+      assert.deepEqual(moves, ['a', 'b', 'c']);
+      assert.deepEqual(writes, ['a']);
+      assert.equal(view.root, 'd');
+      if (result === 'undo third') undos.pop()();
+      if (result === 'refuse first') first.reject(Error('clear refused'));
+      else first.resolve(1);
+      await pending;
+      await settled();
+      const refused = result === 'refuse first' ? 'a' : result === 'refuse second' ? 'b' : null;
+      assert.deepEqual(writes, refused === 'a' ? ['a'] : ['a', 'b']);
+      second.resolve(!refused && { through: 2, aside_revision: 1 });
+      await settled();
+      assert.deepEqual(writes, result === 'save' ? ['a', 'b', 'c'] : refused === 'a' ? ['a'] : ['a', 'b']);
+      assert.deepEqual(moves, ['a', 'b', 'c']);
+      assert.deepEqual(cancelled, refused ? [refused] : []);
+      assert.equal(view.root, refused ?? (result === 'undo third' ? 'c' : 'd'));
+      assert.equal(flow.pendingDeparture, false);
+      assert.deepEqual([...flow.dismissed.keys()], refused ? [] : ['b']);
     });
   }
 }
