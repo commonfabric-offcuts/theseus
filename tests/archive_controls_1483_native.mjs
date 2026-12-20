@@ -13,7 +13,7 @@ const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'u
   build: pencilBuild(['archive-shelf.mjs', 'archive-trash.mjs', 'archive-shelf.css', 'things-rail.mjs', 'rails.css',
     'open-dossiers.mjs', 'dossier-selection.mjs',
     'wheelhouse.css', 'pane-keys.mjs', 'stack-feed.mjs', ...before ? [] : ['archive-controls.mjs']]),
-  before, cases: [], errors: [] };
+  before, cases: [], errors: [], cancelledReads: [] };
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -53,7 +53,19 @@ async function check(browser, origin, width, look, scheme, n) {
   await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
   const page = await context.newPage(), trashReads = [];
   page.setDefaultTimeout(6000);
-  page.on('pageerror', error => report.errors.push(key + ' ' + error.message));
+  // WebKit reports a cancelled view read on the departing document as
+  // an access-control error. Record it only during our own reload or close.
+  let departing = null;
+  const reload = async () => {
+    departing = 'reload';
+    try { await page.reload(); } finally { departing = null; }
+  };
+  page.on('pageerror', error => {
+    const cancelled = '/' + new URL(origin).host + '/api/view due to access control checks.';
+    if (engine === 'webkit' && departing && error.message === cancelled) {
+      report.cancelledReads.push({ key, departing, message: error.message });
+    } else report.errors.push(key + ' ' + error.message);
+  });
   page.on('request', request => {
     if (new URL(request.url()).pathname === '/api/view' && request.postDataJSON()?.name === 'dossier_trash') {
       trashReads.push(request.postDataJSON().args.cursor);
@@ -223,7 +235,7 @@ async function check(browser, origin, width, look, scheme, n) {
     assert.equal(trashReads.length, 1);
     await press(archive);
     await press(trash);
-    await page.reload();
+    await reload();
     await ready();
     await expanded(true, true);
     assert.equal(await shelf.getAttribute('data-view'), 'grid');
@@ -242,7 +254,7 @@ async function check(browser, origin, width, look, scheme, n) {
       await press(archive);
     }
     await press(archive);
-    await page.reload();
+    await reload();
     await ready();
     await expanded(false, true);
     result.passed = true;
@@ -251,6 +263,7 @@ async function check(browser, origin, width, look, scheme, n) {
     result.failure = String(error.stack);
     throw error;
   } finally {
+    departing = 'close';
     await context.close();
   }
 }
