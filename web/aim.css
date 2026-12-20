@@ -1798,6 +1798,14 @@ textarea.message-edit-field:focus-visible{outline:none}
   padding:.25rem;border:1px solid var(--line);border-radius:.55rem;background:var(--panel);color:var(--ink)
 }
 .message-edit-tools .stack-tool{color:inherit}
+.message-edit-block-mark{font:650 .95rem/1 ui-sans-serif,system-ui,sans-serif}
+.message-edit-field .md-task-toggle{
+  align-self:start;display:grid;place-items:center;padding:0;border:0;border-radius:.3rem;
+  background:transparent;color:inherit;font:inherit;cursor:pointer
+}
+.message-edit-field .md-task-toggle:hover{background:var(--soft)}
+.message-edit-field .md-task-toggle:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.message-edit-field .md-task-toggle:disabled{cursor:default}
 .message-edit-tools [data-act=redo] svg{transform:scaleX(-1)}
 .message-edit-tools [data-act=undo]:not(:first-child){border-inline-start:1px solid var(--line)}
 .message-edit-tools .stack-tool:not(:disabled):hover{background:var(--soft)}
@@ -1853,7 +1861,9 @@ textarea.message-edit-field:focus-visible{outline:none}
 }
 .message-edit-in-card .message-edit-actions [data-act=save]{background:var(--accent);color:var(--on-accent);border-color:transparent}
 @media(max-width:760px),(pointer:coarse){
-  .message-edit-tools .stack-tool,.message-edit-in-card .message-edit-actions button{min-height:44px;min-width:44px}
+  .message-edit-tools .stack-tool,.message-edit-in-card .message-edit-actions button,
+  .message-edit-field .md-task-toggle{min-height:44px;min-width:44px}
+  .message-edit-field .md-task:has(>.md-task-toggle)>.md-item-words{padding-block:.55rem}
 }
 @media(pointer:coarse){
   .message-edit button{min-height:44px}

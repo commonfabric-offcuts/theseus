@@ -480,9 +480,14 @@ a row of a reply stack (dossier) and in the Reader. Only people see it, and not
 when the topic can no longer be read or its outcome is reached (the outcome's
 light says reached). In the feed, Edit opens a folded or just-sent row to its
 card. The words stay formatted in their own type and width inside a 2 px
-accent outline. The slim toolbar above them has Undo and Redo. Below them,
-“Editing in place · saved as you type”, Cancel and Done (⌘↵ or Ctrl+Enter)
-share the draft, failure and conflict handling described below. Escape closes
+accent outline. The toolbar above them has Bulleted list, Numbered list,
+Checklist, Quote, Undo and Redo. The block controls format the current line
+or the selected lines. Press the same control again to remove its markers.
+Return continues the current list and exits it on an empty item. Tab nests a
+list item with its children, and Shift+Tab moves it back up. Tap or click a
+checklist square to change its state. Each of these actions takes one Undo.
+Below the field, “Editing in place · saved as you type”, Cancel and Done
+(⌘↵ or Ctrl+Enter) share the draft and conflict handling described below. Escape closes
 a mention list first, then leaves the edit just like Cancel. Option+↑/↓
 moves lines. Mention picks, line moves and history change the same Markdown
 draft as typing. On a long draft, opening or typing reveals the caret in
@@ -768,6 +773,12 @@ and emits one input event. The optional type defaults to
 Mention completion and terminal deletion use `field.applyRangeEdit(text,
 start, end)` so undo can restore the original caret even when a command
 replaces more than the selected text.
+
+List Return and Tab use the renderer's parsed list boundaries. The list Tab
+handler leaves prose, fenced code and table cells to their own handlers or
+normal focus navigation. A cell editor can take its keys and prevent the
+corresponding input before the enclosing field handles it. Table and list
+commands both use `applySourceEdit` for a single undoable Markdown change.
 
 Run `tests/rendered_input_native.mjs` in Chromium and WebKit to exercise the
 field without a live card or a server. During composition the browser owns
