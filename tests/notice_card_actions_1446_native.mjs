@@ -74,6 +74,26 @@ try {
     assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.dataset.dossier)), [second, first]);
     await page.screenshot({ path: join(out, key + '.png') });
     const toolbar = page.locator('.message-bar:visible');
+    if (mode === 'promote') {
+      const more = cards.first().locator('.notice-actions [data-tool=menu]');
+      const menu = page.getByRole('menu', { name: 'This message', exact: true });
+      await press(more);
+      await menu.waitFor();
+      // A real reply promotes the first notice, leaving too few for the
+      // Notices page. Neither the popup nor its focus may outlive the opener.
+      const reply = await control({ method: 'agent_message', operation_id: 'promote-' + key, sender: agent,
+        source: 'topic', topic_id: key, body: 'The bridge has reopened.', addressees: [actor],
+        reply_to: second, reply_without_quote: 'An update on the entire post.' });
+      assert.equal(reply.status, 'committed');
+      await header.waitFor({ state: 'detached' });
+      await menu.waitFor({ state: 'detached' });
+      await page.locator('#messages :focus').waitFor();
+      assert.deepEqual(cell.faults, []);
+      cell.promoted = true;
+      await context.close();
+      console.log('PASS', key, 'live promotion');
+      continue;
+    }
     const light = async target => {
       if (touch) await target.tap({ position: { x: 5, y: 26 } });
       else await target.locator(':scope > .message-preview').hover();
@@ -163,6 +183,35 @@ try {
         const choice = key => menu.locator('[data-menu-key="' + key + '"]');
         const more = id => action(id, 'More for this message');
         const card = cards.nth(1).locator('.message-card').first();
+        // Walk the *whole* card, including controls shown only while lit.
+        // Stopping at ⋯ would miss a loop from Reply back to Dossier.
+        const walk = async (key, destination) => {
+          const stops = [];
+          for (let i = 0; i < 16; i++) {
+            await page.keyboard.press(key);
+            const step = await page.evaluate(() => {
+              const at = document.activeElement;
+              const owner = at.closest('[data-notice-card]');
+              return { id: owner?.dataset.dossier, lit: owner?.querySelector('.message-card.lit')?.dataset.id,
+                card: at.matches('.message-card'), name: at.dataset.noticeAction ?? at.dataset.tool ??
+                  at.dataset.react ?? (at.matches('[data-reply-pill]') ? 'reply' : at.classList[0]) };
+            });
+            assert.equal(step.lit, step.id, JSON.stringify(step));
+            if (step.card) {
+              assert.equal(step.id, destination);
+              return stops;
+            }
+            assert.equal(step.id, second);
+            stops.push(step.name);
+          }
+          assert.fail(key + ' repeated controls: ' + stops.join(', '));
+        };
+        await cards.first().locator('.message-card').first().focus();
+        cell.tab = await walk('Tab', first);
+        assert.deepEqual(cell.tab.slice(0, 4), ['card-star', 'dossier', 'archive', 'menu']);
+        assert.ok(cell.tab.includes('thumb') && cell.tab.includes('reply'), JSON.stringify(cell.tab));
+        assert.equal(new Set(cell.tab).size, cell.tab.length);
+        assert.deepEqual(await walk('Shift+Tab', second), [...cell.tab].reverse());
         const checkMenu = async id => {
           await menu.waitFor();
           assert.equal(await more(id).getAttribute('aria-expanded'), 'true');

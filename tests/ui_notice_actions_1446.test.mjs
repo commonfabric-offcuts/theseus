@@ -74,12 +74,14 @@ test('the lit notice keeps its own menu and no floating bar until it leaves Noti
   Object.defineProperty(card, 'parentElement', { value: section });
   const group = noticeTools(doc, {}, 'a');
   section.append(card, group);
+  let tools = 0;
   const menu = Object.assign(Object.create(MessageMenu.prototype), {
     lit: card, item: () => ({ id: 'a' }), buttons: { more: doc.createElement('button') },
-    bar: { hidden: false, style: {} }, paintCardTools() {}, cardToolState() {},
+    bar: { hidden: false, style: {} }, paintCardTools() { tools++; }, cardToolState() {},
   });
   assert.equal(menu.bylineTools(card), group);
   menu.paintBar();
+  assert.equal(tools, 1);
   assert.equal(menu.bar.hidden, true);
   assert.equal(menu.moreFor(card), group.children[2]);
   delete section.dataset.noticeCard;
