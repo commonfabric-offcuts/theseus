@@ -22,7 +22,7 @@ export function paintTopicOutcome(eyebrow, id, title, open) {
   }
   link.href = routeHref(target);
   link.textContent = title;
-  link.onclick = event => followPlainLink(event, () => open(target, title, link));
+  link.onclick = event => followPlainLink(event, () => open(target, title));
 }
 
 const GAP = 6;

@@ -11371,7 +11371,10 @@ async function initialize() {
   const paintWorkspace = workspace => {
     const eyebrow = $('workspace-name');
     eyebrow.hidden = here.conversation;
-    paintTopicOutcome(eyebrow, workspace?.id ?? topic?.workspace_id, workspace?.title ?? here.title, openDestination);
+    // The header can be used before writing recovery completes. Queue the choice
+    // with the shell so the current page runs its leave guard when ready.
+    paintTopicOutcome(eyebrow, workspace?.id ?? topic?.workspace_id, workspace?.title ?? here.title,
+      (target, title) => shell.open(target, title));
     if (!workspace) return;
     enableNewTopic(workspace.id);
     here.title = workspace.title;

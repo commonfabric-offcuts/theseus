@@ -191,6 +191,22 @@ try {
           await shot(page, 'save-pending');
         } finally { release.resolve(); }
         await land(page, 'garden', shortTitle);
+        // The outcome link reappears before draft recovery finishes. Activate it
+        // immediately and confirm the shell honors the choice after recovery.
+        await page.evaluate(() => {
+          const observer = new MutationObserver(() => {
+            const link = document.querySelector('#workspace-name a.topic-outcome-link');
+            if (!link) return;
+            observer.disconnect();
+            window.earlyOutcome = { ready: document.body.dataset.ready === 'true', href: link.getAttribute('href') };
+            link.click();
+          });
+          observer.observe(document.body, { childList: true, subtree: true });
+        });
+        await page.goBack();
+        await land(page, 'garden', shortTitle);
+        info.early = await page.evaluate(() => window.earlyOutcome);
+        assert.deepEqual(info.early, { ready: false, href: '?workspace=garden' });
         await page.goBack();
         await link.waitFor();
         const until = Date.now() + 8000;

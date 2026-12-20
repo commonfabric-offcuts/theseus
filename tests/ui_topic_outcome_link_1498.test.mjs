@@ -38,8 +38,7 @@ test('1498 the provisional outcome becomes a link, keeping focus and plain title
   const event = click();
   link.onclick(event);
   assert.ok(event.defaultPrevented);
-  assert.deepEqual(visits[0].slice(0, 2), [{ kind: 'workspace', id: 'w1' }, 'Garden & <orchard>']);
-  assert.ok(visits[0][2] === link);
+  assert.deepEqual(visits[0], [{ kind: 'workspace', id: 'w1' }, 'Garden & <orchard>']);
   paint(null, 'Unavailable');
   assert.equal(host.querySelector('a'), null);
   assert.equal(host.text, 'Unavailable');
