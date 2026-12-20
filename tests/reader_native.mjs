@@ -186,7 +186,7 @@ try {
     assert.equal(state.reply.draft.body, '> The first passage is for an exact quote. \n\n');
     await caretAfterQuote('hover Return');
     await send('Input.insertText', { text: 'My response' });
-    await point('#source-body [data-start="0"]', 'move');
+    await point('#reader-title', 'move');
     await key('Enter');
     state = await snapshot();
     assert.ok(state.reply.draft.body.endsWith('My response\n'));
