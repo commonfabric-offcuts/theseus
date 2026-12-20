@@ -54,7 +54,7 @@ A cover holds its standing words, waits and payload. It can also hold actions an
   The cover remembers the source and the selected media ID. Each reader
   gets `hero: {message_id, image}` only while that picture is still
   available to them on that message. Removing it does not select a
-  replacement. The picture opens from under the header. A matching payload
+  replacement. The picture opens from Deep dive. A matching payload
   picture appears there once, with the payload text and actions kept below.
 
 A cover with every field clear is no cover, and the page shows none.
@@ -194,21 +194,37 @@ latest authored text change within the last 40 revisions. A section with no
 recorded write in that window omits `at_ms` until it is written again.
 Status-only dossier lists skip this history lookup.
 
-The closed section row shows its authored time at the right. It
-uses the viewer's local time today and includes the date on earlier days.
-Opening the fold hides the time. Optional Settled appears after Where and
-before Log. The plain CLI
-shows the first nonempty line of each section. Use `aim-next --json cover ROOT`
-to read the full Markdown. The cover and its preview lead with the first
-sentence of Where it stands. An opening paragraph without sentence punctuation
-is the lead on its own. When the lead comes from a standalone list, More
-opens the original list with its quote ranges.
-Covers with a Settled section can use its summary when Where it stands is
-empty. The cover labels the lead TL;DR, or Finding for research. A first
-sentence longer than 160 characters ends in an ellipsis with its full text on
-hover. Opening the fold after a capped lead reveals the full sentence and
-the rest of the standing words in order. An empty lead
-reads “not written yet” and the existing refresh control requests an update.
+The Web cover shows the kind and stage above the first sentence of Where it
+stands. That sentence takes up to two lines. If the first paragraph has no
+sentence punctuation, it supplies the lead. The current step in How appears
+on one line beside **NOW**. Without a current step, the line is absent.
+Day covers keep their live release charts in view.
+
+The reader's open questions follow, oldest first. Each shows the author and
+time, the question, and its answers. **Reply…** opens the same composer as
+**Other…** on the original Ask. A preview awaiting your acceptance appears
+with your questions. A dot after the closed switch indicates changes to the
+hidden details and clears when you open it. The Ask field stays
+above **Deep dive**, immediately below the questions or the last status line.
+In the feed, **Pop out cover** and **More** sit beside the switch and appear
+on hover or keyboard focus even when the details are closed. Touch keeps
+**More** visible and omits the desktop pop-out. Refresh stays in the footer.
+
+**Deep dive** starts closed. Opening it reveals the keeper and next checkpoint,
+the full Where it stands, Done when, every written section in order, and the
+remaining cover material including any payload, hero and footer. Settled
+follows Where and precedes Log. Section headings have no individual switches,
+counts or timestamps. The device remembers the switch per reader and dossier.
+It leaves earlier section preferences untouched. Enter and Space operate the
+switch. Moving the dossier to another topic preserves the choice. When a
+question calls for answers in a table, **Choose in What ›** opens Deep dive,
+remembers that choice, and focuses the first answer. A direct jump to a
+preview awaiting acceptance lands above Ask without changing Deep dive.
+
+The plain CLI shows the first nonempty line of each section. Use
+`aim-next --json cover ROOT` to read the full Markdown. Short previews outside
+the sheet can still use Settled when Where it stands is empty and limit their
+lead to 160 characters.
 
 CLI cover and birth writes warn on stderr when the saved cover has neither
 standing words nor Settled. A refresh request also reports a missing lead.
@@ -479,8 +495,7 @@ maintenance instructions at the foot of the cover, beside the revision and
 refresh control. It names the keeper when one is recorded
 and explains when to refresh, how message edits relate to the cover and how the
 owner accepts a payload. The Maintenance prompt label reserves space for future
-readable guidance. Opening this fold uses the same reading preference as the
-other cover sections and only changes the reader's view.
+readable guidance. Opening this help affects only the current sheet.
 
 A dossier's cover is drawn first in the folder, directly under its name row
 and above the first message's card, both closed and open (`web/dossier-cover.mjs`).
@@ -522,13 +537,20 @@ The sheet shows:
   them in place. Each row opens the link by its title and the source message
   by its credit. The payload's own address appears once. Whispered sources
   carry a Whisper tag and follow their source's access;
-- the reader’s asks and previews to accept, gathered under **Waits on you**.
-  Waits on someone else keep that person’s name.
+- the reader’s questions and previews awaiting their acceptance above the
+  Ask field. Other payloads appear inside **Deep dive**. Waits on someone
+  else keep that person’s name.
 
 The feed and cover windows use the same reader-scoped `topic_links` data
 as the topic rail. This read follows the first card and serves every cover
-on the topic. Message changes refresh it. A narrow sheet moves the credit
-under the title and a touch row stays at least 44 pixels high.
+on the topic. The first snapshot is quiet. A new shared link after that,
+including the first link after an empty read, marks the closed switch on
+its dossier until opened. A gap in updates hides the links while they load
+again. If a read fails temporarily, the automatic retry compares the links
+with the last successful read. Restoring the same links leaves the switch
+quiet. A cover opened during a gap or retry gets its first snapshot quietly.
+Losing access clears that history. A narrow sheet moves the credit under
+the title and a touch row stays at least 44 pixels high.
 
 A message on its own takes no cover. If someone wrote one on it, its payload's
 pill and a "waits on" pill show under who wrote it. Only New shows no cover.
@@ -686,8 +708,7 @@ ends before the message does, a link opens the whole message.
 
 Choice cards show the first twelve authored Markdown lines, with paragraphs,
 lists and scrollable tables. A visible **Whole message** button above the
-choices expands a longer message in place. A cover without choices keeps its
-usual standing-words disclosure.
+choices expands a longer message in place.
 
 ## Answer beside a linked wait (782)
 The asked person sees the existing go-ahead choices beside the cover wait,
@@ -701,8 +722,8 @@ both the derived count index and the linked questions atomically.
 
 ## The reader’s waits (736)
 
-The cover groups the reader’s active asks and any preview they can accept
-after its standing words. Waits use the visible source message’s author,
+The cover groups the reader’s active asks above the Ask field. A preview
+awaiting acceptance appears with the payload. Waits use the visible source message’s author,
 send time, and sequence from the existing cover read. Source-free waits use
 the cover’s writer and time. The Now and Next strip contains only those
 authored rows. Waits for other readers keep their existing lines.
@@ -759,15 +780,13 @@ schema change.
 
 A choice made on the open cover appears in Decided after its receipt. On a
 fresh visit, answered choices stay beside the waits until the first cover
-write at least ten minutes after the answer. Older answers share a Decided
-disclosure, newest answer time first. It starts folded and uses the reader's
-saved disclosure preference. The folded row shows the
-count, the latest choice and its time. The open rows show the question,
+write at least ten minutes after the answer. Older answers appear in Decided inside
+Deep dive, newest answer time first. Rows show the question,
 chosen option, person and time on one line above 480 px. At 480 px or
 less the question has its own line, with the choice, person and time
 on the line below.
 
-The disclosure uses the cover's existing bounded choice history, which
+Decided uses the cover's existing bounded choice history, which
 keeps the latest eight recorded answers by answer time. A
 decision row quotes `decision.REPLY_ID` in the cover revision. Its exact
 source is the recorded question, a space, `→`, a space, and the chosen
@@ -783,10 +802,9 @@ dossier, matching cells show one set of choices per row. Cells with other
 words stay as written. A second press clears a pick. Reloading the page
 clears unsent picks.
 
-The reader's current Ask points to the section with the choices. The section
-opens by default while the Ask is open. The reader can keep it closed using
-the existing fold preference, and the heading shows how many rows accept a
-choice. Both the topic feed and Reader use the cover's existing data.
+The reader's current Ask points to the section with the choices inside
+Deep dive. An Ask leaves the reader's disclosure preference intact.
+Both the topic feed and Reader use the cover's existing data.
 In the Reader, a tall open choice section scrolls above the composer so the
 Send choices button remains reachable.
 
@@ -809,10 +827,9 @@ The same palette paints the full line height of cover prose and the full
 width of a lit table row. An authored passage under a mouse or trackpad
 can be copied with Command+C or quoted with Return from the feed or Reader.
 The quote opens the dossier root's inline reply and appends to its draft.
-Native selection and focused controls keep their keyboard actions. An open
-heading or **N more ›** button yields Return when the pointer lights the passage it
-reveals. Folded peeks offer Light for displayed words that map to a
-contiguous authored range.
+Native selection and focused controls keep their keyboard actions. The **N more ›** button yields Return when the pointer lights the passage it
+reveals. The Now line offers Light for words that map to a contiguous
+authored range in How.
 The same root and stored cover revision identify a quote from `done_when`
 or `section.<key>` as from stands, a payload, or a wait. Coordinates count
 Unicode code points in the authored field, including its Markdown.

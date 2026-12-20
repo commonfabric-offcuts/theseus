@@ -4,73 +4,103 @@ import { barsMarker, drawBarTable, shapeCoverTable } from './cover-visuals.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
 import { coverRowChoiceCount, prepareCoverRowChoices } from './cover-row-choices.mjs';
 
+// One preference per viewer and dossier. The former section choices belong to
+// a separate namespace and are never read or changed by this switch.
 const documents = new WeakMap();
-const disclosures = new WeakMap();
-const PREFIX = 'theseus:cover-sections:1:';
-function readChoices(doc, key) {
-  try {
-    const value = JSON.parse(doc.defaultView?.localStorage.getItem(key) ?? 'null');
-    const choices = new Map();
-    for (const entry of Array.isArray(value) ? value : []) {
-      if (typeof entry === 'string') choices.set(entry, false); // 1006 closed choices.
-      else if (entry && typeof entry.section === 'string' && entry.open === true) choices.set(entry.section, true);
-    }
-    return choices;
-  } catch { return new Map(); }
+const PREFIX = 'theseus:cover-deep-dive:1:';
+let nextDive = 0;
+
+function show(button, body, open) {
+  if (!open && body.contains?.(body.ownerDocument?.activeElement)) button.focus({ preventScroll: true });
+  button.setAttribute('aria-expanded', String(open));
+  body.hidden = !open;
+  if (open) setNews(button, false);
 }
-function show(section, open) {
-  if (!open && section.children[1]?.contains?.(section.ownerDocument?.activeElement)) section.children[0].focus({ preventScroll: true });
-  section.open = open;
+
+function setNews(button, news) {
+  button.toggleAttribute('data-news', news);
+  if (news) button.setAttribute('aria-description', 'Details updated');
+  else button.removeAttribute('aria-description');
 }
-function sync(doc, key, choices) {
-  for (const node of doc.querySelectorAll?.('.cover-section') ?? []) {
-    if (node.dataset.coverFoldScope === key) show(node, choices.get(node.dataset.coverFoldSection) ?? node.dataset.coverFoldDefault === 'true');
+
+function sync(doc, key, open) {
+  for (const button of doc.querySelectorAll?.('.cover-deep-toggle') ?? []) {
+    if (button.dataset.coverDiveScope !== key) continue;
+    const body = button.closest('.dossier-cover')?.querySelector('.cover-deep-body');
+    if (body) show(button, body, open);
   }
 }
+
 function preferences(doc) {
   if (documents.has(doc)) return documents.get(doc);
-  const kept = new Map(); documents.set(doc, kept);
+  const kept = new Map();
+  documents.set(doc, kept);
   doc.defaultView?.addEventListener?.('storage', event => {
-    if (event.key !== null && !event.key.startsWith(PREFIX)) return;
+    if (event.key !== null && !kept.has(event.key)) return;
     for (const key of kept.keys()) if (event.key === null || event.key === key) {
-      const choices = readChoices(doc, key); kept.set(key, choices); sync(doc, key, choices);
+      const open = event.newValue === 'open';
+      kept.set(key, open);
+      sync(doc, key, open);
     }
   });
   return kept;
 }
 
-// Authored sections and generated items share exactly one preference owner.
-export function coverDisclosure(heading, { doc, viewer, topicId, rootId, sectionId, initiallyOpen = true }) {
-  const key = viewer && rootId ? PREFIX + JSON.stringify([viewer, topicId ?? null, rootId]) : null;
+export function coverDeepDive(doc, { viewer, rootId }) {
+  // A dossier keeps its root message when it moves to another topic.
+  const key = viewer && rootId ? PREFIX + JSON.stringify([viewer, rootId]) : null;
   const kept = preferences(doc);
-  if (key && !kept.has(key)) kept.set(key, readChoices(doc, key));
-  const section = doc.createElement('details'); section.className = 'cover-section';
-  const summary = doc.createElement('summary'); summary.className = 'cover-section-heading'; summary.append(heading);
-  const body = doc.createElement('div'); body.className = 'cover-section-body';
-  section.append(summary, body); section.dataset.coverFoldDefault = String(initiallyOpen);
-  section.open = (key ? kept.get(key).get(sectionId) : undefined) ?? initiallyOpen;
-  const remember = () => {
-    if (!key) return;
-    const current = kept.get(key);
-    if (section.open === (current.get(sectionId) ?? section.dataset.coverFoldDefault === 'true')) return;
-    current.set(sectionId, section.open);
-    try {
-      doc.defaultView?.localStorage.setItem(key, JSON.stringify([...current].map(([id, open]) => open ? { section: id, open: true } : id)));
-    } catch { /* A refused preference write keeps the in-document choice. */ }
-    sync(doc, key, current);
-  };
-  if (key) {
-    section.dataset.coverFoldScope = key; section.dataset.coverFoldSection = sectionId;
-    section.addEventListener('toggle', remember);
+  if (key && !kept.has(key)) {
+    let open = false;
+    try { open = doc.defaultView?.localStorage?.getItem(key) === 'open'; }
+    catch { /* Private browsing can deny local storage. */ }
+    kept.set(key, open);
   }
-  const setDefault = open => {
-    if (section.dataset.coverFoldDefault === String(open)) return;
-    // A native toggle may precede its event. Save that choice under the old default.
-    remember();
-    section.dataset.coverFoldDefault = String(open);
-    show(section, kept.get(key)?.get(sectionId) ?? open);
+  const body = doc.createElement('div');
+  body.id = 'cover-deep-' + ++nextDive;
+  body.className = 'cover-deep-body';
+  const button = doc.createElement('button');
+  button.type = 'button';
+  const row = doc.createElement('div');
+  row.className = 'cover-deep-row';
+  row.append(button);
+  button.className = 'cover-deep-toggle';
+  button.textContent = 'Deep dive';
+  button.setAttribute('aria-controls', body.id);
+  if (key) button.dataset.coverDiveScope = key;
+  show(button, body, kept.get(key) ?? false);
+  button.onkeydown = event => {
+    if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
   };
-  disclosures.set(section, { initiallyOpen, setDefault, count: null });
+  const setOpen = open => {
+    show(button, body, open);
+    if (!key) return;
+    kept.set(key, open);
+    try {
+      const storage = doc.defaultView?.localStorage;
+      if (open) storage?.setItem(key, 'open');
+      else storage?.removeItem(key);
+    } catch { /* Keep the in-document choice even when writes are denied. */ }
+    sync(doc, key, open);
+  };
+  button.onclick = event => {
+    event.stopPropagation();
+    setOpen(body.hidden);
+  };
+  return { row, button, body, open: () => setOpen(true), news: () => setNews(button, body.hidden && !!body.children.length) };
+}
+
+export function coverSection(doc, heading) {
+  const section = doc.createElement('div');
+  section.className = 'cover-section';
+  const summary = doc.createElement('div');
+  summary.className = 'cover-section-heading';
+  summary.setAttribute('role', 'heading');
+  summary.setAttribute('aria-level', '3');
+  summary.append(heading);
+  const body = doc.createElement('div');
+  body.className = 'cover-section-body';
+  section.append(summary, body);
   return { section, summary, body };
 }
 
@@ -86,39 +116,9 @@ export function coverChoiceSections(sheet) {
   return counts;
 }
 
-export function refreshCoverChoiceSections(doc, sheet, counts) {
-  for (const section of sheet.querySelectorAll('.cover-section')) {
-    const disclosure = disclosures.get(section);
-    const rows = counts?.get(section);
-    if (!disclosure || !rows && !disclosure.count) continue;
-    disclosure.setDefault(Boolean(rows) || disclosure.initiallyOpen);
-    if (!rows) {
-      disclosure.count.remove();
-      disclosure.count = null;
-      continue;
-    }
-    if (!disclosure.count) {
-      disclosure.count = markSourceDecoration(doc.createElement('span'));
-      disclosure.count.className = 'cover-choice-count';
-      section.children[0].append(disclosure.count);
-    }
-    const label = `· ${rows} ${rows === 1 ? 'row' : 'rows'} to choose`;
-    if (disclosure.count.textContent !== label) disclosure.count.textContent = label;
-  }
-}
-
 // Decorate the formatter's own nodes so words, links and source positions
 // remain available to selection and copy.
-function shapeProgress(doc, progress, label, shape) {
-  const count = doc.createElement('span');
-  count.className = 'cover-shape-progress';
-  count.dataset.shape = shape;
-  count.textContent = progress;
-  count.setAttribute('aria-label', `${label} ${progress}`);
-  return count;
-}
-
-function checklistProgress(doc, node, block) {
+function drawChecklist(doc, node, block) {
   if (block?.kind !== 'list' || !block.items.length || !block.items.every(item => item.task)) return null;
   node.dataset.coverShape = 'checks';
   const markers = Array.from(node.querySelectorAll('.md-marker'));
@@ -127,8 +127,6 @@ function checklistProgress(doc, node, block) {
     replaceListMarker(doc, marker, item.task === 'done' ? '✓' : '○');
     marker.setAttribute('aria-label', item.task === 'done' ? 'Complete' : 'Open');
   }
-  const done = block.items.filter(item => item.task === 'done').length;
-  return shapeProgress(doc, `${done} of ${block.items.length}`, 'Checks complete', 'checks');
 }
 
 function drawTrack(doc, node, block) {
@@ -136,7 +134,7 @@ function drawTrack(doc, node, block) {
   const headers = block.head.cells.map(cell => cell.text.trim());
   const step = headers.indexOf('Step'), state = headers.indexOf('State');
   if (step < 0 || state < 0) return;
-  const current = block.rows.findIndex(row => row.cells[state]?.text.trim() === 'now' && row.cells[step]?.text.trim());
+  const current = block.rows.findIndex(row => /^now$/i.test(row.cells[state]?.text.trim()) && row.cells[step]?.text.trim());
   const list = doc.createElement('ol');
   list.className = 'md-block cover-track';
   list.dataset.coverShape = 'track';
@@ -145,7 +143,7 @@ function drawTrack(doc, node, block) {
   for (const [index, row] of Array.from(rows).entries()) {
     const item = inheritSourceSpan(doc.createElement('li'), row);
     item.className = 'cover-track-step';
-    if (block.rows[index].cells[state]?.text.trim() === 'done') item.dataset.state = 'done';
+    if (/^done$/i.test(block.rows[index].cells[state]?.text.trim())) item.dataset.state = 'done';
     if (index === current) item.setAttribute('aria-current', 'step');
     for (const [column, cell] of block.rows[index].cells.entries()) {
       if (!cell.text.trim()) continue;
@@ -155,7 +153,7 @@ function drawTrack(doc, node, block) {
     }
     list.append(item);
   }
-  return { list, progress: current >= 0 ? shapeProgress(doc, `${current + 1} of ${rows.length}`, 'Current step', 'track') : null };
+  return list;
 }
 
 function drawSlotStrip(doc, node, block) {
@@ -168,7 +166,10 @@ function drawSlotStrip(doc, node, block) {
   for (const [index, row] of Array.from(rows).entries()) {
     const box = inheritSourceSpan(doc.createElement('li'), row);
     box.className = 'cover-slot-box';
-    if (/^now$/i.test(block.rows[index].cells[0]?.text.trim())) box.dataset.coverNow = '';
+    if (/^now$/i.test(block.rows[index].cells[0]?.text.trim())) {
+      box.dataset.coverNow = '';
+      box.setAttribute('aria-current', 'step');
+    }
     const slot = row.children[0]?.querySelector('.md-cell');
     if (slot) {
       slot.classList.add('cover-slot-label');
@@ -191,7 +192,7 @@ function drawSlotStrip(doc, node, block) {
 }
 
 function shapeSection(doc, nodes, blocks, start, end, field) {
-  let progress = end - start === 1 ? checklistProgress(doc, nodes[start], blocks[start]) : null;
+  if (end - start === 1) drawChecklist(doc, nodes[start], blocks[start]);
   const heading = blocks[start - 1];
   let bars = heading && barsMarker.exec(heading.words.text);
   for (let index = start; index < end; index++) {
@@ -202,7 +203,6 @@ function shapeSection(doc, nodes, blocks, start, end, field) {
       label.append(...inlineNodes(heading.words.slice(0, bars.index), { doc }));
       nodes[start - 1] = label;
       nodes[index] = chart;
-      progress = shapeProgress(doc, String(blocks[index].rows.length), 'Bars', 'bars');
       bars = null;
       continue;
     }
@@ -217,23 +217,18 @@ function shapeSection(doc, nodes, blocks, start, end, field) {
       prepareCoverRowChoices(doc, nodes[index], blocks[index]);
       continue;
     }
-    nodes[index] = track.list;
-    progress ??= track.progress;
+    nodes[index] = track;
   }
-  return progress;
 }
 
 // A heading starts a new shape section in both standing words and fields.
 export function coverShapeNodes(doc, nodes, blocks, field) {
-  const headings = new Map();
   let heading = -1;
   for (let index = 0; index <= blocks.length; index++) {
     if (index < blocks.length && blocks[index].kind !== 'heading') continue;
-    const progress = shapeSection(doc, nodes, blocks, heading + 1, index, field);
-    if (progress) headings.set(heading, progress);
+    shapeSection(doc, nodes, blocks, heading + 1, index, field);
     heading = index;
   }
-  return headings;
 }
 
 // A token keeps its authored, selectable words. The stage beside it can
@@ -283,14 +278,12 @@ export function refreshCoverItemStages(sheet, items) {
 
 // Group the existing painter's nodes, keeping their source maps/links/marks.
 // A heading owns through the next heading of the same or higher level (14897).
-export function coverSectionNodes(text, { doc, viewer, topicId, rootId }) {
+export function coverSectionNodes(text, { doc }) {
   const nodes = formatNodes(text, { doc, copyFences: true });
   const blocks = parseBlocks(text, { coverFragments: true });
-  const progress = coverShapeNodes(doc, nodes, blocks);
+  coverShapeNodes(doc, nodes, blocks);
   const evidence = foldCoverEvidence(doc, nodes, blocks);
-  const output = [], parents = [], occurrences = new Map();
-  const prefixProgress = progress.get(-1);
-  if (prefixProgress) output.push(prefixProgress);
+  const output = [], parents = [];
   const append = node => parents.length ? parents.at(-1).body.append(node) : output.push(node);
   for (const [index, node] of nodes.entries()) {
     if (evidence.has(index)) continue;
@@ -298,20 +291,14 @@ export function coverSectionNodes(text, { doc, viewer, topicId, rootId }) {
     if (!heading) { append(node); continue; }
     while (parents.length && parents.at(-1).level >= heading.level) parents.pop();
     const marker = /[ \t]+\{folded\}$/.exec(heading.words.text);
-    let label = node, source = text.slice(heading.start, heading.end);
+    let label = node;
     if (marker && marker.index > 0) {
       // Reuse mapped inline words from the parser. Never shift the remaining
       // source or retain a parent source span that includes the annotation.
       label = doc.createElement('span'); label.className = node.className;
       label.append(...inlineNodes(heading.words.slice(0, marker.index), { doc }));
-      source = text.slice(heading.start, heading.words.at(marker.index)) + text.slice(heading.words.end(), heading.end);
     }
-    const name = JSON.stringify([heading.level, source]);
-    const occurrence = occurrences.get(name) ?? 0; occurrences.set(name, occurrence + 1);
-    const sectionId = JSON.stringify([name, occurrence]);
-    const { section, summary, body } = coverDisclosure(label, { doc, viewer, topicId, rootId, sectionId, initiallyOpen: !(marker && marker.index > 0) });
-    const position = progress.get(index);
-    if (position) summary.append(position);
+    const { section, body } = coverSection(doc, label);
     append(section); parents.push({ level: heading.level, body });
   }
   return output;
