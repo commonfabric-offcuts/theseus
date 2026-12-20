@@ -54,8 +54,21 @@ try {
           const field = card.locator('.message-edit-field');
           await field.waitFor();
           const state = () => field.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd, el.value]);
+          const checkLastLine = async () => {
+            if (!reader) return;
+            const remaining = await field.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+            assert.ok(remaining <= 1, key + ' last line below the Reader field by ' + remaining + 'px');
+          };
           const byline = card.locator(reader ? '#reader-origin' : ':scope > .message-author .author-name').first();
           const pad = reader ? card.locator('#message-edit') : card;
+          const cursor = node => node.evaluate(el => getComputedStyle(el).cursor);
+          if (reader) {
+            for (const selector of ['#reader-cover', '#source-changes', '#source-attachments', '.source-actions']) {
+              assert.notEqual(await cursor(card.locator(selector)), 'text', selector);
+            }
+          } else {
+            assert.notEqual(await cursor(card.locator('.card-image').first()), 'text');
+          }
           let value = original;
           assert.deepEqual(await state(), [true, value.length, value.length, value]);
           // The native caret must stay inside the first line. Drag on desktop
@@ -106,12 +119,14 @@ try {
             await frame(part + '-before');
             await press(target, position);
             assert.deepEqual(await state(), [true, value.length, value.length, value], key + ' ' + part);
+            await checkLastLine();
             assert.equal(hit.cursor, 'text', JSON.stringify(hit));
             assert.ok(Math.abs((await target.boundingBox()).y - hit.top) < 2, 'no jump on focus');
             const addition = part === 'byline' ? ' At noon.' : ' See you there.';
             await page.keyboard.insertText(addition);
             value += addition;
             assert.deepEqual(await state(), [true, value.length, value.length, value]);
+            await checkLastLine();
             await frame(part + '-after');
             if (!reader) {
               await press(card.getByRole('button', { name: 'Undo', exact: true }));
@@ -129,6 +144,8 @@ try {
             el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
           });
           const image = card.locator('.message-edit-attachments .image-open[aria-label*="Ready"]');
+          assert.notEqual(await cursor(card.locator('.message-edit-attachments .image-choice').first()), 'text');
+          assert.equal(await cursor(image), 'pointer');
           await press(image);
           assert.equal(await image.getAttribute('aria-expanded'), 'true');
           assert.equal((await state())[0], false, 'the image retains its action');
@@ -154,7 +171,9 @@ try {
             await edit();
             await field.waitFor();
             assert.equal((await state())[3], value);
-            await press(card.locator('.card-image img').first());
+            const picture = card.locator('.card-image img').first();
+            assert.match(await cursor(picture), /^(pointer|zoom-in)$/);
+            await press(picture);
             await page.locator(phone ? '#image-page img' : '.image-window .floating-window-body img').first().waitFor();
           }
           assert.deepEqual(problems, []);

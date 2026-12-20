@@ -1939,6 +1939,9 @@ document.addEventListener('click', event => {
         !field.readOnly && !field.composing && window.getSelection()?.isCollapsed !== false) {
       messageEdit.focusGesture = readingGesture;
       focusMessageEdit(field);
+      // A fixed-height Reader textarea in WebKit can keep showing its
+      // first line after setSelectionRange. Scroll only the field itself.
+      if (field.tagName === 'TEXTAREA') field.scrollTop = field.scrollHeight;
     }
     return;
   }
