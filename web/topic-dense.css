@@ -2,6 +2,8 @@
    the page's controls as small square buttons, the team as the sheet's small chips (an agent keeps its colour, a
    chip's × shows on hover or focus), + Add a quiet hairline chip, and adding someone a small panel under the team,
    closed with × like the sheet's panels. Every screen; topic-touch.css sizes it for a finger. */
+/* The link clips its own text. Leave room for its focus outline in the row. */
+#main #workspace-name:has(>.topic-outcome-link){overflow:visible}
 @media all{
 .topic-header{
   --sheet-hair:color-mix(in srgb,var(--line) 80%,var(--panel));
@@ -9,6 +11,13 @@
   --sheet-chip-h:1.5rem;
   --topic-ctl:1.85rem;
   .eyebrow{font-size:.78rem;color:var(--sheet-quiet)}
+  .topic-outcome-link{display:block;width:fit-content;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    color:inherit;text-decoration:none;border-radius:.15rem}
+  .topic-outcome-link:hover{color:var(--ink);text-decoration:underline;text-underline-offset:.15em}
+  .topic-outcome-link:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  @media(max-width:760px),(pointer:coarse){
+    .topic-outcome-link{line-height:44px;min-width:44px}
+  }
   .title-row{align-items:center;gap:.35rem}
   .topic-title-area{padding-top:.1rem;line-height:1.5}
   .title-row h1{font-size:1.5rem;font-weight:680;letter-spacing:-.012em}
