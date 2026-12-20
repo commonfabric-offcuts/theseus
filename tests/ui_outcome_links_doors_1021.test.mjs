@@ -106,12 +106,22 @@ for (const choice of ['Open', 'Rename', 'Remove']) test('1021 '+choice+' resolve
   if (choice === 'Remove') { assert.equal(writes[0].row.revision, 4); assert.equal(writes[0].removed, true); }
 });
 
-for (const failure of ['REVISION_CONFLICT', 'TOO_MANY_LINKS', 'Copy failure']) test('1021 menu '+failure+' uses the Links-owned status across repaint', async t => {
+for (const failure of ['REVISION_CONFLICT', 'TOO_MANY_LINKS']) test('1021 menu '+failure+' uses the Links-owned status across repaint', async t => {
   const f = fixture(); t.after(f.cleanup); f.links.write = async () => { throw Error(failure); };
-  if (failure === 'Copy failure') f.win.navigator.clipboard.writeText = async () => { throw Error('denied'); };
-  f.links.menu(f.anchor); await f.press(failure === 'Copy failure' ? 'Copy link' : 'Remove');
+  f.links.menu(f.anchor); await f.press('Remove');
   f.paint([{ ...f.record, title: 'Live repaint', revision: 2 }]); f.rail.message.hidden = true;
-  assert.equal(f.links.feedback.hidden, false); assert.match(f.links.feedback.textContent, failure === 'Copy failure' ? /could not copy/i : new RegExp(failure));
+  assert.equal(f.links.feedback.hidden, false); assert.match(f.links.feedback.textContent, new RegExp(failure));
+});
+
+test('1021 menu Copy failure stays in the shared tray across repaint', async t => {
+  const f = fixture(); t.after(f.cleanup);
+  f.win.navigator.clipboard.writeText = async () => { throw Error('denied'); };
+  f.links.menu(f.anchor); await f.press('Copy link');
+  f.paint([{ ...f.record, title: 'Live repaint', revision: 2 }]); f.rail.message.hidden = true;
+  assert.equal(f.links.feedback.hidden, true);
+  const toast = f.doc.body.querySelector('.toast-tray').querySelector('.copy-toast');
+  assert.equal(toast.dataset.tone, 'trouble');
+  assert.equal(toast.children[0].textContent, 'Could not copy');
 });
 
 test('1021 a tile removed while its sheet is open cannot perform an old Remove', async t => {
