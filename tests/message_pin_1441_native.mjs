@@ -68,25 +68,31 @@ try {
       const strip = page.locator('#topic-pins');
       const buttons = strip.locator('.topic-pin-open');
       const panel = strip.locator('.topic-pin-panel').first();
-      const press = node => phone ? node.tap() : node.click();
+      // On a phone the initial dossier and the feed landing can still move the page.
+      // Let each target settle before sending a single native tap.
+      const press = async node => {
+        if (!phone) return node.click();
+        await node.scrollIntoViewIfNeeded();
+        await page.waitForFunction(target => {
+          const rect = target.getBoundingClientRect();
+          const point = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+          if (!target.contains(document.elementFromPoint(...point))) {
+            target.scrollIntoView({ block: 'center', behavior: 'instant' });
+            window.tapPosition = null;
+            return false;
+          }
+          if (window.tapPosition !== point.join()) {
+            window.tapPosition = point.join();
+            window.stillSince = performance.now();
+          }
+          return performance.now() - window.stillSince >= 350;
+        }, await node.elementHandle());
+        await node.tap();
+      };
       const screenshot = name => page.screenshot({ path: out + '/' + label + '-' + name + '.png' });
       await buttons.nth(1).waitFor();
       row.assets = await verifyPencilBuild(page, build);
       assert.equal(await page.evaluate(() => document.documentElement.dataset.look), look);
-      await strip.scrollIntoViewIfNeeded();
-      // On a phone the opening dossier can still move the page after Pins appears.
-      // Wait for the actual tap target to settle before sending a single gesture.
-      if (phone) await page.waitForFunction(() => {
-        const button = document.querySelector('.topic-pin-open');
-        const rect = button.getBoundingClientRect();
-        const top = rect.top;
-        if (window.pinTop !== top) {
-          window.pinTop = top;
-          window.pinStableSince = performance.now();
-        }
-        return performance.now() - window.pinStableSince >= 350 &&
-          button.contains(document.elementFromPoint(rect.left + rect.width / 2, top + rect.height / 2));
-      });
       row.requests.length = 0;
       await press(buttons.first());
       const source = panel.locator(`[data-pin-message="${message}"]`);
@@ -138,6 +144,7 @@ try {
       const choices = page.locator(`#messages .message-card[data-id="${ask}"] .message-ask-choices`);
       const north = choices.locator('button[data-option="North"]');
       await north.waitFor();
+      if (phone) await page.locator('#messages .waiting-landing').waitFor({ state: 'hidden' });
       await north.scrollIntoViewIfNeeded();
       await screenshot('feed');
       await press(north);
