@@ -1801,6 +1801,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 .message-edit-block-mark{font:650 .95rem/1 ui-sans-serif,system-ui,sans-serif}
 .message-edit-field .md-task-toggle{
   align-self:start;display:grid;place-items:center;padding:0;border:0;border-radius:.3rem;
+  min-block-size:0;block-size:1lh;
   background:transparent;color:inherit;font:inherit;cursor:pointer
 }
 .message-edit-field .md-task-toggle:hover{background:var(--soft)}
@@ -1863,7 +1864,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 @media(max-width:760px),(pointer:coarse){
   .message-edit-tools .stack-tool,.message-edit-in-card .message-edit-actions button,
   .message-edit-field .md-task-toggle{min-height:44px;min-width:44px}
-  .message-edit-field .md-task:has(>.md-task-toggle)>.md-item-words{padding-block:.55rem}
+  .message-edit-field .md-task:has(>.md-task-toggle)>.md-item-words{padding-block:max(0px,calc((44px - 1lh) / 2))}
 }
 @media(pointer:coarse){
   .message-edit button{min-height:44px}

@@ -74,6 +74,24 @@ try {
         return at + words.length;
       };
       const shot = name => card.screenshot({ path: join(out, key + '-' + name + '.png') });
+      const checklistRows = list => list.locator('.md-task').evaluateAll(rows => rows.map(row => {
+        const rectOfFirstCharacter = element => {
+          const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+          const range = document.createRange();
+          range.setStart(text, 0);
+          range.setEnd(text, 1);
+          return range.getBoundingClientRect();
+        };
+        const marker = row.querySelector('.md-marker');
+        const glyph = rectOfFirstCharacter(marker);
+        const words = rectOfFirstCharacter(row.querySelector('.md-item-words'));
+        const target = marker.getBoundingClientRect();
+        return {
+          textTop: words.top,
+          glyphOffset: glyph.top + glyph.height / 2 - words.top - words.height / 2,
+          targetTop: target.top, targetBottom: target.bottom,
+        };
+      }));
       await preview.click({ button: 'right' });
       await press(page.getByRole('menuitem', { name: 'Edit', exact: true }));
       await field.waitFor();
@@ -172,6 +190,21 @@ try {
       assert.equal(await boxes.count(), 2);
       const open = boxes.first();
       assert.equal(await open.getAttribute('aria-checked'), 'false');
+      const firstLine = async () => {
+        const rows = await checklistRows(field);
+        result.checklistAlignment = rows.map(row => row.glyphOffset);
+        assert.ok(rows.every(row => Math.abs(row.glyphOffset) <= 2),
+          'checkbox glyphs center on their first text line: ' + JSON.stringify(result.checklistAlignment));
+        assert.ok(rows[0].targetBottom <= rows[1].targetTop + 1, 'checkbox targets do not overlap');
+        return rows;
+      };
+      await firstLine();
+      await toEnd('Pack the station map');
+      await page.keyboard.insertText('\n  before boarding');
+      assert.match(await field.locator('.md-task').first().textContent(), /before boarding/);
+      await firstLine();
+      await press(tool('Undo'));
+      await value(withItems(tasks));
       if (phone) {
         const size = await open.boundingBox();
         assert.ok(size.width >= 44 && size.height >= 44);
@@ -214,6 +247,7 @@ try {
         assert.ok(size[0] >= 44 && size[1] >= 44, JSON.stringify(size));
       }
       await toEnd(quote);
+      const editing = await firstLine();
       await shot('formatted');
       await press(card.getByRole('button', { name: 'Done', exact: true }));
       await field.waitFor({ state: 'hidden' });
@@ -221,6 +255,13 @@ try {
         args: { source_ref: { kind: 'message', id } } });
       assert.equal(published.body, formatted);
       assert.equal(await preview.locator('.md-task-toggle').count(), 0);
+      await preview.locator('.md-task').nth(1).waitFor();
+      const saved = await checklistRows(preview);
+      const spacing = rows => rows[1].textTop - rows[0].textTop;
+      result.checklistSpacing = { editing: spacing(editing), saved: spacing(saved) };
+      if (!phone) assert.ok(Math.abs(spacing(editing) - spacing(saved)) <= 1,
+        'desktop checklist spacing matches the saved card: ' + JSON.stringify(result.checklistSpacing));
+      await shot('saved');
       assert.deepEqual(faults, []);
     } catch (error) {
       result.error = error.stack;
