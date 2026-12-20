@@ -1,0 +1,225 @@
+// Run with AIM_PLAYWRIGHT_CORE, AIM_CHROME and AIM_EDIT_ENGINE=chromium|webkit.
+// A real card and real Core session, including the view seen by the agent.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, filter = '.'] = process.argv.slice(2);
+const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const engine = process.env.AIM_EDIT_ENGINE === 'webkit' ? webkit : chromium;
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const commit = async request => {
+  const receipt = await control(request);
+  assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  return receipt.result;
+};
+const original = 'Pack lunch for Friday.\n\n- Bring a map\n- Read the schedule';
+const before = process.argv.includes('--before');
+let browser;
+try {
+  const { agent, origin } = await control({ method: 'ready' });
+  browser = await engine.launch(engine === chromium ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const width of [1440, 390]) for (const look of ['paper', 'black']) {
+    const key = width + '-' + look, topic = 'edit-card-' + key;
+    if (!new RegExp(filter).test(key)) continue;
+    const phone = width === 390;
+    const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 950 },
+      isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', colorScheme: look === 'paper' ? 'light' : 'dark' });
+    await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+    const page = await context.newPage(), problems = [], acts = [];
+    page.setDefaultTimeout(7000);
+    page.on('pageerror', e => problems.push(e.message));
+    page.on('request', request => {
+      if (new URL(request.url()).pathname !== '/api/command') return;
+      const command = request.postDataJSON();
+      if (command.kind.startsWith('message.edit')) acts.push(command.kind);
+    });
+    try {
+      await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Trip planning' }] });
+      const message = async (sender, body) => (await commit({ method: 'agent_message', sender,
+        topic_id: topic, operation_id: topic + '-' + sender, join: true, whole_topic: true, read: true,
+        body, post_args: { divergence_reason: 'Two independent notes for this trip.' } })).message_id;
+      await message(agent, 'The station opens early.');
+      const id = await message('person', original);
+      const source = who => control({ method: 'agent_view', actor: who, name: 'source',
+        args: { source_ref: { kind: 'message', id } } });
+      assert.equal((await source(agent)).body, original);
+      await page.goto(origin + '/?topic=' + topic);
+      await page.locator('body[data-ready=true]').waitFor();
+      const card = page.locator('#messages .message-card[data-id="' + id + '"]');
+      const words = card.locator(':scope > .message-preview');
+      const field = card.getByRole('textbox', { name: 'Your message' });
+      const value = () => field.evaluate(el => el.value);
+      const caret = () => field.evaluate(el => [el.selectionStart, el.selectionEnd]);
+      const button = name => card.getByRole('button', { name, exact: true });
+      const press = target => phone ? target.tap() : target.click();
+      const undo = button('Undo'), redo = button('Redo'), done = button('Done');
+      await words.click({button: 'right'});
+      await press(page.getByRole('menuitem', {name: 'Edit', exact: true}));
+      await field.waitFor();
+      const shot = async stage => {
+        await page.screenshot({path: join(output, key + '-' + stage + '.png'), caret: 'initial'});
+      };
+      const select = (start, end = start) => field.evaluate((el, [start, end]) => {
+        el.focus();
+        el.setSelectionRange(start, end);
+      }, [start, end]);
+      const check = async (body, start, end = start) => {
+        assert.equal(await value(), body);
+        assert.deepEqual(await caret(), [start, end]);
+      };
+      const command = key => page.keyboard.press('Meta+' + key);
+      const bold = button('Bold'), italic = button('Italic'), code = button('Inline code');
+      const link = card.locator('.message-edit-tools').getByRole('button', {name: 'Link', exact: true});
+      const active = async (tool, on) => assert.equal(await tool.getAttribute('aria-pressed'), String(on));
+      await select(5, 10);
+      if (before) {
+        assert.equal(await bold.count(), 0);
+        await shot('before');
+        console.log(key, 'control has no inline formatting');
+        continue;
+      }
+      const tools = [bold, italic, link, code, undo, redo];
+      const bounds = await Promise.all(tools.map(button => button.boundingBox()));
+      assert.ok(bounds.every(box => box && box.x >= 0 && box.x + box.width <= width &&
+        Math.abs(box.y - bounds[0].y) < 1 && (!phone || (box.width >= 44 && box.height >= 44))), JSON.stringify(bounds));
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await select(5);
+      for (const tool of [bold, italic, link, code]) {
+        assert.ok(await tool.isDisabled());
+        assert.equal(await tool.getAttribute('title'), 'Select words first');
+        await active(tool, false);
+      }
+      for (const key of ['b', 'i', 'e', 'k']) await command(key);
+      assert.ok(await undo.isDisabled());
+      await check(original, 5);
+      // Start from a real keyboard selection, then replace the highlighted
+      // word by typing several characters. The whole replacement stays bold.
+      for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight');
+      await check(original, 5, 10);
+      await command('b');
+      await check(original.replace('lunch', '**lunch**'), 7, 12);
+      assert.equal(await page.evaluate(() => getSelection().toString()), 'lunch');
+      await page.keyboard.type('dinner');
+      await check(original.replace('lunch', '**dinner**'), 13);
+      await command('z');
+      await check(original.replace('lunch', '**lunch**'), 7, 12);
+      await command('z');
+      await check(original, 5, 10);
+      for (const [tool, key, delimiter, tag] of [[bold, 'b', '**', 'strong'], [italic, 'i', '*', 'em'], [code, 'e', '`', 'code']]) {
+        await select(5, 10);
+        const marked = original.replace('lunch', delimiter + 'lunch' + delimiter);
+        const left = 5 + delimiter.length, right = left + 5;
+        await press(tool);
+        await check(marked, left, right);
+        assert.equal(await field.locator(tag).innerText(), 'lunch');
+        await active(tool, true);
+        if (tool === bold) await shot('bold');
+        await press(undo);
+        await check(original, 5, 10);
+        await active(tool, false);
+        if (tool === bold) await shot('undone');
+        assert.ok(await undo.isDisabled());
+        await press(redo);
+        await check(marked, left, right);
+        await command(key);
+        await check(original, 5, 10);
+        await command('z');
+        await check(marked, left, right);
+        await select(left + 2);
+        await active(tool, true);
+        await press(tool);
+        await check(original, 7);
+        await command('z');
+        await check(marked, left + 2);
+        // Move a real browser caret to the final character of a text node.
+        await field.locator(tag).evaluate(el => {
+          getSelection().collapse(el.firstChild, el.firstChild.length);
+        });
+        await tool.and(page.locator(':disabled')).waitFor();
+        await active(tool, false);
+        await page.keyboard.insertText('box');
+        await check(marked.replace(' for', 'box for'), right + delimiter.length + 3);
+        assert.equal(await field.locator(tag).innerText(), 'lunch');
+        if (tool === bold) await shot('plain-edge');
+        await command('z');
+        assert.equal(await value(), marked);
+        await command('z');
+        await check(original, 5, 10);
+        await command(key);
+        await check(marked, left, right);
+        await press(tool);
+        await check(original, 5, 10);
+        await command('z');
+        await command('z');
+        assert.ok(await undo.isDisabled());
+      }
+      const address = card.getByRole('textbox', {name: 'Link address'});
+      await press(link);
+      await address.fill('https://example.org/schedule');
+      await address.press('Escape');
+      await check(original, 5, 10);
+      assert.ok(await undo.isDisabled());
+      await command('k');
+      await address.fill('invalid');
+      await address.press('Enter');
+      await card.getByText('Enter a valid link address.').waitFor();
+      await check(original, 5, 10);
+      await address.fill('https://example.org/schedule');
+      await press(button('Apply'));
+      const unit = '[lunch](https://example.org/schedule)', linked = original.replace('lunch', unit);
+      const end = 5 + unit.length;
+      await check(linked, 5, end);
+      await active(link, true);
+      await press(undo);
+      await check(original, 5, 10);
+      assert.ok(await undo.isDisabled());
+      await press(redo);
+      await check(linked, 5, end);
+      await select(6);
+      await check(linked, 5);
+      await page.keyboard.press('ArrowRight');
+      await check(linked, end);
+      await page.keyboard.press('ArrowLeft');
+      await check(linked, 5);
+      const label = field.locator('a');
+      await press(label);
+      await check(linked, 5, end);
+      assert.ok(await label.evaluate(el => !el.hasAttribute('href') && !el.contains(getSelection().focusNode)));
+      await active(link, true);
+      await shot('link');
+      await command('k');
+      await check(original, 5, 10);
+      await command('z');
+      await check(linked, 5, end);
+      await press(link);
+      await check(original, 5, 10);
+      await command('z');
+      await check(linked, 5, end);
+      await command('k');
+      await check(original, 5, 10);
+      await command('k');
+      await address.fill('https://example.org/schedule');
+      await address.press('Enter');
+      await check(linked, 5, end);
+      await press(done);
+      await field.waitFor({state: 'detached'});
+      assert.equal((await source(agent)).body, linked);
+      assert.deepEqual(problems, []);
+      console.log(key, 'toolbar, shortcuts, selection, history, edges, link unit and saved source passed');
+    } catch (error) {
+      await page.screenshot({path: join(output, key + '-failure.png')});
+      console.error(key, problems, acts);
+      throw error;
+    } finally { await context.close(); }
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.deepEqual(await exit, {code: 0, signal: null}, errors());
+}

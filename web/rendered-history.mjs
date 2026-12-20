@@ -11,6 +11,12 @@ export class RenderedHistory {
 
   breakTyping() { this.typing = false; }
 
+  // A word replacing selected text can continue just inside its closing
+  // delimiter. A move, a new edit or a word boundary ends that affinity.
+  continuesWord(at, text) {
+    return this.typing && word.test(text) && at === this.entries[this.position - 1].after.caret.end;
+  }
+
   clear() {
     this.entries.length = this.position = 0;
     this.breakTyping();

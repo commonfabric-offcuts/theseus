@@ -4,6 +4,7 @@ import {
   atomicLinkSpan, caretPosition, caretRangeOf, drawnText, formatWords, literalTextAt,
   markSourceDecoration, sourceSpan,
 } from './message-format.mjs';
+import { afterMarks, inlineRuns } from './inline-marks.mjs';
 import { RenderedHistory } from './rendered-history.mjs';
 import { commandLetter, onMac, selectAllKey } from './writing-input.mjs';
 
@@ -115,17 +116,13 @@ function draw(field, value) {
     from = end + (value.startsWith('\r\n', end) ? 2 : 1);
   }
   blanks(value.length + 1, null);
-  const units = [];
   for (const link of field.querySelectorAll('.words-link')) {
     link.removeAttribute('href');
     link.draggable = false;
-    const span = atomicLinkSpan(link);
-    if (span) {
-      link.contentEditable = 'false';
-      units.push(span);
-    }
+    if (atomicLinkSpan(link)) link.contentEditable = 'false';
   }
-  return units;
+  const runs = inlineRuns(field);
+  return {runs, units: runs.filter(run => run.kind === 'link' || run.kind === 'unit')};
 }
 
 // A caret in a named link snaps before it. A selection cutting through
@@ -150,17 +147,17 @@ function bounds(value, units, start, end) {
 // Keep the matching delimiters on the unselected side of a crossing.
 // Removing the last word of a marked run must remove its empty marks too
 // (otherwise deleting **x** leaves a horizontal rule).
-function inlineEdit(field, {start, end}, text) {
+function inlineEdit(field, {start, end}, text, continuing) {
   let close = '', open = '';
-  if (start !== end) {
+  if (start === end) {
+    if (text && !continuing) start = end = afterMarks(field.inlineRuns, start);
+  } else {
     const value = field.value;
     // Expand an emptied inner run before testing its parent. At a
     // crossing, close inside out and reopen outside in.
-    for (const mark of [...field.querySelectorAll('strong,em,s,code')].reverse()) {
-      const span = sourceSpan(mark);
-      if (!span || span.end <= start || span.start >= end) continue;
-      const first = sourceSpan(mark.firstChild), last = sourceSpan(mark.lastChild);
-      const left = first.words?.left ?? first.start, right = last.words?.end() ?? last.end;
+    for (let i = field.inlineRuns.length - 1; i >= 0; i--) {
+      const span = field.inlineRuns[i], {left, right} = span;
+      if (left === undefined || span.end <= start || span.start >= end) continue;
       if (start <= left && end >= right && (!text || start < left || end > right)) {
         start = Math.min(start, span.start);
         end = Math.max(end, span.end);
@@ -188,7 +185,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   // Refuse the edit before moving the history cursor or painting anything.
   let surfaceReadOnly = () => false;
   const locked = () => field.readOnly || field.disabled || signal.aborted || surfaceReadOnly();
-  let units = draw(field, body);
+  let {runs, units} = draw(field, body);
   let saved = bounds(body, units, caret?.start ?? body.length, caret?.end ?? body.length);
   let restored = null;
   let composing = null, pending = null;
@@ -237,7 +234,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   const snapshot = () => ({body: field.value, caret: read() ?? saved});
 
   function paint({body, caret}) {
-    units = draw(field, body);
+    ({runs, units} = draw(field, body));
     saved = bounds(body, units, caret.start, caret.end);
     restore();
   }
@@ -273,8 +270,8 @@ export function renderedInput(field, {body = '', caret} = {}) {
     paint({body, caret: {start: at, end: at}});
   }
 
-  function editRange(text, {start, end}) {
-    const edit = inlineEdit(field, bounds(field.value, units, start, end), text);
+  function editRange(text, {start, end}, continuing = false) {
+    const edit = inlineEdit(field, bounds(field.value, units, start, end), text, continuing);
     replace(edit.text, edit.start, edit.end, edit.caret);
   }
 
@@ -288,6 +285,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
         replace(String(value), 0, field.value.length);
       },
     },
+    inlineRuns: {get: () => runs},
     selectionStart: {get: () => (read() ?? saved).start},
     selectionEnd: {get: () => (read() ?? saved).end},
     setSelectionRange: {value: setSelectionRange},
@@ -305,8 +303,8 @@ export function renderedInput(field, {body = '', caret} = {}) {
     // WritingInput dispatches its own input after setRangeText.
     setRangeText: {value: (text, start, end) => {
       const before = snapshot();
-      if (text) replace(text, start, end);
-      else editRange('', {start, end});
+      if (text && start !== end) replace(text, start, end);
+      else editRange(text, {start, end});
       history.record(before, {body: field.value, caret: saved});
     }},
     dispose: {value: () => { history.clear(); controller.abort(); }},
@@ -315,7 +313,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   function apply(type, text, range) {
     if (!range || locked()) return;
     const before = snapshot();
-    editRange(text, range);
+    editRange(text, range, type === 'insertText' && history.continuesWord(range.start, text));
     history.record(before, {body: field.value, caret: saved}, type, text);
     notify(type, text || null);
   }
@@ -403,7 +401,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   // one edit. An empty compositionend cancels even after a nonempty preview.
   function finishNative(edit, text) {
     composing = pending = null;
-    units = draw(field, field.value);
+    ({runs, units} = draw(field, field.value));
     restore();
     if (edit && text) apply(edit.type, text, edit.range);
   }
@@ -432,7 +430,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
     if (text) apply('insertFromPaste', text, read());
   }, {signal});
   // Chrome can place a mouse caret inside even a non-editable label
-  // before selectionchange runs. Place it on the nearer edge instead.
+  // before selectionchange runs. Select the whole unit without opening it.
   function placeLink(event) {
     const link = event.target.closest('.words-link');
     if (!link) return;
@@ -440,9 +438,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
     if (event.type === 'mousedown' && span && event.button === 0 && !event.shiftKey) {
       event.preventDefault();
       field.focus({preventScroll: true});
-      const box = link.getBoundingClientRect();
-      const at = event.clientX < box.left + box.width / 2 ? span.start : span.end;
-      setSelectionRange(at, at);
+      setSelectionRange(span.start, span.end);
     } else if (event.type === 'click') {
       event.preventDefault();
       event.stopPropagation();

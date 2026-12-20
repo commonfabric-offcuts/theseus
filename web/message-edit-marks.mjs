@@ -1,0 +1,117 @@
+import { glyph } from './glyphs.mjs';
+import { commandLetter } from './writing-input.mjs';
+import { markSelection, toggleMark } from './inline-marks.mjs';
+
+const commands = [
+  {kind: 'strong', name: 'Bold', label: 'B', key: 'b', type: 'formatBold'},
+  {kind: 'em', name: 'Italic', label: 'I', key: 'i', type: 'formatItalic'},
+  {kind: 'link', name: 'Link', label: '', key: 'k', type: 'createLink'},
+  {kind: 'code', name: 'Inline code', label: '</>', key: 'e', type: 'formatCode'},
+];
+
+export function markTools({field, tools, node, control, mac}) {
+  const selection = () => markSelection(field.value, field.inlineRuns, field.selectionStart, field.selectionEnd);
+  const locked = () => field.readOnly || field.composing;
+  const buttons = new Map();
+  const form = node('form', 'message-edit-link');
+  form.hidden = true;
+  const address = node('input');
+  address.setAttribute('aria-label', 'Link address');
+  address.placeholder = 'https://…';
+  address.inputMode = 'url';
+  address.autocomplete = 'off';
+  address.spellcheck = false;
+  const apply = control('Apply', 'apply-link');
+  apply.type = 'submit';
+  const cancel = control('Cancel', 'cancel-link');
+  cancel.setAttribute('aria-label', 'Cancel link');
+  const error = node('span');
+  error.setAttribute('role', 'alert');
+  // WebKit can blur to the card before dispatching a button's click.
+  apply.onmousedown = cancel.onmousedown = event => event.preventDefault();
+  form.append(address, apply, cancel, error);
+
+  // The browser selection leaves the drawing while entering the URL.
+  // Retain only the original source selection, and abandon it on a new draft.
+  let pending;
+  function close(refocus) {
+    form.hidden = true;
+    pending = null;
+    if (refocus) field.focus({preventScroll: true});
+  }
+  cancel.onclick = () => close(true);
+  form.onkeydown = event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close(true);
+    }
+    event.stopPropagation();
+  };
+  form.addEventListener('focusout', event => {
+    if (event.relatedTarget && !form.contains(event.relatedTarget)) close(false);
+  });
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (!pending || locked() || field.value !== pending.body) return close(false);
+    const edit = toggleMark(pending.body, pending.range, 'link', address.value);
+    if (!edit) {
+      error.textContent = 'Enter a valid link address.';
+      address.focus();
+      return;
+    }
+    close(true);
+    field.applySourceEdit(edit, 'createLink');
+  };
+
+  function run({kind, type}) {
+    if (locked()) return;
+    const range = selection();
+    if (!range.can(kind)) return;
+    if (kind === 'link' && !range.active.has('link')) {
+      pending = {body: field.value, range};
+      address.value = error.textContent = '';
+      form.hidden = false;
+      address.focus();
+      return;
+    }
+    const edit = toggleMark(field.value, range, kind);
+    field.focus({preventScroll: true});
+    if (edit) field.applySourceEdit(edit, type);
+  }
+  for (const command of commands) {
+    const {kind, name, label, key} = command;
+    const button = control(label, kind, 'stack-tool');
+    if (kind === 'link') button.append(glyph('link', field.ownerDocument));
+    button.setAttribute('aria-label', name);
+    button.setAttribute('aria-keyshortcuts', (mac ? 'Meta+' : 'Control+') + key.toUpperCase());
+    button.onmousedown = event => event.preventDefault();
+    button.onclick = () => run(command);
+    tools.append(button);
+    buttons.set(kind, button);
+  }
+  function paint() {
+    if (pending && (locked() || pending.body !== field.value)) close(false);
+    const range = selection();
+    for (const {kind, name, key} of commands) {
+      const button = buttons.get(kind);
+      button.setAttribute('aria-pressed', String(range.active.has(kind)));
+      button.disabled = locked() || !range.can(kind);
+      button.title = button.disabled ? 'Select words first' : name + (mac ? ' ⌘' : ' Ctrl+') + key.toUpperCase();
+    }
+  }
+  field.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || locked()) return;
+    const command = commands.find(({key}) => commandLetter(event, key, mac));
+    if (!command) return;
+    event.preventDefault();
+    run(command);
+  });
+  field.addEventListener('beforeinput', event => {
+    if (event.isComposing || !event.cancelable || locked()) return;
+    const command = commands.find(({type}) => type === event.inputType);
+    if (command) run(command);
+  });
+  for (const type of ['select', 'compositionstart', 'compositionend']) field.addEventListener(type, paint);
+  return {form, paint};
+}
