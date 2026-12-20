@@ -353,6 +353,8 @@ test('1307 Reader shortcuts are exact and leave writing, composition and already
     for (const menu of [false, true]) assert.equal(readerMessageKey(event, { menu }), null);
 });
 
+// This partial provider offers no message pin for the opening. The Reader must
+// never substitute a dossier or cover action for the unavailable message.
 test('1347 Reader omits the opening pin row and keeps the exact reply pin action', () => {
   const f = fixture(), reply = f.messages.get('m-reply');
   f.feed.pinItems = item => item.id === f.item.id

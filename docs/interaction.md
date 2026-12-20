@@ -91,8 +91,9 @@ the usual marks and waits. Follow restores the global counts immediately.
   update when available, Pin to top and ⋯. A reply pins or unpins directly.
   An opening offers Whole dossier, Cover card and This card from both
   the bar and ⋯. The pin stays pressed while any of the three is pinned.
-  The Reader offers This message for the opening or a reply. Only the opening of a thread with replies gets
-  a Close shortcut on the bar. Where available, Close or Put away is also
+  The Reader offers This message for the opening or a reply. Only the
+  opening of a thread with replies gets a Close shortcut on the bar.
+  Where available, Close or Put away is also
   in ⋯ on standalone cards and replies. Right-click opens the message menu
   where the pointer is (docs/links.md). On a phone the menu opens as a
   sheet from the bottom. The bar is only as wide as its buttons (one taking more
