@@ -1220,9 +1220,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         return _bounded_page({"instance_id": self.instance_id, "relevant_versions": {"workspace": workspace["version"]}},
                              rows, limit, item, "actor_id")
 
-    def _add_workspace_member(self, db, workspace, member):
-        """Both admission paths add an enabled member and advance the team once."""
-        db.execute("INSERT INTO workspace_members VALUES (?,?)", (workspace["id"], member))
+    def _workspace_member_added(self, db, workspace, member):
+        """After an enabled member joins, fill a vacancy and advance the team once."""
         coordinator = workspace["coordinator_id"]
         if coordinator is None and self._actor_kind(db, member) == "agent":
             coordinator = member
@@ -1255,7 +1254,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             count = db.execute("SELECT count(*) FROM workspace_members WHERE workspace_id=?", (workspace["id"],)).fetchone()[0]
             if count + self._retirement_reservations(db, workspace['id'], team=True) >= LIMITS["workspace_members"]:
                 raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "Workspace team limit includes its owner")
-            self._add_workspace_member(db, workspace, member)
+            db.execute("INSERT INTO workspace_members VALUES (?,?)", (workspace["id"], member))
+            self._workspace_member_added(db, workspace, member)
         else:
             # Topic participation held separately is unchanged. Removing the coordinator
             # leaves the role vacant until a new agent joins or a reader chooses one.

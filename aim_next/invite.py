@@ -196,7 +196,8 @@ class Invites:
         if members + self._retirement_reservations(db, workspace['id'], team=True) >= LIMITS["workspace_members"]:
             raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "This outcome's team is full: it has %d members, its owner included." % LIMITS["workspace_members"])
         db.execute("INSERT INTO actors(id,kind,name) VALUES (?,?,?)", (agent, "agent", name))
-        self._add_workspace_member(db, workspace, agent)
+        db.execute("INSERT INTO workspace_members VALUES (?,?)", (workspace["id"], agent))
+        self._workspace_member_added(db, workspace, agent)
         db.execute("INSERT INTO agent_invitations VALUES (?,?,?)", (agent, workspace["id"], actor))
         version = workspace["version"] + 1
         self._outcome_change(db, workspace["id"], version)
