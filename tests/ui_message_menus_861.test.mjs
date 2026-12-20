@@ -353,6 +353,8 @@ test('1307 Reader shortcuts are exact and leave writing, composition and already
     for (const menu of [false, true]) assert.equal(readerMessageKey(event, { menu }), null);
 });
 
+// This partial provider offers no message pin for the opening. The Reader must
+// never substitute a dossier or cover action for the unavailable message.
 test('1347 Reader omits the opening pin row and keeps the exact reply pin action', () => {
   const f = fixture(), reply = f.messages.get('m-reply');
   f.feed.pinItems = item => item.id === f.item.id
@@ -460,4 +462,21 @@ test('1307 a direct Reader shortcut loads a missing opening and refuses a change
     await shortcut(f.p);
     assert.deepEqual(calls, [['m-first', 'm-reply'], ...(actual === 'm-first' ? ['file'] : [])]);
   }
+});
+
+test('1495 the feed opening gets all pin actions while Reader keeps only This message', () => {
+  const f = fixture();
+  const keys = ['pin-dossier', 'pin-cover', 'pin-message'];
+  const pins = items => items.filter(item => item.key?.startsWith('pin-'));
+  for (const pinned of [false, true]) {
+    f.feed.pinItems = () => keys.map(key => ({ key, glyph: pinned ? 'unpin' : 'pin',
+      act: () => f.calls.push(key) }));
+    const choices = f.methods.sharedMessageMenuItems(f.item, { anchor: f.anchor, messageOnly: true });
+    assert.deepEqual(pins(choices).map(choice => choice.key), keys);
+    f.methods.openReaderMenu();
+    const reader = pins(f.menu().items);
+    assert.deepEqual(reader.map(choice => choice.label), [pinned ? 'Unpin this message' : 'This message']);
+    reader[0].act();
+  }
+  assert.deepEqual(f.calls, ['pin-message', 'pin-message']);
 });

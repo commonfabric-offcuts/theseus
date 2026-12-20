@@ -1,3 +1,4 @@
+import { wikiFactControl, wikiFactParts } from './wiki-fact-words.mjs';
 import { finishPaint, finishUnpainted, loadTimedModule, timingCall } from './action-timing.mjs';
 import { discussionMark, paintDiscussionMark, readDiscussionMarks, receiveDiscussionMarks } from './discussion-mark.mjs';
 import { notTaken, NOT_TAKEN } from './api.mjs';
@@ -850,7 +851,7 @@ export class TopicKnowledge {
       if (fact.in_context) line.append(this.contextMark());
       if (fact.state === 'wrong') line.append(this.node('span', 'knowledge-disputed', 'Disputed'));
       const actions = this.button('⋯', () => this.showActions(fact, actions), 'knowledge-fact-actions');
-      actions.setAttribute('aria-label', 'Actions for ' + fact.words);
+      actions.setAttribute('aria-label', 'Actions for ' + words.textContent);
       actions.setAttribute('aria-haspopup', 'menu');
       actions.setAttribute('aria-expanded', 'false');
       actions.dataset.actionFactId = fact.fact_id;
@@ -862,7 +863,7 @@ export class TopicKnowledge {
       row.append(line);
       if (fact.linked_from) {
         const origin = fact.linked_from;
-        words.dataset.linkedFact = actions.dataset.linkedFact = fact.fact_id;
+        actions.dataset.linkedFact = fact.fact_id;
         const source = this.node('div', 'knowledge-linked-from', '↗ from ');
         const chip = this.node('span', 'knowledge-outcome', origin.title);
         if (AGENT_PALETTE.includes(origin.color)) chip.dataset.color = origin.color;
@@ -909,8 +910,14 @@ export class TopicKnowledge {
   }
 
   factButton(fact, classes = 'knowledge-fact-words') {
+    const opener = this.factOpener(fact, classes);
+    return wikiFactControl(this.doc, opener, wikiFactParts(this.doc, fact.words), classes);
+  }
+
+  factOpener(fact, classes = 'knowledge-fact-words') {
     const words = this.button(fact.words, () => this.showCard(fact.fact_id, words), classes);
     words.dataset.factId = fact.fact_id;
+    if (fact.linked_from) words.dataset.linkedFact = fact.fact_id;
     words.setAttribute('aria-controls', this.card.id);
     return words;
   }
@@ -1052,9 +1059,15 @@ export class TopicKnowledge {
       this.moreSources(sourceList, fact, current, status);
       const content = this.detail ? this.node('div', 'knowledge-card-content') : this.card;
       if (this.detail) this.card.append(content);
-      content.append(meta, this.node('p', 'knowledge-card-words', fact.words));
+      const words = this.node('p', 'knowledge-card-words');
+      words.append(...wikiFactParts(this.doc, fact.words));
+      content.append(meta, words);
       const fieldFact = this.detail?.fieldsFact?.(fact.fact_id);
-      if (fieldFact?.value && fieldFact.value !== fact.words) this.cardField(content, 'Value', fieldFact.value);
+      if (fieldFact?.value && fieldFact.value !== fact.words) {
+        const value = this.node('span', '');
+        value.append(...wikiFactParts(this.doc, fieldFact.value));
+        this.cardField(content, 'Value', value);
+      }
       const question = this.detail?.fieldQuestion?.(fieldFact);
       if (question) content.append(question);
       this.cardField(content, 'Sources', sourceList);
@@ -1076,7 +1089,8 @@ export class TopicKnowledge {
             const button = this.button(column + ': ' + value.value, () => {
               this.showCard(value.fact_id, button, false, null, { recordFields: this.cardRecordFields });
             }, 'knowledge-fact-words');
-            fields.append(button);
+            fields.append(wikiFactControl(this.doc, button, [column + ': ', ...wikiFactParts(this.doc, value.value)],
+              'knowledge-fact-words'));
           }
         }
         if (fields.childElementCount) this.cardField(content, 'Record fields', fields);
