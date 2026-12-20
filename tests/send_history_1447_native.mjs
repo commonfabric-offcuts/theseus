@@ -21,6 +21,8 @@ const prefix = 'theseus-send-history:';
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   const pencilWords = '@' + agent + ' ' + longWords;
+  const conversation = await control({ method: 'coordinator', coordinator: agent, operation_id: 'history-coordinator' });
+  assert.ok(conversation.topic_id);
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [1280, 390]) for (const look of ['black', 'paper']) {
     const label = width + '-' + look;
@@ -45,7 +47,7 @@ try {
         };
       }, { look, prefix });
       await control({ method: 'navigation_topics', topics: [
-        { id: topic, title: 'Station transfer' }, { id: otherTopic, title: 'Another station' },
+        { id: topic, title: 'Station transfer', participants: [agent] }, { id: otherTopic, title: 'Another station' },
       ] });
       const commit = async words => {
         const result = await control(words);
@@ -275,6 +277,132 @@ try {
       await otherPencil.writing.press('ArrowUp');
       await words(otherPencil.writing, '');
       assert.equal(await recallChip(otherPencil.sheet).isVisible(), false, 'another topic has separate history');
+      if (look === 'black') {
+        row.phase = 'empty Whisper offer and private recall';
+        await page.bringToFront();
+        const pill = page.locator(`.topic-header-roster button[data-topic-agent="${agent}"]:not(.topic-header-measure *)`);
+        const visiblePill = pill.filter({ visible: true });
+        const menu = page.getByRole('menu', { name: 'People pill actions' });
+        const openWhisper = async () => {
+          await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+          const edge = page.locator('.topic-header-pin-edge');
+          if (await edge.evaluate(node => node.getBoundingClientRect().top < 0))
+            await press(page.locator('.topic-header-compact'));
+          await page.locator('.topic-header-roster').waitFor();
+          if (!await visiblePill.count()) await press(page.locator('.topic-header-more'));
+          await visiblePill.press('Shift+F10');
+          await press(menu.getByRole('menuitem', { name: /^Whisper .+…$/u }));
+          await sheet.locator('#inline-who-chip').filter({ hasText: /^Whisper to / }).waitFor();
+          await sheet.locator('#inline-writing-body:focus').waitFor();
+        };
+        const privateWords = 'A private note about the station log.';
+        await openWhisper();
+        await pencil.fill(privateWords);
+        await pencil.press('Meta+Enter');
+        const whispered = page.locator('#messages .message-card.whisper').filter({ hasText: privateWords })
+          .filter({ hasText: /whisper to fixture-notebook-agent/u });
+        await whispered.waitFor();
+        const privateSource = await control({ method: 'agent_view', actor, name: 'source',
+          args: { source_ref: { kind: 'message', id: await whispered.getAttribute('data-id') } } });
+        assert.equal(privateSource.private_to, agent);
+        await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
+        await openWhisper();
+        await words(pencil, '');
+        if (phone) {
+          const chip = recallChip(sheet);
+          if (candidate) {
+            await page.screenshot({ path: out + '/' + label + '-whisper-chip.png' });
+            assert.equal(await chip.isVisible(), true, 'the empty Whisper offer shows a chip without refocusing');
+            assert.equal(await chip.textContent(), '↑ ' + privateWords);
+            const count = sends.length;
+            await chip.tap();
+            await words(pencil, privateWords);
+            assert.equal(await pencil.evaluate(node => node === document.activeElement), true);
+            assert.equal(sends.length, count);
+          } else assert.equal(await chip.isVisible(), false);
+        } else {
+          await pencil.press('ArrowUp');
+          await words(pencil, candidate ? privateWords : '');
+          if (candidate) {
+            await pencil.press('ArrowUp');
+            await words(pencil, privateWords);
+            await pencil.press('Escape');
+            await words(pencil, '');
+            assert.equal(await sheet.evaluate(node => node.open), true);
+            await sheet.locator('#inline-who-chip').filter({ hasText: /^Whisper to / }).waitFor();
+          }
+        }
+        await reset(pencil);
+        await closePencil();
+        if (phone) {
+          await openPencil();
+          await showChip(sheet, pencil, pencilWords, 'public-chip-after-whisper');
+          await reset(pencil);
+          await closePencil();
+        }
+      }
+      if (phone && look === 'paper') {
+        row.phase = 'phone Conversation recall after a held destination read';
+        await page.bringToFront();
+        await openPencil();
+        const conversationTab = sheet.getByRole('tab', { name: 'Conversation', exact: true });
+        await press(conversationTab);
+        const conversationWords = 'Can we confirm the platform timetable in Conversation?';
+        await pencil.fill(conversationWords);
+        await page.waitForFunction(() => !document.getElementById('inline-send').disabled);
+        await send(conversationWords, () => pencil.press('Meta+Enter'), null, conversation.topic_id);
+        if (candidate) {
+          await page.waitForFunction(({ prefix, topic, body }) => Object.keys(localStorage).some(key =>
+            key.startsWith(prefix) && JSON.parse(key.slice(prefix.length))[3][1] === topic &&
+              JSON.parse(localStorage.getItem(key))?.[0] === body),
+          { prefix, topic: conversation.topic_id, body: conversationWords });
+        }
+        const reopened = await context.newPage();
+        reopened.setDefaultTimeout(10_000);
+        reopened.on('pageerror', error => faults.push(error.message));
+        let postCount = 0;
+        reopened.on('request', request => {
+          if (request.url().endsWith('/api/command') &&
+              ['message.post', 'message.send'].includes(request.postDataJSON()?.kind)) postCount++;
+        });
+        const reopenReads = () => reopened.evaluate(() => window.historyReads);
+        await open(topic, reopened);
+        let release;
+        const held = new Promise(resolve => { release = resolve; });
+        await reopened.route('**/api/view', async route => {
+          if (route.request().postDataJSON()?.name !== 'conversation') return route.continue();
+          const response = await route.fetch();
+          await held;
+          return route.fulfill({ response });
+        });
+        try {
+          const { sheet: reopenedSheet, writing } = await openPencil(reopened);
+          await press(reopenedSheet.getByRole('tab', { name: 'Conversation', exact: true }));
+          await reopenedSheet.getByText('Reading Conversation…', { exact: true }).waitFor();
+          await press(writing);
+          await words(writing, '');
+          const chip = recallChip(reopenedSheet);
+          assert.equal(await chip.isVisible(), false, 'there is no source-topic suggestion while the destination is unknown');
+          const prior = await reopenReads();
+          release();
+          await reopenedSheet.getByText('Reading Conversation…', { exact: true }).waitFor({ state: 'hidden' });
+          assert.equal(await writing.evaluate(node => node === document.activeElement), true);
+          if (candidate) {
+            await reopened.screenshot({ path: out + '/' + label + '-conversation-chip.png' });
+            assert.equal(await chip.isVisible(), true, 'the destination resolved while the same field stayed focused');
+            assert.equal(await chip.textContent(), '↑ ' + conversationWords);
+            assert.equal(await reopenReads(), prior + 1, 'read the resolved key once without refocusing');
+            await chip.tap();
+            await words(writing, conversationWords);
+            assert.equal(await writing.evaluate(node => node === document.activeElement), true);
+            assert.equal(postCount, 0);
+            const after = await reopenReads();
+            await writing.fill('Editing the recalled words.');
+            await writing.fill('');
+            assert.equal(await reopenReads(), after, 'ordinary edits and clearing do not reread storage');
+          } else assert.equal(await chip.isVisible(), false);
+        } finally { release(); }
+      }
       if (!phone && look === 'black') {
         row.phase = 'cross-post recall by destination';
         await page.bringToFront();

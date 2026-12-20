@@ -43,6 +43,11 @@ function draftNames(editor, firstOfferEditor) {
     ? [...editor.offeredAddressees, ...editor.draft.addressees] : editor.draft.addressees;
 }
 
+function draftWithAddressing(editor, firstOfferEditor) {
+  const intent = firstOfferEditor === editor && editor.offeredAddressees.length && editor.addressingOffer?.intent;
+  return intent ? { ...editor.draft, ...chosen(intent) } : editor.draft;
+}
+
 function addressedToAgentDay(draft, id) {
   return draft.addressees[0] === id && draft.intent === 'tell' && !draft.whisper;
 }
@@ -189,7 +194,9 @@ export class InlineComposer {
       const showTab = callbacks.conversation.showTab !== false;
       if (showTab) this.kinds.push('conversation');
       this.conversation = new PencilConversation({ ...callbacks.conversation, changed: () => {
-        if (!this.disposed) this.paintStatus();
+        if (this.disposed) return;
+        this.paintStatus();
+        if (this.mode === 'conversation') this.historyField?.refreshOffer();
       } });
       this.$('kind-conversation').hidden = !showTab;
       this.$('conversation-new').addEventListener('click', () => {
@@ -875,6 +882,7 @@ export class InlineComposer {
       if (field !== previousField || this.hostedReplyField) field.focus({ preventScroll: true });
       if (kind === 'dossier-reply' && !this.hostedReplyField) this.dossierReply.focusWhenReady?.();
     }
+    this.historyField?.refreshOffer();
     return true;
   }
   recoverConversationWriting() {
@@ -1431,6 +1439,7 @@ export class InlineComposer {
     }
     if (hasWriting) this.callbacks.edit(editor, this.presentation);
     this.paintRecipients(); this.paintStatus(); this.paintChoice();
+    this.historyField?.refreshOffer();
     return true;
   }
   clearFirstOffer() {
@@ -1602,9 +1611,8 @@ export class InlineComposer {
     const report = (problem, start) => this.input?.paintMentionProblem(readOnly ? null : problem,
       matches => this.bar.openMentionChoices(matches, () => { if (this.editor) this.paintRecipients(); }), start);
     const names = this.names(editor, report);
-    const offeredIntent = this.firstOfferEditor === editor && editor.offeredAddressees.length && editor.addressingOffer?.intent;
     const draft = day ? { ...editor.draft, intent: 'tell', whisper: false }
-      : offeredIntent ? { ...editor.draft, ...chosen(offeredIntent) } : editor.draft;
+      : draftWithAddressing(editor, this.firstOfferEditor);
     const privateMessage = whisperDraft(draft, Boolean(this.cardReply && this.presentation?.source?.whisper));
     const selected = this.selectedPost();
     const wake = privateMessage || day || selected ? null : wakeAudience(this, editor, this.presentation?.source, draft, names);
@@ -1661,6 +1669,7 @@ export class InlineComposer {
       this.clearFirstOffer();
     }
     editor.edit(writing); this.callbacks.edit(editor, p); this.paintChoice();
+    this.historyField?.refreshOffer();
   }
   // Names someone in the message (a name typed in the name field, compose-bar.mjs
   // takeName, or tapped once);
@@ -1932,10 +1941,12 @@ export class InlineComposer {
     if (mode === 'search' || mode === 'dossier-reply') return null;
     const fallbackTopic = this.callbacks.conversation?.sourceTopicId;
     const topicId = this.selectedPost()?.topicId ?? (mode === 'conversation'
-      ? this.conversation?.destination ?? fallbackTopic
+      ? this.conversation?.destination
       : this.editor.context.topicId ?? fallbackTopic);
+    if (!topicId) return null;
     // Ask and Tell are Dossier addressing choices. Whisper has its own history.
-    const kind = mode === 'message' && (choice?.whisper ?? this.editor.draft.whisper) ? 'whisper' : mode;
+    const kind = mode === 'message' &&
+      (choice?.whisper ?? whisperDraft(draftWithAddressing(this.editor, this.firstOfferEditor))) ? 'whisper' : mode;
     return ['pencil', topicId, kind];
   }
 

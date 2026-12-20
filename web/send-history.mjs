@@ -84,10 +84,17 @@ export class HistoryField {
     this.button?.remove();
   }
 
-  offer() {
-    this.reset();
-    if (this.field.value || this.blocked() || !this.window?.matchMedia?.('(max-width: 760px), (pointer: coarse)').matches) return;
+  refreshOffer() {
+    if (this.replacing || this.field.value || this.field.ownerDocument.activeElement !== this.field) return;
     const key = this.activeKey();
+    if (key !== this.offeredKey) this.offer(key);
+  }
+
+  offer(key = this.activeKey()) {
+    this.reset();
+    this.offeredKey = key;
+    if (!key || this.field.value || this.blocked() ||
+        !this.window?.matchMedia?.('(max-width: 760px), (pointer: coarse)').matches) return;
     const [words] = this.history.read(key);
     if (!words) return;
     this.suggestion = { key, words };

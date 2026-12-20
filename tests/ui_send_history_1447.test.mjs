@@ -24,7 +24,7 @@ function writingView(history, key, { phone = false, blocked = () => false } = {}
   });
   doc.createElement = () => Object.assign(new EventTarget(), { setAttribute() {}, remove() {} });
   const host = { append(button) { this.button = button; } };
-  const recall = new HistoryField({ field, host, history, key: () => key, blocked });
+  const recall = new HistoryField({ field, host, history, key: typeof key === 'function' ? key : () => key, blocked });
   const press = (key, extra = {}) => {
     const event = Object.assign(new Event('keydown', { cancelable: true }), { key, ...extra });
     if (extra.handled) event.preventDefault();
@@ -183,6 +183,38 @@ test('1447 phone focus reads one suggestion and pressing it edits the field once
   assert.equal(calls.length, 1);
 });
 
+test('1447 offers the newly resolved key once while the phone field stays focused', () => {
+  const { history, calls } = store();
+  const destination = history.key(['pencil', 'destination', 'conversation']);
+  const privateKey = history.key(['pencil', 'topic', 'whisper']);
+  history.record(destination, 'Conversation send');
+  history.record(privateKey, 'Whisper send');
+  calls.length = 0;
+  let scope = null;
+  const { field, focus, recall, host, type } = writingView(history, () => scope, { phone: true });
+  focus();
+  assert.equal(calls.length, 0);
+  scope = destination;
+  recall.sync();
+  recall.refreshOffer();
+  recall.refreshOffer();
+  assert.equal(host.button.textContent, '↑ Conversation send');
+  assert.deepEqual(calls, [['read', destination]]);
+  scope = privateKey;
+  recall.sync();
+  recall.refreshOffer();
+  assert.equal(host.button.textContent, '↑ Whisper send');
+  assert.deepEqual(calls, [['read', destination], ['read', privateKey]]);
+  type('New text');
+  recall.sync();
+  type('');
+  recall.sync();
+  recall.refreshOffer();
+  assert.equal(field.ownerDocument.activeElement, field);
+  assert.equal(host.button.hidden, true);
+  assert.equal(calls.length, 2);
+});
+
 test('1447 does not throw on quota, malformed data or an inaccessible storage getter', () => {
   const { options, history, local } = store();
   const key = history.key(cover);
@@ -206,12 +238,20 @@ test('1447 resolves Pencil history from its tab and destination, including an ou
   assert.deepEqual(scope({ intent: 'ask' }), ['pencil', 'source', 'message']);
   assert.deepEqual(scope({ intent: 'tell' }), scope());
   assert.deepEqual(scope({ whisper: true }), ['pencil', 'source', 'whisper']);
+  composer.firstOfferEditor = composer.editor;
+  composer.editor.offeredAddressees = ['recipient'];
+  composer.editor.addressingOffer = { intent: 'whisper' };
+  assert.deepEqual(scope(), ['pencil', 'source', 'whisper'], 'the empty menu offer has a private key');
+  composer.editor.offeredAddressees = [];
+  composer.editor.draft.whisper = true;
+  assert.deepEqual(scope(), ['pencil', 'source', 'whisper'], 'the applied choice keeps the key');
+  composer.editor.draft.whisper = false;
   composer.selectedPost = () => ({ topicId: 'target' });
   assert.deepEqual(scope(), ['pencil', 'target', 'message']);
   composer.selectedPost = () => null;
   composer.mode = 'conversation';
   composer.editor.context = {};
-  assert.deepEqual(scope(), ['pencil', 'outcome-conversation', 'conversation']);
+  assert.equal(scope(), null, 'the source ID is not the unresolved Conversation destination');
   composer.conversation = { destination: 'loaded' };
   assert.deepEqual(scope(), ['pencil', 'loaded', 'conversation']);
 });
