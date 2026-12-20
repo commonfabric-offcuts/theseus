@@ -532,6 +532,14 @@ includes pending and ended hosted seats, whose kind is kept by Core.
 The snapshot includes the outcome title, owner and
 coordinator IDs, and the hosted seat limit with the number of in-use
 managed seats the viewer can see.
+
+The Agents wheelhouse above these cards summarizes active team agents and
+shows their 12-hour activity on one team-wide scale, busiest first. Hover
+an hour, move with the arrow keys on a focused row, or press and slide on
+touch to inspect it. Enter or the agent pill takes you to that agent's card.
+The six newest outputs link to the same sources as the card tiles.
+Calendar and output previews are shared with the cards and read in batches
+of eight, including agents whose cards are offscreen.
 `directory_count: true` adds `directory_agents`, the number of enabled
 agents with an active or unhosted seat in the instance directory.
 
