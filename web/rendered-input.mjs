@@ -4,6 +4,7 @@ import {
   atomicLinkSpan, caretPosition, caretRangeOf, drawnText, formatWords, literalTextAt,
   markSourceDecoration, sourceSpan,
 } from './message-format.mjs';
+import { renderedTables } from './rendered-table.mjs';
 import { RenderedHistory } from './rendered-history.mjs';
 import { commandLetter, onMac, selectAllKey } from './writing-input.mjs';
 
@@ -192,6 +193,13 @@ export function renderedInput(field, {body = '', caret} = {}) {
   let saved = bounds(body, units, caret?.start ?? body.length, caret?.end ?? body.length);
   let restored = null;
   let composing = null, pending = null;
+  const tables = renderedTables(field, () => locked() || pending || composing, signal);
+
+  function redraw(body) {
+    const offsets = tables.offsets();
+    units = draw(field, body);
+    tables.draw(offsets);
+  }
 
   function selection() {
     // The live DOM can contain unmapped text until the keyboard finishes.
@@ -210,21 +218,23 @@ export function renderedInput(field, {body = '', caret} = {}) {
     if (!field.contains(a) || !field.contains(b)) return null;
     const start = caretPosition(a, i);
     const end = a === b && i === j ? start : caretPosition(b, j, true);
-    return start === null || end === null ? null : bounds(field.value, units, start, end);
+    return start === null || end === null ? null : tables.caret(bounds(field.value, units, start, end));
   }
 
   function restore() {
     if (composing || pending || doc.activeElement !== field) return;
+    saved = tables.caret(saved);
     const {start, end} = saved;
-    const range = caretRangeOf(field, start);
+    const range = tables.range(start, saved.implicit) ?? caretRangeOf(field, start);
     if (start !== end) {
-      const last = caretRangeOf(field, end);
+      const last = tables.range(end) ?? caretRangeOf(field, end);
       range.setEnd(last.startContainer, last.startOffset);
     }
     const selection = doc.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
     restored = new view.StaticRange(range);
+    tables.select(saved);
   }
 
   function setSelectionRange(start, end) {
@@ -237,8 +247,9 @@ export function renderedInput(field, {body = '', caret} = {}) {
   const snapshot = () => ({body: field.value, caret: read() ?? saved});
 
   function paint({body, caret}) {
-    units = draw(field, body);
+    redraw(body);
     saved = bounds(body, units, caret.start, caret.end);
+    if (caret.implicit) saved.implicit = true;
     restore();
   }
 
@@ -273,9 +284,12 @@ export function renderedInput(field, {body = '', caret} = {}) {
     paint({body, caret: {start: at, end: at}});
   }
 
-  function editRange(text, {start, end}) {
+  function editRange(text, {start, end}, current) {
     const edit = inlineEdit(field, bounds(field.value, units, start, end), text);
-    replace(edit.text, edit.start, edit.end, edit.caret);
+    const change = tables.edit(current, edit);
+    if (!change) return false;
+    replace(change.text, change.start, change.end, change.caret);
+    return true;
   }
 
   Object.defineProperties(field, {
@@ -305,17 +319,19 @@ export function renderedInput(field, {body = '', caret} = {}) {
     // WritingInput dispatches its own input after setRangeText.
     setRangeText: {value: (text, start, end) => {
       const before = snapshot();
-      if (text) replace(text, start, end);
-      else editRange('', {start, end});
+      if (text && !tables.touches({start, end})) replace(text, start, end);
+      else editRange(text, {start, end}, before.caret);
       history.record(before, {body: field.value, caret: saved});
     }},
     dispose: {value: () => { history.clear(); controller.abort(); }},
   });
 
+  tables.draw([]);
+
   function apply(type, text, range) {
     if (!range || locked()) return;
     const before = snapshot();
-    editRange(text, range);
+    if (!editRange(text, range, before.caret)) return;
     history.record(before, {body: field.value, caret: saved}, type, text);
     notify(type, text || null);
   }
@@ -368,6 +384,12 @@ export function renderedInput(field, {body = '', caret} = {}) {
     const current = read();
     if (!current) return;
     const collapsed = current.start === current.end;
+    // A space just typed at the edge of a cell is trimmed from the
+    // drawing. Backspace removes that space before the preceding word.
+    if (collapsed && type === 'deleteContentBackward' && tables.inPadding(current)) {
+      apply(type, '', {start: current.start - 1, end: current.start});
+      return;
+    }
     // Chromium sends a collapsed delete target at the edge of the
     // drawing. There is no character there, even if Markdown marks remain.
     if (collapsed && target?.collapsed && type.startsWith('delete')) return;
@@ -382,7 +404,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
         pending = {type, range, text};
       } else if (text) apply(type, text, range);
     } else if (type === 'insertParagraph' || type === 'insertLineBreak') {
-      apply(type, '\n', range);
+      if (!tables.move(current, 'Enter')) apply(type, '\n', range);
     } else if (type.startsWith('delete')) {
       if (range.start !== range.end) {
         // Some keyboards target only the combining accent in a grapheme.
@@ -403,7 +425,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   // one edit. An empty compositionend cancels even after a nonempty preview.
   function finishNative(edit, text) {
     composing = pending = null;
-    units = draw(field, field.value);
+    redraw(field.value);
     restore();
     if (edit && text) apply(edit.type, text, edit.range);
   }
@@ -453,6 +475,11 @@ export function renderedInput(field, {body = '', caret} = {}) {
   field.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || composing) return;
     const {key, code, ctrlKey, metaKey, altKey, shiftKey} = event;
+    if (event.target === field && !ctrlKey && !metaKey && !altKey && (key === 'Tab' || key === 'Enter') &&
+        tables.move(read() ?? saved, key, shiftKey)) {
+      event.preventDefault();
+      return;
+    }
     if (/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(key)) history.breakTyping();
     // Match either command modifier. Shift changes the direction for Z.
     const z = commandLetter({key, code, ctrlKey, metaKey, altKey}, 'z', metaKey);
@@ -475,6 +502,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
     if (!next) return;
     if (next.start !== saved.start || next.end !== saved.end) history.breakTyping();
     saved = next;
+    if (doc.activeElement === field) tables.select(saved);
     restored = null;
     if ([range.startContainer, range.endContainer].some(node =>
       (node.nodeType === 3 ? node.parentElement : node).closest('[contenteditable=false]'))) restore();

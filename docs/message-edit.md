@@ -738,10 +738,10 @@ always has, and its quote names no revision.
   error is a loop fault. No view cuts or rewrites marked words, so only a bug
   can cause it.
 
-## Rendered editing fixture
+## Rendered editing
 
-The isolated editor in `web/rendered-input.mjs` draws an Editor draft with
-`formatWords`. Live cards and the Reader still use their existing fields.
+The message card draws its draft with `formatWords` through
+`web/rendered-input.mjs`. The Reader keeps its textarea.
 Call `renderedInput(host, draft)` on a dedicated element and give the returned
 field to `WritingInput`. The field's value and selection use the original
 Markdown and UTF-16 offsets, just like a textarea. The DOM only supplies
@@ -768,6 +768,16 @@ and emits one input event. The optional type defaults to
 Mention completion and terminal deletion use `field.applyRangeEdit(text,
 start, end)` so undo can restore the original caret even when a command
 replaces more than the selected text.
+
+In a pipe table with a separator row, click or tap a cell to edit its
+formatted words. The outline follows the selection. Tab and Shift-Tab move
+between cells in reading order and leave the grid at its ends. Return moves
+down a row. From the final row it adds a row and puts the caret in its first
+cell. The + at the right adds a column and the + below adds a row.
+Each addition takes one undo step. A storage-only empty heading stays
+hidden. Wide tables scroll inside the card. Cmd-Enter or Ctrl-Enter still
+finishes the message. `tests/rendered_table_1365_native.mjs` checks these
+actions on a card and verifies the saved Markdown through Core.
 
 Run `tests/rendered_input_native.mjs` in Chromium and WebKit to exercise the
 field without a live card or a server. During composition the browser owns
