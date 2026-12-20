@@ -79,9 +79,31 @@ try {
       const strip = page.locator('#topic-pins');
       const buttons = strip.locator('.topic-pin-open');
       const panel = strip.locator('.topic-pin-panel').first();
-      const press = node => phone ? node.tap() : node.click();
-      await page.locator('body[data-ready=true]').waitFor();
-      await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
+      // On a phone the initial dossier and the feed landing can still move the page.
+      // Let each target settle before sending a single native tap.
+      const press = async node => {
+        if (!phone) return node.click();
+        await node.scrollIntoViewIfNeeded();
+        const deadline = Date.now() + 10000;
+        let position, since;
+        while (true) {
+          const point = await node.evaluate(target => {
+            const rect = target.getBoundingClientRect();
+            const center = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+            if (target.contains(document.elementFromPoint(...center))) return center.join();
+            target.scrollIntoView({ block: 'center', behavior: 'instant' });
+            return null;
+          });
+          if (position !== point) {
+            position = point;
+            since = Date.now();
+          }
+          if (point && Date.now() - since >= 350) break;
+          assert.ok(Date.now() < deadline, 'tap target did not settle');
+          await page.waitForTimeout(50);
+        }
+        await node.tap();
+      };
       const screenshot = name => page.screenshot({ path: out + '/' + label + '-' + name + '.png' });
       await buttons.nth(1).waitFor();
       row.assets = await verifyPencilBuild(page, build);
