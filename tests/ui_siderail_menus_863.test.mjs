@@ -252,7 +252,7 @@ for (const [key, label, expected] of [
     f.outline.dossiers = { refresh() {} };
     const at = app.indexOf('function runDossierMenuChoice('), end = app.indexOf('function openDossierMenuRoute(', at);
     const env = { retired: false, topicUnavailable: false, views: { messages: f.messages }, topic: { id: root.topic_id },
-      messageMenuItems: (item, _more, anchor) => feed.menuItems(item, { at: anchor }).first };
+      messageMenuItems: (item, anchor) => feed.menuItems(item, { at: anchor }).first };
     f.handles.dossierMenuChoice = new Function(...Object.keys(env), app.slice(at, end) + '; return runDossierMenuChoice;')(...Object.values(env));
     await f.menus.dossierAction(root, key, label, f.row, f.handles);
     assert.deepEqual(bypassed, [], 'loaded actions must not bypass the feed');

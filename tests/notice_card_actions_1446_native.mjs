@@ -225,8 +225,11 @@ try {
         await press(more(second));
         cell.menu = await checkMenu(second);
         await page.screenshot({ path: join(out, key + '-menu.png') });
+        const dimensions = el => [el.textContent, el.offsetWidth, el.offsetHeight];
+        const beforeCopy = await more(second).evaluate(dimensions);
         await press(choice('Copy Link'));
-        await more(second).and(page.locator('.said')).waitFor();
+        await page.locator('.toast-tray > .copy-toast[data-tone=done]').filter({ hasText: /^Link copied$/ }).waitFor();
+        assert.deepEqual(await more(second).evaluate(dimensions), beforeCopy);
         assert.ok((await page.evaluate(() => window.copied)).includes(second));
         assert.ok(await more(second).evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
         await card.focus();

@@ -236,10 +236,10 @@ out. On a reply, File its dossier to wiki… (⌥K) names the containing dossier
 in the filing sheet before confirmation. Other message actions include
 
 - Copy Link puts the message's link on the clipboard, naming the message's
-  own topic (in the Reader, a message from another topic names that one), and the ⋯ says
-  "Link copied" until the next press lands, a key is pressed or the light
-  moves to another message, so a press on the ⋯ itself still opens its menu.
-  Where the clipboard refuses, the page gives the link to select instead.
+  own topic. The shared tray confirms **Link copied** for two seconds
+  in the active dialog or on the page. Copy text, selected text and selected
+  cards use the same tray. The ⋯ keeps its label and size. A refusal shows
+  an amber toast and the page keeps the link available for manual copying.
 - Mark unread, or Mark read on a message marked unread, for a message by
   someone else. Mark read places the New line afresh, as the Reader's button
   does. A card never opened may have a mark the page has not seen; a refusal

@@ -68,13 +68,15 @@ try {
         await press(menuItem(label));
         await page.waitForFunction(n => window.linkCopies.length === n, count + 1);
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+        const host = opener ? '#reader' : 'body';
+        await page.locator(host + ' > .toast-tray > .copy-toast').last().filter({ hasText: /^Link copied$/ }).waitFor();
         if (opener) {
           await opener.waitFor();
-          assert.equal((await opener.textContent()).trim(), 'Link copied');
+          assert.equal((await opener.textContent()).trim(), '⋯');
         }
         assert.equal(await page.evaluate(() => window.linkCopies.at(-1)), link);
         assert.equal(await banner().count(), 0, name + ' must not display a success banner');
-        checks.push({ name, link, inlineFeedback: Boolean(opener) });
+        checks.push({ name, link, toastHost: host });
       };
 
       await open(outcomeLink);
@@ -138,8 +140,19 @@ try {
       await open(revisionLink);
       await press(readerMenu());
       await copy('Notebook page', pageLink, 'Copy Link', readerMenu());
+      const revisionChoice = 'Copy Link to Revision ' + revision;
+      await page.evaluate(() => { window.refuseLinkCopy = true; });
       await press(readerMenu());
-      await copy('Notebook revision', revisionLink, 'Copy Link to Revision ' + revision, readerMenu());
+      await press(menuItem(revisionChoice));
+      const recovery = page.locator('#reader[open] #reader-notice');
+      await recovery.waitFor();
+      assert.ok((await recovery.innerText()).endsWith(revisionLink));
+      assert.equal(await page.locator('#app-status').isVisible(), false);
+      await page.locator('#reader > .toast-tray > .copy-toast[data-tone=trouble]').waitFor();
+      await page.evaluate(() => { window.refuseLinkCopy = false; });
+      await press(readerMenu());
+      await copy('Notebook revision', revisionLink, revisionChoice, readerMenu());
+      assert.equal(await recovery.isVisible(), false);
       assert.deepEqual(faults, []);
       report.cases.push({ width, colorScheme, checks });
       console.log('PASS', engine, key);

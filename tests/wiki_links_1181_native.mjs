@@ -192,7 +192,7 @@ try {
       const pierTitle = topic.getByRole('heading', { name: 'Outer Pier', exact: true });
       const beaconTitle = topic.getByRole('heading', { name: 'Beacon Point', exact: true });
       const deleted = topic.getByRole('heading', { name: 'This page was deleted' });
-      const linkStatus = topic.locator('.wiki-copy-notice');
+      const linkStatus = phone ? page.locator('.toast-tray > .copy-toast').last() : topic.locator('.wiki-copy-notice');
       const press = control => phone ? control.tap() : control.click();
       const openContents = async () => {
         if (!phone) return;

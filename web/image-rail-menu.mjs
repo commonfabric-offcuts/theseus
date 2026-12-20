@@ -2,7 +2,7 @@ import { isPictureAttachment } from './api.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { pictureStar, pictureStarItem } from './image-stars.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
-import { openMessageMenu, copyText } from './message-menu.mjs';
+import { openMessageMenu, copyText, copyToast } from './message-menu.mjs';
 import { placeLink } from './links.mjs';
 import { routeHref } from './topic-navigation.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
@@ -61,7 +61,7 @@ export function attachmentMenuItems({ doc, inline, label, read, open, address, c
     ...(!inline && open ? [{ label: 'Open', glyph: 'openpage', act: () => perform(open) }] : []),
     ...(address ? [{ label: 'Copy link', glyph: 'link', act: () => perform(async () => {
       const copied = await copyText(address(), win.navigator);
-      if (current()) notice(copied ? `${label} link copied.` : `The ${label.toLowerCase()} link could not be copied.`);
+      if (current()) copyToast(doc, copied);
     }) }] : []),
     ...(inline ? [{ label: 'Copy image', glyph: 'copy', act: () => perform(() => writeImage(async () => {
       const media = await read(), png = await pngImage(media.blob, win, doc);
