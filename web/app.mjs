@@ -7245,7 +7245,7 @@ function sharedMessageMenuItems(item, { anchor, presentation = null, remote = nu
   if (available && !ended && !item.removal && !item.withdrawal && !item.withheld && (remote || !topic?.archived)) {
     items.push(dossierReplyMenuItem(() => run(() => openDossierReply(item, anchor, presentation))));
   }
-  items.push(...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id)) });
+  items.push(...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, presentation)) });
   const filing = available && !ended && (remote || !topic?.archived) &&
     (messageOnly ? cardFilingChoice(item, anchor) : wikiFilingChoice(item, anchor));
   if (filing) items.push(filing);
@@ -7820,14 +7820,22 @@ async function copyOutcomeLink(id) {
   const link = new URL(routeHref({ kind: 'workspace', id }), location.href).href;
   await copyLinkOnPage(link);
 }
-function copyLinkOnPage(link) {
+function copyLinkOnPage(link, presentation) {
+  if (presentation) {
+    // The page behind a modal is inert. Keep the selectable URL with the
+    // source that requested it, even if the clipboard answers after a step.
+    const source = presentation.source;
+    const current = () => !retired && reader.dialog.open && reader.source === source &&
+      registry.isSourceCurrent(presentation) && !presentation.sourceUnavailable;
+    if (!current()) return false;
+    return copyLinkWithNotice(link, { line: $('reader-notice'), notice: words => reader.notice(words), current });
+  }
   const copyStatus = $('app-status');
   return copyLinkWithNotice(link, { line: copyStatus, notice: status, current: () => !retired && $('app-status') === copyStatus });
 }
 // The link names the message's own topic, which the Reader may show on a page of another.
-function copyLink(topicId, messageId) {
-  const link = messageLink(topicId, messageId);
-  return copyLinkOnPage(link);
+function copyLink(topicId, messageId, presentation) {
+  return copyLinkOnPage(messageLink(topicId, messageId), presentation);
 }
 // Mark unread or Mark read from a menu, on a card that may never have been
 // opened. The marks read lists every marked message, so one the page knows
@@ -7865,9 +7873,9 @@ function cardSaid(kind, item, args, shows) { return failure => feedOf().notTaken
 function reading(what) { return stackFeed ? stackFeed.reading(what) : () => {}; }
 // A Notebook page's link (docs/links.md, "A Notebook page's link"): the page as
 // it stands, or with revision, that revision.
-function copyPageLink(source, revision) {
-  const link = pageLink(source.owner_scope, source.source_ref.id, revision);
-  return copyLinkOnPage(link);
+function copyPageLink(presentation, revision) {
+  const source = presentation.source;
+  return copyLinkOnPage(pageLink(source.owner_scope, source.source_ref.id, revision), presentation);
 }
 // Reader message actions share the feed's descriptors. The Reader supplies
 // its own destinations, selection and layout. Notebook pages keep their menu.
@@ -8014,7 +8022,7 @@ function showReaderMenu(p, at, host, selected, confirmed) {
     const source=p.source;
     const act=key=>run(async()=>{
       if(registry.current!==p||p.sourceUnavailable||reader.source!==source)return;
-      if(key==='copy'||key==='revision')return copyPageLink(source,key==='revision'?ref.revision:null);
+      if(key==='copy'||key==='revision')return copyPageLink(p,key==='revision'?ref.revision:null);
       if(key.startsWith('start-'))return notebookStartsOf().show({kind:key.slice(6),source,link:pageLink(source.owner_scope,ref.id),host:$('source-body').parentElement,anchor:button,current:()=>registry.current===p&&!p.sourceUnavailable});
       const opener=p.opener;$('reader-close').click();
       if(await openNotebook(ref.id,{opener})){

@@ -902,17 +902,21 @@ export class DeckPage {
   async copyCard(ref, link=false, rich=false) {
     const at=this.cardAt(ref);if(at<0)return false;
     if(link){
+      const attempt = this.cardLinkAttempt = (this.cardLinkAttempt ?? 0) + 1;
+      const writing = this.writing;
+      const current = () => this.cardLinkAttempt === attempt && !this.listening?.signal.aborted &&
+        this.mode !== 'text' && this.writing === writing && !writing?.closed;
       const text=this.savedCardLink(ref);
       // Start the clipboard write before yielding the click's activation.
       const copying=copyPrompt(text);
       let words;
       try{words=await text;}catch(error){
         await copying;
-        if(!this.listening?.signal.aborted)copyToast(this.doc,false,'Link copied',error.message);
+        if(current())copyToast(this.doc,false,'Link copied',error.message);
         return false;
       }
       const copied=await copying;
-      if(this.listening?.signal.aborted)return copied;
+      if(!current())return copied;
       copyToast(this.doc,copied);
       this.cardLinkFallback?.remove();
       if(!copied){

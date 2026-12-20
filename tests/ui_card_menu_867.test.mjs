@@ -166,6 +166,34 @@ test('867 link allocation saves once before copying; rename and movement keep th
  assert.equal(parseRoute(new URL(copied[1])).card,id);assert.equal(calls.length,2);
  p.undo();assert.equal(cardDetails(p.deck.cards[0].words).id,id);assert.equal(p.deck.cards[0].title,'First');
 });
+for (const change of ['retry', 'text', 'close', 'late save failure']) {
+  test('1462 a late card link refusal is ignored after ' + change, async t => {
+    clipboard(t);
+    const { p, w } = await writingPort(t);
+    const ref = p.cardRef(0);
+    let refuse, started;
+    const pending = new Promise((resolve, reject) => { refuse = reject; });
+    const writing = new Promise(resolve => { started = resolve; });
+    const lateSave = change === 'late save failure';
+    p.savedCardLink = () => lateSave ? pending : Promise.resolve('https://fixture.invalid/old');
+    navigator.clipboard.writeText = () => { started(); return pending; };
+    const old = p.copyCard(ref, true);
+    if (!lateSave) await writing;
+    if (change === 'text') p.mode = 'text';
+    else if (change === 'close') w.close();
+    else {
+      p.savedCardLink = async () => 'https://fixture.invalid/new';
+      navigator.clipboard.writeText = async () => {};
+      assert.equal(await p.copyCard(ref, true), true);
+    }
+    refuse(Error('refused'));
+    assert.equal(await old, false);
+    const rows = p.doc.body.querySelectorAll('.copy-toast');
+    assert.deepEqual(rows.map(row => row.children[0].textContent),
+      ['text', 'close'].includes(change) ? [] : ['Link copied']);
+    assert.equal(p.cardLinkFallback, undefined);
+  });
+}
 test('867 a refused new link retains the id and writing but copies no dead link',async t=>{
  const copied=clipboard(t),{p,w,api,journal}=await writingPort(t);
  api.command=async e=>({instance_id:'i',operation_id:e.operation_id,kind:e.kind,recorded:false,status:'rejected',error:{code:'AUTHORITY_CHANGED',message:'Authority changed'}});

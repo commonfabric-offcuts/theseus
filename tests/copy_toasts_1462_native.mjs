@@ -46,6 +46,7 @@ function observe(look) {
   window.writes = [];
   window.results = [];
   const writeText = async text => {
+    if (window.deferCopy) await new Promise(resolve => { window.finishCopy = resolve; });
     if (window.refuseCopy) throw new DOMException('Clipboard refused', 'NotAllowedError');
     window.writes.push(text);
   };
@@ -130,7 +131,7 @@ async function exercise(context, { origin, message, root }, run) {
     assert.equal(actual.text, fail ? 'Could not copy' : type === 'link' ? 'Link copied' : type === 'selected cards' ? 'Cards copied' : 'Text copied');
     assert.equal(actual.tone, fail ? 'trouble' : 'done');
     assert.equal(actual.dot, fail ? 'rgb(230, 182, 85)' : actual.accent);
-    if (name === 'reader-stacked' || name === 'reader-refused')
+    if (name.startsWith('reader-') && name !== 'reader-wide')
       assert.ok(actual.composerGap >= 7.5, 'Tray must clear stacked Reader composer by 8 px, got ' + actual.composerGap);
     assert.equal(actual.buttons, 0);
     assert.equal(actual.role, 'status');
@@ -189,6 +190,34 @@ async function exercise(context, { origin, message, root }, run) {
     await copy('reader-' + shape, more, 'text', 'Plant rosemary');
   }
   await copy('reader-refused', more, 'text', '', { fail: true, frame: true, timed: true });
+
+  const recovery = reader.locator('#reader-notice');
+  await copy('reader-link-refused', more, 'link', '', { fail: true, frame: true });
+  await recovery.waitFor();
+  assert.ok((await recovery.innerText()).includes(message));
+  assert.equal(await page.locator('#app-status').isVisible(), false);
+  await copy('reader-link-retry', more, 'link', message);
+  assert.equal(await recovery.isVisible(), false);
+
+  // A late refusal must not move to the background page on Reader close.
+  await page.locator('.copy-toast').first().waitFor({ state: 'hidden' });
+  run.step = 'Reader closed before a refused clipboard write';
+  const count = await page.evaluate(() => {
+    window.refuseCopy = window.deferCopy = true;
+    return window.results.length;
+  });
+  await press(more);
+  await press(reader.getByRole('menuitem', { name: /^Copy link$/i }));
+  await page.waitForFunction(() => Boolean(window.finishCopy));
+  await press(reader.locator('#reader-close'));
+  await reader.waitFor({ state: 'hidden' });
+  const afterClose = await page.evaluate(async () => {
+    window.finishCopy();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return window.results.length;
+  });
+  assert.equal(afterClose, count);
+  assert.equal(await page.locator('#app-status').isVisible(), false);
 
   await go('topic=t1&page=' + notebook);
   const sheet = page.locator('.notebook-sheet');
