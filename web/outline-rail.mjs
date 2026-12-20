@@ -1127,7 +1127,7 @@ export class OutlineRail {
   }
   pressMonogram(id, mode) {
     const previous = this.single.open;
-    this.single.select(id, mode);
+    if (!this.single.select(id, mode)) return;
     this.setFilter(null);
     for (const shown of this.single.open) {
       if (!previous.has(shown)) this.loadOpened(this.outcomes.get(shown));
@@ -2193,7 +2193,7 @@ export class OutlineRail {
     // larger list to one or zero without changing the remembered folds.
     const available = this.oneOutcome && items.length > 1
       ? items.filter(item => shownUnder(this.filter, item, this.following)) : null;
-    if (available?.length) {
+    if (available) {
       this.single ??= new SoftMonograms(this);
       this.single.prepare(available);
     } else if (this.single) {

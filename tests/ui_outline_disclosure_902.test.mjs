@@ -900,3 +900,25 @@ test('1005 topic pages and outcome homes consume one persistent rail; clearing c
  assert.deepEqual(outcome.parts.host.children,nodes);assert.equal(nodes[0].getAttribute('aria-current'),null);
  await f.arrive('w2');assert.equal(f.outcome('w1').rail,rail);assert.deepEqual(outcome.parts.host.children,nodes);
 });
+
+test('1505 clearing an empty New filter keeps the selected tree, scroll memory and range anchor', async t => {
+  const f = await fixture(t, { outcomes: ['w1', 'w2', 'w3'].map(id => item(id, { unread: 0 })) });
+  const { doc, outline, storage } = f;
+  doc.documentElement = { dataset: { oneOutcome: 'on' } };
+  doc.defaultView.ResizeObserver = class { observe() {} disconnect() {} };
+  outline.list.before = node => outline.host.insertBefore(node, outline.list);
+  outline.host.style = { removeProperty() {} };
+  outline.paint();
+  outline.pressMonogram('w2', 'only');
+  await f.flush();
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  strip.scrolls.set('w2', 90);
+  outline.setFilter('new');
+  await f.flush();
+  assert.equal(outline.empty.hidden, false);
+  outline.setFilter(null);
+  assert.equal(storage.getItem(strip.key), saved);
+  assert.deepEqual([...outline.single.open], ['w2']);
+  assert.equal(outline.single.scrolls.get('w2'), 90);
+  assert.equal(outline.single.anchor, 'w2');
+});

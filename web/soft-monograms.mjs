@@ -19,7 +19,7 @@ export function monograms(items) {
   const used = new Set(groups.keys());
   for (const [initials, group] of groups) {
     if (group.length === 1) continue;
-    const first = group[0].rest;
+    const first = group.reduce((longest, { rest }) => rest.length > longest.length ? rest : longest, []);
     const index = first.findIndex((ch, i) => group.some(other => other.rest[i] !== ch));
     for (const { id, rest } of group) {
       let ch = rest[index];
@@ -61,7 +61,6 @@ export class SoftMonograms {
     this.tip.setAttribute('aria-hidden', 'true');
     list.before(this.strip);
     host.append(this.tip);
-    host.setAttribute('data-single', '');
     this.strip.onkeydown = event => {
       if (event.key === 'Escape') this.hideTip();
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
@@ -165,8 +164,8 @@ export class SoftMonograms {
     }
     if (arrived || !this.outline.restored || this.outline.listRead) this.destination = null;
     const next = new Set(this.order.filter(id => this.chosen.has(id)));
-    if (!next.size) next.add(this.order[0]);
-    if (!next.has(this.id)) this.id = next.values().next().value;
+    if (!next.size && this.order.length) next.add(this.order[0]);
+    if (next.size && !next.has(this.id)) this.id = next.values().next().value;
     if (this.id !== this.previous || this.open?.size !== next.size || arrived) {
       const old = this.outline.outcomes.get(this.previous)?.topics;
       if (this.open?.size === 1 && old?.clientHeight) this.scrolls.set(this.previous, old.scrollTop);
@@ -174,31 +173,38 @@ export class SoftMonograms {
       this.revealTile = this.restoreTree = true;
     }
     this.open = next;
+    // Let the ordinary empty state take the whole width. The group keeps
+    // its anchor, per-tree scrolls and selection until New has rows again.
+    this.strip.hidden = !next.size;
+    this.outline.host.toggleAttribute('data-single', next.size > 0);
     this.outline.list.toggleAttribute('data-stacked', next.size > 1);
   }
   select(id, mode) {
-    if (!this.order.includes(id)) return;
+    if (!this.order.includes(id)) return false;
+    const closing = mode === 'toggle' && this.open.has(id);
+    if (closing && this.open.size === 1) return false;
     this.destination = null;
     // Keep the last press as the range anchor even when it closed a tree.
     const from = this.order.indexOf(this.anchor ?? this.id), to = this.order.indexOf(id);
     this.anchor = id;
     if (mode === 'only') this.chosen.clear();
     else for (const visible of this.open) this.chosen.add(visible);
-    if (mode === 'toggle' && this.open.has(id)) {
-      if (this.open.size === 1) return;
-      this.chosen.delete(id);
-      this.save();
-      return;
-    } else if (mode === 'range' && from >= 0) {
-      for (const other of this.order.slice(Math.min(from, to), Math.max(from, to) + 1)) this.chosen.add(other);
+    if (closing) this.chosen.delete(id);
+    else {
+      if (mode === 'range' && from >= 0) {
+        for (const other of this.order.slice(Math.min(from, to), Math.max(from, to) + 1)) this.chosen.add(other);
+      }
+      this.chosen.add(id);
+      this.id = id;
     }
-    this.chosen.add(id);
-    this.id = id;
     this.save();
+    return true;
   }
   cancelHold() {
     clearTimeout(this.hold);
     this.hold = null;
+    if (this.holdButton) this.holdButton.onpointermove = null;
+    this.holdButton = null;
   }
   bind(button, id) {
     const { doc, outcomes } = this.outline;
@@ -213,10 +219,12 @@ export class SoftMonograms {
       this.cancelHold();
       if (event.pointerType !== 'touch' || !event.isPrimary) return;
       const { clientX, clientY } = event;
+      this.holdButton = button;
       button.onpointermove = move => {
         if (Math.hypot(move.clientX - clientX, move.clientY - clientY) > 10) this.cancelHold();
       };
       this.hold = setTimeout(() => {
+        this.cancelHold();
         held = true;
         press('toggle');
         this.hideTip();
@@ -278,6 +286,7 @@ export class SoftMonograms {
     });
     for (const [id, button] of this.tiles) if (!labels.has(id)) {
       if (this.tipped === button) this.hideTip();
+      if (this.holdButton === button) this.cancelHold();
       this.tiles.delete(id);
     }
     arrange(this.strip, buttons, doc.activeElement);

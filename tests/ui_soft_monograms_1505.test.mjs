@@ -201,3 +201,31 @@ test('keyboard reveal clears a filter without replacing the selection or range a
   strip.strip.children[2].onclick({ shiftKey: true });
   assert.deepEqual([...strip.open], ['a', 'b', 'c']);
 });
+
+test('1505 toggling the only filtered tile neither saves a fallback nor clears the filter', () => {
+  const values = new Map();
+  const { outline, strip, items } = fixture({ getItem: key => values.get(key), setItem: (key, v) => values.set(key, v) });
+  outline.filter = 'new';
+  strip.prepare(items.slice(1));
+  assert.deepEqual([...strip.open], ['b']);
+  outline.pressMonogram('b', 'toggle');
+  assert.deepEqual([...strip.chosen], ['a']);
+  assert.equal(outline.filter, 'new');
+  assert.deepEqual([...strip.open], ['b']);
+  assert.deepEqual(JSON.parse(values.get(strip.key)), ['a']);
+});
+
+test('1505 the extra letter can come from the longer title when the first is one letter', () => {
+  assert.deepEqual([...monograms([{ id: 1, title: 'A' }, { id: 2, title: 'Apple' }]).values()], ['AA', 'AP']);
+});
+
+test('1505 release and cancellation remove the touch movement listener', () => {
+  const { strip } = fixture();
+  const button = strip.strip.children[1];
+  for (const end of ['onpointerup', 'onpointercancel']) {
+    button.onpointerdown({ pointerType: 'touch', isPrimary: true, clientX: 2, clientY: 10 });
+    assert.equal(typeof button.onpointermove, 'function');
+    button[end]();
+    assert.equal(button.onpointermove, null);
+  }
+});

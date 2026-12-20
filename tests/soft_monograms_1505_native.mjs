@@ -275,6 +275,12 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
           tiles.every(el => getComputedStyle(el.firstChild).boxShadow.endsWith(' 2px'))), true);
         await capture(suffix);
       };
+      const onlyNew = page.locator('#outline-only-new');
+      await onlyNew.click();
+      await page.locator('.ol-tile[aria-pressed=true]').click({ modifiers: ['Meta'] });
+      assert.equal(await onlyNew.getAttribute('aria-pressed'), 'true');
+      await onlyNew.click();
+      await verify('garden-3');
       await third.click({ modifiers: ['Meta'] });
       await verify('garden-3');
       await fourth.click({ modifiers: ['Meta'] });
