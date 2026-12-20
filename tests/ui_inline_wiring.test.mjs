@@ -4448,10 +4448,15 @@ test('the version review closes on a press outside it, as Keep both for now does
   f.registry.recoveryCandidates = async (editor, options, shown) => { const page = { items: [], nextCursor: null }; shown(page, false); return page; };
   await f.showVersions(f.editor, f.get('opener'), f.p);
   assert.equal(review.open, true);
-  const listened = f.events.find(e => e[0] === 'window-handler' && e[1] === 'pointerdown');
-  assert.ok(listened, 'the page listens for a press outside the version review');
-  const [, , down] = listened;
-  const press = (x, y) => { const event = { target: review, clientX: x, clientY: y, button: 0, isPrimary: true }; down(event); review.handlers.click(event); };
+  // Settings and version review both listen on the window. Dispatch
+  // to all listeners as the browser does, regardless of mount order.
+  const listeners = f.events.filter(e => e[0] === 'window-handler' && e[1] === 'pointerdown');
+  assert.ok(listeners.length, 'the page listens for a press outside the version review');
+  const press = (x, y) => {
+    const event = { target: review, clientX: x, clientY: y, button: 0, isPrimary: true };
+    for (const [, , down] of listeners) down(event);
+    review.handlers.click(event);
+  };
   press(700, 400);
   assert.equal(review.open, true, 'a press inside keeps it open');
   press(50, 400);
