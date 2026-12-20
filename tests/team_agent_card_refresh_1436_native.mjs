@@ -162,8 +162,17 @@ try {
     const held = card.isConnected && setup.holdsRetirement() &&
       page.buttons.get(actor)?.get('more') === card.querySelector('.agent-card-gear');
     setup.pending.delete('retire');
-    page.paint();
-    return { held, removed: !card.isConnected && !cards.mounts.has(actor) && !cards.retiring.has(actor) };
+    const reload = page.reload;
+    page.reload = () => page.paint();
+    try {
+      setup.showRetired({ retirement_id: 'fixture-retirement', undo_until_ms: Date.now() + 60000 });
+      const control = page.management.undoControls.get('fixture-retirement');
+      const undo = control.button.isConnected && setup.stage.contains(control.button);
+      control.button.focus();
+      control.finish('Retirement expired');
+      return { held, undo, focused: document.activeElement === page.backTarget(),
+        removed: !card.isConnected && !cards.mounts.has(actor) && !cards.retiring.has(actor) };
+    } finally { page.reload = reload; }
   });
   await page.waitForLoadState('networkidle');
   await ready('/?team=w1');
@@ -367,7 +376,7 @@ try {
   assert.match(results.action.where, /New work.*Wrote 5 min ago/);
   assert.ok(results.waitFocus);
   assert.deepEqual(results.retiring, { same: true, registered: true, wait: true });
-  assert.deepEqual(results.removedDuringRetirement, { held: true, removed: true });
+  assert.deepEqual(results.removedDuringRetirement, { held: true, undo: true, focused: true, removed: true });
   assert.deepEqual(results.overflow, { started: true, moved: true, revealed: true });
   assert.ok(results.topicWait.updated && results.topicWait.retainedLatest && results.topicWait.retainedWait);
   assert.equal(results.reply.newest, 'A new reply arrived');

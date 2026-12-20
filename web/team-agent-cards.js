@@ -314,7 +314,7 @@ export class TeamCardViews {
           host.remove();
           entry.signature = null;
           page.paint();
-          (page.buttons.get(row.actor_id)?.get('more') ?? page.back).focus({ preventScroll: true });
+          (page.buttons.get(row.actor_id)?.get('more') ?? page.backTarget()).focus({ preventScroll: true });
         };
         card.dataset.inlineAgentSetup = '';
         gear.setAttribute('aria-expanded', 'true');

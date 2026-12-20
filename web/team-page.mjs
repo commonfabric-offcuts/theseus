@@ -744,9 +744,8 @@ export class TeamPage {
         if (drawn.has(actor)) continue;
         const entry = this.cards.mounts.get(actor);
         // A topic might lose the participant before the command returns.
-        // Keep its retry until settled, then honor the new roster.
-        if (entry && (!this.topicRoster || entry.setup?.holdsRetirement()))
-          cards.push(this.cards.register(this, entry.row, entry));
+        // Keep Retry and then Undo until setup releases the card.
+        if (entry) cards.push(this.cards.register(this, entry.row, entry));
       }
     }
     if (!this.topicRoster && this.arrival && (this.outside || !this.arrival.onTeam) &&
