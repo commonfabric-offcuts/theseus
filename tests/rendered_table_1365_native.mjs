@@ -259,6 +259,31 @@ try {
       assert.equal(await value(), short);
       await press(undo);
       assert.equal(await value(), history.at(-1));
+      // A single escaped pipe can be the only marker keeping a short
+      // row and everything below it inside the table.
+      const sparse = 'Name | Count\n--- | ---\nA\\|B\nKeep | 2';
+      await select(0, history.at(-1).length);
+      await keys.insertText(sparse);
+      const at = sparse.indexOf('A\\|B');
+      for (const replace of [true, false]) {
+        if (replace) {
+          await select(at, at + 4);
+          await keys.insertText('New');
+        } else {
+          await select(at + 3);
+          await keys.press('Backspace');
+        }
+        const expected = replace ? 'New' : 'AB';
+        assert.equal(await grid.locator('tr').count(), 3);
+        assert.deepEqual(parseTable(await value()).rows.slice(1), [[expected], ['Keep', '2']]);
+        await active(1, 0);
+        assert.equal(await field.evaluate(el => el.selectionStart),
+          (await value()).indexOf(expected) + (replace ? 3 : 1));
+        await press(undo);
+        assert.equal(await value(), sparse);
+      }
+      await press(undo);
+      assert.equal(await value(), history.at(-1));
       // An empty body ends in a separator that has no drawn row.
       for (const heading of ['| Name | Miles |', '| | |']) {
         await select(0, history.at(-1).length);

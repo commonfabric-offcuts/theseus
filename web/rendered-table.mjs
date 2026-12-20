@@ -47,7 +47,12 @@ export function editCell(body, block, row, col, edit) {
   }
   // Protect an unbordered first heading from becoming a list, heading
   // or fence when its first word is changed.
-  const edge = line === block.head && !col && !body.slice(line.start, cell.left).includes('|');
+  const bareHeading = line === block.head && !col && !body.slice(line.start, cell.left).includes('|');
+  // A short row can contain just one cell whose only pipe is escaped.
+  // Without a pipe the reader ends the table before this row.
+  const losesPipe = line.cells.length === 1 && end > start && !edit.text.includes('|') &&
+    !body.slice(line.start, start).includes('|') && !body.slice(end, line.end).includes('|');
+  const edge = bareHeading || losesPipe;
   const prefix = edge ? '| ' + body.slice(line.start, start) : '';
   const caret = start + (edge ? 2 : 0) + escape(edit.text.slice(0, edit.caret - start)).length;
   let text = prefix + escape(edit.text);

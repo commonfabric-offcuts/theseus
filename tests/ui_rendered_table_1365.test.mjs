@@ -81,3 +81,22 @@ test('implicit header, implicit body cell and Markdown-like headings keep the gr
     assert.equal(result[edit.caret - 1], text.trim().at(-1) ?? ' ');
   }
 });
+
+test('replacing or deleting the only literal pipe keeps a short row and every row below it', () => {
+  for (const [head, row] of [['Name | Count', 1], ['| | |', 0]]) {
+    const source = prefix + [head, '--- | ---', '  A\\|B  ', 'Keep | 2'].join('\r\n') + suffix;
+    const at = source.indexOf('A\\|B');
+    for (const [from, to, text, expected, caret] of [
+      [0, 4, 'New', 'New', 3], [1, 3, '', 'AB', 1], [1, 3, ' + ', 'A + B', 4],
+    ]) {
+      const start = at + from, end = at + to;
+      const edit = editCell(source, parseBlocks(source)[1], row, 0, {start, end, text, caret: start + text.length});
+      const result = source.slice(0, edit.start) + edit.text + source.slice(edit.end);
+      const next = parseBlocks(result)[1];
+      assert.deepEqual(next.rows.map(line => line.cells.map(cell => cell.text)), [[expected], ['Keep', '2']]);
+      assert.equal(edit.caret, next.rows[0].cells[0].left + caret);
+      assert.equal(result.slice(0, next.rows[0].start), source.slice(0, at - 2));
+      assert.equal(result.slice(next.rows[0].end), source.slice(at + 6));
+    }
+  }
+});
