@@ -84,7 +84,9 @@ test('one press settles once and Undo targets only the revision that Done wrote'
   const undo = row.element.querySelector('.for-you-undo');
   await Promise.all([undo.onclick(), undo.onclick()]);
   assert.deepEqual(sent.slice(1), [{ id: 'ask', revision: 1, thumbRevision: 3, on: false }]);
-  assert.ok(![...timers.values()].some(ms => ms >= 5000));
+  assert.equal(row.restoring, true);
+  assert.equal(row.element.querySelector('.for-you-result').textContent, 'Thumb removed');
+  assert.equal(timers.size, 0, 'keep the receipt in place until a fresh list arrives');
 });
 
 test('an unsuccessful Undo keeps the receipt and retries against the original thumb only', async () => {

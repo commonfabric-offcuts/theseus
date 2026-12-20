@@ -670,7 +670,8 @@ export class ForYouWindow {
       // workspace still belongs to the source topic.
       const listWorkspace = item.release ? workspace : item.workspace_id;
       readRows.set(id, item.topic_id);
-      const old = this.rows.get(id);
+      const prior = this.rows.get(id);
+      const old = refreshing && prior?.restoring ? null : prior;
       if (old) {
         old.listTopic = item.topic_id;
         old.listWorkspace = listWorkspace;
@@ -702,7 +703,7 @@ export class ForYouWindow {
       }
     }
     for (const [id, row] of this.rows) {
-      if (next.has(id)) continue;
+      if (next.has(id) || (refreshing && row.restoring)) continue;
       if (row.result || row.checking || this.showingAnswer(row.item)) next.set(id, row);
       else if (row.element.querySelector('.card-reply-composer:not([hidden])')) {
         this.keepRow(row, true);
@@ -1169,7 +1170,8 @@ export class ForYouWindow {
     for (const element of this.list.children) {
       if (element === selected || !element.matches('.for-you-list-row') || element.hidden || element.classList.contains('for-you-settled')) continue;
       const id = idOf(element);
-      if (this.rows.get(id)?.result) continue;
+      const row = this.rows.get(id);
+      if (row?.result && !row.restoring) continue;
       const box = element.getBoundingClientRect();
       if (box.top >= bounds.bottom) break;
       if (box.bottom > bounds.top) visible.push([id, box.top - bounds.top]);
@@ -2490,9 +2492,13 @@ export class ForYouWindow {
         await undo();
         if (focused && this.doc.activeElement === this.doc.body)
           (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
-        // Only a fresh list may restore the wait. A direct reply since Done
-        // still answers the ask, even after removing the thumb.
-        collapse();
+        // Keep this slot until a fresh list replaces it. Collapsing first
+        // would anchor the pointer to the next card and scroll past this one.
+        // A direct reply since Done leaves no wait to restore.
+        row.restoring = true;
+        undoButton.parentElement.textContent = 'Thumb removed';
+        ++this.serial;
+        this.refresh(0);
       } catch (error) {
         if (!row.element.isConnected) return;
         this.notice(error);

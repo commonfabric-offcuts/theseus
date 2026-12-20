@@ -121,6 +121,14 @@ async function exercise(browser, width, look, key) {
       if (!n) await shot('settled');
       await press(undo);
       await done.waitFor();
+      assert.ok(await done.evaluate(button => {
+        const card = button.closest('.for-you-list-row');
+        const body = card.parentElement.parentElement.getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        return box.top >= body.top && box.bottom <= body.bottom;
+      }), 'Undo restores the action in view without scrolling');
+      // A different device keeps its own reading position when a wait returns.
+      await other.scrollIntoViewIfNeeded();
       await button(other, '✓ Done').waitFor();
       await state(true, n + 2);
       if (!n) await shot('restored');
@@ -136,6 +144,7 @@ async function exercise(browser, width, look, key) {
     await act('thumb', { card: 'short', on: true, revision: 0 });
     await row('short').waitFor({ state: 'hidden' });
     await act('thumb', { card: 'short', on: false, revision: 1 });
+    await row('short').scrollIntoViewIfNeeded();
     await button(row('short'), '✓ Done').waitFor();
     await shot('exclusions');
     if (look === 'black') {
