@@ -82,7 +82,7 @@ async function exercise(browser, key, width, look, other = null) {
       assert.equal(await title.getAttribute('aria-expanded'), String(!expected));
     };
     if (phone) {
-      const chip = page.locator('#phone-for-you');
+      const chip = page.locator('#phone-for-you[aria-haspopup=dialog]');
       await chip.tap();
       await corner('Close For you').tap();
       await panel.waitFor({ state: 'hidden' });
@@ -158,7 +158,7 @@ async function exercise(browser, key, width, look, other = null) {
     }
     // An active draft survives an incoming answer from another surface.
     const third = await ask('Monday');
-    if (phone) await page.locator('#phone-for-you').tap();
+    if (phone) await page.locator('#phone-for-you[aria-haspopup=dialog]').tap();
     else await page.locator('.topic-header-wait').click();
     await press(button(row(third), 'Reply…'));
     const field = row(third).getByRole('textbox', { name: 'Reply', exact: true });
