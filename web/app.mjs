@@ -4742,9 +4742,12 @@ function registerOneDossierWorkflow(view) {
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
     current: inFeed => target() && !feed.noticePage && (inFeed ?
       !view.enabled && !shell.peopleFenced && topic.kind === 'topic' : view.enabled && !view.root && !view.waitingForCenter),
-    feedRows: async current => {
-      const rows = await openDossiers.wheelhouseRows(current);
-      return current() ? workflow.rows(view.rows(rows)) : [];
+    feedRows: async (current, all = false) => {
+      const rows = await (all ? openDossiers.wheelhouseRows(current) : openDossiers.feedSummary(current));
+      if (!current()) return [];
+      // A bounded summary is not a complete Dock snapshot. It cannot
+      // confirm outstanding dismissal receipts for absent roots.
+      return Array.isArray(rows) ? workflow.rows(view.rows(rows)) : rows;
     },
     hold: paint => {
       const bounds = view.feedHost.getBoundingClientRect();

@@ -301,7 +301,10 @@ The status line shows how many questions need the reader’s answer, or
 **All clear**. The same question controls appear in both topic layouts.
 Moving lists dossiers with unread news first, each with a dot, then other
 Working dossiers. Each group keeps Dossiers order. Show all reveals any
-titles beyond the first six. The footer opens Dossiers and counts
+titles beyond the first six. In Feed, a live refresh of an expanded list
+keeps up to 40 current titles open. If more remain, **+ N more** opens
+the complete list again. Only an explicit expansion loads continuation
+pages for Moving. The footer opens Dossiers and counts
 the other open dossiers, excluding closed stars and the Notices group.
 
 ### Outcome Wheelhouse

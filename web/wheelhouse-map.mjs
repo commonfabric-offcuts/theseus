@@ -36,8 +36,9 @@ export function dossierTiles(rows) {
 // Show unread news first, keeping Dock order within each group.
 export function movingDossiers(rows) {
   const arrivals = [], working = [];
-  let more = 0;
-  for (const row of rows) {
+  const summary = !Array.isArray(rows);
+  let more = summary ? rows.more : 0;
+  for (const row of summary ? rows.items : rows) {
     if (row.kept || row.root_id === NOTICE_DOCK_ROOT) continue;
     const unread = row.unread > 0;
     if (!unread && row.stage !== 'Working') {
@@ -50,11 +51,16 @@ export function movingDossiers(rows) {
   return { moving: arrivals.concat(working), more };
 }
 
-export function movingList(section, { node, link, current, openDock, more, visit }) {
-  let signature;
+export function movingList(section, { node, link, current, openDock, more, visit, expand, failed }) {
+  let signature, expandedAt;
   return function paint(rows) {
+    // The Dock timer can finish after Show all, for the very commit whose
+    // titles the reader just expanded. Only a newer snapshot replaces them.
+    if (expandedAt != null && rows.commit_seq === expandedAt) return;
+    expandedAt = undefined;
     const { moving, more: count } = movingDossiers(rows);
-    const next = JSON.stringify([moving, count, visit.showAll]);
+    const paged = rows.total > moving.length;
+    const next = JSON.stringify([moving, count, rows.total, paged && rows.commit_seq, visit.showAll]);
     if (signature === next) return;
     signature = next;
     const doc = section.ownerDocument;
@@ -70,15 +76,34 @@ export function movingList(section, { node, link, current, openDock, more, visit
       }
       children.push(entry);
     }
-    if (!visit.showAll && moving.length > 6) {
-      const show = node('button', 'wh-show-all', 'Show all');
+    if (paged || !visit.showAll && moving.length > 6) {
+      // A live update can replace an explicitly expanded list with a new
+      // bounded snapshot. Keep its first page open and name the remainder.
+      const show = node('button', 'wh-show-all', visit.showAll ? '+ ' + (rows.total - moving.length) + ' more' : 'Show all');
       show.type = 'button';
       show.dataset.whFocus = 'show-all';
-      show.onclick = () => {
-        if (!current() || !show.isConnected) return;
+      show.onclick = async () => {
+        if (!current() || !show.isConnected || show.disabled) return;
+        const index = visit.showAll ? moving.length : 6;
+        let all = rows;
+        if (paged) {
+          const version = visit.rowVersion;
+          const valid = () => current() && show.isConnected && version === visit.rowVersion && !visit.pending;
+          show.disabled = true;
+          try {
+            all = await expand(valid, true);
+            if (!valid()) return;
+          } catch (error) {
+            if (valid()) failed(error);
+            return;
+          } finally {
+            show.disabled = false;
+          }
+        }
         visit.showAll = true;
-        paint(rows);
-        section.querySelectorAll('.wh-moving-row')[6]?.focus({ preventScroll: true });
+        paint(all);
+        if (paged) expandedAt = rows.commit_seq;
+        section.querySelectorAll('.wh-moving-row')[index]?.focus({ preventScroll: true });
       };
       children.push(show);
     }
@@ -94,7 +119,11 @@ export function movingList(section, { node, link, current, openDock, more, visit
       children.push(more);
     }
     section.replaceChildren(...children);
-    if (focus) children.find(el => el.dataset.whFocus === focus)?.focus({ preventScroll: true });
+    if (focus) {
+      const match = children.find(el => el.dataset.whFocus === focus);
+      const fallback = paged ? section.querySelector('.wh-show-all') : null;
+      (match ?? fallback)?.focus({ preventScroll: true });
+    }
   };
 }
 

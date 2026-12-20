@@ -3,7 +3,7 @@ import test from 'node:test';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { readTopicSummary, TopicWheelhouse } from '../web/wheelhouse.mjs';
 import { movingDossiers, movingList } from '../web/wheelhouse-map.mjs';
-import { NOTICE_DOCK_ROOT } from '../web/open-dossiers.mjs';
+import { NOTICE_DOCK_ROOT, OpenDossiers } from '../web/open-dossiers.mjs';
 
 test('before and after the first headline, the topic reads only current questions for this viewer', async () => {
   const asks = ['mine', 'done', 'removed', 'private', 'checking', 'other'].map(message_id => ({
@@ -93,4 +93,118 @@ test('Feed coalesces Dock changes, drops stale pages and never repaints a retire
   reads[2](['old topic']);
   await leaving;
   assert.deepEqual(painted, [['new']]);
+});
+
+const turn = () => new Promise(resolve => setImmediate(resolve));
+const old = { root_id: 'old', title: 'Older arrival', unread: 1, stage: 'Open' };
+const leading = Array.from({ length: 40 }, (_, i) => ({
+  root_id: 'r' + i, title: 'Trail ' + i, unread: 0, stage: i < 6 ? 'Working' : 'Open',
+}));
+const priority = { items: [old, ...leading.slice(0, 6)], total: 7, more: 34 };
+
+test('one Feed invalidation ranks row 41 first without any cursor read, even on a closed phone', async () => {
+  const dock = Object.create(OpenDossiers.prototype);
+  const calls = [];
+  let done;
+  const painted = new Promise(resolve => { done = resolve; });
+  const summary = new TopicWheelhouse({ topicId: 'a', bootstrap: { authority: {} }, current: feed => feed,
+    hold: paint => paint(), feedRows: current => dock.feedSummary(current) });
+  Object.assign(dock, { unfiltered: { items: new Map() }, seen: () => false, archiveFolds: new Map(),
+    shown() {}, feedInvalidated: () => summary.feedRowsChanged(), read: async args => {
+      calls.push(args);
+      return { items: leading, counts: { open: 41 }, next_cursor: [40], commit_seq: 2, moving: priority };
+    } });
+  summary.visit = { feed: true, host: { isConnected: true } };
+  summary.updateMap = done;
+  dock.invalidate();
+  dock.invalidate();
+  const page = await painted;
+  summary.clear();
+  assert.deepEqual(calls, [{ limit: 40, include_moving: true }]);
+  assert.equal(dock.unfiltered.items.size, 0);
+  const { moving, more } = movingDossiers(page);
+  assert.deepEqual(moving.map(row => row.id), ['old', 'r0', 'r1', 'r2', 'r3', 'r4', 'r5']);
+  assert.equal(more, 34);
+});
+
+test('Feed reuses the in-flight Dock first page without spending a sixth view read', async () => {
+  const dock = Object.create(OpenDossiers.prototype);
+  let finish;
+  const calls = [];
+  Object.assign(dock, { unfiltered: { items: new Map(), dirty: true }, archiveFolds: new Map(),
+    readCurrent: () => true, seen: () => true, setCount() {}, holdLoading() {}, paint() {}, shown() {},
+    feedInvalidated() {}, read: args => { calls.push(args); return new Promise(resolve => { finish = resolve; }); } });
+  const loading = dock.load(dock.unfiltered);
+  const read = dock.feedSummary(() => true);
+  finish({ items: leading, counts: { open: 41 }, next_cursor: [40], commit_seq: 2, moving: priority });
+  await loading;
+  assert.deepEqual(await read, { ...priority, commit_seq: 2 });
+  assert.deepEqual(calls, [{ limit: 40, include_moving: true }]);
+  assert.deepEqual([...dock.unfiltered.items.values()], leading);
+});
+
+test('a newer invalidation retires the first Feed read even before its coalescing timer fires', async () => {
+  const doc = miniDocument(), host = doc.byId('feed'), make = doc.createElement;
+  doc.createElement = tag => Object.assign(make(tag), { ownerDocument: doc });
+  Object.assign(host, { ownerDocument: doc, childNodes: [] });
+  const authority = { authority_id: 'a', authority_epoch: 1 };
+  const pending = [];
+  const summary = new TopicWheelhouse({ topicId: 'a', bootstrap: { authority }, authority: () => authority,
+    current: feed => feed, hold: paint => paint(), context: () => ({ readOnly: true }),
+    read: async () => ({ topic_id: 'a', pulse: null, asks: [] }),
+    feedRows: current => new Promise(resolve => pending.push({ current, resolve })) });
+  summary.showFeed(host);
+  await turn();
+  summary.feedRowsChanged();
+  assert.equal(pending[0].current(), false);
+  pending[0].resolve([old]);
+  await turn();
+  assert.equal(pending.length, 2);
+  assert.equal(host.text, '');
+  pending[1].resolve(leading);
+  await turn();
+  assert.match(host.text, /Trail 0/);
+  assert.doesNotMatch(host.text, /Older arrival/);
+  summary.clear();
+});
+
+test('after expanding past forty titles a bounded refill offers every remaining title and restores focus', async () => {
+  const doc = miniDocument(), section = doc.byId('moving'), visit = { rowVersion: 1 };
+  section.ownerDocument = doc;
+  const node = (tag, className, textContent) => Object.assign(doc.createElement(tag), { className, textContent });
+  const all = Array.from({ length: 43 }, (_, i) => ({ root_id: 'm' + i, title: 'Report ' + i, stage: 'Working' }));
+  const page = { total: 43, items: all.slice(0, 40), more: 0, commit_seq: 5 };
+  const pending = [];
+  const paint = movingList(section, { node, visit, current: () => true,
+    link: (id, text, style) => node('a', style, text),
+    expand: (current, full) => new Promise(resolve => pending.push({ current, full, resolve })) });
+  const show = () => section.querySelector('.wh-show-all');
+  paint(page);
+  assert.equal(show().text, 'Show all');
+  assert.equal(pending.length, 0);
+  const opening = show().onclick();
+  assert.equal(pending[0].full, true);
+  pending[0].resolve(all);
+  await opening;
+  assert.equal(doc.activeElement.text, 'Report 6');
+  section.querySelectorAll('.wh-moving-row')[42].focus();
+  // The delayed Dock invalidation for the same commit can arrive after the click.
+  paint({ ...page });
+  assert.equal(section.querySelectorAll('.wh-moving-row').length, 43);
+  paint({ ...page, commit_seq: 6 });
+  assert.equal(section.querySelectorAll('.wh-moving-row').length, 40);
+  assert.equal(show().text, '+ 3 more');
+  assert.equal(doc.activeElement, show());
+  assert.equal(pending.length, 1);
+  const outdated = show().onclick();
+  visit.rowVersion++;
+  assert.equal(pending[1].current(), false);
+  pending[1].resolve(all);
+  await outdated;
+  assert.equal(section.querySelectorAll('.wh-moving-row').length, 40);
+  const latest = show().onclick();
+  pending[2].resolve(all);
+  await latest;
+  assert.equal(section.querySelectorAll('.wh-moving-row').length, 43);
+  assert.equal(doc.activeElement.text, 'Report 40');
 });

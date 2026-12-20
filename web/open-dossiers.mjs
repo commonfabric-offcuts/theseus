@@ -71,6 +71,21 @@ function holdScroll(port, selector, clipTo, guardScroll) {
   };
 }
 
+function movingPage(answer) {
+  const { moving, notice_count: notices } = answer;
+  const items = moving?.items;
+  const grouped = notices > 1 ? notices : 0;
+  if (!Array.isArray(items) || !Number.isSafeInteger(moving.total) || moving.total < 0 ||
+      !Number.isSafeInteger(moving.more) || moving.more < 0 ||
+      moving.total + moving.more + grouped !== answer.counts.open ||
+      items.length !== Math.min(moving.total, PAGE) ||
+      items.some(row => typeof row?.root_id !== 'string' || typeof row.title !== 'string' ||
+        !Number.isSafeInteger(row.unread) || row.unread < 0 || (!row.unread && row.stage !== 'Working')) ||
+      new Set(items.map(row => row.root_id)).size !== items.length)
+    throw Error('The moving dossier list could not be confirmed.');
+  return { ...moving, commit_seq: answer.commit_seq };
+}
+
 function dossierPage(tag = null) {
   return { tag, items: new Map(), cursor: null, moreRequest: null, dirty: true };
 }
@@ -547,8 +562,28 @@ export class OpenDossiers {
   // An empty Map is also the initial state while the first list is in flight.
   get hasFullRows() { return this.unfiltered.listCount !== undefined; }
 
-  // The Feed rail can be filtered, paged, or closed on a phone. Keep the
-  // summary’s complete list independent of what the rail is displaying.
+  // Share the unfiltered Dock's first page, including a refresh already
+  // in flight. A closed or filtered rail may never request that page.
+  async feedSummary(current) {
+    const page = this.unfiltered;
+    if (page.loading) await page.loading;
+    else if (page.dirty && this.seen(page)) await this.load(page);
+    if (!current() || page !== this.unfiltered) return [];
+    if (!page.dirty && !page.error && page.listCount !== undefined) {
+      if (!page.cursor && page.items.size === page.listCount) return this.fullRows();
+      if (page.moving) return page.moving;
+    }
+    const answer = await this.read({ limit: PAGE, include_moving: true }, current);
+    if (!current() || page !== this.unfiltered) return [];
+    if (answer.commit_seq < this.countAt) throw Error('The dossier summary has changed.');
+    const items = new Map(answer.items.map(row => [row.root_id, row]));
+    if (!answer.next_cursor && items.size === (answer.counts.open_dossiers ?? answer.counts.open))
+      return this.fullRows(items);
+    return movingPage(answer);
+  }
+
+  // Only an explicit Show all can request more titles than the summary holds.
+  // Never change the reader's filter, position or loaded extent here.
   async wheelhouseRows(current) {
     const page = this.unfiltered;
     // Feed rows can summarize several questions as one. Use the same
@@ -1041,14 +1076,18 @@ export class OpenDossiers {
     try {
       let answer;
       let noticeCount = page.noticeCount, noticeUnread = page.noticeUnread;
+      let moving = append ? page.moving : null;
       do {
-        answer = await this.read({ limit: PAGE, ...(cursor && { cursor }) }, current, page.tag);
+        const summary = !cursor && !full && !page.tag && this.feedInvalidated;
+        answer = await this.read({ limit: PAGE, ...(cursor && { cursor }),
+          ...(summary && { include_moving: true }) }, current, page.tag);
         if (!current()) return;
         if (page.dirty) return;
         if (answer.commit_seq < this.countAt) {
           page.dirty = true;
           return;
         }
+        if (summary && answer.next_cursor) moving = movingPage(answer);
         for (const row of answer.items) {
           rowCursors.set(row, cursor);
           items.set(row.root_id, row);
@@ -1104,6 +1143,7 @@ export class OpenDossiers {
           }
         }
         page.cursor = cursor;
+        page.moving = cursor ? moving : null;
         page.listCount = count;
         if (page.moreRequest === request || cursor === null) page.moreRequest = null;
         // A refill can reopen the scroll range the fold temporarily clamped.

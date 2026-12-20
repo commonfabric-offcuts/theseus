@@ -235,6 +235,88 @@ try {
   await setOrder(false, revision);
   await commit({ method: 'targets', kind: 'target.propose', args: { text: 'The trail map reaches every ranger.' } });
   for (const width of [390, 1280]) await run(width, 'black', 'busy', true);
+  // The first forty Dock rows have six Working and 34 quiet roots. An
+  // unread reply on the next page must beat all six, including after a
+  // live invalidation. Two older questions retain their own answer fences.
+  async function pagedFeed(width) {
+    const phone = width === 390, topic_id = 'older-questions-' + width;
+    const [seeded] = await control({ method: 'navigation_topics',
+      topics: [{ id: topic_id, title: 'Trail conditions', participants: [agent] }] });
+    assert.equal(seeded.status, 'committed');
+    for (const [text, permission] of [['Which trail?', false], ['Send the map?', true]]) {
+      await commit({ method: 'agent_message', sender: agent, topic_id, body: text, read: true, whole_topic: true,
+        post_args: { intent: 'ask', addressees: [actor], go_ahead: permission, divergence_reason: 'Separate question.',
+          ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: actor, text,
+            options: permission ? [] : ['North', 'South'], default: permission ? null : 'North',
+            reason: permission ? 'Approve the route.' : null }] } } });
+    }
+    const post = async body => (await commit({ method: 'agent_message', sender: 'person', topic_id, body,
+      whole_topic: true, read: true })).message_id;
+    const old = await post('Lower bridge repairs');
+    for (let i = 0; i < 34; i++) await post('Trail report ' + (i + 1));
+    for (const title of titles.slice(0, 6)) await commit({ method: 'stack_act', sender: agent, kind: 'stack.cover',
+      message_id: await post(title), args: { nature: 'Tracking', stands: 'Preparing for winter',
+        sections: { how: '| Slot | Work |\n| --- | --- |\n| Now | Clear the trail |\n| Next | Walk it |' }, waiting: [] } });
+    await commit({ method: 'agent_pulse', topic_id, revision: 0, sender: agent, args: { headline, moves: [] } });
+    const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1000 },
+      isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(10000);
+    const faults = [], reads = [];
+    const key = width + '-older-feed';
+    page.on('pageerror', error => faults.push(error.message));
+    page.on('request', request => {
+      if (new URL(request.url()).pathname !== '/api/view') return;
+      const { name, args } = request.postDataJSON();
+      if (name === 'topic_open_dossiers' && args.topic_id === topic_id) reads.push(args);
+    });
+    const press = el => phone ? el.tap() : el.click();
+    const card = page.locator('#feed-wheelhouse .wheelhouse');
+    const row = card.locator('.wh-moving-row'), footer = card.locator('.wh-more');
+    const answers = card.locator('.wh-status');
+    try {
+      await page.goto(origin + '/?topic=' + topic_id);
+      await verifyPencilBuild(page, build);
+      await answers.filter({ hasText: '2 questions for you' }).waitFor();
+      const dismiss = page.getByRole('button', { name: 'Close For you', exact: true });
+      if (await dismiss.isVisible()) await press(dismiss);
+      await row.nth(5).waitFor();
+      assert.equal(await row.count(), 6);
+      assert.equal(await card.locator('.wh-show-all').count(), 0);
+      const opening = reads.length;
+      await commit({ method: 'agent_message', sender: agent, topic_id, whole_topic: true, body: 'The bridge is clear.',
+        post_args: { reply_to: old, reply_without_quote: 'An update on the older route.', addressees: [actor], intent: 'tell' } });
+      await card.locator('[data-unread][data-wh-focus="moving:' + old + '"]').waitFor();
+      assert.equal(await row.first().innerText(), 'Lower bridge repairs');
+      assert.equal(await answers.innerText(), '2 questions for you');
+      assert.equal(await footer.innerText(), '37 more in Dossiers ›');
+      assert.equal(reads.some(args => args.cursor), false, JSON.stringify(reads));
+      await page.screenshot({ path: join(out, key + '.png'), animations: 'disabled' });
+      await press(card.getByRole('button', { name: 'Show all', exact: true }));
+      await row.nth(6).waitFor();
+      assert.equal(await row.count(), 7);
+      assert.equal(await row.first().innerText(), 'Lower bridge repairs');
+      assert.equal(reads.some(args => args.cursor), false);
+      const refreshed = reads.slice(opening);
+      for (let i = 0; i < 2; i++) {
+        await press(footer);
+        await page.locator('#open-dossiers-popup[open]').waitFor();
+        await page.keyboard.press('Escape');
+        await page.locator('#open-dossiers-popup').waitFor({ state: 'hidden' });
+      }
+      await press(card.locator('button[data-option="North"]'));
+      await answers.filter({ hasText: '1 question for you' }).waitFor();
+      await press(card.locator('button[data-answer=yes]'));
+      await card.locator('.wh-clear').waitFor();
+      assert.deepEqual(faults, []);
+      results.push({ key, old, refreshed, reads, status: await answers.innerText() });
+      console.log(key, 'oldest first, seven expanded, footer opened twice, 2 → 1 → 0', refreshed.length);
+    } catch (error) {
+      await page.screenshot({ path: join(out, key + '-error.png') });
+      console.error(key, faults, reads.slice(-4), (await card.allTextContents()).join('').slice(-500));
+      throw error;
+    } finally { await page.close(); }
+  }
+  if (!before) for (const width of [390, 1280]) await pagedFeed(width);
 } finally {
   await browser?.close();
   fixture.stdin.end();

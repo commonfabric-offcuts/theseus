@@ -31,12 +31,13 @@ export function outcomeHeading(view) {
   return { text: view.target?.text, word: view.word, counts: view.counts };
 }
 
-async function askMessages(asks, topicId, read, current) {
+async function askMessages(asks, topicId, read, current, feed = false) {
   const ids = [...new Set(asks.filter(ask => !ask.withheld).map(ask => ask.message_id))];
   const messages = new Map();
   for (let i = 0; i < ids.length; i += 100) {
     const pages = await readNamedMessagePages(ids.slice(i, i + 100),
-      message_ids => read('topic_messages', { topic_id: topicId, message_ids }), current);
+      message_ids => read('topic_messages', { topic_id: topicId, message_ids,
+        ...(feed && { include_dossier_title: true }) }), current);
     for (const { page, batch } of pages ?? []) {
       for (const item of page?.items ?? []) {
         if (item.topic_id === topicId && batch.includes(item.id) && item.intent === 'ask' &&
@@ -133,7 +134,7 @@ export async function readTopicSummary(options) {
   const data = await readWheelhouse({ ...options, compact: true });
   if (!data || !options.current()) return null;
   const { topicId, read, current } = options;
-  const messages = await askMessages(data.asks ?? [], topicId, read, current);
+  const messages = await askMessages(data.asks ?? [], topicId, read, current, options.feed);
   if (!current()) return null;
   const asks = (data.asks ?? []).filter(ask => {
     if (ask.withheld) return true;
@@ -295,7 +296,7 @@ function cardFor(doc, data, context) {
     const plainWords = description.textContent;
     const detail = node('div', 'wh-detail');
     labels.push(titles => {
-      const from = titles.get(workspaceId ? ask.topic_id : root);
+      const from = workspaceId ? titles.get(ask.topic_id) : titles.get(root) ?? item?.dossier_title;
       if (from && from !== plainWords) detail.prepend(from, ' · ');
     });
     detail.append('asked by ', nameOf(ask.by));
@@ -340,11 +341,12 @@ function cardFor(doc, data, context) {
     if (count) card.append(waits);
     const section = node('section', 'wh-moving');
     const paint = movingList(section, { node, link, current, openDock: context.openDock,
-      more: context.mapOpener, visit: context.visit });
+      more: context.mapOpener, visit: context.visit, expand: context.feedRows, failed: context.status });
     const updateMap = list => {
       if (!list) return;
       if (labels.length) {
-        const titles = new Map(list.map(row => [row.root_id, row.title]));
+        const source = Array.isArray(list) ? list : list.items;
+        const titles = new Map(source.map(row => [row.root_id, row.title]));
         for (const label of labels.splice(0)) label(titles);
       }
       paint(list);
@@ -451,7 +453,10 @@ export class TopicWheelhouse {
   // pulse. Refill only the Feed list and coalesce changes during a read.
   feedRowsChanged() {
     const visit = this.visit;
-    if (!visit?.feed || visit.rowTimer) return;
+    if (!visit?.feed) return;
+    visit.rowVersion = (visit.rowVersion ?? 0) + 1;
+    if (visit.filling) visit.rowsDirty = true;
+    if (visit.rowTimer) return;
     // A single answer can invalidate the Dock via topic, acts and reading.
     // Give the regular refresh a chance to serve that same list first.
     visit.rowTimer = setTimeout(() => {
@@ -474,10 +479,12 @@ export class TopicWheelhouse {
     visit.filling = true;
     visit.rowsDirty = false;
     try {
-      const rows = await this.options.feedRows(current);
-      if (current() && !visit.rowsDirty) this.options.hold(() => paint(rows));
+      const rows = await this.options.feedRows(() => current() && !visit.rowsDirty);
+      if (current() && !visit.rowsDirty) this.options.hold(() => {
+        if (current() && !visit.rowsDirty) paint(rows);
+      });
     } catch {
-      if (current()) this.refresh();
+      if (current() && !visit.rowsDirty) this.refresh();
     } finally {
       visit.filling = false;
       if (visit.rowsDirty && this.visit === visit) this.feedRowsChanged();
@@ -621,16 +628,24 @@ export class TopicWheelhouse {
     visit.pending = true;
     const pin = pair(this.options.authority());
     const readSummary = this.options.workspaceId ? readWheelhouse : readTopicSummary;
-    readSummary({ ...this.options, current }).then(async data => {
+    readSummary({ ...this.options, current, feed }).then(async data => {
       if (!current() || visit.again) return;
       if (!data) throw Error('The Wheelhouse could not be confirmed.');
       const details = this.options.context(feed);
+      let rows = details.rows;
       if (feed) {
         clearTimeout(visit.rowTimer);
         visit.rowTimer = null;
         visit.rowsDirty = false;
+        const version = visit.rowVersion;
+        try {
+          rows = await this.options.feedRows(() => current() && !visit.again && version === visit.rowVersion);
+        } finally {
+          // A closed Dock has no page request to retire for us. A newer
+          // invalidation must supersede even the visit's very first read.
+          if (version !== visit.rowVersion) visit.again = true;
+        }
       }
-      const rows = feed ? await this.options.feedRows(current) : details.rows;
       if (!current() || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
       visit.askIds = new Set(data.asks?.map(ask => ask.message_id));
@@ -666,7 +681,11 @@ export class TopicWheelhouse {
       this.card = card;
       this.updateMap = updateMap;
       this.menu?.restore(key);
-      if (key) [...card.querySelectorAll('[data-wh-focus]')].find(el => el.dataset.whFocus === key)?.focus({ preventScroll: true });
+      if (key) {
+        const match = [...card.querySelectorAll('[data-wh-focus]')].find(el => el.dataset.whFocus === key);
+        const overflow = feed && key.startsWith('moving:') ? card.querySelector('.wh-show-all') : null;
+        (match ?? overflow)?.focus({ preventScroll: true });
+      }
       // A local answer can update counts and the Dock before the command
       // receipt reaches its button. Let the shared saved mark finish first.
       if (data.messages && data.asks?.length) watchAnswerFeedback(card, () => {
