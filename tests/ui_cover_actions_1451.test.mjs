@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { configureCoverActions, coverSheet, coverKey } from '../web/dossier-cover.mjs';
-import { runServices } from '../web/cover-actions.mjs';
+import { refreshRunReplies, runServices } from '../web/cover-actions.mjs';
 import { returnIntent } from '../web/pane-keys.mjs';
 import { clock } from '../web/times.mjs';
 
@@ -228,6 +228,58 @@ test('Show why reads just the failed reply, keeps focus and stays expanded throu
   assert.equal(why.getAttribute('aria-expanded'), 'true');
   await press(why);
   assert.equal(row.querySelector('.cover-action-detail'), null);
+});
+
+for (const outcome of ['done', 'failed']) {
+  test(outcome + ' refreshes only the displayed off-feed reply and ignores a late read of the same run', async t => {
+    const reads = [];
+    const { draw, doc } = setup(t, { knownReply: () => undefined,
+      readReply: (ref, current) => new Promise(resolve => reads.push({ ref, current, resolve })) });
+    const host = doc.byId('host'), result = completion(outcome, now), value = { runs: [result] };
+    const row = draw(value), why = row.querySelector('.cover-action-why');
+    if (why) {
+      refreshRunReplies(host, result.reply_message_id);
+      assert.equal(reads.length, 0);
+      why.focus();
+      await press(why);
+    }
+    reads[0].resolve(source('The bridge is open.'));
+    await Promise.resolve();
+    assert.match(row.text, /The bridge is open/);
+    refreshRunReplies(host, 'm-other');
+    assert.equal(draw(value, 8), row);
+    assert.equal(reads.length, 1);
+    refreshRunReplies(host, result.reply_message_id);
+    assert.doesNotMatch(row.text, /The bridge is open/);
+    refreshRunReplies(host, result.reply_message_id);
+    assert.equal(draw(value, 9), row);
+    assert.deepEqual(reads.map(r => r.ref), Array(3).fill(result.reply_source));
+    assert.equal(reads[1].current(), false);
+    assert.equal(reads[2].current(), true);
+    reads[2].resolve(source('The bridge is closed.'));
+    await Promise.resolve();
+    reads[1].resolve(source('The bridge may close.'));
+    await Promise.resolve();
+    assert.match(row.text, /The bridge is closed/);
+    if (why) {
+      assert.equal(doc.activeElement, why);
+      assert.equal(why.getAttribute('aria-expanded'), 'true');
+      await press(why);
+    } else draw({ runs: [] }, 10);
+    refreshRunReplies(host, result.reply_message_id);
+    assert.equal(reads.length, 3);
+  });
+}
+
+test('a changes gap rechecks visible results even when the feed supplied the original reply', async t => {
+  const { draw, doc } = setup(t, { knownReply: () => source('Map published.'),
+    readReply: async () => ({ ...source('Map published.'), withdrawal: true }) });
+  const row = draw({ runs: [completion('done', now)] });
+  assert.match(row.text, /Map published/);
+  refreshRunReplies(doc.byId('host'));
+  await Promise.resolve();
+  assert.match(row.text, /Reply unavailable/);
+  assert.doesNotMatch(row.text, /Map published/);
 });
 
 test('unavailable, wrong-topic and stale replies never fill a different run', async t => {

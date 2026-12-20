@@ -7,6 +7,17 @@ import { clock } from './times.mjs';
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour;
 const sections = new WeakMap();
+const displayedReplies = new WeakMap();
+
+// A pinned cover can show a reply that has no card in the loaded feed.
+// Only mounted result spans need to hear about edits. With a gap in the
+// changes cursor, recheck all of them.
+export function refreshRunReplies(root, id = null) {
+  for (const host of root.querySelectorAll('.cover-action-reply')) {
+    const entry = displayedReplies.get(host);
+    if (entry && (id === null || entry.id === id)) entry.reload();
+  }
+}
 
 function age(ms) {
   if (ms < minute) return 'just now';
@@ -88,7 +99,6 @@ function createRow(doc) {
   function showReply(host, last, credit = null) {
     const id = last.reply_message_id;
     const fill = reply => {
-      if (!row.contains(host)) return;
       const body = reply && (reply.source_ref?.id ?? reply.id) === id && reply.topic_id === ctx.topicId &&
         !reply.withheld && !reply.removal && !reply.withdrawal && replyWords(reply.body ?? '', reply.reply_basis, true).trim();
       if (!body) { host.replaceChildren('Reply unavailable'); return; }
@@ -97,9 +107,18 @@ function createRow(doc) {
       host.replaceChildren(...inlineNodes(credit ? body : body.split(/\r?\n/, 1)[0], { doc }));
     };
     const known = services?.knownReply?.(id);
-    if ((known && !known.preview) || !services?.readReply) return fill(known);
-    host.append('Loading reply…');
-    services.readReply(last.reply_source).then(fill, () => fill(null));
+    if (!services?.readReply) return fill(known);
+    let generation = 0;
+    const reload = () => {
+      const read = ++generation;
+      const current = () => read === generation && row.contains(host);
+      host.replaceChildren('Loading reply…');
+      const finish = reply => { if (current()) fill(reply); };
+      services.readReply(last.reply_source, current).then(finish, () => finish(null));
+    };
+    displayedReplies.set(host, { id, reload });
+    if (known && !known.preview) fill(known);
+    else reload();
   }
 
   function paintStatus(phase, last, owner, when) {
