@@ -22,6 +22,7 @@ dialog.composer-home[open]:not(.notebook-mode){
     grid-template-columns:var(--plus-width,1.75rem) auto var(--pencil-audience,auto) var(--pencil-to-save,minmax(0,1fr) auto) auto auto;
     grid-template-areas:
       "kinds kinds who to status act close"
+      var(--pencil-save-row,)
       "review review review review review review review"
       "notice notice notice notice notice notice notice"
       "panel panel panel panel panel panel panel"
@@ -311,28 +312,33 @@ dialog.composer-home[open]:not(.notebook-mode){
 }
 /* A docked Notebook or a resize can narrow the sheet while the viewport is wide. */
 @media (min-width:761px) {
-  /* Both Everyone and a named recipient need the narrow sheet's second row.
-     Leave the full audience chip room before the optional To line. */
-  #new-message-sheet:not([open]):not(.notebook-mode):has(> #inline-composer:not([data-agent-day-composer]) > .compose-head > #inline-who-chip:not([hidden])) {
+  /* Keep the same size container when changing tabs. Note and Conversation
+     hide the chip, and Note adds a page selector alongside the tabs. */
+  #new-message-sheet:not([open]):not(.notebook-mode):has(> #inline-composer:not([data-agent-day-composer])) {
     container: pencil-sheet / inline-size;
     > #inline-composer {
       column-gap: .25rem;
-      /* The stacked chip also spans the attachment column. */
-      --pencil-chip-room: 5.75rem;
-      --pencil-audience: minmax(6.25rem,auto);
       .pencil-kinds button { padding-inline: .3rem; }
-      &:has(> .compose-head > #inline-who-chip .who-chip-name:empty) {
-        --pencil-audience: max-content;
-      }
-      > .compose-head > .to-note {
-        container: composer-audience / inline-size;
-        contain-intrinsic-inline-size: 10rem;
-        min-width: 0;
+      &[data-kind=note-card] > .pencil-destination { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+      &:has(> .compose-head > #inline-who-chip:not([hidden])) {
+        /* The stacked chip also spans the attachment column. */
+        --pencil-chip-room: 5.75rem;
+        --pencil-audience: minmax(6.25rem,auto);
+        &:has(> .compose-head > #inline-who-chip .who-chip-name:empty) {
+          --pencil-audience: max-content;
+        }
       }
     }
   }
+  /* Reserve space for the To text before measuring it for the 6ch cutoff. */
+  #new-message-sheet:not([open]):not(.notebook-mode)
+    > #inline-composer:not([data-agent-day-composer]) > .compose-head > .to-note {
+    container: composer-audience / inline-size;
+    contain-intrinsic-inline-size: 10rem;
+    min-width: 0;
+  }
   /* Give the active pencil's recipient its space before the save sign.
-     Warnings still get their original content-sized track. */
+     Warnings on the open sheet still get their content-sized track. */
   #new-message-sheet.composer-home:not(.notebook-mode) #inline-composer {
     --save-ring: calc(.45rem + 2px);
     &:not([data-kind=dossier-reply]):has(> .compose-head > .save-status > :is([data-save=saving], [data-save=saved])),
@@ -378,15 +384,24 @@ dialog.composer-home[open]:not(.notebook-mode){
   #new-message-sheet[open][data-width-edges]:not(.notebook-mode) {
     container: pencil-sheet / inline-size;
   }
-  /* Longer save messages need their own line when the feed is between rails.
-     Let the grid find the first free row below the controls. */
+  /* A warning belongs directly below the controls, ahead of review chips.
+     The stacked grid has six columns and the single row has seven. */
   @container pencil-sheet (width < 54rem) {
-    #new-message-sheet:not([open]) > #inline-composer > .compose-head >
-      .save-status:has(> #inline-save-state:not(:empty, [data-save=saved], [data-save=saving])) {
-      grid-column: 1 / -1;
-      grid-row: auto;
-      max-width: 100%;
-      > span { white-space: normal; overflow-wrap: anywhere; }
+    #new-message-sheet:not([open]) > #inline-composer:not([data-kind=dossier-reply], [data-searching]):has(> .compose-head >
+      .save-status > #inline-save-state:not(:empty, [data-save=saved], [data-save=saving])) {
+      --pencil-save-row: "save-detail save-detail save-detail save-detail save-detail save-detail save-detail";
+      --pencil-stacked-save-row: "save-detail save-detail save-detail save-detail save-detail save-detail";
+      --pencil-header-rows: 7;
+      > .compose-head > .save-status {
+        grid-area: save-detail;
+        justify-self: start;
+        margin-block-start: .25rem;
+        max-width: 100%;
+        > span { white-space: normal; overflow-wrap: anywhere; }
+      }
+      /* Leave the eighth row free for the field on a stacked card. */
+      #inline-design-mobile { grid-row: 9; }
+      #inline-design-options { grid-row: 10; }
     }
   }
   /* Leave room for the full audience line when the controls share a row. */
@@ -397,17 +412,24 @@ dialog.composer-home[open]:not(.notebook-mode){
       grid-template-areas:
         "kinds kinds kinds kinds kinds kinds"
         "who who to status act close"
+        var(--pencil-stacked-save-row,)
         "review review review review review review"
         "notice notice notice notice notice notice"
         "panel panel panel panel panel panel"
         "strip strip strip strip strip strip"
         "plus field field field field field";
-      grid-template-rows:repeat(6,minmax(min-content,auto)) var(--pencil-writing-row, minmax(min-content,1fr));
+      grid-template-rows:repeat(var(--pencil-header-rows,6),minmax(min-content,auto)) var(--pencil-writing-row, minmax(min-content,1fr));
 
       >.pencil-destination{min-width:0;max-width:100%;margin-block-end:.25rem;flex-wrap:wrap}
       .pencil-kinds{flex-wrap:wrap}
       >.compose-head>.who-chip{max-width:none}
       >.compose-head>.to-note{min-width:0}
+    }
+    #new-message-sheet[open][data-width-edges]:not(.notebook-mode) > #inline-composer {
+      > .compose-head > .to-note {
+        container: composer-audience / inline-size;
+        contain-intrinsic-inline-size: 10rem;
+      }
       >.compose-head>.save-status{max-width:min(8rem,30cqi)}
       >.compose-head>.save-status>span:not(:is([data-save=saved],[data-save=saving])),
       >.compose-head>.save-status>span:focus-visible{display:block;white-space:normal;overflow-wrap:anywhere}

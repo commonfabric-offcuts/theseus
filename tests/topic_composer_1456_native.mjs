@@ -14,7 +14,7 @@ const driver = await import(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
-const results = {};
+const results = {}, surfaces = {};
 let browser;
 
 function measure(node) {
@@ -81,7 +81,7 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(7000);
     const faults = [];
-    // As in pencil_header_fit_962_native, WebKit may defer an observation during resize.
+    // WebKit can defer an observation during a resize or when revealing a save warning on the base.
     // Report it and require the layout to settle before taking any measurements.
     let resizing = false;
     page.on('pageerror', error => {
@@ -139,6 +139,99 @@ try {
           if (width === 1280) assert.ok(m.modes.bottom > m.send.top && m.modes.top < m.send.bottom, key);
         }
       }
+      // Switch tabs on the same topic. Only Dossier keeps the recipient chip visible.
+      let width = widths[0];
+      resizing = width;
+      await page.setViewportSize({ width, height: touch ? 1024 : 900 });
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      resizing = false;
+      async function inspect(mode, tab = page) {
+        await tab.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const key = [variant, mode, width].join('-');
+        const m = surfaces[key] = await tab.locator('#inline-composer').evaluate(node => {
+          const rect = selector => node.querySelector(selector).getBoundingClientRect().toJSON();
+          const root = document.documentElement, frame = node.getBoundingClientRect();
+          const parts = {
+            tabs: rect('#inline-kind'), status: rect('#inline-save-state'), review: rect('#inline-review-versions'),
+            send: rect('#inline-send'), choice: rect('#inline-note-page'), field: rect('#inline-writing-body'),
+            search: rect('#inline-search-query'), chip: rect('#inline-who-chip'), note: rect('#inline-writing-to'),
+          };
+          const clipped = Object.keys(parts).filter(key => parts[key].width &&
+            (parts[key].left < frame.left || parts[key].right > frame.right));
+          return { ...parts, clipped, container: getComputedStyle(node.parentElement).containerName,
+            width: frame.width, page: root.scrollWidth, overflow: node.scrollWidth - node.clientWidth };
+        });
+        console.log(key, m.container, m.width, m.page, m.overflow, m.clipped);
+        await tab.screenshot({ path: join(output, key + '.png'), animations: 'disabled' });
+        if (side === 'control') return;
+        assert.ok(m.container.includes('pencil-sheet'), key);
+        assert.equal(m.page, width, key);
+        assert.equal(m.overflow, 0, key);
+        assert.deepEqual(m.clipped, [], key);
+        if (mode === 'note-card') assert.ok(m.choice.width > 0, key);
+        if (mode === 'search') assert.ok(m.search.width > 0, key);
+        else assert.ok(m.send.width > 0 && (!touch || m.send.height >= 44), key);
+        if (mode === 'warning') {
+          assert.ok(m.review.width && m.status.top >= m.send.bottom && m.status.bottom <= m.review.top, key);
+          assert.ok(Math.abs(m.status.left - m.tabs.left) < 1, key);
+        }
+        if (mode.startsWith('pop')) assert.ok(m.width < 584, key);
+      }
+      for (const mode of ['message', 'note-card', 'search', 'conversation', 'message']) {
+        const tab = composer.locator('#inline-kind-' + mode);
+        if (touch) await tab.tap(); else await tab.click();
+        await composer.locator('#inline-kind-' + mode + '[aria-selected=true]').waitFor();
+        if (mode === 'message') await field.fill('The trail is clear.');
+        if (mode === 'note-card') await composer.locator('#inline-note-page').waitFor();
+        await inspect(mode);
+      }
+      await composer.locator('#inline-save-state[data-save=saved]').waitFor({ state: 'attached' });
+      // Fill the review row so a warning cannot borrow it through auto-placement.
+      resizing = 'review chips and save warning';
+      await composer.evaluate(node => {
+        node.querySelector('#inline-review-versions').hidden = false;
+        const status = node.querySelector('#inline-save-state');
+        status.dataset.save = 'attention';
+        status.textContent = 'Could not save this draft';
+      });
+      await inspect('warning');
+      resizing = false;
+      if (!touch) {
+        const note = 'test-note-' + variant;
+        const item = await control({ method: 'agent_page', topic_id: topic, operation_id: 'notebook-page-' + variant,
+          item_id: note, title: 'Creek notebook', body: 'The topic stays beside this page.' });
+        assert.equal(item.status, 'committed');
+        const dock = await context.newPage();
+        dock.setDefaultTimeout(7000);
+        dock.on('pageerror', error => faults.push(error.message));
+        width = 1280;
+        await dock.setViewportSize({ width, height: 960 });
+        await dock.goto(origin + '/?topic=' + topic + '&page=' + note);
+        const notebook = dock.locator('#notebook-sheet-dialog[open]');
+        await notebook.waitFor();
+        if (!await notebook.evaluate(node => node.classList.contains('notebook-docked'))) {
+          await notebook.getByRole('button', { name: 'Side by side', exact: true }).click();
+        }
+        await dock.getByRole('tab', { name: 'Feed', exact: true }).click();
+        await dock.locator('#inline-writing-body').waitFor();
+        await dock.keyboard.press('Alt+KeyD');
+        await dock.locator('#new-message-sheet[open][data-width-edges]').waitFor();
+        await inspect('pop-wide', dock);
+        // Widen the docked rail to exercise a still narrower pop-out.
+        await dock.evaluate(() => {
+          document.documentElement.dataset.railW = '';
+          document.documentElement.style.setProperty('--rail-w', '500px');
+        });
+        await inspect('pop-tight', dock);
+        // Force the narrow fragment case without changing the live text.
+        const clipped = await dock.locator('#inline-writing-to').evaluate(node => {
+          node.style.maxWidth = '2ch';
+          return node.clientWidth > 0 && getComputedStyle(node.firstElementChild).position === 'absolute';
+        });
+        surfaces[variant + '-pop-tight-1280'].fragmentHidden = clipped;
+        if (side !== 'control') assert.ok(clipped, 'narrow pop-out hides a fragment of To');
+        await dock.close();
+      }
       assert.deepEqual(faults, []);
     } catch (error) {
       await page.screenshot({ path: join(output, variant + '-failure.png') });
@@ -150,6 +243,7 @@ try {
   await browser?.close();
   fixture.stdin.end();
   const status = await exit;
+  await writeFile(join(output, 'surfaces.json'), JSON.stringify(surfaces, null, 2));
   await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));
   assert.deepEqual(status, { code: 0, signal: null }, errors());
 }
