@@ -4,7 +4,8 @@ An outcome's Notebook pages are on the right rail of its topics and its
 Conversation, and first on its own page as a scrolling row of labeled document
 icons. An icon shows
 Cards or Text: the last view used for that page in this browser, per instance
-and person, defaulting to Cards; an explicit link view takes precedence.
+and person. New and never-opened pages default to Text. An explicit link view or
+a link to a specific card takes precedence.
 This preference changes no page revision or Draft mark. A page someone has read
 and that has been revised since is marked changed for them, the way a topic
 with unread messages carries a count, until they open it again, and opening
@@ -273,9 +274,9 @@ the page opened in place on its outcome's page, name its revision
 **+ New page** in the Notebook heading opens an unmade page in the shared
 floating frame on desktop and full screen on touch (item 711). A writer can
 use it even when that Notebook is empty. Its header holds the page title and
-the first card is ready to type. Return from the title creates the page and
-moves to the first card. Escape or ⌘Return from the card also creates it,
-using its first line when the title is empty. An empty draft closes without
+the first card is ready to type. Return from the title, Escape or ⌘Return
+from the card, or Done on touch creates the page and focuses its Text editor.
+When the title is empty, the first line supplies the title. An empty draft closes without
 creating a page. Closing a draft with words offers Keep editing and Discard.
 A created page appears at the top of the Notebook during that visit.
 
@@ -288,9 +289,8 @@ confirmed Notebook. A create with an uncertain result keeps the exact
 request and page identity in the tab for retry, including its title and
 first card. A confirmed refusal keeps the writing and permits a new attempt.
 
-`?cards=ID&write=new` requests the initial blank card editor only when that
-page's body is still empty. Existing Cards links and nonempty pages keep their
-normal behavior. This creates a Notebook page; it adds no Cards mode to message
+`?cards=ID&write=new` focuses the current view's editor when the page is
+empty. A link to a specific card opens it in Cards. This creates a Notebook page; it adds no Cards mode to message
 drafts. The shared Notebook Text/Cards editor is the separate item 302.
 
 ## Star, Rename and Delete (792)
