@@ -94,9 +94,9 @@ Up/Down selects a row, Return runs it and Escape returns to the card. Copy text
 copies the card’s literal title and rendered words as plain text, without
 children, image/reply bookkeeping or the hidden line. Rich paste retains
 the card's formatting. Copy text from the overflow, secondary click or
-keyboard menu briefly shows **Text copied** at the card's overflow button
-and announces it once. If the button is unavailable or the clipboard refuses
-the copy, a short status leaves the card and scroll position in place.
+keyboard menu shows **Text copied** in the shared tray and announces it
+once. A refusal shows an amber toast. Both leave the card and scroll
+position in place.
 Delete takes that card and its children, and one Undo brings them back.
 Set color uses the agents’ eight-color palette plus No color. The tint
 appears in Cards and in the dock.
@@ -106,7 +106,7 @@ Opening the menu and Copy text do not allocate an identity or rewrite a page.
 
 The two-sheet **Copy card text** button on the card copies its plain title
 and rendered words, including current writing in Edit. It briefly shows
-**Text copied** by the pressed button and announces it once. If the write
+**Text copied** in the shared tray and announces it once. If the write
 fails, **Could not copy** appears there. Copy keeps focus, text selection,
 and the card's scroll position in place.
 

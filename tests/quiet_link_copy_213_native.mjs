@@ -68,13 +68,15 @@ try {
         await press(menuItem(label));
         await page.waitForFunction(n => window.linkCopies.length === n, count + 1);
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+        const host = opener ? '#reader' : 'body';
+        await page.locator(host + ' > .toast-tray > .copy-toast').last().filter({ hasText: /^Link copied$/ }).waitFor();
         if (opener) {
           await opener.waitFor();
-          assert.equal((await opener.textContent()).trim(), 'Link copied');
+          assert.equal((await opener.textContent()).trim(), '⋯');
         }
         assert.equal(await page.evaluate(() => window.linkCopies.at(-1)), link);
         assert.equal(await banner().count(), 0, name + ' must not display a success banner');
-        checks.push({ name, link, inlineFeedback: Boolean(opener) });
+        checks.push({ name, link, toastHost: host });
       };
 
       await open(outcomeLink);

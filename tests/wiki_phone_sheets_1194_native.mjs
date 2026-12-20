@@ -147,7 +147,7 @@ try {
         await phone.waitForFunction(() => window.copied.length === 1);
         await renameInBackground('Harbor survey after copy', 'copy-answer');
         await phone.evaluate(() => window.finishCopy());
-        await frame.locator('.wiki-links-tools .wiki-copy-notice').filter({ hasText: /^Link copied$/ }).waitFor();
+        await phone.locator('.toast-tray > .copy-toast').filter({ hasText: /^Link copied$/ }).waitFor();
         const copied = await phone.evaluate(() => window.copied);
         assert.equal(copied.length, 1);
         assert.deepEqual(Object.fromEntries(new URL(copied[0]).searchParams), route);

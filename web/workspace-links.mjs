@@ -2,7 +2,7 @@ import { linkNode, placeLink } from './links.mjs';
 import { sharedLinkTarget } from './topic-shared-links.mjs';
 import { keepOnEscape } from './keep-on-escape.mjs';
 import { glyph } from './glyphs.mjs';
-import { openMessageMenu, copyText } from './message-menu.mjs';
+import { openMessageMenu, copyText, copyToast } from './message-menu.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { paintRailTileTags, railTileTagChoice } from './dossier-tag-picker.mjs';
@@ -95,7 +95,7 @@ export class WorkspaceLinks {
     this.form.append(node(doc, 'label', {}, 'URL', this.url), node(doc, 'label', {}, 'Title', this.title),
       node(doc, 'div', { className: 'link-form-actions' }, this.save, this.cancel), this.notice);
     part.summary.after(this.form);
-    this.feedback = node(doc, 'p', { className: 'notice link-notice', hidden: true, textContent: 'Link copied.' });
+    this.feedback = node(doc, 'p', { className: 'notice link-notice', hidden: true });
     this.feedback.setAttribute('role', 'status'); this.form.after(this.feedback);
     this.cancel.onclick = () => this.close(true);
     this.form.onsubmit = event => { event.preventDefault(); this.submit(); };
@@ -279,8 +279,8 @@ export class WorkspaceLinks {
     this.openMenu = openMessageMenu({ anchor, at, doc: this.doc, win: this.rail.win, sheet: true, label: 'Link', items: [
       { label: 'Open', glyph: 'openpage', act: act(attached => attached.click()) },
       { label: 'Copy link', glyph: 'copy', act: act(async (_attached, row) => {
-        if (!await copyText(row.url, this.rail.win.navigator)) throw Error('Could not copy this link.');
-        if (this.current(handles)) this.feedbackMessage('Link copied.');
+        const copied = await copyText(row.url, this.rail.win.navigator);
+        if (this.current(handles)) copyToast(this.doc, copied);
       }) },
       ...railTileTagChoice(anchor, act((attached, row) => {
         if (row.seq !== anchor.linkRecord.seq || !attached.railTagResource?.writable)

@@ -157,7 +157,7 @@ import { MeasurementsPage, OutcomeTargets, paintTopicTarget } from './targets.mj
 import { ToolPage, OutcomeTools, ToolsRail, TopicTools } from './skills.mjs';
 import { openDossierMove } from './dossier-move.mjs';
 import { MovedDossiers } from './moved-dossiers.mjs';
-import { MessageMenu, openMessageMenu, sayOn, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
+import { MessageMenu, openMessageMenu, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
 import { openDossierTagPicker, railTagRowSelector } from './dossier-tag-picker.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
@@ -5136,7 +5136,7 @@ function openTopicDossierMenu(item, anchor, first = [], at = null, closeFloating
   const coverRecord = !topicUnavailable && !outcomeReached && !topic?.archived &&
     stackCover(stack, { alone: true, provenance: true });
   const refresh = coverRecord && coverUpdateMenuItem(document, coverRecord);
-  const copy = menu?.copyChoice?.(item, { say: anchor, cover });
+  const copy = menu?.copyChoice?.(item, { cover });
   const target = new URL(routeHref({ ...topicTarget(item.topic_id, item.id), land: 'dossier' }), location.href);
   const choices = items.flatMap(choice => {
     if (choice.key === COVER_REQUEST_KEY) {
@@ -7177,8 +7177,8 @@ async function toggleMark() {
 // On a phone it opens as a sheet from the bottom, as a long press does.
 function openMessageMore(item, more, anchor = more, at = null) {
   clearVisitNew(item.id);
-  const copy = menu?.copyChoice?.(item, { say: anchor === more ? more : null });
-  const choices = sharedMessageMenuItems(item, { say: more, anchor, messageOnly: true });
+  const copy = menu?.copyChoice?.(item);
+  const choices = sharedMessageMenuItems(item, { anchor, messageOnly: true });
   if (copy) choices.push(copy);
   return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), card: true, label: 'This message', sheet: true, fit: true });
 }
@@ -7208,11 +7208,10 @@ function cardMenuActs(item, items, anchor) {
     return result;
   } })) : items;
 }
-// say: the ⋯ that says "Link copied", or null where none shows. anchor: what
-// the menu opened from, where a phone's "Move or join…" sheet opens too.
+// The anchor also positions a phone's "Move or join…" sheet.
 // What the message's stack offers comes first, its moves and joins last (stack-feed.mjs).
-function messageMenuItems(item, say, anchor = say, first = []) {
-  const items = sharedMessageMenuItems(item, { say, anchor }), shared = new Set(items.map(item => item.label));
+function messageMenuItems(item, anchor, first = []) {
+  const items = sharedMessageMenuItems(item, { anchor }), shared = new Set(items.map(item => item.label));
   return cardMenuActs(item, [...first.filter(item => !shared.has(item.label)), ...items], anchor);
 }
 async function openDossierReply(item, anchor, presentation = null) {
@@ -7230,7 +7229,7 @@ async function openDossierReply(item, anchor, presentation = null) {
 }
 // Every message menu consumes this list. Only arrangement and clipped-card
 // expansion belong to the feed; the Reader adds its selection and layout.
-function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, remote = null, dossier = false, messageOnly = false } = {}) {
+function sharedMessageMenuItems(item, { anchor, presentation = null, remote = null, dossier = false, messageOnly = false } = {}) {
   const inReader = Boolean(presentation), phone = Boolean(window.matchMedia?.('(max-width: 760px)').matches);
   const available = remote ? Boolean(item.stack_position) : !topicUnavailable, ended = remote ? false : outcomeReached;
   const rights = remote ? { ...editRights(), unavailable: !available, reached: false } : editRights();
@@ -7246,7 +7245,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   if (available && !ended && !item.removal && !item.withdrawal && !item.withheld && (remote || !topic?.archived)) {
     items.push(dossierReplyMenuItem(() => run(() => openDossierReply(item, anchor, presentation))));
   }
-  items.push(...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) });
+  items.push(...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id)) });
   const filing = available && !ended && (remote || !topic?.archived) &&
     (messageOnly ? cardFilingChoice(item, anchor) : wikiFilingChoice(item, anchor));
   if (filing) items.push(filing);
@@ -7538,7 +7537,7 @@ function dossierMenuShortcut(event) {
   event.stopPropagation();
   tagDossierFrom(dossier ?? { id: root, topic_id: selected.topic_id, body: '' }, target);
 }
-function messageCopyChoice(item, { say, presentation, cover, selected, notice = status } = {}) {
+function messageCopyChoice(item, { presentation, cover, selected } = {}) {
   const entry = messageEntries.get(item.id);
   const host = cover ?? (presentation ? reader.sourceBody : cardIn(entry)?.querySelector(':scope > .message-preview'));
   const selection = selected ?? clipboardSelection(host, () => presentation ? reader.selectedPassage() : menu?.passages.selected(entry)?.text);
@@ -7555,25 +7554,24 @@ function messageCopyChoice(item, { say, presentation, cover, selected, notice = 
   const render = body => clipboardWords(body, document, { displayRules: topic?.id === item.topic_id ? displayRules() : [] });
   return copyWordsChoice({ selection, empty: !selection && known !== undefined && !hasClipboardWords(known),
     contents: () => known !== undefined ? render(known) : cardScroll.whole(item.id, 'foreground').then(render),
-    say, current, status: notice });
+    current });
 }
 
-function readerCopyChoice(p, { say, cover, selected }) {
+function readerCopyChoice(p, { cover, selected }) {
   const source = p?.source, ref = source?.source_ref;
   if (!source || p.sourceUnavailable) return null;
-  const notice = words => reader.notice(words);
   if (ref?.kind === 'message') {
-    return topic ? messageCopyChoice({ ...source, id: ref.id }, { say, cover, selected, presentation: p, notice }) : null;
+    return topic ? messageCopyChoice({ ...source, id: ref.id }, { cover, selected, presentation: p }) : null;
   }
   if (ref?.kind !== 'memory' || !source.owner_scope) return null;
   const copied = copyWordsChoice({ empty: !hasClipboardWords(source.body), contents: () => notebookClipboard(source.body, 'text'),
-    say, status: notice, current: () => registry.isSourceCurrent(p) && reader.source === source });
+    current: () => registry.isSourceCurrent(p) && reader.source === source });
   return { ...copied, key: 'copy-text' };
 }
 
 // A rail menu already holds its scoped message, including a preview when long.
 // A copy may get the whole source without opening that dossier or navigating.
-function railMessageCopyChoice(item, anchor, notice) {
+function railMessageCopyChoice(item, anchor) {
   const handles = shell.handles;
   const current = () => !retired && shell.handles === handles && handles?.readable?.() !== false;
   const read = async () => {
@@ -7584,7 +7582,7 @@ function railMessageCopyChoice(item, anchor, notice) {
   };
   return copyWordsChoice({ empty: !item.preview && !hasClipboardWords(item.body),
     contents: () => item.preview ? read() : clipboardWords(item.body), current,
-    doc: anchor.ownerDocument, status: notice ?? status });
+    doc: anchor.ownerDocument });
 }
 // A feed action that needs the full source opens that exact message first.
 // No late open is allowed to act on a different Reader, topic or source.
@@ -7750,8 +7748,8 @@ async function addDoneFiling({ notice, root, title, wikiOffer, current }) {
 // The rail reads one source; it does not open it to construct this list.
 function railDossierMenu(item, anchor, choose, notice) {
   const loaded = item.topic_id === topic?.id && views?.messages.get(item.id);
-  const copy = notice ? [railMessageCopyChoice(loaded ?? item, anchor, notice)] : [];
-  if (loaded && !topicUnavailable) return [...copy, ...messageMenuItems(loaded, null, anchor).map(choice => ({ ...choice,
+  const copy = notice ? [railMessageCopyChoice(loaded ?? item, anchor)] : [];
+  if (loaded && !topicUnavailable) return [...copy, ...messageMenuItems(loaded, anchor).map(choice => ({ ...choice,
     act: () => choose(choice.key ?? choice.label, choice.label) }))];
   const acts = item.acts ?? {}, position = item.stack_position;
   return [...copy, ...sharedMessageMenuItems(item, { anchor, remote: { choose, stack: {
@@ -7777,14 +7775,14 @@ function runDossierMenuChoice(id, key, label, anchor) {
   if (retired || topicUnavailable) return false;
   const item = views?.messages.get(id);
   if (!item || item.topic_id !== topic?.id) return false;
-  const choice = messageMenuItems(item, null, anchor).find(choice => (choice.key ?? choice.label) === key && choice.label === label);
+  const choice = messageMenuItems(item, anchor).find(choice => (choice.key ?? choice.label) === key && choice.label === label);
   if (!choice || choice.disabled) return false;
   choice.act(); return true;
 }
 function openDossierMenuRoute(id, route) {
   const item = views?.messages.get(id), entry = messageEntries.get(id), anchor = entry && cardIn(entry);
   if (retired || topicUnavailable || !item || item.topic_id !== topic?.id || !anchor) return status('That dossier action is no longer available here.');
-  const items = messageMenuItems(item, null, anchor), key = route.act === 'rename' ? 'rename' : route.choice;
+  const items = messageMenuItems(item, anchor), key = route.act === 'rename' ? 'rename' : route.choice;
   const choice = items.find(item => item.key === key);
   if (!choice || choice.disabled) return status('That action is no longer available. Open the dossier menu to choose again.');
   if (route.act === 'rename' || route.act === 'ui') return choice.act();
@@ -7827,9 +7825,9 @@ function copyLinkOnPage(link) {
   return copyLinkWithNotice(link, { line: copyStatus, notice: status, current: () => !retired && $('app-status') === copyStatus });
 }
 // The link names the message's own topic, which the Reader may show on a page of another.
-async function copyLink(topicId, messageId, say) {
+function copyLink(topicId, messageId) {
   const link = messageLink(topicId, messageId);
-  if (await copyLinkOnPage(link) && say?.getClientRects().length) sayOn(say, 'Link copied');
+  return copyLinkOnPage(link);
 }
 // Mark unread or Mark read from a menu, on a card that may never have been
 // opened. The marks read lists every marked message, so one the page knows
@@ -7867,9 +7865,9 @@ function cardSaid(kind, item, args, shows) { return failure => feedOf().notTaken
 function reading(what) { return stackFeed ? stackFeed.reading(what) : () => {}; }
 // A Notebook page's link (docs/links.md, "A Notebook page's link"): the page as
 // it stands, or with revision, that revision.
-async function copyPageLink(source, revision, say) {
+function copyPageLink(source, revision) {
   const link = pageLink(source.owner_scope, source.source_ref.id, revision);
-  if (await copyLinkOnPage(link) && say?.getClientRects().length) sayOn(say, 'Link copied');
+  return copyLinkOnPage(link);
 }
 // Reader message actions share the feed's descriptors. The Reader supplies
 // its own destinations, selection and layout. Notebook pages keep their menu.
@@ -7878,7 +7876,7 @@ function readerMessageMenuItems(p) {
   if (!p || p.sourceUnavailable || ref?.kind !== 'message' || !topic) return [];
   const shown = { ...p.source, ...readerFeedItem(), id: ref.id, author_id: p.source.author };
   shown.stack_position ??= p.dossierPosition ?? shown.dossier;
-  const items = sharedMessageMenuItems(shown, { say: button, anchor: button, presentation: p, messageOnly: true });
+  const items = sharedMessageMenuItems(shown, { anchor: button, presentation: p, messageOnly: true });
   const root = shown.stack_position?.root_id;
   if (shown.topic_id === topic.id && !topicUnavailable && !shown.withheld && !shown.removal && !shown.withdrawal) {
     if (messageWindows?.desktop.matches && !document.documentElement.hasAttribute('data-touch-card-tools')) {
@@ -8009,14 +8007,14 @@ function showReaderMenu(p, at, host, selected, confirmed) {
     const filing = items.find(choice => choice.key === 'File to wiki…');
     if (filing) filing.disabled = true;
   }
-  const copy = reader.copyMenuWords?.(p, { say: at ? null : button, cover, selected });
+  const copy = reader.copyMenuWords?.(p, { cover, selected });
   if (ref?.kind === 'message' && copy) items.push(copy);
 
   if (p && !p.sourceUnavailable && ref?.kind === 'memory' && p.source.owner_scope) {
     const source=p.source;
     const act=key=>run(async()=>{
       if(registry.current!==p||p.sourceUnavailable||reader.source!==source)return;
-      if(key==='copy'||key==='revision')return copyPageLink(source,key==='revision'?ref.revision:null,button);
+      if(key==='copy'||key==='revision')return copyPageLink(source,key==='revision'?ref.revision:null);
       if(key.startsWith('start-'))return notebookStartsOf().show({kind:key.slice(6),source,link:pageLink(source.owner_scope,ref.id),host:$('source-body').parentElement,anchor:button,current:()=>registry.current===p&&!p.sourceUnavailable});
       const opener=p.opener;$('reader-close').click();
       if(await openNotebook(ref.id,{opener})){
@@ -9777,7 +9775,7 @@ function openKeptDossierMenu(item, projection, row, at, moveItems) {
     } }] : []),
     { label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, { anchor: row }) },
     wikiFilingChoice(item, row, title),
-    { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id, null)) },
+    { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id)) },
     ...(!item.stack_position.aside_done ? [markDoneMenuItem(() => {
       if (openDossiers !== roster || topicUnavailable || topic?.id !== topic_id) return;
       stackFeed?.markDone({ id, head: item, replies: [], archivedProjection: true }, { dossierTitle: title, focus: false });

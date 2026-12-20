@@ -1,4 +1,4 @@
-import { COPY_REFUSED, copyText, sayOn } from './message-menu.mjs';
+import { copyText, copyToast } from './message-menu.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
 import { copyPrompt } from './onboarding.mjs';
 import { openColorPicker } from './color-picker.mjs';
@@ -866,27 +866,6 @@ export class DeckPage {
     if(!this.pageNotice){this.say(words);return;}
     this.cardNoticeNode?.remove();this.cardNoticeNode=this.node('p','',words);this.pageNotice.append(this.cardNoticeNode);
   }
-  cardCopyLiveStatus() {
-    if (this.cardCopyStatus) return this.cardCopyStatus;
-    const status = this.cardCopyStatus = this.node('span', 'deck-copy-status sr-only');
-    status.setAttribute('role', 'status');
-    this.host.append(status);
-    const clear = () => {
-      if (!status.textContent) return;
-      status.textContent = '';
-      status.classList.add('sr-only');
-    };
-    for (const event of ['click', 'keydown']) {
-      this.doc.addEventListener(event, clear, { capture: true, signal: this.listening.signal });
-    }
-    return status;
-  }
-  cardCopyAnchorVisible(button) {
-    const box = button?.getBoundingClientRect();
-    // An anchor can be outside the viewport or clipped by the Notebook sheet.
-    return box?.width > 0 && box.height > 0 &&
-      button.contains(this.doc.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-  }
   ensureCardId(ref) {
     const at=this.cardAt(ref);if(at<0)return null;
     const card=this.deck.cards[at],details=cardDetails(card.words);
@@ -920,28 +899,37 @@ export class DeckPage {
       }
       return placeLink({kind:'cards',id:this.item,card:id,view:'cards'});
   }
-  async copyCard(ref, link=false, menu=null) {
+  async copyCard(ref, link=false, rich=false) {
     const at=this.cardAt(ref);if(at<0)return false;
     if(link){
       const text=this.savedCardLink(ref);
       // Start the clipboard write before yielding the click's activation.
       const copying=copyPrompt(text);
       let words;
-      try{words=await text;}catch(error){await copying;this.cardNotice(error.message);return;}
+      try{words=await text;}catch(error){
+        await copying;
+        if(!this.listening?.signal.aborted)copyToast(this.doc,false,'Link copied',error.message);
+        return false;
+      }
       const copied=await copying;
-      this.cardNotice(copied?'Card link copied.':`Could not copy. Select this text and use Copy: ${words}`);
+      if(this.listening?.signal.aborted)return copied;
+      copyToast(this.doc,copied);
+      this.cardLinkFallback?.remove();
+      if(!copied){
+        this.cardLinkFallback=this.node('p','',`Select this link and use Copy: ${words}`);
+        (this.pageNotice??this.host).append(this.cardLinkFallback);
+      }
       return copied;
     }
     const card = this.isEditingCard(at) ? textCard(this.boxText(this.editing)) : this.deck.cards[at];
     const written = this.written(card);
     const words=plainCardText(card.title,written.words,this.doc);
-    if (!menu) return copyText(words);
+    if (!rich) return copyText(words);
     const html=()=>{
       const heading=this.doc.createElement('h2');
       heading.textContent=card.title;
       return heading.outerHTML+clipboardWords(written.words,this.doc).html;
     };
-    const status = this.cardCopyLiveStatus();
     const attempt = this.cardCopyAttempt = (this.cardCopyAttempt ?? 0) + 1;
     const current = () => this.cardCopyAttempt === attempt && !this.listening.signal.aborted && this.mode !== 'text';
     let copied = false;
@@ -951,29 +939,11 @@ export class DeckPage {
         : await copyText(words);
     } catch { /* A refused clipboard write is reported below. */ }
     if (!current()) return copied;
-    const { say } = menu;
-    const onButton = copied && this.cardCopyAnchorVisible(say);
-    if (onButton) {
-      sayOn(say, 'Text copied', this.doc, { dismissOnResize: true });
-      const receipt = this.node('span', 'deck-copy-receipt', say.textContent);
-      say.replaceChildren(receipt);
-      const title = say.closest('.deck-card')?.querySelector(':scope > .deck-title:not(.deck-chevron)');
-      if (title) {
-        const range = this.doc.createRange();
-        range.selectNodeContents(title);
-        const label = receipt.getBoundingClientRect();
-        const coversTitle = [...range.getClientRects()].some(words => words.left < label.right && words.right > label.left &&
-          words.top < label.bottom && words.bottom > label.top);
-        receipt.classList.toggle('deck-copy-receipt-wrap', coversTitle);
-      }
-    }
-    status.classList.toggle('sr-only', Boolean(onButton));
-    status.textContent = copied ? 'Text copied.' : COPY_REFUSED;
+    copyToast(this.doc, copied, 'Text copied');
     return copied;
   }
-  cardMenuItems(ref,anchor) {
+  cardMenuItems(ref) {
     const at=this.cardAt(ref);if(at<0)return [];
-    const say = anchor?.matches?.('.deck-menu') ? anchor : anchor?.closest?.('.deck-card')?.querySelector('.deck-menu');
     const hasId=Boolean(cardDetails(this.deck.cards[at].words).id);
     const chatWhy=this.readOnly?'You cannot write this Notebook page.':
       this.drafted()?'Clear Draft to ask an agent about this card.':
@@ -989,7 +959,7 @@ export class DeckPage {
         catch(error){this.cardNotice(error.message);}
       }})),
       {key:'copy',place:'mark',label:'Copy link',glyph:'link',disabled:!hasId&&!writable(),act:()=>this.copyCard(ref,true)},
-      {key:'copy-text',label:'Copy text',glyph:'copy',act:()=>this.copyCard(ref,false,{say})},
+      {key:'copy-text',label:'Copy text',glyph:'copy',act:()=>this.copyCard(ref,false,true)},
       {key:'chat',label:'Chat about this…',glyph:'topic',disabled:Boolean(chatWhy),description:chatWhy,act:()=>{
         const at=this.cardAt(ref);if(at>=0)this.ask(at);
       }},
@@ -1044,8 +1014,7 @@ export class DeckPage {
       anchor=this.list.querySelector(`.deck-card[data-index="${index}"]`)?.querySelector('.deck-menu')??anchor;
     }
     const ref=this.cardRef(index);if(!ref)return;
-    const menu=openNotebookMenu({anchor,at,items:this.cardMenuItems(ref,anchor),label:'This card',sheet:true,doc:this.doc});
-    if (menu) this.cardCopyLiveStatus();
+    const menu=openNotebookMenu({anchor,at,items:this.cardMenuItems(ref),label:'This card',sheet:true,doc:this.doc});
     this.listening?.signal.addEventListener('abort',()=>menu?.close(false),{once:true});
     return menu;
   }

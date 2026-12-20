@@ -110,7 +110,7 @@ test('863 rail uses the actual page descriptor list; an unloaded topic construct
       messageMenuItems: f.methods.messageMenuItems, sharedMessageMenuItems: f.methods.sharedMessageMenuItems,
       document: f.list.ownerDocument, firstCoverMenuItem, window: { matchMedia: () => ({ matches: phone }) } };
     const rail = new Function(...Object.keys(env), app.slice(start, end) + ';return railDossierMenu;')(...Object.values(env));
-    const page = f.methods.messageMenuItems(f.item, null, f.anchor);
+    const page = f.methods.messageMenuItems(f.item, f.anchor);
     const loaded = rail(f.item, f.anchor, (...args) => chosen.push(args));
     assert.deepEqual(loaded.map(x => [x.key, x.label, x.checked]), page.map(x => [x.key, x.label, x.checked]));
     loaded.find(x => x.key === 'rename').act(); assert.deepEqual(chosen, [['rename', 'Rename']]); assert.deepEqual(f.calls, []);
@@ -127,7 +127,7 @@ test('366 card, dossier and Reader use one shared withdrawal action with the exa
     Object.assign(f.p.source, { author: 'fixture-human', author_id: 'fixture-human', intent: 'ask' });
     const methods = f.make({ editRights: () => ({ actor: 'fixture-human' }) });
     const card = methods.messageMenuItems(f.item, f.anchor);
-    const dossier = methods.messageMenuItems(f.item, null, f.anchor, [
+    const dossier = methods.messageMenuItems(f.item, f.anchor, [
       { label: 'Reply', glyph: 'reply', act() {} },
       { label: 'Withdraw question', glyph: 'undo', act() { throw Error('duplicate withdrawal owner'); } },
     ]);
@@ -175,7 +175,7 @@ test('phone title extras retain Reply and use only the shared Archive owner', as
   const entry = { isConnected: true };
   const methods = f.make({ messageEntries: new Map([[f.item.id, entry]]),
     coverWritingAvailable: () => true, replyInCard: id => f.calls.push(['reply', id]) });
-  const items = methods.messageMenuItems(f.item, null, f.anchor, [
+  const items = methods.messageMenuItems(f.item, f.anchor, [
     { label: 'Reply', glyph: 'reply', act: () => { throw Error('duplicate owner'); } },
     { label: 'Archive', glyph: 'archive', act: () => { throw Error('duplicate owner'); } },
   ]);
@@ -311,7 +311,7 @@ test('move-to-topic uses the chosen dossier glyph on feed, dossier and Reader me
   for (const phone of [false, true]) {
     const f = fixture({ phone });
     const menus = [f.methods.messageMenuItems(f.item, f.anchor),
-      f.methods.messageMenuItems(f.item, null, f.anchor, [{ label: 'Reply', glyph: 'reply', act() {} }])];
+      f.methods.messageMenuItems(f.item, f.anchor, [{ label: 'Reply', glyph: 'reply', act() {} }])];
     f.methods.openReaderMenu();
     assert.ok(!f.menu().items.some(item => item.glyph === 'movetopic'));
     for (const items of menus) {

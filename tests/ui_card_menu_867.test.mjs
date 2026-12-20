@@ -169,7 +169,7 @@ test('867 link allocation saves once before copying; rename and movement keep th
 test('867 a refused new link retains the id and writing but copies no dead link',async t=>{
  const copied=clipboard(t),{p,w,api,journal}=await writingPort(t);
  api.command=async e=>({instance_id:'i',operation_id:e.operation_id,kind:e.kind,recorded:false,status:'rejected',error:{code:'AUTHORITY_CHANGED',message:'Authority changed'}});
- await p.copyCard(p.cardRef(0),true);assert.deepEqual(copied,[]);assert.match(p.notice,/not saved/);assert.equal(w.readOnly,true);
+ await p.copyCard(p.cardRef(0),true);assert.deepEqual(copied,[]);assert.match(p.doc.body.querySelector('.copy-toast').children[0].textContent,/not saved/);assert.equal(w.readOnly,true);
  assert.ok(cardDetails(parseDeck(w.value.body).cards[0].words).id);assert.ok(journal());
 });
 test('867 a lost save answer retains the exact operation and Copy link retries before announcing success',async t=>{
