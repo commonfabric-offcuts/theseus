@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDocument } from './targets-dom.mjs';
-import { TopicWheelhouse } from '../web/wheelhouse.mjs';
+import { readTopicSummary, TopicWheelhouse } from '../web/wheelhouse.mjs';
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const sentence = 'Check **the map** at [the lake](https://example.test/map)?';
@@ -32,7 +32,7 @@ async function setup(t, source = () => full, { readOnly = false } = {}) {
   const view = new TopicWheelhouse({ topicId: 'trail', viewer: 'me', bootstrap: { authority: {} },
     authority: () => ({}), context: () => ({ readOnly }), current: () => true, nameOf: name => name, pill: () => '',
     open: id => opened.push(id), reply: row => replies.push(row.ask_id), hold: paint => paint(),
-    attachment: (file, ref) => { files.push([file.id, ref.id]); return doc.createElement('img'); },
+    paintAttachments: (strip, list, ref) => { for (const file of list) files.push([file.id, ref.id]); },
     feedRows: async () => [], read: async (name, args) => {
       calls.push([name, args]);
       if (name === 'topic_pulse') return pulse;
@@ -86,6 +86,26 @@ test('one open disclosure survives repeated refresh with focus and closes withou
   assert.equal(doc.activeElement, more());
 });
 
+test('a refresh during an outstanding detail read keeps the panel and the exact named link', async t => {
+  let resolve;
+  const { find, view, calls } = await setup(t, () => new Promise(done => { resolve = done; }));
+  find('.wh-disclosure').click();
+  const panel = find('.wh-expanded');
+  view.refresh();
+  await turn();
+  assert.equal(find('.wh-expanded'), panel);
+  assert.equal(calls.filter(([view]) => view === 'source').length, 1);
+  resolve({ ...full, body: sentence.replace('/map', '/different-map') });
+  await turn();
+  const link = find('.wh-explanation').querySelector('a');
+  assert.equal(link.href, 'https://example.test/different-map');
+  link.focus();
+  view.refresh();
+  await turn();
+  assert.equal(find('.wh-explanation').querySelector('a'), link);
+  assert.equal(link.ownerDocument.activeElement, link);
+});
+
 test('a late first read cannot replace a newer disclosure or paint into a retired visit', async t => {
   const reads = [];
   const { find, files, view } = await setup(t, () => new Promise(resolve => reads.push(resolve)));
@@ -134,4 +154,25 @@ test('read-only topics retain More, forget superseded details, and lose the card
   await turn();
   assert.equal(find('.wh-wait'), null);
   assert.equal(find('.wh-clear').textContent, '✓ All clear');
+});
+
+test('summary reads batch only this reader’s named questions as unrelated activity grows', async () => {
+  for (const size of [10, 10000]) {
+    const ids = Array.from({ length: 201 }, (_, i) => 'ask-' + i);
+    const batches = [];
+    const summary = await readTopicSummary({ topicId: 'trail', viewer: 'me', feed: true, current: () => true,
+      read: async (name, args) => {
+        if (name === 'topic_pulse') return { topic_id: 'trail', pulse: { headline: 'Updates' },
+          asks: [...ids.map(message_id => ({ ...ask, message_id })),
+            ...Array.from({ length: size }, (_, i) => ({ ...ask, actor_id: 'other', message_id: 'other-' + i }))] };
+        assert.equal(name, 'topic_messages');
+        assert.deepEqual(Object.keys(args).sort(), ['message_ids', 'topic_id']);
+        batches.push(args.message_ids);
+        return { items: args.message_ids.map(id => ({ id, topic_id: 'trail', intent: 'ask',
+          question: { state: 'waiting', waiting_on: ['me'] } })) };
+      } });
+    assert.deepEqual(batches.map(batch => batch.length), [100, 100, 1]);
+    assert.deepEqual(batches.flat(), ids);
+    assert.equal(summary.asks.length, ids.length);
+  }
 });

@@ -15,12 +15,13 @@ function explanation(doc, source, question) {
   const detail = doc.createElement('div');
   detail.className = 'wh-explanation';
   if (!same) detail.append(...first);
+  else if (rest[0]?.nodeType === 3) rest[0].data = rest[0].data.trimStart();
   detail.append(...rest);
   return detail;
 }
 
 async function loadDetail(panel, item, question, context) {
-  const { topicId, current, read, attachment } = context;
+  const { topicId, current, read, paintAttachments } = context;
   const doc = panel.ownerDocument;
   const ref = { kind: 'message', id: item.id };
   const showing = () => panel.isConnected && current();
@@ -38,12 +39,13 @@ async function loadDetail(panel, item, question, context) {
     const body = explanation(doc, source, question);
     panel.replaceChildren();
     if (body.textContent.trim()) panel.append(body);
-    const files = doc.createElement('div');
-    files.className = 'wh-files';
-    for (const file of source.attachments ?? []) {
-      if (!file.removal) files.append(attachment(file, ref, showing));
+    const files = source.attachments?.filter(file => !file.removal);
+    if (files?.length) {
+      const strip = doc.createElement('div');
+      strip.className = 'wh-files';
+      panel.append(strip);
+      paintAttachments(strip, files, ref, showing);
     }
-    if (files.childElementCount) panel.append(files);
   } catch (error) {
     if (showing()) {
       panel.textContent = 'Could not load the question. Close and reopen to try again.';

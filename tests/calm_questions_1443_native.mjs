@@ -53,7 +53,7 @@ try {
           sections: { how: '| Slot | Work |\n| --- | --- |\n| Now | Check near the lodge |\n| Next | Walk the trail |' }, waiting: [] } });
     }
     const image = await commit({ method: 'agent_message', sender: agent, topic_id, source: 'topic',
-      body: 'Trail map for review', read: true, attachments: [{ name: 'Map.png', png: [176, 102] }] });
+      body: 'Trail map for review', divergence_reason: 'Map source.', read: true, attachments: [{ name: 'Map.png', png: [176, 102] }] });
     const { attachments } = await api.view('source', { kind: 'message', id: image.message_id });
     const ask = async (text, options = [], go_ahead = false, extra = '', files = []) => {
       const result = await commit({ method: 'agent_message', sender: agent, topic_id, read: true, whole_topic: true,
@@ -86,9 +86,22 @@ try {
     await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     const result = { key, version: browser.version(), steps: [], faults: [], reads: [], actions: [] };
     results.push(result);
-    page.on('pageerror', e => result.faults.push(e.message));
+    page.on('pageerror', e => result.faults.push({ message: e.message, step: result.steps.at(-1), stack: e.stack }));
+    // A navigation can interrupt the reads and commands from the last action.
+    const pending = new Set();
+    let generation = 0;
+    for (const event of ['requestfinished', 'requestfailed']) page.on(event, req => pending.delete(req));
+    const settled = async () => {
+      for (let turn = 0; turn < 100; turn++) {
+        const previous = generation;
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        if (!pending.size && previous === generation) return;
+      }
+      assert.fail('Topic reads and commands did not settle');
+    };
     page.on('request', req => {
       const path = new URL(req.url()).pathname;
+      if (path === '/api/view' || path === '/api/command') { pending.add(req); generation++; }
       if (path === '/api/view') {
         const { name, args } = req.postDataJSON();
         if (['source', 'topic_messages', 'topic_pulse', 'topic_open_dossiers'].includes(name))
@@ -103,9 +116,12 @@ try {
     const close = page.locator('#messages [data-center-dossier]:visible button[data-center-put-away]');
     const count = n => status.filter({ hasText: n + (n === 1 ? ' question for you' : ' questions for you') }).waitFor();
     const shot = suffix => page.screenshot({ path: join(out, key + '-' + suffix + '.png'), animations: 'disabled' });
-    const top = async () => {
-      await page.goto(origin + '/?topic=' + topic);
-      result.assets = await verifyPencilBuild(page, build);
+    const top = async (navigate = false) => {
+      if (navigate) {
+        if (page.url() !== 'about:blank') await settled();
+        await page.goto(origin + '/?topic=' + topic);
+        result.assets = await verifyPencilBuild(page, build);
+      }
       for (let i = 0; !feed && i < 4; i++) {
         await close.or(card).first().waitFor();
         if (await card.isVisible()) break;
@@ -120,7 +136,7 @@ try {
     };
     let release;
     try {
-      await top();
+      await top(true);
       await count(3);
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
       const first = row(choice), more = first.locator('.wh-disclosure');
@@ -150,29 +166,35 @@ try {
         assert.equal(await row(permit).locator('.wh-question a').getAttribute('href'), 'https://example.test/park');
         assert.equal(await card.getByRole('button', { name: 'Reply…', exact: true }).count(), 3);
         assert.equal(await more.getAttribute('aria-expanded'), 'false');
-        await more.focus();
-        await page.keyboard.press('Enter');
-        await first.locator('.wh-picture img').waitFor();
+        const detailReads = () => result.reads.filter(([name, args]) =>
+          name === 'source' && args.kind === 'message' && args.id === choice).length;
+        assert.equal(detailReads(), 0);
+        await more.press('Enter');
+        assert.equal(await more.getAttribute('aria-expanded'), 'true');
+        await first.locator('.wh-files img').waitFor();
         assert.equal(await first.locator('.wh-explanation a').getAttribute('href'), 'https://example.test/survey');
         assert.equal(await first.locator('.wh-explanation em').innerText(), 'bridge');
         assert.match(await first.locator('.wh-dossier').getAttribute('href'), new RegExp(choice));
         result.expanded = await geometry();
         await shot('more');
+        await first.screenshot({ path: join(out, key + '-detail.png'), animations: 'disabled' });
         const refreshed = 'The west trail reopened this morning.';
         await pulse(1, refreshed);
         await card.locator('.wh-headline').filter({ hasText: refreshed }).waitFor();
         assert.equal(await more.evaluate(el => el === document.activeElement), true);
         assert.equal(await more.getAttribute('aria-expanded'), 'true');
         assert.equal(await more.innerText(), 'Less');
+        assert.equal(detailReads(), 1);
         result.steps.push('More kept focus and details over the live update');
         await page.keyboard.press('Enter');
         assert.equal(await more.getAttribute('aria-expanded'), 'false');
         assert.equal(await more.evaluate(el => el === document.activeElement), true);
         await press(more);
-        await press(first.locator('.wh-picture img'));
+        await settled();
+        await press(first.locator('.wh-files img'));
         if (phone) {
           await page.locator('#image-page img[alt="Map.png"]').waitFor();
-          await top();
+          await top(true);
           await press(more);
         } else {
           const viewer = page.locator('.image-window');
@@ -180,6 +202,7 @@ try {
           await press(viewer.getByRole('button', { name: 'Close window' }));
         }
         result.steps.push('opened the attached image');
+        await settled();
         await press(first.locator('.wh-dossier'));
         await page.locator('[data-dossier="' + choice + '"]:visible, .message-card[data-id="' + choice + '"]:visible').first().waitFor();
         result.steps.push('opened the question dossier');
@@ -187,16 +210,22 @@ try {
         await press(row(open).getByRole('button', { name: 'Reply…', exact: true }));
         await page.locator('#reader[open]').waitFor();
         const field = page.locator('#writing-body');
-        await page.waitForFunction(q => document.querySelector('#writing-body').value.includes(q), question);
-        await field.fill((await field.inputValue()) + '\nAt ten.');
+        await field.waitFor();
+        const draft = await field.inputValue();
+        assert.ok(draft.includes(question), draft);
+        await field.fill(draft + '\nAt ten.');
         await press(page.locator('#send-reply'));
         await page.locator('#reader[open]').waitFor({ state: 'hidden' });
+        await page.locator('#messages').getByText('At ten.').first().waitFor();
+        await settled();
         result.steps.push('replied in words to the open question');
+        // A sent reply opens its dossier. Return to the summary to check the remaining questions.
+        await top();
       }
       await count(2);
       if (!before) {
         const gate = new Promise(resolve => { release = resolve; });
-        await page.route('**/api/command', async route => {
+        await page.route('**/api/command*', async route => {
           if (route.request().postDataJSON().kind === 'message.choose') await gate;
           await route.continue();
         });
@@ -220,6 +249,7 @@ try {
       assert.equal((await status.innerText()).replace(/\s+/g, ' '), '✓ All clear');
       await shot('clear');
       result.steps.push('3 → 2 → 1 → All clear');
+      await settled();
       assert.deepEqual(result.faults, []);
       console.log(key, result.steps.join(', '));
     } catch (error) {

@@ -449,7 +449,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
 }
 .wh-topic .wh-question { font-size: 1rem; font-weight: 650; }
 .wh-topic .wh-actions { grid-column: 1; align-items: center; }
-.wh-topic .wh-actions :is(.ask-choice-group, .cover-answers) { display: contents; }
+/* Answer notices follow the visible group, which needs a measurable box. */
+.wh-topic .wh-actions :is(.ask-choice-group, .cover-answers) { inline-size: auto; max-inline-size: 100%; }
 .wheelhouse.wh-topic .wh-actions button, .wh-topic .wh-dossier {
   display: inline-flex;
   align-items: center;
@@ -489,8 +490,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
 .wh-topic .wh-expanded { min-width: 0; font-size: .875rem; }
 .wh-topic .wh-explanation { white-space: pre-wrap; line-height: 1.5; }
 .wh-topic .wh-files { display: flex; flex-wrap: wrap; gap: .625rem; margin-block: .625rem; }
-.wh-topic .wh-picture { display: inline-flex; max-width: 100%; }
-.wh-topic .wh-picture img.image-thumb:not([hidden]) {
+.wh-topic .wh-files > span { display: inline-flex; max-width: 100%; }
+.wh-topic .wh-files img.image-thumb:not([hidden]) {
   width: auto;
   max-width: min(100%, 12rem);
   height: auto;
