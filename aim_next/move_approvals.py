@@ -11,11 +11,33 @@ from .message_edit import current_words, is_held, revision
 from .removal import value as removal_value
 
 
-# Never infer a decision from quoted history, a list of alternatives, or a
-# mention of a section elsewhere in an Ask. Match the entire authored question.
-_MOVE = re.compile(
-    r"(?:(?:shall|can|may|should|could) (?:I|we|you) |please )?move (?:item )?#?([1-9][0-9]{0,17}) to (.+?)[?.]?",
-    re.IGNORECASE)
+# Only the opening question can authorize a move. Preserve raw offsets for
+# quoting, excluding the optional address, Markdown emphasis and explanation.
+_MOVE = (
+    r"\s*(?:@(?P<mention>[^\s,:]+)[,:]?\s+)?(?P<bold>\*\*)?"
+    r"(?P<proposal>(?:(?:shall|can|may|should|could) (?:I|we|you) |please )?"
+    r"move (?:item )?#?(?P<number>[1-9][0-9]{0,17}) to (?P<section>%s)"
+    r"(?:[?.]|(?=\*\*|\r?\n|\Z)))(?(bold)\*\*)(?=\s|\Z)")
+
+
+def _proposal(body, start, actor, words):
+    aliases = {name.casefold() for pair in words.items() for name in pair}
+    sections = "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
+    match = re.compile(_MOVE % sections, re.IGNORECASE).match(body, start)
+    if not match or match["mention"] not in (None, actor):
+        return None
+    destination = match["section"].casefold()
+    targets = [key for key, word in words.items() if destination in (key, word.casefold())]
+    if len(targets) != 1:
+        return None
+    # An explanation may follow, but never a second proposal or an alternative.
+    rest = body[match.end():].casefold()
+    if re.search(r"\?|\b(?:or|instead|move|moves|moving|drop|also)\b|\b\d+\s+to\b", rest):
+        return None
+    for name in aliases - {targets[0], words[targets[0]].casefold()}:
+        if re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", rest):
+            return None
+    return int(match["number"]), targets[0], match.span("proposal")
 
 
 def _member(db, workspace, actor):
@@ -79,7 +101,7 @@ class MoveApprovals:
         """Recompute the exact scope both when answering and when moving."""
         from .pipeline import SECTION_WORDS
         ask = db.execute(
-            "SELECT w.id,w.owner_id,p.section_words,m.author_id,m.addressees,m.topic_id "
+            "SELECT w.id,w.owner_id,p.section_words,m.author_id,m.addressees,m.sent_ms "
             "FROM messages m JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
             "JOIN pipelines p ON p.workspace_id=w.id AND p.enabled=1 WHERE m.id=? AND m.intent='ask' AND m.go_ahead=1 "
             "AND m.private_to IS NULL AND m.writer_id IS NULL AND m.author_id<>? AND w.owner_id<>?",
@@ -95,19 +117,19 @@ class MoveApprovals:
         body, rev, _ = current_words(db, ask_id, plain=True)
         basis = reply_passages.read(db, ask_id)
         start = len(reply_passages.prefix(basis)) if basis else 0
-        match = _MOVE.fullmatch(body[start:].strip())
-        if not match:
-            return None
-        number, destination = int(match[1]), match[2].casefold()
         words = dict(SECTION_WORDS, **json.loads(ask["section_words"] or "{}"))
         words["dropped"] = "Dropped"
-        targets = [key for key, word in words.items() if destination in (key, word.casefold())]
-        placed = self._placement(db, ask["id"], number)
-        if len(targets) != 1 or placed is None or placed["by"] != ask["owner_id"]:
+        proposal = _proposal(body, start, actor, words)
+        if not proposal:
             return None
-        scope = dict(workspace_id=ask["id"], number=number, section=targets[0], placement=placed["seq"],
+        number, section, (start, end) = proposal
+        placed = self._placement(db, ask["id"], number)
+        if (placed is None or placed["by"] != ask["owner_id"]
+                or ask["sent_ms"] is None or ask["sent_ms"] <= placed["ms"]):
+            return None
+        scope = dict(workspace_id=ask["id"], number=number, section=section, placement=placed["seq"],
                      grant=grant["event"], ask_revision=rev)
-        passage = dict(source=dict(kind="message", id=ask_id, revision=rev), start=start, end=len(body))
+        passage = dict(source=dict(kind="message", id=ask_id, revision=rev), start=start, end=end)
         return scope, passage, grant
 
     def _approved_move(self, db, actor, workspace, number, section, placed, message):

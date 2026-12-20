@@ -102,7 +102,10 @@ class MoveApproverCase(PipelineCase):
         self.rejected(self.answer(self.ask()), "NOT_ASKED")
         self.committed(self.grant())
         for text in ("May I publish?", "Move 1 to Next or Dropped?", "Move 1 to Next and 2 to Later?",
-                     "Do not move 1 to Next?", "Move 101 to Next?", "Move 1 to Next? Also publish?"):
+                     "Do not move 1 to Next?", "Move 101 to Next?", "Move 1 to Next? Also publish?",
+                     "@agent-a Move item 1 to Next?", "**Move 1 to Next?**\n\nMove 2 there too.",
+                     "Move item 1 to Next? Or Later.", "Move 1 to Next? Drop 2.", "Move 1 to Next? And 2 to Next.",
+                     "Move 1 to Next? Instead put it in Candidates.", "> Move 1 to Next?\n\nPlease approve."):
             with self.subTest(text=text):
                 self.rejected(self.answer(self.ask(text)), "NOT_ASKED")
 
@@ -116,13 +119,76 @@ class MoveApproverCase(PipelineCase):
     def test_same_millisecond_and_changed_placement(self):
         self.committed(self.grant())
         self.now -= 1000
-        _, same = self.approved()
+        self.rejected(self.answer(self.ask()), "NOT_ASKED")
+        self.now += 1000
+        ask = self.ask()
+        self.now -= 1000
+        same = self.committed(self.answer(ask))["reply_id"]
         self.blocked(same)
         self.now += 2000
         _, yes = self.approved()
         self.now -= 1000
         self.committed(self.move(1, above=2))
         self.blocked(yes)
+
+    def test_an_older_ask_cannot_clear_a_new_owner_placement(self):
+        self.committed(self.grant())
+        ask = self.ask()
+        self.now += 1000
+        self.committed(self.move(1, above=2))
+        self.now += 1000
+        self.rejected(self.answer(ask), "NOT_ASKED")
+        self.assertEqual(self.section("later"), [1, 2])
+
+    def test_quotes_only_the_opening_move_question_and_allows_context(self):
+        self.committed(self.grant())
+        for text, proposal in (
+                ("**Move item 1 to Next?**\n\nLane 5 is free and prerequisites are live.", "Move item 1 to Next?"),
+                ("@agent-b please move item 1 to Next?", "please move item 1 to Next?"),
+                ("Move item 1 to Next? Coder-5 is open.", "Move item 1 to Next?"),
+                ("@agent-b **Move item 1 to Next?**\n\n" + "The builds finished. " * 26, "Move item 1 to Next?")):
+            with self.subTest(text=text):
+                ask = self.ask(text)
+                answer = self.committed(self.answer(ask))
+                basis = answer["reply_basis"]
+                self.assertEqual(basis["excerpt"], proposal)
+                self.assertEqual(text[basis["start"]:basis["end"]], proposal)
+                self.blocked(answer["reply_id"], section="dropped")
+                move = self.committed(self.move(1, actor="agent-a", section="next", because_message_id=answer["reply_id"]))
+                self.committed(self.move(1, undo_of=move["event"]))
+                self.now += 1000
+
+    def test_human_move_approver_quotes_the_same_proposal(self):
+        self.member("other-reader", True)
+        self.committed(self.grant("other-reader"))
+        ask = self.ask("Move 1 to Next?", actor="owner", recipient="other-reader")
+        answer = self.committed(self.answer(ask, actor="other-reader"))
+        self.assertEqual(answer["reply_basis"]["excerpt"], "Move 1 to Next?")
+        self.committed(self.move(1, actor="agent-a", section="next", because_message_id=answer["reply_id"]))
+
+    def test_explanations_respect_custom_section_names_and_quoted_history(self):
+        self.committed(self.on(section_words={"next": "Ready (Q1)", "later": "Backlog"}))
+        self.committed(self.grant())
+        self.rejected(self.answer(self.ask("Move 1 to Ready (Q1)? Backlog is an option.")), "NOT_ASKED")
+        earlier = self.post("Move 2 to Backlog?", actor="owner")
+        ask = self.post("@agent-b, **Move 1 to Ready (Q1)?** The build is complete.",
+                        intent="ask", addressees=["agent-b"], go_ahead=True, reply_to=earlier,
+                        reply_passage={"source": {"kind": "message", "id": earlier, "revision": 1},
+                                       "start": 0, "end": len("Move 2 to Backlog?")})
+        answer = self.committed(self.answer(ask))
+        self.assertEqual(answer["reply_basis"]["excerpt"], "Move 1 to Ready (Q1)?")
+        self.blocked(answer["reply_id"], number=2)
+        self.committed(self.move(1, actor="agent-a", section="next", because_message_id=answer["reply_id"]))
+
+    def test_human_answer_to_older_ask_retains_ordinary_reply_without_move_rights(self):
+        self.member("other-reader", True)
+        self.committed(self.grant("other-reader"))
+        ask = self.ask("Move 1 to Next?", actor="owner", recipient="other-reader")
+        self.now += 1000
+        self.committed(self.move(1, above=2))
+        self.now += 1000
+        answer = self.committed(self.answer(ask, actor="other-reader"))
+        self.blocked(answer["reply_id"])
 
     def test_a_move_answer_cannot_set_aside_other_items(self):
         self.committed(self.grant())

@@ -16,14 +16,14 @@ def prefix(basis):
     return heading + "\n".join("> " + line for line in text.split("\n")) + "\n\n"
 
 
-def validate(store, db, actor, snapshot):
+def validate(store, db, actor, snapshot, *, decision_reply=False):
     """Reach and whisper routing precede this check. Slice current, unheld raw words."""
     # Root publication has no reply basis. In particular, Core's internal
     # Health author is deliberately disabled and never signs a public command.
     # Its existing root-notice path must not require an active agent binding.
     if not snapshot.get("reply_to") and not any(name in snapshot for name in FIELDS):
         return None
-    if store._actor(db, actor)["kind"] != "agent":
+    if store._actor(db, actor)["kind"] != "agent" and not (decision_reply and "reply_passage" in snapshot):
         return None
     parent_id = snapshot.get("reply_to")
     choices = [name for name in FIELDS if name in snapshot]

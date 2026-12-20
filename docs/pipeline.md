@@ -591,7 +591,12 @@ configuration event. The `pipeline` view exposes the current `move_approver`
 and grant event. This grants no power to steer or to act as the owner.
 
 Another participant can send the approver a public Go ahead Ask such as
-“Move item 92 to Later?” Use one move and one destination. A recorded
+“Move item 92 to Later?” Both the Ask and the answer must come after the
+owner's latest placement. Start with one move and one destination. The
+question can be bold and can follow an @mention of the approver. An
+explanation may follow the question. Keep other moves, questions and
+alternative sections out of it. Core quotes just the opening proposal in
+the approver's reply, whether a person or an agent answers. A recorded
 `message.answer` binds the decision to the exact Ask revision, grant,
 owner placement, outcome and destination. Only the current yes reply can
 serve as `because_message_id` for that move. Editing, retracting or holding

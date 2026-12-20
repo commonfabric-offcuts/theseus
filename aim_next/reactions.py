@@ -482,12 +482,10 @@ class Reactions:
         if not message["go_ahead"]:
             raise Refusal("NOT_A_GO_AHEAD", "This message does not ask for a go-ahead; reply to it instead")
         move = self._move_ask(db, actor, message["id"])
-        agent = False
         if actor not in json.loads(message["addressees"]) or self._actor(db, actor)["kind"] != "human":
             # The only exception is an addressed approver on an exact move Ask.
             if not move:
                 raise Refusal("NOT_ASKED", "Only a person this message asks can answer it")
-            agent = True
         from .ask_cover import is_closed_as_stale
         from .stale_asks import silence_closed
         if is_closed_as_stale(db, message["id"], actor):
@@ -515,9 +513,9 @@ class Reactions:
             result["move_approval"] = move[0]
         said, affected = self._publish(db, actor, envelope["operation_id"], message["topic_id"], {
             "body": body, "attachments": [], "quotes": [], "addressees": [message["author_id"]],
-            **({"reply_passage": move[1]} if agent else {}),
+            **({"reply_passage": move[1]} if move else {}),
             "reply_to": message["id"], "intent": "tell"}, decision_reply=True)
-        if agent:
+        if move:
             result["reply_basis"] = said["reply_basis"]
         self._record_answer_receipt(db, actor, message, 'answer', current + 1, answer, said['message_id'])
         return self._read_by(dict(result, answer_revision=current + 1, reaction_version=version, reply_id=said["message_id"],

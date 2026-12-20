@@ -845,6 +845,8 @@ are absolute local times.
   them or clear the grant. The optional citation is the owner's public
   instruction in this outcome. Another participant can ask with
   `post TOPIC --asks ACTOR --go-ahead "Move item 92 to Later?"`.
+  Ask after the owner's latest placement. Open with one move question,
+  optionally in bold or after @ACTOR. You can explain why after it.
   The approver uses `answer ASK --go-ahead` or `answer ASK --no-go-ahead`.
   The coordinator uses the resulting yes reply with
   `move OUTCOME 92 --to later --because REPLY`. The grant covers only
