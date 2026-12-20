@@ -136,16 +136,43 @@
   .team-load-failure > .choice-chip { min-block-size: 44px; }
 }
 
-.team-filters:not([hidden]) { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .85rem; }
-.team-filter {
-  min-height: 2.75rem;
-  padding: .3rem .7rem;
-  border-radius: 1.5rem;
-  color: var(--muted);
-  font-size: .82rem;
-  background: var(--panel);
+.team-filters { container-type: inline-size; margin-block-end: .85rem; }
+.team-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  border-block-end: 1px solid var(--line);
 }
-.team-filter[aria-pressed=true] { background: var(--soft); color: var(--accent); border-color: var(--accent); }
+.team-filter-tabs {
+  --team-filter-focus-space: 5px;
+  display: flex;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  gap: 24px;
+  /* Leave room inside the scroller for the shared 2px ring and 3px offset. */
+  padding: var(--team-filter-focus-space);
+  margin: calc(-1 * var(--team-filter-focus-space));
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.team-filter-tabs .team-filter {
+  flex: none;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  justify-content: center;
+  white-space: nowrap;
+}
+.team-seat-count {
+  flex: none;
+  color: var(--muted);
+  font-size: .75rem;
+  white-space: nowrap;
+}
+@container (max-width: 560px) {
+  .team-filter-row { display: block; border: 0; }
+  .team-filter-tabs { gap: 14px; }
+  .team-seat-count { display: block; padding-block-start: .45rem; border-block-start: 1px solid var(--line); }
+}
 .outcome-team-link { display: inline-flex; align-items: center; min-height: 2rem; flex: none; color: var(--accent); font-size: .88rem; text-decoration: none; }
 .outcome-team-link:hover { text-decoration: underline; }
 .health-ways { display: flex; align-items: flex-start; flex-wrap: wrap; column-gap: 1rem; }
@@ -302,7 +329,6 @@
 .team-heading { margin: 0; color: var(--ink); font-size: 1.08rem; line-height: 1.35; }
 .team-explanation { margin: .25rem 0 0; color: var(--muted); font-size: .88rem; line-height: 1.45; }
 .team-explanation:empty { display: none; }
-.team-seat-count { align-self: center; margin-inline-start: auto; color: var(--muted); font-size: .8rem; }
 .team-retirement-toast { flex-basis: 100%; }
 .team-retirement-toast > p { margin: 0; padding: .55rem .75rem; border: 1px solid var(--line); border-radius: .5rem; }
 .team-management-form { display: grid; align-content: start; gap: .85rem; }
@@ -1141,7 +1167,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   gap: 24px;
 }
 /* Keep the button and both links clear of their general hover and focus fills. */
-.topic-header-tabs .topic-header-tab {
+:is(.topic-header-tabs, .team-filter-tabs) .topic-header-tab {
   position: relative;
   display: inline-flex;
   align-items: center;
