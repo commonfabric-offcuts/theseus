@@ -526,8 +526,11 @@ the opening message read. Opening the reply composer brings the original
 dossier into view. Applying the Example tag works from the pin even when
 that dossier is outside the loaded messages. A whole dossier still previews its cover above the
 messages. A message pin
-requests only the pinned ID. Its **Open in topic** link shows the live reply
-count from the summary and takes the reader to the message in the feed.
+requests only the pinned ID. Its label and accessible name say **Message**
+when the reply count is zero or absent. Positive counts appear as
+**Message + 1 reply**, **Message + 2 replies** and so on. Its **Open in topic**
+link shows the live reply count from the summary and takes the reader to
+the message in the feed.
 Opening the pin leaves unseen replies unread. In one-dossier
 view, selecting a dossier brings it to the center. Changes made on another
 device appear on the next visit.

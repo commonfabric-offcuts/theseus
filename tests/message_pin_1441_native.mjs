@@ -62,34 +62,26 @@ try {
         if (name === 'topic_messages' && (args.dossier_branch === message || args.message_ids?.includes(message)))
           row.requests.push(args);
       });
+      // Keep real counts on the first pin. Exercise an omitted count on the second.
+      await page.route('**/api/view', async route => {
+        if (route.request().postDataJSON().name !== 'topic_pins') return route.continue();
+        const response = await route.fetch();
+        const summary = await response.json();
+        const pin = summary.pins.find(pin => pin.id === map);
+        assert.equal(pin.replies, 0);
+        delete pin.replies;
+        row.omittedCount = true;
+        return route.fulfill({ response, json: summary });
+      });
       await page.addInitScript(look => localStorage.setItem('theseus-look', look), look);
       await page.goto(origin + '/?topic=' + topic_id + '&message=' + other + '&land=dossier');
       await page.locator(`#messages [data-center-dossier][data-dossier="${other}"]`).waitFor();
       const strip = page.locator('#topic-pins');
       const buttons = strip.locator('.topic-pin-open');
       const panel = strip.locator('.topic-pin-panel').first();
-      // On a phone the initial dossier and the feed landing can still move the page.
-      // Let each target settle before sending a single native tap.
-      const press = async node => {
-        if (!phone) return node.click();
-        await node.scrollIntoViewIfNeeded();
-        await page.evaluate(() => { window.tapPosition = null; });
-        await page.waitForFunction(target => {
-          const rect = target.getBoundingClientRect();
-          const point = [rect.left + rect.width / 2, rect.top + rect.height / 2];
-          if (!target.contains(document.elementFromPoint(...point))) {
-            target.scrollIntoView({ block: 'center', behavior: 'instant' });
-            window.tapPosition = null;
-            return false;
-          }
-          if (window.tapPosition !== point.join()) {
-            window.tapPosition = point.join();
-            window.stillSince = performance.now();
-          }
-          return performance.now() - window.stillSince >= 350;
-        }, await node.elementHandle());
-        await node.tap();
-      };
+      const press = node => phone ? node.tap() : node.click();
+      await page.locator('body[data-ready=true]').waitFor();
+      await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
       const screenshot = name => page.screenshot({ path: out + '/' + label + '-' + name + '.png' });
       await buttons.nth(1).waitFor();
       row.assets = await verifyPencilBuild(page, build);
@@ -98,9 +90,24 @@ try {
       await press(buttons.first());
       const source = panel.locator(`[data-pin-message="${message}"]`);
       await source.waitFor();
+      const checkLabel = async (button, expected) => {
+        const kind = button.locator('.topic-pin-kind');
+        assert.equal(await kind.textContent(), expected);
+        assert.equal(await kind.isVisible(), !phone);
+        if (!phone) assert.equal(await kind.innerText(), expected.toUpperCase());
+        const title = await button.locator('.topic-pin-title').textContent();
+        const unread = await button.locator('.topic-pin-unread').textContent();
+        const name = await button.getAttribute('aria-label');
+        assert.equal(name, [title, unread, expected].filter(Boolean).join(', '));
+        return name;
+      };
+      assert.ok(row.omittedCount);
+      row.missingCount = await checkLabel(buttons.nth(1), 'Message');
+      row.names = [];
       const inspect = async count => {
-        await page.waitForFunction(count => document.querySelector('.topic-pin-kind')?.textContent ===
-          'Message + ' + count + (count === 1 ? ' reply' : ' replies'), count);
+        const expected = ['Message', 'Message + 1 reply', 'Message + 2 replies'][count];
+        if (count) await strip.locator(`.topic-pin-open[aria-label$=", ${expected}"]`).waitFor();
+        row.names.push(await checkLabel(buttons.first(), expected));
         // On the control the summary paints before the branch read finishes.
         if (row.requests.some(args => args.dossier_branch)) await panel.locator('[data-pin-message]').nth(count).waitFor();
         await strip.scrollIntoViewIfNeeded();

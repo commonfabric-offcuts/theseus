@@ -178,6 +178,23 @@ test('a visible cover leaves the unseen opener unread and the whole dossier show
   assert.deepEqual(sent, [[topic, { from_seq: 4, seq: 4, seen_revisions: { one: 2 } }]]);
 });
 
+test('message pin labels count only positive replies in the strip and accessible name', async t => {
+  const message = source('b', { kind: 'message', root_id: 'a', title: 'The route', unread: 2 });
+  const f = setup(t, [message]);
+  await f.pins.start();
+  const [row] = f.pins.rows.values();
+  const check = label => {
+    assert.equal(row.kind.textContent, label);
+    assert.equal(row.button.getAttribute('aria-label'), 'The route, 2 new, ' + label);
+  };
+  check('Message');
+  for (const [replies, label] of [[0, 'Message'], [1, 'Message + 1 reply'], [2, 'Message + 2 replies'], [0, 'Message']]) {
+    f.items.set('b', { ...message, replies });
+    await f.pins.refresh();
+    check(label);
+  }
+});
+
 test('a message pin reads and shows just its target before and after a split', async t => {
   const joined = source('b', { root_id: 'a', kind: 'message', replies: 125 });
   const pages = [], seen = [];
