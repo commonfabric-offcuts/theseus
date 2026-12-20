@@ -44,6 +44,7 @@ export class RailTopicFold {
       this.button = made;
     }
     this.lastScope = undefined;
+    this.defaultExpanded = false;
     this.expanded = false;
     this.refreshScope();
     // Detached HTML documents have no browsing context. Leave their list
@@ -108,7 +109,10 @@ export class RailTopicFold {
     return typeof this.scopeSource === 'function' ? this.scopeSource() : this.scopeSource;
   }
   storageKey() {
-    return topicFoldStorageKey(this.workspaceId, this.currentScope());
+    const scope = this.currentScope();
+    // The strip and ordinary outline have opposite defaults. Keep a
+    // person's explicit choices in each layout independent of the other.
+    return topicFoldStorageKey(this.workspaceId, this.defaultExpanded ? 'monograms.' + scope : scope);
   }
   refreshScope() {
     const scope = this.currentScope();
@@ -119,15 +123,18 @@ export class RailTopicFold {
   }
   readStored() {
     const key = this.storageKey();
-    if (!key || !this.storage) return false;
-    try { return this.storage.getItem(key) === 'open'; } catch { return false; }
+    if (!key || !this.storage) return this.defaultExpanded;
+    try {
+      const value = this.storage.getItem(key);
+      return this.defaultExpanded ? value !== 'folded' : value === 'open';
+    } catch { return this.defaultExpanded; }
   }
   writeStored(open) {
     const key = this.storageKey();
     if (!key || !this.storage) return;
     try {
-      if (open) this.storage.setItem(key, 'open');
-      else this.storage.removeItem(key);
+      if (open === this.defaultExpanded) this.storage.removeItem(key);
+      else this.storage.setItem(key, open ? 'open' : 'folded');
     } catch { /* choice still holds in this page */ }
   }
   setExpanded(open) {
@@ -137,10 +144,16 @@ export class RailTopicFold {
     if (this.frame !== null) { this.win?.cancelAnimationFrame?.(this.frame); this.frame = null; }
     this.measure(true);
   }
-  syncInitial() {
-    if (this.disposed || !this.win || this.visibleIds !== null || !this.host?.children?.length) return;
+  syncInitial(defaultExpanded = false) {
+    if (this.disposed || !this.win) return;
+    const changed = this.defaultExpanded !== defaultExpanded;
+    if (changed) {
+      this.defaultExpanded = defaultExpanded;
+      this.expanded = this.readStored();
+    }
+    if ((!changed && this.visibleIds !== null) || !this.host?.children?.length) return;
     if (this.frame !== null) { this.win?.cancelAnimationFrame?.(this.frame); this.frame = null; }
-    this.measure();
+    this.measure(changed);
   }
   focusInside() {
     const active = this.doc?.activeElement;
