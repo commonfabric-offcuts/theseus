@@ -682,6 +682,12 @@
 .wiki-field-row:first-child { border-block-start: 0; }
 .wiki-pinned-row dt, .wiki-field-row dt { color: var(--knowledge-muted); overflow-wrap: anywhere; }
 .wiki-pinned-row dd, .wiki-field-row dd { min-width: 0; margin: 0; }
+.wiki-pinned-row > dt { line-height: 1.5rem; }
+.topic-knowledge .wiki-pinned-value > button.wiki-value-words {
+  display: inline-grid;
+  align-content: start;
+  padding-block: 0;
+}
 .wiki-pinned-values {
   --figure-columns: 4;
   --figure-gap: 14px;
