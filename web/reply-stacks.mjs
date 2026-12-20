@@ -1,3 +1,4 @@
+import { noticeRetry, noticeTools } from './notice-actions.mjs';
 import { recordToggle as createRecordToggle } from './fold-motion.mjs';
 import { emojiGroups } from './emoji-reactions.mjs';
 import { CLOSE_IN_DOCK, PUT_AWAY } from './stack-menu-items.mjs';
@@ -2775,7 +2776,18 @@ function paintStack(section, stack, byId, context) {
   if (p.placed) p.free.onclick = () => state.on?.unplace?.(stack);
   const rename = renameField(section, stack, shown, context);
   if (framing) p.tools.querySelector('[data-tool=thumb]')?.remove();
-  paintTools(p.tools, stack, shown, context, p.cover);
+  const guard = state.noticePage?.starHint;
+  const hint = guard?.root === stack.id && state.starred.has(stack.id) && shownNotice(state, stack) ? guard.hint : null;
+  if (p.noticeHint !== hint) p.noticeHint?.remove();
+  p.noticeHint = hint;
+  if (state.noticePage && shownNotice(state, stack)) {
+    p.tools.remove();
+    p.noticeTools = noticeTools(doc, state.noticePage, stack.id, p.noticeTools);
+  } else {
+    p.noticeTools?.remove();
+    p.noticeTools = null;
+    paintTools(p.tools, stack, shown, context, p.cover);
+  }
   p.requestLine?.remove();
   const firstTarget = firstCoverTarget(stack);
   // In a compact exchange the opening card itself is the entire title bar.
@@ -2792,7 +2804,7 @@ function paintStack(section, stack, byId, context) {
     ...(headRevision ? [headRevision] : []),
     ...(pendingPeek === head ? [pendingPair] : []),
     ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []), ...(answerRevision ? [answerRevision] : []),
-    ...(rename ? [rename] : [...(showToggle ? [p.toggle] : []), p.tools]), p.replies,
+    ...(rename ? [rename] : [...(showToggle ? [p.toggle] : []), p.noticeTools ?? p.tools]), ...(hint ? [hint] : []), p.replies,
     ...openedQuestions, ...(pendingPair && !pendingPeek ? [pendingPair] : []),
     ...(stack.placed !== null ? [p.placed] : [])], moved);
   if (restoreCoverUpdateFocus && !active.isConnected && doc.activeElement === doc.body)
@@ -3139,7 +3151,7 @@ export function arrangeStacks(list, messages, options = {}) {
   forgetClosedReplySources(state);
   const noticePage = options.noticePage;
   Object.assign(state, { viewer, colorOf, actorName: options.actorName ?? nameOf, keepArchivedStarred: options.keepArchivedStarred,
-    noticeRoots: noticePage?.roots,
+    noticePage, noticeRoots: noticePage?.roots,
     headerUnread: options.headerUnread, singleDossierRoot: options.singleDossierRoot,
     again: on?.arrange ?? (() => arrangeStacks(list, messages, options)) });
   if (on) state.on = on;
@@ -3317,6 +3329,8 @@ export function arrangeStacks(list, messages, options = {}) {
     }
     const notices = [...shownNotices].sort((a, b) =>
       noticePage.roots.get(b.dataset.dossier) - noticePage.roots.get(a.dataset.dossier));
+    if (noticePage.action?.root && !noticePage.busy)
+      noticeRetry(noticePage, notices.some(section => section.dataset.dossier === noticePage.action.root));
     const detail = notices.length ? `${notices.length} ${notices.length === 1 ? 'post' : 'posts'} nobody has replied to` : 'No notices';
     if (noticePage.detail.textContent !== detail) noticePage.detail.textContent = detail;
     top.splice(0, top.length, noticePage.header, ...notices, ...top.filter(node => !shownNotices.has(node)));

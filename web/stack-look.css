@@ -3149,13 +3149,35 @@ main:has(#messages[data-notices-page]) .new-above,
   box-shadow: none;
   padding: .2rem var(--stack-pad);
 }
-#messages[data-notices-page] > .reply-stack[data-notice-card] > .stack-tools {
-  inset-block-start: .25rem;
-  inset-inline-end: var(--stack-pad);
-  height: var(--stack-tool-size);
+#messages[data-notices-page] > .reply-stack[data-notice-card] > .notice-actions {
+  position: absolute;
+  inset-block-start: .55rem;
+  inset-inline-end: calc(var(--stack-pad) + .75rem);
+  z-index: 1;
+  display: flex;
+  gap: .25rem;
+}
+.notice-star-hint {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .5rem .75rem;
+  color: var(--ink);
+  font-size: .875rem;
+}
+.notice-star-hint button { min-block-size: 44px; }
+.notice-actions button {
+  min-block-size: 44px;
+  inline-size: 4.5rem;
+  padding-inline: .25rem;
+  font-size: .875rem;
+  font-weight: 600;
 }
 #messages[data-notices-page] > .reply-stack[data-notice-card] .message-author {
+  --stack-tools-room: 9rem;
   padding-inline-end: var(--stack-tools-room);
+  min-block-size: 2.25rem;
+  flex-wrap: wrap;
 }
 #messages[data-notices-page] > .reply-stack[data-notice-card]:not(:has(~ [data-notice-card])) {
   border-radius: 0 0 var(--stack-r) var(--stack-r);

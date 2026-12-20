@@ -3018,6 +3018,11 @@ export class StackFeed {
     const done = action === 'open-all';
     if ((!trash && !archive && !extend && !done && !FEED_ACTIONS.includes(action)) || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
     if (!at || !this.list.contains(at)) return;
+    if (action === 'undo' && this.noticePage && at.closest?.('.notice-actions, .notices-page-heading') &&
+        this.undoBatch('notice-archive')) {
+      event.preventDefault();
+      return;
+    }
     const workflow = this.singleDossierWorkflow;
     if (workflow?.view.enabled) {
       if (action === 'undo' && this.undos.length) {
