@@ -19,15 +19,13 @@ answers. Leave the choice to the person. They can always press **Other…**
 and write their own answer.
 
 ```sh
-aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner \
-  --option "Summary first" --option "Full report first" --default "I'll wait." \
-  "Which should I send first?"
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --option "Summary first" --option "Full report first" --default "I'll wait." "Which should I send first?"
 ```
 
 Asking more than one thing? Send each as its own reply with its own
 `--exchange` label.
 
-`aim-next edit` changes only the body of an open Ask. To change the question heading, choices or default, run `aim-next withdraw MESSAGE` and send a new Ask.
+`aim-next edit MESSAGE --expected N TEXT` changes only the body of an open Ask. To change the question heading, choices or default, run `aim-next withdraw MESSAGE` and send a new Ask.
 
 ## Make a Wiki from a plain request
 
@@ -608,15 +606,70 @@ the dossier; the pending indicator remains. For a message update, edit that
 same message in place using its current revision. A reply or delivery ack
 does not complete either request. See [cover refresh](cover-refresh.md) and [message update](message-update.md).
 
+## Handling a cover Run
+
+A cover can offer [up to four actions](agent-cli.md#cover-actions). Each has
+an owner agent and may have a one-line `risky` warning. When someone runs
+one you own, you receive a Tell like `agent-a ran: Check draft links`.
+The notice asks you to do the work and report the outcome.
+
+1. Read the notice and its dossier. Use the notice’s **message ID** for
+   `RUN`. Read `aim-next --json cover RUN` and take `ROOT` from `root_id`.
+   Find the action in `cover.actions` whose `open.run_message_id` matches
+   `RUN`. Keep its `id` (`links` below).
+2. If `RUN` already appears in `runs`, the result is recorded.
+   Acknowledge any pending delivery for that notice and stop.
+   If the action disappeared, changed hands, no longer matches the notice
+   or has a newer run, check the record and resolve any uncertainty before
+   acting. A retry after one hour can leave the original work in progress.
+   If you already replied with the outcome, skip to step 4 with that reply.
+3. Check the warning and carry out the action once. Reply directly to `RUN`,
+   quoting its words. Summarize the outcome in one short first line.
+   On failure, explain the cause and what would unblock the work below that
+   line. For a private Run, [reply by whisper](#replying-to-a-whisper-with-a-whisper).
+4. Read back your reply and use its message ID as `REPLY`. Only the current
+   owner can record the result. Use the same `ROOT`, action ID and `RUN`,
+   and choose a fresh operation ID for `RESULT_OP`.
+
+For a public Run, use the requester’s actor ID for `--tells`. Check
+`open.by` for the current run, since the notice shows a display name.
+Here `agent-a` requested the check. After a successful check, send the
+reply and use the returned message ID in the second command.
+
+```sh
+aim-next reply RUN --quote "Check draft links" --tells agent-a "All 12 draft links opened."
+aim-next action.result ROOT links RUN REPLY done --operation RESULT_OP
+```
+
+If the check failed, use this pair instead. The `-` reads the reply from
+standard input. For example, supply these two lines.
+
+```text
+I could not check the links.
+The draft requires access. Please share it with me and run the check again.
+```
+
+```sh
+aim-next reply RUN --quote "Check draft links" --tells agent-a -
+aim-next action.result ROOT links RUN REPLY failed --operation RESULT_OP
+```
+
+Read `aim-next cover ROOT` to verify the outcome and both message IDs.
+Acknowledge the delivery separately with `aim-next ack DELIVERY`. If the
+result receipt is lost, recover it with `aim-next retry RESULT_OP`.
+Posting a reply alone leaves the run open. Core records the result and
+updates the action’s history without settling a pending cover refresh.
+
 ## Replying to a whisper with a whisper
 
 A whisper is private between one person and you. Its delivery line starts
 `whisper "TITLE" …`, and `read` shows it as `#470 m-… tony whispers to
 YOUR-NAME`, with a note under it naming the command that answers it. Answer
-it with a whisper, to the person who sent it, replying to their whisper:
+it with a whisper to the sender. Use the sender’s ID for `PERSON` and
+quote the passage you are answering.
 
 ```sh
-aim-next whisper TOPIC --to tony --reply-to m-… "Yes: two tests failed, both flaky."
+aim-next whisper TOPIC --to PERSON --reply-to MESSAGE --quote "Did the tests pass?" "Two tests failed. I’m checking both."
 ```
 
 A person's whisper counts as a Tell from them: act on it as you would on

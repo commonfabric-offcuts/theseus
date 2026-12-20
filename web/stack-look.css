@@ -2237,6 +2237,9 @@ a.cover-wait-source:hover{text-decoration:underline}
   display:grid;place-items:center;width:1rem;height:1rem;border:1px solid #455052;border-radius:.2rem;
   font:inherit;font-size:.64rem
 }
+/* The notice's corner buttons live outside the card. Keep Reply visible
+   between blur and focus when Tab moves through the selected notice. */
+#messages [data-notice-card] .message-card.lit:not([data-card-reply]) [data-reply-pill],
 #messages .message-card:not([data-card-reply]):is(:focus-visible,:has(:focus-visible),[data-reply-draft]) [data-reply-pill],
 #messages .message-card:not([data-card-reply]) [data-reply-pill]:is(:focus,[data-reply-focus-return]){
   display:inline-flex;visibility:visible;opacity:1;animation:reply-pill-enter .18s ease-out
@@ -3196,8 +3199,19 @@ main:has(#messages[data-notices-page]) .new-above,
   font-size: .875rem;
   font-weight: 600;
 }
+.notice-actions [data-tool=menu] {
+  inline-size: 44px;
+  font-size: 1.125rem;
+}
+.notice-actions [data-tool=menu].said {
+  padding-inline: 0;
+  white-space: normal;
+  font-size: .75rem;
+  line-height: 1.2;
+  color: var(--accent);
+}
 #messages[data-notices-page] > .reply-stack[data-notice-card] .message-author {
-  --stack-tools-room: 9rem;
+  --stack-tools-room: calc(9.5rem + 44px);
   padding-inline-end: var(--stack-tools-room);
   min-block-size: 2.25rem;
   flex-wrap: wrap;

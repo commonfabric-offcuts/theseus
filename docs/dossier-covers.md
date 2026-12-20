@@ -32,8 +32,8 @@ A cover holds its standing words, waits and payload. It can also hold actions an
   to the waiting reader’s own message. Send that reader an Ask instead.
 - **Actions**. A cover writer can replace the ordered list of up to four
   actions with `aim-next cover ROOT --actions FILE`. The file contains a
-  JSON array such as
-  `[{"id":"check","text":"Check the draft","owner":"agent-a","risky":"This sends the draft to the team."}]`.
+  [JSON array of definitions](agent-cli.md#cover-actions). For example,
+  `[{"id":"share","text":"Send the draft","owner":"agent-b","risky":"This emails the draft to everyone on the review list."}]`.
   An action ID is unique on this cover and has up to 64 letters or digits
   in ASCII, dots, hyphens or underscores, starting with a letter or digit.
   The owner must be an enabled agent ID. The label (`text`, up to 80
@@ -362,8 +362,10 @@ drops its state from the current cover. Reusing it later starts fresh.
 `action.run` targets the dossier root (`message_id`), takes `action_id`
 and requires the `cover_revision` the reader saw. This binds a press to
 the exact definition, including any risk warning. Anyone who can say where
-the topic stands (`_may_say`) can run either kind of action. The client
-asks for confirmation before submitting a risky action.
+the topic stands (`_may_say`) can run an action. This includes topic
+managers, invited human outcome members, participants and people or agents
+who have written in the topic. The CLI shows `risky` on the cover read.
+Check the warning before issuing `action.run`, which runs without a prompt.
 
 Core posts a generated reply, `<name> ran: <text>`, addressed to the
 owner agent as a Tell, even when the owner runs it. The normal whisper
@@ -371,17 +373,23 @@ boundary still applies. An outside agent cannot record results, so Core
 refuses to dispatch to one. The reply and cover revision commit together.
 A Run notice leaves questions open and cannot be edited, removed or sent
 an update request. Core sets `open` to `{run_message_id, by, at_ms}`.
-Another press on that action gets `ACTION_RUNNING` until 3,600,000 ms
-have elapsed. At that boundary a new press can replace the silent run.
+Different actions can run concurrently. A second press on the same action
+at the current cover revision gets `ACTION_RUNNING` until 3,600,000 ms
+have elapsed. At one hour, **No result yet** means a new press can replace
+the open run. The original work may still finish. Core waits for an explicit
+result or another press.
 
 `action.result` targets the same root and takes `action_id`,
 `run_message_id`, `reply_message_id` and `outcome` (`done` or `failed`).
 Only the current action owner can record a result. The named message must
 be that agent's direct reply to that run, visible to the dossier's readers.
+See [handling a cover Run](agent-guide.md#handling-a-cover-run) for the
+reply and result commands.
 Core appends `{run_message_id, reply_message_id, reply_source, outcome, at_ms}`
 to `runs` in completion order and keeps the latest ten. The `reply_source`
 link (`{"kind": "message", "id": reply_message_id}`) projects the current
-summary and details without copying editable words onto the cover. A result clears only its own `open`. Core also remembers up to ten
+summary and details without copying editable words onto the cover.
+A result clears only its own `open`. Core also remembers up to ten
 unanswered, superseded run IDs per action so a late reply can be recorded
 once without closing its replacement. Removing the action drops these IDs.
 
@@ -390,17 +398,23 @@ revision. A run also returns its message receipt. Use the same operation
 ID to retry either command. Changes to run state preserve the content
 writer and any pending request for a cover update.
 
-On Web, Actions sits below the reader's waits and above Ask. Readers who
-can write see Run. For a risky action the second press confirms the warning,
-and Cancel or Escape returns to the original row. An open run replaces the
-status line for everyone. At one hour, No result yet links to that run
-and Run becomes available again.
+`aim-next cover ROOT` lists the retained results newest first.
 
-Done shows the reply's first line for an hour, then returns to the owner,
-the last three marks in completion order and the age of the latest result.
-The newest mark opens its run. Failed keeps Show why until another run
-starts. The explanation opens in place. Both result states link to the
-run message, and read the reply by ID from the cover's bounded history.
+On the Web cover, **Actions** appears below the reader’s waits and above
+**Ask**. Everyone who can read the cover sees the status. Readers who can
+write in the topic also see **Run**. For a risky action, **Run now?** shows
+the `risky` warning. Press **Run** again to confirm, or use **Cancel** or
+Escape to return to the original row.
+
+While the action is **Running**, another press cannot start a second run.
+After an hour without a result, **No result yet** appears and **Run** becomes
+available again. **Done** shows the first line of the owner’s reply for an
+hour, then returns to the owner, the last three marks in completion order
+and the age of the latest result. The newest mark opens its run. **Failed**
+keeps **Show why** available until the next run starts. It expands the
+reply in place. **Open the run** leads back to the notice.
+
+### Release charts and payloads
 
 The release chart writer can supply `chart_asks` alongside `stands`. Each
 entry names an item number, recipient actor ID and Ask message ID. Core keeps
@@ -484,7 +498,8 @@ tells everyone who reads the dossier, as any act about a message does.
 ## For agents
 
 `aim-next cover MESSAGE` prints the cover of the dossier MESSAGE is in. With
-`--stands`, `--waits TEXT --default TEXT`, `--hero-from MESSAGE`, `--no-hero`, `--payload TEXT --from MESSAGE`
+`--stands`, `--waits TEXT --default TEXT`, [`--actions FILE` or `--no-actions`](agent-cli.md#cover-actions),
+`--hero-from MESSAGE`, `--no-hero`, `--payload TEXT --from MESSAGE`
 (with `--link` and `--kind`), `--no-waits` or `--no-payload` it writes those
 fields ([agent-cli.md](agent-cli.md)). When to write the cover is in
 [agent-guide.md](agent-guide.md), "Keeping a dossier's cover".

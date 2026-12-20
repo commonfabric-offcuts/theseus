@@ -266,7 +266,11 @@ export class MessageMenu {
       if (!this.entryOf(at) && !this.ownsControls(at) && !at?.closest?.('dialog')) this.light(null);
     });
     doc.addEventListener('focusin', event => {
-      const entry = this.entryOf(event.target), reverse = reverseTab;
+      // The corner buttons are siblings of the message, but focusing one
+      // still selects its own notice (including focus restored after a save).
+      const corner = event.target.closest?.('.notice-actions');
+      const entry = this.entryOf(event.target) ?? corner?.parentElement?.querySelector(':scope > [data-id]');
+      const reverse = reverseTab;
       reverseTab = null;
       if (focusedDossier(host, event.target)) this.light(null);
       else if (entry && entry !== this.lit) this.light(entry);
@@ -277,7 +281,12 @@ export class MessageMenu {
       // A Copy button after it in the message lives outside native tab order.
       if (reverse && !reverse.defaultPrevented && entry && this.entryOf(reverse.target) !== entry) {
         const card = cardIn(entry);
-        if (card.contains(event.target)) {
+        if (entry.parentElement?.dataset?.noticeCard !== undefined) {
+          // Backward entry lands on ⋯ in Chromium and can skip buttons
+          // entirely in WebKit. Lighting the card reveals its final controls.
+          const last = inlineStops(card).at(-1) ?? this.moreFor(entry);
+          if (last && last !== event.target) focusStop(last);
+        } else if (card.contains(event.target)) {
           const last = inlineStops(card).at(-1);
           if (feedFence(last)) focusStop(last);
         }
@@ -398,7 +407,7 @@ export class MessageMenu {
       if (this.lit) this.paintBar();
     });
     for (const surface of [host, cardLayer].filter(Boolean)) {
-      refresh.observe(surface, { subtree: true, attributes: true, attributeFilter: ['data-head-open', 'data-single', 'data-earlier', ...redrawTools] });
+      refresh.observe(surface, { subtree: true, attributes: true, attributeFilter: ['data-head-open', 'data-single', 'data-earlier', 'data-notice-card', ...redrawTools] });
     }
   }
   buildBar() {
@@ -445,7 +454,7 @@ export class MessageMenu {
     return this.cardLayer?.contains(at) || this.cardLayer?.contains(this.lit) ? this.cardLayer : this.host;
   }
   // A dossier's title bar glyphs are its controls too (reply-stacks.mjs): pressing or focusing one keeps the light.
-  ownsControls(target) { return this.bar.contains(target) || Boolean(target?.closest?.('.message-menu-list, .stack-tools, .emoji-picker')); }
+  ownsControls(target) { return this.bar.contains(target) || Boolean(target?.closest?.('.message-menu-list, .stack-tools, .notice-actions, .emoji-picker')); }
   // The entries on show, in the page's order; a stack's folded replies are not.
   entries() {
     return navigationStops(this.host);
@@ -460,6 +469,7 @@ export class MessageMenu {
   }
   bylineTools(entry) {
     const section = entry?.parentElement;
+    if (section?.dataset?.noticeCard !== undefined) return section.querySelector(':scope > .notice-actions');
     return section?.dataset?.unframed === 'true' ? section.querySelector(':scope > .stack-tools') : null;
   }
   dossierControlTarget(event, code) {
@@ -542,7 +552,16 @@ export class MessageMenu {
   paintBar() {
     if (preparedDossierOf(this.lit)) { this.light(null); return; }
     const item = this.lit && this.item(this.lit.dataset.id);
-    if (!item || this.barless()) {
+    const barless = !item || this.barless();
+    const notice = this.lit?.parentElement?.dataset?.noticeCard !== undefined;
+    if (barless || notice) {
+      // A notice still has inline tools and a preview, even though its
+      // corner group replaces the floating bar.
+      if (!barless) {
+        const card = cardIn(this.lit);
+        if (item.preview && !card.hidden) this.expand(card, item);
+        this.paintCardTools(card, this.cardToolState(card, item));
+      }
       this.bar.hidden = true;
       // A fold from another client can remove the button its menu opened on.
       if (open?.anchor === this.buttons.more) {
@@ -943,7 +962,7 @@ export class MessageMenu {
   // dossier handler. With no outline use the existing current-page pencil.
   returnKey(event) {
     if (open || event.target.matches?.('[data-agent-day-reply], .card-star[aria-disabled=true], .stack-star[aria-disabled=true]') ||
-        event.target.closest?.('.message-emoji, .emoji-picker, .message-card-reply, [data-card-tool]')) return false;
+        event.target.closest?.('.message-emoji, .emoji-picker, .message-card-reply, [data-card-tool], .notice-actions')) return false;
     // Engines can turn :focus-visible on as Enter begins. A pointer-opened
     // drawer's stale focus had no ring before that key; it cannot acquire
     // ownership from the very Return being resolved. Tab/arrows still do.
@@ -1118,9 +1137,20 @@ export class MessageMenu {
     const order = [folded, star, ...(this.bar.hidden ? [] : Object.values(this.buttons))];
     if (byline) order.splice(2, order.length - 2, ...byline.querySelectorAll('button'));
     order.splice(0, order.length, ...order.filter(each => each && !each.hidden && each.getClientRects().length));
+    // A pending placement can disable Dossier or Archive. Neither can
+    // accept focus while disabled, so skip them on the way to and from ⋯.
+    const notice = byline?.classList.contains('notice-actions');
+    if (notice)
+      order.splice(0, order.length, ...order.filter(button => !button.disabled));
     if (!order.length) return;
     const inline = inlineStops(card);
     const index = order.indexOf(at), position = inline.indexOf(at);
+    if (notice && !event.shiftKey && (inline.length ? position === inline.length - 1 : index === order.length - 1)) {
+      // The corner group comes after the card in the DOM. Resume native
+      // Tab there so it passes the already visited buttons exactly once.
+      order.at(-1).focus({ preventScroll: true });
+      return;
+    }
     if (event.shiftKey && position === 0) { event.preventDefault(); focusStop(order.at(-1)); }
     else if (position >= 0 && inline[position + (event.shiftKey ? -1 : 1)]) {
       event.preventDefault(); focusStop(inline[position + (event.shiftKey ? -1 : 1)]);
@@ -1344,6 +1374,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   root.addEventListener('keydown', keys);
   root.addEventListener('click', event => event.stopPropagation());
   doc.addEventListener('scroll', scrolled, true);
+  let noticeWatch;
   const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons.find(button => button.dataset.menuKey === select.key), settle(confirmed, words = '') {
     if (open !== menu || !foot) return;
     if (confirmed) {
@@ -1367,6 +1398,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     }
     foot.textContent = words;
   }, close(restore) {
+    noticeWatch?.disconnect();
     dismissal();
     for (const row of swatches.values()) row.close();
     doc.removeEventListener('scroll', scrolled, true);
@@ -1376,6 +1408,23 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     if (restore && anchor.isConnected !== false) anchor.focus({ preventScroll: true });
   } };
   open = menu;
+  // Live replies can promote a notice while its menu is open, even on a
+  // phone where scrolling does not dismiss the sheet. Watch only this menu.
+  const notice = anchor.closest?.('.notice-actions')?.closest('[data-notice-card]');
+  const list = notice?.parentElement;
+  if (list) {
+    noticeWatch = new win.MutationObserver(() => {
+      if (anchor.isConnected && notice.dataset.noticeCard !== undefined && notice.contains(anchor)) return;
+      const focused = root.contains(doc.activeElement);
+      menu.close(false);
+      if (focused && list.isConnected) {
+        const card = cardIn(notice.querySelector(':scope > [data-id]'));
+        const target = card?.getClientRects().length ? card : navigationStops(list)[0];
+        target?.focus({ preventScroll: true });
+      }
+    });
+    noticeWatch.observe(list, { subtree: true, childList: true, attributeFilter: ['data-notice-card'] });
+  }
   if (markExpanded) anchor.setAttribute?.('aria-expanded', 'true');
   // Inside the Reader's dialog it belongs to the dialog's layer; elsewhere, to the page.
   (anchor.closest?.('dialog[open]') ?? doc.body).append(root);
