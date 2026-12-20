@@ -588,7 +588,10 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
   ✕ Close is the last control in the dossier tools and on the message hover
   bar, with or without a star. It is also available in the dossier's ⋯ menu.
-  On the Notices page, Dossier closes just that notice into Dossiers.
+  On the Notices page, each card has Dossier, Archive and ⋯ in its corner.
+  The card lights without a floating toolbar. Open ⋯ for the message menu
+  with a click, a tap or the keyboard. 👍 and Reply stay below the post.
+  Dossier closes just that notice into Dossiers.
   Archive moves it straight to Archived and offers Undo, even after you
   clear the last notice. Remove a notice’s star first if you want to archive
   it individually. While Archive is pending, that notice’s star is disabled.

@@ -398,7 +398,7 @@ export class MessageMenu {
       if (this.lit) this.paintBar();
     });
     for (const surface of [host, cardLayer].filter(Boolean)) {
-      refresh.observe(surface, { subtree: true, attributes: true, attributeFilter: ['data-head-open', 'data-single', 'data-earlier', ...redrawTools] });
+      refresh.observe(surface, { subtree: true, attributes: true, attributeFilter: ['data-head-open', 'data-single', 'data-earlier', 'data-notice-card', ...redrawTools] });
     }
   }
   buildBar() {
@@ -445,7 +445,7 @@ export class MessageMenu {
     return this.cardLayer?.contains(at) || this.cardLayer?.contains(this.lit) ? this.cardLayer : this.host;
   }
   // A dossier's title bar glyphs are its controls too (reply-stacks.mjs): pressing or focusing one keeps the light.
-  ownsControls(target) { return this.bar.contains(target) || Boolean(target?.closest?.('.message-menu-list, .stack-tools, .emoji-picker')); }
+  ownsControls(target) { return this.bar.contains(target) || Boolean(target?.closest?.('.message-menu-list, .stack-tools, .notice-actions, .emoji-picker')); }
   // The entries on show, in the page's order; a stack's folded replies are not.
   entries() {
     return navigationStops(this.host);
@@ -460,6 +460,7 @@ export class MessageMenu {
   }
   bylineTools(entry) {
     const section = entry?.parentElement;
+    if (section?.dataset?.noticeCard !== undefined) return section.querySelector(':scope > .notice-actions');
     return section?.dataset?.unframed === 'true' ? section.querySelector(':scope > .stack-tools') : null;
   }
   dossierControlTarget(event, code) {
@@ -563,6 +564,12 @@ export class MessageMenu {
       return;
     }
     if (item.preview && !card.hidden) this.expand(card, item);
+    // Notice cards keep their normal light, inline actions and reading keys.
+    // The corner menu is their only toolbar, even on touch.
+    if (this.lit.parentElement?.dataset?.noticeCard !== undefined) {
+      this.bar.hidden = true;
+      return;
+    }
     this.paintCardTools(card, this.cardToolState(card, item));
     // The shared menu owns whether Edit exists. Recheck it before deciding
     // where the controls can appear, including on a pressed stale action.
@@ -943,7 +950,7 @@ export class MessageMenu {
   // dossier handler. With no outline use the existing current-page pencil.
   returnKey(event) {
     if (open || event.target.matches?.('[data-agent-day-reply], .card-star[aria-disabled=true], .stack-star[aria-disabled=true]') ||
-        event.target.closest?.('.message-emoji, .emoji-picker, .message-card-reply, [data-card-tool]')) return false;
+        event.target.closest?.('.message-emoji, .emoji-picker, .message-card-reply, [data-card-tool], .notice-actions')) return false;
     // Engines can turn :focus-visible on as Enter begins. A pointer-opened
     // drawer's stale focus had no ring before that key; it cannot acquire
     // ownership from the very Return being resolved. Tab/arrows still do.
@@ -1118,6 +1125,10 @@ export class MessageMenu {
     const order = [folded, star, ...(this.bar.hidden ? [] : Object.values(this.buttons))];
     if (byline) order.splice(2, order.length - 2, ...byline.querySelectorAll('button'));
     order.splice(0, order.length, ...order.filter(each => each && !each.hidden && each.getClientRects().length));
+    // A pending placement can disable Dossier or Archive. Neither can
+    // accept focus while disabled, so skip them on the way to and from ⋯.
+    if (byline?.classList.contains('notice-actions'))
+      order.splice(0, order.length, ...order.filter(button => !button.disabled));
     if (!order.length) return;
     const inline = inlineStops(card);
     const index = order.indexOf(at), position = inline.indexOf(at);

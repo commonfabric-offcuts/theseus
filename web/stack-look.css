@@ -3176,8 +3176,19 @@ main:has(#messages[data-notices-page]) .new-above,
   font-size: .875rem;
   font-weight: 600;
 }
+.notice-actions [data-tool=menu] {
+  inline-size: 44px;
+  font-size: 1.125rem;
+}
+.notice-actions [data-tool=menu].said {
+  padding-inline: 0;
+  white-space: normal;
+  font-size: .75rem;
+  line-height: 1.2;
+  color: var(--accent);
+}
 #messages[data-notices-page] > .reply-stack[data-notice-card] .message-author {
-  --stack-tools-room: 9rem;
+  --stack-tools-room: calc(9.5rem + 44px);
   padding-inline-end: var(--stack-tools-room);
   min-block-size: 2.25rem;
   flex-wrap: wrap;

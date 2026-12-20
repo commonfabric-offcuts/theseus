@@ -9426,6 +9426,13 @@ async function openDockNotices({ restorePrevious = true, serial = ++landingSeria
     // retry. Never start a second batch against a still-pending notice.
     const page = feed.archivingNotice ?? { requests: new Map(), topicId: paging.topicId, authority };
     feed.noticePage = Object.assign(page, { roots, header, detail, previous, lastCard: false,
+      more: (root, anchor) => {
+        if (feed !== stackFeed || feed.noticePage !== page || !anchor.isConnected) return;
+        const item = feed.messages().get(root), entry = messageEntries.get(root);
+        if (!item || !entry?.isConnected) return;
+        menu.light(entry);
+        openMessageMore(item, anchor);
+      },
       // A card loses its star optimistically. Wait for its placement to catch up.
       awaitingUnstar: root => !feed.state.starred.has(root) &&
         (feed.pending.get(root)?.some(mark => mark.starred === false) || dock.unfiltered.items.get(root)?.starred),
