@@ -287,7 +287,8 @@ try {
         if (phone) await press(choice('After activity'));
         else {
           await page.keyboard.press('ArrowDown');
-          assert.ok(await choice('After activity').evaluate(el => el === document.activeElement));
+          // A live cadence read may replace the menu while restoring the focused choice.
+          await choice('After activity').and(page.locator(':focus')).waitFor();
           await page.keyboard.press('Enter');
         }
         await card.getByRole('button', { name: /After activity · hourly/ }).waitFor();
