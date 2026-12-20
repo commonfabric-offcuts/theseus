@@ -24,9 +24,10 @@ function luminance(color) {
 }
 
 const paper = 'rgb(247, 244, 238)', panel = 'rgb(255, 253, 248)', line = 'rgb(214, 208, 196)';
-const hover = 'rgb(236, 231, 220)', current = 'rgb(233, 227, 213)';
+const current = 'rgb(233, 227, 213)';
 
 async function inspect(browser, origin, conversation, look, colorScheme, phone = false) {
+  const hover = colorScheme === 'light' ? 'rgb(235, 235, 231)' : 'rgb(236, 231, 220)';
   const name = [look || 'bookends', colorScheme, phone ? 'phone' : 'desktop'].join('-');
   const report = readings[name] = {};
   const context = await browser.newContext({ colorScheme, reducedMotion: 'reduce', deviceScaleFactor: 2,
