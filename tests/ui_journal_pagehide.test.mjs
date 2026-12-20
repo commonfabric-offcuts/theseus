@@ -214,11 +214,9 @@ for (const [cut, picture] of [['prepared', false], ['prepared', true], ['busy', 
     const { EditorRegistry } = await import('../web/app-session.mjs');
     const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--media']);
     const { control, exit, errors } = fixtureControl(child);
-    const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), rows = new Map(), hints = new Map();
-    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: fakeLocks() } });
-    globalThis.indexedDB = rowDatabase(rows);
+    const hints = new Map();
+    journalEnvironment(t);
     t.after(async () => {
-      Object.defineProperty(globalThis, 'navigator', saved); delete globalThis.indexedDB;
       child.stdin.end(); assert.equal((await exit).code, 0, errors());
     });
     const facts = await control({ method: 'ready' }), source = facts.sources[0];
