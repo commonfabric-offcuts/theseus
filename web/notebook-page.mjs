@@ -3,7 +3,7 @@ import { revealSelection } from './reveal.mjs';
 import { CardTextProjection, cardTextValue } from './notebook-card-text.mjs';
 import { stripDetails } from './card-details.mjs';
 import { pageLink } from './links.mjs';
-import { copyText, sayOn, unsay } from './message-menu.mjs';
+import { copyText, copyToast } from './message-menu.mjs';
 import { showGlyph } from './glyphs.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
 import { copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
@@ -34,7 +34,7 @@ function refuseUnavailableWriting(page) {
   return true;
 }
 
-export function notebookMenuItems(page,{rail=false,say=rail?null:page.more}={}) {
+export function notebookMenuItems(page,{rail=false}={}) {
     const w=page.writing,state=w?.pageState;
     if(!state)return [];
     if(w.deleted)return state.reader_may_delete?[{key:'restore',label:'Undo delete',glyph:'undo',act:()=>page.pageAction('memory.delete',{deleted:false})}]:[];
@@ -47,7 +47,7 @@ export function notebookMenuItems(page,{rail=false,say=rail?null:page.more}={}) 
       {key:'star',place:'mark',label:state.starred?'Unstar':'Star',glyph:state.starred?'starred':'star',checked:Boolean(state.starred),act:()=>page.pageAction('memory.star',{starred:!state.starred})},
       {key:'draft',place:'mark',label:'Private draft',glyph:'lock',checked:page.drafted(),disabled:!canWrite(),act:()=>{if(canWrite())page.markDraft(!page.drafted());}},
       {key:'copy',place:'mark',label:'Copy link',glyph:'link',act:()=>page.copyLink()},
-      ...(page.copyWordsItem?[page.copyWordsItem({say})]:[]),
+      ...(page.copyWordsItem?[page.copyWordsItem()]:[]),
       {key:'text',place:'view',label:'Text',glyph:'text',checked:page.mode==='text',act:()=>page.switchView('text')},
       {key:'cards',place:'view',label:'Cards',glyph:'stack',checked:page.mode==='cards',act:()=>page.switchView('cards')},
       ...['topic','dossier'].map(kind=>({key:'start-'+kind,place:'start',label:kind==='topic'?'Topic':'Dossier',ariaLabel:kind==='topic'?'Start a topic from this page':'Start a new dossier from this page',glyph:kind==='topic'?'topic':'pencil',act:()=>page.startNew(kind)})),
@@ -188,7 +188,7 @@ export class NotebookPage extends DeckPage {
     this.drawView();
   }
   openPageMenu(at=null) {
-    const menu=openNotebookMenu({anchor:this.more,at,items:this.menuItems({say:at?null:this.more}),label:'This page',sheet:true,doc:this.doc});
+    const menu=openNotebookMenu({anchor:this.more,at,items:this.menuItems(),label:'This page',sheet:true,doc:this.doc});
     this.listening.signal.addEventListener('abort',()=>menu?.close(false),{once:true});
     return menu;
   }
@@ -744,16 +744,12 @@ export class NotebookPage extends DeckPage {
     };
     const copy=button('notebook-card-copy','Copy card text');
     showGlyph(copy,'copy',this.doc);
-    const receipt = this.node('span', 'notebook-card-copy-receipt');
-    receipt.setAttribute('aria-hidden', 'true');
-    copy.append(receipt);
     let copying = false;
     copy.onclick = async event => {
       event.preventDefault();
       event.stopPropagation();
       if (copying) return;
       copying = true;
-      const status = this.cardCopyLiveStatus();
       const attempt = this.cardCopyAttempt = (this.cardCopyAttempt ?? 0) + 1;
       let copied = false;
       try {
@@ -761,30 +757,7 @@ export class NotebookPage extends DeckPage {
       } catch { /* A failed copy uses the same short receipt as a refused write. */ }
       finally { copying = false; }
       if (this.listening.signal.aborted || this.mode === 'text' || attempt !== this.cardCopyAttempt || this.cardAt(ref) < 0) return;
-      const words = copied ? 'Text copied' : 'Could not copy';
-      let onButton = copy.isConnected && this.cardCopyAnchorVisible(copy);
-      if (onButton) {
-        receipt.classList.remove('below');
-        sayOn(receipt, words, this.doc, { dismissOnResize: true });
-        const sheet = copy.closest('.notebook-sheet-page')?.getBoundingClientRect();
-        const win = this.doc.defaultView;
-        const viewport = win?.visualViewport;
-        const viewportTop = viewport?.offsetTop ?? 0;
-        const viewportLeft = viewport?.offsetLeft ?? 0;
-        const top = Math.max(viewportTop, sheet?.top ?? viewportTop);
-        const bottom = Math.min(viewport ? viewportTop + viewport.height : win?.innerHeight ?? Infinity, sheet?.bottom ?? Infinity);
-        const left = Math.max(viewportLeft, sheet?.left ?? viewportLeft);
-        const right = Math.min(viewport ? viewportLeft + viewport.width : win?.innerWidth ?? Infinity, sheet?.right ?? Infinity);
-        // Keep the label beside the button when the sheet clips the space above it.
-        if (receipt.getBoundingClientRect().top < top) receipt.classList.add('below');
-        const box = receipt.getBoundingClientRect();
-        if (box.top < top || box.bottom > bottom || box.left < left || box.right > right) {
-          unsay(receipt);
-          onButton = false;
-        }
-      }
-      status.classList.toggle('sr-only', onButton);
-      status.textContent = words + '.';
+      copyToast(this.doc, copied, 'Text copied');
     };
     const add=button('notebook-card-add','Add child card');
     add.dataset.text='+';
@@ -1024,7 +997,7 @@ export class NotebookPage extends DeckPage {
     this.revisionShown();
     putBack();
   }
-  copyWordsItem({say, selected = this.selected, notice = words => this.say(words)} = {}) {
+  copyWordsItem({selected = this.selected} = {}) {
     const w = this.writing, mode = this.mode;
     const body = mode === 'cards' ? this.previewBody() : w?.value?.body ?? '';
     const cards = mode === 'cards' && Boolean(selected?.size);
@@ -1032,7 +1005,7 @@ export class NotebookPage extends DeckPage {
     const current = () => this.writing === w && !w?.closed && !w?.deleted && !this.unavailable && !this.detached &&
       !this.listening.signal.aborted && this.menuCurrent?.() !== false;
     const choice = copyWordsChoice({ cards, empty: !hasClipboardWords(body), contents: () => notebookClipboard(body, mode, picks, this.doc),
-      say, current, doc: this.doc, status: notice });
+      current, doc: this.doc });
     return { ...choice, key: 'copy-text' };
   }
   menuItems(options) { return notebookMenuItems(this,options); }
@@ -1045,7 +1018,9 @@ export class NotebookPage extends DeckPage {
     const copied=await copyText(link);
     if(this.writing!==w||w.closed||this.copySerial!==serial)return;
     this.copyNotice?.remove();
-    this.copyNotice=this.node('p','',copied?'Link copied.':`Could not copy. Select this link and use Copy: ${link}`);
+    copyToast(this.doc, copied);
+    if(copied)return;
+    this.copyNotice=this.node('p','',`Could not copy. Select this link and use Copy: ${link}`);
     // Do not replace a deletion, failed action or recovery control with this receipt.
     this.pageNotice.append(this.copyNotice);
   }
