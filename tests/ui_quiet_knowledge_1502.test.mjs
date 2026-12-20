@@ -134,3 +134,36 @@ test('a resize keeps Retry wikis available until the read succeeds, then folds t
   assert.equal(panel.wikiRows.children[2].hidden, false);
   assert.equal(reads, 2);
 });
+
+test('More wikis shows the next page in one press when the first fits, and focuses its first tile', async () => {
+  const panel = home(true);
+  panel.wikiSlots = 4;
+  const cursor = ['t', 'three'];
+  panel.read = async (_name, args) => args.cursor
+    ? { workspace_id: 'work', items: [wiki('four', 'Boats'), wiki('five', 'Ferries')] }
+    : { ...page, workspace_id: 'work', wiki_count: 5, next_cursor: cursor };
+  await panel.loadWikis();
+  assert.equal(panel.wikiRows.children.filter(row => !row.hidden).length, 3);
+  assert.equal(panel.wikiMore.hidden, false);
+  panel.wikiMore.focus();
+  await panel.wikiMore.onclick();
+  assert.equal(panel.wikiRows.children.filter(row => !row.hidden).length, 5);
+  assert.equal(panel.wikiMore.hidden, true);
+  assert.equal(panel.doc.activeElement?.dataset.wikiId, 'four');
+  assert.equal(panel.newWikiButton.hidden, false);
+});
+
+test('loading the last wiki page respects focus moved to another control during the read', async () => {
+  const panel = home(true);
+  panel.wikiSlots = 4;
+  panel.read = async (_name, args) => {
+    if (!args.cursor) return { ...page, workspace_id: 'work', wiki_count: 4, next_cursor: ['t', 'three'] };
+    panel.newWikiButton.focus();
+    return { workspace_id: 'work', items: [wiki('four', 'Boats')] };
+  };
+  await panel.loadWikis();
+  panel.wikiMore.focus();
+  await panel.wikiMore.onclick();
+  assert.equal(panel.wikiRows.children[3].hidden, false);
+  assert.equal(panel.doc.activeElement, panel.newWikiButton);
+});

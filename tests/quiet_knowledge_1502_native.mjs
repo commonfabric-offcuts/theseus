@@ -37,6 +37,34 @@ function bounds(home) {
   };
 }
 
+// Request a short real page so the first page fits even before More is used.
+async function checkCursor(origin, topic, outcome) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(6000);
+  const view = outcome ? 'outcome_knowledge_wikis' : 'knowledge_wikis';
+  const count = outcome ? 4 : 3;
+  try {
+    await page.route('**/api/view', route => {
+      const request = route.request().postDataJSON();
+      if (request?.name !== view) return route.continue();
+      return route.continue({ postData: JSON.stringify({ ...request, args: { ...request.args, limit: count - 1 } }) });
+    });
+    await page.goto(origin + '/?topic=' + topic);
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.getByRole('tab', { name: /^Knowledge/ }).click();
+    const shelf = page.getByRole('navigation', { name: 'Wikis' });
+    const more = shelf.getByRole('button', { name: 'More wikis' });
+    const visible = shelf.locator('.topic-wiki-choice:visible');
+    await more.waitFor();
+    assert.equal(await visible.count(), count - 1);
+    await more.press('Enter');
+    await visible.nth(count - 1).waitFor();
+    assert.equal(await more.isVisible(), false);
+    assert.ok(await visible.last().evaluate(el => el === document.activeElement));
+    console.log(engine, view, 'last page visible and focused in one press');
+  } finally { await page.close(); }
+}
+
 async function checkShelf(origin, size) {
   const topic = 'quiet-shelf-' + size;
   const [created] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Shelf ' + size }] });
@@ -182,7 +210,11 @@ try {
       throw error;
     } finally { await page.close(); }
   }
-  if (!before) for (const size of [0, 1, 15]) await checkShelf(origin, size);
+  if (!before) {
+    await checkCursor(origin, 't1', false);
+    await checkCursor(origin, seed.conversation, true);
+    for (const size of [0, 1, 15]) await checkShelf(origin, size);
+  }
 } finally {
   await browser?.close();
   fixture.stdin.end();

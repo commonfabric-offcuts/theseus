@@ -180,8 +180,9 @@ export class TopicKnowledge {
       this.shelfObserver = new Observer(([entry]) => {
         if (!entry.contentRect.width || this.wikisExpanded) return;
         const style = this.doc.defaultView.getComputedStyle(wikiGrid);
-        const slots = style.gridTemplateColumns.split(' ').length * Number(style.getPropertyValue('--wiki-rows'));
-        if (this.wikiSlots === slots) return;
+        const columns = style.gridTemplateColumns.trim().split(/\s+/).filter(Boolean);
+        const slots = columns.length * Number(style.getPropertyValue('--wiki-rows'));
+        if (!Number.isFinite(slots) || slots < 1 || this.wikiSlots === slots) return;
         this.wikiSlots = slots;
         this.fitWikis();
       });
@@ -394,6 +395,7 @@ export class TopicKnowledge {
     if (this.loadingWikis) {
       return read ? this.loadingWikis.then(() => this.active() && this.loadWikis(cursor, read)) : this.loadingWikis;
     }
+    const moreFocused = this.doc.activeElement === this.wikiMore;
     this.wikiMore.disabled = true;
     const work = async () => {
       try {
@@ -421,8 +423,12 @@ export class TopicKnowledge {
           if (!cursor && wiki.id !== focused && this.wikiRows.children[index]?.hidden) open.hidden = true;
           return open;
         });
-        if (cursor) this.wikiRows.append(...rows);
-        else if (replaceChanged(this.wikiRows, rows)) {
+        if (cursor) {
+          // A full first page may have fit without a local fold. Show the
+          // requested page immediately even in that case.
+          this.wikisExpanded = true;
+          this.wikiRows.append(...rows);
+        } else if (replaceChanged(this.wikiRows, rows)) {
           rows.find(row => row.dataset.wikiId === focused)?.focus({ preventScroll: true });
         }
         this.wikiCursor = answer.next_cursor;
@@ -435,6 +441,9 @@ export class TopicKnowledge {
         if (!this.outcome) this.paintTell(answer);
         this.paintSummary();
         this.paintHomeView();
+        // Disabling More during the read may have returned focus to the body.
+        if (cursor && moreFocused && this.wikiMore.hidden &&
+            (this.doc.activeElement === this.wikiMore || this.doc.activeElement === this.doc.body)) rows[0]?.focus();
       } catch (error) {
         if (!this.active()) return;
         if (error.details?.error?.code === 'FORBIDDEN') {
