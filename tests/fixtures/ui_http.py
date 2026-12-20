@@ -2589,6 +2589,11 @@ def main():
                                 db.row_factory = sqlite3.Row
                                 acts = current_acts(db, request["sender"], [request["message_id"]]).get(request["message_id"], {})
                             expected = {key: acts.get(key, 0) for key in ("name_revision", "cover_revision")}
+                        elif request["kind"] == "action.run":
+                            cover = store().view(request["sender"], "dossier_cover", {"message_id": request["message_id"]})
+                            expected = {"cover_revision": cover["cover_revision"]}
+                        elif request["kind"] == "action.result":
+                            expected = {}
                         elif request["kind"] == "stack.tag":
                             sender = request["sender"]
                             topic = store().view(sender, "topic", {"topic_id": request["topic_id"]})["topic"]

@@ -202,6 +202,7 @@ COMMANDS = {
     "stack.aside": "_command_stack_aside", "stack.place": "_command_stack_place", "stack.level": "_command_stack_level", "stack.name": "_command_stack_name", "stack.join": "_command_stack_join",
     "stack.trash": "_command_stack_act", "stack.tag": "_command_stack_tag", "stack.batch": "_command_stack_batch",
     "stack.batch_undo": "_command_stack_batch_undo", "stack.hide": "_command_stack_hide",
+    "action.run": "_command_action_run", "action.result": "_command_action_result",
     "stack.cover": "_command_stack_cover", "stack.move": "_command_stack_move",
     "cover_trial.set": "_command_cover_trial_set",
     "dossier_wake.set": "_command_dossier_wake_set",
@@ -279,6 +280,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "stack.place": {"place_revision"}, "stack.level": {"level_revision"}, "stack.name": {"name_revision"}, "stack.join": {"join_revision"},
             "stack.trash": {"trash_revision"}, "stack.tag": {"tag_revision"}, "stack.batch": set(),
             "stack.batch_undo": set(), "stack.hide": set(),
+            "action.run": {"cover_revision"}, "action.result": set(),
             "stack.cover": {"cover_revision"}, "stack.cover_refresh": {"cover_revision"},
             "stack.birth": {"name_revision", "cover_revision"},
             "stack.move": {"move_revision", "source_topic_id"},
@@ -386,6 +388,7 @@ REQUIRED_EXPECTED["pipeline.release_group_offer"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_group_merge_gate"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_group_record"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_plan_choose"] = "release_plan_revision"
+REQUIRED_EXPECTED["action.run"] = "cover_revision"
 REQUIRED_EXPECTED["stack.birth"] = "name_revision"
 REQUIRED_EXPECTED["schedule.save"] = "schedule_revision"
 REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
@@ -481,9 +484,9 @@ VIEWS = {
     "topic_pulse": {"topic_id"},
     "outcome_pulse": {"workspace_id"},
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "dismissed_answers"},
-    "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
+    "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "include_dossier_title", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_dossiers": {"topic_id", "cursor", "through", "limit", "dismissed_answers"}, "topic_dossier_counts": {"topic_id", "window", "dismissed_answers"},
-    "topic_open_dossiers": {"topic_id", "cursor", "limit", "one_dossier", "include_notices"},
+    "topic_open_dossiers": {"topic_id", "cursor", "limit", "one_dossier", "include_notices", "include_moving"},
     "dossier_oldest_unread": {"topic_id", "root_id"},
     "topic_links": {"topic_id", "cursor", "limit"},
     "topic_images": {"topic_id", "limit", "include_pdfs", "include_files"},
@@ -682,6 +685,12 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "read_marks is true or false")
     if "one_dossier" in args and type(args["one_dossier"]) is not bool:
         raise Refusal("INVALID_ARGUMENT", "one_dossier is true or false")
+    if "include_dossier_title" in args and (type(args["include_dossier_title"]) is not bool or
+            args.get("message_ids") is None):
+        raise Refusal("INVALID_ARGUMENT", "include_dossier_title is a boolean for named messages")
+    if "include_moving" in args and (type(args["include_moving"]) is not bool or
+            args["include_moving"] and ("cursor" in args or args.get("one_dossier") or not args.get("include_notices"))):
+        raise Refusal("INVALID_ARGUMENT", "include_moving is for the first Feed page with notices")
     if "include_notices" in args and type(args["include_notices"]) is not bool:
         raise Refusal("INVALID_ARGUMENT", "include_notices is true or false")
     if name == "topic_messages" and "dossier_branch" in args:

@@ -192,7 +192,9 @@ waits and messages. It sends no deliveries and leaves activity alone.
 Send `topic.pulse` with target `{topic_id}`, `expected.pulse_revision`
 (zero for the first write) and arguments `{headline, moves}`. The headline
 is one nonempty line of at most 140 Unicode characters and one sentence.
-Final punctuation is optional. The ordered list of up to three moves
+Final punctuation is optional. Leave counts of open questions and waits
+out of the headline. The status line shows the reader’s current count.
+The ordered list of up to three moves
 defaults to empty. Each move is `{root_id, words}`, where the words occupy
 one nonempty line of at most 100 characters. The root must be a current
 public dossier opening in that topic. Even a whisper to the writer is
@@ -289,13 +291,26 @@ can change without a new summary revision.
   notice stays in place. Each entry gives `root_id`, visible `replies`,
   the latest visible message time `last_ms` (null if untimed), and the
   cover’s `now` text (null if absent). A held root has no detail entry.
-  The map matches by ID and keeps stage and unread for unmatched rows,
-  so neither the rail nor a separate request needs to count replies.
 
-In One dossier at a time, the Wheelhouse card shows Course between
-Waiting on you and Log. A dot marks a wait and the text names who can
-answer it. Open a step to bring its dossier to the center. Press the
-count of dossiers without a next step to open the Dock.
+The topic summary shows the headline, writer, time and 24-hour sparkline.
+Before the first write, Start requests a summary and the cadence opens
+the schedule for a reader who can change it. Read-only topics omit both
+controls. Questions and Moving are available even before the first write.
+
+The status line shows how many questions need the reader’s answer, or
+**All clear**. In both topic layouts, a question card shows the writer,
+time, question and available answers. **Reply…** opens a written reply to
+that question. **More** reads the individual message to show the explanation,
+links, attachments and a link to its dossier. **Less** closes the details.
+A summary refresh uses the viewer’s named waiting messages and keeps open
+details for unchanged questions without reading their full text again.
+Moving lists dossiers with unread news first, each with a dot, then other
+Working dossiers. Each group keeps Dossiers order. Show all reveals any
+titles beyond the first six. In Feed, a live refresh of an expanded list
+keeps up to 40 current titles open. If more remain, **+ N more** opens
+the complete list again. Only an explicit expansion loads continuation
+pages for Moving. The footer opens Dossiers and counts
+the other open dossiers, excluding closed stars and the Notices group.
 
 ### Outcome Wheelhouse
 

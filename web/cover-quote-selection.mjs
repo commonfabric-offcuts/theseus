@@ -24,19 +24,18 @@ const element = node => node?.nodeType === 1 ? node : node?.parentElement;
 const fieldNames = { stands: 'Where it stands', wait: 'Waiting', default: 'Default', payload: 'Payload', decision: 'Decided' };
 
 function yieldsToPassage(passage, control) {
-  if (control.matches('.cover-visual-more')) return control.previousElementSibling?.contains(passage);
-  const section = passage?.closest('details.cover-section');
-  return section?.open && control.matches('summary') && section.firstElementChild === control;
+  return control.matches('.cover-visual-more') && control.previousElementSibling?.contains(passage);
 }
 
 function selectionSection(words, range) {
+  if (words.dataset.coverPeekPart === 'section.how') return 'How';
   const field = fieldNames[words.dataset.coverQuotePart?.split('.')[0]];
   if (field && field !== fieldNames.stands) return field;
-  const label = words.closest('.cover-structured-section')?.querySelector('summary > .cover-section-label') ??
+  const label = words.closest('.cover-structured-section')?.querySelector('.cover-section-heading > .cover-section-label') ??
     words.closest('.cover-criterion')?.querySelector('.cover-label');
   if (label) return label.textContent;
   const section = element(range.commonAncestorContainer)?.closest('.cover-section');
-  const summary = section && words.contains(section) ? section.querySelector(':scope > summary') : null;
+  const summary = section && words.contains(section) ? section.querySelector(':scope > .cover-section-heading') : null;
   const heading = (summary?.querySelector(':scope > .md-heading') ?? summary)?.textContent.trim();
   const name = heading?.replace(/\s+/g, ' ') || field || fieldNames.stands;
   return Array.from(name).slice(0, 160).join('').trimEnd();
