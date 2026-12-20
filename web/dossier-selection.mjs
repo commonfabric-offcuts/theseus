@@ -14,7 +14,7 @@ const ROWS = [
 const ROW = ROWS.map(([selector]) => selector).join(', ');
 const COUNTERS = {
   open: '.things-sec[data-key=dossiers] .sum',
-  archived: '.archive-shelf-head .archive-shelf-count',
+  archived: '.shelf-archive-toggle .archive-shelf-count',
   notebook: '.things-sec[data-key=notebook] .sum',
   images: '.things-sec[data-key=images] .sum',
   previews: '.things-sec[data-key=previews] .sum',

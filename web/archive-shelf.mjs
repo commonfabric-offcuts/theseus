@@ -9,17 +9,13 @@ import { markDoneMenuItem } from './stack-menu-items.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { archiveOrder, dossierOf, keyOf, positionOf } from './stack-order.mjs';
 import { keyAction } from './pane-keys.mjs';
+import { archivedView, shelfFold, AUTO_LIST } from './archive-controls.mjs';
 import { ArchiveTrash } from './archive-trash.mjs';
-import { DossierTagPanel, noTagMatches, tagPanelRows } from './dossier-tag-panel.mjs';
+import { DossierTagPanel, noTagMatches } from './dossier-tag-panel.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { flashKeptRow, phoneRailSelection } from './dossier-selection.mjs';
 import { scrollPadding } from './reveal.mjs';
 
-const VIEW_KEY = 'theseus-archive-view', AUTO_LIST = 18;
-// Grid: four replicas; List: three rows, each a dot and a line, as the rail's topics.
-const GRID = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1.2" fill="currentColor"/><rect x="9" y="2" width="5" height="5" rx="1.2" fill="currentColor"/><rect x="2" y="9" width="5" height="5" rx="1.2" fill="currentColor"/><rect x="9" y="9" width="5" height="5" rx="1.2" fill="currentColor"/></svg>';
-const LIST = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2" y="2.6" width="2.6" height="2.6" rx=".7" fill="currentColor"/><rect x="6" y="3.1" width="8" height="1.6" rx=".8" fill="currentColor"/><rect x="2" y="6.7" width="2.6" height="2.6" rx=".7" fill="currentColor"/><rect x="6" y="7.2" width="8" height="1.6" rx=".8" fill="currentColor"/><rect x="2" y="10.8" width="2.6" height="2.6" rx=".7" fill="currentColor"/><rect x="6" y="11.3" width="8" height="1.6" rx=".8" fill="currentColor"/></svg>';
-const VIEWS = [['auto', 'Auto', ''], ['grid', 'Grid', GRID], ['list', 'List', LIST]];
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className;
   if (text !== undefined) node.textContent = text; return node;
@@ -98,25 +94,32 @@ export class ArchiveShelf {
     this.doc = doc; this.restore = restore; this.undo = undo; this.changed = changed; this.unread = unread;
     this.read = read; this.allows = allows; this.afterRead = afterRead; this.projected = new Map(); this.given = [];
     this.suppress = new Set(); this.cursor = null; this.remaining = null; this.epoch = 0;
-    this.archiveReady = !read; this.trashEmpty = false;
+    this.archiveReady = !read;
     this.replicas = new Map(); this.stacks = new Map(); this.flights = new Map();
     this.returnFlights = new Map();
     // The dossiers archived on this page, the latest last: they go first on the shelf. Any other keeps Core's order.
     this.here = []; this.drawn = false; this.list = [];
     this.root = element(doc, 'section', 'archive-shelf'); this.root.id = 'archive-shelf';
-    this.root.setAttribute('aria-labelledby', 'archive-shelf-heading'); this.root.hidden = true;
-    const head = this.head = element(doc, 'div', 'archive-shelf-head');
-    this.heading = element(doc, 'h2', '', 'Archived'); this.heading.id = 'archive-shelf-heading';
-    this.count = element(doc, 'span', 'archive-shelf-count');
-    this.viewGroup = this.views();
-    head.append(this.heading, this.count, this.viewGroup);
+    this.root.setAttribute('aria-label', 'Archived dossiers and Trash'); this.root.hidden = true;
+    const head = this.head = element(doc, 'div', 'archive-shelf-head ol-footer-glyphs');
+    this.panel = element(doc, 'div', 'archive-panel');
+    this.panel.id = 'archive-panel';
+    const fold = shelfFold(doc, 'Archived', 'archive', this.panel, open => {
+      this.view.trigger.hidden = !open;
+      if (!open) { this.view.close(); this.closeMenu?.(false); }
+      this.retarget();
+    });
+    this.toggle = fold.button;
+    this.count = fold.count;
+    head.append(this.toggle);
     this.row = element(doc, 'div', 'archive-shelf-row'); this.row.setAttribute('role', 'list');
     this.more = element(doc, 'button', 'archive-shelf-more', 'Show more'); this.more.hidden = true;
     this.more.type = 'button'; this.more.onclick = () => this.readPage(Boolean(this.pageError));
     this.more.setAttribute('aria-label', 'Load more archived dossiers');
     this.notice = element(doc, 'span', 'archive-shelf-notice');
     this.notice.setAttribute('role', 'status');
-    this.root.append(head, this.row, this.more, this.notice);
+    this.panel.append(this.row, this.more, this.notice);
+    this.root.append(head, this.panel);
     if (readTags && tagSwitches) {
       this.tags = new DossierTagPanel({ doc, read: readTags, ...tagSwitches, failed: tagFailed, afterRead });
       this.tagPanel = element(doc, 'section', 'tag-shelf');
@@ -130,15 +133,19 @@ export class ArchiveShelf {
       this.tagPanel.append(tagHead, this.tags.root);
     }
     if (readTrash) {
-      this.trash = new ArchiveTrash({ doc, read: readTrash, readCounts: readTrashCounts, afterRead, act: trashAction, folded: () => this.trashFolded() });
+      this.trash = new ArchiveTrash({ doc, read: readTrash, readCounts: readTrashCounts, afterRead, act: trashAction });
+      head.append(this.trash.summary);
       this.root.append(this.trash.root);
     }
+    this.view = archivedView(doc, head, () => this.showView());
+    this.view.trigger.hidden = this.panel.hidden;
+    this.viewButtons = this.view.buttons;
     const replicaOf = target => target.closest?.('.shelf-dossier') ?? null;
     this.cancelDoor = menuDoor(this.row, replicaOf, (replica, at) => this.menu(replica, at),
       { touchHold: event => phoneRailSelection(replicaOf(event.target)), clearSecondarySelection: true });
     this.root.addEventListener('keydown', event => {
       // The undo that worked at More works at the replica the focus went to after Archive.
-      if (keyAction(event) === 'undo' && (replicaOf(event.target) || event.target.closest?.('.archive-trash'))) {
+      if (keyAction(event) === 'undo' && (replicaOf(event.target) || event.target.closest?.('.archive-trash, .archive-shelf-head'))) {
         event.preventDefault(); this.undo();
       }
     });
@@ -148,7 +155,7 @@ export class ArchiveShelf {
   }
   // Gone with its page: a feed left behind that still hears Core draws nothing in the rail.
   leave() {
-    this.cancelDoor();
+    this.cancelDoor(); this.view.close();
     this.tags?.show(false);
     this.tagPanel?.remove();
     this.trash?.show(false); this.closeMenu?.(false);
@@ -165,7 +172,7 @@ export class ArchiveShelf {
     if (!available) this.cancelFlights();
     this.epoch++;
     this.started = false; this.refreshPending = false; this.pageError = false;
-    this.archiveReady = !this.read; this.trashEmpty = false;
+    this.archiveReady = !this.read;
     this.trash?.invalidate();
     this.tags?.learn(null);
     this.projected.clear(); this.cursor = null; this.remaining = null;
@@ -195,10 +202,7 @@ export class ArchiveShelf {
     this.refresh();
   }
   trashChanged({ message_id, trashed }) {
-    if (trashed) {
-      this.trashEmpty = false;
-      if (this.projected.delete(message_id)) this.remaining = null;
-    }
+    if (trashed && this.projected.delete(message_id)) this.remaining = null;
     this.refresh();
     this.trash?.reload();
   }
@@ -233,35 +237,20 @@ export class ArchiveShelf {
     const drawn = hasRows && beside, was = this.drawn;
     const panel = this.inPanel();
     const visible = !this.unavailable && (beside || panel);
-    const emptyTrash = this.trashEmpty || this.trash?.confirmedEmpty;
-    const showTrash = !this.pickedTag && this.trash && (hasRows || this.archiveReady && (!emptyTrash || this.trash.root.open));
-    const showDossiers = hasRows || Boolean(this.pickedTag);
-    this.drawn = drawn; this.root.hidden = !(visible && (showDossiers || showTrash));
-    this.head.hidden = !showDossiers;
-    if (showDossiers) this.root.setAttribute('aria-labelledby', this.heading.id);
-    else this.root.removeAttribute('aria-labelledby');
-    this.viewGroup.hidden = !hasRows;
+    // Even two empty lists have controls. Filtering by tag still hides Trash.
+    this.drawn = drawn;
+    this.root.hidden = !(visible && (hasRows || this.pickedTag || this.archiveReady && this.trash));
+    if (this.root.hidden) this.view.close();
     if (this.tagPanel) {
       this.tagPanel.hidden = !(visible && this.tags.hasRows);
       this.tags.show(visible);
     }
-    this.trash?.show(visible && Boolean(showTrash));
+    this.trash?.show(!this.root.hidden && !this.pickedTag);
     if (drawn) this.doc.body.dataset.archiveShelf = 'on'; else delete this.doc.body.dataset.archiveShelf;
     if (notify && drawn !== was) this.changed(drawn);
     if (this.read && !this.unavailable && (beside || panel)) {
       if (!this.started) { this.started = true; this.refreshPending = true; }
       if (this.refreshPending) this.refresh();
-    }
-  }
-  trashFolded() {
-    const focused = this.doc.activeElement === this.trash.summary;
-    this.update(false);
-    if (focused && this.root.hidden) {
-      const rail = this.root.parentElement;
-      const sections = rail?.querySelectorAll('.things-sec:not([hidden]) > summary') ?? [];
-      const tagRows = [];
-      if (this.tagPanel && !this.tagPanel.hidden) tagPanelRows(this.tags.root, tagRows);
-      (tagRows.at(-1)?.el ?? Array.from(sections).at(-1) ?? rail?.querySelector('#things-close'))?.focus({ preventScroll: true });
     }
   }
   // Drawn again as the rail moves beside the page or away: a resize across the wide rail's width, the Notebook
@@ -329,7 +318,7 @@ export class ArchiveShelf {
       if (this.gone || this.refreshPending || epoch !== this.epoch) return;
       if (reset) {
         this.projected.clear();
-        this.archiveReady = true; this.trashEmpty = answer.trash_empty === true;
+        this.archiveReady = true;
         this.tags?.learn(answer.tag_folds);
         if (tag && answer.tag_folds?.selected_count) this.learnTagCount?.(answer.tag_folds.selected_count);
         const total = answer.tag_folds?.total;
@@ -347,7 +336,7 @@ export class ArchiveShelf {
       if (this.gone || this.refreshPending || epoch !== this.epoch) return;
       this.projected.clear(); this.cursor = null; this.remaining = null;
       if (reset && !tag) this.tags?.learn(null);
-      this.archiveReady = true; this.trashEmpty = false;
+      this.archiveReady = true;
       if (!tag && error?.details?.error?.code === 'UNKNOWN_VIEW') this.read = null;
       else this.pageError = true;
     } finally {
@@ -423,43 +412,23 @@ export class ArchiveShelf {
     }
     if (lostFocus && (!this.doc.activeElement || this.doc.activeElement === this.doc.body)) {
       const fallback = this.pickedTag ? this.tagPanel?.querySelector('.tag-switch[aria-pressed=true]') ??
-        this.root.parentElement?.querySelector('.rail-tag-clear') : this.trash?.summary;
+        this.root.parentElement?.querySelector('.rail-tag-clear') : this.toggle;
       (this.row.querySelector('.shelf-dossier') ?? fallback)?.focus({ preventScroll: true });
     }
     this.list = list; this.paintPaging(); this.update(notify, beside);
     const fresh = looks.reduce((sum, look) => sum + look.fresh, 0);
     const total = (this.pickedTag ? null : this.dossierCount) ?? (!this.read ? list.length : this.remaining === null ? null :
       [...this.projected.keys()].filter(id => !suppress.has(id)).length + this.remaining);
-    const words = [total || '', fresh ? `${fresh} new` : ''].filter(Boolean).join(' · ');
+    const words = [total == null ? '' : String(total), fresh ? `${fresh} new` : ''].filter(Boolean).join(' · ');
     if (this.count.textContent !== words) this.count.textContent = words;
     this.showView();
   }
   // The shelf's two views (1055, Tony): Grid, the replicas as now, and List, one row each like the left rail's topics.
   // Auto, the default, is Grid until the shelf holds more than 18, then List. The choice is the viewer's own.
-  views() {
-    const doc = this.doc, group = element(doc, 'span', 'shelf-views');
-    group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'Archived view');
-    let stored = null; try { stored = doc.defaultView?.localStorage.getItem(VIEW_KEY); } catch { /* a convenience */ }
-    this.mode = VIEWS.some(([value]) => value === stored) ? stored : 'auto';
-    for (const [value, words, glyph] of VIEWS) {
-      const button = element(doc, 'button', 'shelf-view'); button.type = 'button'; button.dataset.value = value;
-      if (glyph) { button.innerHTML = glyph; button.setAttribute('aria-label', words); } else button.textContent = words;
-      button.onclick = () => { this.mode = value; try { doc.defaultView?.localStorage.setItem(VIEW_KEY, value); } catch { /* a convenience */ } this.showView(); };
-      group.append(button);
-    }
-    this.viewButtons = [...group.children];
-    return group;
-  }
   showView() {
-    const count = this.list?.length ?? 0, view = this.mode === 'auto' ? (count > AUTO_LIST ? 'list' : 'grid') : this.mode;
+    const mode = this.view.mode;
+    const view = mode === 'auto' ? (this.list.length > AUTO_LIST ? 'list' : 'grid') : mode;
     if (this.root.dataset.view !== view) this.root.dataset.view = view;
-    for (const button of this.viewButtons ?? []) {
-      button.setAttribute('aria-pressed', String(button.dataset.value === this.mode));
-      // Under Auto, the view it chose is marked, quietly.
-      button.dataset.current = String(this.mode === 'auto' && button.dataset.value === view);
-      if (button.dataset.value === 'auto')
-        button.setAttribute('aria-description', `Grid up to ${AUTO_LIST}, List after (now ${view === 'list' ? 'List' : 'Grid'})`);
-    }
     this.retarget();
   }
   make(id) {
