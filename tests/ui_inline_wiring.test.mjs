@@ -237,6 +237,16 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
     get defaultView() { return { ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
   }));
+  // Mount the actual Settings initializer against the parts of index.html
+  // it binds at startup. This fixture's default selector list is the inline
+  // composer, whose buttons must stay outside the dialog.
+  get('settings-open').append(document.createElement('kbd'));
+  const settings = get('settings-dialog');
+  const appearance = document.createElement('button');
+  appearance.dataset.section = 'Appearance';
+  settings.append(document.createElement('input'), appearance, get('health-link'), get('notify'));
+  get('notify').previousElementSibling = document.createElement('b');
+  settings.querySelectorAll = selector => selector === '[data-section]' ? [appearance] : [];
   const phoneForYou = get('phone-for-you');
   phoneForYou.hidden = true;
   phoneForYou.append(...Array.from({ length: 3 }, () => document.createElement('span')));
@@ -321,7 +331,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     headerNote: get('phone-note'),
     performance,
     // The window's own location and history are the page's, as in a browser (the shell reads them there).
-    window: { innerHeight: 600, scrollY: 0,
+    window: { innerHeight: 600, scrollY: 0, navigator: { platform: 'MacIntel' },
       getComputedStyle: el => ({ overflowY: 'visible', position: 'static', scrollPaddingTop: '0px', scrollPaddingBottom: '0px', ...el.style, getPropertyValue: () => '' }),
       scrollBy(options) { scope.window.scrollY += options.top; events.push(['scroll', 'window', options]); },
       addEventListener(name,fn) { events.push(['window-handler',name,fn]); }, matchMedia: () => ({ matches: false, addEventListener() {} }), get location() { return scope.location; }, get history() { return scope.history; } }, location: { href,assign:url=>events.push(['navigate',url]),reload:()=>events.push(['reload']) },
