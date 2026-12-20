@@ -11023,6 +11023,18 @@ async function initialize() {
       }
     } catch { /* Core did not confirm new ownership; ordinary reads keep their refusal. */ }
   }
+  // Resolve old Team links before dispatch. Outcomes that predate their
+  // Conversation still have the standalone Team page.
+  let teamLanding = null;
+  if (route.kind === 'team') {
+    const found = validate(await api.view('conversation', { workspace_id: route.id })).conversation;
+    if (retired) return;
+    if (found) {
+      teamLanding = { gridMember: route.member, creation: Boolean(route.newAgent), ...takeAgentsReload(routeKey(route)) };
+      route = topicAgentsTarget(found.topic_id);
+      shell.rename(route, location.hash);
+    }
+  }
   if (!['topic', 'conversation'].includes(route.kind)) {
     void refreshDirectory();
     await initializeOutcomePage(route);
@@ -12525,7 +12537,7 @@ async function initialize() {
   if (isKnowledgeRoute(route) && stillArriving()) run(() => openWikiAddress(route, stillArriving, wikiAccess));
   const pickTopicAgents = !isKnowledgeRoute(route) && !anchored && !pageAnchor && !atUnread && !atLatest && emptyTopicForFirstMessage() &&
     managesTopic(topic, bootstrap.actor) && !views.participants.some(topicWorker);
-  restoreTopicAgents(teamAgentArrival ?? (route.view === 'agents' || pickTopicAgents ? {} : null), stillArriving);
+  restoreTopicAgents(teamLanding ?? teamAgentArrival ?? (route.view === 'agents' || pickTopicAgents ? {} : null), stillArriving);
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.
   // This run's first marks read establishes what its reading act may clear.
@@ -13968,7 +13980,7 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
   openingTiming = null;
   if (current() && page.answer?.items.some(row => opaquePersonId(row.actor_id))) page.paint();
   if (!current()) return;
-  if (resume?.outside && page.answer) page.showOutside(true);
+  if (resume?.outside && page.answer) page.additions?.focus();
   if (resume?.creation || route.newAgent) await page.openCreation();
   document.body.dataset.ready = 'true';
 }
@@ -14836,7 +14848,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       const existing = panel?.presentPeople().find(person => person.actor_id === actor);
       const person = present ? removed?.person : existing;
       let receipt;
-      if (panel && person && Boolean(existing) !== present) {
+      if (page.topicRoster && panel && person && Boolean(existing) !== present) {
         let error;
         const changed = await page.topicAgents.roster.change(person, present, {
           undo: false, refused: refusal => { error = refusal; },
@@ -14850,14 +14862,14 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       }
       return receipt;
     },
-    createAgent: topic.kind === 'conversation' ? null : { api, bootstrap },
+    createAgent: { api, bootstrap },
     shell, reloadAfterUpdate: () => reloadAgents(topic.id, { outside: page.outside, creation: true }),
     read: (name, args, timing) => pipelineView(name, args, undefined, timing),
     reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),
     topicAgents: { topicId: topic.id, setup, sourceName, outside, startCreation: startAction,
-      roster: {
+      roster: topic.kind === 'conversation' ? null : {
         firstMessage: !returnToTeam && topic.kind === 'topic' ? {
           empty: emptyTopicForFirstMessage,
           title: () => topic.title,
@@ -14979,18 +14991,20 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       if (!closeTopicAgents(false)) return;
       return landOnMessage(message, { dossier: land === 'dossier', question: land === 'question', exact: true, highlight: true });
     });
+    // An outcome wait can be on a different topic or beyond the first page.
+    const exactWait = returnToTeam || page.workspaceWaits;
     const day = showing.day = new TeamAgentDay({
       host, actor: id, viewer: bootstrap.actor, current: still, nameOf: displayActor, colorOf: colorShown,
       back: goBack, backLabel: fromList ? '‹ Agents' : returnToTeam ? '‹ Team' : '‹ Feed',
       feedBack: !fromList && !returnToTeam, backFocus: !fromList && !returnToTeam ? agentTab : null,
       onFirstRead: waiting ? () => {
-        const card = day.landWaiting(waiting, { exact: returnToTeam });
+        const card = day.landWaiting(waiting, { exact: exactWait });
         if (card) lightWaitingCard(card);
       } : null,
       read: async (section, cursor) => {
         const answer = checkedView(await api.view('workspace_team_agent_dossiers', {
           workspace_id: workspace, topic_id: topic.id, actor_id: id, wait_cards: true, ...(section && { section, cursor }),
-          ...(returnToTeam && waiting && { focus_wait: waiting }),
+          ...(exactWait && waiting && { focus_wait: waiting }),
         }, { readClass: 'foreground', whileBusy: still }), bootstrap.instance_id);
         if (answer.workspace_id !== workspace || answer.topic_id !== topic.id || answer.actor_id !== id)
           throw Error('The agent’s dossiers could not be confirmed.');
@@ -15103,7 +15117,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     if (!current() || !page.answer || !showing.gridMember) return;
     const member = showing.gridMember;
     showing.gridMember = null;
-    if (!page.focusAgent(member) && !page.topicRoster.focusChoice(member))
+    if (!page.focusAgent(member) && !page.topicRoster?.focusChoice(member))
       page.backTarget().focus({ preventScroll: true });
   };
   showing.refresh = followTeamCommits({ load: async () => {
@@ -15128,8 +15142,8 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   finishUnpainted(openingTiming, 'agents_grid_dom');
   openingTiming = null;
   if (outside && current() && page.answer) {
-    if (document.activeElement === page.backTarget()) page.topicRoster.focus();
-    void page.showOutside(true);
+    if (document.activeElement === page.backTarget()) (page.topicRoster ?? page.additions).focus();
+    void page.topicRoster?.showOther(true);
   }
   if (creation && current()) await page.openCreation();
 }
