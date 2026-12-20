@@ -7314,7 +7314,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   }
   if (!remote && available && stackFeed?.pinItems) {
     const pins = stackFeed.pinItems(item);
-    items.push(...(messageOnly ? pins.filter(pin => pin.key === 'pin-message') : pins));
+    items.push(...(inReader ? pins.filter(pin => pin.key === 'pin-message') : pins));
   }
   if (!inReader && !remote) {
     const card = cardIn(messageEntries.get(item.id));
@@ -13983,7 +13983,7 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
   if (!current()) { finishUnpainted(openingTiming, 'agents_grid_dom'); return; }
   const messageActions = agentCardMessageActions(route.id, current);
   configureOutcomeAnswers(current);
-  const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor, messageActions,
+  const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor, messageActions, wheelhouse: true,
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
@@ -14007,7 +14007,7 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
     return page.load(timing);
   }, live, onError: failed });
   const stop = teamRefresh.dispose;
-  teamRefresh.dispose = () => { stop(); cards.dispose(); };
+  teamRefresh.dispose = () => { stop(); page.stopFilterResize(); cards.dispose(); };
   shell.guard(() => cards.holdsRetirement());
   colors.listen(() => { if (!retired) page.paintIdentityColors(); });
   await Promise.all([colors.load('foreground').catch(() => {}), teamRefresh.refresh(), directoryRead?.catch(() => {})]);
@@ -14157,7 +14157,6 @@ function closeTopicKnowledge(force = false) {
     topicTabScroll.route = isKnowledgeRoute(topicNavigation?.current) ? topicNavigation.current : null;
     topicTabScroll.factsOpen = Boolean(topicKnowledge?.factsOpen);
     topicTabScroll.expandedResources = panes.things?.knowledgeResourceExpansion();
-    topicTabScroll.outcomePages = topicKnowledge?.outcomeSections?.pagePosition();
   }
   topicKnowledgeHost = null;
   for (const key of ['knowledge', 'knowledge_card', 'wiki_discussions', 'wiki_documents', 'wiki_photos'])
@@ -14284,7 +14283,6 @@ function showTopicKnowledge(restoreScroll = false) {
       host, topic, ...controls, discussion: wikiDiscussionControls(current),
       outcome: outcome ? {
         makePage: notebookCreator,
-        position: topicTabScroll.outcomePages,
         openPage: (id, opener) => run(() => openNotebook(id, { opener })),
         openTag: bootstrap.actor_kind === 'human' ? (name, opener) => {
           if (!current()) return;
@@ -14311,7 +14309,7 @@ function showTopicKnowledge(restoreScroll = false) {
     });
     topicKnowledge = shown;
     const sections = shown.outcomeSections;
-    const resources = panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
+    const resources = panes.things?.mountKnowledgeResources(shown, topicTabScroll.expandedResources);
     if (sections) {
       const changes = new OutcomeChanges({ api, bootstrap, workspaceId: topic.workspace_id, current });
       const baseline = changes.baseline().catch(() => false);
@@ -14379,6 +14377,7 @@ function closeTopicAgents(restore = true, { force = false, switchingTabs = false
   showing.refresh?.dispose();
   showing.day?.dispose();
   showing.cards?.dispose();
+  showing.page?.stopFilterResize();
   showing.page?.closeSheet();
   showing.host.replaceChildren();
   showing.host.classList.remove('topic-agents-page');
@@ -14868,7 +14867,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     read: readTopicAgentCard,
   };
   const cards = showing.cards = new CardViews({
-    host: list, ...cardOptions, messageActions: agentCardMessageActions(workspace, current, topicId),
+    host: list, ...cardOptions, messageActions: agentCardMessageActions(workspace, current, topicId), wheelhouse: true,
   });
   const startAction = () => {
     showing.memberRequest = null;

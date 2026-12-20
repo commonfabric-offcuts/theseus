@@ -3,8 +3,8 @@ import { checkedView, readFailure } from './freshness.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { messageLink, pageLink, placeLink } from './links.mjs';
 import { menuDoor } from './menu-door.mjs';
-import { formatWords } from './message-format.mjs';
-import { shownTime } from './times.mjs';
+import { pinPanel, pinPagePreview } from './pin-panel.mjs';
+import { pinTile } from './pin-tile.mjs';
 import { glyph } from './glyphs.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { paintByline } from './message-attribution.mjs';
@@ -255,11 +255,12 @@ export class TopicPins {
         item.removal || item.withdrawal || item.withheld || item.acts?.trashed) return [];
     const root = item.stack_position?.root_id ?? item.dossier?.root_id;
     if (!root) return [];
-    const choices = root === item.id ? [['dossier', 'Whole dossier'], ['cover', 'Cover card']] : [['message', 'Pin to top']];
+    if (root !== item.id) return this.directItems({ kind: 'message', id: item.id });
+    const choices = [['dossier', 'Whole dossier'], ['cover', 'Cover card'], ['message', 'This card']];
     return choices.map(([kind, title]) => {
       const pinned = this.rows.has(keyFor(item.id, kind));
-      const label = !pinned ? title : kind === 'message' ? 'Unpin' : 'Unpin ' + title.toLowerCase();
-      return { key: 'pin-' + kind, label, glyph: pinned ? 'unpin' : 'pin',
+      const label = pinned ? 'Unpin ' + title.toLowerCase() : title;
+      return { key: 'pin-' + kind, openingPin: true, label, glyph: pinned ? 'unpin' : 'pin',
         act: () => this.run(() => this.set({ id: item.id, kind }, !pinned)) };
     });
   }
@@ -295,10 +296,10 @@ export class TopicPins {
       if (pin.kind === 'page' && !pinned) this.workspacePages.delete(pin.id);
       const confirmed = await (this.started ? this.refresh() : this.start());
       if (!pinned && changed && this.current()) {
-        // Moved sources and split/joined messages can remain in a reader's
-        // list, but Core no longer admits a new pin of the original kind.
+        // A message can be pinned before or after a split. Only dossier
+        // and cover pins require the original card to still be a root.
         const eligible = !original.moved && (original.kind === 'picture' || original.kind === 'page' ||
-          (original.kind === 'message') === (original.id !== original.root_id));
+          original.kind === 'message' || original.id === original.root_id);
         const undo = eligible ? () => this.run(() => this.set(pin, true)) : null;
         showDossierUndo(this.doc, 'Unpinned.', undo, undefined, 'Undo');
       }
@@ -323,9 +324,8 @@ export class TopicPins {
     host.dataset.kind = pin.kind;
     const line = this.node('div', 'topic-pin-line');
     const open = row.button = this.button('', () => this.toggle(row));
-    open.className = 'topic-pin-open';
-    const icon = this.node('span', 'topic-pin-icon');
-    icon.setAttribute('aria-hidden', 'true');
+    const { icon, title } = pinTile(this.doc, open);
+    row.title = title;
     const symbol = { picture: 'image', message: 'conversation', page: 'draft' }[pin.kind] ?? 'dossier-closed';
     if (pin.kind === 'picture') {
       row.thumb = this.node('span', 'topic-pin-thumbnail');
@@ -339,10 +339,6 @@ export class TopicPins {
     } else icon.append(glyph(symbol, this.doc));
     row.unread = this.node('span', 'topic-pin-unread');
     icon.append(row.unread);
-    row.title = this.node('span', 'topic-pin-title');
-    const name = this.node('span', 'topic-pin-name');
-    name.append(row.title);
-    open.append(icon, name);
     open.onkeydown = event => {
       if (event.key !== 'Delete' || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
@@ -356,12 +352,7 @@ export class TopicPins {
     line.append(open, remove, actions);
     menuDoor(line, target => open.contains(target) ? open : null, (button, at) => this.menu(row, button, at));
 
-    const panel = row.panel = this.node('div', 'topic-pin-panel');
-    panel.hidden = true;
-    row.head = this.node('div', 'topic-pin-head');
-    row.heading = this.node('span', 'topic-pin-heading');
-    row.headIcon = this.node('span', 'topic-pin-head-icon');
-    row.headIcon.append(glyph(symbol, this.doc));
+    const { panel } = Object.assign(row, pinPanel(this, symbol));
     const launch = this.control('topic-pin-launch', 'Open in window', 'copy', anchor => this.launch(row, anchor));
     const more = this.control('topic-pin-menu', 'Pin actions', null, menu);
     more.setAttribute('aria-haspopup', 'menu');
@@ -369,7 +360,7 @@ export class TopicPins {
       open.focus({ preventScroll: true });
       return this.toggle(row);
     });
-    row.head.append(row.headIcon, row.heading, launch, more, fold);
+    row.head.append(launch, more, fold);
     host.append(line, panel);
     return row;
   }
@@ -671,24 +662,13 @@ export class TopicPins {
     const { pin } = row;
     const page = await this.currentPage(pin, current, readClass);
     if (!page || !current()) return;
-    const preview = this.node('div', 'topic-pin-preview');
-    // Clip the rendered preview too. Even a single line may be very long.
-    const text = page.body.slice(0, 4096).split(/\r?\n/, 16).join('\n');
-    formatWords(preview, text);
-    // A clipped action must not take focus. Keep the excerpt itself readable.
-    for (const link of preview.querySelectorAll('a')) link.replaceWith(...link.childNodes);
-    for (const button of preview.querySelectorAll('button')) button.remove();
-    let lines = page.body ? 1 : 0;
-    for (let i = page.body.indexOf('\n'); i >= 0; i = page.body.indexOf('\n', i + 1)) lines++;
-    const words = lines + (lines === 1 ? ' line' : ' lines') +
-      (Number.isFinite(pin.edited_ms) ? ' · edited ' + shownTime(pin.edited_ms) : '');
-    const foot = this.node('div', 'topic-pin-page-foot');
+    const { preview, foot, fade } = pinPagePreview(this, page, pin.edited_ms);
     const link = this.button('Open page ›', () => current() && this.openPage(pin.id, link));
-    foot.append(this.node('span', 'muted', words), link);
+    foot.append(link);
     this.hold(() => {
       row.heading.textContent = row.fullTitle = page.title || pin.title;
       this.panelBody(row, preview, foot);
-      preview.toggleAttribute('data-fade', preview.scrollHeight > preview.clientHeight || text.length < page.body.length);
+      fade();
     });
   }
 

@@ -57,7 +57,7 @@ try {
     const heading = panel.locator('.team-heading');
     const outside = panel.locator('.team-additions');
     const visitor = outside.locator('[data-outside-actor=visitor]');
-    const filter = name => panel.getByRole('button', { name, exact: true });
+    const filter = index => panel.locator('.team-filter').nth(index);
     const capture = async (name, target) => {
       if (target) await target.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await page.waitForLoadState('networkidle');
@@ -128,16 +128,16 @@ try {
       await capture('team-link');
       if (!control) {
         const reads = run.reads.length;
-        await press(filter('Hosted · 6'));
+        await press(filter(1));
         assert.equal(await panel.locator('[data-team-actor]').count(), 6);
         assert.equal(await panel.locator('[data-ended-agent]').count(), 1);
-        await press(filter("On Tony's Mac · 3"));
+        await press(filter(2));
         assert.equal(await panel.locator('[data-team-actor]').count(), 3);
         assert.equal(await visitor.isVisible(), true);
-        await press(filter('Retired'));
+        await press(filter(3));
         await panel.getByText('No retired agents on this team.', { exact: true }).waitFor();
         assert.equal(await visitor.isVisible(), true);
-        await press(filter('Everyone · 10'));
+        await press(filter(0));
         assert.deepEqual(run.reads.slice(reads).map(([name]) => name), ['workspace_retired']);
         await unified();
         const add = visitor.getByRole('button', { name: 'Add Visiting agent to this team' });
