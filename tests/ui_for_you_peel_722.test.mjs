@@ -757,3 +757,104 @@ test('a read issued after Undo can confirm that an unclassified reply left the w
   assert.equal(env.fy.frame.name.text, 'For you · 2');
   env.fy.dispose();
 });
+
+test('For you corner and Escape follow title folds and dismiss only the folded bar', async () => {
+  const { fy } = makeEnv(sampleItems());
+  try {
+    await fy.load();
+    const { panel, state, title, closeButton } = fy.frame;
+    const check = folded => {
+      assert.equal(state.folded, folded);
+      assert.equal(title.getAttribute('aria-expanded'), String(!folded));
+      assert.equal(closeButton.getAttribute('aria-label'), folded ? 'Close window' : 'Minimize');
+      assert.equal(closeButton.textContent, folded ? '✕' : '−');
+      assert.equal(panel.hidden, false);
+    };
+    check(true);
+    dispatch(title, 'click');
+    check(false);
+    closeButton.onclick();
+    check(true);
+    dispatch(title, 'click');
+    check(false);
+    const event = dispatch(title, 'keydown', { key: 'Escape' });
+    assert.equal(event.defaultPrevented, true);
+    check(true);
+    await closeButton.onclick();
+    assert.equal(panel.hidden, true);
+  } finally { fy.dispose(); }
+});
+
+test('an empty For you window folds once at 600 ms and stays open if deliberately reopened', async () => {
+  const { fy, timers, setAnswer } = makeEnv(sampleItems().slice(0, 1));
+  let now = 200;
+  fy.now = () => now;
+  try {
+    await fy.load();
+    const { panel, state, title, closeButton } = fy.frame;
+    dispatch(title, 'click');
+    await fy.settle(fy.rows.get('r1'), '', 'chip');
+    const timer = fy.emptyTimer;
+    assert.equal(timers.get(timer).ms, 600);
+    now += 100;
+    fy.paint();
+    assert.equal(fy.emptyTimer, timer);
+    now += 500;
+    timers.get(timer).fn();
+    assert.equal(state.folded, true);
+    assert.equal(panel.hidden, false);
+    assert.equal(closeButton.getAttribute('aria-label'), 'Close window');
+    assert.equal(fy.frame.byline.textContent, ' — Nothing needs you');
+    dispatch(title, 'click');
+    setAnswer({ count: 0, items: [], next_cursor: null });
+    await fy.load();
+    assert.equal(fy.emptyTimer, null);
+    assert.equal(state.folded, false);
+  } finally { fy.dispose(); }
+});
+
+test('new asks, reply drafts, refreshes, close and dispose interrupt a pending For you fold', async () => {
+  for (const interrupt of ['arrival', 'draft', 'refresh', 'close', 'dispose']) {
+    const { fy, timers, setAnswer, doc } = makeEnv(sampleItems().slice(0, 1));
+    fy.now = () => 0;
+    try {
+      await fy.load();
+      dispatch(fy.frame.title, 'click');
+      setAnswer({ count: 0, items: [], next_cursor: null });
+      await fy.load();
+      const timer = fy.emptyTimer;
+      assert.equal(timers.get(timer)?.ms, 600, interrupt);
+      if (interrupt === 'arrival') {
+        setAnswer({ count: 1, items: sampleItems().slice(1), next_cursor: null });
+        await fy.load();
+      } else if (interrupt === 'draft') {
+        const composer = doc.createElement('div');
+        composer.className = 'card-reply-composer';
+        fy.frame.body.append(composer);
+        fy.replyChanged();
+      } else if (interrupt === 'refresh') fy.refresh();
+      else if (interrupt === 'close') await fy.close();
+      else fy.dispose();
+      assert.equal(timers.has(timer), false, interrupt);
+      assert.equal(fy.frame.state.folded, false, interrupt);
+    } finally { if (interrupt !== 'dispose') fy.dispose(); }
+  }
+});
+
+test('a new ask in the settling dossier also cancels the fold while its saved mark is visible', async () => {
+  const [item] = sampleItems();
+  const { fy, setAnswer, timers } = makeEnv([item]);
+  try {
+    await fy.load();
+    dispatch(fy.frame.title, 'click');
+    await fy.settle(fy.rows.get('r1'), '', 'chip');
+    const timer = fy.emptyTimer;
+    assert.ok(timers.has(timer));
+    const next = { ...item, wait: { ...item.wait, ask_id: 'second', message_id: 'second' } };
+    setAnswer({ count: 1, items: [next], next_cursor: null });
+    await fy.load();
+    assert.equal(timers.has(timer), false);
+    assert.equal(fy.emptyTimer, null);
+    assert.equal(fy.frame.state.folded, false);
+  } finally { fy.dispose(); }
+});
