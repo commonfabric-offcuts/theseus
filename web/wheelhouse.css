@@ -385,6 +385,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
 }
 .wh-summary > svg { display: block; width: 100%; height: 48px; }
 .wh-summary .wh-byline {
+  position: relative;
   margin: 0;
   font-size: .6875rem;
   line-height: 1.5;
@@ -412,7 +413,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   color: var(--muted);
   font-size: .75rem;
 }
-.wh-topic .wh-update, .wh-first .wh-heartbeat {
+.wh-topic .wh-update, .wh-topic .wh-heartbeat {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -424,9 +425,10 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
 .wh-topic .wh-update svg { width: 13px; height: 13px; }
 .wh-summary .wh-update { margin-inline-start: 5px; }
 .wh-first .wh-update { color: var(--ink); font-weight: 650; }
-.wh-first .wh-heartbeat-menu { inset-inline: min(12rem, max(0px, 100% - 268px)) auto; }
-.wh-first .wh-heartbeat svg { display: none; }
-.wh-first .wh-heartbeat-label { display: inline; }
+.wh-topic .wh-heartbeat-menu { inset-inline: min(12rem, max(0px, 100% - 268px)) auto; }
+.wh-byline .wh-heartbeat-menu { inset-inline-start: min(7rem, max(0px, 100% - 268px)); }
+.wh-topic .wh-heartbeat svg { display: none; }
+.wh-topic .wh-heartbeat-label { display: inline; }
 .wh-topic :is(.wh-update, .wh-heartbeat)[aria-disabled="false"]:hover { background: var(--row-hover); color: var(--ink); }
 .wh-topic .wh-status { margin: 2rem 0 1rem; font-size: 1rem; font-weight: 650; }
 .wh-status:not(.wh-clear)::before {
@@ -545,7 +547,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   .wh-summary .wh-headline { font-size: 1rem; }
   .wh-summary > svg { height: 36px; }
   .wh-summary > svg path { vector-effect: non-scaling-stroke; stroke-width: 1.5; }
-  .wh-topic .wh-update, .wh-first .wh-heartbeat { min-width: 44px; min-height: 44px; }
+  .wh-topic .wh-update, .wh-topic .wh-heartbeat { min-width: 44px; min-height: 44px; }
   .wh-first { gap: 0 .25rem; }
   .wh-moving-row { padding-block: .78rem; }
 }

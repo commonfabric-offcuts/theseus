@@ -293,9 +293,11 @@ can change without a new summary revision.
   cover’s `now` text (null if absent). A held root has no detail entry.
 
 The topic summary shows the headline, writer, time and 24-hour sparkline.
-Before the first write, Start requests a summary and the cadence opens
-the schedule for a reader who can change it. Read-only topics omit both
-controls. Questions and Moving are available even before the first write.
+The schedule follows Start before the first summary and the refresh button
+in the byline afterward. Topic managers can open the schedule menu. Other
+readers see the current schedule as text. Read-only topics omit both the
+schedule and refresh controls. Questions and Moving are available even
+before the first write.
 
 The status line shows how many questions need the reader’s answer, or
 **All clear**. In both topic layouts, a question card shows the writer,
