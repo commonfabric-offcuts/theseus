@@ -10,6 +10,7 @@ a 👍 on the payload's message or by their own reply to it, which the writer na
 `cover --parts` reads the visual parts registry from Core.
 """
 
+import json
 import shlex
 import time
 
@@ -81,6 +82,9 @@ def register(verb):
     cover.add_argument("--waits", action="append", default=[])
     cover.add_argument("--default", dest="defaults", action="append", default=[])
     cover.add_argument("--no-waits", dest="no_waits", action="store_true")
+    actions = cover.add_mutually_exclusive_group()
+    actions.add_argument("--actions", metavar="FILE", help="Replace cover actions with a JSON array of up to four definitions")
+    actions.add_argument("--no-actions", action="store_true", help="Clear all cover actions")
     hero = cover.add_mutually_exclusive_group()
     hero.add_argument("--hero-from", metavar="MESSAGE", help="Choose the first picture on this dossier message")
     hero.add_argument("--no-hero", action="store_true", help="Clear the cover picture")
@@ -142,6 +146,10 @@ def cover_lines(root, revision, cover, owner, *, nature=None):
         if wait.get('reason'):
             details.append(wait['reason'])
         lines.append("  waits on %s: %s (%s)" % (wait.get('actor_id', owner), wait['text'], '; '.join(details)))
+    for action in cover.get("actions", ()):
+        lines.append("  action %s (%s): %s" % (action["id"], action["owner"], action["text"]))
+        if action.get("risky"):
+            lines.append("    warning: " + action["risky"])
     if hero := cover.get("hero"):
         lines.append("  hero: %s  [%s]" % (hero["image"]["name"], hero["message_id"]))
     payload = cover["payload"]
@@ -254,6 +262,16 @@ class CoverVerbs:
             args["nature"] = options.nature
         if options.note is not None:
             args["note"] = options.note
+        if options.actions is not None:
+            raw = self.read_file(options.actions, 65537)
+            if len(raw) > 65536:
+                self.refuse("INVALID_ARGUMENT", "The actions file must be at most 64 KiB")
+            try:
+                args["actions"] = json.loads(raw)
+            except (ValueError, RecursionError):
+                self.refuse("INVALID_ARGUMENT", "The actions file must contain a JSON array")
+        elif options.no_actions:
+            args["actions"] = []
         if options.hero_from is not None or options.no_hero:
             args["hero_from"] = options.hero_from
         if options.stands is not None:
