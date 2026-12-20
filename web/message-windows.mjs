@@ -168,9 +168,10 @@ export class MessageWindows {
       .map(([topic, records]) => [topic, records.filter(record => record?.seen > recent).slice(0, LIMIT)]));
     const local = [...this.windows.values()].filter(index => !index.remote);
     if (local.length || this.unrestored.size) saved[this.topicId] = [
-      ...local.map(({ id, dossier, cover, first, x, y, width, height, folded, expandedHeight, restoredHeight, seen, openedThrough, priorUnread, tornFromCover, historyCursor, recordBefore }) =>
+      ...local.map(({ id, dossier, cover, first, x, y, width, height, folded, expandedHeight, movedWhileFolded, restoredHeight, seen, openedThrough, priorUnread, tornFromCover, historyCursor, recordBefore }) =>
         ({ id, dossier: first ? true : dossier, x, y, width, height, folded, seen,
           ...(folded && expandedHeight !== null && { expandedHeight }),
+          ...(folded && movedWhileFolded && { movedWhileFolded }),
           ...(!folded && restoredHeight !== null && { restoredHeight }),
           ...(tornFromCover && { tornFromCover }),
           ...(cover && { cover: true }),
@@ -589,6 +590,7 @@ export class MessageWindows {
       width: saved?.width ?? 400, minWidth: this.minimumWidth(),
       height: Number.isFinite(saved?.height) && saved.height > 0 ? Math.max(MIN_RESIZE_HEIGHT, saved.height) : null,
       expandedHeight: Number.isFinite(saved?.expandedHeight) && saved.expandedHeight > 0 ? saved.expandedHeight : null,
+      movedWhileFolded: Boolean(saved?.movedWhileFolded),
       restoredHeight: Number.isFinite(saved?.restoredHeight) && saved.restoredHeight > 0 ? saved.restoredHeight : null,
       seen: Date.now(), folded: Boolean(saved?.folded),
     };
@@ -1138,27 +1140,33 @@ export class MessageWindows {
 
   setFolded(index, folded) {
     const before = index.panel.getBoundingClientRect();
+    let margin = 8;
     index.folded = folded;
-    if (folded) index.expandedHeight = before.height;
-    else {
+    if (folded) {
+      index.expandedHeight = before.height;
+      index.movedWhileFolded = false;
+    } else {
+      const legacy = index.expandedHeight === null;
+      if (!legacy && !index.movedWhileFolded && index.y >= 0) margin = Math.min(margin, index.y);
       index.restoredHeight = null;
-      this.position(index, index.x, index.y < 0 ? 8 : index.y);
+      // Older records store the bar's top and have no expanded measurement.
+      // Measure their content at the top margin before anchoring above the bar.
+      this.position(index, index.x, legacy ? margin : Math.max(margin, index.y));
     }
     if (!folded && index.record) this.sync();
     else this.paint(index);
     if (folded) this.position(index, index.x, index.y);
-    else if (before.height && index.expandedHeight !== null) this.placeAboveBar(index, before.bottom);
+    else if (before.height) this.placeAboveBar(index, before.bottom, margin);
     this.save();
   }
 
-  placeAboveBar(index, bottom) {
+  placeAboveBar(index, bottom, margin) {
     const box = index.panel.getBoundingClientRect();
     if (!box.height) return;
-    const margin = Math.min(8, index.y);
     const room = bottom - margin;
     // Keep the previous visible height when a newly larger frame cannot fit
     // above the bar. Leave the user's height ceiling available for resizing.
-    const height = box.height > room ? Math.min(box.height, index.expandedHeight) : box.height;
+    const height = box.height > room ? Math.min(box.height, index.expandedHeight ?? box.height) : box.height;
     const top = Math.max(margin, bottom - height);
     const viewportLimited = box.bottom >= this.win.innerHeight - 8.5;
     if (height < box.height || (viewportLimited && top < box.top)) {
@@ -1721,9 +1729,10 @@ export class MessageWindows {
     if (this.gesture?.pointer !== pointer) return;
     if (this.frame) { this.win.cancelAnimationFrame(this.frame); this.drag(); }
     if (this.gesture.active) {
-      const { index, resizeVertical } = this.gesture;
+      const { index, resizeVertical, x, y } = this.gesture;
       this.dragClick = pointer;
       index.panel.classList.remove('message-window-dragging');
+      if (index.folded && (index.x !== x || index.y !== y)) index.movedWhileFolded = true;
       if (resizeVertical) {
         const { height, box } = this.gesture;
         const reached = Math.ceil(index.panel.getBoundingClientRect().height);

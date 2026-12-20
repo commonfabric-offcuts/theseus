@@ -23,23 +23,26 @@ try {
   for (const look of ['black', 'paper']) for (const motion of ['reduce', 'no-preference']) {
     if (mode !== 'candidate' && motion !== 'reduce') continue;
     for (const [position, x, y] of [['top', 40, 0], ['middle', 470, 320], ['bottom', 888, 692],
-      ['auto', 470, 400], ['growing', 470, 320]]) {
+      ['auto', 470, 400], ['growing', 470, 320], ['near-margin', 470, 320],
+      ['legacy-fixed', 470, 320], ['legacy-auto', 470, 320]]) {
       const key = [look, motion, position].join('-'), topic = 'downward-fold-' + key;
       if (!new RegExp(filter).test(key)) continue;
       const auto = position === 'auto', growing = position === 'growing';
-      if ((auto || growing) && (mode !== 'candidate' || motion !== 'reduce')) continue;
+      const legacy = position.startsWith('legacy-'), legacyAuto = position === 'legacy-auto';
+      if ((legacy || position === 'near-margin') && mode !== 'candidate') continue;
+      if ((auto || growing || legacy) && (mode !== 'candidate' || motion !== 'reduce')) continue;
       const frame = { key, phase: 'fixture', failures: [] };
       cases.push(frame);
       await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Floating windows' }] });
       const receipt = await control({ method: 'agent_message', sender: 'person', topic_id: topic,
         operation_id: topic + '-open', whole_topic: true, join: true, read: true,
         post_args: { divergence_reason: 'A separate window for the placement fixture.' },
-        body: '**' + position + ' of the page**\n\n' + Array.from({ length: auto || growing ? 2 : 9 }, (_, index) =>
+        body: '**' + position + ' of the page**\n\n' + Array.from({ length: auto || growing || legacyAuto ? 2 : 9 }, (_, index) =>
           `Note ${index + 1}. The reading window holds the full workshop plan and its schedule.`).join('\n\n'),
       });
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       const id = receipt.result.message_id, dossier = position === 'bottom';
-      const layout = { id, x, y, width: 330, height: auto || growing ? null : 220, folded: false, dossier };
+      const layout = { id, x, y, width: 330, height: auto || growing || legacyAuto ? null : 220, folded: legacy, dossier };
       const context = await browser.newContext({ viewport: screen, reducedMotion: motion,
         colorScheme: look === 'black' ? 'dark' : 'light' });
       try {
@@ -85,6 +88,31 @@ try {
         await page.goto(origin + '/?topic=' + topic);
         await page.locator('body[data-ready=true]').waitFor();
         assert.equal(await page.locator('html').getAttribute('data-look'), look);
+        if (legacy) {
+          frame.phase = 'move and reopen an older folded record';
+          await title.waitFor();
+          assert.equal(await title.getAttribute('aria-expanded'), 'false');
+          assert.equal((await stored()).expandedHeight, undefined);
+          frame.after = await box();
+          near(frame.after.top, y, 'the older bar retains its saved top');
+          await dragBy(0, 64);
+          frame.moved = await box();
+          near(frame.moved.bottom, frame.after.bottom + 64, 'the older bar moves down');
+          await page.reload();
+          await title.waitFor();
+          near((await box()).bottom, frame.moved.bottom, 'reload retains the older moved bar position');
+          await title.press('Enter');
+          await body.waitFor();
+          frame.expanded = await box();
+          near(frame.expanded.bottom, frame.moved.bottom, 'the older window reopens above the moved bar');
+          assert.ok(frame.expanded.height > frame.after.height, 'the older window restores its content');
+          if (!legacyAuto) near(frame.expanded.height, layout.height, 'the older window retains its full height');
+          near((await stored()).y, frame.expanded.top, 'expanded placement replaces the older bar top');
+          assert.equal((await stored()).height, layout.height);
+          assert.deepEqual(frame.failures, []);
+          frame.passed = true;
+          continue;
+        }
         await body.waitFor();
         const longReply = auto && await replyToWindow(Array.from({ length: 30 }, (_, index) =>
           `Update ${index + 1}. The reading window holds the full workshop plan and its schedule.`).join('\n\n'));
@@ -132,6 +160,19 @@ try {
           near((await box()).top, 8, 'the bar stops at the top margin');
           await title.press('Enter');
           near((await box()).top, 8, 'full-size restore stops at the top margin');
+        } else if (position === 'near-margin') {
+          frame.phase = 'moved frame just above the top margin';
+          await dragBy(0, 4 - frame.before.top);
+          frame.moved = await box();
+          near(frame.moved.bottom, frame.before.height + 4, 'the moved bar would reopen with a top of 4 px');
+          await page.reload();
+          await title.waitFor();
+          assert.equal(await title.getAttribute('aria-expanded'), 'false');
+          near((await box()).bottom, frame.moved.bottom, 'reload retains the folded position');
+          await title.press('Enter');
+          frame.reopened = await box();
+          near(frame.reopened.top, 8, 'a moved frame respects the top margin after reload');
+          near(frame.reopened.height, frame.before.height, 'clamping restores the full height');
         } else if (position === 'middle') {
           frame.phase = 'folded drag and reload';
           await dragBy(24, 64);
