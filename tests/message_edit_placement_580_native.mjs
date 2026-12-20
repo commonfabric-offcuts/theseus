@@ -48,7 +48,7 @@ async function check({ origin, actor, agent }, width, look) {
     const selector = id => `#messages .message-card[data-id="${id}"]`;
     const markerSelector = `#messages [data-edit-marker="${revision}"]`;
     const marker = page.locator(markerSelector), dossier = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
-    const edited = card(revision), field = edited.locator('.message-edit-in-card textarea');
+    const edited = card(revision), field = edited.locator('.message-edit-in-card .message-edit-field');
     const edit = async text => {
       const words = edited.locator(':scope > .message-preview, .folded-words').filter({ visible: true }).first();
       await words.click({ button: 'right' });

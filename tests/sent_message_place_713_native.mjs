@@ -306,7 +306,7 @@ try {
 
             if (width === 1280 && look === 'paper' && surface === 'feed' && order === 'arrivals-first') {
               await target.press('Enter');
-              const edit = page.locator('.message-edit-in-card textarea');
+              const edit = page.locator('.message-edit-in-card .message-edit-field');
               await edit.fill('The workshop notes are complete.');
               await nextPaint(page);
               const editTop = await measure(edit);

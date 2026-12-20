@@ -343,6 +343,15 @@ the usual marks and waits. Follow restores the global counts immediately.
 ## Writing
 
 - ⇧⌘-click a topic to write to it in the pencil sheet.
+- **Send history.** Up in an empty main pencil or cover Ask field recalls
+  a confirmed send on this device. Keep pressing Up for older sends. Down
+  moves toward newer sends and back to the empty field. Escape clears recalled
+  text and keeps the field open. A phone offers the latest send as a chip when
+  you focus an empty field. The chip
+  fills the field for editing. History keeps up to 20 entries per pencil topic
+  and tab or per cover, scoped to the instance, account and authority epoch.
+  The Pencil uses the destination topic. Whispers have their own history.
+  The writing's mentions and Option-arrow line movement keep their usual keys.
 - **Composer width.** Drag the left or right outer edge of the Reader or New
   message sheet: both sides grow or shrink equally, staying centred, with no
   vertical resize or movement. Returning to the starting position in the same
@@ -579,6 +588,13 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
   ✕ Close is the last control in the dossier tools and on the message hover
   bar, with or without a star. It is also available in the dossier's ⋯ menu.
+  On the Notices page, Dossier closes just that notice into Dossiers.
+  Archive moves it straight to Archived and offers Undo, even after you
+  clear the last notice. Remove a notice’s star first if you want to archive
+  it individually. While Archive is pending, that notice’s star is disabled.
+  If you leave before Archive is confirmed, you can still retry the same
+  request. The buttons at the top still apply to all visible notices.
+  Put away clears their New marks and Archive moves them together.
   Press a kept row in Dossiers or swipe it left to return it to the feed.
   ⌘Z undoes the last action.
   In the Reader the archive button beside the star is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
