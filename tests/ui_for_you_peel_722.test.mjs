@@ -858,3 +858,28 @@ test('a new ask in the settling dossier also cancels the fold while its saved ma
     assert.equal(fy.frame.state.folded, false);
   } finally { fy.dispose(); }
 });
+
+test('ending an active draft after another surface answers cannot restart the empty timer', async () => {
+  const { fy, doc, answered, setAnswer } = makeEnv(sampleItems().slice(0, 1));
+  let now = 0;
+  fy.now = () => now;
+  try {
+    await fy.load();
+    dispatch(fy.frame.title, 'click');
+    const composer = doc.createElement('div');
+    composer.className = 'card-reply-composer';
+    fy.rows.get('r1').element.append(composer);
+    fy.replyChanged('m1');
+    answered.add('m1');
+    setAnswer({ count: 0, items: [], next_cursor: null });
+    await fy.load();
+    assert.equal(fy.rows.get('r1').superseded, true);
+    assert.equal(fy.emptyTimer, null);
+    now += 2000;
+    composer.remove();
+    fy.replyChanged();
+    await fy.load();
+    assert.equal(fy.emptyTimer, null);
+    assert.equal(fy.frame.state.folded, false);
+  } finally { fy.dispose(); }
+});

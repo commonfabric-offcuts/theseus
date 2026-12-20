@@ -1212,8 +1212,8 @@ export class ForYouWindow {
     // Answer controls stop key events before they reach the window.
     // Leave Escape in editors and menus to those controls.
     frame.body.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
-          !event.target.matches('button.ask-choice-chip, button.cover-answer') ||
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || frame.state.folded ||
+          !event.target.closest('.agent-card-wait-actions button') ||
           this.doc.querySelector('.message-menu-list')) return;
       event.preventDefault();
       event.stopPropagation();
@@ -1686,7 +1686,12 @@ export class ForYouWindow {
     else if (first || answersShown || this.hasChecking || this.cursor != null || (!sheetOpen && this.keepElsewhereSummary)) {
       this.resetEmpty();
       this.emptyArmed = sheetOpen ? Boolean(first?.wait?.ask_id) : Boolean(first || answersShown || this.hasChecking);
-    } else if (this.emptyArmed) this.emptySince ??= this.now();
+    } else if (this.emptyArmed) {
+      // An answer elsewhere can supersede a draft before the list empties.
+      // Closing that draft later must not resume an expired countdown.
+      if (this.list.parentElement.querySelector('.card-reply-composer:not([hidden])')) this.resetEmpty();
+      else this.emptySince ??= this.now();
+    }
     const outcomeStarting = this.outcomeOpener && !this.loaded;
     this.empty.hidden = outcomeStarting ? !sheetOpen
       : Boolean(first || answersShown || ((scope || sheetOpen) && (!this.loaded || this.cursor != null)) || visibleReply);

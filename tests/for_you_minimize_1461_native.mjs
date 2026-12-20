@@ -114,7 +114,26 @@ async function exercise(browser, key, width, look, other = null) {
       await folded(false);
     }
     await row(first).waitFor();
+    if (phone) await panel.evaluate(el => Promise.allSettled(el.getAnimations().map(animation => animation.finished)));
     await shot('open');
+    if (!phone) {
+      const declineChoice = route => {
+        const command = route.request().postDataJSON();
+        if (command?.kind !== 'message.choose') return route.continue();
+        return route.fulfill({ status: 409, json: {
+          instance_id: command.instance_id, operation_id: command.operation_id,
+          kind: command.kind, status: 'rejected', recorded: false, result: null, affected: [],
+          error: { code: 'REVISION_CONFLICT', message: 'Fixture refusal', retryable: false },
+        } });
+      };
+      await page.route('**/api/command', declineChoice);
+      await button(row(first), 'Yes').click();
+      await button(row(first), 'Try again').press('Escape');
+      await folded(true);
+      await page.unroute('**/api/command', declineChoice);
+      await title.click();
+      await folded(false);
+    }
     const answer = async id => {
       const [response] = await Promise.all([
         page.waitForResponse(r => r.url().endsWith('/api/command') && r.request().postDataJSON()?.kind === 'message.choose'),
@@ -157,7 +176,11 @@ async function exercise(browser, key, width, look, other = null) {
       await corner('Close window').click();
     }
     // An active draft survives an incoming answer from another surface.
-    const third = await ask('Monday');
+    const [, third] = await Promise.all([
+      page.waitForResponse(async response => response.url().endsWith('/api/view') && response.ok() &&
+        response.request().postDataJSON()?.name === 'for_you' && (await response.text()).includes('Check the plan for Monday?')),
+      ask('Monday'),
+    ]);
     if (phone) await page.locator('#phone-for-you[aria-haspopup=dialog]').tap();
     else await page.locator('.topic-header-wait').click();
     await press(button(row(third), 'Reply…'));
@@ -168,6 +191,11 @@ async function exercise(browser, key, width, look, other = null) {
     await page.waitForTimeout(800);
     assert.ok(await field.isVisible());
     assert.equal(await field.inputValue(), 'I can help after lunch.');
+    await field.press('Escape');
+    await field.waitFor({ state: 'hidden' });
+    await page.waitForTimeout(800);
+    if (phone) assert.ok(await panel.isVisible(), 'ending the draft must not close the sheet');
+    else await folded(false);
     assert.deepEqual(faults, []);
     console.log(key, 'passed', elapsed, 'ms');
   } catch (error) {
