@@ -1,19 +1,16 @@
 // Run from the checkout under test. Pass OUT, chromium|webkit,
-// control (before), src (before strip redesign), undo (isolated strip trial)
-// or combined (after strip redesign), and optional WIDTH-LOOK.
+// control (before) or combined (after), and optional WIDTH-LOOK.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [out, engine, variant = 'src', only] = process.argv.slice(2);
+const [out, engine, variant = 'combined', only] = process.argv.slice(2);
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const source = variant === 'undo' ? process.env.PIN_FIXTURE_SOURCE
-  : execFileSync('git', ['log', '-1', '--format=%H %T'], { encoding: 'utf8' }).trim();
-assert.ok(source, 'Record the source of the isolated Undo fixture');
+assert.ok(variant === 'combined' || variant === 'control');
+const source = execFileSync('git', ['log', '-1', '--format=%H %T'], { encoding: 'utf8' }).trim();
 const baseline = variant === 'control';
-const withUndo = variant === 'undo' || variant === 'combined';
 const results = [];
 await mkdir(out, { recursive: true });
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -133,6 +130,16 @@ try {
       await press(page.locator('#reader[open] #reader-menu'));
       await checkMenu(baseline ? [] : ['This message']);
       await snap('reader');
+      if (!baseline) {
+        for (const pinned of [true, false]) {
+          await write('message', pinned, () => press(choice('message')));
+          await press(page.locator('#reader[open] #reader-menu'));
+          await menu.waitFor();
+          await checkMenu(['This message']);
+          assert.equal(await menu.locator('.palette-pair:has([data-menu-key=pin-message])').getAttribute('aria-label'),
+            pinned ? 'Unpin' : 'Pin to top');
+        }
+      }
       await dismiss();
       await page.keyboard.press('Escape');
       await page.locator('#reader[open]').waitFor({ state: 'hidden' });
@@ -156,10 +163,8 @@ try {
         sample.bounds = bounds;
         assert.ok(bounds.right <= width && bounds.overflow === 'hidden' &&
           (bounds.text > bounds.box || bounds.fullHeight > bounds.height), JSON.stringify(bounds));
-        if (withUndo) {
-          await button('dossier').locator('[data-glyph=dossier-closed]').waitFor();
-          await first.locator('[data-glyph=conversation]').waitFor();
-        }
+        await button('dossier').locator('[data-glyph=dossier-closed]').waitFor();
+        await first.locator('[data-glyph=conversation]').waitFor();
         if (!round) {
           await strip.scrollIntoViewIfNeeded();
           await snap('both');
@@ -172,6 +177,7 @@ try {
         const panel = strip.locator('.topic-pin-panel:visible');
         await panel.locator('[data-pin-message="' + root + '"]').waitFor();
         assert.equal(await panel.locator('[data-pin-message]').count(), 1);
+        assert.ok((await panel.locator('[data-pin-message]').innerText()).includes(body));
         assert.equal(await panel.locator('.topic-pin-source').textContent(), '2 replies · Open in topic ›');
         if (!round) await snap('preview');
         await press(first);
@@ -189,13 +195,11 @@ try {
             await write(kind, false, () => press(choice(kind)));
           };
           await remove();
-          if (withUndo) {
-            const undo = page.getByRole('button', { name: 'Undo', exact: true }).last();
-            await undo.waitFor({ timeout: 2800 });
-            if (!round && kind === 'message') await snap('undo');
-            await write(kind, true, () => press(undo));
-            await remove();
-          }
+          const undo = page.getByRole('button', { name: 'Undo', exact: true }).last();
+          await undo.waitFor({ timeout: 2800 });
+          if (!round && kind === 'message') await snap('undo');
+          await write(kind, true, () => press(undo));
+          await remove();
           if (kind === order[0]) assert.equal(await button(order[1]).count(), 1);
         }
       }

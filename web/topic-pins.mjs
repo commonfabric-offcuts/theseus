@@ -296,10 +296,10 @@ export class TopicPins {
       if (pin.kind === 'page' && !pinned) this.workspacePages.delete(pin.id);
       const confirmed = await (this.started ? this.refresh() : this.start());
       if (!pinned && changed && this.current()) {
-        // Moved sources and split/joined messages can remain in a reader's
-        // list, but Core no longer admits a new pin of the original kind.
+        // A message can be pinned before or after a split. Only dossier
+        // and cover pins require the original card to still be a root.
         const eligible = !original.moved && (original.kind === 'picture' || original.kind === 'page' ||
-          (original.kind === 'message') === (original.id !== original.root_id));
+          original.kind === 'message' || original.id === original.root_id);
         const undo = eligible ? () => this.run(() => this.set(pin, true)) : null;
         showDossierUndo(this.doc, 'Unpinned.', undo, undefined, 'Undo');
       }

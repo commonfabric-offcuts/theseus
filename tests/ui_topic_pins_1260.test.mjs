@@ -556,3 +556,29 @@ test('1495 opening card, cover and dossier actions update independently on the s
   assert.deepEqual(labels(reply), ['Unpin']);
   assert.deepEqual(labels(), ['Whole dossier', 'Unpin cover card', 'This card']);
 });
+
+test('1495 Undo restores the opening message independently and excludes moved or joined dossier targets', async t => {
+  for (const [kind, root_id, moved, eligible] of [
+    ['message', 'one', false, true], ['message', 'parent', false, true],
+    ['dossier', 'one', false, true], ['cover', 'one', false, true],
+    ['message', 'one', true, false], ['dossier', 'parent', false, false], ['cover', 'parent', false, false],
+  ]) {
+    const { pins, items } = setup(t, [source('one', { kind, root_id, moved })]);
+    const doc = pins.doc;
+    doc.body = doc.byId('body');
+    const writes = [];
+    pins.send = async (target, args) => {
+      writes.push([target.message_id, args.kind, args.pinned]);
+      if (!args.pinned) items.delete(target.message_id);
+      return { status: 'committed', result: { changed: true } };
+    };
+    await pins.start();
+    await pins.unpin([...pins.rows.values()][0]);
+    const undo = doc.body.querySelector('.kept-dossier-toast')?.querySelector('button');
+    assert.equal(Boolean(undo), eligible, JSON.stringify({ kind, root_id, moved }));
+    if (eligible) {
+      await undo.onclick();
+      assert.deepEqual(writes, [['one', kind, false], ['one', kind, true]]);
+    }
+  }
+});
