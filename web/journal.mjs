@@ -766,12 +766,16 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
           const snapshot = unsaved(current, key, initial);
           if (!snapshot) return;
           const resumed = { ...current, snapshot, id: journal.id(key), writerId, stamp: crypto.randomUUID() };
-          const next = { ...currentBox, id, pending: [resumed, ...otherWriters(currentBox, saved.writerId)] };
-          // Keep older, unowned copies from resurfacing on the next open.
-          // Only these exact stamps lose priority. An active tab or a
-          // subsequent edit by an older client remains independent.
-          const older = available.filter(row => row !== saved && row.legacy && row.saved_ms <= saved.saved_ms);
-          if (older.length) next.retiredStamps = [...(currentBox?.retiredStamps ?? []), ...older.map(row => row.stamp)];
+          // Supersede only the older, unowned entries we actually saw.
+          // An active writer or a replacement stamp stays independent.
+          const older = available.filter(row => row !== saved && row.saved_ms <= saved.saved_ms);
+          const keep = entry => !older.some(row => !row.legacy && row.id === entry.id && row.stamp === entry.stamp);
+          const pending = otherWriters(currentBox, saved.writerId).filter(keep);
+          const next = { ...currentBox, id, pending: [resumed, ...pending] };
+          // Indexed rows belong to their old clients. Remember their exact
+          // stamps instead of deleting anything outside the borrowed lock.
+          const retired = older.filter(row => row.legacy).map(row => row.stamp);
+          if (retired.length) next.retiredStamps = [...new Set([...(currentBox?.retiredStamps ?? []), ...retired])];
           store.put(next);
           if (legacy) store.delete(saved.id);
           finish(resumed);

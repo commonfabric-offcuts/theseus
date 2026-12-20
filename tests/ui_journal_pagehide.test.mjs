@@ -431,3 +431,40 @@ test('219 fresh open takes only the latest available legacy text in the same rep
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(await (await tab()).resumeUnsaved(editor.key, initial), null, 'older text cannot replace the accepted save');
 });
+
+test('219 fresh open cannot revive older closed tabs after the latest offline save commits', async t => {
+  const { rows, win } = journalEnvironment(t);
+  const { openJournal } = await import('../web/journal.mjs'), { Editor } = await import('../web/editor.mjs');
+  const scope = { instanceId: 'i1', actor: 'person' };
+  const tab = async () => {
+    const journal = await openJournal({ ...scope, win });
+    t.after(() => journal.close());
+    return journal;
+  };
+  const editor = new Editor({ ...scope, kind: 'reply', sourceRef: { kind: 'message', id: 'm1' }, topicId: 't1' },
+    { id: 'draft', revision: 1, generation: 'g' });
+  const key = editor.key, box = JSON.stringify([key, 'unsaved']);
+  const type = async (body, ms) => {
+    const writer = await tab();
+    editor.edit({ body });
+    await writer.save({ ...editor.snapshot(), activeAuthority: { authority_id: 'a', authority_epoch: 'e' },
+      attempts: [{ ticket: editor.saveTicket(writer.writerId), envelope: { kind: 'draft.save', operation_id: writer.writerId } }] });
+    rows.get(box).pending[0].saved_ms = ms;
+    return writer;
+  };
+  const open = await type('Still editing', 50);
+  const a = await type('Older offline writing', 100);
+  const b = await type('Newer offline writing', 200);
+  a.close(); b.close();
+  await new Promise(resolve => setImmediate(resolve));
+  const fresh = await tab();
+  const restored = await fresh.resumeUnsaved(key, editor.draft);
+  assert.equal(restored.snapshot.draft.body, 'Newer offline writing');
+  assert.equal(restored.snapshot.attempts[0].envelope.operation_id, b.writerId);
+  await fresh.save({ ...restored.snapshot, attempts: [], ackVersion: restored.snapshot.localVersion });
+  fresh.close();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(await (await tab()).resumeUnsaved(key, editor.draft), null);
+  assert.equal((await open.own(key)).snapshot.draft.body, 'Still editing');
+  assert.deepEqual(rows.get(box).pending.map(row => row.writerId), [open.writerId]);
+});
