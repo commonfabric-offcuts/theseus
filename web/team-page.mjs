@@ -255,6 +255,24 @@ export function topicAgentWaitSummary(detail, latest, detailAt, latestAt) {
   return { count: latest.count, wait_counts: latest.wait_counts, first: sameSource ? first : null };
 }
 
+// The cards above the directory fill in independently as they scroll into
+// view. Keep the pressed button in place without capturing the pointer:
+// dragging away must still cancel the click.
+function holdTeamGrid(grid, event) {
+  if (!event.isPrimary || event.button !== 0 || !event.target.closest('button') || grid.style.blockSize) return;
+  const win = grid.ownerDocument.defaultView;
+  const controller = new AbortController();
+  grid.style.blockSize = grid.getBoundingClientRect().height + 'px';
+  grid.style.overflow = 'clip';
+  const release = end => {
+    if (end.type !== 'blur' && end.pointerId !== event.pointerId) return;
+    controller.abort();
+    grid.style.blockSize = grid.style.overflow = '';
+  };
+  for (const name of ['pointerup', 'pointercancel', 'blur'])
+    win.addEventListener(name, release, { capture: name !== 'blur', signal: controller.signal });
+}
+
 export class TeamPage {
   identityName(row) {
     return opaquePersonId(row.actor_id) ? this.personChoice(row, this.answer?.items ?? []) : actorName(row);
@@ -362,6 +380,7 @@ export class TeamPage {
     if (!this.topicRoster) this.additions = new TeamAdditions({ host, workspace, read, reload, add, current,
       focusMember: id => this.buttons.get(id)?.get('more'),
       exclude: id => this.arrival?.agent.id === id || this.draft?.confirmed?.agent.id === id });
+    this.additions?.section.addEventListener('pointerdown', event => holdTeamGrid(this.grid, event));
     host.append(this.sheet);
   }
 

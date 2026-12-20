@@ -1,4 +1,5 @@
 import { actorName } from './actor-names.mjs';
+import { arrange } from './topic-navigation.mjs';
 const node = (doc, tag, cls, text) => {
   const element = doc.createElement(tag);
   if (cls) element.className = cls;
@@ -61,7 +62,7 @@ export class TeamAdditions {
     for (const row of snapshot.items) this.attempts.delete(row.actor_id);
     if (this.directory) this.paintCards();
     else {
-      this.directory = { rows: new Map(), next: null };
+      this.directory = { rows: new Map(), cards: new WeakMap(), next: null };
       void this.next();
     }
   }
@@ -115,8 +116,19 @@ export class TeamAdditions {
     const active = this.doc.activeElement;
     const focused = this.grid.contains(active) ? active.dataset.addActor ?? active.dataset.outsideActor : null;
     const remaining = [...this.directory.rows.values()].filter(row => !members.has(row.id) && !this.confirmed.has(row.id) && !this.exclude(row.id));
-    const cards = remaining.map(row => this.card(row));
-    this.grid.replaceChildren(...cards.map(card => card.element));
+    // A team refresh can land between pointer-down and click. Keep each
+    // unchanged directory row's button connected throughout the gesture.
+    const cards = remaining.map(row => {
+      const cached = this.directory.cards.get(row);
+      if (cached) {
+        this.updateButton(cached.button, row.id);
+        return cached;
+      }
+      const card = this.card(row);
+      this.directory.cards.set(row, card);
+      return card;
+    });
+    arrange(this.grid, cards.map(card => card.element));
     if (focused) {
       const card = cards.find(card => card.element.dataset.outsideActor === focused);
       const target = card ? active.dataset.addActor && !card.button.hidden ? card.button : card.element
@@ -126,6 +138,12 @@ export class TeamAdditions {
     if (!this.directory.pending && !this.directory.failed) {
       this.note.textContent = cards.length || this.directory.next !== null ? '' : 'No agents outside this team.';
     }
+  }
+
+  updateButton(button, id) {
+    button.hidden = this.snapshot?.may_add_members !== true;
+    if (this.pending.has(id)) button.setAttribute('aria-disabled', 'true');
+    else button.removeAttribute('aria-disabled');
   }
 
   card(row) {
@@ -141,8 +159,7 @@ export class TeamAdditions {
     button.type = 'button';
     button.dataset.addActor = row.id;
     button.setAttribute('aria-label', `Add ${name} to this team`);
-    button.hidden = this.snapshot?.may_add_members !== true;
-    if (this.pending.has(row.id)) button.setAttribute('aria-disabled', 'true');
+    this.updateButton(button, row.id);
     button.addEventListener('click', () => void this.join(row));
     element.append(heading, button);
     return { element, button };

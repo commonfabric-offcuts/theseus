@@ -62,6 +62,13 @@ test('Conversation shows the whole team and a separate, addable directory across
   assert.equal(page.additions.section.hidden, false);
   assert.equal(page.additions.heading.textContent, "Not on Release work's team · 1");
   assert.deepEqual(page.additions.grid.children.map(card => card.dataset.outsideActor), ['two']);
+  const button = page.additions.grid.children[0].children[1];
+  page.additions.paint(structuredClone(answer));
+  assert.ok(page.additions.grid.children[0].children[1] === button, 'a live refresh preserves the pressed Add button');
+  page.additions.paint({ ...answer, may_add_members: false });
+  assert.equal(page.additions.grid.children[0].children[1].hidden, true);
+  page.additions.paint(answer);
+  assert.equal(page.additions.grid.children[0].children[1].hidden, false);
   answer.coordinator_id = null;
   await page.additions.join({ id: 'two', name: 'Editor' });
   assert.deepEqual(adds, [['two', 1]]);

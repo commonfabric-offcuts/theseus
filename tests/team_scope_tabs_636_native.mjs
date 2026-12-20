@@ -140,7 +140,48 @@ try {
         await press(filter('Everyone · 10'));
         assert.deepEqual(run.reads.slice(reads).map(([name]) => name), ['workspace_retired']);
         await unified();
-        await press(visitor.getByRole('button', { name: 'Add Visiting agent to this team' }));
+        const add = visitor.getByRole('button', { name: 'Add Visiting agent to this team' });
+        if (width === 1280 && look === 'paper') {
+          // The last team cards load as we scroll to the directory. Let
+          // their actual detail reads finish between pointer-down and up.
+          let resume;
+          const held = new Promise(resolve => { resume = resolve; });
+          const hold = async route => {
+            if (route.request().postDataJSON()?.name?.startsWith('workspace_team_card')) await held;
+            await route.continue();
+          };
+          await page.route('**/api/view', hold);
+          try {
+            const hours = panel.locator('[data-team-actor=scribe] .agent-card-hours');
+            await add.scrollIntoViewIfNeeded();
+            assert.equal(await hours.isVisible(), false);
+            const grid = panel.locator('.team-grid').first();
+            const position = await add.boundingBox();
+            const x = position.x + position.width / 2, y = position.y + position.height / 2;
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            await page.mouse.move(position.x - 35, y);
+            await page.mouse.up();
+            assert.deepEqual(run.membership, []);
+            assert.equal(await grid.evaluate(el => el.style.blockSize), '');
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            resume();
+            await hours.waitFor();
+            const refresh = page.waitForResponse(response => response.url().endsWith('/api/view') &&
+              response.request().postDataJSON()?.name === 'workspace_team');
+            await fixture.control({ method: 'unrelated-commit', color: 'green', revision: 1 });
+            await (await refresh).finished();
+            await page.waitForLoadState('networkidle');
+            run.addMotion = (await add.boundingBox()).y - position.y;
+            await page.mouse.up();
+            assert.equal(await grid.evaluate(el => el.style.blockSize), '');
+            assert.ok(Math.abs(run.addMotion) < 1, 'Loading team cards moved Add by ' + run.addMotion + 'px');
+          } finally {
+            resume();
+            await page.unroute('**/api/view', hold);
+          }
+        } else await press(add);
         await panel.locator('[data-team-actor=visitor]').waitFor();
         await visitor.waitFor({ state: 'detached' });
         assert.equal(await heading.textContent(), 'Release work team · 10 agents and Tony');
