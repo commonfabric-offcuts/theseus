@@ -14,6 +14,7 @@ const SIMPLE = {
   'a[aria-current="page"]': e => e.tag === 'a' && e.attrs['aria-current'] === 'page',
   'button:not([disabled])': e => e.tag === 'button' && !e.disabled,
   '#rail-open': e => e.id === 'rail-open',
+  '#rail-close': e => e.id === 'rail-close',
   '[data-opens-rail]': e => 'data-opens-rail' in e.attrs,
   '[inert]': e => e.inert,
 };
@@ -164,6 +165,22 @@ test('a tap on what opens in the drawer itself (New topic, More topics, Retry, D
     p.tap(target);
     assert.deepEqual(p.state(), OPEN, name + ' leaves the drawer open');
     assert.equal(p.doc.activeElement, focused, name + ': the focus stays where the tap put it');
+  }
+});
+
+test('Close restores the opener after a tap takes focus away, including after replacing the button', () => {
+  const p = page();
+  for (let i = 0; i < 2; i++) {
+    const close = new p.El('button', { id: 'rail-close' }).add(new p.El('span'));
+    p.rail.children[0].add(close);
+    p.press(p.control);
+    assert.equal(p.doc.activeElement, p.topics[1]);
+    p.doc.activeElement = null;
+    p.tap(i ? close.children[0] : close);
+    assert.deepEqual(p.state(), SHUT);
+    assert.equal(p.doc.activeElement, p.control);
+    assert.deepEqual(p.control.focusedWith, { preventScroll: true });
+    p.rail.children[0].children.pop();
   }
 });
 

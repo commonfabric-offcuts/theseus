@@ -18,7 +18,7 @@ test('770 each sheet wait links to message, recorded ask, or canonical root in t
   const sheet = coverSheet(doc, cover(waits), context);
   const links = sheet.querySelectorAll('a.cover-wait-source');
   assert.deepEqual(links.map(target), ['source','ask','root','root']);
-  assert.deepEqual(links.map(link=>link.text), Array(4).fill('asks you'));
+  assert.deepEqual(links.map(link=>link.text), Array(4).fill('Question'));
   assert.deepEqual(sheet.querySelectorAll('.cover-note').map(node=>node.text), [
     "If you don't answer: Keep it.", "If you don't answer: Keep it.", 'Default: Keep it.', 'Default: Keep it.',
   ]);

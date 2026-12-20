@@ -251,7 +251,7 @@ try {
       const disclosure = page.locator('#outline .ol-outcome[data-workspace-id="' + workspace + '"] .ol-disclosure');
       await disclosure.waitFor();
       if (await disclosure.getAttribute('aria-expanded') !== 'true') await press(disclosure);
-      if (mobile) await page.locator('#rail-backdrop').tap({ position: { x: 380, y: 500 } });
+      if (mobile) await page.locator('#rail-close').tap();
       await follows('Outcome topic card lands in feed', page.locator('.outcome-topic-card[data-topic-id="' + ordinary + '"]'), 'ordinary');
       await visit('conversation=' + workspace);
       if (mobile) await press(page.locator('#things-open'));

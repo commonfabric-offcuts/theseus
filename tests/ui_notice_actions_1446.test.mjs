@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { StackFeed } from '../web/stack-feed.mjs';
+import { MessageMenu } from '../web/message-menu.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
-import { noticeChange, noticeDisabled, noticeRetry, noticeTools } from '../web/notice-actions.mjs';
+import { noticeChange, noticeDisabled, noticeRetry, noticeTools, updateNoticeControls } from '../web/notice-actions.mjs';
 
 const rows = [
   { root_id: 'a', notice: { seq: 21, aside_revision: 3 } },
@@ -30,7 +31,7 @@ test('repainting retains the two controls and only the original card can retry a
   const page = { putAway: (...args) => calls.push(args) };
   const group = noticeTools(doc, page, 'b');
   const [dossier, archive] = group.children;
-  assert.deepEqual(group.children.map(b => b.textContent), ['Dossier', 'Archive']);
+  assert.deepEqual(group.children.map(b => b.textContent), ['Dossier', 'Archive', '⋯']);
   dossier.onclick();
   archive.onclick();
   assert.deepEqual(calls, [[false, 'b'], [true, 'b']]);
@@ -44,6 +45,50 @@ test('repainting retains the two controls and only the original card can retry a
   assert.ok(noticeDisabled(page, true, 'a') && noticeDisabled(page, true, null));
   page.action = { archive: false, root: null };
   assert.ok(noticeDisabled(page, false, 'b') && !noticeDisabled(page, false, null));
+});
+
+test('a notice menu uses the current card and anchor without touching a pending Dossier retry', () => {
+  const doc = miniDocument(), calls = [];
+  const page = { more: (...args) => calls.push(args), putAway: () => assert.fail('unexpected placement') };
+  const group = noticeTools(doc, page, 'a');
+  const more = group.children[2];
+  assert.equal(more.getAttribute('aria-haspopup'), 'menu');
+  assert.equal(more.getAttribute('aria-expanded'), 'false');
+  assert.equal(more.getAttribute('aria-label'), 'More for this message');
+  assert.equal(more.dataset.noticeAction, undefined);
+  more.onclick();
+  more.setAttribute('aria-expanded', 'true');
+  page.action = { root: 'a', archive: false };
+  noticeTools(doc, page, 'a', group);
+  assert.equal(group.children[2], more);
+  assert.equal(more.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(calls, [['a', more]]);
+  assert.ok(!group.children[0].disabled && group.children[1].disabled);
+});
+
+test('the lit notice keeps its own menu and no floating bar until it leaves Notices', () => {
+  const doc = miniDocument(), section = doc.createElement('section'), card = doc.createElement('article');
+  section.className = 'reply-stack';
+  section.dataset.noticeCard = '';
+  card.dataset.id = 'a';
+  Object.defineProperty(card, 'parentElement', { value: section });
+  const group = noticeTools(doc, {}, 'a');
+  section.append(card, group);
+  let tools = 0;
+  const menu = Object.assign(Object.create(MessageMenu.prototype), {
+    lit: card, item: () => ({ id: 'a' }),
+    buttons: { more: doc.createElement('button'), pin: doc.createElement('button') },
+    bar: { hidden: false, style: {} }, paintCardTools() { tools++; }, cardToolState() {},
+  });
+  assert.equal(menu.bylineTools(card), group);
+  menu.paintBar();
+  assert.equal(tools, 1);
+  assert.equal(menu.bar.hidden, true);
+  assert.equal(menu.moreFor(card), group.children[2]);
+  delete section.dataset.noticeCard;
+  assert.equal(menu.bylineTools(card), null);
+  menu.bar.hidden = false;
+  assert.equal(menu.moreFor(card), menu.buttons.more);
 });
 
 test('a promoted card cannot strand an unresolved request or turn a retry into a batch', () => {
@@ -65,7 +110,18 @@ test('the last notice retains the same Archive retry outside the group until set
   const page = { header: doc.createElement('header'), action: { root: 'a', archive: true },
     putAway: (...args) => calls.push(args) };
   Object.defineProperty(page.header, 'ownerDocument', { value: doc });
-  noticeRetry(page, false);
+  // An unrelated notice still has an enabled menu, but its placement buttons
+  // cannot perform the missing card's retry.
+  page.controls = [];
+  const remaining = doc.createElement('section');
+  remaining.dataset.noticeCard = '';
+  remaining.dataset.dossier = 'b';
+  const group = noticeTools(doc, page, 'b');
+  remaining.append(group);
+  updateNoticeControls(page, {
+    querySelectorAll: selector => group.querySelectorAll(selector.split(' ').at(-1)),
+  });
+  assert.ok(!group.children[2].disabled);
   const retry = page.retry;
   noticeRetry(page, false, outside);
   assert.equal(page.header.children.length, 0);

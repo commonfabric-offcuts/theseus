@@ -460,10 +460,9 @@ agent's edit, at the revision the person had read.
 
 ## The web page
 
-On a lit own editable message, Edit’s pencil takes the place of Reply in the
-toolbar. It invokes the menu’s Edit and follows its availability. Tab reaches
-it before the other bar buttons. A message in a pop-out or cover window has no
-reply footer actions for its author.
+Edit stays in ⋯ for your own editable messages. In Single Dossier the
+centered card also offers Edit in place of Reply in its footer. A message
+in a pop-out or cover window has no reply footer actions for its author.
 
 On a desktop, one click on your own editable words starts Edit on release
 with the caret at the clicked source character. The second click of a
@@ -474,6 +473,11 @@ Touching the
 words opens Edit with the caret at the end, as do the pencil and More → Edit.
 More also offers Reply and Open in Reader on your own editable card.
 Other authors’ cards and cards you can no longer edit keep their body gestures.
+
+While editing, click or tap the byline or empty padding to resume typing at
+the end of the message. This also works in the Reader. Press in the text to
+place the caret there, or drag to select. Controls and images keep their own
+actions. The card cannot move the caret while the edit is saving.
 
 Edit is in the ⋯ menu of a message the person wrote themselves, on a feed card,
 a row of a reply stack (dossier) and in the Reader. Only people see it, and not
@@ -768,6 +772,26 @@ and emits one input event. The optional type defaults to
 Mention completion and terminal deletion use `field.applyRangeEdit(text,
 start, end)` so undo can restore the original caret even when a command
 replaces more than the selected text.
+
+In a card, select words and press Bold, Italic, Link or Inline code
+(Cmd-B, Cmd-I, Cmd-K or Cmd-E, with Ctrl on other platforms). Enter a
+link address in place of the toolbar and press Return to apply it.
+The selected label stays shaded. An invalid address shows a warning in
+the status line until the address changes. Escape, Cancel, a second
+Cmd-K or clicking away dismisses the form without changing the words.
+When the form is open, pressing the card’s byline, status or padding
+dismisses it and keeps the label selected.
+Press a named link to select it as a unit. Arrows step over it.
+Choose Link again to keep the label and remove its address.
+
+Each toggle keeps the words selected and takes one undo step. A pressed
+button shows the mark around the selection. With just a caret inside a
+marked run, press its button to remove the mark from the run. Place the
+caret at the end of a run to type outside the closing mark. When replacing
+selected words or correcting the last letter with Backspace, continued
+typing stays inside the mark until the caret moves or the field loses
+focus. Select words before adding a new mark. The Reader continues to
+edit the Markdown.
 
 Run `tests/rendered_input_native.mjs` in Chromium and WebKit to exercise the
 field without a live card or a server. During composition the browser owns
