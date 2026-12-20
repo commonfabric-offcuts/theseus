@@ -104,6 +104,16 @@ try {
           assert.equal(await chip.getAttribute('title'), null);
           const box = await chip.boundingBox();
           assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= width + 1, JSON.stringify(box));
+          const fieldBox = await field.evaluate(node => node.parentElement.getBoundingClientRect().toJSON());
+          assert.ok(box.y >= fieldBox.top - 1 && box.y + box.height <= fieldBox.bottom + 1,
+            JSON.stringify({ chip: box, container: fieldBox }));
+          for (const selector of ['#inline-send', '#inline-taller-field']) {
+            const action = scope.locator(selector);
+            const button = await action.count() ? await action.boundingBox() : null;
+            if (button) assert.ok(box.y + box.height <= button.y + 1 || button.y + button.height <= box.y + 1 ||
+              box.x + box.width <= button.x + 1 || button.x + button.width <= box.x + 1,
+              JSON.stringify({ chip: box, button }));
+          }
         } else assert.equal(await chip.count(), 0);
         await page.screenshot({ path: out + '/' + label + '-' + shot + '.png' });
         if (!candidate) return;
