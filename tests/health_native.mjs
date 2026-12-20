@@ -13,6 +13,15 @@ export async function healthChecks({ check, page, until, control, view, facts, s
   const quiet = async (p, expression) => { try { return await p.evaluate(expression); } catch { return null; } };
   const ready = p => until(() => quiet(p, `document.body.dataset.ready === 'true'`), 'the page is ready');
   const healthPage = async (suffix, setup = {}) => { const p = await page(suffix, null, true, { url: facts.origin + '/?health', ...setup }); await ready(p); return p; };
+  // A finger on a phone, the mouse on a laptop, on the middle of what the selector names, once it is in view.
+  const pressAt = (p, metrics, where) => async selector => {
+    await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
+    if (!metrics.mobile) return p.point(selector);
+    const b = await p.box(selector), x = b.x + b.width / 2, y = b.y + b.height / 2;
+    assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).contains(document.elementFromPoint(${x}, ${y}))`), true, `${where}: nothing covers ${selector}`);
+    await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
   const readLink = p => p.evaluate(`(()=>{const a=document.getElementById('health-link'),s=getComputedStyle(a),b=a.getBoundingClientRect(),root=getComputedStyle(document.documentElement);
     const swatch=document.createElement('span');swatch.style.color='var(--alert)';document.body.append(swatch);const alert=getComputedStyle(swatch).color;swatch.remove();
     return {text:a.textContent,red:a.classList.contains('red'),label:a.getAttribute('aria-label'),color:getComputedStyle(a,'::after').backgroundColor,alert,edges:[s.borderLeftWidth,s.borderTopWidth],height:b.height,visible:b.width>0&&b.height>0}})()`);
@@ -275,15 +284,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
             if (metrics.mobile) await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
           } });
           await ready(p);
-          // A finger on a phone, the mouse on a laptop, on the middle of what the selector names, once it is in view.
-          const press = async selector => {
-            await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
-            if (!metrics.mobile) return p.point(selector);
-            const b = await p.box(selector), x = b.x + b.width / 2, y = b.y + b.height / 2;
-            assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).contains(document.elementFromPoint(${x}, ${y}))`), true, `${where}: nothing covers ${selector}`);
-            await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-            await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-          };
+          const press = pressAt(p, metrics, where);
           if (metrics.mobile) {
             await press('#rail-open');
             await until(() => quiet(p, "document.getElementById('rail').classList.contains('open')"), `${where}: "☰ Outcomes" opens the drawer`);
@@ -375,9 +376,17 @@ export async function healthChecks({ check, page, until, control, view, facts, s
           assert.ok(item.right <= layout.viewport, `${where}: every line fits the page`);
           if (metrics.mobile) assert.ok(item.height >= 44, `${where}: every line is a touch target (${item.height}px)`);
         }
+        const press = pressAt(p, metrics, where);
+        await press('#settings-open');
+        await until(() => quiet(p, "document.getElementById('settings-dialog').open"), `${where}: Settings opens`);
+        await p.evaluate("document.getElementById('health-link').scrollIntoView({block:'center'})");
         const link = await readLink(p);
+        assert.equal(link.visible, true, `${where}: Health is visible in Settings`);
         assert.equal(link.color, link.alert, `${where}: the lit link in the theme's alert colour`);
         if (metrics.mobile) assert.ok(link.height >= 24, `${where}: the link can be tapped (${link.height}px)`);
+        await shot(p, `health-settings-${width}-${theme}`);
+        await press(metrics.mobile ? '.settings-sidebar .settings-close' : '.settings-pane .settings-close');
+        await until(() => quiet(p, "!document.getElementById('settings-dialog').open"), `${where}: Settings closes`);
         // Open the agent's line: by touch on the phone, by click on the laptop.
         const selector = `details[data-key="agent:${agent}"] summary`;
         await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
