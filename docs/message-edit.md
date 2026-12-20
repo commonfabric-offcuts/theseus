@@ -502,6 +502,11 @@ the card or the Reader's ⋯. ⌘↑, ⌘↓ and the Reader's step buttons do no
 while its edit is open. If starting Edit is delayed and a newer action
 takes focus, the card releases the edit session and keeps its draft.
 
+When Done closes an in-card edit, the feed or floating window keeps the
+card’s top edge where it was at Save, within the available scroll range.
+At the top of the page, repeated saves leave no extra space above the card.
+A newer reading gesture takes precedence while the save is in flight.
+
 In a dossier, a substantive revision moves a reply after the messages that
 were already there when the revision landed. A reply that was already last
 keeps its place. The dossier's first message and mechanical corrections keep
