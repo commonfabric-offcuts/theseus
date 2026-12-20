@@ -381,6 +381,11 @@ function paintPinnedValue(frame, row, fact, words, figure) {
   const previous = value.firstElementChild;
   const button = figure ? figureButton(frame, fact, name, words.trim())
     : frame.factWords({ ...fact, words }, 'wiki-value-words');
+  if (!figure && button.tagName === 'BUTTON') {
+    const text = frame.node('span');
+    text.append(...button.childNodes);
+    button.append(text);
+  }
   if (previous) {
     frame.closeNameIn(previous);
     previous.replaceWith(button);
