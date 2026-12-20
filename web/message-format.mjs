@@ -658,6 +658,12 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   return spans;
 }
 
+// Let the editor verify a proposed delimiter or find the exact end of a
+// named label using the same escape, nesting and destination rules as readLine.
+export function inlineSpanAt(text, offset) {
+  return readInlineSpans(Mapped.of(text))[offset];
+}
+
 function readLine(m, { doc = globalThis.document, partial = false, meter, spans = null, linkLabelRanges = false,
   coverFragmentControls, renderLink = linkNode } = {}) {
   const text = m.text, n = text.length;
