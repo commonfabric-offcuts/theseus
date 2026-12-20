@@ -273,3 +273,83 @@ class CoverRuns(CoverCase):
         answer = self.post("Approved", reply_to=self.root)
         self.committed(self.cover(self.root, {"payload": self.payload(self.root, done_by=answer)}, 2))
         self.assertEqual(self.view()["cover"]["payload"]["done"]["message_id"], answer)
+
+    def health_ask(self, *, edited=False):
+        from test_pipeline_steering import PipelineCase
+
+        self.committed(PipelineCase.on(self, ships_in_releases=True))
+        if edited:
+            self.root = self.post("Please check")
+            self.committed(self.command("message.edit", {"body": "Please check, @agent-a", "asks": ["agent-a"]},
+                                        {"message_id": self.root}, {"message_revision": 1}))
+        else:
+            self.root = self.post("Please check", addressees=["agent-a"], intent="ask")
+        self.target = {"message_id": self.root}
+        self.committed(self.cover(self.root, {"actions": [SEND, CHECK]}, actor="agent-b"))
+        return self.sql("SELECT deadline_ms FROM health_watches WHERE source_id=? AND agent_id='agent-a'",
+                        (self.root,))[0][0]
+
+    def check_health_reminder(self, *, edited):
+        deadline = self.health_ask(edited=edited)
+
+        def visible():
+            health = self.store.view("owner", "health", {})
+            self.assertEqual([(row["message_id"], row["agent"]) for row in health.get("owner_posts", {}).get("items", [])],
+                             [(self.root, "agent-a")])
+            self.assertIn("owner_posts", self.store.view("owner", "health_light", {})["red"])
+
+        def notices():
+            return self.sql("SELECT body FROM messages WHERE author_id='theseus' AND body LIKE ?",
+                            ("Health: agent-a has not answered this post%message=" + self.root + ")%",))
+
+        with patch("aim_next.delivery._now_ms", return_value=deadline):
+            self.store.settle_health_due(deadline)
+            visible()
+            run = self.committed(self.press("send", actor="agent-a"))["run_message_id"]
+            if not edited:
+                self.assertEqual(self.source({"kind": "message", "id": self.root})["question"]["waiting_on"], ["agent-a"])
+            visible()
+            reply = self.post("Sent", actor="agent-b", reply_to=run)
+            self.committed(self.finish(run, reply, actor="agent-b", key="send"))
+            visible()
+        for elapsed, count in ((599_999, 0), (600_000, 1), (660_000, 1)):
+            with patch("aim_next.delivery._now_ms", return_value=deadline + elapsed):
+                self.store.settle_health_due(deadline + elapsed)
+                visible()
+                self.assertEqual(len(notices()), count)
+        with patch("aim_next.delivery._now_ms", return_value=deadline + 700_000):
+            self.post("Checked", actor="agent-a", reply_to=self.root)
+            self.assertNotIn("owner_posts", self.store.view("owner", "health", {}))
+            self.assertNotIn("owner_posts", self.store.view("owner", "health_light", {})["red"])
+            self.committed(self.press("check", actor="agent-a"))
+            self.assertEqual(self.sql("SELECT closed,noticed,deadline_ms FROM health_watches WHERE source_id=? "
+                                      "AND agent_id='agent-a'", (self.root,)), [(1, 1, deadline)])
+            self.assertEqual(len(notices()), 1)
+
+    def test_run_keeps_original_ask_in_health_until_author_answers(self):
+        self.check_health_reminder(edited=False)
+
+    def test_run_keeps_edit_ask_in_health_until_author_answers(self):
+        self.check_health_reminder(edited=True)
+
+    def test_removing_linked_answer_after_run_restores_the_watch(self):
+        deadline = self.health_ask(edited=True)
+        self.committed(self.press("send", actor="agent-a"))
+        other = self.post("The actual answer in another dossier.")
+        self.committed(self.command("message.answered_in", {"answer_id": other}, self.target, actor="agent-a"))
+        self.committed(self.command("message.retract", target={"message_id": other}))
+        with patch("aim_next.delivery._now_ms", return_value=deadline):
+            rows = self.store.view("owner", "health", {}).get("owner_posts", {}).get("items", [])
+            self.assertEqual([(r["message_id"], r["agent"]) for r in rows], [(self.root, "agent-a")])
+
+    def test_removing_linked_answer_keeps_an_authored_direct_answer_closed(self):
+        deadline = self.health_ask(edited=True)
+        self.committed(self.press("send", actor="agent-a"))
+        other = self.post("Another dossier.")
+        self.committed(self.command("message.answered_in", {"answer_id": other}, self.target, actor="agent-a"))
+        self.post("Checked", actor="agent-a", reply_to=self.root)
+        self.committed(self.command("message.retract", target={"message_id": other}))
+        with patch("aim_next.delivery._now_ms", return_value=deadline):
+            self.assertNotIn("owner_posts", self.store.view("owner", "health", {}))
+            self.assertEqual(self.sql("SELECT closed FROM health_watches WHERE source_id=? AND agent_id='agent-a'",
+                                      (self.root,)), [(1,)])

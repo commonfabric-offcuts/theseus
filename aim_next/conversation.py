@@ -888,10 +888,17 @@ class Conversation:
                 and self._actor_kind(db, writer) == "agent"):
             advisory = agent_tldr.publication(db, writer, operation_id, authored, snapshot.get("no_tldr"), sent_ms)
         stored_op = delegation.storage_id(writer if writer != actor else None, operation_id)
+        # health_watch_written closes a watch on any public direct reply.
+        # A generated Run leaves the existing watch, deadline and notice intact.
+        keep_watch = run_notice and private is None and db.execute(
+            "SELECT 1 FROM health_watches WHERE source_id=? AND agent_id=? AND kind='owner_post' AND closed=0",
+            (parent["id"], actor)).fetchone()
         sequence = db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,exchange_id,operation_id,sent_ms,intent,private_to,about_id,go_ahead,writer_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        if keep_watch:
+            db.execute("UPDATE health_watches SET closed=0 WHERE source_id=? AND agent_id=?", (parent["id"], actor))
         if dossier is not None:
             dossier.record_post(db, message_id, actor, snapshot["addressees"])
         if design is not None:
@@ -924,7 +931,7 @@ class Conversation:
         # Positions are part of publication, not a browser observation (item 731).
         from .dossier_order import published, published_root
         answers = parent["author_id"] if parent else None
-        if parent is not None and private is None:
+        if parent is not None and private is None and not run_notice:
             from .health_watchers import edit_answered
             if edit_answered(db, parent["id"], actor):
                 self._change(db, "actor", parent["author_id"], "answered_in", parent["id"], 1)

@@ -1184,6 +1184,9 @@ MESSAGE_READS = {
     "aim_next/root_posts.py": ("candidate roots in the destination topic under VISIBLE before LIMIT; effective parent existence "
                                "in that same topic checked for visibility (public, author or private recipient) before suppressing a root; "
                                "only readable current root ids, sequences and bounded names are returned, no bodies or hidden counts", 2),
+    "aim_next/health_watchers.py": ("public post watches and public answer links checked for reader access, "
+                                    "refresh and edit watch metadata, and public reply identity after linked answer "
+                                    "removal, with no private message words returned", 17),
     "aim_next/operation_records.py": ("generated Run identity, addressees and parent only, after the caller checked "
                                       "message access for an edit or update, or visible reply context in Conversation", 1),
     "aim_next/message_edit.py": ("one message's words, a revision of them or every revision, and its attachments, each read for a message "
