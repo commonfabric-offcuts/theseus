@@ -244,16 +244,20 @@ for (const outcome of ['done', 'failed']) {
       why.focus();
       await press(why);
     }
-    reads[0].resolve(source('The bridge is open.'));
+    assert.match(row.text, /Loading reply…/);
+    reads[0].resolve(source('The bridge is open.\nWalk across.'));
     await Promise.resolve();
     assert.match(row.text, /The bridge is open/);
+    const shown = row.text;
+    if (why) assert.match(shown, /Walk across/);
     refreshRunReplies(host, [{ ...edit, resource_id: 'm-other' }, { ...edit, resource_kind: 'reaction' }]);
     assert.equal(draw(value, 8), row);
     assert.equal(reads.length, 1);
     refreshRunReplies(host, [edit, edit]);
-    assert.doesNotMatch(row.text, /The bridge is open/);
+    assert.equal(row.text, shown);
     refreshRunReplies(host, [edit]);
     assert.equal(draw(value, 9), row);
+    assert.equal(row.text, shown);
     assert.deepEqual(reads.map(r => r.ref), Array(3).fill(result.reply_source));
     assert.equal(reads[1].current(), false);
     assert.equal(reads[2].current(), true);
@@ -278,9 +282,20 @@ test('a changes gap rechecks visible results even when the feed supplied the ori
   const row = draw({ runs: [completion('done', now)] });
   assert.match(row.text, /Map published/);
   refreshRunReplies(doc.byId('host'));
+  assert.match(row.text, /Map published/);
   await Promise.resolve();
   assert.match(row.text, /Reply unavailable/);
   assert.doesNotMatch(row.text, /Map published/);
+});
+
+test('removal and withdrawal clear displayed words immediately even while the source is being checked', t => {
+  const { draw, doc } = setup(t, { knownReply: () => source('Map published.'), readReply: () => new Promise(() => {}) });
+  for (const [index, resource_kind] of ['removal', 'withdrawal'].entries()) {
+    const row = draw({ runs: [completion('done', now - index)] }, 7 + index);
+    assert.match(row.text, /Map published/);
+    refreshRunReplies(doc.byId('host'), [{ resource_kind, resource_id: 'm-reply-1' }]);
+    assert.doesNotMatch(row.text, /Map published/);
+  }
 });
 
 test('unavailable, wrong-topic and stale replies never fill a different run', async t => {

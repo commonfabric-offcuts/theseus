@@ -13,12 +13,17 @@ const displayedReplies = new WeakMap();
 // Only mounted result spans need to hear about edits. With a gap in the
 // changes cursor, recheck all of them.
 export function refreshRunReplies(root, changes = null) {
-  const ids = changes && new Set(changes.filter(item => ['edit', 'removal', 'withdrawal'].includes(item.resource_kind))
-    .map(item => item.resource_id));
-  if (ids?.size === 0) return;
+  const edited = new Set(), removed = new Set();
+  for (const { resource_kind, resource_id } of changes ?? []) {
+    if (resource_kind === 'edit') edited.add(resource_id);
+    if (resource_kind === 'removal' || resource_kind === 'withdrawal') removed.add(resource_id);
+  }
+  if (changes && !edited.size && !removed.size) return;
   for (const host of root.querySelectorAll('.cover-action-reply')) {
     const entry = displayedReplies.get(host);
-    if (entry && (!ids || ids.has(entry.id))) entry.reload();
+    if (!entry) continue;
+    if (removed.has(entry.id)) entry.reload(true);
+    else if (!changes || edited.has(entry.id)) entry.reload();
   }
 }
 
@@ -112,16 +117,19 @@ function createRow(doc) {
     const known = services?.knownReply?.(id);
     if (!services?.readReply) return fill(known);
     let generation = 0;
-    const reload = () => {
+    const reload = (removed = false) => {
       const read = ++generation;
       const current = () => read === generation && row.contains(host);
-      host.replaceChildren('Loading reply…');
+      if (removed) fill(null);
       const finish = reply => { if (current()) fill(reply); };
       services.readReply(last.reply_source, current).then(finish, () => finish(null));
     };
     displayedReplies.set(host, { id, reload });
     if (known && !known.preview) fill(known);
-    else reload();
+    else {
+      host.append('Loading reply…');
+      reload();
+    }
   }
 
   function paintStatus(phase, last, owner, when) {
