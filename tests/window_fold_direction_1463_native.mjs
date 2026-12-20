@@ -179,6 +179,7 @@ try {
           await title.waitFor();
           frame.resized = await box();
           near(frame.resized.bottom, screen.height - 108, 'the bar returns above the lower viewport margin');
+          near(frame.resized.height, frame.after.height, 'the entire folded bar remains visible');
         }
         assert.deepEqual(frame.failures, []);
         frame.passed = true;
