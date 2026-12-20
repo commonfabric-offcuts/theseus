@@ -71,6 +71,8 @@ test('the day snapshot draws both past plots and keeps the saved release quote',
   const options = { nameOf: id => id };
   const cover = coverSheet(doc, { stands, revision: 4, root_id: 'root', waiting: [] }, options);
   assert.equal(plots(cover).length, 2);
+  assert.equal(plots(cover.querySelector('.cover-heading')).length, 2);
+  assert.equal(plots(cover.querySelector('.cover-deep-body')).length, 0);
   assert.equal(cover.querySelector('.release-day-expected').text, 'No finish estimate yet');
   assert.equal(cover.querySelector('.release-day-run'), null);
   for (const point of cover.querySelectorAll('.release-chart-stop')) {
