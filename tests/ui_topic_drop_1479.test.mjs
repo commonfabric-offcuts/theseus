@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FolderDrag } from '../web/folder-drag.mjs';
+import { FolderSelection } from '../web/folder-selection.mjs';
 import { miniDocument, matches } from './fixtures/mini_dom.mjs';
 
 function rail() {
   const doc = miniDocument();
   const add = (parent, className, tag = 'div') => {
     const node = doc.createElement(tag);
+    Object.defineProperty(node, 'parentElement', { get: () => node.parent });
     node.className = className;
     node.matches = selector => matches(node, selector);
     node.getClientRects = () => [{}];
@@ -76,6 +78,39 @@ test('a multi-topic move names the destination and files the entire selection on
   drag.drop({ target: across, preventDefault() {},
     dataTransfer: { types: ['application/x-theseus-folder-topics'], getData: () => 'topics' } });
   assert.deepEqual(calls, [['move', other.folder.id, other.folder.name, held]]);
+});
+
+test('a mixed selection can be dragged from either occurrence into either list', () => {
+  const { drag, over, root, host, top, home, sibling, other, across } = rail();
+  const { outcome, source } = drag.held;
+  const selection = Object.assign(Object.create(FolderSelection.prototype), {
+    outcome, outline: {}, folderIds: new Set(), admits: () => true,
+  });
+  for (const [row, list, extra] of [[root, host, top], [other.button, other.children, across]]) {
+    selection.ids = new Set([source.dataset.topicId, extra.dataset.topicId]);
+    selection.marked = new Set([source, extra]);
+    for (const link of [source, extra]) {
+      const item = { id: link.dataset.topicId, home: null, aliases: [] };
+      drag.held = { ...selection.selectForDrag(outcome, item, link), source: link };
+      assert.equal(over(list)?.row, row);
+      assert.equal(over(home.children)?.row, home.button);
+      assert.equal(over(sibling, false, 1)?.style, 'inside');
+      assert.equal(over(sibling, true), null);
+    }
+  }
+});
+
+test('an alias in another list does not prevent local reordering of a selection', () => {
+  const { drag, home, sibling, across } = rail();
+  const { outcome, source } = drag.held;
+  across.dataset.topicId = source.dataset.topicId;
+  const selection = Object.assign(Object.create(FolderSelection.prototype), {
+    outcome, outline: {}, folderIds: new Set(), admits: () => true,
+    ids: new Set([source.dataset.topicId, sibling.dataset.topicId]), marked: new Set([source, sibling, across]),
+  });
+  const item = { id: source.dataset.topicId, home: home.folder.id, aliases: ['Other'] };
+  assert.equal(selection.selectForDrag(outcome, item, source).mixed, false);
+  assert.equal(selection.selectForDrag(outcome, item, across).mixed, true);
 });
 
 test('only a folder name takes Option, even beside an insertion edge', () => {

@@ -11,7 +11,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine, flag] = process.argv.slice(2), before = flag === '--before';
 const driver = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
 const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  build: pencilBuild(['folder-drag.mjs', 'rails.css']), before, cases: [], errors: [] };
+  build: pencilBuild(['folder-drag.mjs', 'folder-selection.mjs', 'rails.css']), before, cases: [], errors: [] };
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -91,16 +91,22 @@ async function check(browser, actor, origin, look, long) {
       r.request().postDataJSON().kind === kind), run(), ...refreshed]);
     return committed(await response.json());
   };
-  const placement = async () => {
+  const placement = async (index = 3) => {
     const topics = await control({ method: 'agent_view', actor, name: 'workspace_topics', args: { workspace_id, limit: 20 } });
-    const { home, aliases } = topics.items.find(item => item.id === ids[3]);
+    const { home, aliases } = topics.items.find(item => item.id === ids[index]);
     return { home, aliases };
   };
-  const drag = async (label, locate, dest, { alt = false, reorder = false } = {}) => {
+  const drag = async (label, locate, dest, { alt = false, reorder = false, mixedFrom } = {}) => {
+    const mixed = mixedFrom !== undefined;
+    if (mixed) {
+      await link(0).click({ modifiers: ['Meta'] });
+      await link(3).click({ modifiers: ['Meta'] });
+      await page.getByText('2 selected', { exact: true }).waitFor();
+    }
     const alias = alt && dest === other, blocked = alt && !alias;
     const invalid = blocked || before && !alias && !reorder;
     const count = commands.length;
-    const start = await center(link(3));
+    const start = await center(link(mixedFrom ?? 3));
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     await page.mouse.move(start.x + 12, start.y, { steps: 4 });
@@ -118,6 +124,22 @@ async function check(browser, actor, origin, look, long) {
         ellipsis: getComputedStyle(text).textOverflow === 'ellipsis' && text.scrollWidth > text.clientWidth };
     });
     report.cases.push({ key, label, ...info });
+    if (!before && !invalid && !reorder) {
+      const contrast = await target.evaluate(row => {
+        const luminance = color => {
+          const [r, g, b] = color.match(/\d+/g).map(value => {
+            const n = Number(value) / 255;
+            return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+          });
+          return .2126 * r + .7152 * g + .0722 * b;
+        };
+        const text = row.querySelector('.ol-title, .ol-folder-title');
+        const ink = luminance(getComputedStyle(text).color), fill = luminance(getComputedStyle(row).backgroundColor);
+        return (Math.max(ink, fill) + .05) / (Math.min(ink, fill) + .05);
+      });
+      report.cases.at(-1).contrast = contrast;
+      assert(contrast >= 4.5, label + ' destination contrast ' + contrast);
+    }
     assert(info.fits);
     assert.equal(await line.isVisible(), reorder);
     if (invalid) assert.equal(await tree.locator('[data-folder-drop]').count(), 0);
@@ -125,7 +147,7 @@ async function check(browser, actor, origin, look, long) {
       const destination = dest === other ? 'Repairs' : dest === parent ? 'Operations' : title;
       assert.equal(info.text.includes('alias ↗'), alias);
       if (blocked) assert.equal(info.text, '1 topic');
-      else assert(info.text.startsWith('1 topic → ' + destination), info.text);
+      else assert(info.text.startsWith((mixed ? '2 topics → ' : '1 topic → ') + destination), info.text);
       if (long) assert(info.ellipsis);
     }
     await shot(label);
@@ -135,6 +157,7 @@ async function check(browser, actor, origin, look, long) {
       await tag.waitFor({ state: 'detached' });
       assert.equal(commands.length, count);
       assert.deepEqual(await placement(), { home: source, aliases: [] });
+      await page.keyboard.press('Escape');
       return;
     }
     const kind = reorder ? 'outline.order_set' : 'folder.place';
@@ -143,7 +166,9 @@ async function check(browser, actor, origin, look, long) {
     await tag.waitFor({ state: 'detached' });
     assert.equal(commands.length, count + 1);
     if (!reorder) {
-      assert.deepEqual(commands.at(-1).args, { mode: alias ? 'alias' : 'move', topic_ids: [ids[3]], dest });
+      const topic_ids = mixed ? [ids[0], ids[3]] : [ids[3]];
+      assert.deepEqual(commands.at(-1).args, { mode: alias ? 'alias' : 'move', topic_ids, dest });
+      if (mixed) assert.deepEqual(await placement(0), { home: null, aliases: [] });
       assert.deepEqual(await placement(), { home: alias ? source : dest, aliases: alias ? [dest] : [] });
       await occurrence(dest).waitFor();
       if (!alias) await occurrence(source).waitFor({ state: 'detached' });
@@ -152,6 +177,7 @@ async function check(browser, actor, origin, look, long) {
     await undo.waitFor();
     await action(reorder ? kind : 'folder.place_undo', () => undo.click());
     await undo.waitFor({ state: 'hidden' });
+    if (mixed) assert.deepEqual(await placement(0), { home: null, aliases: [] });
     assert.deepEqual(await placement(), { home: source, aliases: [] });
     await occurrence(source).waitFor();
     if (!reorder) await occurrence(dest).waitFor({ state: 'detached' });
@@ -186,6 +212,8 @@ async function check(browser, actor, origin, look, long) {
     await drag('option-topic', () => center(link(5)), null, { alt: true });
     await drag('option-gap', () => gap(link(5), link(6)), null, { alt: true });
     await drag('option-name', () => center(name(other)), other, { alt: true });
+    await drag('mixed-from-root', () => center(link(1)), null, { mixedFrom: 0 });
+    await drag('mixed-from-folder', () => gap(link(0), link(1)), null, { mixedFrom: 3 });
 
     await page.setViewportSize({ width: 1280, height: 580 });
     await root.evaluate(el => {

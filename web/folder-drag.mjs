@@ -107,7 +107,7 @@ export class FolderDrag {
       if (event.altKey) return null;
       if (node.closest('.ol-row') === outcome.row) return { row: outcome.row, style: 'inside', mode: 'move' };
       const box = node.closest('.ol-folder');
-      if (box !== this.held.source.closest('.ol-folder') &&
+      if ((this.held.mixed || box !== this.held.source.closest('.ol-folder')) &&
           (node.closest(`${TOPIC}, .ol-dossiers[data-parent-topic-id]`) ||
            node.matches('.topic-list, .ol-folder-body, .ol-folder-topics, .ol-own, .ol-topics, .ol-outcome'))) {
         if (!box) return { row: outcome.row, style: 'inside', mode: 'move' };

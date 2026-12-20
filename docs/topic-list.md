@@ -190,8 +190,10 @@ outcome name, or on a child row or gap in the destination list. The heading
 lights up and the tag beside the pointer names the destination, even when
 the heading is offscreen. Hover over a folded folder for 600 ms to open it.
 Hold Option over a folder name to add aliases. Option over a topic row or
-gap does nothing. Dropping between rows in the same list changes only the
-reader's order. Each saved drop offers Undo for six seconds.
+gap does nothing. Dropping between rows reorders topics for the reader
+when the whole selection is in that list. If the selection spans lists,
+dragging any selected row moves the group to the destination list.
+Each saved drop offers Undo for six seconds.
 
 Pass the returned `undo.operation_id` as the target of `folder.place_undo`
 using a new request operation ID. Core reads the original placement receipt
