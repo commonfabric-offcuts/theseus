@@ -629,8 +629,10 @@ test('the cover hero owns a matching payload picture and keeps the payload actio
     assert.equal(of(sheet, 'cover-payload-image').length, 1);
     const shown = coverSheet(doc, { ...cover, hero }, ctx, sheet);
     const children = [...shown.querySelector('.cover-deep-body').children];
-    const row = children[children.indexOf(of(shown, 'cover-payload')[0]) + 1];
-    assert.ok(row.classList.contains('cover-hero'));
+    const row = shown.querySelector('.cover-deep-body').querySelector('.cover-hero');
+    const payload = of(shown, 'cover-payload')[0];
+    if (viewer === 'owner') assert.equal(shown.querySelector('.cover-reader-waits').querySelector('.cover-payload'), payload);
+    else assert.equal(children[children.indexOf(payload) + 1], row);
     assert.equal(of(row, 'cover-hero-image')[0].textContent, 'm-picture/t-1/photo');
     assert.equal(of(shown, 'cover-payload-image').length, 0);
     assert.equal(of(shown, 'cover-payload-text')[0].textContent, cover.payload.text);

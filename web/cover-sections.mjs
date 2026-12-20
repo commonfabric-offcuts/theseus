@@ -14,13 +14,13 @@ function show(button, body, open) {
   if (!open && body.contains?.(body.ownerDocument?.activeElement)) button.focus({ preventScroll: true });
   button.setAttribute('aria-expanded', String(open));
   body.hidden = !open;
+  if (open) setNews(button, false);
 }
 
-// A direct jump to a pending preview must reveal its Accept action, even
-// on a first visit. Only operating the switch changes the saved preference.
-export function revealCoverDetails(target) {
-  const body = target?.closest('.cover-deep-body');
-  if (body?.hidden) show(body.closest('.dossier-cover').querySelector('.cover-deep-toggle'), body, true);
+function setNews(button, news) {
+  button.toggleAttribute('data-news', news);
+  if (news) button.setAttribute('aria-description', 'Details updated');
+  else button.removeAttribute('aria-description');
 }
 
 function sync(doc, key, open) {
@@ -46,8 +46,9 @@ function preferences(doc) {
   return kept;
 }
 
-export function coverDeepDive(doc, { viewer, topicId, rootId }) {
-  const key = viewer && rootId ? PREFIX + JSON.stringify([viewer, topicId ?? null, rootId]) : null;
+export function coverDeepDive(doc, { viewer, rootId }) {
+  // A dossier keeps its root message when it moves to another topic.
+  const key = viewer && rootId ? PREFIX + JSON.stringify([viewer, rootId]) : null;
   const kept = preferences(doc);
   if (key && !kept.has(key)) {
     let open = false;
@@ -68,9 +69,7 @@ export function coverDeepDive(doc, { viewer, topicId, rootId }) {
   button.onkeydown = event => {
     if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
   };
-  button.onclick = event => {
-    event.stopPropagation();
-    const open = body.hidden;
+  const setOpen = open => {
     show(button, body, open);
     if (!key) return;
     kept.set(key, open);
@@ -81,7 +80,11 @@ export function coverDeepDive(doc, { viewer, topicId, rootId }) {
     } catch { /* Keep the in-document choice even when writes are denied. */ }
     sync(doc, key, open);
   };
-  return { button, body };
+  button.onclick = event => {
+    event.stopPropagation();
+    setOpen(body.hidden);
+  };
+  return { button, body, open: () => setOpen(true), news: () => setNews(button, body.hidden && !!body.children.length) };
 }
 
 export function coverSection(doc, heading) {
@@ -128,7 +131,7 @@ function drawTrack(doc, node, block) {
   const headers = block.head.cells.map(cell => cell.text.trim());
   const step = headers.indexOf('Step'), state = headers.indexOf('State');
   if (step < 0 || state < 0) return;
-  const current = block.rows.findIndex(row => row.cells[state]?.text.trim() === 'now' && row.cells[step]?.text.trim());
+  const current = block.rows.findIndex(row => /^now$/i.test(row.cells[state]?.text.trim()) && row.cells[step]?.text.trim());
   const list = doc.createElement('ol');
   list.className = 'md-block cover-track';
   list.dataset.coverShape = 'track';
@@ -137,7 +140,7 @@ function drawTrack(doc, node, block) {
   for (const [index, row] of Array.from(rows).entries()) {
     const item = inheritSourceSpan(doc.createElement('li'), row);
     item.className = 'cover-track-step';
-    if (block.rows[index].cells[state]?.text.trim() === 'done') item.dataset.state = 'done';
+    if (/^done$/i.test(block.rows[index].cells[state]?.text.trim())) item.dataset.state = 'done';
     if (index === current) item.setAttribute('aria-current', 'step');
     for (const [column, cell] of block.rows[index].cells.entries()) {
       if (!cell.text.trim()) continue;

@@ -861,9 +861,9 @@ export function coverSheet(doc, cover, context, previous = null) {
   const drawPayload = () => {
     if (payloadReceipt) return;
     const key = [payload, cover.owner, ctx.ownerName, ctx.acceptedByName, heroImage];
-    const row = line('cover-payload', [key, Boolean(canAccept)]);
+    const row = canAccept ? element(doc, 'span', 'cover-payload cover-reader-wait') : line('cover-payload', key);
     if (canAccept) {
-      row.classList.add('cover-reader-wait');
+      readerWaits.push({ node: row, key: JSON.stringify(['payload', key]), ...payloadOrder });
       row.append(waitByline(doc, row, payload, 'sent a preview to accept', cover, ctx));
     }
 
@@ -1171,9 +1171,24 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.append(group);
     } else if (choices) row.append(choices);
     if (destination) {
-      const cue = element(doc, 'span', 'cover-note cover-choice-destination');
+      const cue = element(doc, 'button', 'cover-choice-destination');
+      cue.type = 'button';
       cue.dataset.destination = destination;
-      cue.textContent = `Choose in ${destination} below.`;
+      cue.textContent = `Choose in ${destination} ›`;
+      cue.setAttribute('aria-controls', deep.body.id);
+      cue.onkeydown = event => event.stopPropagation();
+      cue.onclick = event => {
+        event.stopPropagation();
+        deep.open();
+        // Resolve after reconciliation so a retained question still targets
+        // the current table when the writer has changed its choices.
+        const first = deep.body.querySelector('.cover-row-choice');
+        if (!first) return;
+        const evidence = first.closest('.cover-evidence-row');
+        if (evidence?.hidden) deep.body.querySelector(`.cover-evidence-toggle[aria-controls="${evidence.children[0].id}"]`)?.click();
+        first.focus({ preventScroll: true });
+        first.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+      };
       row.append(markSourceDecoration(cue));
     }
     if (openAnswer && reason) row.append(element(doc, 'span', 'cover-note cover-open-answer-reason', reason));
@@ -1323,7 +1338,12 @@ export function coverSheet(doc, cover, context, previous = null) {
       }
     };
     reconcile(sheet, previous, deep.button);
+    // Compare the same row keys used for reconciliation. A repainted header
+    // or newly arrived question alone is not news inside Deep dive.
+    const priorDetails = Array.from(deep.body.children, row => kept.rows.get(row));
     reconcile(details, deep.body);
+    if (priorDetails.length !== deep.body.children.length ||
+        priorDetails.some((key, index) => key !== desired.get(deep.body.children[index]))) deep.news();
     const availableWaits = [...kept.readerWaits];
     for (const wait of readerWaits) {
       const index = availableWaits.findIndex(prior => prior.key === wait.key);

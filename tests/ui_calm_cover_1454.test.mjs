@@ -48,11 +48,12 @@ test('1454 a single switch follows the short status and opens every written sect
 });
 
 test('1454 NOW uses only the current How step, for both strip formats', () => {
-  for (const [text, expected] of [[track, 'Check path'], [slot, 'Paint tiles']]) {
+  for (const [text, expected] of [[track, 'Check path'], [track.replace('now', 'Now').replace('done', 'Done'), 'Check path'], [slot, 'Paint tiles']]) {
     const card = sheet({ sections: [{ key: 'how', text }] });
     const current = card.querySelector('[aria-current="step"]');
     assert.equal(current.querySelector('.cover-track-name, .cover-slot-detail').text, expected);
     assert.equal(card.querySelector('.cover-now-label').text, 'NOW');
+    if (text.includes('Done')) assert.equal(card.querySelector('.cover-track-step').dataset.state, 'done');
     assert.equal(card.querySelector('.cover-now-step').text, expected);
     assert.equal(sheet({ sections: [{ key: 'when', text }] }).querySelector('.cover-now'), null);
     assert.equal(sheet({ sections: [{ key: 'how', text: text.replace(/now/i, 'later') }] }).querySelector('.cover-now'), null);

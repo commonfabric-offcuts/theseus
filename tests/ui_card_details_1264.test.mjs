@@ -246,15 +246,3 @@ test('1264 actual app right-click menu keeps current target and refuses retired/
  const choose=()=>new Function(...Object.keys(env),code+';return runDossierMenuChoice;')(...Object.values(env))('root','act','Act',star);
  assert.equal(choose(),true);choices=[{key:'act',label:'Act',disabled:true,act:()=>acted++}];assert.equal(choose(),false);choices=[];assert.equal(choose(),false);env.retired=true;assert.equal(choose(),false);env.retired=false;env.topicUnavailable=true;assert.equal(choose(),false);assert.equal(acted,1);
 });
-
-test('1454 a dossier with a cover shows news as a dot and retains the unread action', t => {
-  const cover = { owner: 'reader', by: 'writer', stands: 'The map is ready.', revision: 1, waiting: [] };
-  const f = titleFixture(t, { acts: { cover } });
-  const mark = f.row().querySelector('.stack-new-action');
-  assert.equal(mark.textContent, '•');
-  assert.equal(mark.getAttribute('role'), 'button');
-  assert.match(mark.getAttribute('aria-label'), /Open and read/);
-  assert.equal(mark.tabIndex, 0);
-  f.draw();
-  assert.equal(f.row().querySelector('.stack-new-action'), mark);
-});

@@ -204,6 +204,10 @@ for (const kind of ['go-ahead', 'preview']) {
     const initial = kind === 'preview' ? { ...cover([]), payload } : cover([ask]);
     const sheet = coverSheet(doc, initial, ctx);
     doc.byId('root').append(sheet);
+    if (kind === 'preview') {
+      assert.ok(sheet.querySelector('.cover-reader-waits').querySelector('.cover-payload'));
+      assert.equal(sheet.querySelector('.cover-deep-body').querySelector('.cover-payload'), null);
+    }
     const button = sheet.querySelector('.cover-answer');
     await button.onclick({ stopPropagation() {} });
     assert.match(sheet.querySelector('.cover-wait-receipt').text, /✓ (Go ahead|Accepted) · You · just now/);

@@ -44,7 +44,7 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
   The cover remembers the source and the selected media ID. Each reader
   gets `hero: {message_id, image}` only while that picture is still
   available to them on that message. Removing it does not select a
-  replacement. The picture opens from under the header. A matching payload
+  replacement. The picture opens from Deep dive. A matching payload
   picture appears there once, with the payload text and actions kept below.
 
 A cover with every field clear is no cover, and the page shows none.
@@ -192,7 +192,9 @@ Day covers keep their live release charts in view.
 
 The reader's open questions follow, oldest first. Each shows the author and
 time, the question, and its answers. **Reply…** opens the same composer as
-**Other…** on the original Ask. A dot indicates news. The Ask field stays
+**Other…** on the original Ask. A preview awaiting your acceptance appears
+with your questions. A dot after the closed switch indicates changes to the
+hidden details and clears when you open it. The Ask field stays
 above **Deep dive**, immediately below the questions or the last status line.
 
 **Deep dive** starts closed. Opening it reveals the keeper and next checkpoint,
@@ -201,8 +203,10 @@ remaining cover material including any payload, hero and footer. Settled
 follows Where and precedes Log. Section headings have no individual switches,
 counts or timestamps. The device remembers the switch per reader and dossier.
 It leaves earlier section preferences untouched. Enter and Space operate the
-switch. A direct jump to a preview awaiting acceptance reveals the target
-without changing the saved preference.
+switch. Moving the dossier to another topic preserves the choice. When a
+question calls for answers in a table, **Choose in What ›** opens Deep dive,
+remembers that choice, and focuses the first answer. A direct jump to a
+preview awaiting acceptance lands above Ask without changing Deep dive.
 
 The plain CLI shows the first nonempty line of each section. Use
 `aim-next --json cover ROOT` to read the full Markdown. Short previews outside

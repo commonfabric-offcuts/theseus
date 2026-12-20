@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { coverSheet, coverQuoteSource, coverPeekSpan } from '../web/dossier-cover.mjs';
-import { revealCoverDetails } from '../web/cover-sections.mjs';
 import { sourcePosition } from '../web/message-format.mjs';
 
 const context = { viewer: 'reader1262', topicId: 'topic1262', rootId: 'root1262', nameOf: x => x };
@@ -105,7 +104,17 @@ test('1262 storage events synchronize mounted surfaces and clear resets each def
   f.events.get('storage')({ key: 'unrelated', newValue: null }); assert.equal(open(b), true);
   f.events.get('storage')({ key: null, newValue: null }); assert.equal(open(a), false); assert.equal(open(b), false);
 });
-for (const field of ['viewer', 'topicId', 'rootId']) test('1262 reader scope isolates ' + field, () => {
+test('1454 the same reader keeps Deep dive when a dossier moves between topics', () => {
+  const f = fixture(), first = f.paint(), moved = { ...context, topicId: 'elsewhere' };
+  toggle(first, true);
+  const there = f.paint({}, moved);
+  assert.equal(open(there), true);
+  assert.equal(open(fixture(f.storage).paint({}, moved)), true);
+  toggle(there, false);
+  assert.equal(open(first), false);
+  assert.equal(open(fixture(f.storage).paint()), false);
+});
+for (const field of ['viewer', 'rootId']) test('1262 reader scope isolates ' + field, () => {
   const f = fixture(), a = f.paint(); toggle(a, true);
   const ctx = { ...context, [field]: 'different' }, patch = field === 'rootId' ? { root_id: 'different' } : {};
   assert.equal(open(f.paint(patch, ctx)), false);
@@ -230,15 +239,26 @@ test('1262 rendering and folding leave supplied item, cover, wait and authority 
   assert.ok(sheet.textContent.includes('Current wait')); assert.ok(sheet.textContent.includes('Keep current'));
 });
 
-test('1454 direct preview landing reveals the target without changing saved choices', () => {
-  const f = fixture(), sheet = f.paint({ payload: { text: 'Preview', kind: 'preview', message_id: 'proof' } });
-  revealCoverDetails(sheet.querySelector('.cover-heading'));
-  assert.equal(open(sheet), false);
-  revealCoverDetails(sheet.querySelector('.cover-payload'));
-  assert.equal(open(sheet), true);
-  assert.equal(button(sheet).getAttribute('aria-expanded'), 'true');
+test('1454 only changes in closed details mark the switch, until the reader opens it', () => {
+  const f = fixture(), sheet = f.paint();
+  const news = () => button(sheet).getAttribute('data-news') !== null;
+  const update = text => f.paint({ sections: [{ key: 'what', text }] }, context, sheet);
+  assert.equal(news(), false);
+  f.paint({ waiting: [{ actor_id: context.viewer, text: 'Which route?' }] }, context, sheet);
+  assert.equal(news(), false);
+  update('First');
+  assert.equal(news(), true);
+  assert.equal(button(sheet).getAttribute('aria-description'), 'Details updated');
+  update('First');
+  assert.equal(news(), true);
+  toggle(sheet, true);
+  assert.equal(news(), false);
+  update('Second');
+  toggle(sheet, false);
+  assert.equal(news(), false);
+  update('Third');
+  assert.equal(news(), true);
   assert.equal(f.storage.size, 0);
-  assert.equal(open(f.paint()), false);
 });
 
 test('1454 NOW quotes its current source cell even after a prefix is inserted in How', () => {

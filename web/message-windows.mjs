@@ -1,4 +1,3 @@
-import { revealCoverDetails } from './cover-sections.mjs';
 import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
 import { raiseWindow } from './floating-window.mjs';
@@ -1183,7 +1182,6 @@ export class MessageWindows {
     if (!row()) return null;
     this.expose(index, source);
     const target = row();
-    revealCoverDetails(target);
     if (!target?.isConnected || !target.getClientRects().length) return null;
     revealSelection(target, { scroller: index.body, margin: 0 });
     return target;

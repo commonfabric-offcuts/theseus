@@ -929,9 +929,12 @@
 @media (hover:hover){.cover-deep-toggle:hover{color:var(--ink)}}
 @media (max-width:640px),(pointer:coarse){.cover-deep-toggle{min-height:44px}}
 @media (max-width:640px){.cover-brief{font-size:16px}}
-.cover-deep-body:not([hidden]) {
-  display:grid;grid-template-columns:minmax(0,1fr);gap:.45rem;grid-column:1/-1;
-  min-width:0;padding-block-start:.5rem;border-top:1px solid var(--line);
+.cover-deep-toggle[data-news]::before{
+  content:'';order:1;width:.38rem;height:.38rem;border-radius:50%;background:var(--highlight-text)
+}
+.cover-deep-body:empty{display:none}
+.cover-deep-body:not([hidden]):not(:empty) {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:.45rem;grid-column:1/-1;min-width:0
 }
 .cover-context{display:flex;align-items:baseline;flex-wrap:wrap;gap:.35rem 1rem}
 .cover-full-status>.cover-label{display:block}
@@ -1847,6 +1850,12 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-reader-wait .ask-choice-lines > .ask-choice-other{margin-inline-end:0}
 .cover-reader-wait .ask-choice-lines:has(> .ask-choice-chip[data-wrapped]){padding-block-end:0}
 .cover-reader-wait .ask-choice-other{border-color:transparent;border-style:solid;text-decoration:underline}
+.cover-choice-destination{
+  justify-self:start;background:none;border:0;color:var(--muted);font-size:.78rem;font-weight:650;
+  text-decoration:underline;cursor:pointer;min-block-size:28px;padding:0;text-align:start;overflow-wrap:anywhere
+}
+.cover-choice-destination:hover{color:var(--ink)}
+.cover-choice-destination:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .cover-reader-wait .ask-choice-suffix{color:var(--muted);font-size:.66rem}
 .cover-reader-wait :is(button.ask-choice-chip:has(.ask-choice-suffix:not(:empty)),.cover-accept,[data-answer=yes]){
   border-color:var(--line);background:var(--cover-wait-tag);color:var(--cover-wait-tag-ink)
@@ -1865,7 +1874,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   color:var(--muted);padding-block:.32rem
 }
 @media(max-width:520px),(pointer:coarse){
-  .cover-wait-preview .cover-delivery-link{min-block-size:44px}
+  .cover-wait-preview .cover-delivery-link,.cover-choice-destination{min-block-size:44px}
   .cover-reader-wait :is(.ask-choice-chip,.cover-answer,.ask-choice-close){
     min-block-size:44px;min-inline-size:44px
   }

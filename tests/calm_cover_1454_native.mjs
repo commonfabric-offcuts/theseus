@@ -31,6 +31,10 @@ const samples = {
     sections: { when: 'The next count arrives Monday.', log: 'The ranger counted both entrances.' } },
   status: { nature: 'Build', stands: long + ' Keep this sentence in the full status.' },
   step: { nature: 'Build', stands: title, sections: { how: how(long) } },
+  table: { nature: 'Build', stands: title, sections: {
+    what: '| Work | Do |\n| --- | --- |\n| Mark the bridge | Keep / Later |\n| Print the map | Keep / Later |',
+    how: how(current).replace('now', 'Now') } },
+  preview: { nature: 'Design', stands: title },
 };
 assert.equal(long.length, 300);
 await mkdir(output, { recursive: true });
@@ -58,11 +62,18 @@ async function setup(topic, sample, actor, agent) {
   await act('birth', { nature: sample.nature, reply_id: answer, stands: sample.stands,
     done_when: 'Every trail tile shows the reopened bridge and the new detour.' });
   if (sample.sections) await act('cover', { sections: sample.sections });
-  if (sample === samples.build) {
+  if (sample === samples.preview) {
+    await act('cover', { payload: { kind: 'preview', text: 'Review the trail map', message_id: answer,
+      link: 'https://example.test/map' } });
+  }
+  if (sample === samples.build || sample === samples.table) {
     const { cover_revision } = await control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id: root } });
-    await post('question', agent, question, { whole_topic: true, post_args: {
+    const ask = sample === samples.table
+      ? { text: 'Which tasks should we keep?', options: [], default: null, reason: 'Each task needs a separate answer.' }
+      : { text: question, options: ['East trail', 'Creek path'], default: 'East trail', reason: null };
+    await post('question', agent, ask.text, { whole_topic: true, post_args: {
       ...reply, intent: 'ask', addressees: [actor], ask_wait: { root_id: root, cover_revision,
-        questions: [{ actor_id: actor, text: question, options: ['East trail', 'Creek path'], default: 'East trail', reason: null }] },
+        questions: [{ actor_id: actor, ...ask }] },
     } });
   }
   return root;
@@ -81,7 +92,7 @@ function measure(card) {
     overflow: card.scrollWidth - card.clientWidth, words: card.innerText.trim().split(/\s+/).length };
 }
 
-async function run(page, origin, root, topic, sample, key, phone, actor) {
+async function run(page, origin, root, topic, sample, key, phone, actor, agent) {
   const sheet = page.locator('#messages .reply-stack[data-stack="' + root + '"] > .dossier-cover');
   const ask = sheet.locator('.cover-ask-field');
   const toggle = sheet.getByRole('button', { name: 'Deep dive', exact: true });
@@ -121,8 +132,14 @@ async function run(page, origin, root, topic, sample, key, phone, actor) {
       };
     }
   }, fold);
-  await page.goto(origin + '/?topic=' + topic);
+  const fromWait = sample === samples.table || sample === samples.preview;
+  await page.goto(origin + '/?topic=' + topic + (fromWait ? '&at=waiting' : ''));
   await ready();
+  if (!before && sample === samples.preview) {
+    const landing = sheet.locator('.cover-reader-waits .cover-payload.waiting-landing');
+    await landing.waitFor();
+    assert.ok(await landing.evaluate(n => document.activeElement === n));
+  }
   await verifyPencilBuild(page, build);
   assert.equal(await page.locator('html').getAttribute('data-look'), key.split('-')[2]);
   await shot('closed');
@@ -158,7 +175,16 @@ async function run(page, origin, root, topic, sample, key, phone, actor) {
     await ask.fill('Can you check the new bridge?');
     assert.equal(await sheet.locator('.cover-ask button.cover-answer').isEnabled(), true);
   }
-  if (sample === samples.tracking) assert.equal(row.step, null);
+  if (sample === samples.tracking) {
+    assert.equal(row.step, null);
+    assert.equal(await toggle.getAttribute('data-news'), null);
+    await commit({ method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-details',
+      sender: agent, message_id: root, args: { sections: { log: 'The ranger counted both entrances again.' } } });
+    await sheet.locator('.cover-deep-toggle[data-news]').waitFor();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    await shot('news');
+    row.interactions = 'One dot on a new Log entry, cleared when opened';
+  }
   if (sample === samples.status) {
     assert.equal(row.status.text, long);
     if (phone) assert.ok(row.status.lines > 1.9);
@@ -174,10 +200,33 @@ async function run(page, origin, root, topic, sample, key, phone, actor) {
     return ask.nextElementSibling === to('.cover-deep-toggle') &&
       ask.previousElementSibling === (to('.cover-reader-waits') || to('.cover-now') || to('.cover-heading'));
   }), true);
-  if (phone) await press(toggle);
+  if (sample === samples.preview) {
+    const preview = sheet.locator('.cover-reader-waits .cover-payload');
+    await preview.locator('.cover-accept').waitFor();
+    assert.equal(await body.locator('.cover-payload').count(), 0);
+    assert.ok(await preview.evaluate(n => getComputedStyle(n).gridTemplateColumns.split(' ').length === 1 &&
+      getComputedStyle(n).getPropertyValue('--cover-wait-tag-ink').trim() !== ''));
+    assert.equal(await preview.locator('.cover-accept').isEnabled(), true);
+    assert.equal(await page.evaluate(() => localStorage.getItem(document.querySelector('.cover-deep-toggle').dataset.coverDiveScope)), null);
+    row.interactions = 'Preview wait above Ask, one column, active Accept, no saved disclosure';
+  }
+  if (sample === samples.table) {
+    assert.equal(row.step.text, current);
+    const cue = sheet.getByRole('button', { name: 'Choose in What ›' });
+    if (phone) await press(cue);
+    else await cue.press('Enter');
+    const first = body.locator('.cover-row-choice').first();
+    await first.waitFor();
+    assert.equal(await first.evaluate(n => document.activeElement === n), true);
+    assert.ok(await first.evaluate(n => n.getBoundingClientRect().top >= 0 && n.getBoundingClientRect().bottom <= innerHeight));
+    assert.equal(await toggle.evaluate(n => localStorage.getItem(n.dataset.coverDiveScope)), 'open');
+    row.interactions = 'Choose in What opens, saves, scrolls and focuses Keep';
+  } else if (phone) await press(toggle);
   else await toggle.press('Enter');
   await body.waitFor();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await toggle.getAttribute('data-news'), null);
+  assert.equal(await body.evaluate(n => getComputedStyle(n).borderTopWidth), '0px');
   assert.equal(await body.locator('.cover-stands').textContent(), sample.stands);
   assert.equal(await body.locator('details.cover-section,.cover-section-count,.cover-section-written').count(), 0);
   assert.ok(await body.locator('.cover-keeper').isVisible());
@@ -189,13 +238,21 @@ async function run(page, origin, root, topic, sample, key, phone, actor) {
   }
   await shot('open');
   await stored();
-  if (sample !== samples.build) return;
+  if (sample === samples.table) {
+    await body.locator('.cover-row-choice').first().press('Space');
+    assert.equal(await body.locator('.cover-row-choice-send').isEnabled(), true);
+  }
+  if (sample !== samples.build && sample !== samples.table) return;
+  // Let outstanding same-origin reads and draft writes finish before leaving.
+  await page.waitForLoadState('networkidle');
   await page.reload();
   await ready();
   await body.waitFor();
+  if (sample === samples.table) return;
   await toggle.press('Space');
   assert.equal(await body.isVisible(), false);
   await stored();
+  await page.waitForLoadState('networkidle');
   await page.reload();
   await ready();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
@@ -255,7 +312,7 @@ try {
         page.setDefaultTimeout(8000);
         page.on('pageerror', error => faults.push(error.message));
         try {
-          await run(page, origin, root, topic, sample, key, phone, actor);
+          await run(page, origin, root, topic, sample, key, phone, actor, agent);
         } catch (error) {
           await page.screenshot({ path: join(output, key + '-failure.png') });
           throw error;
