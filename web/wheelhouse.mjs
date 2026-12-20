@@ -138,7 +138,7 @@ function stripFor(doc, node, card, data, context, active, toggle) {
     const state = node('a', 'wh-mini wh-word', targetMini(target));
     state.dataset.word = target.word;
     state.dataset.whFocus = 'target';
-    state.title = 'Open ' + target.workspace_title;
+    state.setAttribute('aria-label', state.textContent + ' · Open ' + target.workspace_title);
     state.href = routeHref({ kind: 'workspace', id: target.workspace_id });
     state.onclick = context.openTarget;
     counts.append(state);
@@ -197,7 +197,6 @@ function cardFor(doc, data, context) {
     button.dataset.whFocus = 'update';
     const pending = data.refresh?.pending;
     const label = pending ? 'Waiting for a Wheelhouse update' : 'Update now';
-    button.title = label;
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-disabled', String(Boolean(pending || context.sending)));
     button.append(pending ? waitingDots(doc, label) : glyph('refresh', doc, 15));
@@ -355,11 +354,9 @@ function cardFor(doc, data, context) {
       row.dataset.whFocus = move.root_id;
       const text = node('span', 'wh-move-words');
       text.append(move.words);
-      row.title = move.words;
       labels.push(titles => {
         const name = titles.get(workspaceId ? move.topic_id : move.root_id);
         if (name && !move.words.startsWith(name)) text.prepend(node('strong', '', name), ' · ');
-        row.title = text.textContent;
       });
       row.append(text);
       card.append(row);

@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
+import { checkWheelhouseLabels } from './wheelhouse_labels.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
@@ -138,6 +139,7 @@ try {
         assert.ok((await card.locator('.wh-waits').textContent()).includes(question));
         assert.equal(await card.locator('button[data-answer]').count(), 2);
         assert.equal(await card.locator('button[data-option]').count(), 2);
+        await checkWheelhouseLabels(card);
         assert.doesNotMatch(await card.textContent(), /pulse/i);
         assert.ok(await card.evaluate(node => node.scrollWidth <= node.clientWidth + 1 &&
           node.getBoundingClientRect().right <= innerWidth + 1 && node.getBoundingClientRect().left >= -1));
@@ -165,6 +167,7 @@ try {
           await press(card.getByRole('button', { name: 'Update now' }));
           await card.locator('.wh-update .item-waiting').waitFor();
           assert.equal((await read()).refresh.pending, true);
+          await checkWheelhouseLabels(card);
           await press(card.locator('button[data-option="North"]'));
           await card.locator('button[data-option]').first().waitFor({ state: 'detached' });
           assert.deepEqual((await read()).asks.map(ask => ask.message_id), [confirm.message_id]);
@@ -176,6 +179,7 @@ try {
             await commit({ method: 'agent_outcome_pulse', sender: agent, revision, args: { headline: news, moves } });
             await card.locator('.wh-headline').filter({ hasText: news }).waitFor();
             await card.getByRole('button', { name: 'Update now' }).waitFor();
+            await checkWheelhouseLabels(card);
           }
         }
         if (mode === 'pipeline' && !phone && look === 'paper') {
@@ -256,9 +260,10 @@ try {
       await change('edit', plain.message_id, { method: 'agent_edit', sender: actor,
         message_id: plain.message_id, revision, body });
       await tile.locator('.wh-tile-stage').filter({ hasText: body }).waitFor();
-      for (const name of ['title', 'aria-label']) assert.ok((await tile.getAttribute(name)).includes(body));
+      assert.ok((await tile.getAttribute('aria-label')).includes(body));
+      await checkWheelhouseLabels(card);
     }
-    console.log('PASS', engine, 'plain edits replace tile text, tooltip and accessible name');
+    console.log('PASS', engine, 'plain edits replace tile text and accessible name without a tooltip');
     for (const next of ['Print the north map.', 'Print the south map.']) {
       await cover(agent, topics[0], moves[0].root_id, next);
       await step(moves[0].root_id).filter({ hasText: next }).waitFor();
@@ -278,6 +283,7 @@ try {
     const card = archived.locator('#outcome-wheelhouse .wheelhouse');
     await card.locator('.wh-headline').waitFor({ timeout: 10000 });
     assert.equal(await card.locator('.wh-heartbeat, .wh-update, .wh-next').count(), 0);
+    assert.equal(await card.locator('[title], title').count(), 0);
     assert.equal(await archived.locator('#target-panel').isVisible(), true);
     console.log('PASS', engine, 'archived outcome retains the card without scheduling or writing controls');
   } finally { await archived.close(); }

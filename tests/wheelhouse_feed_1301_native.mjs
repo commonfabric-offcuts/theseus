@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
+import { checkWheelhouseLabels } from './wheelhouse_labels.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
@@ -134,6 +135,7 @@ try {
       assert.equal(await page.locator('#topic-target').isVisible(), false);
       const targetChip = strip.locator('a.wh-word');
       assert.equal(await targetChip.getAttribute('href'), '?workspace=w1');
+      await checkWheelhouseLabels(card);
       assert.equal(await strip.locator('.wh-summary svg').count(), 1);
       assert.equal(await strip.locator('.wh-step, .wh-wait, .wh-move, .wh-map, .wh-chart').count(), 0);
       assert.equal(await toggle.textContent(), 'Show the whole Wheelhouse ▾');
@@ -166,6 +168,7 @@ try {
       await press(strip.getByRole('button', { name: 'Update now' }));
       await strip.locator('.wh-update .item-waiting').waitFor();
       assert.equal((await api.view('topic_pulse', { topic_id: topic })).refresh.pending, true);
+      await checkWheelhouseLabels(card);
       if (!phone && look === 'black') {
         const failMap = route => {
           const { name, args } = route.request().postDataJSON();
@@ -204,6 +207,7 @@ try {
           title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis';
       }), 'Show less and the update controls stay beside the mark while the long title truncates');
       await shot('whole');
+      await checkWheelhouseLabels(card);
       await update(changed);
       await card.getByText(changed, { exact: true }).waitFor();
       await card.locator('.wh-heading').waitFor();
@@ -211,6 +215,7 @@ try {
       await strip.waitFor();
       assert.equal(await strip.locator('.wh-headline').textContent(), changed);
       await strip.getByRole('button', { name: 'Update now' }).waitFor();
+      await checkWheelhouseLabels(card);
       await checkLayout();
       await press(toggle);
       await card.locator('.wh-heading').waitFor();
