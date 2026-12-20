@@ -19,7 +19,7 @@ dialog.composer-home[open]:not(.notebook-mode){
   box-shadow:0 18px 44px -18px rgb(0 0 0/.42),0 2px 6px -2px rgb(0 0 0/.14);
 
   #inline-composer{
-    grid-template-columns:var(--plus-width,1.75rem) auto auto var(--pencil-to-save,minmax(0,1fr) auto) auto auto;
+    grid-template-columns:var(--plus-width,1.75rem) auto var(--pencil-audience,auto) var(--pencil-to-save,minmax(0,1fr) auto) auto auto;
     grid-template-areas:
       "kinds kinds who to status act close"
       "review review review review review review review"
@@ -311,13 +311,24 @@ dialog.composer-home[open]:not(.notebook-mode){
 }
 /* A docked Notebook or a resize can narrow the sheet while the viewport is wide. */
 @media (min-width:761px) {
-  /* In the feed the mode tabs share this row. Spend the gaps on the recipient. */
-  #new-message-sheet:not([open]):not(.notebook-mode):has(> #inline-composer > .compose-head > #inline-who-chip:not([hidden]) .who-chip-name:not(:empty)) {
+  /* Both Everyone and a named recipient need the narrow sheet's second row.
+     Leave the full audience chip room before the optional To line. */
+  #new-message-sheet:not([open]):not(.notebook-mode):has(> #inline-composer:not([data-agent-day-composer]) > .compose-head > #inline-who-chip:not([hidden])) {
     container: pencil-sheet / inline-size;
     > #inline-composer {
       column-gap: .25rem;
-      .pencil-kinds button { padding-inline: .45rem; }
-      > .compose-head > .who-chip:not([hidden]) { min-width: 6.25rem; }
+      /* The stacked chip also spans the attachment column. */
+      --pencil-chip-room: 5.75rem;
+      --pencil-audience: minmax(6.25rem,auto);
+      .pencil-kinds button { padding-inline: .3rem; }
+      &:has(> .compose-head > #inline-who-chip .who-chip-name:empty) {
+        --pencil-audience: max-content;
+      }
+      > .compose-head > .to-note {
+        container: composer-audience / inline-size;
+        contain-intrinsic-inline-size: 10rem;
+        min-width: 0;
+      }
     }
   }
   /* Give the active pencil's recipient its space before the save sign.
@@ -367,11 +378,22 @@ dialog.composer-home[open]:not(.notebook-mode){
   #new-message-sheet[open][data-width-edges]:not(.notebook-mode) {
     container: pencil-sheet / inline-size;
   }
+  /* Longer save messages need their own line when the feed is between rails.
+     Let the grid find the first free row below the controls. */
+  @container pencil-sheet (width < 54rem) {
+    #new-message-sheet:not([open]) > #inline-composer > .compose-head >
+      .save-status:has(> #inline-save-state:not(:empty, [data-save=saved], [data-save=saving])) {
+      grid-column: 1 / -1;
+      grid-row: auto;
+      max-width: 100%;
+      > span { white-space: normal; overflow-wrap: anywhere; }
+    }
+  }
   /* Leave room for the full audience line when the controls share a row. */
   @container pencil-sheet (width < 584px) {
     #new-message-sheet:is([open][data-width-edges], :not([open])):not(.notebook-mode) >
       #inline-composer:not(:has(>#inline-retry:not([hidden]))):where(:not([data-kind=dossier-reply])) {
-      grid-template-columns:var(--plus-width,1.75rem) minmax(0,1fr) fit-content(min(10rem,30cqi)) auto auto auto;
+      grid-template-columns:var(--plus-width,1.75rem) minmax(var(--pencil-chip-room,0px),1fr) fit-content(min(10rem,30cqi)) auto auto auto;
       grid-template-areas:
         "kinds kinds kinds kinds kinds kinds"
         "who who to status act close"
