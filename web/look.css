@@ -205,13 +205,6 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     background-color: var(--chip-fill);
     border-color: var(--chip-edge);
   }
-  :is(button, a.topic-team-link).topic-header-tab {
-    border: 0;
-    background-color: transparent;
-    color: #8e8e8e;
-    &[aria-selected=true] { color: #ececec; }
-    &[aria-selected=true]::after { background-color: #ececec; }
-  }
   button[role=tab]:not(.topic-header-tab, .wiki-section-tab) {
     background-color: transparent;
     &[aria-selected=true] {
