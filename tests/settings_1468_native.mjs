@@ -198,13 +198,19 @@ async function exercise(page, origin, control, run) {
   await press(panel.getByRole('button', { name: 'Undo', exact: true }));
   await close();
   await press(start);
-  await press(panel.locator('#health-link'));
-  await page.locator('#health-page').waitFor();
-  await ready();
+  // Each link leaves the current document. Finish the synced Dim change
+  // before leaving, and check the real destination after each click.
+  await page.waitForFunction(() => document.querySelector('.rail-dim')?.getAttribute('aria-description')?.includes('kept in Core'));
+  const visit = async (selector, destination) => {
+    run.leaving = selector;
+    await press(panel.locator(selector));
+    await page.locator(destination).waitFor();
+    await ready();
+    delete run.leaving;
+  };
+  await visit('#health-link', '#health-page');
   await page.keyboard.press(shortcut);
-  await press(panel.locator('#settings-people'));
-  await page.locator('body[data-people-page]').waitFor();
-  await ready();
+  await visit('#settings-people', 'body[data-people-page]');
   assert.equal(await page.locator('#topic-title').textContent(), 'People');
   assert.deepEqual(run.errors, []);
 }
@@ -222,10 +228,17 @@ try {
         const phone = width === 390;
         const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
           colorScheme: look === 'black' ? 'dark' : 'light', hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
-        const run = { width, look, operator, errors: [] };
+        const run = { width, look, operator, errors: [], cancelledReads: [] };
         runs.push(run);
         page.setDefaultTimeout(8000);
-        page.on('pageerror', error => run.errors.push(error.message));
+        page.on('pageerror', error => {
+          // WebKit can report outstanding view reads cancelled at teardown.
+          // Retain those receipts and fail every command or in-page error.
+          if (engine === 'webkit' && run.leaving &&
+              error.stack?.split('\n')[0] === 'Fetch API cannot load ' + origin + '/api/view due to access control checks.') {
+            run.cancelledReads.push({ leaving: run.leaving, message: error.message });
+          } else run.errors.push(error.stack ?? error.message);
+        });
         try {
           if (operator) await exercise(page, origin, fixture.control, run);
           else {
