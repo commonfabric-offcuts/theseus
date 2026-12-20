@@ -308,6 +308,8 @@ def main():
                     case.committed(case.command("participation.set", {"actor_id": helper, "present": True},
                                                 {"topic_id": "t1"}))
             if "--coordinator-cards" in sys.argv:
+                # Two matching names, one saved color and one default.
+                case.sql("UPDATE actors SET name='Alex' WHERE id IN ('agent-a','agent-b')")
                 # A pre-Conversation outcome exercises the standalone Team route.
                 case.sql("INSERT INTO workspaces VALUES ('legacy','owner','Editorial team','',NULL,1)")
                 case.sql("INSERT INTO workspace_members SELECT 'legacy',actor_id FROM workspace_members WHERE workspace_id='w1'")

@@ -57,6 +57,18 @@ try {
     const card = id => panel.locator('[data-team-actor="' + id + '"].team-agent-card');
     const mark = id => card(id).locator('.agent-card-coordinator');
     const choose = id => card(id).locator('.agent-card-coordinate');
+    const checkNames = async selected => {
+      for (const [id, name] of [['agent-a', 'Alex · violet'], ['agent-b', 'Alex · olive']]) {
+        const title = card(id).locator('.pill-name').first();
+        assert.equal(await title.innerText(), name);
+        assert.ok(await title.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        const current = selected === id;
+        if (current && agents) assert.ok((await panel.locator('.team-explanation').innerText()).includes(name + ' answers here'));
+        const action = current ? 'Coordinator' : 'Make coordinator';
+        const button = current ? mark(id) : choose(id);
+        assert.equal(await button.getAttribute('aria-label'), action + ' · ' + name);
+      }
+    };
     const visitor = panel.locator('[data-outside-actor=visitor]');
     const setup = (actor, reset = false) => fixture.control({ method: 'team-coordinator', workspace, actor, reset });
     const open = async () => {
@@ -94,6 +106,7 @@ try {
       assert.ok((await long.textContent()).length > 32);
       await capture('long', long);
       if (!control) {
+        await checkNames('agent-a');
         assert.equal(await mark('agent-a').innerText().then(text => text.toLowerCase()), 'coordinator');
         const status = card('agent-a').locator('.agent-card-status');
         assert.equal(await status.evaluate(el => el.firstElementChild.textContent), 'Coordinator');
@@ -113,6 +126,8 @@ try {
           if (keyboard) await choose(id).press('Enter');
           else await press(choose(id));
           await mark(id).waitFor();
+          await checkNames(id);
+          if (id === 'agent-b') await capture('switched', mark(id));
           await panel.locator('.team-coordinator-notice').waitFor({ state: 'hidden' });
           assert.equal(await panel.locator('.agent-card-coordinator').count(), 1);
           assert.equal(await choose(id).count(), 0);
@@ -137,11 +152,17 @@ try {
           assert.equal(run.writes.length, 3);
           assert.equal(await choose('agent-b').getAttribute('aria-disabled'), 'false');
         } finally { await page.unroute('**/api/command', intervene); }
+      } else {
+        await setup('agent-b');
+        await open();
+        await capture('switched', card('agent-b').locator('.pill-name').first());
       }
       await setup(null);
       await open();
       await capture('empty');
+      await capture('other', card('agent-b').locator('.pill-name').first());
       if (!control) {
+        await checkNames(null);
         assert.equal(await panel.locator('.team-coordinator-empty:visible').innerText(),
           "Nobody answers the conversation yet. Pick a coordinator on an agent's card.");
         assert.equal(await panel.locator('.agent-card-coordinator').count(), 0);

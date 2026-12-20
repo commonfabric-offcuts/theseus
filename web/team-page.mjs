@@ -303,9 +303,9 @@ class TeamCoordinator {
     if (this.pending && answer && (answer.coordinator_id === this.pending.id ||
         answer.workspace_revision > this.pending.revision)) this.pending = null;
     this.answer = answer;
-    this.eligible = new Map();
+    this.eligible = new Set();
     for (const row of answer?.items ?? []) {
-      if (topicAgent(row) && row.enabled === true) this.eligible.set(row.actor_id, actorChoice(row, answer.items));
+      if (topicAgent(row) && row.enabled === true) this.eligible.add(row.actor_id);
     }
     this.empty.hidden = Boolean(this.page.topicRoster) || answer?.coordinator_id !== null;
   }
@@ -317,7 +317,7 @@ class TeamCoordinator {
 
   paint(entry) {
     const { row, status, buttons } = entry, id = row.actor_id;
-    const name = this.eligible.get(id);
+    const name = this.eligible.has(id) ? entry.name : null;
     const role = !name ? null : this.answer.coordinator_id === id ? 'current' : 'choice';
     // Don't mutate retained controls for unrelated roster updates.
     if (entry.coordination === role && entry.coordinatorName === name &&
@@ -413,9 +413,14 @@ class TeamCoordinator {
   }
 }
 
+// Team rows describe where agents run. The shared name resolver needs
+// directory kinds so that even the first paint uses the right palette.
+const teamPerson = ({ actor_id, name, kind }) => ({ actor_id, name, kind: kind === 'person' ? 'human' : 'agent' });
+
 export class TeamPage {
   identityName(row) {
-    return opaquePersonId(row.actor_id) ? this.personChoice(row, this.answer?.items ?? []) : actorName(row);
+    if (row.kind === 'person' && !opaquePersonId(row.actor_id)) return actorName(row);
+    return this.personChoice(teamPerson(row), this.people ?? []);
   }
 
   constructor({ host, workspace, member, read, reload, add, send, cards, bootstrap, current = () => true, doc = host.ownerDocument,
@@ -535,20 +540,22 @@ export class TeamPage {
 
   paintOverview(answer) {
     if (!this.overview) return;
-    this.overview.hidden = !answer;
+    if (this.overview.hidden !== !answer) this.overview.hidden = !answer;
     if (!answer) {
       this.heading.textContent = this.explanation.textContent = this.seats.textContent = '';
       return;
     }
     const summary = teamSummary(answer, row => this.identityName(row));
-    this.heading.textContent = `${answer.title || 'Outcome'} team · ${summary.team}`;
-    this.seats.textContent = summary.seats;
+    const heading = `${answer.title || 'Outcome'} team · ${summary.team}`;
+    if (this.heading.textContent !== heading) this.heading.textContent = heading;
+    if (this.seats.textContent !== summary.seats) this.seats.textContent = summary.seats;
     const coordinator = answer.items.find(row => row.actor_id === answer.coordinator_id &&
       !row.retired && row.seat_state !== 'ended' && row.enabled !== false);
     const guidance = coordinator
       ? `${this.identityName(coordinator)} answers here; the others answer when named`
       : 'Name an agent to get an answer';
-    this.explanation.textContent = this.topicAgents ? `The conversation follows the team · ${guidance}` : '';
+    const explanation = this.topicAgents ? `The conversation follows the team · ${guidance}` : '';
+    if (this.explanation.textContent !== explanation) this.explanation.textContent = explanation;
   }
 
   clearCreationFailure() {
@@ -677,12 +684,12 @@ export class TeamPage {
         throw Error('Team could not be confirmed.');
       }
       this.answer = answer;
+      this.people = answer.items.map(teamPerson);
       this.coordinator?.update(answer);
       this.management?.paint(answer);
       if (this.management && !this.createAgent) this.management.add.hidden = true;
       void this.draft?.observe(answer);
       if (!this.topicAgents) this.back.textContent = answer.title ? `← ${answer.title}` : '← Outcome';
-      this.paintOverview(answer);
       if (this.createAgent && answer.can_add_agent && !this.checkedCreation) {
         this.checkedCreation = true;
         let saved;
@@ -750,6 +757,7 @@ export class TeamPage {
       }
       this.closeSheet();
       this.answer = null;
+      this.people = [];
       this.visitingAuthor?.remove();
       this.visitingAuthor = null;
       this.management?.paint(null);
@@ -821,6 +829,7 @@ export class TeamPage {
   }
 
   paint() {
+    this.paintOverview(this.answer);
     const roster = this.answer?.items ?? [];
     this.topicRoster?.paint(this.answer);
     const all = this.topicRoster && this.answer ? this.topicRoster.rows(roster) : roster;
@@ -937,7 +946,16 @@ export class TeamPage {
     }
   }
 
+  refreshIdentityNames() {
+    if (!this.answer) return;
+    // Directory entries or saved colors may arrive after the roster.
+    if (this.cards?.mounts && [...this.cards.mounts.values()].some(entry =>
+      entry.name !== this.identityName(entry.row))) this.paint();
+    else this.paintOverview(this.answer);
+  }
+
   paintIdentityColors() {
+    this.refreshIdentityNames();
     if (this.draft?.current()) this.draft.creation.keepLatestColor();
     for (const dot of this.host.querySelectorAll('[data-team-identity], [data-team-agent]')) {
       const id = dot.dataset.teamIdentity ?? dot.dataset.teamAgent;

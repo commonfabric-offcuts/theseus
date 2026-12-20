@@ -13978,8 +13978,9 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
   await Promise.all([colors.load('foreground').catch(() => {}), teamRefresh.refresh(), directoryRead?.catch(() => {})]);
   finishUnpainted(openingTiming, 'agents_grid_dom');
   openingTiming = null;
-  if (current() && page.answer?.items.some(row => opaquePersonId(row.actor_id))) page.paint();
   if (!current()) return;
+  // A late directory can disambiguate an agent as well as a person.
+  page.refreshIdentityNames();
   if (resume?.outside && page.answer) page.additions?.focus();
   if (resume?.creation || route.newAgent) await page.openCreation();
   document.body.dataset.ready = 'true';

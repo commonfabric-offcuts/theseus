@@ -6640,6 +6640,8 @@ async function coordinatorPage899({ owner = 'fixture-person', coordinator = 'all
       }
       const entry = this.mounts.get(id);
       entry.row = row;
+      entry.name = page.identityName(row);
+      entry.buttons.get('agent').textContent = entry.name;
       page.coordinator.paint(entry);
       page.buttons.set(id, entry.buttons);
       return entry.card;
@@ -6648,7 +6650,7 @@ async function coordinatorPage899({ owner = 'fixture-person', coordinator = 'all
   const live = stream();
   let current = true, now = 0;
   const page = new TeamPage({ host: Object.assign(doc.byId('team'), { ownerDocument: doc }), workspace: 'w1',
-    doc, cards, bootstrap: f.bootstrap, current: () => current, read: (...args) => f.api.view(...args),
+    doc, cards, personChoice: f.runObservation('personChoice'), bootstrap: f.bootstrap, current: () => current, read: (...args) => f.api.view(...args),
     send: f.runObservation('pipelineSend'), reload: () => refresh.afterAction() });
   const refresh = followTeamCommits({ live, doc, load: () => page.load(), now: () => now += 5100 });
   await refresh.refresh();
@@ -6820,14 +6822,49 @@ test('899 existing commit refresh updates another open outcome page', async () =
 });
 
 test('899 duplicate displayed names use the same distinct team labels', async () => {
-  const p = await coordinatorPage899({ prepare(f) { f.pickers.members[1].name = 'Alex'; f.pickers.members[2].name = 'Alex'; } });
-  const labels = () => [p.page.grid.querySelector('.agent-card-coordinator'), p.choices()[0]]
-    .map(node => node.getAttribute('aria-label').split(' · ').slice(1).join(' · '));
-  const before = labels();
-  assert.ok(before.every(name => name.startsWith('Alex · ')));
-  assert.notEqual(before[0], before[1]);
-  await p.choose();
-  assert.deepEqual(labels(), before.reverse());
+  const p = await coordinatorPage899({ coordinator: null, prepare(f) {
+    f.pickers.members[1].name = f.pickers.members[2].name = 'Alex';
+  } });
+  const people = p.f.pickers.members, choice = p.f.runObservation('personChoice');
+  const labels = new Map(people.slice(1).map(row => [row.actor_id, choice(row, people)]));
+  assert.deepEqual([...labels.values()], ['Alex · olive 1', 'Alex · olive 2']);
+  const check = selected => {
+    assert.equal(p.selected(), selected);
+    for (const [id, label] of labels) {
+      assert.equal(p.page.buttons.get(id).get('agent').textContent, label);
+      const current = selected === id;
+      const control = current ? p.page.grid.querySelector('.agent-card-coordinator') : p.choice(id);
+      const action = current ? 'Coordinator' : 'Make coordinator';
+      assert.equal(control.textContent, action);
+      assert.equal(control.getAttribute('aria-label'), action + ' · ' + label);
+    }
+  };
+  check(undefined);
+  for (const id of labels.keys()) {
+    await p.choose(id);
+    assert.equal(p.sent().at(-1).args.actor_id, id);
+    check(id);
+  }
+  // Participant and color refreshes may arrive in either order.
+  p.page.topicAgents = {};
+  p.f.runObservation("colors = { color: id => id === 'other899' ? 'blue' : null }");
+  p.page.paint();
+  p.page.paintIdentityColors();
+  labels.set('ally', 'Alex · olive');
+  labels.set('other899', 'Alex · blue');
+  check('other899');
+  assert.match(p.page.explanation.textContent, /Alex · blue answers here/);
+  p.f.runObservation('colors = null');
+  p.page.paintIdentityColors();
+  assert.match(p.page.explanation.textContent, /Alex · olive 2 answers here/);
+  // A directory peer outside this team can arrive after both cards.
+  p.page.topicAgents = null;
+  p.f.runObservation("directoryPeople.push({ id: 'aa-outside', name: 'Alex', kind: 'agent' })");
+  p.page.refreshIdentityNames();
+  labels.set('ally', 'Alex · olive 2');
+  labels.set('other899', 'Alex · olive 3');
+  check('other899');
+  assert.equal(p.reads(), 3);
 });
 
 test('899 late command result cannot repaint or refresh a replacement page choice', async () => {
