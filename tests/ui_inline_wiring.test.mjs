@@ -235,7 +235,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     addEventListener(name, fn, options) { events.push(['document-handler', name, fn, options]); },
     removeEventListener(name, fn) { const at = events.findIndex(([kind, n, f]) => kind === 'document-handler' && n === name && f === fn); if (at >= 0) events.splice(at, 1); },
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
-    get defaultView() { return { ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
+    get defaultView() { return { navigator: { platform: 'MacIntel' }, ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
   }));
   // Mount the actual Settings initializer against the parts of index.html
   // it binds at startup. This fixture's default selector list is the inline
@@ -331,7 +331,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     headerNote: get('phone-note'),
     performance,
     // The window's own location and history are the page's, as in a browser (the shell reads them there).
-    window: { innerHeight: 600, scrollY: 0, navigator: { platform: 'MacIntel' },
+    window: { innerHeight: 600, scrollY: 0,
       getComputedStyle: el => ({ overflowY: 'visible', position: 'static', scrollPaddingTop: '0px', scrollPaddingBottom: '0px', ...el.style, getPropertyValue: () => '' }),
       scrollBy(options) { scope.window.scrollY += options.top; events.push(['scroll', 'window', options]); },
       addEventListener(name,fn) { events.push(['window-handler',name,fn]); }, matchMedia: () => ({ matches: false, addEventListener() {} }), get location() { return scope.location; }, get history() { return scope.history; } }, location: { href,assign:url=>events.push(['navigate',url]),reload:()=>events.push(['reload']) },
