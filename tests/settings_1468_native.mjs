@@ -80,6 +80,17 @@ async function exercise(page, origin, control, run) {
   });
   await page.keyboard.press(shortcut);
   assert.equal(await panel.isVisible(), false);
+  // A nonmodal dialog (such as a fact card) must not block Settings.
+  await page.evaluate(() => {
+    const other = document.getElementById('settings-test-dialog');
+    other.close();
+    other.show();
+  });
+  await page.keyboard.press(shortcut);
+  await panel.waitFor();
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  assert.ok(await page.locator('#settings-test-dialog').isVisible());
   await page.evaluate(() => document.getElementById('settings-test-dialog').remove());
   await page.keyboard.press(shortcut);
   await panel.waitFor();
@@ -127,6 +138,11 @@ async function exercise(page, origin, control, run) {
   for (const section of ['Appearance', 'Reading', 'Side rail', 'Gestures', 'Notifications']) {
     await choose(section);
     await shot(section.toLowerCase().replace(' ', '-'));
+    if (section === 'Reading') {
+      await page.keyboard.press('Shift+Tab');
+      const previous = phone ? back : panel.locator('.prefs-footer button');
+      assert.ok(await previous.evaluate(el => el === document.activeElement), 'Shift+Tab moves back from the section heading');
+    }
   }
   const state = panel.locator('.notification-choice b');
   assert.equal(await state.innerText(), 'Off');
@@ -154,6 +170,10 @@ async function exercise(page, origin, control, run) {
   const match = panel.locator('[data-pref=type].settings-match');
   assert.ok(await match.isVisible());
   await shot('match');
+  assert.ok(await heading.evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Tab');
+  assert.ok(await panel.locator('.settings-pane .settings-close').evaluate(el => el === document.activeElement),
+    'Tab from the search jump advances within the pane');
   await match.waitFor({ state: 'detached' });
   await list();
   await search.fill('does not exist');
@@ -193,14 +213,35 @@ async function exercise(page, origin, control, run) {
   await choose('Gestures');
   await pick('foldOnSwipe', 'on');
   await list();
+  const checkResults = !phone && look === 'black';
+  if (checkResults) {
+    await search.fill('Middle colour');
+    assert.equal(await panel.locator('.settings-results').innerText(), 'No settings match');
+  }
   await press(panel.locator('.prefs-footer button'));
+  if (checkResults) assert.equal(await panel.locator('.settings-results strong').innerText(), 'Middle colour');
   await panel.getByRole('button', { name: 'Undo', exact: true }).waitFor();
   const selected = await panel.evaluate(p => Object.fromEntries([...p.querySelectorAll('.pref-row [aria-pressed=true]')].map(b =>
     [b.parentElement.dataset.switch ?? b.closest('.pref-row').dataset.pref, b.dataset.value ?? b.dataset.dimSet])));
   assert.deepEqual(selected, { look: 'paper', bench: '', highlight: '2', agentColors: 'vivid', agentPills: '', agentCards: '',
     type: 'editorial', paragraphs: 'on', pointerLight: '', lightColour: '', density: 'regular', dim: '0', foldOnSwipe: '' });
   await press(panel.getByRole('button', { name: 'Undo', exact: true }));
-  await close();
+  if (checkResults) assert.equal(await panel.locator('.settings-results').innerText(), 'No settings match');
+  await search.fill('   ');
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  if (!phone) {
+    await press(start);
+    await panel.locator('#health-link').click({ button: 'right' });
+    const menu = panel.locator('.message-menu-list');
+    await menu.waitFor();
+    await page.mouse.click(12, 12);
+    await menu.waitFor({ state: 'hidden' });
+    assert.ok(await panel.isVisible(), 'first outside press dismissed only the Key menu');
+    await page.mouse.click(12, 12);
+    await panel.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement.id === 'settings-open');
+  }
   await press(start);
   // Each link leaves the current document. Finish the synced Dim change
   // before leaving, and check the real destination after each click.
@@ -216,6 +257,24 @@ async function exercise(page, origin, control, run) {
   await page.keyboard.press(shortcut);
   await visit('#settings-people', 'body[data-people-page]');
   assert.equal(await page.locator('#topic-title').textContent(), 'People');
+  if (!phone) {
+    // Test an open reply separately from leaving for Health or People.
+    run.leaving = 'people';
+    await page.goto(origin + '/?topic=t1');
+    await ready();
+    delete run.leaving;
+    // Use the live feed's Reply action and keep its composer mounted.
+    const card = page.locator('#messages .message-card:not(.stack-head-card):visible').last();
+    await card.hover();
+    await card.locator('.message-card-reply').first().click();
+    const reply = page.locator('.card-reply-composer textarea:visible').first();
+    await reply.waitFor();
+    await press(start);
+    await panel.waitFor();
+    await close();
+    await panel.waitFor({ state: 'hidden' });
+    assert.ok(await reply.isVisible(), 'Settings preserved the open card reply');
+  }
   assert.deepEqual(run.errors, []);
 }
 

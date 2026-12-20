@@ -1,4 +1,5 @@
 import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { closeOnOutsideClick } from './dismiss.mjs';
 import { newPersonLook } from './new-person-appearance.mjs';
 
 const defaults = {
@@ -164,6 +165,7 @@ export function railPrefs(doc) {
   }
 
   for (const button of sections) button.onclick = () => choose(button.dataset.section);
+  closeOnOutsideClick(panel, () => panel.close(), win);
   for (const close of panel.querySelectorAll('.settings-close')) close.onclick = () => panel.close();
   panel.querySelector('.settings-back').onclick = () => {
     panel.removeAttribute('data-drilled');
@@ -171,7 +173,7 @@ export function railPrefs(doc) {
   };
   search.oninput = render;
   const open = (from, event) => {
-    if (doc.querySelector('dialog[open]:not(.notebook-docked), [aria-modal=true]:not([hidden])')) return;
+    if (panel.open || doc.querySelector('dialog:modal, [aria-modal=true]:not([hidden])')) return;
     event?.preventDefault();
     opener = from;
     search.value = '';
@@ -195,18 +197,20 @@ export function railPrefs(doc) {
     event.stopPropagation();
     if (event.key === 'Escape' && !event.isComposing) {
       event.preventDefault();
-      if (search.value) {
+      if (search.value.trim()) {
         search.value = '';
         render();
         search.focus();
       } else panel.close();
     } else if (event.key === 'Tab') {
-      const stops = [...panel.querySelectorAll('input,button:enabled,a[href]')].filter(el => el.getClientRects().length);
+      // WebKit may skip buttons during native Tab navigation. Use DOM
+      // order, including the section heading only as a starting point.
+      const stops = [...panel.querySelectorAll('input,button:enabled,a[href],h2[tabindex]')]
+        .filter(el => (el.tabIndex >= 0 || el === doc.activeElement) && el.getClientRects().length);
       const index = stops.indexOf(doc.activeElement);
-      if (index < 0 || index === (event.shiftKey ? 0 : stops.length - 1)) {
-        event.preventDefault();
-        (event.shiftKey ? stops.at(-1) : stops[0]).focus();
-      }
+      const next = event.shiftKey ? stops[index - 1] ?? stops.at(-1) : stops[index + 1] ?? stops[0];
+      event.preventDefault();
+      next.focus();
     }
   });
   phone.addEventListener('change', () => {
@@ -221,10 +225,12 @@ export function railPrefs(doc) {
   const reset = panel.querySelector('.prefs-footer button');
   reset.onclick = () => {
     const undo = resetPrefs(panel);
+    if (search.value.trim()) render();
     if (!undo && dismiss) return;
     dismiss?.();
     dismiss = showDossierUndo(doc, undo ? 'Preferences reset' : 'Already at defaults', undo && (() => {
       undo();
+      if (search.value.trim()) render();
       if (panel.open) reset.focus({ preventScroll: true });
     }), undefined, 'Undo', { removed: () => { dismiss = undefined; } });
   };
