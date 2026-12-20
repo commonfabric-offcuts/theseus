@@ -335,7 +335,8 @@ export class InlineComposer {
     this.windowFocus = () => { if (!this.root.hidden && this.root.isConnected) this.checkClipboard(); };
     window.addEventListener('focus', this.windowFocus);
     this.field.addEventListener('keydown', event => {
-      if (this.routedReceipt) {
+      if (this.routedReceipt && (['Enter', 'Backspace', 'Delete'].includes(event.key) ||
+          event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey)) {
         this.clearRoutedReceipt();
         this.paintStatus();
       }
@@ -621,10 +622,27 @@ export class InlineComposer {
   showRoutedReceipt(receipt) {
     this.clearRoutedReceipt();
     this.routedReceipt = receipt;
-    receipt.timer = setTimeout(() => {
+  }
+  paintRoutedReceipt(status, receipt) {
+    if (receipt.link && status.contains(receipt.link)) return;
+    const label = status.ownerDocument.createElement('span');
+    label.textContent = 'Sent to ' + destinationName(receipt.target);
+    const link = status.ownerDocument.createElement('a');
+    link.id = 'inline-post-destination-open';
+    link.textContent = 'Open dossier';
+    link.href = receipt.href;
+    receipt.link = link;
+    status.dataset.save = 'sent';
+    status.ariaLabel = null;
+    status.replaceChildren(label, ' · ', link);
+    // A recovered send can confirm while the opening version scan still
+    // owns the status. Count ten seconds from the first visible receipt.
+    receipt.timer ??= setTimeout(() => {
       if (this.routedReceipt !== receipt) return;
+      const focused = status.ownerDocument.activeElement === receipt.link;
       this.clearRoutedReceipt();
       this.paintStatus();
+      if (focused) this.field.focus({ preventScroll: true });
     }, 10_000);
   }
   clearPostedDestination() {
@@ -1765,19 +1783,8 @@ export class InlineComposer {
       detail.hidden = !showingReceipt || !warning;
       if (!detail.hidden && detail.textContent !== warning) detail.textContent = warning;
     }
-    if (showingReceipt) {
-      if (status.firstElementChild !== receipt.label) {
-        const label = receipt.label = status.ownerDocument.createElement('span');
-        label.textContent = 'Sent to ' + destinationName(receipt.target);
-        const link = status.ownerDocument.createElement('a');
-        link.id = 'inline-post-destination-open';
-        link.textContent = 'Open dossier';
-        link.href = receipt.href;
-        status.dataset.save = 'sent';
-        status.ariaLabel = null;
-        status.replaceChildren(label, ' · ', link);
-      }
-    } else if (warning && !unconfirmed) paintSaveStatus(status, warning, 'attention');
+    if (showingReceipt) this.paintRoutedReceipt(status, receipt);
+    else if (warning && !unconfirmed) paintSaveStatus(status, warning, 'attention');
     else paintSaveStatus(status, unconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message,
       unconfirmed ? '' : state.sign);
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign ||

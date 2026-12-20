@@ -402,7 +402,7 @@ dialog.composer-home[open]:not(.notebook-mode){
 /* A routed post leaves the save sign in its live region. Use the spare
    line below the controls so the link never pushes Send out of the card. */
 #new-message-sheet.composer-home:not(.notebook-mode) > #inline-composer > .compose-head >
-  .save-status:has(> #inline-save-state[data-save=sent]) {
+  .save-status:has(> #inline-save-state[data-save=sent] > #inline-post-destination-open) {
   grid-area:review;
   justify-self:start;
   min-width:0;

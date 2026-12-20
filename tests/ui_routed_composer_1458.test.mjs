@@ -68,6 +68,7 @@ test('a replaced or dismissed receipt cannot expire a later receipt', async t =>
   await send();
   t.mock.timers.tick(5000);
   composer.showRoutedReceipt({ target, href: '?topic=east&message=later' });
+  composer.paintStatus();
   t.mock.timers.tick(5000);
   assert.match(composer.routedReceipt.href, /later/);
   composer.clearRoutedReceipt();
@@ -160,8 +161,12 @@ test('a recovered operation can confirm before the opening version scan finishes
   await composer.sendToConversation(composer.presentation, editor, { target }, answer);
   assert.equal(conversation.pending, null);
   assert.equal(status.textContent, 'Checking saved versions before sending.');
+  t.mock.timers.tick(15_000);
   editor.openingRecovery = null;
   composer.paintStatus();
+  t.mock.timers.tick(9999);
   assert.equal(status.dataset.save, 'sent');
   assert.ok(status.querySelector('a'));
+  t.mock.timers.tick(1);
+  assert.equal(status.dataset.save, 'saved');
 });

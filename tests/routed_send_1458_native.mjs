@@ -8,7 +8,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [output, engine, side = 'src'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['control', 'src'].includes(side));
-const build = pencilBuild(['inline-composer.mjs', 'pencil-conversation.mjs', 'sheet-dense.css']);
+const build = pencilBuild(['inline-composer.mjs', 'pencil-conversation.mjs', 'pencil-keys.mjs', 'sheet-dense.css']);
 const driver = await import(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -22,6 +22,8 @@ const target = 'harbor-reports', destination = 'Isolated wiring › Harbor repor
 const message = 'Please inspect the east quay.';
 const variants = [390, 1280].flatMap(width => ['black', 'paper'].flatMap(look =>
   ['feed', 'sheet'].map(place => ({ width, look, place, id: [place, look, width].join('-') }))));
+
+if (side === 'src') variants.push({ width: 1280, look: 'black', place: 'sheet', id: 'sheet-notebook', narrow: true });
 
 async function seed() {
   const { origin, instance_id, token, agent } = await control({ method: 'ready' });
@@ -37,12 +39,18 @@ async function seed() {
     assert.equal(answer.status, 'committed', JSON.stringify(answer.error));
     version = answer.result.version;
   }
-  const topics = [{ id: target, title: 'Harbor reports' }, ...variants.map(({ id }) => ({ id, title: 'Station notes' }))];
+  const topics = [{ id: target, title: 'Harbor reports' }, ...variants.map(({ id, narrow }) =>
+    ({ id, title: 'Station notes', ...(narrow && { participants: [agent] }) }))];
   for (const response of await control({ method: 'navigation_topics', topics })) assert.equal(response.status, 'committed');
+  if (side === 'src') {
+    const note = await control({ method: 'agent_page', topic_id: 'sheet-notebook', operation_id: 'routed-note',
+      item_id: 'inspection-note', title: 'Inspection notes', body: 'Check the quay.' });
+    assert.equal(note.status, 'committed');
+  }
   return { origin, api };
 }
 
-async function check({ width, look, place, id }, { origin, api }) {
+async function check({ width, look, place, id, narrow }, { origin, api }) {
   const touch = width === 390;
   const page = await browser.newPage({ viewport: { width, height: touch ? 844 : 900 }, reducedMotion: 'reduce',
     hasTouch: touch, isMobile: touch, colorScheme: look === 'paper' ? 'light' : 'dark' });
@@ -107,7 +115,15 @@ async function check({ width, look, place, id }, { origin, api }) {
     return posted.id;
   };
   try {
-    await page.goto(origin + '/?topic=' + id);
+    await page.goto(origin + '/?topic=' + id + (narrow ? '&page=inspection-note' : ''));
+    if (narrow) {
+      const notebook = page.locator('#notebook-sheet-dialog[open]');
+      await notebook.waitFor();
+      if (!await notebook.evaluate(node => node.classList.contains('notebook-docked')))
+        await notebook.getByRole('button', { name: 'Side by side', exact: true }).click();
+      await page.getByRole('tab', { name: 'Feed', exact: true }).click();
+      await field.waitFor();
+    }
     await page.locator('body[data-ready=true]').waitFor();
     await verifyPencilBuild(page, build);
     await page.evaluate(() => document.fonts.ready);
@@ -137,6 +153,13 @@ async function check({ width, look, place, id }, { origin, api }) {
       return;
     }
     await ready();
+    if (narrow) {
+      const row = await status.evaluate(node => node.parentElement.clientWidth);
+      const card = await root.evaluate(node => node.clientWidth);
+      assert.ok(card < 584 && row > card - 40, JSON.stringify({ card, row }));
+      assert.equal(await status.locator('span').evaluate(node => node.scrollWidth > node.clientWidth), false);
+      state.receiptRow = { card, row };
+    }
     await page.keyboard.type('Next message');
     await link.waitFor({ state: 'hidden' });
     assert.equal(await field.inputValue(), 'Next message');
@@ -148,11 +171,14 @@ async function check({ width, look, place, id }, { origin, api }) {
     assert.notEqual(first, state.second);
     await ready();
     assert.deepEqual(posts, [target, target]);
-    if (width === 1280 && look === 'black' && place === 'sheet') {
+    if (!narrow && width === 1280 && look === 'black' && place === 'sheet') {
       const start = Date.now();
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'inline-post-destination-open');
       await link.waitFor({ state: 'hidden', timeout: 13_000 });
       state.expired = Date.now() - start;
       assert.ok(state.expired > 9000);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'inline-writing-body');
       assert.equal(await field.inputValue(), '');
       await activate(get('kind-conversation'));
       await field.fill('Where is the next inspection?');
@@ -164,11 +190,19 @@ async function check({ width, look, place, id }, { origin, api }) {
       await activate(get('conversation-new'));
       await root.locator('#inline-writing-body:focus:not([readonly])').waitFor();
     } else if (look === 'paper') {
+      if (!touch) {
+        for (const key of ['Shift', 'Meta', 'Control', 'Alt', 'ArrowLeft']) await page.keyboard.press(key);
+        assert.ok(await link.isVisible());
+        // At the empty field's left edge ArrowLeft can move to the plus button.
+        await field.focus();
+        await page.keyboard.press(place === 'feed' ? 'Tab' : 'Shift+Tab');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'inline-post-destination-open');
+      }
       leaving = true;
       const landed = page.waitForURL(url => url.searchParams.get('topic') === target &&
         url.searchParams.get('message') === state.second);
       if (touch) await activate(link);
-      else await link.press('Enter');
+      else await page.keyboard.press('Enter');
       await landed;
       leaving = false;
       await page.locator('body[data-ready=true]').waitFor();
