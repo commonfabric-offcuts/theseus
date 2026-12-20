@@ -166,9 +166,10 @@ async function exercise(context, { origin, message, root }, run) {
   const dossierMenu = stack.locator('.stack-tools [data-tool=menu]').first();
   for (const type of ['text', 'link']) {
     if (phone) {
-      // The author's name can open Agents. Focus reveals the dossier tools.
+      // Focus the card so its dossier tools stay visible during the touch press.
+      await card(root).focus();
+      await card(root).and(page.locator('.lit')).waitFor();
       await dossierMenu.scrollIntoViewIfNeeded();
-      await dossierMenu.focus();
     } else await stack.hover();
     await copy('dossier', dossierMenu, type, type === 'link' ? root : 'Choose a sunny position', { frame: type === 'link' });
   }
