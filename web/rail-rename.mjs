@@ -1,5 +1,5 @@
 import { saveRailNameOnExit, trackRailNameWrite } from './quick-create.mjs';
-import { managesTopic, organises, topicFieldFences, topicUpdateEnvelope } from './topic-state.mjs';
+import { managesTopic, topicFieldFences, topicUpdateEnvelope } from './topic-state.mjs';
 
 // A plain first click acts immediately. The same retained row can use
 // the browser's second click to rename even while the new page is opening.
@@ -119,7 +119,7 @@ export class RailTopicRename {
     const actor = handles?.bootstrap.actor;
     return this.outline.folderSelection.admits(handles) && topic?.kind !== 'conversation' &&
       topic?.id !== outcome.item.conversation_id &&
-      (managesTopic(topic, actor) || topic?.owner_id === undefined && organises(outcome.item, actor));
+      managesTopic(topic, actor, outcome.item);
   }
 
   request(outcome, topic, row) {
