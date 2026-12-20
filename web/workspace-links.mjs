@@ -128,6 +128,7 @@ export class WorkspaceLinks {
   }
   resetScope() {
     this.records = []; this.mayWrite = false; this.pencil.hidden = true;
+    this.previewURLs = this.pasting = this.confirmed = null;
     this.cancelDoor(); this.openMenu?.close(false); this.close(false); this.url.value = this.title.value = '';
     this.touchDown = this.holdOpened = false; this.removedFocus = null;
     this.feedback.hidden = true;
@@ -162,10 +163,21 @@ export class WorkspaceLinks {
   }
   section(previews, answer) {
     if (answer !== undefined) { this.records = answer?.items ?? []; this.mayWrite = answer?.reader_may_write === true; }
+    // Shared previews can repaint a snapshot from before a Link write or
+    // Undo. Keep the confirmed revision until a fresh shelf read catches up.
+    if (answer && this.confirmed?.size && this.mayWrite && this.rail.knowledgeResources) {
+      const rows = new Map(this.records.map(row => [row.url, row]));
+      for (const [url, link] of this.confirmed) {
+        if (rows.get(url)?.revision >= link.revision) this.confirmed.delete(url);
+        else rows.set(url, link);
+      }
+      this.records = [...rows.values()];
+    }
     this.pencil.hidden = !this.mayWrite;
     if (!this.mayWrite && !this.form.hidden) this.close(false);
     const rows = outcomeLinks(previews, this.records), handles = this.rail.handles;
     if (this.rail.knowledgeResources) {
+      this.previewURLs = new Set(rows.filter(row => row.revision === 0).map(row => row.url));
       const time = row => row.ms ?? row.shared?.sent_ms ?? row.message?.sent_ms ?? 0;
       rows.sort((a, b) => time(b) - time(a) || (b.seq ?? 0) - (a.seq ?? 0));
     }
@@ -244,17 +256,31 @@ export class WorkspaceLinks {
       expected: { authority: { authority_id, authority_epoch }, link_revision: row.revision ?? saved?.revision ?? 0 },
       args: { url, title: row.title, removed } });
     if (receipt.result?.workspace_id !== handles.workspaceId || receipt.result?.link?.url !== url) throw Error('The saved Link could not be confirmed.');
-    return receipt.result.link;
+    const link = receipt.result.link;
+    if (this.rail?.knowledgeResources && this.current(handles) &&
+        !this.records.some(row => row.url === url && row.revision >= link.revision)) {
+      (this.confirmed ??= new Map()).set(url, link);
+      this.records = [...this.records.filter(row => row.url !== url), link];
+    }
+    return link;
   }
   async paste(handles, url) {
     if (!this.current(handles) || !this.mayWrite) throw Error('Links are unavailable.');
     const saved = keptLinks(this.records).get(url);
     // Pasting an existing link must never rename it or offer to remove it.
-    if (saved && !saved.removed) return null;
+    if (saved ? !saved.removed : this.previewURLs?.has(url)) return null;
+    const pending = this.pasting ??= new Map();
+    if (pending.has(url)) {
+      await pending.get(url);
+      return null;
+    }
     const revision = saved?.revision ?? 0;
-    const link = await this.write(handles, { url: saved?.url ?? url, title: new URL(url).hostname, revision });
-    if (link.revision !== revision + 1 || link.removed) throw Error('The added link could not be confirmed.');
-    return link;
+    pending.set(url, this.write(handles, { url: saved?.url ?? url, title: new URL(url).hostname, revision }));
+    try {
+      const link = await pending.get(url);
+      if (link.revision !== revision + 1 || link.removed) throw Error('The added link could not be confirmed.');
+      return link;
+    } finally { pending.delete(url); }
   }
   async submit() {
     if (this.busy || !this.mayWrite || this.form.hidden) return;

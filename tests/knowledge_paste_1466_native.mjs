@@ -14,7 +14,7 @@ const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/knowledge_home.py
 const {control, exit, errors} = fixtureControl(child);
 const hint = 'Paste an image, a link or text to add it here.';
 
-async function keyboardPaste(page, text, field) {
+async function keyboardPaste(page, text, target) {
   await page.evaluate(() => {
     const source = document.createElement('textarea');
     source.id = 'paste-source-1466';
@@ -44,7 +44,9 @@ async function keyboardPaste(page, text, field) {
   }
   await source.blur();
   await source.evaluate(el => el.remove());
-  if (field) await field.focus();
+  // Choose the destination after copying. Removing the source can otherwise
+  // leave the browser selection inside the docked editor.
+  if (target) await target.click();
   await page.keyboard.press('ControlOrMeta+v');
   assert.equal(await page.evaluate(() => window.pasteTrusted), true, 'the browser delivered a trusted paste');
 }
@@ -205,18 +207,58 @@ try {
             const row = home.locator('[data-page-id="' + made.target.item_id + '"]');
             await row.waitFor({state: 'attached'});
             await shot(text.startsWith('Check') ? 'page' : 'long-title');
+            const fit = await title.evaluate(el => {
+              const head = el.closest('.notebook-sheet-head');
+              return {length: el.value.length, field: el.clientWidth, text: el.scrollWidth,
+                head: head.clientWidth, overflow: head.scrollWidth - head.clientWidth};
+            });
+            console.log(key, 'rename', fit);
+            assert.equal(fit.overflow, 0);
+            if (!phone) {
+              assert.ok(fit.field >= fit.head - 32, 'the docked title editor has a full row');
+              assert.ok(fit.text <= fit.field + (fit.length === 60 ? 28 : 0), 'the pasted title fits or nearly fits');
+              if (fit.length === 60) {
+                await page.locator('dialog.notebook-docked .notebook-sheet-close').click();
+                await page.locator('#notebook-sheet-dialog').waitFor({state: 'hidden'});
+              } else {
+                await title.press('Enter');
+                await page.locator('dialog.notebook-docked[open]').waitFor();
+                await keyboardPaste(page, url, home.getByText(hint, {exact: true}));
+                await links.waitFor();
+                await undo('Added to Links');
+                await links.waitFor({state: 'detached'});
+                await page.locator('dialog.notebook-docked[open]').waitFor();
+              }
+            }
             await undo('New page');
             await title.waitFor({state: 'hidden'});
             await row.waitFor({state: 'detached'});
             assert.equal(calls('memory.delete').at(-1).target.item_id, made.target.item_id);
           }
           assert.equal(calls('memory.create').length, 2);
-          assert.equal(calls('workspace.link_set').length, 4);
+          const writes = phone ? 4 : 6;
+          assert.equal(calls('workspace.link_set').length, writes);
           for (const [kind, text, images] of [['media.begin', '', 1], ['workspace.link_set', url, 0], ['memory.create', 'Try a new page', 0]]) {
             refuse = kind;
             assert.equal(await paste(body, text, images), true);
             await page.locator('.release-toast[data-tone=trouble]').filter({hasText: 'Refused ' + kind}).waitFor();
+            if (images) {
+              await keyboardPaste(page, null);
+              await files.first().waitFor();
+              await undo('Added to Files');
+              await files.first().waitFor({state: 'detached'});
+            }
           }
+          const preview = 'https://example.invalid/preview/' + key;
+          const posted = await control({method: 'agent_message', topic_id: topic, operation_id: topic + '-preview',
+            sender: 'person', source: 'topic', body: '[Existing preview](' + preview + ')'});
+          assert.equal(posted.status, 'committed');
+          await press(page.getByRole('tab', {name: /^Feed/}));
+          await press(page.getByRole('tab', {name: /^Knowledge/}));
+          await home.getByRole('link', {name: 'Existing preview'}).waitFor();
+          await keyboardPaste(page, preview);
+          await notice('Already in Links').waitFor();
+          assert.equal(await notice('Already in Links').getByRole('button').count(), 0);
           assert.equal(await files.count(), 0);
           assert.equal(await links.count(), 0);
           assert.equal(await title.count(), 0);
@@ -226,9 +268,9 @@ try {
           await home.getByText(hint, {exact: true}).waitFor({state: 'hidden'});
           await home.waitFor();
           assert.equal(await paste(body, url), false);
-          assert.equal(calls('workspace.link_set').length, 5);
+          assert.equal(calls('workspace.link_set').length, writes + 1);
           assert.deepEqual(problems, []);
-          console.log(key, 'multi-image, trusted image, URL, search and prose paste, duplicate, title focus, Undo, field and archive guards, three refusals passed');
+          console.log(key, 'image and upload recovery, URL and preview, search, Page title, Undo, field and archive guards, three refusals passed');
         } catch (error) {
           console.error(key, problems, requests.map(r => r.kind), await page.locator('.release-toast').allTextContents());
           await shot('failure');

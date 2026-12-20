@@ -2008,6 +2008,17 @@ dialog.wiki-filing {
 /* Knowledge home: this topic's wikis as cards, then every fact behind one row. */
 .knowledge-home-head { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .6rem; min-block-size: 2rem; margin-block: .1rem .7rem; color: var(--ink); }
 .knowledge-paste-hint { margin: -.4rem 0 .8rem; color: var(--knowledge-muted); font-size: .8125rem; line-height: 1.4; }
+/* Keep the docked controls in place when a click ends renaming. The field
+   gets the full row below them, without competing with the save time. */
+body[data-topic-knowledge] dialog.notebook-docked .notebook-sheet-heading:has(.notebook-rename:not([hidden])) {
+  display: contents;
+}
+body[data-topic-knowledge] dialog.notebook-docked .notebook-sheet-head:has(.notebook-rename:not([hidden])) .notebook-sheet-saved { margin-left: auto; }
+body[data-topic-knowledge] dialog.notebook-docked .notebook-sheet-head:has(.notebook-rename:not([hidden])) .notebook-sheet-actions { margin-left: 0; }
+body[data-topic-knowledge] dialog.notebook-docked .notebook-sheet-title:has(.notebook-rename:not([hidden])) {
+  flex: 1 0 100%; order: 1; margin-bottom: .4rem;
+}
+body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%; font-size: .9375rem; font-weight: 600; }
 .knowledge-home-head .knowledge-eyebrow { color: var(--ink); font-size: .6875rem; }
 .knowledge-home-head .knowledge-summary { flex: 1 1 auto; min-inline-size: 0; margin: 0; color: color-mix(in srgb, var(--ink) 30%, var(--muted)); font-size: .8125rem; overflow-wrap: anywhere; }
 .topic-knowledge .knowledge-tell { padding: .3rem .7rem; border-color: var(--line); color: var(--ink); font-size: .78125rem; font-weight: 600; white-space: nowrap; max-inline-size: 16rem; overflow: hidden; text-overflow: ellipsis; }

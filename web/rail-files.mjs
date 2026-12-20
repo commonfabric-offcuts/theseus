@@ -220,7 +220,15 @@ export class RailFiles {
     } catch (error) {
       if (!signal.aborted) {
         batch.error = error.message;
-        if (ownsBatch() && showingTopic()) batch.feedback?.(error);
+        if (ownsBatch() && batch.feedback) {
+          // A rejected paste has no Retry. Release it even if the user left
+          // the topic, but retain unknown posts for exact confirmation.
+          if (batch.terminal) this.clearBatch(handles, batch);
+          if (showingTopic()) {
+            if (batch.terminal) this.paint();
+            batch.feedback(error);
+          }
+        }
       }
     } finally {
       batch.running = false;

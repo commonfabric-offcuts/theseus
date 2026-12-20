@@ -458,11 +458,17 @@ They go through Add file as one batch. A single HTTP or HTTPS address goes
 to Links. Other nonblank text becomes a topic Notebook page with the
 original body and a selected title from the first nonblank line, up to 60
 characters. Pasting in an editor or search field keeps its normal behavior.
+A docked Notebook leaves paste available on the Knowledge side. While
+renaming a page there, the title editor gets a full line below the controls.
 
 The shared tray offers **Undo** for the new entry. It unsends only the file
 batch’s message while Core still permits that, removes the saved link at
-its returned revision, or deletes the new page at revision one. An existing
-saved link is kept. If a write or Undo fails, the tray reports the problem.
+its returned revision, or deletes the new page at revision one. A link already
+visible from a message or saved explicitly is kept. If a write or Undo fails,
+the tray reports the problem. A rejected image batch leaves Files ready for
+another paste. If a page creation is unconfirmed, pasting the same writing
+again in that view retries the original request. Different writing can still
+start another page.
 
 Core's `topic_links` view takes a `topic_id`, an optional `cursor` from the
 previous response, and a bounded `limit`. It returns `items` in descending

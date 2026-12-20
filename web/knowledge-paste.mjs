@@ -24,7 +24,7 @@ export function pasteData(data) {
 export function pasteTarget(event, doc) {
   const editing = el => el?.closest?.('input, textarea, select, [contenteditable], [role="textbox"], dialog, [role="dialog"]');
   return !event.defaultPrevented && !editing(event.target) && !editing(doc.activeElement) &&
-    !doc.querySelector('dialog[open], [role="dialog"][aria-modal="true"]:not([hidden])');
+    !doc.querySelector('dialog:modal, [role="dialog"][aria-modal="true"]:not([hidden])');
 }
 
 function pageChanged(page) {
@@ -109,11 +109,20 @@ export class KnowledgePaste {
   async createPage(handles, { title, body }) {
     if (this.creating) throw Error('Wait for the new page to open.');
     const { api, bootstrap, topic } = handles;
-    this.start ??= new NotebookStart({ api, bootstrap, scope: { kind: 'topic', id: topic.id },
+    // A lost reply belongs to this exact paste, not the next piece of writing.
+    // Retry with the current API, but never reuse an identity across authorities.
+    const { authority_id, authority_epoch } = bootstrap.authority;
+    const scope = JSON.stringify([bootstrap.instance_id, bootstrap.actor, authority_id, authority_epoch, topic.id]);
+    if (this.pageScope !== scope) {
+      this.pageScope = scope;
+      this.pendingPages = new Map();
+    }
+    const start = new NotebookStart({ api, bootstrap, scope: { kind: 'topic', id: topic.id },
       again: ' Paste the same writing to try again.' });
+    start.pending = this.pendingPages.get(body) ?? null;
     this.creating = true;
     try {
-      const id = await this.start.create(title, body);
+      const id = await start.create(title, body);
       if (!this.current(handles)) return;
       this.rail.createdNotebookPage(id);
       try {
@@ -121,7 +130,11 @@ export class KnowledgePaste {
       } finally {
         this.notice(handles, 'New page', () => this.undoPage(handles, id));
       }
-    } finally { this.creating = false; }
+    } finally {
+      if (start.pending) this.pendingPages.set(body, start.pending);
+      else this.pendingPages.delete(body);
+      this.creating = false;
+    }
   }
 
   async undoPage(handles, id) {
