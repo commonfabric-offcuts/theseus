@@ -41,7 +41,7 @@ export function updateNoticeControls(page, list) {
 
 // A live reply can promote the card while its receipt is being checked.
 // Keep the original operation reachable even after the card disappears.
-export function noticeRetry(page, hasAction) {
+export function noticeRetry(page, hasAction, host = page.header) {
   if (page.busy || !page.action?.root || hasAction) {
     page.retry?.remove();
     page.retry = null;
@@ -51,8 +51,8 @@ export function noticeRetry(page, hasAction) {
     retry.type = 'button';
     retry.textContent = archive ? 'Retry Archive' : 'Retry Dossier';
     retry.onclick = () => page.putAway(archive, root);
-    page.header.append(retry);
   }
+  if (page.retry && page.retry.parentElement !== host) host.append(page.retry);
 }
 
 export function noticeChange(topic, rows, archive, root) {

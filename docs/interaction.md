@@ -582,7 +582,9 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   On the Notices page, Dossier closes just that notice into Dossiers.
   Archive moves it straight to Archived and offers Undo, even after you
   clear the last notice. Remove a notice’s star first if you want to archive
-  it individually. The buttons at the top still apply to all visible notices.
+  it individually. While Archive is pending, that notice’s star is disabled.
+  If you leave before Archive is confirmed, you can still retry the same
+  request. The buttons at the top still apply to all visible notices.
   Put away clears their New marks and Archive moves them together.
   Press a kept row in Dossiers or swipe it left to return it to the feed.
   ⌘Z undoes the last action.

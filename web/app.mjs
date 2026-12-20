@@ -183,7 +183,7 @@ import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './im
 import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded, stackCover, stackName } from './stack-order.mjs';
 import { StackFeed, stackActEnvelope } from './stack-feed.mjs';
-import { noticeChange, noticeDisabled, updateNoticeControls } from './notice-actions.mjs';
+import { noticeChange, noticeDisabled, noticeRetry, updateNoticeControls } from './notice-actions.mjs';
 import { attachmentTitle, dossierPreview, messagePreview } from './message-preview.mjs';
 import { linkURL } from './workspace-links.mjs';
 import { parseDeck } from './deck.mjs';
@@ -9298,6 +9298,9 @@ function leaveDockNotices() {
   feed.noticePage = null;
   feed.list.removeAttribute('data-notices-page');
   page.header.remove();
+  // A single remaining notice has no group to reopen. Keep its original
+  // retry reachable until the operation settles, even outside Notices.
+  if (feed.archivingNotice === page) noticeRetry(page, false, $('page-notices'));
   openDossiers?.setNoticesOpen(false);
   feed.arrange(null, null, null, { keepAnchor: false });
   singleDossier?.notify();
@@ -9410,11 +9413,14 @@ async function openDockNotices({ restorePrevious = true, serial = ++landingSeria
     header.append(heading, close, archive);
     const { authority_id, authority_epoch } = registry.runtime.current;
     const authority = { authority_id, authority_epoch };
-    feed.noticePage = { roots, header, detail, previous, requests: new Map(), topicId: paging.topicId, authority,
+    // Reattach the same operation and revision fences, including a retained
+    // retry. Never start a second batch against a still-pending notice.
+    const page = feed.archivingNotice ?? { requests: new Map(), topicId: paging.topicId, authority };
+    feed.noticePage = Object.assign(page, { roots, header, detail, previous, lastCard: false,
       // A card loses its star optimistically. Wait for its placement to catch up.
       awaitingUnstar: root => !feed.state.starred.has(root) &&
         (feed.pending.get(root)?.some(mark => mark.starred === false) || dock.unfiltered.items.get(root)?.starred),
-      controls: [close, archive], putAway: (archived, root) => run(() => changeDockNotices(archived, root)) };
+      controls: [close, archive], putAway: (archived, root) => run(() => changeDockNotices(archived, root)) });
     feed.list.setAttribute('data-notices-page', '');
     // Feed already has a null selection, so clear() may not notify us.
     if (singleDossier?.wheelhouse?.visit?.feed) singleDossier.wheelhouse.clear();
@@ -9426,6 +9432,7 @@ async function openDockNotices({ restorePrevious = true, serial = ++landingSeria
       paintViews('messages');
       throw Error('The notices could not all be loaded. Open Dossiers and try again.');
     }
+    if (page.action) updateNoticeControls(page, feed.list);
     if (singleDossier) singleDossier.returning = null;
     title.focus({ preventScroll: true });
     header.scrollIntoView({ block: 'start', behavior: 'instant' });
@@ -9436,7 +9443,8 @@ async function openDockNotices({ restorePrevious = true, serial = ++landingSeria
 }
 
 async function changeDockNotices(archive, root = null, checked = null) {
-  const feed = stackFeed, dock = openDossiers, page = feed?.noticePage, owner = registry, access = listAccessEpoch;
+  const feed = stackFeed, dock = openDossiers, owner = registry, access = listAccessEpoch;
+  const page = feed?.noticePage ?? feed?.archivingNotice;
   if (!page || page.busy || !canReadOpenDossiers()) return;
   const current = () => feed === stackFeed && dock === openDossiers && owner === registry && access === listAccessEpoch &&
     canReadOpenDossiers() && owner.runtime.current.authority_id === page.authority.authority_id &&
@@ -9460,7 +9468,8 @@ async function changeDockNotices(archive, root = null, checked = null) {
     } else try {
       const offset = action.offset;
       receipt = await api.command(request, { onChecked: answer => {
-        if (kind !== 'stack.batch_undo' && current() && feed.noticePage === page && page.action === action &&
+        if (kind !== 'stack.batch_undo' && current() && (feed.noticePage ?? feed.archivingNotice) === page &&
+            page.action === action &&
             action.offset === offset && page.requests.get(key) === request)
           run(() => changeDockNotices(archive, root, answer));
       } });
@@ -9518,6 +9527,7 @@ async function changeDockNotices(archive, root = null, checked = null) {
   const limit = bootstrap.limits?.dossier_batch_targets ?? 100;
   let finished = true;
   page.busy = true;
+  feed.setNoticeArchive(page, true);
   updateNoticeControls(page, feed.list);
   try {
     while (action.offset < rows.length) {
@@ -9567,14 +9577,18 @@ async function changeDockNotices(archive, root = null, checked = null) {
     throw error;
   } finally {
     page.busy = false;
-    if (finished) page.action = null;
+    if (finished) {
+      feed.setNoticeArchive(page, false);
+      page.action = null;
+    }
     if (feed.noticePage === page) {
       updateNoticeControls(page, feed.list);
       if (root) {
         const buttons = feed.list.querySelectorAll('[data-notice-card] [data-notice-action="' + (archive ? 'archive' : 'dossier') + '"]');
         (page.retry ?? buttons[Math.min(action.index, buttons.length - 1)])?.focus();
       }
-    }
+    } else if (!finished && current() && feed.archivingNotice === page)
+      noticeRetry(page, false, $('page-notices'));
     if (finished && archived.length && current()) {
       const count = archived.reduce((total, receipt) => total + receipt.result.changes.length, 0);
       const remaining = archived.slice().reverse();

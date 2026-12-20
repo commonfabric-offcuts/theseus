@@ -167,9 +167,36 @@ try {
           if (document.querySelector('[data-open-dossier="' + root + '"]')) window.opened = true;
         }).observe(document.body, { subtree: true, childList: true });
       }, second);
+      const bylineStar = id => page.locator('[data-notice-card][data-dossier="' + id + '"] .card-star');
+      const targetStar = bylineStar(second);
+      const showStar = async () => {
+        const card = page.locator('[data-notice-card][data-dossier="' + second + '"] .message-card').first();
+        if (phone) await card.focus();
+        else await card.hover();
+        await targetStar.waitFor({ state: 'visible', timeout: 2400 });
+      };
+      const starWrites = [];
+      page.on('request', request => {
+        if (request.url().includes('/api/command') && request.postDataJSON()?.kind === 'message.star')
+          starWrites.push(request.postDataJSON().target.message_id);
+      });
       const pending = receipt(action(second, 'Archive'), 'stack.batch');
       try {
         await page.waitForFunction(() => document.querySelectorAll('.notice-actions button:disabled,.notices-page-heading button:disabled').length === 6);
+        // Use real input even when Playwright considers the control disabled.
+        await showStar();
+        assert.equal(await targetStar.getAttribute('aria-disabled'), 'true');
+        assert.equal(await bylineStar(first).getAttribute('aria-disabled'), null);
+        const box = await targetStar.boundingBox();
+        const point = [box.x + box.width / 2, box.y + box.height / 2];
+        assert.ok(await targetStar.evaluate((el, [x, y]) => document.elementFromPoint(x, y) === el, point));
+        if (phone) await page.touchscreen.tap(...point);
+        else await page.mouse.click(...point);
+        await targetStar.focus();
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Space');
+        assert.equal(await targetStar.getAttribute('aria-pressed'), 'false');
+        await page.screenshot({ path: join(out, key + '-pending.png') });
       } finally { release(); }
       const archived = await pending;
       assert.equal(archived.args.act, 'stack.aside');
@@ -184,6 +211,16 @@ try {
       else await keyboardUndo('stack.batch_undo');
       await count(2);
       assert.ok((await rows()).find(row => row.root_id === second).notice);
+      assert.deepEqual(starWrites, []);
+      assert.equal(await targetStar.getAttribute('aria-disabled'), null);
+      await showStar();
+      const restored = await receipt(targetStar, 'message.star');
+      assert.equal(restored.args.starred, true);
+      await starred.waitFor();
+      await receipt(targetStar, 'message.star');
+      await action(second, 'Archive').and(page.locator(':enabled')).waitFor();
+      assert.deepEqual(starWrites, [second, second]);
+      cell.starDuringArchive = true;
       cell.directArchive = true;
 
       await receipt(action(first, 'Archive'), 'stack.batch');

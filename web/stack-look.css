@@ -527,7 +527,8 @@
 .message-header-tail:has(.message-changes-toggle)>.card-star{display:inline-grid;place-items:center;width:24px;height:24px;vertical-align:middle}
 .message-card:is(.lit,:focus-visible,:focus-within) .card-star,[data-starred=true] .card-star{visibility:visible}
 [data-starred=true] .card-star{color:var(--stack-star)}
-.card-star:hover{background:var(--stack-folder-deep)}
+:is(.card-star,.stack-star)[aria-disabled=true]{cursor:not-allowed;opacity:.55}
+.card-star:not([aria-disabled=true]):hover{background:var(--stack-folder-deep)}
 .card-star:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 /* Under a finger it answers 44px each way around its glyph, which takes no more room in the line. */
 @media(pointer:coarse){.card-star::after{content:'';position:absolute;left:50%;top:50%;width:2.75rem;height:2.75rem;transform:translate(-50%,-50%)}}

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { StackFeed } from '../web/stack-feed.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { noticeChange, noticeDisabled, noticeRetry, noticeTools } from '../web/notice-actions.mjs';
 
@@ -57,4 +58,53 @@ test('a promoted card cannot strand an unresolved request or turn a retry into a
   page.action = null;
   noticeRetry(page, false);
   assert.equal(page.header.children.length, 0);
+});
+
+test('the last notice retains the same Archive retry outside the group until settlement', () => {
+  const doc = miniDocument(), calls = [], outside = doc.createElement('div');
+  const page = { header: doc.createElement('header'), action: { root: 'a', archive: true },
+    putAway: (...args) => calls.push(args) };
+  Object.defineProperty(page.header, 'ownerDocument', { value: doc });
+  noticeRetry(page, false);
+  const retry = page.retry;
+  noticeRetry(page, false, outside);
+  assert.equal(page.header.children.length, 0);
+  assert.equal(outside.children[0], retry);
+  retry.onclick();
+  assert.deepEqual(calls, [[true, 'a']]);
+  page.action = null;
+  noticeRetry(page, false);
+  assert.equal(outside.children.length, 0);
+});
+
+test('an unresolved card archive guards only that star through repaints and receipt checks', async () => {
+  const doc = miniDocument(), calls = [], byline = doc.createElement('div');
+  const star = doc.createElement('span');
+  star.className = 'card-star';
+  byline.append(star);
+  const feed = Object.assign(Object.create(StackFeed.prototype), {
+    headerStars: new Set(),
+    entryFor: id => id === 'a' ? byline : null, cardAct: id => calls.push(id),
+  });
+  const archive = { action: { root: 'a', archive: true }, requests: new Map() };
+  feed.setNoticeArchive({ action: { root: null, archive: true } }, true);
+  feed.setNoticeArchive({ action: { root: 'b', archive: false } }, true);
+  feed.setNoticeArchive(archive, true);
+  assert.equal(star.getAttribute('aria-disabled'), 'true');
+  feed.noticePage = null;
+  assert.equal(feed.archivingNotice, archive);
+  feed.setNoticeArchive(archive, true);
+  feed.setNoticeArchive({ ...archive }, false);
+  const replacement = doc.createElement('span');
+  feed.paintStarAvailability(replacement, 'a');
+  assert.equal(replacement.getAttribute('aria-disabled'), 'true');
+  feed.star({ id: 'a' });
+  feed.unstar({ message_id: 'a' });
+  await feed.starDossier({ id: 'a', head: { id: 'a' }, replies: [] });
+  feed.star({ id: 'b' });
+  assert.deepEqual(calls, ['b']);
+  feed.setNoticeArchive(archive, false);
+  assert.equal(star.getAttribute('aria-disabled'), null);
+  feed.star({ id: 'a' });
+  assert.deepEqual(calls, ['b', 'a']);
 });

@@ -1585,6 +1585,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
     : `Go to starred message (${next + 1} of ${starCount})`;
   detailText(star, starCount > 1 ? `★\uFE0E ${starCount}` : starCount ? '★\uFE0E' : '☆\uFE0E');
   star.setAttribute('aria-label', starWords);
+  state.on?.starAvailability?.(star, dossierOf(stack));
   const newHead = forYou === null && (checking?.kind === 'head' || (!checking && head.headNew))
     ? newMark('stack-new', checking ? '✓' : 'New') : null;
   const tags = original ? stack.head.acts?.tags : null;
