@@ -121,6 +121,9 @@ class AskCover:
             raise Refusal("INVALID_ARGUMENT", "That position is not a choice for this question")
         else:
             option = question["options"][ordinal]
+        batch, changes = None, []
+        if not stale and self._record_option(option):
+            batch, changes = self._record_choice(db, actor, envelope, topic, question, ordinal)
         reply, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
             "body": option, "attachments": [], "quotes": [], "addressees": [ask["author_id"]],
             "reply_to": ask_id, "intent": "tell",
@@ -134,6 +137,9 @@ class AskCover:
             raise Refusal("QUESTION_NOT_WAITING", "The reply could not settle this question")
         result = {"message_id": ask_id, "topic_id": topic_id, "choice": choice,
                   "reply_commit_seq": self._commit_seq(db) + 1}
+        if batch:
+            result["wiki_record"] = batch
+            affected.extend(changes)
         if not stale and ordinal == question.get("closes"):
             root = StackRoots(db, actor).root(reply["message_id"])
             # The choice was offered in the linked dossier. A later join
@@ -312,6 +318,8 @@ class AskCover:
         before = stored_value(self._act_value(db, root['id'], 'cover', ''))
         value = dict(before, waiting=[w for w in before['waiting'] if not (w.get('ask_id') == ask_id and w.get('actor_id') == actor)])
         if active:
+            # Keep the revision fence on the link, outside the public cover.
+            waiting.pop("record_proposal", None)
             value['waiting'].append(waiting)
         # Only the public question and the person appear here, never a private answer's identity or words.
         return self._write_linked_cover(db, actor if by is None else by, root, before, value, notify_writer=notify_writer)

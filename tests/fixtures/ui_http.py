@@ -1189,12 +1189,42 @@ def main():
                         answer = {"wiki": wiki, "page": page_id, "source": source, "keeper": agent,
                                   "keeper_name": info["wiki"].get("keeper_name"),
                                   "questions": questions, "existing": existing["fact_id"], "proposal": proposal}
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_record_setup":
+                        agent = on_team("record-keeper")
+                        topic = {"topic_id": "t1"}
+                        answer = {}
+                        for key, name, protected in (("direct", "Train times", False),
+                                                     ("protected", "Travel Accounts", True)):
+                            wiki = command("wiki.create", "create-" + key, {
+                                "name": name, "purpose": "keeps", "keeper_id": agent, "approve_first": protected,
+                            }, topic)["result"]["wiki_id"]
+                            offers = {"wiki": wiki}
+                            for label, page, text in [
+                                ("owner", "Station", "The ticket office opens at nine."),
+                                ("first", "Ferries", "The last ferry departs at six."),
+                                ("second", "Ferries", "Boarding begins at five."),
+                            ]:
+                                if not protected and label != "owner":
+                                    continue
+                                op = key + "-" + label
+                                body = text if protected else text + " Please add it to the wiki."
+                                source = command("message.post", op + "-source", {
+                                    "body": body, "divergence_reason": "Travel timetable source",
+                                }, topic, sender=actor if label == "owner" else agent)["result"]["message_id"]
+                                offer = command("knowledge.propose", op + "-offer", {
+                                    "subject": page, "words": text, "why": "Published timetable",
+                                    "placement": {"new_page": {"name": page, "kind": "Place"},
+                                                  "field": "Time", "section": "Hours"},
+                                    "source": {"kind": "message", "ref": source},
+                                }, dict(topic, wiki_id=wiki), sender=agent)["result"]
+                                offers[label] = dict(offer, source=source, text=text)
+                            answer[key] = offers
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_setup":
                         from unittest.mock import patch
                         agent = on_team("wiki-proposed")
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-proposed-create", {
-                            "name": "Rivera household", "purpose": "keeps", "keeper_id": agent,
+                            "name": "Rivera household", "purpose": "keeps", "keeper_id": agent, "approve_first": True,
                         }, topic)["result"]["wiki_id"]
                         source = command("message.post", "wiki-proposed-dossier", {
                             "body": "Mice in cars", "divergence_reason": "A dated proposal source for the fixture.",

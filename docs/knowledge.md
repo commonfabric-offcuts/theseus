@@ -953,7 +953,7 @@ state changes. A proposed fact enters normal fact search only when recorded.
 | --- | --- | --- |
 | `knowledge.propose` | `{wiki_id, topic_id}` | `why` and `source` with `subject` and `words` or a `move` reference. Optional `kind`, `placement`, `date_ms`, `task`, `names`, `aside` reason, `answers`, `offered_for`, and `new_wiki` follow the rules below. |
 | `knowledge.record_proposed` | `{wiki_id}` | `facts`, a list of `{fact_id, fact_revision}` for up to 25 selections |
-| `knowledge.record_undo` | `{wiki_id, operation_id}` | None. The operation must be the reader's committed Record batch. |
+| `knowledge.record_undo` | `{wiki_id, operation_id}` | None. Use the reader's committed Record batch or the `message.choose` operation that recorded the proposal. |
 | `knowledge.dismiss_proposed` | `{wiki_id, fact_id}` | A nonblank `reason` |
 | `knowledge.keep_set_aside` | `{wiki_id, fact_id}` | None |
 
@@ -976,6 +976,30 @@ rows with dates expose `date_ms`, and Record and Undo preserve it. For
 tasks, give the due date inside `task`.
 The proposal's Wiki relation and proposed page are stored separately
 from page membership.
+
+### Recording a keeper's fact
+
+When the assigned keeper proposes an ordinary fact with a destination,
+Core records it in the same operation if the Wiki records directly. On
+an Ask before recording Wiki, the fact must match the owner's own public
+statement. Citing a message alone does not establish that the owner said
+the proposed words. Unplaced facts, questions, tasks, moves, research
+offers and answers keep their review paths. Read the returned `state` and
+`fact_revision` before reporting a result. A recorded fact is `current`.
+
+For a placed fact still in Proposed, an agent can send a choice Ask with
+`--subject wiki:WIKI_ID,fact:FACT_ID --option Record --option "Leave proposed" --default Record`.
+When the Wiki lives in another topic, use `--subject fact:FACT_ID` in the
+fact's origin topic. Core resolves the Wiki from the proposal. The Record
+option can also say “Recorded”, “Record in Wiki name” or “Recorded in Wiki name”.
+Core binds one fact revision and one option when the Ask is sent.
+
+An addressed person choosing that option uses `message.choose`. It records
+the proposal and sends the reply together. Its `wiki_record` result contains
+the Record batch. Undo with the same person's choice operation ID restores
+the proposal. A stale, dismissed or already recorded offer cannot send a
+success reply. Choosing a different option leaves the proposal alone.
+Ordinary replies, thumbs and untagged choices do not record facts.
 
 For an option found through Table Research, `offered_for: {page_id, section}`
 names the originating Table. The origin is a current Table in that Wiki.
