@@ -469,8 +469,8 @@ and reopens. Fold all and Open all change the visit alone.
 
 ## Personal pins in a topic
 
-A signed-in person can pin a dossier, its cover, a single reply, a
-picture, or a Notebook page to the top of a topic. Each reader has a
+A signed-in person can pin a dossier, its cover, an opening card or reply,
+a picture, or a Notebook page to the top of a topic. Each reader has a
 separate list. Changes leave stars, feed order and other readers’ pins alone.
 
 `topic_pin.set` takes the current authority, `args {kind, pinned}` and a
@@ -482,7 +482,7 @@ access to the source topic, even when the target is gone.
 | Kind | Target | What it identifies |
 | --- | --- | --- |
 | `dossier`, `cover` | `{topic_id, message_id}` | Opening message |
-| `message` | `{topic_id, message_id}` | Reply |
+| `message` | `{topic_id, message_id}` | Opening card or reply |
 | `picture` | `{topic_id, message_id, attachment_id}` | Available inline picture on the opening or a reply |
 | `page` | `{topic_id, item_id}` | Readable page in this topic’s Notebook or its outcome’s Notebook |
 
@@ -496,9 +496,11 @@ pin and keeps its slot until restore. Inaccessible whispers disappear.
 `id` is the Notebook item ID. Other pins use the message ID. A picture
 also keeps `attachment_id` so two pictures on one message pin independently.
 
-- Local dossier, cover and reply rows include `root_id`, `title`, `dimmed`
-  and the feed’s `unread` count. Reply rows also give `author_id`,
-  `author_name` and `replies`. Counts include only visible descendants.
+- Local dossier, cover and message rows include `root_id`, `title`, `dimmed`
+  and `unread`. An opening card, its dossier and its cover can be pinned
+  independently on the same ID. Message rows use the card’s own excerpt as
+  the title and give `author_id`, `author_name` and `replies`. Their reply
+  and unread counts include only visible descendants.
 - Local pictures give `root_id`, filename as `title`, `mime_type` and the
   `source_ref` and `attachment` descriptor used by the picture viewer.
   Core checks the current message attachment list and skips removed,
