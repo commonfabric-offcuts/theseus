@@ -343,10 +343,11 @@ the usual marks and waits. Follow restores the global counts immediately.
 ## Writing
 
 - ⇧⌘-click a topic to write to it in the pencil sheet.
-- **Send history.** Up at the start of the main pencil or cover Ask field recalls
-  a confirmed send on this device. Keep pressing Up for older sends. Down walks
-  forward, and Escape restores the draft and leaves the field open. A phone
-  offers the latest send as a chip when you focus an empty field. The chip
+- **Send history.** Up in an empty main pencil or cover Ask field recalls
+  a confirmed send on this device. Keep pressing Up for older sends. Down
+  moves toward newer sends and back to the empty field. Escape clears recalled
+  text and keeps the field open. A phone offers the latest send as a chip when
+  you focus an empty field. The chip
   fills the field for editing. History keeps up to 20 entries per pencil topic
   and tab or per cover, scoped to the instance, account and authority epoch.
   The Pencil uses the destination topic. Whispers have their own history.

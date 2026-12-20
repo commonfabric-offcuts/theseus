@@ -154,10 +154,8 @@ try {
           assert.ok((await field.boundingBox()).height > initial.height);
         }
       } else {
-        await field.fill(draft);
-        await start(field);
         await field.press('ArrowUp');
-        await words(field, candidate ? longWords : draft);
+        await words(field, candidate ? longWords : '');
         await cover.screenshot({ path: out + '/' + label + '-cover-recalled.png' });
         if (candidate) {
           assert.equal(await ask.isEnabled(), true);
@@ -166,7 +164,7 @@ try {
           await field.press('ArrowDown');
           await words(field, longWords);
           await field.press('Escape');
-          await words(field, draft);
+          await words(field, '');
           assert.equal(await field.evaluate(node => node === document.activeElement), true);
           assert.equal(await field.evaluate(node => node.selectionStart), 0);
           await field.press('ArrowUp');
@@ -245,6 +243,22 @@ try {
           await words(pencil, '');
           assert.equal(await sheet.evaluate(node => node.open), true);
         }
+      }
+      if (!phone) {
+        row.phase = 'pencil draft after repeated Up and blur';
+        await pencil.fill(draft);
+        await pencil.evaluate(node => node.setSelectionRange(node.value.length, node.value.length));
+        const atStart = () => pencil.evaluate(node => node.selectionStart === 0 && node.selectionEnd === 0);
+        try {
+          await page.keyboard.down('ArrowUp');
+          for (let repeat = 0; repeat < 6 && !(await atStart()); repeat++) await page.keyboard.down('ArrowUp');
+          assert.equal(await atStart(), true, 'native Up reached the start of the multiline draft');
+        } finally { await page.keyboard.up('ArrowUp'); }
+        await pencil.press('ArrowUp');
+        await pencil.press('ArrowUp');
+        await pencil.evaluate(node => node.blur());
+        await sheet.screenshot({ path: out + '/' + label + '-pencil-draft-after-up.png' });
+        await words(pencil, draft);
       }
       await reset(pencil);
       const note = sheet.locator('#inline-kind-note-card');

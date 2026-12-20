@@ -129,7 +129,7 @@ export class HistoryField {
     if (!scope || this.blocked()) return false;
     if (this.browse?.key !== scope) this.reset();
     if (key === 'ArrowUp') {
-      if (field.value && (field.selectionStart !== 0 || field.selectionEnd !== 0)) return false;
+      if (field.value && (!this.browse || field.selectionStart !== 0 || field.selectionEnd !== 0)) return false;
       if (!this.browse) {
         const entries = this.history.read(scope);
         if (!entries.length) return false;

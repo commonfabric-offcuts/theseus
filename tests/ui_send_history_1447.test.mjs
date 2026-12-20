@@ -87,7 +87,7 @@ test('1447 records only confirmed own-epoch sends and keeps the cover quote out 
   assert.deepEqual(history.read(history.key(cover)), []);
 });
 
-test('1447 recalls lazily at the start, navigates both ways, and restores the exact draft and caret', () => {
+test('1447 recalls from empty, browses at the start, and preserves an in-progress draft', () => {
   const { history, calls } = store(), key = history.key(pencil);
   history.record(key, 'Old');
   history.record(key, 'New');
@@ -98,8 +98,13 @@ test('1447 recalls lazily at the start, navigates both ways, and restores the ex
   assert.equal(press('ArrowUp').answered, false);
   type('Draft\nSecond line', 0, 2);
   assert.equal(press('ArrowUp').answered, false);
-  assert.equal(calls.length, 0);
   field.setSelectionRange(0, 0);
+  assert.deepEqual(press('ArrowUp', { repeat: true }), { answered: false, consumed: false });
+  assert.deepEqual(press('ArrowUp'), { answered: false, consumed: false });
+  field.dispatchEvent(new Event('blur'));
+  assert.equal(field.value, 'Draft\nSecond line');
+  assert.equal(calls.length, 0);
+  type('');
   assert.deepEqual(press('ArrowUp'), { answered: true, consumed: true });
   assert.equal(field.value, 'New');
   assert.equal(field.selectionStart, 0);
@@ -109,7 +114,7 @@ test('1447 recalls lazily at the start, navigates both ways, and restores the ex
   press('ArrowDown');
   assert.equal(field.value, 'New');
   assert.deepEqual(press('Escape'), { answered: true, consumed: true });
-  assert.equal(field.value, 'Draft\nSecond line');
+  assert.equal(field.value, '');
   assert.equal(field.selectionStart, 0);
   assert.equal(press('ArrowDown').answered, false);
   assert.equal(press('Escape').answered, false);
@@ -144,6 +149,9 @@ test('1447 leaves modifiers, composition and other handlers alone', () => {
   assert.equal(calls.length, 0);
   field.readOnly = false;
   type('A draft');
+  assert.equal(press('ArrowUp').answered, false, 'native motion in existing text does not read history');
+  assert.equal(calls.length, 0);
+  type('');
   assert.equal(press('ArrowUp').answered, false, 'native motion stays available without history');
   assert.equal(calls.length, 1);
 });
