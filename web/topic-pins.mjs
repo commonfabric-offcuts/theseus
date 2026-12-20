@@ -107,6 +107,7 @@ export class TopicPins {
     this.host.replaceChildren();
     this.rows.clear();
     this.workspacePages.clear();
+    this.pinsChanged?.();
   }
 
   schedule(force = false) {
@@ -200,6 +201,7 @@ export class TopicPins {
         if (next.size) [...next.values()].at(-1).button.focus({ preventScroll: true });
         else this.focusFeed?.();
       }
+      this.pinsChanged?.();
       for (const row of next.values()) if (row.open && row.refreshPanel) {
         row.refreshPanel = false;
         const opened = row.open;
