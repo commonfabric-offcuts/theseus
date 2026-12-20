@@ -109,6 +109,50 @@ async function createPage(page, width, entry, actor) {
   } else await closeSheet(page);
 }
 
+async function notePencil(page, width) {
+  await page.locator(width === 390 ? '#phone-note' : '#new-message').click();
+  const pencil = page.locator('#new-message-sheet[open]');
+  await pencil.getByRole('tab', { name: 'Note' }).click();
+  return pencil;
+}
+
+async function shortcutCreatesPage(page, width, actor, words, title, name) {
+  const pencil = await notePencil(page, width);
+  await pencil.locator('#inline-note-page').selectOption('');
+  const field = pencil.locator('#inline-writing-body');
+  await field.fill(words);
+  await field.press('Meta+Enter');
+  const scope = sheet(page);
+  await scope.getByRole('button', { name: 'Edit page title: ' + title, exact: true }).waitFor();
+  await expectView(scope, initialMode);
+  if (!baseline) {
+    await scope.locator('textarea.notebook-text:focus').waitFor();
+    assert.equal(await textEditor(scope).evaluate(field => field.selectionStart), '## '.length);
+    assert.equal(await scope.locator('textarea.deck-editor:visible').count(), 0);
+  }
+  const id = await scope.locator('[data-notebook-page-id]').getAttribute('data-notebook-page-id');
+  const pageRecord = await control({ method: 'agent_view', actor, name: 'memory_current', args: { item_id: id } });
+  assert.equal(pageRecord.title, title);
+  assert.equal(pageRecord.body.trim(), words ? '## ' + words.replace('\n', '\n\n') : '## ' + title);
+  await capture(page, width, name);
+  await closeSheet(page);
+}
+
+async function shortcutAddsCard(page, width, id) {
+  const pencil = await notePencil(page, width);
+  await pencil.locator('#inline-note-page').selectOption(id);
+  const field = pencil.locator('#inline-writing-body');
+  await field.fill('Added with Command-Return\nKeep this in the existing page.');
+  await field.press('Meta+Enter');
+  const scope = sheet(page);
+  await expectView(scope, 'Cards');
+  const card = visibleCard(scope, 'Added with Command-Return');
+  await card.waitFor();
+  assert.equal(await card.evaluate(title => title.closest('.deck-card').getAttribute('aria-current')), 'true');
+  await capture(page, width, 'command-return-add-card');
+  await closeSheet(page);
+}
+
 try {
   const { actor, origin } = await control({ method: 'ready' });
   const seeded = await control({ method: 'seed', memory_items: 5 });
@@ -196,6 +240,13 @@ try {
 
     await page.goto(origin + '/?topic=t1');
     await ready(page);
+    await shortcutCreatesPage(page, width, actor, 'Keyed Notebook\nWritten from Note.', 'Keyed Notebook', 'command-return-created');
+    await shortcutCreatesPage(page, width, actor, '', 'Notebook page', 'command-return-empty');
+    await openRow(page, linked);
+    await chooseView(page, sheet(page), 'Text');
+    await closeSheet(page);
+    await page.getByRole('tab', { name: /^Feed/ }).click();
+    await shortcutAddsCard(page, width, linked);
     await openRow(page, linked);
     await chooseView(page, sheet(page), 'Text');
     await closeSheet(page);

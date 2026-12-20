@@ -281,8 +281,10 @@ creating a page. Closing a draft with words offers Keep editing and Discard.
 A created page appears at the top of the Notebook during that visit.
 
 Starting a page from the composer's Note option brings its words into the
-same draft. The composer keeps its saved words and attachments until Core
-confirms the new page. A closed tab leaves that composer draft available.
+same draft. Command-Return in Note saves a new page directly and focuses its
+Text editor. With an existing page selected, Command-Return adds a card and
+opens it in Cards. The composer keeps its saved words and attachments until
+Core confirms the new page. A closed tab leaves that composer draft available.
 
 Core still creates through `memory.create` at revision zero in the writer's
 confirmed Notebook. A create with an uncertain result keeps the exact
