@@ -855,6 +855,11 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 .ol-topic-drop-line { position:fixed;pointer-events:none;z-index:79;block-size:2px;background:var(--accent) }
 .ol-topic-drag-ghost { inset:0 auto auto 0;inline-size:1px;block-size:1px }
 .ol-topic-drag-tag {
+  display:flex;
+  box-sizing:border-box;
+  width:max-content;
+  max-width:min(22rem,calc(100vw - 16px));
+  white-space:nowrap;
   padding:.25rem .5rem;
   border:1px solid var(--line);
   border-radius:.4rem;
@@ -862,7 +867,9 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
   color:var(--ink);
   font-size:.78rem;
 }
-.ol-topic-drag-tag span { margin-inline-start:.45rem;color:var(--accent) }
+.ol-topic-drag-tag[hidden] { display:none }
+.ol-topic-drag-tag span:first-child { overflow:hidden;text-overflow:ellipsis }
+.ol-topic-drag-tag span+span { flex:none;margin-inline-start:.45rem;color:var(--accent) }
 .message-menu-list[aria-label="Move folder to"] {
   width:min(20rem,calc(100vw - 16px));
   max-height:calc(100dvh - 16px);
