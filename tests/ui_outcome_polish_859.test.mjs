@@ -83,7 +83,8 @@ test('859 outcome Team shares topic header markup and rules without outcome layo
 });
 test('859 outcome id is hidden only there and Topics pencil follows the heading',()=>{
  const css=source('aim.css'),app=source('app.mjs');assert.match(app,/\$\('workspace-name'\)\.hidden=true/);
- assert.match(app,/const eyebrow = \$\('workspace-name'\);\s+eyebrow\.hidden = here\.conversation;\s+eyebrow\.textContent = workspace\?\.title \?\? here\.title/,'ordinary topics keep the outcome eyebrow');
+ assert.match(app,/const eyebrow = \$\('workspace-name'\);\s+eyebrow\.hidden = here\.conversation;/,'only the Conversation hides the topic eyebrow');
+ assert.match(app,/paintTopicOutcome\(eyebrow, workspace\?\.id \?\? topic\?\.workspace_id, workspace\?\.title \?\? here\.title,/,'ordinary topics link their outcome title');
  assert.match(css,/\.selection-page #topic-navigation>\.rail-heading\{[^}]*justify-content:flex-start/);
  assert.match(css,/\.selection-page #topic-navigation>\.rail-heading h2\{[^}]*flex:none/);
 });

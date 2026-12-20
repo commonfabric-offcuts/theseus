@@ -5881,7 +5881,12 @@ for (const held of ['workspace', 'wakes', 'workspace_members', 'topic_messages',
 for (const name of ['workspace', 'wakes', 'workspace_members']) test('886 ' + name + ' refusal retains its existing nonfatal fallback', async t => {
   const s = startup886(t, { answers: { [name]: Error('Optional read refused886') } });
   s.releaseAll(); assert.equal((await s.started).ok, true); await drain(); assert.deepEqual(s.page(), expected880);
-  if (name === 'workspace') assert.equal(s.f.get('workspace-name').textContent, 'w1');
+  if (name === 'workspace') {
+    const link = s.f.get('workspace-name').firstElementChild;
+    assert.equal(link.tagName, 'A');
+    assert.equal(link.textContent, 'w1');
+    assert.equal(link.href, '?workspace=w1');
+  }
   if (name === 'workspace_members') assert.equal(s.f.runObservation('outcomeMembers'), null);
 });
 for (const name of ['topic_messages', 'memory_items']) test('886 refused ' + name + ' settles while workspace and other prerequisites stay held; late journal closes', async t => {

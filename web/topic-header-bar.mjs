@@ -14,7 +14,7 @@ export function paintTopicOutcome(eyebrow, id, title, open) {
     return;
   }
   const target = { kind: 'workspace', id };
-  let link = eyebrow.querySelector('a.topic-outcome-link');
+  let link = eyebrow.querySelector(':scope > a.topic-outcome-link');
   if (!link) {
     link = eyebrow.ownerDocument.createElement('a');
     link.className = 'topic-outcome-link';
