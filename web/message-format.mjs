@@ -454,7 +454,7 @@ export function parseBlocks(text, { partial = false, meter, images = null, cover
 // A link's target with its escapes read: \) is ).
 const unescaped = target => target.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 
-function readInlineSpans(m, { partial = false, meter, coverFragments = false, coverFragmentControls } = {}) {
+function readInlineSpans(m, { partial = false, meter, coverFragments = false, coverFragmentControls, keepRejectedLinks = false } = {}) {
   const text = m.text, n = text.length;
   const escapes = k => text[k] === '\\' && isEscapable(text[k + 1]);
   // Each run of backticks, by its length: where code that opens with a run of
@@ -528,6 +528,8 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   // around a link is words. A target is read once: what a link's target holds
   // is passed over, and a ] inside a target that is no address closes no [.
   const named = new Array(n);
+  // Spans are indexed by their start in the normalized text.
+  const spans = new Array(n);
   {
     const open = [], closing = closer();
     let failedUntil = -1;
@@ -554,7 +556,12 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
           // Those open around it hold it; the ones below the first that already did, too.
           for (let o = open.length - 1; o >= 0 && !open[o].holdsLink; o--) { tick(meter); open[o].holdsLink = true; }
           k = u;
-        } else if (u > 0) failedUntil = u;
+        } else if (u > 0) {
+          // A literal field can reserve the whole rejected spelling so that
+          // neither a bare URL nor a page name inside it becomes an action.
+          if (keepRejectedLinks && !opener.holdsLink) spans[opener.at] = { kind: 'rejected', start: opener.at, end: u + 1 };
+          failedUntil = u;
+        }
       }
     }
     tick(meter, n);
@@ -563,7 +570,6 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
 
   // spans[start]: what starts there, {start, end, kind, inner, link}; inner is
   // the part of it drawn as words of their own: a mark's words, a link's.
-  const spans = new Array(n);
   const record = span => { spans[span.start] = span; };
 
   // CommonMark's "process emphasis" over the runs one reading found, in order.
@@ -837,14 +843,23 @@ export function splitInlineAt(doc, nodes, boundary, options = {}) {
 // Literal fields keep every character outside the links they accept (by
 // default, authored links). Reuse the same bracket/code/escape reader without
 // enabling unrelated formatting.
-export function literalLinkNodes(input, { includeLink = link => link.written, ...options } = {}) {
+export function literalLinkNodes(input, { includeLink = link => link.written, rejectedLink, ...options } = {}) {
   const text = String(input ?? ''), m = Mapped.of(text), doc = options.doc ?? globalThis.document;
-  const spans = readInlineSpans(m, options), nodes = []; let at = 0;
-  for (const span of spans) if (span?.kind === 'link' && includeLink(span.link) && span.start >= at) {
-    if (span.start > at) nodes.push(doc.createTextNode(text.slice(at, span.start)));
-    nodes.push(...inlineNodes(m.slice(span.start, span.end), options)); at = span.end;
+  const spans = readInlineSpans(m, { ...options, keepRejectedLinks: Boolean(rejectedLink) }), nodes = [];
+  // Span offsets refer to normalized text. Keep the original CRLFs in literal
+  // gaps, the tail and any rejected destination that the caller keeps intact.
+  let at = 0;
+  for (const span of spans) {
+    if (!span || span.start < at) continue;
+    const show = span.kind === 'link' && includeLink(span.link);
+    const rejected = rejectedLink && (span.kind === 'rejected' || span.link?.written);
+    if (!show && !rejected) continue;
+    if (span.start > at) nodes.push(doc.createTextNode(text.slice(m.at(at), m.at(span.start))));
+    if (show) nodes.push(...inlineNodes(m.slice(span.start, span.end), options));
+    else nodes.push(rejectedLink(text.slice(m.at(span.start), m.at(span.end))));
+    at = span.end;
   }
-  if (at < text.length || !nodes.length) nodes.push(doc.createTextNode(text.slice(at)));
+  if (at < m.text.length || !nodes.length) nodes.push(doc.createTextNode(text.slice(m.at(at))));
   return nodes;
 }
 

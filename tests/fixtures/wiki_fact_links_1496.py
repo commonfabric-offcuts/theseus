@@ -43,6 +43,9 @@ def setup(command, agent):
     main = fact("reserve", "Reservations", words, value=value)
     fact("hours", "Hours", "Opening hours at https://example.org/hours.")
     fact("unsafe", "Unverified", "Do not follow [bad](javascript:alert(1)) or [data](data:text/plain,hello).", section="Checks")
+    fee = "Visit\r\nFriday\r\nPay $5 [here](https://example.org/pay)."
+    fact("fee", "Fee", fee, value=fee, section="Checks")
+    fact("contact", "Contact", "See Places. [Contact](mailto:places@example.org)", section="Checks")
     fact("pinned", "Visit guide", words, value=visit, section="Checks", pin=True)
     question = add("knowledge.propose", "question", {**topic, "wiki_id": wiki}, {
         "subject": "Nabi Cat Café", "words": "Which option? " + visit, "kind": "question",

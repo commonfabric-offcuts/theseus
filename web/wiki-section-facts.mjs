@@ -27,13 +27,14 @@ function wikiNameControl(frame, name, text) {
 function factNameParts(frame, fact) {
   const names = (fact.names ?? []).filter(name => name.page_id || frame.writing)
     .sort((a, b) => b.name.length - a.name.length);
-  const tokens = wikiFactParts(frame.doc, fact.words);
+  const tokens = wikiFactParts(frame.doc, fact.words, names.length > 0);
   const text = factLabel(tokens);
-  let linked = tokens.some(part => typeof part !== 'string');
+  let linked = tokens.some(part => part.tagName === 'A');
   if (!names.length) return { parts: tokens, text, linked };
   const pattern = names.map(({ name }) => '(' + name.trim().split(/\s+/u).map(escapePattern).join('\\s+') + ')').join('|');
   const namePattern = new RegExp('(?<![\\p{L}\\p{M}\\p{N}])(?:' + pattern + ')(?![\\p{L}\\p{M}\\p{N}])', 'giu');
   const parts = tokens.flatMap(token => {
+    if (token.nodeType === 3) return token.textContent;
     if (typeof token !== 'string') return token;
     const pieces = [];
     let start = 0;

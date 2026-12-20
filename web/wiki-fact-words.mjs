@@ -3,11 +3,16 @@ import { literalLinkNodes } from './message-format.mjs';
 
 // Keep ordinary fact text literal and available for page-name matching. Only
 // the message reader knows where a Markdown label and its destination end.
-export function wikiFactParts(doc, text = '') {
+export function wikiFactParts(doc, text = '', protectNames = false) {
   if (!text.includes('](') && !/https?:\/\//i.test(text)) return [text];
   if (text.includes('[') || text.includes('`')) {
-    return literalLinkNodes(text, { doc, includeLink: link => link.href && !link.bare })
-      .map(node => node.nodeType === 3 ? node.textContent : node);
+    // For the name matcher, keep rejected spellings separate from plain
+    // strings. They become ordinary text again once the names are marked.
+    return literalLinkNodes(text, { doc, includeLink: link => link.href && !link.bare, rejectedLink: raw => raw })
+      .map(node => {
+        if (typeof node === 'string') return protectNames ? doc.createTextNode(node) : node;
+        return node.nodeType === 3 ? node.textContent : node;
+      });
   }
   const parts = [];
   let start = 0;

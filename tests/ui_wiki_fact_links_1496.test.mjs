@@ -44,6 +44,31 @@ test('Wiki links use message destinations and escapes, leaving surrounding synta
   assert.equal(factLabel(wikiFactParts(doc, 'Plain **fact**')), 'Plain **fact**');
 });
 
+test('CRLF before and between links keeps the surrounding amount, label and tail intact', t => {
+  const { frame } = setup(t);
+  for (const tail of ['', '\r\nThen ' + internal + '\r\nPay $10.']) {
+    const words = 'Visit\r\nFriday\r\nPay $5 [here](https://example.org/pay).' + tail;
+    const expected = 'Visit\r\nFriday\r\nPay $5 here.' + tail.replace(internal, 'Nabi visit details on Places');
+    const line = frame.factWords({ fact_id: 'cost', words }, 'wiki-value-words');
+    assert.equal(line.textContent, expected);
+    assert.equal(children(line).find(n => n.dataset?.factId === 'cost').getAttribute('aria-label'), 'View fact: ' + expected);
+    assert.equal(anchors(line)[0].href, 'https://example.org/pay');
+  }
+});
+
+test('rejected destinations remain literal and only mentions outside them can navigate', t => {
+  const { frame } = setup(t);
+  const names = [{ name: 'Places', page_id: 'kp-places' }];
+  for (const rejected of ['[Contact](mailto:places@example.org)', '[Local](<file:///Places/a b>)',
+    '[bad](javascript:alert(Places))', '[bad](data:text/plain,https://example.org/Places)']) {
+    const words = 'See Places. ' + rejected;
+    const line = frame.factWords({ fact_id: 'contact', words, names }, 'wiki-value-words');
+    assert.equal(line.textContent, words);
+    assert.deepEqual(children(line).filter(n => n.dataset?.namedPage).map(n => n.textContent), ['Places']);
+    assert.equal(anchors(line).length, 0);
+  }
+});
+
 test('Read and Questions match marked names outside links and label the fact with visible words', t => {
   const { frame, opened, followed } = setup(t);
   const fact = { fact_id: 'cafe', words: 'See Places. ' + external + ' or ' + internal,
