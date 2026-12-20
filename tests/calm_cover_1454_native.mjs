@@ -11,7 +11,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [output, engine = 'chromium', ...flags] = process.argv.slice(2);
 const before = flags.includes('--before');
 const driver = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
-const build = pencilBuild(['dossier-cover.mjs', 'cover-sections.mjs', 'stack-look.css']);
+const build = pencilBuild(['dossier-cover.mjs', 'cover-sections.mjs', 'message-windows.mjs', 'stack-look.css']);
 const title = 'North ridge and south loop tiles are rebuilt.';
 const stands = title + ' Two tiles still show the old bridge. I need your call on the detour signs before I export the last batch.';
 const question = 'Should the detour signs point to the east trail or the creek path?';
@@ -103,6 +103,9 @@ async function run(page, origin, root, topic, sample, key, phone, actor, agent) 
     await ask.waitFor();
     await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
   };
+  const tools = sheet.locator('.cover-deep-row > .cover-window-tools');
+  const more = tools.getByRole('button', { name: 'More for this cover' });
+  const controls = {};
   const shot = async phase => {
     // Capture the complete sheet in a taller viewport at the tested width.
     // Exercise the controls and take measurements at the original height.
@@ -115,6 +118,24 @@ async function run(page, origin, root, topic, sample, key, phone, actor, agent) 
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
     });
+    if (!before && sample === samples.build && ['closed', 'open'].includes(phase)) {
+      if (!phone) await toggle.hover();
+      await more.waitFor();
+      const pop = tools.getByRole('button', { name: 'Pop out cover' });
+      assert.equal(await pop.isVisible(), !phone);
+      const placement = await tools.evaluate(node => {
+        const rect = node.getBoundingClientRect(), row = node.parentNode.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return { height: rect.height, width: rect.width, right: row.right - rect.right,
+          center: Math.abs(rect.top + rect.height / 2 - row.top - row.height / 2),
+          opacity: style.opacity, pointer: style.pointerEvents };
+      });
+      assert.ok(placement.center <= 1 && placement.right <= 1 && placement.opacity === '1' && placement.pointer !== 'none',
+        JSON.stringify(placement));
+      if (phone) assert.ok(placement.width >= 44 && placement.height >= 44);
+      controls[phase] = placement;
+      if (phase === 'open') assert.deepEqual(controls.open, controls.closed);
+    }
     await sheet.screenshot({ path: join(output, key + '-' + phase + '.png'), animations: 'disabled' });
     await page.setViewportSize(size);
   };
@@ -166,6 +187,17 @@ async function run(page, origin, root, topic, sample, key, phone, actor, agent) 
   assert.equal(await body.isVisible(), false);
   assert.equal(await ask.isEnabled(), true);
   if (sample === samples.build) {
+    row.controls = controls;
+    const menu = page.getByRole('menu', { name: 'This dossier', exact: true });
+    for (let visit = 0; visit < 2; visit++) {
+      if (phone) await more.tap();
+      else if (visit === 0) await more.click();
+      else await more.press('Enter');
+      await menu.waitFor();
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    }
     assert.equal(row.status.text, title);
     assert.equal(row.step.text, current);
     assert.ok(await sheet.locator('.cover-wait-question').isVisible());
@@ -197,7 +229,7 @@ async function run(page, origin, root, topic, sample, key, phone, actor, agent) 
   assert.equal(await sheet.evaluate(node => {
     const to = name => node.querySelector(name);
     const ask = to('.cover-ask');
-    return ask.nextElementSibling === to('.cover-deep-toggle') &&
+    return ask.nextElementSibling === to('.cover-deep-row') && to('.cover-deep-row').firstElementChild === to('.cover-deep-toggle') &&
       ask.previousElementSibling === (to('.cover-reader-waits') || to('.cover-now') || to('.cover-heading'));
   }), true);
   if (sample === samples.preview) {

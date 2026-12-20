@@ -705,7 +705,7 @@ export class MessageWindows {
     this.coverSheets.set(sheet, data);
     const header = sheet.querySelector('.cover-header-content');
     if (header) header.dataset.coverWindowHandle = '';
-    const row = sheet.querySelector('.cover-footer-meta') ?? header;
+    const row = sheet.querySelector('.cover-deep-row') ?? header;
     if (row && !row.querySelector(':scope > .cover-window-tools')) {
       const actions = element(this.doc, 'div', 'cover-window-tools');
       const pop = element(this.doc, 'button', 'stack-tool cover-pop-out message-pop-out', '⧉');

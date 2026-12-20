@@ -196,6 +196,9 @@ time, the question, and its answers. **Reply…** opens the same composer as
 with your questions. A dot after the closed switch indicates changes to the
 hidden details and clears when you open it. The Ask field stays
 above **Deep dive**, immediately below the questions or the last status line.
+In the feed, **Pop out cover** and **More** sit beside the switch and appear
+on hover or keyboard focus even when the details are closed. Touch keeps
+**More** visible and omits the desktop pop-out. Refresh stays in the footer.
 
 **Deep dive** starts closed. Opening it reveals the keeper and next checkpoint,
 the full Where it stands, Done when, every written section in order, and the

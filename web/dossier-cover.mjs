@@ -698,7 +698,7 @@ function paintReaderWaits(doc, sheet, area, readerWaits, receipts) {
     const at = area.children[index] ?? null;
     if (at !== node) area.insertBefore(node, at);
   }
-  const next = sheet.querySelector('.cover-ask') ?? sheet.querySelector('.cover-deep-toggle');
+  const next = sheet.querySelector('.cover-ask') ?? sheet.querySelector('.cover-deep-row');
   const children = Array.from(sheet.children);
   if (children[children.indexOf(next) - 1] !== area) sheet.insertBefore(area, next);
   return area;
@@ -1341,7 +1341,7 @@ export function coverSheet(doc, cover, context, previous = null) {
         if (node !== next) to.insertBefore(node, next);
       }
     };
-    reconcile(sheet, previous, deep.button);
+    reconcile(sheet, previous, deep.row);
     // Compare the same row keys used for reconciliation. A repainted header
     // or newly arrived question alone is not news inside Deep dive.
     const priorDetails = Array.from(deep.body.children, row => kept.rows.get(row));
@@ -1374,7 +1374,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     restoreCoverScroll(previous, scrollTop);
     return previous;
   }
-  sheet.append(deep.button, deep.body);
+  sheet.append(deep.row, deep.body);
   refreshCoverItemStages(sheet, cover.items);
   refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices, () => waitState.refresh?.());
   refreshSettledCredit(doc, sheet, cover, ctx);

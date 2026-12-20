@@ -32,8 +32,9 @@ test('1454 a single switch follows the short status and opens every written sect
   assert.equal(button.getAttribute('aria-expanded'), 'false');
   assert.equal(body.hidden, true);
   assert.equal(card.querySelectorAll('.cover-deep-toggle').length, 1);
+  assert.equal(card.querySelector('.cover-deep-row').children[0], button);
   assert.deepEqual(card.children.map(child => child.className), [
-    'cover-line cover-header', 'cover-line cover-heading', 'cover-line cover-now', 'cover-deep-toggle', 'cover-deep-body',
+    'cover-line cover-header', 'cover-line cover-heading', 'cover-line cover-now', 'cover-deep-row', 'cover-deep-body',
   ]);
   button.onclick({ stopPropagation() {} });
   assert.equal(body.hidden, false);

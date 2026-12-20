@@ -61,6 +61,9 @@ export function coverDeepDive(doc, { viewer, rootId }) {
   body.className = 'cover-deep-body';
   const button = doc.createElement('button');
   button.type = 'button';
+  const row = doc.createElement('div');
+  row.className = 'cover-deep-row';
+  row.append(button);
   button.className = 'cover-deep-toggle';
   button.textContent = 'Deep dive';
   button.setAttribute('aria-controls', body.id);
@@ -84,7 +87,7 @@ export function coverDeepDive(doc, { viewer, rootId }) {
     event.stopPropagation();
     setOpen(body.hidden);
   };
-  return { button, body, open: () => setOpen(true), news: () => setNews(button, body.hidden && !!body.children.length) };
+  return { row, button, body, open: () => setOpen(true), news: () => setNews(button, body.hidden && !!body.children.length) };
 }
 
 export function coverSection(doc, heading) {

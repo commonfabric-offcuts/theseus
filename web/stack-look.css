@@ -913,10 +913,12 @@
 .cover-now{display:flex;align-items:baseline;gap:.5rem}
 .cover-now-label{flex:none;color:var(--muted);font-size:.69rem;font-weight:700;letter-spacing:.08em}
 .cover-now-step{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.cover-deep-row{display:flex;grid-column:1/-1;justify-content:flex-end;min-width:0;border-top:1px solid var(--line)}
+.cover-deep-row:has(>.cover-deep-toggle[hidden]:only-child){display:none}
 .cover-deep-toggle:not([hidden]){display:flex}
 .cover-deep-toggle {
-  align-items:center;gap:.45rem;grid-column:1/-1;justify-self:stretch;
-  box-sizing:border-box;min-height:28px;border:0;border-top:1px solid var(--line);border-radius:0;
+  align-items:center;gap:.45rem;flex:1;min-width:0;
+  box-sizing:border-box;min-height:28px;border:0;border-radius:0;
   padding:0 .14rem;color:var(--muted);background:transparent;font:inherit;font-size:.75rem;
   cursor:pointer;text-align:start;
 }
@@ -1883,15 +1885,21 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-chart-words {
   display: block;
 }
-.cover-window-tools{display:none}
+.cover-window-tools{display:flex;align-items:center;gap:.25rem;color:var(--muted)}
+.cover-window-tools .stack-tool{color:inherit}
+.cover-window-tools>.cover-pop-out{display:none}
 @media(min-width:761px) and (hover:hover) and (pointer:fine){
   :is(.message-author,[data-cover-window-handle]){cursor:grab}
-  .cover-window-tools{display:flex;gap:.25rem;opacity:0;pointer-events:none}
-  .cover-window-tools .stack-tool{color:inherit}
+  .cover-window-tools>.cover-pop-out{display:grid}
+  .cover-window-tools{opacity:0;pointer-events:none}
   .cover-window-tools .stack-tool:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
   .dossier-cover:is(:hover,:focus-within) .cover-window-tools{opacity:1;pointer-events:auto}
 }
+[data-touch-card-tools] .cover-window-tools{opacity:1;pointer-events:auto}
 [data-touch-card-tools] .cover-window-tools>.cover-pop-out{display:none}
+@media(max-width:760px),(pointer:coarse){
+  .cover-window-tools>.message-window-more{width:44px;height:44px}
+}
 #message-windows{position:fixed;inset:0;z-index:60;pointer-events:none}
 /* Contain at the surface edge. Clipped text inside a window must pass the
    wheel up to its scrollable body. The inline Reader belongs to the feed. */

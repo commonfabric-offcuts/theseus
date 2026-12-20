@@ -51,7 +51,7 @@ test('757 an answer without a cover clock clears the former root projection afte
 
 test('757 sheet preserves manual lines before and after two independently linked item rows', () => {
   const sheet = coverSheet(miniDocument(), cover, context);
-  assert.deepEqual(sheet.children.map(n => n.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-deep-toggle', 'cover-deep-body']);
+  assert.deepEqual(sheet.children.map(n => n.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-deep-row', 'cover-deep-body']);
   const deep = sheet.querySelector('.cover-deep-body');
   assert.equal(deep.hidden, true);
   assert.deepEqual(deep.children.map(n => n.className), ['cover-line cover-full-status', 'cover-line cover-payload', 'cover-line cover-items', 'cover-footer']);
