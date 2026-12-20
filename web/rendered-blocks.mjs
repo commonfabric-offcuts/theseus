@@ -77,26 +77,31 @@ export function toggleBlock(body, caret, kind) {
       return prefix ? [] : [change(line.start, line.start, '> ')];
     }));
   }
-  const entries = lines.map(line => {
-    const firstLine = lists.get(line.start)?.lines[0].start === line.start;
+  const seen = new Set();
+  const entries = lines.flatMap(selected => {
+    const owner = lists.get(selected.start);
+    const line = owner?.lines[0] ?? selected;
+    if (seen.has(line.start)) return [];
+    seen.add(line.start);
     const text = body.slice(line.bodyStart, line.end);
-    return { line, item: firstLine ? listLineParts(text) : null, indent: /^[ \t]*/.exec(text)[0] };
+    const nextStart = (owner?.lines.at(-1) ?? line).newline + 1;
+    return [{ line, nextStart, item: owner ? listLineParts(text) : null, indent: /^[ \t]*/.exec(text)[0] }];
   });
   const remove = entries.every(({ item }) => item && itemKind(item) === kind);
   const numbers = new Map();
   let previous;
-  return changed(body, caret, entries.flatMap(({ line, item, indent }) => {
+  return changed(body, caret, entries.flatMap(({ line, nextStart, item, indent }) => {
     const start = line.bodyStart + indent.length, end = line.bodyStart + (item?.content ?? indent.length);
     if (remove) return [change(start, end, '')];
     const same = item && itemKind(item) === kind;
     let marker = kind === 'checklist' ? '- [ ] ' : '- ';
     if (kind === 'numbered') {
-      if (!previous || previous.newline + 1 !== line.start || previous.quotes !== line.quotes) numbers.clear();
+      if (!previous || previous.nextStart !== line.start || previous.quotes !== line.quotes) numbers.clear();
       const depth = indent.replace(/\t/g, '  ').length;
       for (const level of numbers.keys()) if (level > depth) numbers.delete(level);
       const n = same ? Number.parseInt(item.marker, 10) : Math.min((numbers.get(depth) ?? 0) + 1, 999999999);
       numbers.set(depth, n);
-      previous = line;
+      previous = { nextStart, quotes: line.quotes };
       marker = n + '. ';
     }
     return same ? [] : [change(start, end, marker)];
@@ -139,15 +144,24 @@ export function indentList(body, caret, outdent) {
   if (!first || selection.some(line => lists.get(line.start)?.block !== first.block)) return null;
   const last = lists.get(selection.at(-1).start);
   const { items } = first.block;
-  const stop = items.findIndex((item, i) => i > last.index && item.depth <= last.item.depth);
-  const picked = items.slice(first.index, stop < 0 ? items.length : stop);
-  if (outdent && picked.some(item => !item.depth &&
-      !/^[ \t]/.test(body.slice(lineAt(body, item.start).bodyStart)))) return null;
+  const selected = items.slice(first.index, last.index + 1);
+  const hasIndent = line => /^[ \t]/.test(body[line.bodyStart] ?? '');
+  // At the outer level Shift+Tab can still leave the field. A mixed
+  // selection outdents its indented members without dropping the parent
+  // or leaving other children behind.
+  if (outdent && !selected.some(item => hasIndent(lineAt(body, item.start)))) return null;
+  const shallowest = selected.reduce((depth, item) => Math.min(depth, item.depth), Infinity);
+  let through = last.index + 1;
+  while (through < items.length && items[through].depth > shallowest) through++;
   const edits = [];
-  for (const item of picked) for (const line of linesIn(body, item.start, item.end)) {
-    const start = line.bodyStart;
-    const spaces = outdent ? /^(?:\t| {1,2})/.exec(body.slice(start, line.end))?.[0].length ?? 0 : 0;
-    if (!outdent || spaces) edits.push(change(start, start + spaces, outdent ? '' : '  '));
+  for (const item of items.slice(first.index, through)) {
+    const lines = linesIn(body, item.start, item.end);
+    if (outdent && !hasIndent(lines[0])) continue;
+    for (const line of lines) {
+      const start = line.bodyStart;
+      const spaces = outdent ? /^(?:\t| {1,2})/.exec(body.slice(start, line.end))?.[0].length ?? 0 : 0;
+      if (!outdent || spaces) edits.push(change(start, start + spaces, outdent ? '' : '  '));
+    }
   }
   return changed(body, caret, edits);
 }

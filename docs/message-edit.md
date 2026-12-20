@@ -745,8 +745,8 @@ always has, and its quote names no revision.
 
 ## Rendered editing fixture
 
-The isolated editor in `web/rendered-input.mjs` draws an Editor draft with
-`formatWords`. Live cards and the Reader still use their existing fields.
+The editor in `web/rendered-input.mjs` draws an Editor draft with `formatWords`.
+The in-place card editor uses this projection. The Reader uses a textarea.
 Call `renderedInput(host, draft)` on a dedicated element and give the returned
 field to `WritingInput`. The field's value and selection use the original
 Markdown and UTF-16 offsets, just like a textarea. The DOM only supplies

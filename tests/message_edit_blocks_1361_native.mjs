@@ -6,7 +6,7 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine, mode = 'candidate', only] = process.argv.slice(2);
 assert.ok(out && ['chromium', 'webkit'].includes(engine));
-const candidate = mode === 'candidate';
+const candidate = mode !== 'control';
 const { [engine]: launch } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -107,6 +107,17 @@ try {
       const withItems = text => original.replace(lines, text);
       await step(() => press(tool('Bulleted list')), withItems(bullets));
       assert.equal(await field.locator('.md-item').count(), 2);
+
+      result.phase = 'mention Tab in a list item';
+      await toEnd('Bring a packed lunch');
+      await page.keyboard.insertText(' @fixture-not');
+      const mention = card.getByRole('listbox', { name: 'People to mention' });
+      await mention.getByRole('option', { name: /fixture-notebook-agent/ }).waitFor();
+      await step(() => field.press('Tab'), withItems(bullets + ' @' + agent));
+      if (mode === 'mention') continue;
+      await press(tool('Undo'));
+      await press(tool('Undo'));
+      await value(withItems(bullets));
       await step(() => press(tool('Numbered list')), withItems(numbered));
       assert.deepEqual(await field.locator('.md-item .md-marker').allTextContents(), ['1.', '2.']);
       await step(() => press(tool('Numbered list')), original);
@@ -119,6 +130,25 @@ try {
       assert.equal(await field.locator('.md-item').last().evaluate(el => el.style.getPropertyValue('--md-depth')), '1');
       assert.deepEqual((await snapshot()).caret, [endOfSecond + 2, endOfSecond + 2]);
       await step(() => field.press('Shift+Tab'), withItems(bullets));
+      const continuation = '\n  by the ticket desk\n  - First stop\n  - Second stop';
+      await toEnd('Bring a packed lunch');
+      await page.keyboard.insertText(continuation);
+      const expanded = withItems(bullets + continuation);
+      await value(expanded);
+      result.phase = 'continuation and mixed subtree selection';
+      const parent = expanded.indexOf('Bring'), child = expanded.indexOf('First stop');
+      await select(parent, child + 3);
+      const entireSubtree = withItems('- Pack the station map\n  - Bring a packed lunch' +
+        '\n    by the ticket desk\n    - First stop\n    - Second stop');
+      await step(() => field.press('Tab'), entireSubtree);
+      await press(tool('Undo'));
+      await step(() => field.press('Shift+Tab'), withItems(bullets + continuation.replaceAll('\n  - ', '\n- ')));
+      await press(tool('Undo'));
+      await toEnd('by the ticket desk');
+      await step(() => press(tool('Numbered list')), withItems(bullets.replace('- Bring', '1. Bring') + continuation));
+      await press(tool('Undo'));
+      await press(tool('Undo'));
+      await value(withItems(bullets));
       await choose(bullets);
       await step(() => press(tool('Numbered list')), withItems(numbered));
 

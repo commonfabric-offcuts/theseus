@@ -58,3 +58,22 @@ test('1361 checks and reopens an authored task without changing the selection or
   assert.deepEqual(toggleTask(checked.body, caret, 2), { body, caret });
   assert.equal(toggleTask('- Plain', at(2), 0), null);
 });
+
+test('1361 formats an owned continuation once and keeps it attached to its item', () => {
+  const body = '- First line\n  continuation line\n- Second item';
+  const caret = at(body.indexOf('continuation') + 3);
+  assert.deepEqual(toggleBlock(body, caret, 'bullet'), edit(body.slice(2), caret.start - 2));
+  assert.deepEqual(toggleBlock(body, at(0, body.length), 'numbered'),
+    edit('1. First line\n  continuation line\n2. Second item', 3, body.length + 2));
+  assert.equal(toggleBlock(body, caret, 'checklist').body, '- [ ] First line\n  continuation line\n- Second item');
+});
+
+test('1361 moves the complete subtree when the selection ends on an earlier child', () => {
+  const body = '- Parent\n  - First child\n  - Second child\n- Other';
+  const caret = at(body.indexOf('Parent'), body.indexOf('First child') + 3);
+  const moved = indentList(body, caret, false);
+  assert.equal(moved.body, '  - Parent\n    - First child\n    - Second child\n- Other');
+  assert.deepEqual(indentList(moved.body, moved.caret, true), { body, caret });
+  assert.equal(indentList(body, caret, true).body, '- Parent\n- First child\n- Second child\n- Other');
+  assert.equal(indentList(body, at(caret.start), true), null);
+});
