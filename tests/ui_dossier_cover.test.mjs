@@ -290,7 +290,7 @@ test('item 769 the shared sheet draws literal stands lines without parsing label
   assert.equal(of(sheet, 'cover-stands')[0].text, stands);
   const standsSpan = of(sheet, 'cover-stands')[0];
   assert.equal(standsSpan.tag, 'span', 'literal stands text stays in a span');
-  assert.equal(standsSpan.parent, sheet.children[0], 'the stands span belongs to the shared heading');
+  assert.equal(standsSpan.parent, sheet.querySelector('.cover-full-status'), 'the full text belongs to Where it stands');
   assert.equal(standsSpan.children.length, 0, 'literal text creates no parsed label elements');
   assert.equal(of(sheet, 'cover-wait').length, 1);
   assert.equal(of(sheet, 'cover-note')[0].text, 'Default: booked Friday.');
@@ -305,8 +305,9 @@ test('item 769 the shared sheet draws literal stands lines without parsing label
 test('the sheet says where it stands, its payload with its label, pill and the message that delivered it, and what waits on the owner with its default', () => {
   const doc = miniDocument(), sheet = coverSheet(doc, COVER, context());
   assert.equal(sheet.className, 'dossier-cover');
-  assert.deepEqual(sheet.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-line cover-payload', 'cover-footer']);
-  assert.equal(of(sheet, 'cover-label')[0].text, 'TL;DR');
+  assert.deepEqual(sheet.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-deep-toggle', 'cover-deep-body']);
+  assert.equal(of(sheet, 'cover-label')[0].text, 'Where it stands');
+  assert.equal(sheet.querySelector('.cover-heading').querySelector('.cover-label'), null);
   assert.equal(of(sheet, 'cover-stands')[0].text, 'Answered: the second weekend');
   assert.equal(of(sheet, 'cover-delivery-kind')[0].text, 'ANSWER');
   const cite = of(sheet, 'cover-src')[0];
@@ -316,8 +317,8 @@ test('the sheet says where it stands, its payload with its label, pill and the m
   assert.equal(acceptance.text, 'Waiting for Ana');
   assert.match(cite.getAttribute?.('href') ?? cite.href, /m-answer/, 'a link that opens that message');
   const wait = sheet.children[1];
-  assert.equal(of(wait, 'cover-wait-block-title')[0].text, 'Waits on you · 1');
-  assert.equal(of(wait, 'cover-wait-byline')[0].text.includes('asks you'), true);
+  assert.equal(of(wait, 'cover-wait-block-title').length, 0);
+  assert.match(of(wait, 'cover-wait-byline')[0].text, /^Scout · /);
   assert.equal(of(wait, 'cover-note')[0].text, 'Default: booked Friday.');
   assert.equal(sheet.dataset.done, 'false');
   // Anyone else reads the owner's name, not "you", and no "mine".
@@ -329,12 +330,12 @@ test('the sheet says where it stands, its payload with its label, pill and the m
 test('a sheet holds only the lines its cover says, and one done with nothing waiting says so', () => {
   const doc = miniDocument();
   const bare = coverSheet(doc, { ...COVER, stands: null, waiting: [], payload: { ...COVER.payload, kind: null, done: DONE_BY_THUMB } }, context());
-  assert.deepEqual(bare.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-payload', 'cover-footer']);
-  assert.equal(of(bare, 'cover-lead-empty')[0].text, 'not written yet');
+  assert.deepEqual(bare.children.map(line => line.className), ['cover-deep-toggle', 'cover-deep-body']);
+  assert.equal(of(bare, 'cover-heading').length, 0);
   assert.equal(of(bare, 'cover-delivery-kind')[0].text, 'Payload', 'no kind, no kind in the label');
   assert.equal(bare.dataset.done, 'true');
   const waits = coverSheet(doc, { ...COVER, payload: null }, context());
-  assert.deepEqual(waits.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-footer']);
+  assert.deepEqual(waits.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-deep-toggle', 'cover-deep-body']);
   assert.equal(waits.dataset.done, 'false');
   assert.equal(of(waits, 'row-pill').length, 0, 'no payload, no pill');
 });
@@ -346,7 +347,7 @@ test('the maintenance fold stays open through a revision and leaves copied cover
   const help = sheet.querySelector('.cover-help');
   const summary = help.querySelector('summary');
   assert.equal(summary.text, 'How this card works');
-  assert.equal(help.open, false);
+  assert.equal(help.getAttribute('open'), null);
   assert.match(help.text, /Pilot keeps this card current/);
   assert.match(help.text, /The outcome owner accepts the payload/);
   assert.match(help.text, /Maintenance prompt/);
@@ -362,7 +363,7 @@ test('the maintenance fold stays open through a revision and leaves copied cover
   assert.equal(doc.activeElement, summary);
   assert.match(help.text, /You keep this card current/);
   assert.match(sheet.querySelector('.cover-revision-line').text, /^Pilot refreshed the cover/);
-  assert.equal(coverSheet(doc, { ...changed, root_id: 'm-other' }, ctx, sheet).querySelector('.cover-help').open, false);
+  assert.equal(coverSheet(doc, { ...changed, root_id: 'm-other' }, ctx, sheet).querySelector('.cover-help').getAttribute('open'), null);
 });
 
 test('the pill says proposed until Core says done, then how and by whom in the reader\'s words; a word the reader can open is cited', () => {
@@ -560,7 +561,7 @@ test('864 cover written query link stays active alongside 963 formatted words', 
   assert.equal([...words.descendants()].find(node => node.tag === 'strong').text, 'literal');
 });
 
-test('authored fold times keep their dates and update in the same reading row', () => {
+test('authored timestamps remain out of section headings across revisions and day changes', () => {
   const doc = miniDocument();
   const now = new Date(2026, 11, 8, 10, 30).getTime();
   const yesterday = new Date(2026, 11, 7, 9, 20).getTime();
@@ -576,20 +577,20 @@ test('authored fold times keep their dates and update in the same reading row', 
     const [what, when, who] = sheet.querySelectorAll('.cover-field');
     const heading = what.children[0].children[0];
     const time = row => row.querySelector('.cover-section-written');
-    assert.equal(time(what).textContent, '9:20 AM Mon Dec 7');
-    assert.equal(time(when).textContent, '10:30 AM');
+    assert.equal(time(what), null);
+    assert.equal(time(when), null);
     assert.equal(time(who), null);
-    assert.equal(time(what).dateTime, new Date(yesterday).toISOString());
+    assert.equal(heading.text, 'What');
     const next = { ...read, sections: [{ ...read.sections[0], at_ms: now }, ...read.sections.slice(1)] };
     assert.notEqual(coverKey(read, context()), coverKey(next, context()));
     assert.equal(coverSheet(doc, next, context(), sheet), sheet);
     assert.equal(what.children[0].children[0], heading);
-    assert.equal(time(what).textContent, '10:30 AM');
+    assert.equal(time(what), null);
 
     clock.now = () => new Date(2026, 11, 9, 0, 1).getTime();
     repaintTimes(sheet);
-    assert.equal(time(what).textContent, '10:30 AM Tue Dec 8');
-    assert.equal(time(when).textContent, '10:30 AM Tue Dec 8');
+    assert.equal(time(what), null);
+    assert.equal(time(when), null);
   } finally {
     clock.now = originalNow;
   }
@@ -627,8 +628,8 @@ test('the cover hero owns a matching payload picture and keeps the payload actio
     const sheet = coverSheet(doc, cover, ctx);
     assert.equal(of(sheet, 'cover-payload-image').length, 1);
     const shown = coverSheet(doc, { ...cover, hero }, ctx, sheet);
-    const children = [...shown.children];
-    const row = children[children.indexOf(of(shown, 'cover-header')[0]) + 1];
+    const children = [...shown.querySelector('.cover-deep-body').children];
+    const row = children[children.indexOf(of(shown, 'cover-payload')[0]) + 1];
     assert.ok(row.classList.contains('cover-hero'));
     assert.equal(of(row, 'cover-hero-image')[0].textContent, 'm-picture/t-1/photo');
     assert.equal(of(shown, 'cover-payload-image').length, 0);

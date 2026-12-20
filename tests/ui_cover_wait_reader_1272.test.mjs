@@ -60,7 +60,7 @@ test('1272 generic note performs no identity lookup or mutation', () => {
 test('1272 actual sheet and hover tooltip use the current awaited reader', () => {
   const doc = miniDocument(), value = cover([wait]), before = JSON.stringify(value);
   const reader = coverSheet(doc, value, context('owner'));
-  assert.equal(reader.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  assert.equal(reader.querySelector('.cover-wait-block-title'), null);
   assert.match(reader.querySelector('.cover-wait-reply').href, /message=ask/);
   const other = coverSheet(doc, value, context('other'));
   assert.equal(other.querySelector('.cover-note').text, generic);
@@ -101,7 +101,7 @@ test('1272 choices, default and authored reason retain their exact words', () =>
 test('1272 changed viewer, legacy owner and actual awaited actor replace stale words', () => {
   const doc = miniDocument(), value = cover([{ text: 'Legacy wait', default: null }]);
   const ctx = context('owner'), first = coverSheet(doc, value, ctx);
-  assert.equal(first.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  assert.equal(first.querySelector('.cover-wait-block-title'), null);
   const other = coverSheet(doc, value, context('other'), first);
   assert.notEqual(other, first);
   assert.equal(other.querySelector('.cover-note').text, generic);
@@ -110,7 +110,7 @@ test('1272 changed viewer, legacy owner and actual awaited actor replace stale w
   const next = coverSheet(doc, moved, ctx, first);
   assert.equal(next.querySelector('.cover-note').text, generic);
   const explicit = coverSheet(doc, { ...moved, waiting: [{ ...wait, actor_id: 'owner' }] }, ctx, next);
-  assert.equal(explicit.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  assert.equal(explicit.querySelector('.cover-wait-block-title'), null);
   assert.match(explicit.querySelector('.cover-wait-reply').href, /message=ask/);
 });
 
@@ -174,7 +174,7 @@ test('1272 actual Reader cover paint follows reader changes and keeps its opened
   } });
   const source = { source_ref: { kind: 'message', id: 'root' } };
   reader.paintCover(source); host.open = true;
-  assert.equal(host.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  assert.equal(host.querySelector('.cover-wait-block-title'), null);
   viewer = 'other'; reader.paintCover(source);
   assert.equal(host.querySelector('.cover-note').text, generic);
   assert.equal(host.open, true);
@@ -207,7 +207,7 @@ for (const kind of ['go-ahead', 'preview']) {
     const button = sheet.querySelector('.cover-answer');
     await button.onclick({ stopPropagation() {} });
     assert.match(sheet.querySelector('.cover-wait-receipt').text, /✓ (Go ahead|Accepted) · You · just now/);
-    assert.equal(sheet.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+    assert.equal(sheet.querySelector('.cover-wait-block-title'), null);
 
     // No cover read has returned yet. Another paint with the old projection
     // must not offer the same action again between receipt expiry and refresh.
@@ -225,7 +225,7 @@ for (const kind of ['go-ahead', 'preview']) {
 
     // Core can show new work on the same source after the answer is removed.
     coverSheet(doc, initial, ctx, sheet);
-    assert.equal(sheet.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+    assert.equal(sheet.querySelector('.cover-wait-block-title'), null);
     assert.ok(sheet.querySelector('.cover-answer'));
   });
 }

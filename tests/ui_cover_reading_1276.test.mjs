@@ -188,6 +188,7 @@ test('1335 a shared-link snapshot keeps the sheet offset and the reply below it'
   },null,{coverChange:true});
   repaint();
   const row=sheet.querySelector('.cover-links'),remove=row.remove.bind(row);
+  assert.equal(row.parent, sheet.querySelector('.cover-deep-body'));
   assert.equal(reply.getBoundingClientRect().top,before);
   row.remove=()=>{remove();sheet.scrollTop=0;};
   links=[];repaint();

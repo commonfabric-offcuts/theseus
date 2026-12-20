@@ -1437,7 +1437,7 @@ const replies = n => (n === 1 ? 'reply' : 'replies');
 // image, the reader's own note and saved reply: marks.mjs, item 127), how many
 // replied and who, and what is new. The 646 star toggles its actual first message.
 const headDetails = new WeakMap();
-function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, moreReplies = false, hasRecord = false }) {
+function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, moreReplies = false, hasRecord = false, hasCover = false }) {
   let row = headRows.get(card);
   if (!row) { row = element(doc, 'span', 'stack-head'); headRows.set(card, row); }
   if (card.firstElementChild !== row) card.prepend(row);
@@ -1526,7 +1526,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   const forYou = forYouCards?.length ?? null;
   const newMark = (className, words) => {
     const mark = checking?.node ?? piece(className, () => act('new', className + ' stack-new-action', undefined, 'Open and read the newest new message'));
-    detailText(mark, words);
+    detailText(mark, hasCover && !checking ? '•' : words);
     mark.setAttribute('role', 'button'); mark.tabIndex = 0;
     const windowNew = state.on?.floatingEntry &&
       (forYouCards ?? cards).some(item => (forYouCards || unread(item)) && state.on.floatingEntry(item.id));
@@ -1661,7 +1661,7 @@ export function paintHeadReading(card, messages, unread, nameOf) {
   const host = row.parentElement;
   paintHead(host, current, { state, unread, nameOf, doc: card.ownerDocument,
     open: Boolean(row.querySelector('.stack-hide')), separate: host.classList.contains('stack-frame-head'),
-    hasRecord: hasDossierRecord(state, current) });
+    hasRecord: hasDossierRecord(state, current), hasCover: Boolean(parts.get(section)?.cover) });
 }
 
 // The marks alone on the row of the stack a message heads, when only what that message
@@ -2422,7 +2422,7 @@ function paintStack(section, stack, byId, context) {
     }, null) : null;
   if (sent && newestRecord && (newestRecord.id === sent || kept(newestRecord))) newestRecord = null;
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: (arrival ? whole : open) && !separate, state, unread, nameOf, doc, separate,
-    moreReplies: Boolean(earlierReplies), hasRecord });
+    moreReplies: Boolean(earlierReplies), hasRecord, hasCover: Boolean(cover) });
   const recordToggle = record !== null ? line(section, 'record', () => {
     const button = createRecordToggle(doc);
     const preview = element(doc, 'span', 'stack-record-preview');

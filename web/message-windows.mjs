@@ -1,3 +1,4 @@
+import { revealCoverDetails } from './cover-sections.mjs';
 import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
 import { raiseWindow } from './floating-window.mjs';
@@ -1182,6 +1183,7 @@ export class MessageWindows {
     if (!row()) return null;
     this.expose(index, source);
     const target = row();
+    revealCoverDetails(target);
     if (!target?.isConnected || !target.getClientRects().length) return null;
     revealSelection(target, { scroller: index.body, margin: 0 });
     return target;
@@ -1462,7 +1464,7 @@ export class MessageWindows {
 
   clearHeader(index) {
     index.cardHeader?.classList.remove('message-window-header');
-    if (index.cover) this.paintAgentPill?.(index.cardHeader?.querySelector('.cover-keeper'), null);
+    if (index.cover) this.paintAgentPill?.(index.cover.sheet?.querySelector('.cover-keeper'), null);
     index.headerSurface?.removeEventListener('click', index.headerClick);
     index.cardHeader = index.headerSurface = null;
     index.controls.remove();
@@ -1501,8 +1503,8 @@ export class MessageWindows {
     const item = this.messages().get(index.id);
     const writer = index.cover ? index.cover.cover.writer ?? index.cover.cover.by : item && messageWriter(item);
     if (index.cover) {
-      this.paintAgentPill?.(placed?.querySelector('.cover-keeper') ?? index.legacyWriter, writer,
-        () => index.cardHeader?.querySelector('.cover-keeper[data-window-agent-trigger]') ??
+      this.paintAgentPill?.(placed ? card.querySelector('.cover-keeper') : index.legacyWriter, writer,
+        () => index.cover.sheet?.querySelector('.cover-keeper[data-window-agent-trigger]') ??
           (index.legacyWriter.hasAttribute('data-window-agent-trigger') ? index.legacyWriter : null));
     }
     if (index.foldPill.textContent !== index.byline.textContent) index.foldPill.textContent = index.byline.textContent;
