@@ -8,6 +8,7 @@ import { replaceChanged } from './replace-changed.mjs';
 import { searchExcerpt } from './search-excerpt.mjs';
 import { WikiDiscussions } from './wiki-discussions.mjs';
 import { OutcomeKnowledgeSections } from './outcome-knowledge.mjs';
+export { KnowledgePaste } from './knowledge-paste.mjs';
 
 const count = value => value.toLocaleString();
 const pluralFacts = value => count(value) + (value === 1 ? ' fact' : ' facts');

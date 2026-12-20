@@ -4139,6 +4139,7 @@ function paintViews(kind, reactionId = null) {
       topicUnavailable = false;
       desktopTopicBar?.setAvailable(true);
       topic = views.topic;
+      topicKnowledge?.paste?.refresh();
       paintCurrentTarget();
       // Restore the reader's pick before the rail reads again.
       if (bootstrap.actor_kind === 'human') {
@@ -11288,6 +11289,7 @@ async function initialize() {
       const reached = keptToRead(light);
       if (outcomeReached !== reached) {
         outcomeReached = reached;
+        topicKnowledge?.paste?.refresh();
         singleDossier?.wheelhouse?.refresh();
         paintPhoneForYou();
         for (const [id, entry] of messageEntries) {
@@ -14131,7 +14133,7 @@ function showTopicKnowledge(restoreScroll = false) {
   const placeCurrent = () => topic?.id === topicId && listAccessEpoch === access &&
     !retired && !topicUnavailable && !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
   const stillOpening = () => topicKnowledgeOpening === opening && landingSerial === landing && placeCurrent();
-  const opening = import('./topic-knowledge.mjs').then(({ TopicKnowledge }) => {
+  const opening = import('./topic-knowledge.mjs').then(({ TopicKnowledge, KnowledgePaste }) => {
     if (!stillOpening()) return;
     const current = () => topicKnowledge === shown && placeCurrent();
     const controls = knowledgeControls(current);
@@ -14168,7 +14170,15 @@ function showTopicKnowledge(restoreScroll = false) {
     });
     topicKnowledge = shown;
     const sections = shown.outcomeSections;
-    const resources = panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
+    if (!outcome && panes.things && bootstrap.actor_kind === 'human') {
+      shown.paste = new KnowledgePaste(shown, panes.things, {
+        writable: () => !topic.archived && !topic.replaced_by && !outcomeReached && !registry.disposed,
+        openPage: id => openNotebook(id, { opener: shown.homeSearch.root }),
+        openedPage: openedNotebook,
+      });
+    }
+    const resources = panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus,
+      topicTabScroll.expandedResources, () => shown.paste?.refresh());
     if (sections) {
       const changes = new OutcomeChanges({ api, bootstrap, workspaceId: topic.workspace_id, current });
       const baseline = changes.baseline().catch(() => false);

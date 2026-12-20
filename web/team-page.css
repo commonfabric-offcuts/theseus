@@ -2007,6 +2007,7 @@ dialog.wiki-filing {
 
 /* Knowledge home: this topic's wikis as cards, then every fact behind one row. */
 .knowledge-home-head { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .6rem; min-block-size: 2rem; margin-block: .1rem .7rem; color: var(--ink); }
+.knowledge-paste-hint { margin: -.4rem 0 .8rem; color: var(--knowledge-muted); font-size: .8125rem; line-height: 1.4; }
 .knowledge-home-head .knowledge-eyebrow { color: var(--ink); font-size: .6875rem; }
 .knowledge-home-head .knowledge-summary { flex: 1 1 auto; min-inline-size: 0; margin: 0; color: color-mix(in srgb, var(--ink) 30%, var(--muted)); font-size: .8125rem; overflow-wrap: anywhere; }
 .topic-knowledge .knowledge-tell { padding: .3rem .7rem; border-color: var(--line); color: var(--ink); font-size: .78125rem; font-weight: 600; white-space: nowrap; max-inline-size: 16rem; overflow: hidden; text-overflow: ellipsis; }

@@ -751,7 +751,7 @@ export class ThingsRail {
     return KNOWLEDGE_SECTIONS.map(([key]) => key)
       .filter(key => this.sections.get(key).details.hasAttribute('data-resource-expanded'));
   }
-  mountKnowledgeResources(host, status, expanded = []) {
+  mountKnowledgeResources(host, status, expanded = [], accessChanged) {
     // A late Links update can repaint the last rail snapshot. The shelves
     // need their own read before they can show a whole Notebook count.
     this.retireReads();
@@ -760,6 +760,7 @@ export class ThingsRail {
     // from the other scope in either direction.
     if (this.handles?.pickedTag?.()) this.links.resetScope();
     this.knowledgeResources = host;
+    this.knowledgeAccessChanged = accessChanged;
     this.knowledgeResourceKeys = new AbortController();
     const signal = this.knowledgeResourceKeys.signal;
     this.dossierSelection.moveTo(host);
@@ -802,6 +803,7 @@ export class ThingsRail {
     this.selectionBarOrigin.append(this.selectionBar);
     this.selectionBarOrigin = null;
     this.knowledgeResources = null;
+    this.knowledgeAccessChanged = null;
     this.imageMenus.reset();
     this.notebookMenus.reset();
     if (this.handles?.pickedTag?.()) this.links.resetScope();
@@ -988,6 +990,7 @@ export class ThingsRail {
     this.files?.paint();
     for (const part of this.sections.values()) { part.drawn = null; part.details.hidden = true; part.body.replaceChildren(); part.sum.textContent = ''; }
     for (const creator of this.creators.values()) creator.setAvailable(false);
+    this.knowledgeAccessChanged?.();
     this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
     this.lastFound = null;
     this.keptKnowledgeFiles = null;
@@ -1412,6 +1415,7 @@ export class ThingsRail {
       images: found.images === undefined ? undefined : this.imageSection(found.images, reader, found.imagesNext, found.filesCount),
       tools: found.tools === undefined ? undefined : this.toolSection(found.tools),
     };
+    this.knowledgeAccessChanged?.();
     const focusedImage = this.doc.activeElement?.matches?.('img.image-thumb')
       ? this.doc.activeElement.closest('[data-rail-image]')?.dataset.railImage : null;
     const linkFocus = this.links?.focusKey();

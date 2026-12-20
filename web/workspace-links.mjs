@@ -246,6 +246,16 @@ export class WorkspaceLinks {
     if (receipt.result?.workspace_id !== handles.workspaceId || receipt.result?.link?.url !== url) throw Error('The saved Link could not be confirmed.');
     return receipt.result.link;
   }
+  async paste(handles, url) {
+    if (!this.current(handles) || !this.mayWrite) throw Error('Links are unavailable.');
+    const saved = keptLinks(this.records).get(url);
+    // Pasting an existing link must never rename it or offer to remove it.
+    if (saved && !saved.removed) return null;
+    const revision = saved?.revision ?? 0;
+    const link = await this.write(handles, { url: saved?.url ?? url, title: new URL(url).hostname, revision });
+    if (link.revision !== revision + 1 || link.removed) throw Error('The added link could not be confirmed.');
+    return link;
+  }
   async submit() {
     if (this.busy || !this.mayWrite || this.form.hidden) return;
     const handles = this.rail.handles, serial = this.serial;
