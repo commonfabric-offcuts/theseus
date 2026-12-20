@@ -579,7 +579,8 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   Hold ⌘ while swiping to archive it or ⇧⌘ to move it to Trash.
   Swiping right on a starred message also closes
   its dossier. Swiping right on a closed row in Dossiers flashes that row.
-  The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
+  The dossier contains Archive and Bring back in its ⋯ menu.
+  On the opening message of a dossier with replies,
   ✕ Close is the last control in the dossier tools and on the message hover
   bar, with or without a star. It is also available in the dossier's ⋯ menu.
   Press a kept row in Dossiers or swipe it left to return it to the feed.
