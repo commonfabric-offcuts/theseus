@@ -491,9 +491,11 @@ as the topic rail. This read follows the first card and serves every cover
 on the topic. The first snapshot is quiet. A new shared link after that,
 including the first link after an empty read, marks the closed switch on
 its dossier until opened. A gap in updates hides the links while they load
-again. Restoring the same links leaves the switch quiet. A cover opened
-during the gap gets its first snapshot quietly too. A narrow sheet
-moves the credit under the title and a touch row stays at least 44 pixels high.
+again. If a read fails temporarily, the automatic retry compares the links
+with the last successful read. Restoring the same links leaves the switch
+quiet. A cover opened during a gap or retry gets its first snapshot quietly.
+Losing access clears that history. A narrow sheet moves the credit under
+the title and a touch row stays at least 44 pixels high.
 
 A message on its own takes no cover. If someone wrote one on it, its payload's
 pill and a "waits on" pill show under who wrote it. Only New shows no cover.

@@ -103,10 +103,17 @@ function mountedLinks(t) {
   const doc = miniDocument(), host = doc.byId('host');
   doc.querySelectorAll = selector => host.querySelectorAll(selector);
   const data = { ...example, payload: { kind: 'answer', text: 'Guide', link: 'https://example.org/guide' } };
-  let items = [], fullPaint = false;
+  let items = [], fullPaint = false, failure;
   const links = new TopicSharedLinks({
     topicId: ctx.topicId, limit: 10, current: () => true,
-    read: async () => ({ topic_id: ctx.topicId, items, next_cursor: null }),
+    read: async () => {
+      if (failure) {
+        const error = failure;
+        failure = null;
+        throw error;
+      }
+      return { topic_id: ctx.topicId, items, next_cursor: null };
+    },
     changed: options => {
       if (fullPaint) coverSheet(doc, data, ctx, sheet);
       else paintSharedCoverLinks(doc, options);
@@ -118,6 +125,7 @@ function mountedLinks(t) {
   host.append(sheet);
   const toggle = sheet.querySelector('.cover-deep-toggle');
   return {
+    links, failNext(error = { status: 503 }) { failure = error; },
     sheet, toggle, repaint: () => coverSheet(doc, data, ctx, sheet),
     mount() {
       const copy = coverSheet(doc, data, ctx);
@@ -219,6 +227,120 @@ test('1454 a change gap distinguishes an empty mounted cover from a newly mounte
   f.check(true, 1);
   assert.equal(copy.querySelectorAll('.cover-link-row').length, 1);
   assert.equal(copy.querySelector('.cover-deep-toggle').getAttribute('data-news'), null);
+});
+
+function retryFixture(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = mountedLinks(t);
+  return {
+    ...f,
+    async advance(ms = 300) {
+      t.mock.timers.tick(ms);
+      assert.ok(f.links.pending, 'automatic retry started');
+      await f.links.pending;
+    },
+  };
+}
+
+test('1454 automatic retry marks the first link after an empty snapshot only on existing views', async t => {
+  const f = retryFixture(t), a = link(1);
+  await f.update([]);
+  f.failNext();
+  await f.update([a]);
+  f.check(false, 0);
+  const copy = f.mount();
+  await f.advance();
+  f.check(true, 1);
+  assert.equal(copy.querySelectorAll('.cover-link-row').length, 1);
+  assert.equal(copy.querySelector('.cover-deep-toggle').getAttribute('data-news'), null);
+  await f.update([a]);
+  f.repaint();
+  f.check(true, 1);
+  f.press();
+  f.check(false, 1);
+});
+
+test('1454 a gap across automatic retries compares the last confirmed links and keeps new views quiet', async t => {
+  const f = retryFixture(t), a = link(1), b = link(2);
+  await f.update([a]);
+  f.failNext();
+  await f.gap([b, a]);
+  f.check(false, 0);
+  const copy = f.mount();
+  await f.advance();
+  f.check(true, 2);
+  assert.equal(f.sheet.querySelectorAll('.cover-link-arrived').length, 1);
+  assert.equal(copy.querySelectorAll('.cover-link-row').length, 2);
+  assert.equal(copy.querySelector('.cover-deep-toggle').getAttribute('data-news'), null);
+  f.press();
+  f.press();
+  f.failNext();
+  await f.gap([b, a]);
+  f.failNext();
+  await f.advance();
+  f.check(false, 0);
+  await f.advance(600);
+  f.check(false, 2);
+  assert.equal(f.sheet.querySelector('.cover-link-arrived'), null);
+});
+
+test('1454 an initial retry is quiet and an ordinary retry distinguishes two populated views', async t => {
+  const f = retryFixture(t), a = link(1), b = link(2);
+  f.failNext();
+  await f.update([a]);
+  await f.advance();
+  f.check(false, 1);
+  f.failNext();
+  await f.update([b, a]);
+  f.check(false, 1);
+  const copy = f.mount();
+  await f.advance();
+  f.check(true, 2);
+  assert.equal(copy.querySelectorAll('.cover-link-row').length, 2);
+  assert.equal(copy.querySelector('.cover-deep-toggle').getAttribute('data-news'), null);
+  assert.equal(copy.querySelector('.cover-link-arrived'), null);
+});
+
+test('1454 a further gap during retry keeps the original comparison until a confirmed empty result', async t => {
+  const f = retryFixture(t), a = link(1), b = link(2);
+  await f.update([a]);
+  f.failNext();
+  await f.update([b, a]);
+  f.failNext();
+  await f.gap([b, a]);
+  f.check(false, 0);
+  await f.advance();
+  f.check(true, 2);
+  f.press();
+  f.press();
+  f.failNext();
+  await f.gap([]);
+  await f.advance();
+  f.check(false, 0);
+  await f.update([a]);
+  f.check(true, 1);
+});
+
+test('1454 losing authority during retry discards the prior targets on the same mounted cover', async t => {
+  const f = retryFixture(t), a = link(1), b = link(2);
+  await f.update([a]);
+  for (const code of ['AUTHORITY_CHANGED', 'FORBIDDEN']) {
+    f.failNext();
+    await f.gap([b, a]);
+    f.failNext({ code });
+    await f.advance();
+    f.check(false, 0);
+    assert.equal(f.links.dossiers.size, 0);
+    f.failNext();
+    await f.update([b]);
+    await f.advance();
+    f.check(false, 1);
+    await f.update([b, a]);
+    f.check(true, 2);
+    f.press();
+    f.press();
+    await f.update([a]);
+  }
 });
 
 test('1454 the first shared link after an empty snapshot is news even when it creates the Links section', async t => {

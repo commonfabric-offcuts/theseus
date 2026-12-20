@@ -772,7 +772,7 @@ function restoreCoverScroll(sheet, top) {
 
 // A background link snapshot only repaints the exposed cover rows. In
 // particular it never performs a second first-card feed arrangement.
-export function paintSharedCoverLinks(doc, { animateFirst, captureTargets, gapTargets } = {}) {
+export function paintSharedCoverLinks(doc, { animateFirst, captureTargets, pendingTargets } = {}) {
   for (const sheet of doc.querySelectorAll('.dossier-cover')) {
     const kept = sheetRows.get(sheet);
     if (!kept) continue;
@@ -794,8 +794,8 @@ export function paintSharedCoverLinks(doc, { animateFirst, captureTargets, gapTa
       body.insertBefore(row, before ?? null);
     }
     if (items.length && drawCoverLinks(doc, row, items, context, {
-      animateFirst: animateFirst && (!gapTargets || gapTargets.has(kept.deep)),
-      beforeGap: gapTargets?.get(kept.deep),
+      animateFirst, quiet: pendingTargets && !pendingTargets.has(kept.deep),
+      confirmedTargets: pendingTargets?.get(kept.deep),
     })) kept.deep.news();
     kept.deep.button.hidden = !kept.deep.body.children.length;
     restoreCoverScroll(sheet, top);

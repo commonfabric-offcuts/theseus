@@ -12,7 +12,7 @@ export class TopicSharedLinks {
     this.generation = 0;
     this.loaded = false;
     this.seenSnapshot = false;
-    this.gapTargets = null;
+    this.pendingTargets = null;
     this.pending = null;
     this.armed = false;
     this.error = null;
@@ -25,22 +25,26 @@ export class TopicSharedLinks {
     return this.load();
   }
 
+  // Keep one baseline through overlapping gaps and transient retries. Capture
+  // empty views too, so we can distinguish them from views opened mid-read.
+  captureTargets() {
+    if (!this.seenSnapshot || this.pendingTargets) return;
+    this.pendingTargets = new WeakMap();
+    return { captureTargets: this.pendingTargets };
+  }
+
+  resetSnapshot() {
+    this.seenSnapshot = false;
+    this.pendingTargets = null;
+  }
+
   refresh({ clear = false } = {}) {
     this.generation++;
     this.loaded = false;
-    // A temporary clear must hide every row without treating the restored
-    // snapshot as new. Only mounted covers keep target identities for this read.
     if (clear) {
-      if (!this.current() || !this.seenSnapshot || this.error) {
-        this.gapTargets = null;
-        this.replace([]);
-      } else if (!this.gapTargets) {
-        this.gapTargets = new WeakMap();
-        const options = { captureTargets: this.gapTargets };
-        // Even an empty snapshot has mounted covers. New views opened while
-        // the read is in flight must not inherit those covers' baselines.
-        if (!this.replace([], options)) this.changed(options);
-      }
+      if (!this.current()) this.resetSnapshot();
+      const options = this.captureTargets();
+      if (!this.replace([], options) && options) this.changed(options);
     }
     return this.retry();
   }
@@ -67,21 +71,24 @@ export class TopicSharedLinks {
       if (rows && current()) {
         this.loaded = true;
         const recovered = this.error;
-        const animateFirst = this.seenSnapshot && !recovered;
+        const animateFirst = this.seenSnapshot && (!recovered || recovered.kind === 'retry');
         this.seenSnapshot = true;
         this.error = null;
-        const gapTargets = this.gapTargets;
-        this.gapTargets = null;
-        const changed = this.replace(rows.filter(sharedLinkTarget), { animateFirst, gapTargets });
+        const pendingTargets = this.pendingTargets;
+        this.pendingTargets = null;
+        const changed = this.replace(rows.filter(sharedLinkTarget), { animateFirst, pendingTargets });
         if (recovered && !changed) this.changed();
       }
     }).catch(error => {
       if (!current()) return;
       const failure = readFailure(error);
       this.error = failure;
-      this.gapTargets = null;
-      const cleared = ['authority', 'forbidden'].includes(failure.kind) && this.replace([]);
-      if (!cleared) this.changed();
+      if (['authority', 'forbidden'].includes(failure.kind)) {
+        this.resetSnapshot();
+        if (!this.replace([])) this.changed();
+      } else {
+        this.changed(failure.kind === 'retry' ? this.captureTargets() : undefined);
+      }
       if (failure.kind === 'retry' && this.attempts < 3) {
         this.retryTimer = setTimeout(() => {
           if (current()) this.load();

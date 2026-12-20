@@ -1,4 +1,4 @@
-// node tests/calm_cover_1454_native.mjs OUT chromium|webkit [--before]
+// node tests/calm_cover_1454_native.mjs OUT chromium|webkit [--before|--retry-links]
 // For the control run, invoke this file from the clean base checkout.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -249,11 +249,26 @@ async function run(page, origin, root, topic, sample, key, phone, actor, agent) 
     await quiet();
     assert.equal(await links.count(), 0);
     for (const [i, name] of ['first', 'next'].entries()) {
+      const reads = [];
+      const observe = response => {
+        if (response.url().endsWith('/api/view') && response.request().postDataJSON()?.name === 'topic_links')
+          reads.push(response.status());
+      };
+      if (flags.includes('--retry-links')) {
+        page.on('response', observe);
+        await control({ method: 'read_fault', name: 'topic_links', status: 503,
+          body: { error: { code: 'CAPABILITIES_UNAVAILABLE', message: 'Temporary link read failure.' } } });
+      }
       await commit({ method: 'agent_message', operation_id: topic + '-link-' + name,
         topic_id: topic, source: 'topic', sender: agent, reply_to: root,
         reply_without_quote: 'Share a map for the route.',
         body: '[Trail ' + name + '](https://example.test/preview/' + name + ')' });
       await links.nth(i).waitFor({ state: 'attached' });
+      if (flags.includes('--retry-links')) {
+        page.off('response', observe);
+        assert.deepEqual(reads.slice(0, 2), [503, 200]);
+        console.log(key, name, 'link read', reads);
+      }
       await sheet.locator('.cover-deep-toggle[data-news]').waitFor();
       assert.equal(await toggle.getAttribute('aria-description'), 'Details updated');
       assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
@@ -344,6 +359,7 @@ try {
       await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
       for (const [name, sample] of Object.entries(samples)) {
         const key = [engine, width, look, name].join('-');
+        if (flags.includes('--retry-links') && sample !== samples.fix) continue;
         if (flags.includes('--quick') && (width !== 390 || look !== 'black')) continue;
         const topic = 'trail-' + key, root = await setup(topic, sample, actor, agent);
         const page = await context.newPage();
