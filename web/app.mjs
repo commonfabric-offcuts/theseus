@@ -10944,7 +10944,19 @@ async function initialize() {
       }
     } catch { /* Core did not confirm new ownership; ordinary reads keep their refusal. */ }
   }
-  if (!['topic', 'conversation', 'team'].includes(route.kind)) {
+  // Resolve old Team links before dispatch. Outcomes that predate their
+  // Conversation still have the standalone Team page.
+  let teamLanding = null;
+  if (route.kind === 'team') {
+    const found = validate(await api.view('conversation', { workspace_id: route.id })).conversation;
+    if (retired) return;
+    if (found) {
+      teamLanding = { gridMember: route.member, creation: Boolean(route.newAgent), ...takeAgentsReload(routeKey(route)) };
+      route = topicAgentsTarget(found.topic_id);
+      shell.rename(route, location.hash);
+    }
+  }
+  if (!['topic', 'conversation'].includes(route.kind)) {
     void refreshDirectory();
     await initializeOutcomePage(route);
     if(['root','workspace'].includes(route.kind))run(()=>initializeUnfinished(route));
@@ -10966,7 +10978,7 @@ async function initialize() {
       }
     }
     catch { /* An unconfirmed label keeps the route's existing startup path. */ }
-    if (!['topic', 'conversation', 'team'].includes(route.kind)) {
+    if (!['topic', 'conversation'].includes(route.kind)) {
       void refreshDirectory();
       await initializeOutcomePage(route);
       if (['root', 'workspace'].includes(route.kind)) run(() => initializeUnfinished(route));
@@ -10995,8 +11007,6 @@ async function initialize() {
   const openingPeopleLink = Boolean(bootstrap.person && openingMessageLink);
   // So does a Notebook page's link, the page and perhaps its revision.
   const pageAnchor = route.kind === 'topic' && route.page ? { id: route.page, revision: route.revision ?? null } : null;
-  const teamLanding = route.kind === 'team'
-    ? { gridMember: route.member, creation: Boolean(route.newAgent), ...takeAgentsReload(routeKey(route)) } : null;
   const teamAgentArrival = route.kind === 'conversation' && route.member
     ? { member: route.member, waiting: route.wait ?? null, returnToTeam: true } : null;
   // A topic's unread count opens it at its oldest unread message (item 613).
@@ -11018,14 +11028,9 @@ async function initialize() {
     route = { kind: 'topic', id: topicId };
     if (!menuArrival && !openingPeopleLink) shell.rename(route, location.hash);
   }
-  if (route.kind === 'conversation' || teamLanding) {
+  if (route.kind === 'conversation') {
     const found = validate(await api.view('conversation', { workspace_id: route.id })).conversation;
     if (retired) return;
-    if (!found && teamLanding) {
-      void refreshDirectory();
-      await initializeTeamPage(route, teamLanding);
-      return;
-    }
     if (!found) {
       route = { kind: 'workspace', id: route.id };
       shell.rename(route, location.hash);
@@ -11036,7 +11041,7 @@ async function initialize() {
       return;
     }
     topicId = found.topic_id;
-    route = teamLanding ? topicAgentsTarget(topicId) : topicTarget(topicId);
+    route = { kind: 'topic', id: topicId };
     if (!teamAgentArrival) shell.rename(route, location.hash);
   }
   // The saved feed position precedes topic, messages and Notebook startup reads.
