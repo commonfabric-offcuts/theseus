@@ -163,11 +163,14 @@ async function exercise(context, { origin, message, root }, run) {
     await copy('message', bar, type, type === 'link' ? message : 'Plant rosemary', { frame: type === 'text' });
   }
   const stack = page.locator('#messages .reply-stack[data-stack="' + root + '"]');
+  const dossierMenu = stack.locator('.stack-tools [data-tool=menu]').first();
   for (const type of ['text', 'link']) {
-    if (phone) await light(root);
-    else await stack.hover();
-    await copy('dossier', stack.locator('.stack-tools [data-tool=menu]').first(), type,
-      type === 'link' ? root : 'Choose a sunny position', { frame: type === 'link' });
+    if (phone) {
+      // The author's name can open Agents. Focus reveals the dossier tools.
+      await dossierMenu.scrollIntoViewIfNeeded();
+      await dossierMenu.focus();
+    } else await stack.hover();
+    await copy('dossier', dossierMenu, type, type === 'link' ? root : 'Choose a sunny position', { frame: type === 'link' });
   }
 
   if (!phone) {
