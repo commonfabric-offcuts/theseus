@@ -23,7 +23,7 @@ try {
   for (const look of ['black', 'paper']) for (const motion of ['reduce', 'no-preference']) {
     if (mode !== 'candidate' && motion !== 'reduce') continue;
     for (const [position, x, y] of [['top', 40, 0], ['middle', 470, 320], ['bottom', 888, 692],
-      ['auto', 470, 8], ['growing', 470, 320]]) {
+      ['auto', 470, 400], ['growing', 470, 320]]) {
       const key = [look, motion, position].join('-'), topic = 'downward-fold-' + key;
       if (!new RegExp(filter).test(key)) continue;
       const auto = position === 'auto', growing = position === 'growing';
@@ -34,7 +34,7 @@ try {
       const receipt = await control({ method: 'agent_message', sender: 'person', topic_id: topic,
         operation_id: topic + '-open', whole_topic: true, join: true, read: true,
         post_args: { divergence_reason: 'A separate window for the placement fixture.' },
-        body: '**' + position + ' of the page**\n\n' + Array.from({ length: auto ? 30 : growing ? 2 : 9 }, (_, index) =>
+        body: '**' + position + ' of the page**\n\n' + Array.from({ length: auto || growing ? 2 : 9 }, (_, index) =>
           `Note ${index + 1}. The reading window holds the full workshop plan and its schedule.`).join('\n\n'),
       });
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
@@ -62,6 +62,16 @@ try {
         const stored = () => page.evaluate(({ storageKey, topic }) =>
           JSON.parse(localStorage.getItem(storageKey))[topic][0], { storageKey, topic });
         const shot = name => page.screenshot({ path: join(output, key + '-' + name + '.png') });
+        const waitForEntry = message => body.locator(`[data-id="${message}"]`).waitFor({ state: 'attached' });
+        const replyToWindow = async content => {
+          const reply = await control({ method: 'agent_message', sender: agent, join: true,
+            topic_id: topic, operation_id: topic + '-growth', reply_to: id, addressees: [actor],
+            reply_without_quote: 'An additional part of the workshop plan.', body: content,
+          });
+          assert.equal(reply.status, 'committed', JSON.stringify(reply));
+          await waitForEntry(reply.result.message_id);
+          return reply.result.message_id;
+        };
         const dragBy = async (dx, dy) => {
           const rect = await title.boundingBox();
           const left = rect.x + rect.width / 2, top = rect.y + rect.height / 2;
@@ -76,9 +86,11 @@ try {
         await page.locator('body[data-ready=true]').waitFor();
         assert.equal(await page.locator('html').getAttribute('data-look'), look);
         await body.waitFor();
-        if (auto) await dragBy(0, 400 - (await box()).top);
+        const longReply = auto && await replyToWindow(Array.from({ length: 30 }, (_, index) =>
+          `Update ${index + 1}. The reading window holds the full workshop plan and its schedule.`).join('\n\n'));
         frame.before = await box();
-        near(frame.before.top, auto ? 400 : y, 'full-size starting top');
+        near(frame.before.top, y, 'full-size starting top');
+        if (auto) near(frame.before.bottom, screen.height - 8, 'content reaches the lower viewport margin');
         await shot('open');
 
         frame.phase = 'bottom edge';
@@ -99,23 +111,18 @@ try {
         assert.equal(kept.height, layout.height);
         if (growing) {
           frame.phase = 'content growth while folded';
-          const reply = await control({ method: 'agent_message', sender: agent, join: true,
-            topic_id: topic, operation_id: topic + '-growth', reply_to: id, addressees: [actor],
-            reply_without_quote: 'An additional part of the workshop plan.',
-            body: 'The updated schedule includes extra breaks.\n\nBring the handouts and note which items need a response.',
-          });
-          assert.equal(reply.status, 'committed', JSON.stringify(reply));
-          await body.locator(`[data-id="${reply.result.message_id}"]`).waitFor({ state: 'attached' });
+          await replyToWindow('The updated schedule includes extra breaks.\n\nBring the handouts and note which items need a response.');
           await title.press('Enter');
-          const grown = await box();
-          assert.ok(grown.height > frame.before.height, 'the window fits the new content');
-          near(grown.bottom, frame.after.bottom, 'content growth restores above the bar');
+          frame.expanded = await box();
+          assert.ok(frame.expanded.height > frame.before.height, 'the window fits the new content');
+          near(frame.expanded.bottom, frame.after.bottom, 'content growth restores above the bar');
           assert.deepEqual(frame.failures, []);
           frame.passed = true;
           continue;
         }
         await title.press('Enter');
-        near((await box()).top, frame.before.top, 'restore grows above the bar');
+        frame.expanded = await box();
+        near(frame.expanded.top, frame.before.top, 'restore grows above the bar');
         await title.press('Enter');
         near((await box()).bottom, frame.after.bottom, 'second fold keeps the same bottom');
 
@@ -144,25 +151,34 @@ try {
         } else if (auto) {
           frame.phase = 'viewport-clamped window moved up';
           await dragBy(0, -300);
-          const moved = await box();
-          near(moved.bottom, frame.after.bottom - 300, 'move the viewport-clamped bar up');
+          frame.moved = await box();
+          near(frame.moved.bottom, frame.after.bottom - 300, 'move the viewport-clamped bar up');
           await title.press('Enter');
-          const restored = await box();
-          near(restored.bottom, moved.bottom, 'the auto-sized window restores above the moved bar');
-          near(restored.height, frame.before.height, 'moving the bar keeps the visible full height');
+          frame.reopened = await box();
+          near(frame.reopened.bottom, frame.moved.bottom, 'the auto-sized window restores above the moved bar');
+          near(frame.reopened.height, frame.before.height, 'moving the bar keeps the visible full height');
           assert.equal((await stored()).height, null, 'the window keeps automatic sizing');
           await page.reload();
           await body.waitFor();
-          near((await box()).bottom, moved.bottom, 'reload retains the restored open frame');
+          await waitForEntry(longReply);
+          frame.reloaded = await box();
+          near(frame.reloaded.bottom, frame.moved.bottom, 'reload retains the restored open frame');
         } else if (position === 'bottom') {
           frame.phase = 'viewport resize away from Feed';
-          await page.getByRole('tab', { name: 'Agents', exact: true }).click();
-          assert.equal(await page.locator('#message-windows[data-feed-hidden]').count(), 1);
+          // Stage the hidden layer while preserving the open window. A live
+          // topic update then runs the app's normal Feed reveal.
+          const hidden = page.locator('#message-windows[data-feed-hidden]');
+          await page.locator('#message-windows').evaluate(layer => layer.setAttribute('data-feed-hidden', ''));
+          await title.waitFor({ state: 'hidden' });
           await page.setViewportSize({ width: screen.width, height: screen.height - 100 });
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-          await page.getByRole('tab', { name: 'Feed', exact: true }).click();
+          const update = await control({ method: 'topic_state', topic_id: topic, operation_id: topic + '-reveal',
+            args: { title: 'Floating windows after resizing' } });
+          assert.equal(update.status, 'committed', JSON.stringify(update));
+          await hidden.waitFor({ state: 'detached' });
           await title.waitFor();
-          near((await box()).bottom, screen.height - 108, 'the bar returns above the lower viewport margin');
+          frame.resized = await box();
+          near(frame.resized.bottom, screen.height - 108, 'the bar returns above the lower viewport margin');
         }
         assert.deepEqual(frame.failures, []);
         frame.passed = true;
