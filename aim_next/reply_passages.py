@@ -99,7 +99,10 @@ def receipt_basis(receipt, message_id):
     if not receipt:
         return None
     result = json.loads(receipt).get("result") or {}
-    return result.get("reply_basis") if result.get("message_id") == message_id else None
+    # An explicit decision's message_id names the Ask. Its generated reply
+    # has its own id and keeps its quoted proposal through edits.
+    reply_id = result.get("reply_id") if result.get("move_approval") else result.get("message_id")
+    return result.get("reply_basis") if reply_id == message_id else None
 
 
 def keep_on_edit(db, message_id, body):

@@ -42,8 +42,9 @@ timestamps count as current.
 
 Both reach a message the way reading it does (a topic the actor reads, or a
 message sent to them by name; a whisper only its two people). A thumb is for
-someone else's message. Only a person a go-ahead ask names can answer it
-(`NOT_ASKED`), and only a message that asks for one can be answered
+someone else's message. A Go ahead Ask takes an answer from a person it
+names or, for [one proposed move](pipeline.md#the-owners-go-ahead), the
+named move approver. Others receive `NOT_ASKED`. Only a message that asks for one can be answered
 (`NOT_A_GO_AHEAD`).
 
 A thumbs-up given and an answer read the message for the actor, as opening it
