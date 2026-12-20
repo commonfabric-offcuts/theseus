@@ -19,10 +19,15 @@ export function coverCredit(doc, row, context) {
   return link;
 }
 
+export function displayedLinkTargets(section) {
+  return sections.get(section)?.targets;
+}
+
 // Report arrivals from the same displayed links that get the arrival style.
 // The topic snapshot distinguishes initial loading from a first link after an empty read.
-export function drawCoverLinks(doc, section, items, context, { animateFirst = false } = {}) {
+export function drawCoverLinks(doc, section, items, context, { animateFirst = false, beforeGap } = {}) {
   const old = sections.get(section);
+  const previous = old?.targets ?? beforeGap;
   const keyOfItems = JSON.stringify(items);
   if (old?.keyOfItems === keyOfItems) return false;
   const label = old?.label ?? make(doc, 'span', 'cover-label', '');
@@ -49,7 +54,7 @@ export function drawCoverLinks(doc, section, items, context, { animateFirst = fa
       if (!anchor) continue;
       anchor.classList.add('cover-delivery-link');
       li = make(doc, 'li', 'cover-link-row cover-delivery-row', '');
-      if (old ? !old.targets.has(target) : animateFirst) {
+      if (previous ? !previous.has(target) : animateFirst) {
         li.classList.add('cover-link-arrived');
         arrived = true;
       }

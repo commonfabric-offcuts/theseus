@@ -119,6 +119,10 @@ function mountedLinks(t) {
   const toggle = sheet.querySelector('.cover-deep-toggle');
   return {
     sheet, toggle, repaint: () => coverSheet(doc, data, ctx, sheet),
+    gap(rows) {
+      items = rows;
+      return links.refresh({ clear: true });
+    },
     update(rows, full = false) {
       items = rows;
       fullPaint = full;
@@ -160,6 +164,31 @@ test('1454 a shared link marks its own closed dossier once, until opened', async
   await f.update([link(6), link(5), b, a]);
   f.press();
   f.check(false, 4);
+});
+
+test('1454 a change gap clears links immediately and announces only new targets on return', async t => {
+  const f = mountedLinks(t), a = link(1), b = link(2);
+  await f.update([a]);
+  f.check(false, 1);
+  const restoring = f.gap([a]);
+  f.check(false, 0);
+  await restoring;
+  f.check(false, 1);
+  assert.equal(f.sheet.querySelector('.cover-link-arrived'), null);
+  const overlapping = f.gap([b, a]);
+  await f.gap([{ ...a, title: 'Trail map' }]);
+  await overlapping;
+  f.repaint();
+  f.check(false, 1);
+  await f.gap([b, a]);
+  f.check(true, 2);
+  assert.equal(f.sheet.querySelectorAll('.cover-link-arrived').length, 1);
+  f.press();
+  f.press();
+  await f.gap([]);
+  f.check(false, 0);
+  await f.update([a]);
+  f.check(true, 1);
 });
 
 test('1454 the first shared link after an empty snapshot is news even when it creates the Links section', async t => {

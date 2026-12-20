@@ -490,7 +490,8 @@ The feed and cover windows use the same reader-scoped `topic_links` data
 as the topic rail. This read follows the first card and serves every cover
 on the topic. The first snapshot is quiet. A new shared link after that,
 including the first link after an empty read, marks the closed switch on
-its dossier until opened. Message changes refresh the list. A narrow sheet
+its dossier until opened. A gap in updates hides the links while they load
+again. Restoring the same links leaves the switch quiet. A narrow sheet
 moves the credit under the title and a touch row stays at least 44 pixels high.
 
 A message on its own takes no cover. If someone wrote one on it, its payload's

@@ -30,7 +30,7 @@ import { fenceOpen } from './fences.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDeepDive, coverSection, coverShapeNodes, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
 import { refreshCoverRowChoices } from './cover-row-choices.mjs';
-import { coverCredit, drawCoverLinks } from './cover-links.mjs';
+import { coverCredit, displayedLinkTargets, drawCoverLinks } from './cover-links.mjs';
 import { sharedLinkAnchor, sharedLinkKey } from './topic-shared-links.mjs';
 import { dossierKind } from './dossier-kind.mjs';
 import { payloadShipment, pendingPayload } from './dossier-waits.mjs';
@@ -772,7 +772,7 @@ function restoreCoverScroll(sheet, top) {
 
 // A background link snapshot only repaints the exposed cover rows. In
 // particular it never performs a second first-card feed arrangement.
-export function paintSharedCoverLinks(doc, options) {
+export function paintSharedCoverLinks(doc, { animateFirst, gapTargets } = {}) {
   for (const sheet of doc.querySelectorAll('.dossier-cover')) {
     const kept = sheetRows.get(sheet);
     if (!kept) continue;
@@ -782,6 +782,7 @@ export function paintSharedCoverLinks(doc, options) {
     if (!items.length && !row) continue;
     const top = coverScrollTop(sheet);
     if (!items.length) {
+      gapTargets?.set(kept.deep, displayedLinkTargets(row));
       rows.delete(row);
       row.remove();
     } else if (!row) {
@@ -792,7 +793,9 @@ export function paintSharedCoverLinks(doc, options) {
       const before = [...body.children].find(child => following.some(name => child.classList.contains(name)));
       body.insertBefore(row, before ?? null);
     }
-    if (items.length && drawCoverLinks(doc, row, items, context, options)) kept.deep.news();
+    if (items.length && drawCoverLinks(doc, row, items, context, {
+      animateFirst, beforeGap: gapTargets?.get(kept.deep),
+    })) kept.deep.news();
     kept.deep.button.hidden = !kept.deep.body.children.length;
     restoreCoverScroll(sheet, top);
   }

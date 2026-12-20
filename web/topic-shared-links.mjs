@@ -12,6 +12,7 @@ export class TopicSharedLinks {
     this.generation = 0;
     this.loaded = false;
     this.seenSnapshot = false;
+    this.gapTargets = null;
     this.pending = null;
     this.armed = false;
     this.error = null;
@@ -27,7 +28,13 @@ export class TopicSharedLinks {
   refresh({ clear = false } = {}) {
     this.generation++;
     this.loaded = false;
-    if (clear && this.rows.length) this.replace([]);
+    // A temporary clear must hide every row without treating the restored
+    // snapshot as new. Only mounted covers keep target identities for this read.
+    if (clear) {
+      if (!this.current()) this.gapTargets = null;
+      else if (this.rows.length) this.gapTargets = new WeakMap();
+      if (this.rows.length) this.replace([], { gapTargets: this.gapTargets });
+    }
     return this.retry();
   }
 
@@ -56,13 +63,16 @@ export class TopicSharedLinks {
         const animateFirst = this.seenSnapshot && !recovered;
         this.seenSnapshot = true;
         this.error = null;
-        const changed = this.replace(rows.filter(sharedLinkTarget), { animateFirst });
+        const gapTargets = this.gapTargets;
+        this.gapTargets = null;
+        const changed = this.replace(rows.filter(sharedLinkTarget), { animateFirst, gapTargets });
         if (recovered && !changed) this.changed();
       }
     }).catch(error => {
       if (!current()) return;
       const failure = readFailure(error);
       this.error = failure;
+      this.gapTargets = null;
       const cleared = ['authority', 'forbidden'].includes(failure.kind) && this.replace([]);
       if (!cleared) this.changed();
       if (failure.kind === 'retry' && this.attempts < 3) {
