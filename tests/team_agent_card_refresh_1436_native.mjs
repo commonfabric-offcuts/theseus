@@ -60,7 +60,7 @@ try {
     await builder.locator('[data-agent-card-section=latest] a').first().waitFor();
     await page.waitForFunction(() => {
       const { cards } = window.testTeam;
-      return !cards.reading && !cards.calendar.reading && !cards.messages.reading &&
+      return cards.visible.size > 0 && !cards.reading && !cards.calendar.reading && !cards.messages.reading &&
         [...cards.visible].every(id => cards.cache.has(id) && cards.messages.cache.has(id));
     });
     await page.evaluate(() => {
@@ -119,6 +119,21 @@ try {
     return { ...stats, updated: builder().querySelector('.agent-card-waits-title').textContent.endsWith(String(value.count)),
       retainedLatest: latest.isConnected, retainedWait: open.isConnected };
   });
+  results.retiring = await page.evaluate(() => {
+    const { page, cards, actor, builder } = window.probe;
+    const card = builder();
+    const agent = page.buttons.get(actor).get('agent');
+    const wait = card.querySelector('.agent-card-wait-open');
+    // Leave a confirmation in place while the background read updates waits.
+    cards.retiring.set(actor, card);
+    try {
+      const summary = page.waitSummary(actor);
+      summary.count++;
+      page.paint();
+      return { same: builder() === card, registered: agent && page.buttons.get(actor)?.get('agent') === agent,
+        wait: wait.isConnected && card.querySelector('.agent-card-waits-title').textContent.endsWith(String(summary.count)) };
+    } finally { cards.retiring.delete(actor); }
+  });
   results.waitFocus = await page.evaluate(() => {
     const { builder, page, actor } = window.probe;
     // The fixture also has Asks you, which normally hides the compact
@@ -130,6 +145,25 @@ try {
     page.waitSummary(actor).first.dossier_title = 'Revised wait title';
     page.paint();
     return focused && open() === document.activeElement && open().textContent.includes('Revised wait title');
+  });
+  await builder.locator('.agent-card-gear').click();
+  await builder.locator('.team-inline-setup .agent-setup-body > *').first().waitFor();
+  results.removedDuringRetirement = await page.evaluate(() => {
+    const { page, cards, actor, builder } = window.probe;
+    const card = builder();
+    const { setup } = cards.mounts.get(actor);
+    const roster = page.topicRoster;
+    const rows = roster.rows.bind(roster);
+    // Simulate a roster read overtaking the receipt. No retirement is sent.
+    setup.pending.set('retire', {});
+    setup.retainRetirement(true);
+    roster.rows = team => rows(team).filter(row => row.actor_id !== actor);
+    page.paint();
+    const held = card.isConnected && setup.holdsRetirement() &&
+      page.buttons.get(actor)?.get('more') === card.querySelector('.agent-card-gear');
+    setup.pending.delete('retire');
+    page.paint();
+    return { held, removed: !card.isConnected && !cards.mounts.has(actor) && !cards.retiring.has(actor) };
   });
   await page.waitForLoadState('networkidle');
   await ready('/?team=w1');
@@ -228,6 +262,27 @@ try {
     return { ...stats, keptAsks: asks.isConnected && answer.isConnected,
       newest: builder().querySelector('.agent-card-latest-words').textContent };
   });
+  results.overflow = await page.evaluate(async () => {
+    const { cards, actor, builder } = window.probe;
+    const messages = cards.messages;
+    const entry = messages.entries.get(actor);
+    const value = structuredClone(messages.cache.get(actor).value);
+    value.latest = Array.from({ length: 5 }, (_, i) => ({ ...value.latest[0], message_id: 'm-fifth-' + i }));
+    messages.paint(entry, value);
+    const section = builder().querySelector('[data-agent-card-section=latest]');
+    const fifth = section.querySelectorAll('a')[4];
+    fifth.focus();
+    const started = document.activeElement === fifth;
+    value.latest.unshift({ ...value.latest[0], message_id: 'm-first' });
+    messages.paint(entry, value);
+    await new Promise(requestAnimationFrame);
+    const more = builder().querySelector('[data-agent-card-focus=latest-more]');
+    const moved = document.activeElement === more && fifth.hidden;
+    window.probe.fifth = fifth;
+    return { started, moved };
+  });
+  if (results.overflow.moved) await page.keyboard.press('Enter');
+  results.overflow.revealed = await page.evaluate(() => window.probe.fifth.isConnected && !window.probe.fifth.hidden);
   await builder.locator('.agent-card-gear').click();
   await builder.locator('.team-inline-setup .agent-setup-body > *').first().waitFor();
   results.setup = await page.evaluate(async () => {
@@ -311,6 +366,9 @@ try {
   assert.match(results.action.status, /Idle10 min/);
   assert.match(results.action.where, /New work.*Wrote 5 min ago/);
   assert.ok(results.waitFocus);
+  assert.deepEqual(results.retiring, { same: true, registered: true, wait: true });
+  assert.deepEqual(results.removedDuringRetirement, { held: true, removed: true });
+  assert.deepEqual(results.overflow, { started: true, moved: true, revealed: true });
   assert.ok(results.topicWait.updated && results.topicWait.retainedLatest && results.topicWait.retainedWait);
   assert.equal(results.reply.newest, 'A new reply arrived');
   assert.ok(results.reply.keptAsks && results.setup.retained && results.setup.count.startsWith('9 '));

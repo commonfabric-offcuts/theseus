@@ -141,7 +141,7 @@ export function makeAgentSetup(page, row, doc, entry = { row }) {
   control(row.can_retire && page.management, 'retire', 'Retire…', event =>
     void page.management.openRetire(entry.row, event.currentTarget));
   control(entry.allowColor, 'color', 'Color…', event => page.topicAgents.color(row.actor_id, event.currentTarget));
-  arrange(panel, children);
+  arrange(panel, children, children.find(child => child.contains(doc.activeElement)));
   return panel;
 }
 
@@ -211,15 +211,15 @@ export class TeamCardViews {
   }
 
   render(page, row) {
-    const name = page.identityName?.(row) ?? actorName(row);
     const actor = row.actor_id;
+    let entry = this.mounts.get(actor);
+    if (entry && this.retiring.get(actor) === entry.card) return this.register(page, row, entry);
+    const name = page.identityName?.(row) ?? actorName(row);
     const color = page.color(actor, row.kind === 'person' ? 'human' : 'agent');
     const waiting = !page.topicAgents?.topicId && page.waitSummary?.(actor);
     const signature = cardSignature(row, page, name, color, waiting);
     const mode = JSON.stringify([page.workspace, page.topicAgents?.topicId, row.kind, row.seat_state === 'ended',
       Boolean(row.retired), Boolean(page.send)]);
-    let entry = this.mounts.get(actor);
-    if (entry && this.retiring.get(actor) === entry.card) return entry.card;
     if (!entry || entry.mode !== mode) {
       entry = this.mount(page, row, name);
       entry.mode = mode;
@@ -246,9 +246,13 @@ export class TeamCardViews {
       }
       entry.signature = signature;
     }
+    return this.register(page, row, entry);
+  }
+
+  register(page, row, entry) {
     // Agent day temporarily registers its own queue openers for the same
     // actor. They must never replace the grid's retained controls.
-    page.buttons.set(actor, new Map(entry.buttons));
+    page.buttons.set(row.actor_id, new Map(entry.buttons));
     this.waits.paint(page, row, entry);
     return entry.card;
   }
@@ -523,7 +527,7 @@ export class TeamCardViews {
       rows.push(line.node);
     }
     if (!rows.length) rows.push(entry.empty ??= element(doc, gallery ? 'li' : 'span', 'agent-card-empty', 'Nothing waiting'));
-    arrange(actions, rows);
+    arrange(actions, rows, rows.find(child => child.contains(doc.activeElement)));
     if (!gallery) return;
     const { deliveries, asks, pieces, teams } = row.holds ?? {};
     const firstItem = pieces?.targets?.[0]?.item_number ?? pieces?.preview?.[0];
@@ -690,7 +694,10 @@ export class TeamCardViews {
       }
     }
     for (const [actor, mount] of this.mounts) {
-      if (!grid.contains(mount.card)) this.mounts.delete(actor);
+      if (!grid.contains(mount.card)) {
+        this.mounts.delete(actor);
+        this.retiring.delete(actor);
+      }
     }
     this.outputs.observe(grid);
     this.messages?.retain(grid);

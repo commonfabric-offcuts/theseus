@@ -735,10 +735,19 @@ export class TeamPage {
     const focusedCard = focused && active.closest('.team-agent-card');
     this.buttons.clear();
     const retained = this.answer ? this.cards?.retiring : null;
-    const cards = rows.map(row => retained?.get(row.actor_id) ?? this.card(row));
-    if (retained?.size && !this.topicRoster) {
+    // A retirement holds the confirmation open, but the retained card
+    // still has to register its controls and refresh its waits.
+    const cards = rows.map(row => retained?.has(row.actor_id) ? this.cards.render(this, row) : this.card(row));
+    if (retained?.size) {
       const drawn = new Set(rows.map(row => row.actor_id));
-      for (const [actor, card] of retained) if (!drawn.has(actor)) cards.push(card);
+      for (const actor of retained.keys()) {
+        if (drawn.has(actor)) continue;
+        const entry = this.cards.mounts.get(actor);
+        // A topic might lose the participant before the command returns.
+        // Keep its retry until settled, then honor the new roster.
+        if (entry && (!this.topicRoster || entry.setup?.holdsRetirement()))
+          cards.push(this.cards.register(this, entry.row, entry));
+      }
     }
     if (!this.topicRoster && this.arrival && (this.outside || !this.arrival.onTeam) &&
         !roster.some(row => row.actor_id === this.arrival.agent.id)) {

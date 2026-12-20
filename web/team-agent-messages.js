@@ -135,7 +135,7 @@ export class TeamCardMessages {
     if (!host) return null;
     const key = previous.dataset.agentCardFocus;
     const exact = [...host.querySelectorAll('[data-agent-card-focus]')]
-      .find(node => node.dataset.agentCardFocus === key && !node.disabled);
+      .find(node => node.dataset.agentCardFocus === key && !node.disabled && !node.hidden);
     const askId = previous.closest('[data-agent-card-ask]')?.dataset.agentCardAsk;
     const sameAsk = askId && [...host.querySelectorAll('[data-agent-card-ask]')]
       .find(node => node.dataset.agentCardAsk === askId);
@@ -159,9 +159,9 @@ export class TeamCardMessages {
       entry.latest = value?.latest && this.paintLatest(entry, value.latest);
     }
     const sections = [entry.asks, entry.latest].filter(Boolean);
-    arrange(host, sections);
+    arrange(host, sections, sections.find(section => section.contains(doc.activeElement)));
     if (host.hidden !== !sections.length) host.hidden = !sections.length;
-    if (focused && active !== doc.activeElement) {
+    if (focused && !host.contains(doc.activeElement)) {
       (this.focusTarget(host, active) || page.buttons.get(row.actor_id)?.get('agent'))?.focus({ preventScroll: true });
     } else {
       const oldWaits = active?.closest('.agent-card-waits');
@@ -316,18 +316,20 @@ export class TeamCardMessages {
     entry.links = links;
     const children = [entry.heading, ...[...links.values()].map(row => row.link)];
     if (links.size > VISIBLE_LATEST) children.push(entry.more);
+    // Hiding the fifth focused link can synchronously blur it. Keep the
+    // original target so More can take focus before the outer fallback.
+    const active = doc.activeElement;
     this.paintMore(entry);
     const newest = items[0];
     if (newest) {
       if (entry.summarySent !== newest.sent_ms) entry.summary.replaceChildren('newest ', latestTime(doc, newest.sent_ms));
     } else {
       cardText(entry.summary, 'No recent messages');
-      children.push(element(doc, 'p', 'agent-card-empty', 'No recent messages'));
+      children.push(entry.empty ??= element(doc, 'p', 'agent-card-empty', 'No recent messages'));
     }
     entry.summarySent = newest?.sent_ms;
     children.push(entry.summary);
-    const active = doc.activeElement;
-    arrange(latest, children, children.includes(active) ? active : null);
+    arrange(latest, children, children.find(child => child.contains(active)));
     if (active?.hidden && latest.contains(active)) entry.more.focus({ preventScroll: true });
     return latest;
   }

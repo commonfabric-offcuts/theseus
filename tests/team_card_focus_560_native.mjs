@@ -230,6 +230,7 @@ try {
   });
 
   await check('output-revisions', async page => {
+    // The compact preview shows three tiles. Keep both covers in view when tabbing between them.
     await page.evaluate(() => {
       const page = { kind: 'page', title: 'Notebook', source_ref: { kind: 'memory', id: 'notes', revision: 1 },
         owner_scope: { kind: 'workspace', id: 'fixture' } };
@@ -237,12 +238,12 @@ try {
         cover_root_id: 'cover-one', topic_id: 'one', link: '/first' };
       const otherCover = { ...payload, title: 'Second cover', cover_root_id: 'cover-two', link: '/second' };
       Object.assign(fixture, { page, payload, otherCover });
-      fixture.paintOutputs([fixture.file, page, otherCover, payload]);
+      fixture.paintOutputs([fixture.file, page, otherCover]);
     });
     await focus(page, 'First file', 'Notebook');
     await page.evaluate(() => fixture.paintOutputs([
       { ...fixture.page, title: 'Revised Notebook', source_ref: { ...fixture.page.source_ref, revision: 2 } },
-      fixture.file, fixture.otherCover, fixture.payload,
+      fixture.otherCover, fixture.payload,
     ]));
     const notebook = page.getByRole('link', { name: 'Revised Notebook' });
     assert.ok(await isFocused(notebook), 'A revised Notebook keeps focus even when it moves');
@@ -250,7 +251,7 @@ try {
     await focus(page, 'Second cover', 'First cover');
     await page.evaluate(() => fixture.paintOutputs([
       { ...fixture.payload, title: 'Updated first cover', link: '/updated' },
-      fixture.page, fixture.file, fixture.otherCover,
+      fixture.page, fixture.otherCover,
     ]));
     const revised = page.getByRole('link', { name: 'Updated first cover' });
     assert.ok(await isFocused(revised), 'A cover stays focused when its label and link change');
@@ -258,19 +259,19 @@ try {
     await page.evaluate(() => {
       const { cover_root_id: _first, ...payload } = fixture.payload;
       const { cover_root_id: _second, ...other } = fixture.otherCover;
-      fixture.paintOutputs([fixture.file, { ...payload, title: 'Cover at the byte limit', link: '/updated' }, other, fixture.page]);
+      fixture.paintOutputs([fixture.file, { ...payload, title: 'Cover at the byte limit', link: '/updated' }, other]);
     });
     assert.ok(await isFocused(page.getByRole('link', { name: 'Cover at the byte limit' })),
       'Focus follows the same cover when a larger preview omits cover IDs');
     await page.evaluate(() => fixture.paintOutputs([
-      fixture.page, { ...fixture.payload, title: 'Cover with its ID again', link: '/updated' }, fixture.otherCover, fixture.file,
+      fixture.page, { ...fixture.payload, title: 'Cover with its ID again', link: '/updated' }, fixture.otherCover,
     ]));
     assert.ok(await isFocused(page.getByRole('link', { name: 'Cover with its ID again' })),
       'Focus follows the same cover when a smaller preview restores cover IDs');
     await page.evaluate(() => {
       fixture.later = { ...fixture.payload, cover_root_id: 'cover-three', title: 'Later cover', link: '/later' };
       fixture.paintOutputs([fixture.otherCover, { ...fixture.payload, title: 'Cover with its ID again', link: '/updated' },
-        fixture.later, fixture.file]);
+        fixture.later]);
     });
     await page.evaluate(() => {
       const { cover_root_id: _focused, ...focused } = fixture.payload;
@@ -316,11 +317,11 @@ try {
     await page.keyboard.press('Space');
     assert.equal(await today.getAttribute('aria-disabled'), 'true');
     assert.ok(await isFocused(today), 'Today keeps focus after returning to the current range');
-    const range = await page.locator('.agent-calendar-range').textContent();
+    const range = await page.locator('[data-agent-card-section=calendar] .agent-calendar-range').textContent();
     await page.keyboard.press('Tab');
     assert.ok(await isFocused(next));
     await page.keyboard.press('Enter');
-    assert.equal(await page.locator('.agent-calendar-range').textContent(), range);
+    assert.equal(await page.locator('[data-agent-card-section=calendar] .agent-calendar-range').textContent(), range);
     await previous.press('Enter');
     await next.press('Enter');
     assert.ok(await isFocused(next), 'Next keeps focus after reaching the current range');
