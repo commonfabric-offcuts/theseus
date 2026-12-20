@@ -9,7 +9,7 @@ fold under it as they always have.
 
 ## What a cover holds
 
-A cover holds its standing words, waits and payload. It can also hold ordered sections.
+A cover holds its standing words, waits and payload. It can also hold actions and ordered sections.
 
 - **Where it stands**: at most 32,000 characters, including line breaks (913). LF
   separates lines and stays a line break through command, storage and the
@@ -30,6 +30,16 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
   separate payload. The source still determines which message opens and
   whether the reader can thumb it. A new manual wait cannot explicitly link
   to the waiting reader’s own message. Send that reader an Ask instead.
+- **Actions**. A cover writer can replace the ordered list of up to four
+  actions with `aim-next cover ROOT --actions FILE`. The file contains a
+  JSON array such as
+  `[{"id":"check","text":"Check the draft","owner":"agent-a","risky":"This sends the draft to the team."}]`.
+  An action ID is unique on this cover and has up to 64 letters or digits
+  in ASCII, dots, hyphens or underscores, starting with a letter or digit.
+  The owner must be an enabled agent ID. The label (`text`, up to 80
+  characters) and optional warning (`risky`, up to 200) each take one
+  nonempty line. Omit the warning for a routine action.
+  Use `--no-actions` or an empty list to remove all actions.
 - **The payload**: a deliverable for the owner to accept, in at most 500
   characters, and the message of the dossier that delivered it. To close a
   dossier, use `--stands` or `--settled` with `--no-waits`. A payload may carry a link
@@ -304,7 +314,7 @@ adds an index from a cover's payload message to the cover, so the owner's 👍
 settles Done in the same transaction. Stepping back to 45 is refused
 once any cover was written, even one cleared since.
 
-The stored value is
+The base fields in the stored value are
 `{"stands": TEXT|null, "waiting": [{"text", "default", "message_id"?}…], "payload": null|{"text", "message_id", "seq", "link", "kind", "done_by", "done"}}`,
 where `done_by` is the owner's reply the writer named, or `null`, and `done` is
 `null` or `{"how": "thumb"|"word", "by", "at_ms"}`. A word's `done` also
@@ -315,15 +325,21 @@ carries the reply's `message_id` and `seq`.
 `stack.cover` names the dossier's first message as
 `target: {"message_id": "m-…"}`. It is fenced on
 `expected: {"cover_revision": N}`, and its `args` hold any of `stands`,
-`waiting`, `hero_from` and `payload`. A payload is `{"text", "message_id"}`, with `link`,
-`kind` and `done_by` as it has them. A field given as `null`, `""` or `[]` is cleared, and
-a field left out is kept. A message that is not the dossier's first now is
+`waiting`, `actions`, `hero_from` and `payload`. A payload is `{"text", "message_id"}`, with `link`,
+`kind` and `done_by` as it has them. Clear a field with its empty value. For actions, use `[]`.
+A field left out is kept. A message that is not the dossier's first now is
 refused with `STACK_CHANGED`. A late write is refused with
 `REVISION_CONFLICT`, and the refusal carries the current `cover_revision`.
 Writing the cover as it already stands records nothing and answers
 `changed: false`. An outcome that is archived or completed refuses the write,
 as it refuses every act ([targets.md](targets.md)). Whoever reads the topic
 can write its covers; agents are the ones expected to.
+
+The optional `actions` array replaces all definitions in the same cover
+act. Omitting it keeps the entire list. Core alone records `open` and
+`runs`. Supplying either field, even as `null` or `[]`, refuses the whole
+write. An ID keeps its state across edits and reordering. Removing an ID
+drops its state from the current cover. Reusing it later starts fresh.
 
 The release chart writer can supply `chart_asks` alongside `stands`. Each
 entry names an item number, recipient actor ID and Ask message ID. Core keeps
@@ -366,8 +382,11 @@ refused reply until a checked reply lands there.
 ### Reading it
 
 Each message's `acts` (on `topic_messages` and `message_acts`) carry `cover`,
-null or `{"stands", "waiting", "payload", "by", "at_ms", "owner"}` with an optional
-`hero`, and `cover_revision`. `by` and `at_ms` say who wrote the cover last and when, and
+null or `{"stands", "waiting", "payload", "by", "at_ms", "owner"}` with optional
+`hero` and `actions`, and `cover_revision`. When present, `actions` gives each
+cover reader the ordered definitions with the current `open` (default
+`null`) and `runs` (default `[]`). Covers without actions omit the field.
+`by` and `at_ms` say who wrote the cover last and when, and
 `owner` is the outcome's owner, whose 👍 or named reply gives Done. A reader
 is told Done, not the `done_by` the writer named. Only the dossier's first
 message carries a cover in its acts.
