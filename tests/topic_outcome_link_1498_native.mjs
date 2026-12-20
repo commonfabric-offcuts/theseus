@@ -99,7 +99,8 @@ try {
         await link.focus();
         assert.ok(await link.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle === 'solid'));
         await shot(page, long ? 'long-focus' : 'focus');
-        const sameDocument = await page.evaluate(() => performance.timeOrigin);
+        const marker = randomUUID();
+        await page.evaluate(value => { document.outcomeLinkTest = value; }, marker);
         if (long) {
           await page.keyboard.press('Enter');
         } else {
@@ -141,7 +142,7 @@ try {
           else await link.click();
         }
         await land(page, workspace, title);
-        assert.equal(await page.evaluate(() => performance.timeOrigin), sameDocument);
+        assert.equal(await page.evaluate(() => document.outcomeLinkTest), marker);
         await page.close();
       }
       for (const [query, selector, hidden, words] of [
