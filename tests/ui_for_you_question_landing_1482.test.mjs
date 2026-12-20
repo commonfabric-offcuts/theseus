@@ -17,6 +17,7 @@ function fixture({ row = true, visible = true, projected = 'ask', resident = tru
   const calls = [];
   const target = (name, shown) => ({
     dataset: { id: projected }, getClientRects: () => shown ? [{}] : [],
+    getBoundingClientRect: () => ({ top: 570, bottom: 900 }),
     focus: () => calls.push('focus ' + name), classList: { add: () => calls.push('light ' + name) },
     name,
   });
@@ -45,14 +46,14 @@ function fixture({ row = true, visible = true, projected = 'ask', resident = tru
     opened: node => node, reveal: (node, options) => { calls.push(['open', options]); return node; },
     revealLanding: node => calls.push('reveal ' + node.name),
     rememberListAnchor: landing => calls.push(['anchor', landing]),
-    keepListAnchor: paint => paint(),
+    feedViewportTop: () => 48, window: {}, innerHeight: 850,
     openSource: source => { calls.push(['reader', source.id]); return true; },
     matchMedia: () => ({ matches: false }), setTimeout() {},
   };
-  const [land, header, move] = run(handlers + `
-    return [landOnMessage, () => holdFeedHeader(() => {}, true), () => windowReadSerial++];`, env);
+  const [land, settle, move] = run(handlers + `
+    return [landOnMessage, () => settleFeedAddress(), () => windowReadSerial++];`, env);
   const source = { topic_id: 'topic', seq: 4, source_ref: { kind: 'message', id: 'ask' }, dossier: { root_id: 'root' } };
-  return { calls, header, move, document, jump: () => land('ask', { source, exact: true, question: true }) };
+  return { calls, settle, move, document, jump: () => land('ask', { source, exact: true, question: true }) };
 }
 
 test('1482 a visible cover question receives the only reveal and the final anchor, twice', async () => {
@@ -63,15 +64,19 @@ test('1482 a visible cover question receives the only reveal and the final ancho
   }
 });
 
-test('1482 a late Feed header preserves the question until another gesture or focus change', async () => {
+test('1482 late layout preserves the question until another gesture or focus change', async () => {
   for (const release of [f => f.move(), f => { f.document.activeElement = null; }]) {
     const f = fixture();
     await f.jump();
     f.calls.length = 0;
-    f.header();
+    f.settle();
     assert.deepEqual(f.calls.splice(0), ['reveal cover', ['anchor', true]]);
+    f.document.activeElement.getBoundingClientRect = () => ({ top: 100, bottom: 300 });
+    f.settle();
+    assert.deepEqual(f.calls, []);
+    f.document.activeElement.getBoundingClientRect = () => ({ top: 570, bottom: 900 });
     release(f);
-    f.header();
+    f.settle();
     assert.deepEqual(f.calls, []);
   }
 });

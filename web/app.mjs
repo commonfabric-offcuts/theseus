@@ -3365,6 +3365,7 @@ function watchListAnchor() {
   const sizes = new ResizeObserver(() => {
     interaction.settle();
     observedLayout();
+    settleFeedAddress();
   });
   sizes.observe(main);
   sizes.observe(list);
@@ -4781,7 +4782,7 @@ function registerOneDossierWorkflow(view) {
     hold: paint => {
       const bounds = view.feedHost.getBoundingClientRect();
       const holdHeader = topicHeaderInView() || bounds.height > 0 && bounds.top >= 0 && bounds.top < innerHeight;
-      holdFeedHeader(paint, holdHeader);
+      keepListAnchor(paint, null, { incoming: true, holdHeader });
     },
     openDock: opener => openDossiers.open(openDossiers.heading, opener),
     pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
@@ -5371,17 +5372,17 @@ function landOn(id, { full = false, waiting = false, question = false, windowOnl
 let landingSerial = 0;
 const waitingLights = new WeakMap();
 const feedAddresses = new WeakMap();
-// Pins and the Wheelhouse can fill above the Feed after a link lands.
-// Keep its focused destination visible until the reader takes over.
-function holdFeedHeader(paint, holdHeader) {
+// The header can fill or a folded card can grow after a link lands.
+// Keep the focused destination visible until the reader takes over.
+function settleFeedAddress() {
   const target = document.activeElement, address = feedAddresses.get(target);
-  const result = keepListAnchor(paint, null, { incoming: true, holdHeader });
-  if (address && address.serial === landingSerial && address.windowRequest === windowReadSerial &&
-      !retired && !topicUnavailable && target === document.activeElement && target.getClientRects().length) {
-    revealLanding(target);
-    rememberListAnchor(true);
-  }
-  return result;
+  if (!address || address.serial !== landingSerial || address.windowRequest !== windowReadSerial ||
+      retired || topicUnavailable || !target.getClientRects().length) return;
+  const box = target.getBoundingClientRect(), viewport = window.visualViewport;
+  const bottom = viewport ? viewport.offsetTop + viewport.height : innerHeight;
+  if (box.top >= feedViewportTop() - 1 && box.bottom <= bottom + 1) return;
+  revealLanding(target);
+  rememberListAnchor(true);
 }
 function lightWaitingCard(card) {
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -12481,7 +12482,7 @@ async function initialize() {
       hold: paint => {
         const bounds = $('topic-pins').getBoundingClientRect();
         const holdHeader = bounds.height > 0 && bounds.top >= 0 && bounds.top < innerHeight;
-        return holdFeedHeader(paint, holdHeader);
+        return keepListAnchor(paint, null, { incoming: true, holdHeader });
       },
       center: (root, still) => singleDossier?.enabled ? openSingleDossier(root, { restore: false, focus: false, still, fromPins: true }) : false,
     });

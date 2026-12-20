@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [out, engine = 'chromium', filter = ''] = process.argv.slice(2);
+const [out, engine = 'chromium', filter = '', gestures] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -161,6 +161,34 @@ try {
         }
         if (scenario === 'exchange') check(final.booked === 'true', 'exchange still closed');
         if (scenario === 'record') check(final.record === 'true', 'Record still closed');
+        if (gestures === '--scroll' && scenario === 'exchange' && from === 'same' && (!phone || engine === 'chromium')) {
+          // Scroll away while the question retains focus. A later layout
+          // change below it must not pull it back into view.
+          if (phone) {
+            const client = await page.context().newCDPSession(page);
+            const touch = (type, y) => client.send('Input.dispatchTouchEvent', {
+              type, touchPoints: y ? [{ x: 175, y }] : [],
+            });
+            await touch('touchStart', 180);
+            for (const y of [215, 265, 315, 365, 415, 465]) await touch('touchMove', y);
+            await page.waitForTimeout(150);
+            await touch('touchEnd');
+            await client.detach();
+          } else {
+            await page.mouse.move(560, 350);
+            await page.mouse.wheel(0, -300);
+          }
+          await page.waitForFunction(y => scrollY < y - 120, final.y);
+          await page.waitForTimeout(300);
+          const moved = await snapshot();
+          await section.evaluate(el => { el.style.paddingBottom = '140px'; });
+          await page.waitForTimeout(300);
+          const settled = await snapshot();
+          report.checks.at(-1).scroll = { moved, settled };
+          check(moved.bottom > moved.viewport + 80 && settled.bottom > settled.viewport + 80,
+            'resize took over the reader’s scroll');
+          check(settled.focused === 'card', 'scroll unexpectedly changed focus');
+        }
         console.log(label, JSON.stringify({ before, first, final, requests }));
       } catch (error) {
         report.failures.push(label + ' ' + error.message);
