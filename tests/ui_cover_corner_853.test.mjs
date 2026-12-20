@@ -44,11 +44,9 @@ test('sheets put the existing refresh beside the revision in the footer without 
     assert.equal(refresh.parent, footer.querySelector('.cover-footer-meta'));
     assert.equal(refresh.parent.children[0], footer.querySelector('.cover-revision-line'));
     assert.equal(refresh.parent.children[1], refresh);
-    const lines = sheet.querySelectorAll('.cover-line');
-    assert.equal(sheet.querySelectorAll('.cover-heading').length, 1);
-    assert.equal(sheet.querySelector('.cover-lead-empty')?.text, extra.stands ? undefined : 'not written yet');
-    assert.equal(sheet.children.length, lines.length + 1);
-    assert.equal(sheet.children.at(-1), footer);
+    assert.equal(sheet.querySelectorAll('.cover-heading').length, extra.stands ? 1 : 0);
+    assert.equal(sheet.querySelector('.cover-lead-empty'), null);
+    assert.equal(sheet.querySelector('.cover-deep-body').children.at(-1), footer);
     assert.equal(refresh.querySelector('.cover-refresh-glyph').tag, 'button');
     assert.equal(refresh.querySelector('.cover-refresh-status').parent, refresh);
   }
@@ -83,7 +81,7 @@ test('a projected met wait leaves the block, keeps its source, and retains the o
   assert.match(row.querySelector('.cover-wait-reply').href, /message=source/);
   assert.equal(coverSheet(doc, updated, context, sheet), sheet);
   assert.equal(sheet.querySelector('.cover-reader-waits').querySelector('.cover-wait'), other);
-  assert.equal(sheet.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  assert.equal(sheet.querySelector('.cover-wait-block-title'), null);
   const met = sheet.querySelector('.cover-wait-met');
   assert.equal(met.querySelector('.pill-words').text, 'Met');
   assert.match(met.href, /message=source/);
@@ -95,7 +93,8 @@ test('a projected met wait leaves the block, keeps its source, and retains the o
   assert.equal(pending.querySelector('.pill-words').text, 'waits on you');
   assert.match(pending.href, /message=other/);
   coverSheet(doc, base, context, sheet);
-  assert.equal(sheet.querySelector('.cover-wait-block-title').text, 'Waits on you · 2');
+  assert.equal(sheet.querySelector('.cover-wait-block-title'), null);
+  assert.equal(sheet.querySelector('.cover-reader-waits').children.length, 2);
   assert.equal(sheet.querySelectorAll('.cover-wait')[1], other);
 });
 
