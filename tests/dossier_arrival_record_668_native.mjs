@@ -178,9 +178,9 @@ try {
       await guard('editor', async id => {
         await preview(id).click({ button: 'right' });
         await press(page.getByRole('menuitem', { name: 'Edit', exact: true }));
-        await card(id).locator('textarea.message-edit-field').waitFor();
-      }, id => card(id).locator('textarea.message-edit-field').isVisible(), async id => {
-        await card(id).locator('textarea.message-edit-field').press('Escape');
+        await card(id).locator('.message-edit-in-card .message-edit-field').waitFor();
+      }, id => card(id).locator('.message-edit-in-card .message-edit-field').isVisible(), async id => {
+        await card(id).locator('.message-edit-in-card .message-edit-field').press('Escape');
       });
       const replyField = id => page.locator(`[id="reply-${id}-writing-body"]`);
       await guard('reply composer', async id => {

@@ -91,8 +91,8 @@ async function check({ origin, actor, agent }, width, look) {
     const card = page.locator('#messages .message-card[data-id="' + id + '"]');
     const foldedWords = card.locator('.folded-words');
     const preview = card.locator(':scope > .message-preview');
-    const field = card.locator('.message-edit-in-card textarea');
-    const save = card.getByRole('button', { name: 'Save the edit' });
+    const field = card.locator('.message-edit-in-card .message-edit-field');
+    const save = card.getByRole('button', { name: 'Done' });
     const cancel = card.getByRole('button', { name: 'Cancel' });
 
     const openEdit = async words => {
@@ -107,7 +107,7 @@ async function check({ origin, actor, agent }, width, look) {
     await foldedWords.or(preview).filter({ visible: true }).first().waitFor();
     const sentFolded = await foldedWords.isVisible();
     await openEdit(sentFolded ? foldedWords : preview);
-    assert.equal(await field.inputValue(), original);
+    assert.equal(await field.evaluate(el => el.value), original);
     await field.fill('Text that stays after Escape');
     await field.press('Escape');
     await field.waitFor({ state: 'detached' });
@@ -121,7 +121,7 @@ async function check({ origin, actor, agent }, width, look) {
       await foldedWords.waitFor();
     }
     await openEdit(foldedWords);
-    assert.equal(await field.inputValue(), 'Text that stays after Escape');
+    assert.equal(await field.evaluate(el => el.value), 'Text that stays after Escape');
     if (width === 390) {
       assert.ok((await save.boundingBox()).height >= 44);
       assert.ok((await cancel.boundingBox()).height >= 44);
@@ -158,7 +158,7 @@ async function check({ origin, actor, agent }, width, look) {
     await field.waitFor({ state: 'detached' });
     assert.equal(await card.evaluate(node => node === document.activeElement), true);
     await openEdit(preview);
-    assert.equal(await field.inputValue(), 'Text that stays after Cancel');
+    assert.equal(await field.evaluate(el => el.value), 'Text that stays after Cancel');
     await field.press('Escape');
     await field.waitFor({ state: 'detached' });
     assert.equal((await source()).revision, 3);
@@ -194,7 +194,7 @@ async function check({ origin, actor, agent }, width, look) {
     const visibleWords = foldedWords.or(preview).filter({ visible: true }).first();
     await openEdit(visibleWords);
     await field.fill('Keep this draft when I move on.');
-    await card.getByText('Kept', { exact: true }).waitFor();
+    await card.getByText('Editing in place · saved as you type', { exact: true }).waitFor();
     await field.press('Escape');
     await field.waitFor({ state: 'detached' });
 
@@ -218,7 +218,7 @@ async function check({ origin, actor, agent }, width, look) {
     assert.equal((await (await releasedSession).json()).status, 'committed', 'the abandoned edit releases its session');
 
     await openEdit(visibleWords);
-    assert.equal(await field.inputValue(), 'Keep this draft when I move on.', 'abandoning a delayed edit keeps the confirmed draft');
+    assert.equal(await field.evaluate(el => el.value), 'Keep this draft when I move on.', 'abandoning a delayed edit keeps the confirmed draft');
     await field.fill('A change saved while another reply is open.');
     const saveHeld = await holdCommand(page, 'message.edit');
     try {
