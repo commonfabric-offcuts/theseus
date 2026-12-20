@@ -1188,7 +1188,7 @@ MESSAGE_READS = {
                                     "refresh and edit watch metadata, and public reply identity after linked answer "
                                     "removal, with no private message words returned", 17),
     "aim_next/operation_records.py": ("generated Run identity, addressees and parent only, after the caller checked "
-                                      "message access for an edit or update, or visible reply context in Conversation", 1),
+                                      "message access for an edit, update or answer link, or visible reply context in Conversation", 1),
     "aim_next/message_edit.py": ("one message's words, a revision of them or every revision, and its attachments, each read for a message "
                                  "the caller reached through _message_access; the horizon the version 41 step sets, a number; the stored "
                                  "quotes of messages whose marked words an answer already carries, read only to record what was handed; "

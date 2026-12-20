@@ -353,3 +353,18 @@ class CoverRuns(CoverCase):
             self.assertNotIn("owner_posts", self.store.view("owner", "health", {}))
             self.assertEqual(self.sql("SELECT closed FROM health_watches WHERE source_id=? AND agent_id='agent-a'",
                                       (self.root,)), [(1,)])
+
+    def test_generated_run_cannot_be_linked_as_an_answer_in_another_dossier(self):
+        deadline = self.health_ask()
+        source = self.target
+        self.root = self.post("Another dossier.")
+        self.target = {"message_id": self.root}
+        self.committed(self.cover(self.root, {"actions": [SEND]}))
+        run = self.committed(self.press("send", actor="agent-a"))["run_message_id"]
+        self.rejected(self.command("message.answered_in", {"answer_id": run}, source, actor="agent-a"),
+                      "INVALID_ARGUMENT")
+        with patch("aim_next.delivery._now_ms", return_value=deadline):
+            self.assertIn("owner_posts", self.store.view("owner", "health", {}))
+            reply = self.post("Checked and sent", actor="agent-b", reply_to=run)
+            self.committed(self.command("message.answered_in", {"answer_id": reply}, source, actor="agent-a"))
+            self.assertNotIn("owner_posts", self.store.view("owner", "health", {}))
