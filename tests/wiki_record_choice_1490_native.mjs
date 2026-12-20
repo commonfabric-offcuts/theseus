@@ -80,7 +80,7 @@ try {
   const selected = await submit(choice(question), 'message.choose');
   assert.equal(selected.result.message_id, askId);
   assert.equal(selected.result.wiki_record.facts[0].fact_id, review.first.fact_id);
-  const notice = page.locator('.kept-dossier-toast').filter({ hasText: label });
+  const notice = page.locator('.kept-dossier-toast').filter({ hasText: label + ' › Ferries' });
   const undo = notice.getByRole('button', { name: 'Undo', exact: true });
   await undo.waitFor();
   const saved = report.saved = await state();
@@ -88,11 +88,38 @@ try {
   assert.deepEqual(saved.pages.Ferries.map(f => f.fact_id), [review.first.fact_id]);
   await capture('recorded');
   await submit(undo, 'knowledge.record_undo');
-  await page.getByText('Returned 1 fact to Proposed', { exact: true }).waitFor();
+  const reopened = page.locator('#messages .dossier-cover').getByRole('group', { name: question, exact: true });
+  const restoredLine = reopened.getByText('Undone · back in Proposed', { exact: true });
+  await restoredLine.waitFor();
+  assert.equal(await choice(question).isEnabled(), true);
+  assert.equal(await page.getByText(/^✓ Recorded in Travel Accounts/).count(), 0);
   const restored = report.restored = await state();
   assert.deepEqual(restored.proposed.sort(), report.protected.proposed);
   assert.equal(restored.pages.Ferries, undefined);
   await capture('undone');
+
+  // The same Ask can be used again after Undo, including after a fresh read.
+  await visit();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const phone = page.locator('#messages .dossier-cover').getByRole('group', { name: question, exact: true });
+  const phoneLine = phone.getByText('Undone · back in Proposed', { exact: true });
+  await phoneLine.waitFor();
+  const again = await submit(choice(question), 'message.choose');
+  assert.equal(again.result.message_id, askId);
+  assert.notEqual(again.result.choice.reply_id, selected.result.choice.reply_id);
+  assert.deepEqual((await state()).proposed, [review.second.fact_id]);
+  const phoneUndo = page.locator('.kept-dossier-toast').filter({ hasText: label + ' › Ferries' })
+    .getByRole('button', { name: 'Undo', exact: true });
+  await phoneUndo.waitFor();
+  assert.ok(await page.locator('.wiki-record-notice [role="status"]').evaluate(node =>
+    node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight), 'Phone shows the full page name');
+  await capture('recorded-390');
+  await submit(phoneUndo, 'knowledge.record_undo');
+  await phoneLine.waitFor();
+  assert.equal(await choice(question).isEnabled(), true);
+  assert.equal(await page.getByText(/^✓ Recorded in Travel Accounts/).count(), 0);
+  assert.deepEqual((await state()).proposed.sort(), report.protected.proposed);
+  await capture('undone-390');
 
   await visit();
   const refusal = await submit(choice(stale), 'message.choose', 'rejected');

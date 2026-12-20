@@ -171,6 +171,10 @@ class RecordChoiceCase(ReaderCase):
     def test_owner_citation_does_not_record_quoted_or_held_words(self):
         quote = self.post("> " + self.words, "owner")
         self.assertEqual(self.offer(quote)["state"], "proposed")
+        embedded = "A traveler guessed\n  > " + self.words
+        offered = self.offer(self.post(embedded, "owner"), words=embedded,
+                             placement=dict(self.placement, value="Friday"))
+        self.assertEqual(offered["state"], "proposed")
         self.committed(self.command("message.edit_open", {"holder": "h-owner"}, {"message_id": self.owner}))
         self.assertEqual(self.offer(self.owner)["state"], "proposed")
 
@@ -182,11 +186,38 @@ class RecordChoiceCase(ReaderCase):
             choice = self.committed(self.choose(ask, 1, op=operation))
             self.assertEqual(self.committed(self.choose(ask, 1, op=operation)), choice)
             self.assertEqual(choice["wiki_record"]["facts"][0]["fact_id"], fact)
+            self.assertEqual(choice["wiki_record"]["page_name"], "Station")
             self.assertEqual(self.sql("SELECT body FROM messages WHERE reply_to=?", (ask,)), [(label,)])
             self.check_page(fact)
-            self.committed(self.undo(operation))
+            undone = self.committed(self.undo(operation))
+            reply = choice["choice"]["reply_id"]
+            self.assertEqual(undone["reopened"]["message_id"], reply)
+            self.assertEqual(self.sql("SELECT kind FROM message_removals WHERE message_id=?", (reply,)), [("retracted",)])
             self.assertIn(fact, self.proposed())
-            self.rejected(self.choose(ask, 1), "QUESTION_NOT_WAITING")
+            self.assertEqual(self.sql("SELECT active FROM ask_cover_links WHERE ask_id=?", (ask,)), [(1,)])
+            again = self.committed(self.choose(ask, 1))
+            self.assertNotEqual(again["choice"]["reply_id"], reply)
+            self.check_page(fact)
+            self.rejected(self.undo(operation), "REVISION_CONFLICT")
+
+    def test_undo_cannot_retract_an_edited_reply_or_partially_restore_the_offer(self):
+        fact = self.offer()["fact_id"]
+        ask = self.ask(fact)
+        reply = self.committed(self.choose(ask, op="edit-original"))["choice"]["reply_id"]
+        self.committed(self.command("message.edit", {"body": "I changed my mind."},
+                                    {"message_id": reply}, {"message_revision": 1}))
+        self.rejected(self.undo("edit-original"), "FACT_STATE")
+        self.assertFalse(self.sql("SELECT 1 FROM message_removals WHERE message_id=?", (reply,)))
+        self.check_page(fact)
+
+    def test_undo_fails_if_another_answer_keeps_the_ask_closed(self):
+        fact = self.offer()["fact_id"]
+        ask = self.ask(fact)
+        reply = self.committed(self.choose(ask, op="answered"))["choice"]["reply_id"]
+        self.committed(self.command("message.post", {"body": "Also keep this.", "reply_to": ask}, self.topic))
+        self.rejected(self.undo("answered"), "FACT_STATE")
+        self.assertFalse(self.sql("SELECT 1 FROM message_removals WHERE message_id=?", (reply,)))
+        self.check_page(fact)
 
     def test_stale_revision_even_after_undo_does_not_send_a_choice(self):
         fact = self.offer()["fact_id"]

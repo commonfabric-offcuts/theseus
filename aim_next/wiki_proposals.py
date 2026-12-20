@@ -371,7 +371,7 @@ class WikiProposals:
             ).fetchone():
                 return False
             statement = current_words(db, ref, plain=True)[0].strip()
-            if (statement.startswith(">") or text.strip() != statement
+            if (text.strip() != statement or any(line.lstrip().startswith(">") for line in statement.splitlines())
                     or (value is not None and value.strip() not in statement)):
                 return False
         return True
@@ -682,7 +682,11 @@ class WikiProposals:
             raise Refusal("FACT_STATE", "The Wiki proposal changed. Review it in Proposed.")
         selection = [{"fact_id": action["fact_id"], "fact_revision": action["fact_revision"]}]
         batch, changes = self._record_proposed(db, actor, envelope, wiki, selection)
-        return dict(batch, wiki_name=wiki["name"]), changes
+        page = db.execute("SELECT p.name FROM knowledge_facts f JOIN knowledge_pages p ON p.id=f.about "
+                          "WHERE f.id=? AND f.state='current'", (action["fact_id"],)).fetchone()
+        if not page:
+            raise Refusal("PAGE_STATE", "The proposed fact needs a page")
+        return dict(batch, wiki_name=wiki["name"], page_name=page["name"]), changes
 
     @staticmethod
     def _next_proposal_position(db, wiki):
@@ -838,7 +842,8 @@ class WikiProposals:
                          (actor, forward_id)).fetchone()
         receipt = json.loads(row["outcome"]) if row else {}
         forward = receipt.get("result") or {}
-        if row and row["kind"] == "message.choose":
+        choice = forward if row and row["kind"] == "message.choose" else None
+        if choice:
             forward = forward.get("wiki_record") or {}
         if receipt.get("status") != "committed" or forward.get("wiki_id") != wiki["id"]:
             raise Refusal("FORBIDDEN", "No committed Record batch of yours in this Wiki")
@@ -929,7 +934,12 @@ class WikiProposals:
             self._signal_knowledge_topic(db, topic)
         for page_id in sorted(changed_pages):
             self._signal_wiki_page(db, page_id, wiki["workspace_id"])
-        return {"wiki_id": wiki["id"], "undo_of": forward_id}, affected
+        result = {"wiki_id": wiki["id"], "undo_of": forward_id}
+        if choice:
+            reopened, changes = self._undo_record_choice(db, actor, envelope, choice, forward["facts"][0])
+            result["reopened"] = reopened
+            affected.extend(changes)
+        return result, affected
 
     def _command_knowledge_dismiss_proposed(self, db, actor, envelope):
         return self._decide_proposal(db, actor, envelope, dismiss=True)

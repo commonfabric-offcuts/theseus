@@ -135,11 +135,15 @@ export class AskChoices {
       } else if (saved.status !== 'committed') {
         showDossierUndo(doc, saved.error?.message || 'Could not undo recording.', null, undefined, undefined, { tone: 'trouble' });
       } else {
+        this.removeReply(receipt.result.choice.reply_id);
         this.refresh(request.target.message_id);
-        showDossierUndo(doc, 'Returned 1 fact to Proposed', null, undefined, undefined, { tone: 'done' });
+        showDossierUndo(doc, 'Undone · back in Proposed', null, undefined, undefined, { tone: 'done' });
       }
     };
-    showDossierUndo(doc, 'Recorded in ' + batch.wiki_name, undo, undefined, 'Undo');
+    const destination = [batch.wiki_name, batch.page_name].filter(Boolean).join(' › ');
+    showDossierUndo(doc, 'Recorded in ' + destination, undo, undefined, 'Undo', {
+      onNotice: notice => notice.classList.add('wiki-record-notice'),
+    });
   }
   async choose(row, ordinal, changed, group, answered, committed) {
     const key = keyOf(row), previous = this.state(row), doc = group?.ownerDocument;
@@ -775,7 +779,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     else if (Number.isSafeInteger(answer.at_ms)) attribution.append(' · ', timeNode(answer.at_ms, doc));
     group.append(attribution);
   } else {
-    const detail = [edited ? 'Edited after asking. Reply in words.' : '',
+    const detail = [row.record_undone ? 'Undone · back in Proposed' : '',
+      edited ? 'Edited after asking. Reply in words.' : '',
       row.default == null ? 'No default promised' : showLiteralDefault && defaultOrdinal < 0 ? 'Default: ' + row.default : '',
       showReason && row.reason].filter(Boolean);
     if (detail.length) group.append(text(doc, detail.join(' · '), 'ask-choice-detail'));

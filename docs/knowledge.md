@@ -997,7 +997,10 @@ Core binds one fact revision and one option when the Ask is sent.
 An addressed person choosing that option uses `message.choose`. It records
 the proposal and sends the reply together. Its `wiki_record` result contains
 the Record batch. Undo with the same person's choice operation ID restores
-the proposal. A stale, dismissed or already recorded offer cannot send a
+the proposal, retracts the generated reply and reopens that person's question
+at the restored revision. If the answer or question changed, Undo refuses
+the entire operation. Other Asks retain their original revisions.
+A stale, dismissed or already recorded offer cannot send a
 success reply. Choosing a different option leaves the proposal alone.
 Ordinary replies, thumbs and untagged choices do not record facts.
 
