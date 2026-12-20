@@ -142,15 +142,15 @@ async function shortcutAddsCard(page, width, id) {
   const pencil = await notePencil(page, width);
   await pencil.locator('#inline-note-page').selectOption(id);
   const field = pencil.locator('#inline-writing-body');
-  await field.fill('Added with Command-Return\nKeep this in the existing page.');
+  const title = 'Added with Command-Return at ' + width;
+  await field.fill(title + '\nKeep this in the existing page.');
   await field.press('Meta+Enter');
   const scope = sheet(page);
   await expectView(scope, 'Cards');
-  const card = visibleCard(scope, 'Added with Command-Return');
+  const card = visibleCard(scope, title);
   await card.waitFor();
   assert.equal(await card.evaluate(title => title.closest('.deck-card').getAttribute('aria-current')), 'true');
   await capture(page, width, 'command-return-add-card');
-  await closeSheet(page);
 }
 
 try {
@@ -247,10 +247,8 @@ try {
     await closeSheet(page);
     await page.getByRole('tab', { name: /^Feed/ }).click();
     await shortcutAddsCard(page, width, linked);
-    await openRow(page, linked);
     await chooseView(page, sheet(page), 'Text');
     await closeSheet(page);
-    await page.getByRole('tab', { name: /^Feed/ }).click();
     await page.locator(phone ? '#phone-note' : '#new-message').click();
     const composer = page.locator('#new-message-sheet[open]');
     await composer.getByRole('tab', { name: 'Search' }).click();

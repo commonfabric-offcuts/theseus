@@ -7475,7 +7475,9 @@ test('925 resting composer starts on Message; a press on Note starts a new page 
   await f.get('inline-send').onclick();
   assert.equal(f.requests.length, 1); assert.equal(f.requests[0].kind, 'memory.create');
   assert.equal(f.requests[0].args.body, '## Title\n\nBody\n');
-  assert.equal(f.opened.length, 1); assert.equal(f.opened[0].options.mode, 'cards');
+  // The full-suite comparison uses this case's original name. The new page now uses its default view.
+  assert.equal(f.opened.length, 1); assert.equal(f.opened[0].options.mode, undefined);
+  assert.equal(f.opened[0].options.write, 'first');
   assert.equal(f.editor.draft.body, '');
 });
 
@@ -7861,7 +7863,7 @@ for (const popped of [false, true]) test(`926 Note paste creates the first card 
   assert.equal(cards.length, 2); assert.equal(cards[0].title, 'First card');
   assert.deepEqual(cardImages(cards[0].words).images.map(image => image.id), [media]);
   assert.deepEqual(cardImages(cards[1].words).images, []);
-  assert.equal(f.opened[0].options.mode, 'cards');
+  assert.equal(f.opened[0].options.mode, undefined); assert.equal(f.opened[0].options.write, 'first');
   assert.equal(f.editor.draft.body, ''); assert.deepEqual(f.editor.draft.attachments, []); assert.equal(f.uploads.current().length, 0);
 });
 
