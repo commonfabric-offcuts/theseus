@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { configureCoverActions, coverSheet, coverKey } from '../web/dossier-cover.mjs';
 import { runServices } from '../web/cover-actions.mjs';
+import { returnIntent } from '../web/pane-keys.mjs';
 import { clock } from '../web/times.mjs';
 
 const hour = 3600000, now = 1797700000000;
@@ -14,6 +15,15 @@ const completion = (outcome, at_ms, id = 1) => ({ outcome, at_ms, run_message_id
   reply_message_id: 'm-reply-' + id, reply_source: { kind: 'message', id: 'm-reply-' + id } });
 const source = (body, id = 1) => ({ body, topic_id: ctx.topicId, source_ref: { kind: 'message', id: 'm-reply-' + id } });
 const press = node => node.onclick({ stopPropagation() {} });
+
+test('Return belongs to the focused Run control or link even if pinned outside the feed', () => {
+  for (const selector of ['.cover-actions button', '.cover-actions a[href]']) {
+    const target = { matches: query => query.split(', ').includes(selector), closest: () => null };
+    const doc = { activeElement: target, querySelector: () => null };
+    const feed = { contains: () => false };
+    assert.equal(returnIntent({ key: 'Enter', target }, doc, feed, undefined, false), null);
+  }
+});
 
 function setup(t, options = {}) {
   const requests = [], ticks = new Map(), doc = miniDocument();

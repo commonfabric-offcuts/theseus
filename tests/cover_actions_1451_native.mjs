@@ -72,8 +72,10 @@ async function exercise(context, key, topic, phone, origin, reader, data) {
   const sheet = locator(page), row = sheet.locator('.cover-action'), run = row.locator('.cover-action-run');
   const phase = (name, card = sheet) => card.locator('.cover-action[data-phase="' + name + '"]').waitFor();
   const press = node => phone ? node.tap() : node.click();
-  const contrast = async node => {
-    const ratio = await node.evaluate(target => {
+  const contrast = async selector => {
+    // Resolve and measure in one browser turn, even during a live reply update.
+    const ratio = await page.evaluate(({ root, selector }) => {
+      const target = document.querySelector('#messages .reply-stack[data-stack="' + root + '"] > .dossier-cover .cover-action ' + selector);
       // Composite the translucent row over the actual cover panel in both looks.
       const ctx = document.createElement('canvas').getContext('2d');
       const luminance = () => {
@@ -90,7 +92,7 @@ async function exercise(context, key, topic, phone, origin, reader, data) {
       ctx.fillRect(0, 0, 1, 1);
       const ink = luminance();
       return (Math.max(ink, back) + .05) / (Math.min(ink, back) + .05);
-    });
+    }, { root, selector });
     assert.ok(ratio >= 4.5, 'Text contrast ' + ratio);
     return ratio;
   };
@@ -163,7 +165,7 @@ async function exercise(context, key, topic, phone, origin, reader, data) {
     await phase('confirm');
     assert.ok(await run.evaluate(b => b === document.activeElement && b.matches(':focus-visible') && getComputedStyle(b).outlineStyle !== 'none'));
     await shot('confirm-focus');
-    record.confirmContrast = await contrast(run);
+    record.confirmContrast = await contrast('.cover-action-run');
     const read = await context.newPage(), readSheet = locator(read);
     track(read);
     await launch(read, reader.origin);
@@ -201,7 +203,7 @@ async function exercise(context, key, topic, phone, origin, reader, data) {
     await phase('failed');
     await phase('failed', readSheet);
     await shot('failed');
-    record.failedContrast = await contrast(row.locator('.cover-action-failed'));
+    record.failedContrast = await contrast('.cover-action-failed');
     await press(row.locator('.cover-action-why'));
     await row.locator('.cover-action-detail .cover-action-reply strong').waitFor();
     assert.match(await row.innerText(), /needs a new sign/);

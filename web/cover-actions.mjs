@@ -143,7 +143,8 @@ function createRow(doc) {
     const phase = busy ? 'sending' : confirming ? 'confirm' : state;
     const owner = ctx.nameOf(action.owner);
     const active = doc.activeElement;
-    const key = JSON.stringify([phase, action, write, owner, expanded, runReplyKey(value, services)]);
+    const showingReply = phase === 'done' || (phase === 'failed' && expanded);
+    const key = JSON.stringify([phase, action, write, owner, expanded, showingReply && runReplyKey(value, services)]);
     row.dataset.phase = phase;
     if (key !== painted) {
       painted = key;
