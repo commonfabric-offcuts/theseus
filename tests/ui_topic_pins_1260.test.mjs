@@ -370,7 +370,7 @@ test('only visible local panels restore once per pin, separately by kind, device
     return { rows: [...pins.rows.values()], calls, pins };
   };
   const { pins, rows } = await open();
-  assert.equal(store.reads.length, 3);
+  assert.equal(store.reads.length, 4);
   const [dossier, reply, , , cover] = rows;
   await cover.button.onclick();
   assert.equal(store.saved.size, 1);
@@ -378,7 +378,7 @@ test('only visible local panels restore once per pin, separately by kind, device
   assert.equal(store.saved.size, 2);
   assert.equal(dossier.panel.hidden, true);
   await pins.refresh();
-  assert.equal(store.reads.length, 3, 'arrivals do not reread existing preferences');
+  assert.equal(store.reads.length, 4, 'arrivals do not reread existing preferences');
   const restored = await open();
   const [d, r, , , c] = restored.rows;
   assert.deepEqual([c, d, r].map(row => row.panel.hidden), [false, true, false]);
@@ -489,4 +489,42 @@ test('denied storage leaves native pin toggles usable in memory', async t => {
   assert.equal(row.panel.hidden, false);
   await row.button.onclick();
   assert.equal(row.panel.hidden, true);
+});
+
+test('pin updates preserve accessible reply counts and notify card menus after refresh and disposal', async t => {
+  const f = setup(t, [source('reply', { kind: 'message', root_id: 'root' })]);
+  const snapshots = [];
+  f.pins.pinsChanged = () => snapshots.push(f.pins.rows.size);
+  await f.pins.start();
+  const [row] = f.pins.rows.values();
+  for (const [replies, suffix] of [[undefined, 'Message'], [0, 'Message'], [1, 'Message + 1 reply'], [2, 'Message + 2 replies']]) {
+    f.items.set('reply', { ...row.pin, replies });
+    await f.pins.refresh();
+    assert.equal(row.button.getAttribute('aria-label'), 'Dossier reply, ' + suffix);
+    assert.equal(row.button.querySelector('.topic-pin-kind'), null);
+  }
+  f.pins.dispose();
+  assert.deepEqual(snapshots, [1, 1, 1, 1, 1, 0]);
+});
+
+test('strip transitions hold the layout through loading, failure, folding and final removal', async t => {
+  const { pins, items, host } = setup(t, [source('one')]);
+  const read = pins.read;
+  pins.read = async (...args) => {
+    if (args[0] === 'topic_messages') throw Error('Unavailable');
+    return read(...args);
+  };
+  const states = [];
+  pins.hold = paint => {
+    const result = paint();
+    states.push(host.hidden ? 'empty' : host.querySelector('.topic-pin-panel')?.querySelector('p')?.text ?? 'folded');
+    return result;
+  };
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  await row.button.onclick();
+  items.clear();
+  await pins.refresh();
+  assert.deepEqual(states, ['folded', 'Opening…', 'Unavailable', 'folded', 'empty']);
 });
