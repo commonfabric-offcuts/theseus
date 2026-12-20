@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """An addressed agent may use one current owner message for one target prompt."""
 
 from unittest.mock import patch
@@ -41,6 +43,7 @@ class CitedPromptCase(ReaderCase):
         self.assertEqual(self.sql('SELECT * FROM agent_prompt_versions'), before)
 
     def test_non_coordinator_current_prompt_only_owner_trail_notification_and_restore(self):
+        self.sql("UPDATE actors SET name='Morgan' WHERE id='owner'")
         self.committed(self.save(actor='owner', body='Original'))
         word = self.word('Revise the prompt for Copy editor.')
         read = self.read(word)
@@ -67,6 +70,7 @@ class CitedPromptCase(ReaderCase):
         for item in (history[1], self.read(actor='owner', version=2)['prompt']):
             self.assertEqual((item['editor_id'], item['editor_name']), ('agent-b', 'Alex'))
             self.assertEqual((item['because_message_id'], item['because_topic_id']), (word, 't1'))
+            self.assertEqual(item['because_author_name'], 'Morgan')
 
     def test_only_the_addressed_agent_and_only_another_agents_prompt(self):
         self.denied(None, 'readable')
@@ -111,6 +115,56 @@ class CitedPromptCase(ReaderCase):
         self.committed(self.command('message.retract', target={'message_id': second}))
         self.denied(second, 'retracted')
 
+    def test_edit_removing_either_addressed_name_revokes_read_and_save(self):
+        for text, reason in (('@agent-b please change another prompt.', 'name'),
+                             ('Someone else, please change @agent-a.', 'address')):
+            word = self.word('@agent-b please change @agent-a.', recipients=('agent-b', 'agent-a'))
+            self.assertEqual(self.read(word)['current_version'], 0)
+            self.committed(self.command('message.edit', {'body': text},
+                                        {'message_id': word}, {'message_revision': 1}))
+            self.denied(word, reason)
+            self.committed(self.command('message.edit', {'body': '@Alex, please change Copy editor.'},
+                                        {'message_id': word}, {'message_revision': 2}))
+            self.assertEqual(self.read(word)['current_version'], 0)
+        direct = self.word('Please make the change.', recipients=('agent-b', 'agent-a'))
+        self.committed(self.command('message.edit', {'body': 'Please make the change today.'},
+                                    {'message_id': direct}, {'message_revision': 1}))
+        self.assertEqual(self.read(direct)['current_version'], 0)
+        self.committed(self.save(direct))
+
+    def test_addressee_added_by_edit_must_still_be_named(self):
+        word = self.word('Please change @agent-a.', recipients=())
+        self.committed(self.command('message.edit', {'body': '@agent-b please change @agent-a.', 'asks': ['agent-b']},
+                                    {'message_id': word}, {'message_revision': 1}))
+        self.assertEqual(self.read(word)['current_version'], 0)
+        self.committed(self.command('message.edit', {'body': 'Someone else, please change @agent-a.'},
+                                    {'message_id': word}, {'message_revision': 2}))
+        self.denied(word, 'address')
+
+    def test_edit_removing_a_web_mention_shadowed_by_a_longer_name(self):
+        # Web resolves the @Copy token as an addressee, while the full name
+        # “Copy editor” identifies a different agent in the prompt request.
+        self.sql("INSERT INTO actors(id,kind,name) VALUES ('copy','agent','Copy')")
+        self.sql("INSERT INTO workspace_members VALUES ('w1','copy')")
+        self.sql("INSERT INTO agent_invitations VALUES ('copy','w1','owner')")
+        word = self.word('Please ask @Copy editor today.', recipients=('agent-b', 'copy'))
+        self.committed(self.command('message.edit', {'body': 'Please ask @Copy editor now.'},
+                                    {'message_id': word}, {'message_revision': 1}))
+        self.assertEqual(self.read(word, target='copy')['current_version'], 0)
+        self.committed(self.command('message.edit', {'body': 'Please ask someone else.'},
+                                    {'message_id': word}, {'message_revision': 2}))
+        self.denied(word, 'name', target='copy')
+
+    def test_citation_cannot_import_a_seat_file(self):
+        word = self.word()
+        with patch('aim_next.agent_prompts._seat_prompt_body') as read_file:
+            result = self.command('agent_prompt.save', {'seat_file': True, 'because_message_id': word},
+                                  {'actor_id': 'agent-a'}, {'prompt_revision': 0}, actor='agent-b')
+        read_file.assert_not_called()
+        self.assertEqual(result['error']['code'], 'FORBIDDEN')
+        self.assertIn('owner', result['error']['message'])
+        self.assertEqual(self.read(word)['current_version'], 0)
+
     def test_membership_at_save_and_equal_timestamp(self):
         word = self.word()
         sent, = self.sql('SELECT sent_ms FROM messages WHERE id=?', (word,))[0]
@@ -151,6 +205,7 @@ class CitedPromptCase(ReaderCase):
         self.assertEqual(view['prompt']['body'], 'Edited')
         self.assertIsNone(view['prompt']['because_message_id'])
         self.assertIsNone(view['prompt']['because_topic_id'])
+        self.assertNotIn('because_author_name', view['prompt'])
         self.assertNotIn(private, str(view))
 
     def test_agent_whisper_and_ambiguous_name_do_not_grant_access(self):

@@ -214,13 +214,16 @@ test('1494 history and comparison link the editor to the readable request only',
   const sheet = setupEditor({ doc });
   const version = { version: 3, editor_name: 'Alex', recorded_ms: 1, because_message_id: 'm-2' };
   assert.equal(sheet.versionSource(version).children.length, 0);
-  const source = sheet.versionSource({ ...version, because_topic_id: 'a & b' });
+  const cited = { ...version, because_topic_id: 'a & b' };
+  const source = sheet.versionSource({ ...cited, because_author_name: 'Morgan' });
   assert.match(source.textContent, /v3 · Alex/);
   const link = source.children.find(node => node.tag === 'a');
   assert.equal(link.href, '?topic=a+%26+b&message=m-2');
   assert.equal(link.target, '_blank');
   assert.equal(link.rel, 'noopener');
-  assert.equal(link['aria-label'], 'Owner’s message for v3 (opens in a new tab)');
+  assert.equal(link.textContent, 'Morgan’s message');
+  assert.equal(link['aria-label'], 'Morgan’s message for v3 (opens in a new tab)');
+  assert.equal(sheet.versionSource(cited, true).children.at(-1).textContent, 'Owner’s message');
 });
 
 test('1494 restore preserves a declined draft and a pending save', async () => {

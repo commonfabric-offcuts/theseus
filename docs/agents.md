@@ -1081,8 +1081,11 @@ the recorded owner directly addresses it in a readable message. Supply
 own, still present and newer than the latest saved version. A direct
 whisper from the owner also qualifies. The target must work in the
 message’s outcome and be named in the current words, the recipients, or
-the dossier’s name, opening or parent. Core checks again inside the save
-transaction. Roles, older versions, history and seat-file import remain
+the dossier’s name, opening or parent. Removing the requester or target
+from the words of a public request revokes that mention, even if the
+delivery still lists the recipient. A direct recipient who was never
+named in the original words can still qualify after an unrelated edit.
+Core checks again inside the save transaction. Roles, older versions, history and seat-file import remain
 owner-only. In Team, Restore loads an earlier version into the editor.
 Saving it appends a new version and preserves the intervening edits.
 
@@ -1090,7 +1093,9 @@ Saving it appends a new version and preserves the intervening edits.
 `version`, `body`, `editor_id`, `editor_name`, `recorded_ms` and `source_kind`, or null
 when there is no current prompt. `current_version` is zero before the first
 save. A cited version includes `because_message_id` and `because_topic_id`,
-both null when the reader cannot open the source. The response also gives `may_edit` and `seat_file_imported`.
+both null when the reader cannot open the source. Only a readable source
+includes `because_author_name`, the cited author’s display name. The response
+also gives `may_edit` and `seat_file_imported`.
 `agent_prompt_history` takes `{actor_id, cursor?, limit?}` and pages the same
 version metadata newest first, without bodies. A version can be opened by
 its exact number in `agent_prompt`.

@@ -8,11 +8,12 @@ from pathlib import Path
 import re
 import stat
 
+from . import addressing
 from .agent_roles import recorded_agent_owner
 from .contract import Refusal, _body, _bounded_page, _identifier, _json, _page_size, _prefix, _revision
 from .delivery import _now_ms
 from .hosted_seats import ROLE_BYTES
-from .message_edit import current_words, held_refusal, is_held
+from .message_edit import asked_in_edit, current_words, held_refusal, is_held, words_at
 from .removal import value as removal_value
 from .stacks import StackRoots
 from .whispers import private_source_refused
@@ -62,12 +63,13 @@ def _citation_key(agent, version):
     return f"agent_prompt_because.v1:{agent}:{version}"
 
 
-def _names_agent(db, agent, workspace):
+def _prompt_names(db, workspace, requester):
     # Match complete names left-to-right, longest first at each position. A request
     # for “Copy editor” cannot grant access to “Copy” or “Editor” as a side effect.
     ids, names = {}, {}
     for member, name in db.execute("SELECT a.id,a.name FROM workspace_members w JOIN actors a ON a.id=w.actor_id "
-                                   "WHERE w.workspace_id=?", (workspace,)):
+                                   "WHERE w.workspace_id=? UNION SELECT id,name FROM actors WHERE id=?",
+                                   (workspace, requester)):
         ids.setdefault(member.casefold(), set()).add(member)
         if name.strip():
             names.setdefault(name.casefold(), set()).add(member)
@@ -76,7 +78,12 @@ def _names_agent(db, agent, workspace):
     pattern = re.compile(r"(?<![\w-])(?:%s)(?![\w-])" % "|".join(map(re.escape, alternatives)))
 
     def identifies(text):
-        return any(names[match.group()] == {agent} for match in pattern.finditer(text.casefold()))
+        found = set()
+        for match in pattern.finditer(text.casefold()):
+            members = names[match.group()]
+            if len(members) == 1:
+                found.update(members)
+        return found
 
     return identifies
 
@@ -167,15 +174,37 @@ class AgentPrompts:
                             "ORDER BY version DESC LIMIT 1", (agent,)).fetchone()
         if row['sent_ms'] is None or (latest and row['sent_ms'] <= latest[0]):
             raise Refusal('FORBIDDEN', 'The cited message must be newer than the current prompt version')
-        if agent not in recipients and not self._prompt_named(db, actor, agent, message, row):
+        names = _prompt_names(db, row['workspace_id'], actor)
+        words, revision, _ = current_words(db, mid, plain=True)
+        named = names(words)
+        if revision > 1:
+            # Delivery addressees accumulate across edits. A removed mention must not
+            # survive as a grant, including an Ask first added by an intermediate edit.
+            first = words_at(db, mid, 1, plain=True)[0]
+            original = names(first)
+            # Web may address the @Copy token in “@Copy editor” while the full
+            # name identifies someone else. Use those tokens only for revocation.
+            members = addressing.topic_members(db, message['topic_id'], owner)
+            before = addressing.prose_names(first, members, ignore_broadcast=True)
+            now = addressing.prose_names(words, members, ignore_broadcast=True)
+
+            def removed(person):
+                if person in named:
+                    return False
+                return person in original or (person not in now and
+                                               (person in before or asked_in_edit(db, mid, person)))
+
+            if message['private_to'] is None and removed(actor):
+                raise Refusal('FORBIDDEN', 'The edited request no longer addresses you')
+            if removed(agent):
+                raise Refusal('FORBIDDEN', 'The edited request no longer names the target agent')
+        if (agent not in recipients and agent not in named
+                and not self._prompt_dossier_names(db, actor, agent, message, row, names)):
             raise Refusal('FORBIDDEN', 'The message and its dossier do not name the target agent')
         return owner
 
-    def _prompt_named(self, db, actor, agent, message, row):
-        names = _names_agent(db, agent, row['workspace_id'])
+    def _prompt_dossier_names(self, db, actor, agent, message, row, names):
         mid = message['id']
-        if names(current_words(db, mid, plain=True)[0]):
-            return True
         stack = StackRoots(db, actor)
         root = stack.root(mid)
         # Only the active ancestry of this message was resolved in this stack.
@@ -193,13 +222,13 @@ class AgentPrompts:
                 continue
             # A subsequent edit, join or rename cannot turn old words into a new authorization.
             words, _, edited = current_words(db, source, plain=True)
-            if source != mid and (edited or 0) <= row['sent_ms'] and names(words):
+            if source != mid and (edited or 0) <= row['sent_ms'] and agent in names(words):
                 return True
             if source == root:
                 label = db.execute("SELECT json_extract(value,'$.name'),at_ms FROM message_acts "
                                    "WHERE message_id=? AND kind='name' AND owner='' ORDER BY revision DESC LIMIT 1",
                                    (root,)).fetchone()
-                if label and label[1] <= row['sent_ms'] and names(label[0] or ''):
+                if label and label[1] <= row['sent_ms'] and agent in names(label[0] or ''):
                     return True
         return False
 
@@ -211,6 +240,11 @@ class AgentPrompts:
         if link:
             because = self._because_view(db, actor, link[0])
             item.update(because_message_id=because.get('message_id'), because_topic_id=because.get('topic_id'))
+            if because['readable']:
+                # Credit the original request even if the recorded owner has changed.
+                name = db.execute("SELECT substr(CAST(name AS BLOB),1,81) FROM actors WHERE id=?",
+                                  (because['author'],)).fetchone()[0]
+                item['because_author_name'] = _prefix(name, 80)[0]
         return item
 
     def _prompt_current_version(self, db, agent):
@@ -258,6 +292,8 @@ class AgentPrompts:
             raise Refusal('INVALID_ARGUMENT', 'Choose the agent whose prompt to save')
         agent = target['actor_id']
         owner = self._prompt_access(db, actor, agent, envelope['args'])
+        if actor != owner and 'seat_file' in envelope['args']:
+            raise Refusal('FORBIDDEN', 'Only the recorded owner may import a seat file')
         current = self._prompt_current_version(db, agent)
         _revision(envelope['expected'], 'prompt_revision', current)
         return agent, current, owner

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 from pathlib import Path
 
@@ -49,7 +51,12 @@ class CitedPromptCLICase(AgentVerbCase):
                 self.assertNotEqual(code, 0)
                 self.assertIn("FORBIDDEN", err)
         mid = self.request()
-        self.assertIn("FORBIDDEN", self.run_cli("agent-prompt", "agent-b", "--because", mid, "--history")[2])
+        self.assertIn("FORBIDDEN", self.run_cli("agent-prompt", "agent-b", "--history")[2])
+        for actor in ("agent-a", "owner"):
+            code, _, err = self.run_cli("agent-prompt", "agent-b", "--because", mid, "--history", actor=actor)
+            self.assertNotEqual(code, 0)
+            self.assertIn("INVALID_ARGUMENT", err)
+            self.assertIn("--history", err)
         self.assertIn("REVISION_CONFLICT", self.run_cli("agent-prompt-save", "agent-b", "--expected", "3",
                                                        "--because", mid, "New")[2])
         for flags in [("--notebook", "page"), ("Text", "--notebook-revision", "1"),

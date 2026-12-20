@@ -64,7 +64,7 @@ try {
         const edit = await fixture.control({ method: 'edit', control });
         run.message = edit.word;
         await history.getByText(/v2 · Alex/).waitFor();
-        const link = history.getByRole('link', { name: 'Owner’s message for v2' });
+        const link = history.getByRole('link', { name: 'Morgan’s message for v2' });
         assert.equal(await link.getAttribute('href'), '?topic=t1&message=' + edit.word);
       }
       assert.equal(await prompt.inputValue(), 'Check every date and link.');
@@ -78,7 +78,7 @@ try {
         continue;
       }
       await comparison.getByText(/v2 · Alex/).waitFor();
-      assert.equal(await comparison.getByRole('link', { name: 'Owner’s message for v2' }).getAttribute('href'),
+      assert.equal(await comparison.getByRole('link', { name: 'Morgan’s message for v2' }).getAttribute('href'),
         '?topic=t1&message=' + run.message);
       await button('Restore prompt v1').click();
       await button('Save as v3').waitFor();
@@ -87,7 +87,7 @@ try {
       await frame(prompt, 'draft');
       const [source] = await Promise.all([
         page.context().waitForEvent('page', { timeout: 12000 }),
-        history.getByRole('link', { name: 'Owner’s message for v2' }).click(),
+        history.getByRole('link', { name: 'Morgan’s message for v2' }).click(),
       ]);
       try {
         await source.getByText('Please update the Copy editor prompt to check every date and link.',
@@ -99,6 +99,28 @@ try {
       await button('Save as v3').click();
       await history.getByText(/v3 · Morgan/).waitFor();
       await frame(history, 'restored');
+      run.actions = await history.locator('.team-history-actions').evaluateAll(groups => groups.map(group => {
+        const [compare, restore] = group.children;
+        const style = node => {
+          const s = getComputedStyle(node);
+          return [s.color, s.textDecorationLine, s.textUnderlineOffset];
+        };
+        const rect = node => node.getBoundingClientRect();
+        const label = document.createRange();
+        label.selectNodeContents(group.previousElementSibling.firstChild);
+        const start = label.getClientRects()[0];
+        const center = r => r.top + r.height / 2;
+        return { compare: style(compare), restore: style(restore),
+          aligned: Math.abs(center(rect(compare)) - center(rect(restore))) < 2,
+          besideVersion: Math.abs(center(start) - center(rect(compare))) < 4,
+          tapHeight: Math.min(rect(compare).height, rect(restore).height) };
+      }));
+      assert.equal(run.actions.length, 2);
+      for (const action of run.actions) {
+        assert.deepEqual(action.restore, action.compare);
+        assert.equal(action.restore[1], 'underline');
+        assert.ok(action.aligned && action.besideVersion && action.tapHeight >= 44, JSON.stringify(action));
+      }
       run.versions = await fixture.control({ method: 'state' });
       assert.deepEqual(run.versions.map(row => [row.version, row.editor_id, row.body]), [
         [3, 'owner', 'Check the release notes.'], [2, 'agent-b', 'Check every date and link.'],

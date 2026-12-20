@@ -784,10 +784,11 @@ raised them still belong to the owner or coordinator.
 
 When the agent’s owner addresses you directly, cite their message on
 both the read and the save. Use the returned `current_version` as N.
-The owner can omit `--because` and open history or an earlier version.
+Only the owner can open history or earlier versions. Omit `--because` for owner reads and saves.
 
 ```text
-aim-next agent-prompt AGENT [--version N | --history] [--because MESSAGE_ID]
+aim-next agent-prompt AGENT [--because MESSAGE_ID] [--version N]
+aim-next agent-prompt AGENT --history [--before-version N]
 aim-next agent-prompt-save AGENT --expected N [--because MESSAGE_ID] TEXT|-
 aim-next agent-prompt-save AGENT --expected N [--because MESSAGE_ID] --notebook ITEM --notebook-revision R
 ```

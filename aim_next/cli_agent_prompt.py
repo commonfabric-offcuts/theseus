@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Inspect and change one agent's prompt using Core's revision checks."""
 
 
@@ -38,7 +40,9 @@ class AgentPromptVerbs:
             if not opts.history:
                 self.refuse("INVALID_ARGUMENT", "Use --before-version with --history")
             args["cursor"] = opts.before_version
-        if opts.because is not None and not opts.history:
+        if opts.because is not None:
+            if opts.history:
+                self.refuse("INVALID_ARGUMENT", "Use --history without --because")
             args["because_message_id"] = opts.because
         if opts.history:
             history = self.view("agent_prompt_history", args)

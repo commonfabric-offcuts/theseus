@@ -267,13 +267,14 @@ export class TeamAgentEditor {
     const source = el(this.doc, 'span', label);
     source.className = 'team-history-source';
     if (row.because_topic_id && row.because_message_id) {
-      const link = el(this.doc, 'a', 'Owner’s message');
+      const author = row.because_author_name?.trim() || 'Owner';
+      const link = el(this.doc, 'a', `${author}’s message`);
       link.href = '?' + new URLSearchParams({ topic: row.because_topic_id, message: row.because_message_id });
       // Keep the prompt draft and any unresolved operation mounted while checking the request.
       link.target = '_blank';
       link.rel = 'noopener';
-      link.setAttribute('aria-label', `Owner’s message for v${row.version} (opens in a new tab)`);
-      source.append(comparison ? ' ' : ' · ', link);
+      link.setAttribute('aria-label', `${link.textContent} for v${row.version} (opens in a new tab)`);
+      source.append(' ', link);
     }
     return source;
   }
@@ -295,7 +296,7 @@ export class TeamAgentEditor {
           void this.compare(row.version);
         });
         const restore = button(this.doc, 'Restore', () => void this.restorePrompt(row.version));
-        restore.className = 'quiet';
+        restore.className = 'link-button';
         restore.setAttribute('aria-label', `Restore prompt v${row.version}`);
         const actions = el(this.doc, 'span');
         actions.className = 'team-history-actions';

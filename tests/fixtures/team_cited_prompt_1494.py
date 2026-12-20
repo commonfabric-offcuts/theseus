@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Serve an isolated Team to its owner and change a prompt through Core."""
 
 import json
