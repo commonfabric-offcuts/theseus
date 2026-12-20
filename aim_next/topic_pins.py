@@ -193,8 +193,8 @@ class TopicPins:
         if kind == "picture":
             if not _pictures(db, actor, [pin]):
                 raise Refusal("FORBIDDEN", "No readable picture")
-        elif (mid == root) == (kind == "message"):
-            raise Refusal("INVALID_ARGUMENT", "Pin the dossier opening or one of its replies")
+        elif kind in ("dossier", "cover") and mid != root:
+            raise Refusal("INVALID_ARGUMENT", "Pin a dossier or cover from its opening card")
         if (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
             raise Refusal("INVALID_ARGUMENT", "Restore this dossier before pinning it")
 

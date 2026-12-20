@@ -1554,7 +1554,7 @@ export class WikiPageFrame {
   }
 
   factWords(fact, className, makeControl, end = false) {
-    const button = makeControl ? makeControl() : this.card.factButton(fact);
+    const button = makeControl ? makeControl() : this.card.factOpener(fact);
     button.classList.add(className);
     return wikiFactNames(this, fact, button, { className, end, prose: Boolean(makeControl) });
   }

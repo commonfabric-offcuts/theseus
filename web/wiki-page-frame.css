@@ -557,6 +557,17 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+/* Links and the fact opener must remain visible when the value wraps. */
+.topic-knowledge .wiki-fields-value .wiki-fields-lines:has(a.words-link) {
+  display: block;
+  overflow: visible;
+}
+/* The row supplies the touch target. Keep its inline controls on the text baseline. */
+.topic-knowledge .wiki-fields-value .wiki-fields-lines :is(.knowledge-fact-words, .wiki-fact-name, .wiki-fact-name-link, .words-link) {
+  min-block-size: 0;
+  line-height: inherit;
+}
+.wiki-fact-words a.words-link { white-space: pre-line; }
 .topic-knowledge .wiki-fields-value[data-unknown] > .wiki-value-words {
   color: var(--knowledge-muted);
   font-style: italic;
@@ -808,7 +819,7 @@
 .wiki-page :is(.wiki-fact-name-link, .wiki-inline-offer):is(:hover, :focus-visible) {
   background: color-mix(in srgb, var(--knowledge-accent) 9%, var(--knowledge-paper));
 }
-.wiki-page :is(.wiki-fact-name-link, .wiki-inline-offer):focus-visible,
+.wiki-page :is(.wiki-fact-name-link, .wiki-inline-offer, .wiki-inline-offer-words[role=button]):focus-visible,
 .wiki-proposal-row[data-proposal-id]:focus {
   outline: 2px solid var(--knowledge-accent);
   outline-offset: 2px;
@@ -852,14 +863,17 @@
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
   }
-  .wiki-page .wiki-fact-name-link { position: relative; }
-  .wiki-page .wiki-fact-name-link::after {
+  .wiki-fields-value .wiki-fact-words { isolation: isolate; }
+  .wiki-page :is(.wiki-fact-name-link, .wiki-fields-lines .knowledge-fact-words) { position: relative; }
+  .wiki-page :is(.wiki-fact-name-link, .wiki-fields-lines .knowledge-fact-words)::after {
     content: '';
     position: absolute;
     inset: 50% -.2rem auto;
     height: max(44px, 100%);
     transform: translateY(-50%);
   }
+  /* Expanded targets must stay behind links on adjacent lines. */
+  .wiki-fields-lines :is(.wiki-fact-name-link, .knowledge-fact-words)::after { z-index: -1; }
 }
 .wiki-page .wiki-prose-fact > .knowledge-fact-words { line-height: 1.5; white-space: pre-wrap; }
 .wiki-question-controls { margin-block-start: .16rem; color: var(--knowledge-muted); font-size: .84rem; }
