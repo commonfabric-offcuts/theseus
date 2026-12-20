@@ -274,8 +274,18 @@ try {
         console.log(key, stage, JSON.stringify({wordsBefore, row, boxes}));
         await shot(stage);
       }
-      for (const dismiss of [() => command('k'), () => press(button('Cancel link')),
-        () => press(status), () => address.press('Escape')]) {
+      const byline = card.locator(':scope > .message-author .author-name').first();
+      const padding = async () => {
+        const { height } = await card.boundingBox();
+        const position = { x: 6, y: height / 2 };
+        if (phone) await card.tap({ position });
+        else await card.click({ position });
+      };
+      for (const [name, dismiss] of [
+        ['shortcut', () => command('k')], ['cancel', () => press(button('Cancel link'))],
+        ['status', () => press(status)], ['escape', () => address.press('Escape')],
+        ['byline', () => press(byline)], ['padding', padding],
+      ]) {
         await press(link);
         await address.fill('https://example.org/partial');
         await dismiss();
@@ -283,11 +293,17 @@ try {
         assert.equal(await link.getAttribute('aria-expanded'), 'false');
         assert.equal(await highlight(), null);
         assert.ok(await link.isVisible() && await undo.isDisabled());
+        console.log(key, 'dismiss-' + name, await caret());
         await check(original, 5, 10);
         assert.deepEqual(await position(), wordsBefore);
         await field.and(page.locator(':focus')).waitFor();
         assert.equal(await page.evaluate(() => getSelection().toString()), 'lunch');
+        await shot('dismiss-' + name);
       }
+      // After dismissal a fresh surface click once again goes to the end.
+      await press(byline);
+      await check(original, original.length);
+      await select(5, 10);
       await shot('form-before');
       await command('k');
       await linkRow('form-open');
