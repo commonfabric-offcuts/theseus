@@ -279,9 +279,27 @@ try {
         await active(1, 0);
         assert.equal(await field.evaluate(el => el.selectionStart),
           (await value()).indexOf(expected) + (replace ? 3 : 1));
+        await field.evaluate(el => el.scrollIntoView({block: 'center', inline: 'nearest'}));
+        await page.screenshot({ path: join(output, key + (replace ? '-replace.png' : '-delete.png')), animations: 'disabled' });
         await press(undo);
         assert.equal(await value(), sparse);
       }
+      await press(undo);
+      assert.equal(await value(), history.at(-1));
+      // Removing the first bar exposes a trimmed space. The caret must
+      // still land in the cell so that the next key can edit its text.
+      const leading = sparse.replace('A\\|B', '\\| B');
+      await select(0, history.at(-1).length);
+      await keys.insertText(leading);
+      await select(at + 2);
+      await keys.press('Backspace');
+      assert.equal(await field.evaluate(el => el.selectionStart), (await value()).indexOf('B'));
+      await active(1, 0);
+      await keys.type('X');
+      assert.deepEqual(parseTable(await value()).rows.slice(1), [['XB'], ['Keep', '2']]);
+      await press(undo);
+      await press(undo);
+      assert.equal(await value(), leading);
       await press(undo);
       assert.equal(await value(), history.at(-1));
       // An empty body ends in a separator that has no drawn row.

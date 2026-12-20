@@ -54,7 +54,13 @@ export function editCell(body, block, row, col, edit) {
     !body.slice(line.start, start).includes('|') && !body.slice(end, line.end).includes('|');
   const edge = bareHeading || losesPipe;
   const prefix = edge ? '| ' + body.slice(line.start, start) : '';
-  const caret = start + (edge ? 2 : 0) + escape(edit.text.slice(0, edit.caret - start)).length;
+  let caret = start + (edge ? 2 : 0) + escape(edit.text.slice(0, edit.caret - start)).length;
+  // Deleting the first word can expose padding that the reader trims.
+  // Keep the source intact and move to the first remaining character.
+  if (start === cell.left && !edit.text.trim()) {
+    const rest = body.slice(end, cell.end());
+    caret += rest.length - rest.trimStart().length;
+  }
   let text = prefix + escape(edit.text);
   if (body[end] === '|' && (text.endsWith('\\') || !text && body[start - 1] === '\\')) text += ' ';
   return { start: edge ? line.start : start, end, text, caret };

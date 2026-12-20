@@ -84,11 +84,13 @@ test('implicit header, implicit body cell and Markdown-like headings keep the gr
 
 test('replacing or deleting the only literal pipe keeps a short row and every row below it', () => {
   for (const [head, row] of [['Name | Count', 1], ['| | |', 0]]) {
-    const source = prefix + [head, '--- | ---', '  A\\|B  ', 'Keep | 2'].join('\r\n') + suffix;
-    const at = source.indexOf('A\\|B');
-    for (const [from, to, text, expected, caret] of [
-      [0, 4, 'New', 'New', 3], [1, 3, '', 'AB', 1], [1, 3, ' + ', 'A + B', 4],
+    for (const [original, from, to, text, expected, caret] of [
+      ['A\\|B', 0, 4, 'New', 'New', 3], ['A\\|B', 1, 3, '', 'AB', 1],
+      ['A\\|B', 1, 3, ' + ', 'A + B', 4], ['\\| B', 0, 2, '', 'B', 0],
+      ['A\\|  B', 0, 3, '', 'B', 0],
     ]) {
+      const source = prefix + [head, '--- | ---', '  ' + original + '  ', 'Keep | 2'].join('\r\n') + suffix;
+      const at = source.indexOf(original);
       const start = at + from, end = at + to;
       const edit = editCell(source, parseBlocks(source)[1], row, 0, {start, end, text, caret: start + text.length});
       const result = source.slice(0, edit.start) + edit.text + source.slice(edit.end);
@@ -96,7 +98,18 @@ test('replacing or deleting the only literal pipe keeps a short row and every ro
       assert.deepEqual(next.rows.map(line => line.cells.map(cell => cell.text)), [[expected], ['Keep', '2']]);
       assert.equal(edit.caret, next.rows[0].cells[0].left + caret);
       assert.equal(result.slice(0, next.rows[0].start), source.slice(0, at - 2));
-      assert.equal(result.slice(next.rows[0].end), source.slice(at + 6));
+      assert.equal(result.slice(next.rows[0].end), source.slice(at + original.length + 2));
     }
+  }
+});
+
+test('a surviving delimiter or literal pipe needs no additional border', () => {
+  for (const [line, text, expected] of [
+    ['A | B', 'New', 'New | B'], ['A\\|B', 'New', 'New\\|B'], ['A\\|B', 'C|D', 'C\\|D'],
+  ]) {
+    const source = 'Name | Count\n--- | ---\n' + line;
+    const start = source.indexOf('A'), end = text.includes('|') ? source.length : start + 1;
+    const edit = editCell(source, parseBlocks(source)[0], 1, 0, {start, end, text, caret: start + text.length});
+    assert.equal(source.slice(0, edit.start) + edit.text + source.slice(edit.end), source.replace(line, expected));
   }
 });
