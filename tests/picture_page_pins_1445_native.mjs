@@ -168,7 +168,7 @@ async function check(width, look, label) {
     assert.match(row.names[1], /Message/);
     for (const target of [book, picture]) {
       assert.equal(await target.getAttribute('aria-expanded'), 'false');
-      assert.equal(await target.locator('..').getAttribute('data-dimmed'), null);
+      assert.equal(await target.evaluate(node => node.closest('.topic-pin').getAttribute('data-dimmed')), null);
       assert.equal(await target.locator('.topic-pin-kind').count(), 0);
       assert.equal(await target.locator('[title]').count(), 0);
     }

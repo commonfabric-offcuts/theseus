@@ -3261,7 +3261,16 @@ main:has(#messages[data-notices-page]) .new-above,
   text-align: start;
 }
 
+/* Sticky positioning can precede the observer setting data-pinned. Keep
+   the desktop tabs opaque during that frame, just as the phone tabs are. */
+#main:has(> .topic-pins:not([hidden])) > .topic-header-bar:not([data-phone], [data-pinned]) {
+  background-color: var(--look-bench, var(--panel));
+}
+:root[data-look=paper] #main:has(> .topic-pins:not([hidden])) > .topic-header-bar:not([data-phone], [data-pinned]) {
+  background-color: var(--look-floor);
+}
 .topic-pins {
+  isolation: isolate;
   --pin-icon: 64px;
   --pin-ground: var(--look-bench, var(--paper));
   --pin-fill: color-mix(in srgb, var(--pin-ground) 82%, black);
@@ -3344,7 +3353,9 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 .topic-pin[data-dimmed] .topic-pin-icon > .glyph { opacity: .65; }
 .topic-pin-icon:has(.topic-pin-thumbnail:not([hidden])) > .glyph { display: none; }
 .topic-pin-thumbnail:not([hidden]) { display: grid; place-items: center; position: absolute; inset: .2rem; }
-.topic-pin-thumbnail:has(img:not([hidden])) > .glyph { display: none; }
+.topic-pin-thumbnail > .glyph { grid-area: 1 / 1; width: 1rem; height: 1rem; }
+.topic-pin-thumbnail:has(img[data-pin-picture-ready]) > .glyph { display: none; }
+.topic-pin-thumbnail > img:not([data-pin-picture-ready]) { visibility: hidden; }
 .topic-pin-thumbnail > img.image-thumb:not([hidden]) {
   position: absolute;
   width: 100%;
@@ -3453,7 +3464,17 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 .topic-pin-fold .glyph { transform: rotate(180deg); }
 .message-menu-list[aria-label="Pin actions"] > .menu-heading { max-height: 28dvh; overflow: auto; overflow-wrap: anywhere; white-space: normal; }
 .topic-pin-picture:not([hidden]) { display: block; width: 100%; border: 0; padding: 0; background: transparent; }
-.topic-pin-picture img.image-thumb { display: block; width: auto; height: auto; border: 0; max-width: 100%; max-height: 26rem; margin: 0 auto; object-fit: contain; }
+.topic-pin-picture[data-loading] { height: 0; min-height: 0; overflow: hidden; visibility: hidden; }
+.topic-pin-picture img.image-thumb:not([hidden]) {
+  display: block;
+  width: var(--picture-source-width, auto);
+  height: auto;
+  max-width: min(100%, calc(26rem * var(--picture-source-ratio, 1000)));
+  max-height: 26rem;
+  margin: 0 auto;
+  border: 0;
+  object-fit: contain;
+}
 .topic-pin-preview { max-height: 15.5rem; overflow: hidden; padding: .1rem .55rem 0; font-size: .92rem; line-height: 1.5; overflow-wrap: anywhere; }
 .topic-pin-preview[data-fade] { mask-image: linear-gradient(black calc(100% - 3rem), transparent); }
 .topic-pin-page-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .3rem; padding: .35rem .55rem 0; font-size: .8rem; }
@@ -3472,6 +3493,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 }
 .topic-pin-panel > .topic-pin-source:is(:hover, :focus-visible) { text-decoration: underline; }
 .topic-pins-more:not([hidden]) {
+  min-height: 2rem;
   width: 100%;
   margin-top: .25rem;
   padding: .28rem .7rem;
@@ -3480,6 +3502,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   color: var(--muted);
   text-align: start;
 }
+.topic-pins .topic-pins-more:hover { background: var(--row-hover); }
 @media (max-width: 760px), (hover: none) {
   .topic-pin-line .topic-pin-actions { display: none; }
   .topic-pin-line .topic-pin-remove {
@@ -3492,7 +3515,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   }
   .topic-pin-remove::before { content: ''; position: absolute; inset: -14px; }
   .topic-pin-head button { width: 44px; height: 44px; }
-  .topic-pins-more, .topic-pin-panel > .topic-pin-source, .topic-pin-page-foot button { min-height: 44px; }
+  .topic-pins-more:not([hidden]), .topic-pin-panel > .topic-pin-source, .topic-pin-page-foot button { min-height: 44px; }
 }
 @media (max-width: 760px) {
   .topic-pins { --pin-icon: 54px; padding: .65rem .5rem .55rem; }

@@ -215,6 +215,8 @@ try {
       await strip.scrollIntoViewIfNeeded();
       await page.screenshot({ path: out + '/' + label + '-three.png' });
       await press(rowsShowing.nth(1).locator('.topic-pin-open'));
+      // The compact cover leads with one sentence. Deep dive holds the full status.
+      await press(strip.locator('.topic-pin-cover .cover-deep-toggle'));
       await strip.getByText('The west gate opens at nine. Bring a trail map.', { exact: true }).waitFor();
       const inset = await strip.locator('.topic-pin-cover > .dossier-cover').evaluate(sheet => {
         const style = getComputedStyle(sheet);

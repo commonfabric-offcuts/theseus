@@ -16,6 +16,10 @@ const keyFor = (id, kind, attachmentId) => JSON.stringify([id, kind, attachmentI
 const pinKey = pin => keyFor(pin.id, pin.kind, pin.attachment_id);
 const pictureKey = pin => !pin.moved && pin.attachment && JSON.stringify([pin.source_ref, pin.attachment_id, pin.attachment.sha256]);
 
+function pictureSource(pin) {
+  return { source_ref: pin.source_ref, attachment: { id: pin.attachment_id, sha256: pin.attachment.sha256 } };
+}
+
 function pinTarget(topic_id, pin) {
   if (pin.kind === 'page') return { topic_id, item_id: pin.id };
   return { topic_id, message_id: pin.id, ...(pin.kind === 'picture' && { attachment_id: pin.attachment_id }) };
@@ -374,6 +378,8 @@ export class TopicPins {
     const { thumb, pin } = row;
     const key = pictureKey(pin);
     if (row.thumbKey !== key) {
+      delete thumb.imageWindowSource;
+      delete row.headIcon.imageWindowSource;
       row.headIcon.replaceChildren(glyph('image', this.doc));
       this.visible?.unobserve(thumb);
       thumb.replaceChildren(glyph('image', this.doc));
@@ -385,10 +391,17 @@ export class TopicPins {
     thumb.loadThumbnail = () => {
       if (!this.current() || row.thumbKey !== key || !thumb.isConnected) return;
       paintThumb(thumb, key, () => this.current() && this.thumbnail(pin), image => {
-        image.loading = 'lazy';
+        // Keep the fallback visible until this exact copy has decoded.
+        image.onload = async () => {
+          const source = image.src;
+          try {
+            if (typeof image.decode === 'function') await image.decode();
+          } catch { return; }
+          if (image.src === source && image.isConnected) image.dataset.pinPictureReady = '';
+        };
         image.onerror = () => image.remove();
         thumb.append(image);
-      }, { decorative: true, later: true });
+      }, { decorative: true, imageSource: pictureSource(pin) });
     };
     if (this.visible) this.visible.observe(thumb);
     else thumb.loadThumbnail();
@@ -473,6 +486,7 @@ export class TopicPins {
     row.button.setAttribute('aria-expanded', 'false');
     row.panel.hidden = true;
     row.panel.replaceChildren();
+    if (row.thumb) row.headIcon.replaceChildren(glyph('image', this.doc));
   }
 
   available(row) {
@@ -497,7 +511,6 @@ export class TopicPins {
   async visit(row, opener) {
     const { pin } = row;
     if (pin.moved) return pin.destination && this.openTopic(pin.destination, pin.id, opener);
-    if (pin.kind === 'page') return this.openPage(pin.id, opener);
     const still = () => this.available(row) && !row.pin.moved && row.pin.root_id === pin.root_id;
     if ((pin.kind === 'cover' || pin.kind === 'dossier') && await this.center?.(pin.root_id, still)) return;
     if (still()) return this.openMessage(pin.id, opener, still);
@@ -521,11 +534,16 @@ export class TopicPins {
       row.pin.revision === pin.revision && row.pin.destination?.id === pin.destination?.id &&
       row.pin.moved === pin.moved && row.pin.scope_id === pin.scope_id && row.pin.scope_kind === pin.scope_kind;
     const action = (label, glyph, run) => ({ label, glyph, act: () => this.run(() => current() && run()) });
-    const items = pin.moved && !pin.destination ? [] : [
-      action('Open in window', 'copy', () => this.launch(row, anchor)),
-      action('Open in topic', 'openpage', () => this.visit(row, anchor)),
-      action('Copy link', 'link', copy),
-    ];
+    const items = [];
+    if (!pin.moved || pin.destination) {
+      // A Notebook page has only its reader. A moved message has only its
+      // destination topic, but a moved picture still has a separate viewer.
+      if (!pin.moved || pin.kind === 'picture') {
+        items.push(action('Open in window', 'copy', () => this.launch(row, anchor)));
+      }
+      if (pin.kind !== 'page') items.push(action('Open in topic', 'openpage', () => this.visit(row, anchor)));
+      items.push(action('Copy link', 'link', copy));
+    }
     items.push(action('Unpin', 'unpin', () => this.unpin(row)));
     const menu = this.openMenu({ anchor, at, heading: row.fullTitle || title, label: 'Pin actions', items,
       sheet: true, selectRow: false, markExpanded: anchor !== row.button, requirePress: Boolean(at) });
@@ -605,27 +623,34 @@ export class TopicPins {
     const viewer = this.button('', () => this.launch(row, viewer));
     viewer.className = 'topic-pin-picture';
     viewer.setAttribute('aria-label', 'Open ' + pin.title + ' in window');
-    viewer.hidden = true;
+    viewer.toggleAttribute('data-loading', true);
     const loading = this.node('p', 'muted', 'Opening…');
     this.hold(() => this.panelBody(row, loading, viewer));
     const unavailable = () => {
-      if (current()) this.hold(() => { loading.textContent = 'This picture is unavailable.'; });
+      if (current()) this.hold(() => {
+        viewer.remove();
+        loading.textContent = 'This picture is unavailable.';
+      });
     };
-    if (!this.thumbnail || !row.thumbKey) return unavailable();
-    // Decode out of the layout, then let the same anchor hold that protects
-    // message panels account for the picture's natural (possibly tiny) size.
-    paintThumb(viewer, row.thumbKey, () => current() && this.thumbnail(pin), image => {
+    const key = row.thumbKey;
+    if (!this.thumbnail || !key) return unavailable();
+    const load = () => current() && this.thumbnail(pin);
+    const options = { decorative: true, imageSource: pictureSource(pin) };
+    // A display-sized picture needs an actual box for its first measurement.
+    // Keep the viewer clipped until the image is ready to change panel height.
+    paintThumb(viewer, key, load, image => {
       image.onload = () => {
-        if (!current()) return;
+        if (!current() || !loading.isConnected) return;
         this.hold(() => {
-          row.headIcon.replaceChildren(image.cloneNode());
           loading.remove();
-          viewer.hidden = false;
+          viewer.removeAttribute('data-loading');
+          // Register the small copy too, so URL cleanup tracks both images.
+          paintThumb(row.headIcon, key, load, icon => row.headIcon.replaceChildren(icon), options);
         });
       };
       image.onerror = unavailable;
       viewer.append(image);
-    }, { decorative: true, onUnavailable: unavailable });
+    }, { ...options, onUnavailable: unavailable });
   }
 
   async currentPage(pin, current, readClass) {

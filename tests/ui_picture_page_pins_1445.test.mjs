@@ -100,11 +100,15 @@ test('the exact attachment and current page scope determine the first menu actio
 test('a move drops the thumbnail and opens only a readable destination through the existing picture viewer', async t => {
   const f = await fixture(t);
   const [row] = f.rows();
+  // paintThumb remembers the source on each host, which survives a move.
+  row.thumb.imageWindowSource = row.headIcon.imageWindowSource = picture();
   f.records[0] = { id: 'plan', kind: 'picture', attachment_id: 'map', moved: true, destination: null };
   await f.pins.refresh();
   assert.equal(f.rows()[0], row);
   assert.equal(row.button.getAttribute('aria-label'), 'Moved');
   assert.ok(row.thumb.hidden);
+  assert.equal(row.thumb.imageWindowSource, undefined);
+  assert.equal(row.headIcon.imageWindowSource, undefined);
   await row.button.onclick();
   assert.equal(f.opened.length, 0);
   f.records[0] = { ...f.records[0], destination: { id: 'cove', title: 'Cove' } };
@@ -279,4 +283,26 @@ test('a current page read must match both the summary revision and Notebook scop
     assert.match(note.panel.text, /no longer available/);
     await note.button.onclick();
   }
+});
+
+test('the pin menu offers only distinct destinations after a move and on a Notebook page', async t => {
+  const destination = { id: 'elsewhere', title: 'Elsewhere' };
+  const { pins, rows } = await fixture(t, [page, { ...picture(), moved: true, destination },
+    { id: 'former', kind: 'message', moved: true, destination }]);
+  const opened = [];
+  pins.openPage = id => opened.push(['page', id]);
+  pins.openTopic = (target, id) => opened.push(['topic', target.id, id]);
+  pins.openPicture = source => opened.push(['picture', source.topic_id, source.attachment.id]);
+  let items;
+  pins.openMenu = options => { items = options.items; };
+  const actions = async row => {
+    pins.menu(row, row.button);
+    for (const item of items) if (item.label.startsWith('Open')) await item.act();
+    return items.map(item => item.label);
+  };
+  assert.deepEqual(await actions(rows()[0]), ['Open in window', 'Copy link', 'Unpin']);
+  assert.deepEqual(await actions(rows()[1]), ['Open in window', 'Open in topic', 'Copy link', 'Unpin']);
+  assert.deepEqual(await actions(rows()[2]), ['Open in topic', 'Copy link', 'Unpin']);
+  assert.deepEqual(opened, [['page', page.id], ['picture', destination.id, 'map'],
+    ['topic', destination.id, 'plan'], ['topic', destination.id, 'former']]);
 });

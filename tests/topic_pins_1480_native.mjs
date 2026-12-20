@@ -100,7 +100,9 @@ async function check(width, look, scheme, label) {
     await photo(1);
     await visit(5);
     await icon(4).scrollIntoViewIfNeeded();
-    await icon(4).locator('img[src]').evaluate(img => img.decode());
+    for (const i of [1, 4]) {
+      await icon(i).locator(before ? 'img[src]' : 'img[data-pin-picture-ready]:visible').evaluate(img => img.decode());
+    }
     await capture('five');
     await photo(2);
     await seed('dossier', { message_id: root });
@@ -109,6 +111,15 @@ async function check(width, look, scheme, label) {
     assert.equal(await more.textContent(), '+2 more');
     await press(more);
     await count(7);
+    if (!before) {
+      // Revealing overflow pins starts a new thumbnail read. Verify the actual
+      // pixels, not just the presence of a placeholder or loading element.
+      await icon(5).scrollIntoViewIfNeeded();
+      assert.equal(await icon(5).locator('img[data-pin-picture-ready]:visible').evaluate(async img => {
+        await img.decode();
+        return img.naturalWidth > 0 && img.naturalHeight > 0;
+      }), true);
+    }
     await capture('seven');
     if (before) {
       facts.oldLayout = await strip.locator('.topic-pins-heading').count();
@@ -149,6 +160,7 @@ async function check(width, look, scheme, label) {
     const tile = icon(2), menu = page.getByRole('menu', { name: 'Pin actions' });
     const actions = pins.nth(2).locator('.topic-pin-actions'), remove = pins.nth(2).locator('.topic-pin-remove');
     if (phone) {
+      assert.ok((await more.boundingBox()).height >= 44);
       assert.equal(await remove.evaluate(el => getComputedStyle(el).opacity), '1');
       const hit = await remove.evaluate(el => el.offsetWidth - 2 * parseFloat(getComputedStyle(el, '::before').top));
       assert.ok(hit >= 44, String(hit));
@@ -171,6 +183,10 @@ async function check(width, look, scheme, label) {
       await capture('focus');
       await press(actions);
     }
+    assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Open in window', 'Copy link', 'Unpin']);
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden' });
+    await icon(1).press('Shift+F10');
     assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Open in window', 'Open in topic', 'Copy link', 'Unpin']);
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'hidden' });
@@ -199,11 +215,30 @@ async function check(width, look, scheme, label) {
       const image = panel(i).locator('.topic-pin-picture img:visible');
       await image.waitFor();
       const size = await image.evaluate(img => [img.width, img.height, img.naturalWidth, img.naturalHeight]);
-      assert.deepEqual(size.slice(2), shapes[j]);
-      assert.ok(size[1] <= 416 && Math.abs(size[0] - size[1] * size[2] / size[3]) <= 3, JSON.stringify(size));
+      const original = await image.evaluate(img => parseFloat(img.style.getPropertyValue('--picture-source-width')));
+      if (original) assert.equal(original, shapes[j][0]);
+      else assert.deepEqual(size.slice(2), shapes[j]);
+      await panel(i).locator('.topic-pin-head-icon img[src]:visible').evaluate(img => img.decode());
+      assert.ok(size[1] <= 416 && Math.abs(size[0] - size[1] * shapes[j][0] / shapes[j][1]) <= 3, JSON.stringify(size));
       if (i === 5) assert.deepEqual(size.slice(0, 2), shapes[j]);
       await capture('picture-' + j, panel(i));
     }
+    // The pin observer may not have run in the first sticky frame. Scroll a
+    // name behind the tabs and check the paint order in the very same task.
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await page.locator('.topic-header-bar:not([data-pinned])').waitFor();
+    facts.header = await icon(0).locator('.topic-pin-title').evaluate(el => {
+      const bar = document.querySelector('.topic-header-bar');
+      window.scrollBy({ top: el.getBoundingClientRect().top - 6, behavior: 'instant' });
+      const rect = el.getBoundingClientRect(), top = bar.getBoundingClientRect();
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+      return { pinned: bar.hasAttribute('data-pinned'), overlap: y >= top.top && y < top.bottom,
+        covered: bar.contains(document.elementFromPoint(x, y)), fill: getComputedStyle(bar).backgroundColor };
+    });
+    assert.equal(facts.header.pinned, false);
+    assert.ok(facts.header.overlap && facts.header.covered, JSON.stringify(facts.header));
+    assert.doesNotMatch(facts.header.fill, /transparent|rgba.*,[ ]?0\)$/);
+    await page.screenshot({ path: path('sticky.png'), animations: 'disabled' });
     const panels = strip.locator('.topic-pin-panel:visible');
     const gap = () => page.locator('#messages > .reply-stack:visible').first().evaluate(stack =>
       stack.getBoundingClientRect().top - document.querySelector('#topic-pins').getBoundingClientRect().bottom);
@@ -250,7 +285,11 @@ async function check(width, look, scheme, label) {
     if (!phone) {
       const popout = page.locator(`[data-window-message="${reply}"]`);
       for (let attempt = 0; attempt < 2; attempt++) {
-        await press(panel(3).locator('.topic-pin-launch'));
+        if (attempt === 0) await press(panel(3).locator('.topic-pin-launch'));
+        else {
+          await press(panel(3).locator('.topic-pin-menu'));
+          await press(menu.getByRole('menuitem', { name: 'Open in window' }));
+        }
         await popout.waitFor();
         await press(popout.locator('.message-window-close'));
         await popout.waitFor({ state: 'hidden' });
@@ -278,6 +317,9 @@ async function check(width, look, scheme, label) {
     assert.ok(await strip.evaluate(el => el.getBoundingClientRect().bottom <=
       document.querySelector('#messages [data-center-dossier]').getBoundingClientRect().top + 1));
     await capture('single', icon(0));
+    await press(panel(2).locator('.topic-pin-menu'));
+    await press(menu.getByRole('menuitem', { name: 'Open in window' }));
+    await page.locator('.notebook-sheet .notebook-menu').waitFor();
     assert.deepEqual(facts.errors, []);
   } catch (error) {
     facts.error = String(error);
