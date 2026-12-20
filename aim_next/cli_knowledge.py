@@ -84,11 +84,11 @@ def register(verb):
     propose.add_argument("--words", dest="text", metavar="TEXT|-")
 
     wiki = verb("wiki").add_subparsers(dest="wiki_action", required=True)
-    wiki.add_parser("show").add_argument("wiki_id")
+    wiki.add_parser("show", help="Read the recording mode and Wiki instructions").add_argument("wiki_id")
     check = wiki.add_parser("check", help="Check Wiki page quality or the first Research opening answer")
     check.add_argument("wiki_id", metavar="PAGE|WIKI")
     check.add_argument("--wiki", dest="check_wiki_id", metavar="WIKI")
-    wiki.add_parser("guide")
+    wiki.add_parser("guide", help="How to record sourced facts directly or offer them for approval")
     create = wiki.add_parser("create")
     create.add_argument("topic_id")
     create.add_argument("--name", required=True)
@@ -233,7 +233,12 @@ class KnowledgeVerbs:
             wiki = self.view("knowledge_wiki", target)["wiki"]
             self.out.plain(f"{wiki['id']} · {wiki['name']} · {wiki['purpose']}")
             if wiki["approve_first"]:
-                self.out.plain(f"Ask before recording · Offer changes with `know propose {wiki['id']} {wiki['topic_id']} …`.")
+                self.out.plain(f"Recording: ask first · Offer with `know propose {wiki['id']} {wiki['topic_id']} …` "
+                               "and a person records the offer.")
+                self.out.plain("For `--message`, use the source message's topic in this outcome.")
+            else:
+                self.out.plain("Recording: the keeper records directly")
+                self.out.plain(f"Use `know add {wiki['topic_id']} …` then `fact place FACT …` for sourced facts.")
             if wiki["keeps"]:
                 self.out.plain(wiki["keeps"])
             return

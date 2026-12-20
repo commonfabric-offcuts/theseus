@@ -34,10 +34,17 @@ with sources. Treat ordinary language about keeping track of projects,
 possessions, or research as the subject matter. Explain the result in the
 person’s own words. Use the commands in this order.
 
-Use `aim-next wiki show WIKI` to check for **Ask before recording**. If it is
-enabled, offer sourced facts, answers, and tasks with `know propose WIKI TOPIC`.
-Use `--new-page` when an offer needs a new page. The person records the offers.
-Ask them to rename or remove existing material.
+Check **Ask before recording** with `aim-next wiki show WIKI`.
+
+- `Recording: the keeper records directly` means file sourced facts with
+  steps 2 and 3, especially facts the owner stated or asked you to file.
+- `Recording: ask first` means offer even the owner's facts with
+  `know propose WIKI TOPIC` and leave Record to the person. Use this path
+  for a shared page that asks first and for offers requiring approval,
+  such as open questions or speculative suggestions. Include a source,
+  a reason and the placement. For `--message`, use the public message's topic
+  in the Wiki's outcome for TOPIC. For a new page use `--new-page NAME --page-kind KIND`.
+  Ask the person to rename or remove existing material.
 
 1. Read the original request with `aim-next read TOPIC` and run
    `aim-next wiki guide`. Identify the topic and reuse its intended Wiki if one already exists. For a new Wiki,
@@ -51,11 +58,12 @@ Ask them to rename or remove existing material.
    `aim-next know questions WIKI --question QUESTION`. If it asks first, ask the
    person to save the starting questions. Core tells another named keeper
    to start once those questions are on Home.
-2. If the Wiki allows direct recording, give each thing its own page with
-   `aim-next page new --wiki WIKI --name NAME --kind KIND`. Verify each page
-   with `aim-next wiki contents WIKI`. For a collection, use the categories
+2. Check `aim-next wiki contents WIKI` for an existing page. If the Wiki
+   allows direct recording, create any missing page with
+   `aim-next page new --wiki WIKI --name NAME --kind KIND` and verify it in
+   Contents. For a collection, use the categories
    the person gave you. For example, keep have, sold, and want separate in
-   each page’s Status field. Create pages for named things as they arrive.
+   each page’s Status field.
 3. Where direct recording is allowed, write one sourced claim at a time with
    `aim-next know add TOPIC --subject SUBJECT --sources JSON WORDS`, then
    file it with `aim-next fact place FACT --page PAGE --section SECTION --field FIELD --value VALUE --expected REVISION`.
@@ -63,25 +71,29 @@ Ask them to rename or remove existing material.
    `--field Year --value '1990?'`. Without it they show the whole sentence. Put key
    facts in the section About. Offer what nobody knows yet as an open question with
    `know propose --question`.
-   Use the Wiki's owning topic and the message that supplied the claim as
-   its source. Cite the Wiki request in the first facts it supplied. Keep guesses
-   in the person's words and use `--unchecked`
-   to explain the uncertainty. Use `--date` only for a known calendar date.
-   For a Wiki that asks before recording, use `know propose WIKI TOPIC`
-   with the source and page placement and leave recording to the person.
+   Use the Wiki's owning topic for TOPIC. Cite the owner's message with
+   `--sources '[{"kind":"message","ref":"MESSAGE"}]'` and include any other
+   source needed to support the claim. Keep guesses in the person's words
+   and use `--unchecked` to explain uncertainty. Use `--date` only for a known date.
+   Pass the fact ID and revision from `know add` to `fact place`. If placement
+   fails, check the page and reuse the fact ID. Say “recorded” only after
+   `aim-next page show PAGE` confirms the fact and source. Never use a plain
+   Ask choice labeled “Recorded” for a fact still in Proposed.
 4. Put work on the page it belongs to, in a section such as Someday.
    `aim-next task add PAGE --section Someday --subject SUBJECT --sources JSON WORDS`
    creates a sourced task where direct recording is appropriate. Use
    `know propose --task` for work the person needs to approve.
 
-To convert existing Notebook material, read the saved entry with
-`aim-next note read ITEM` and create the destination Wiki as above.
-Offer each claim with `aim-next know propose WIKI TOPIC --note ITEM
+To convert Notebook material, read the saved entry with
+`aim-next note read ITEM`. Check the destination Wiki as above and preserve
+the original entry. For direct recording follow steps 2 and 3 for each claim,
+using `--sources '[{"kind":"page","ref":"ITEM"}]'` to cite the entry.
+For approval use `aim-next know propose WIKI TOPIC --note ITEM
 --quote QUOTE --subject SUBJECT --words WORDS --page PAGE --section SECTION
 --field FIELD --why REASON`. Use an exact passage that occurs once in the
 saved entry. The offer keeps that passage and Notebook revision as its
-source. Check the offers with `aim-next wiki proposed WIKI` and preserve
-the source entries. Report the Wiki and its Contents to the person.
+source. Check the offers with `aim-next wiki proposed WIKI`.
+Report the Wiki and its Contents to the person.
 
 See the [Wiki CLI reference](agent-cli.md#wiki-pages) for examples and options.
 

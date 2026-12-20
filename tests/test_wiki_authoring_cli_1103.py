@@ -26,6 +26,17 @@ class WikiAuthoringCLICase(AgentVerbCase):
     def add_page(self, wiki):
         return self.act("page", "new", "--wiki", wiki, "--name", "Kestrel touring bike", "--kind", "Bicycle")["page_id"]
 
+    def owner_page(self, wiki):
+        return self.committed(self.command("knowledge.wiki_page_create", {
+            "name": "Kestrel touring bike", "kind": "Bicycle", "allow_duplicate": False,
+            "instructions": "", "attachments": [], "photo_ref": None,
+        }, {"wiki_id": wiki}))["page_id"]
+
+    def guide_example(self, guide, prefix, contains=""):
+        lines = [line.strip() for line in guide.splitlines() if line.strip().startswith(prefix) and contains in line]
+        self.assertTrue(lines, f"Missing guide example for {prefix} {contains}")
+        return shlex.split(lines[0])
+
     def test_cli_creates_wiki_settings_and_a_page_in_contents(self):
         wiki = self.make_wiki("--keeps", "Have, sold, and want", "--keeper", "agent-a", "--approve-first",
                               "--operation", "create-bicycle-wiki")
@@ -36,21 +47,71 @@ class WikiAuthoringCLICase(AgentVerbCase):
                          ("keeps", "Have, sold, and want", "agent-a", True))
         code, words, error = self.run_cli("wiki", "show", wiki)
         self.assertEqual(code, 0, error)
-        self.assertIn("Ask before recording", words.splitlines()[1])
+        self.assertIn("Recording: ask first", words.splitlines()[1])
+        self.assertIn("a person records", words.splitlines()[1])
+        self.assertNotIn("know add", words)
         self.assertIn(f"know propose {wiki} t1", words.splitlines()[1])
         code, output, error = self.run_cli("page", "new", "--wiki", wiki,
                                            "--name", "Kestrel touring bike", "--kind", "Bicycle")
         self.assertEqual(code, 2, (output, error))
         self.assertIn("know propose WIKI TOPIC", error)
-        page = self.committed(self.command("knowledge.wiki_page_create", {
-            "name": "Kestrel touring bike", "kind": "Bicycle", "allow_duplicate": False,
-            "instructions": "", "attachments": [], "photo_ref": None,
-        }, {"wiki_id": wiki}))["page_id"]
+        page = self.owner_page(wiki)
         self.assertEqual([item["id"] for item in self.read("wiki", "contents", wiki)["items"]], [page])
         code, output, error = self.run_cli("page", "new", "t1", "--name", "Topic page", "--kind", "Bike")
         self.assertEqual(code, 0, (output, error))
         self.assertIn("saved page is topic-only", error)
         self.assertEqual([item["id"] for item in self.read("wiki", "contents", wiki)["items"]], [page])
+
+    def test_wiki_show_names_direct_recording_and_its_topic(self):
+        wiki = self.make_wiki("--keeps", "Keep dates and paint colors.")
+        self.assertFalse(self.read("wiki", "show", wiki)["wiki"]["approve_first"])
+        code, words, error = self.run_cli("wiki", "show", wiki)
+        self.assertEqual(code, 0, error)
+        self.assertEqual(words.splitlines()[1], "Recording: the keeper records directly")
+        self.assertIn("know add t1", words)
+        self.assertIn("fact place", words)
+        self.assertNotIn("know propose", words)
+        self.assertIn("Keep dates and paint colors.", words)
+
+    def test_guide_files_owner_and_notebook_facts_directly(self):
+        guide = self.read("wiki", "guide")["guide"]
+        wiki = self.make_wiki("--keeper", "agent-a")
+        page = self.add_page(wiki)
+        statement = "My Kestrel is from 1990."
+        message = self.committed(self.command("message.post", {"body": statement}, {"topic_id": "t1"}))["message_id"]
+        note = "The frame is red."
+        self.committed(self.memory(item="bicycle-notes", body=note))
+        place = self.guide_example(guide, "fact place FACT ", "--value VALUE")
+        for kind, token, ref, words, field, value in (
+            ("message", "MESSAGE", message, statement, "Year", "1990"),
+            ("page", "ITEM", "bicycle-notes", note, "Color", "Red"),
+        ):
+            with self.subTest(kind=kind):
+                add = self.guide_example(guide, "know add TOPIC ", f'"kind":"{kind}"')
+                values = {"TOPIC": "t1", "SUBJECT": "Kestrel", "WORDS": words}
+                fact = self.act(*(values.get(word, word.replace(token, ref)) for word in add))
+                self.assertNotIn(fact["fact_id"], [row["fact_id"] for row in self.read("page", "show", page)["items"]])
+                values = {"FACT": fact["fact_id"], "REVISION": str(fact["fact_revision"]), "PAGE": page,
+                          "SECTION": "About", "FIELD": field, "VALUE": value}
+                self.act(*(values.get(word, word) for word in place))
+                row, = [row for row in self.read("page", "show", page)["items"] if row["fact_id"] == fact["fact_id"]]
+                self.assertEqual((row["field"], row["value"], row["source"]["kind"], row["source"]["ref"]),
+                                 (field, value, kind, ref))
+        self.assertEqual(self.read("wiki", "proposed", wiki)["groups"], [])
+
+    def test_guide_offers_the_owners_fact_when_the_wiki_asks_first(self):
+        wiki = self.make_wiki("--approve-first")
+        page = self.owner_page(wiki)
+        words = "My Kestrel is from 1990."
+        message = self.committed(self.command("message.post", {"body": words}, {"topic_id": "t1"}))["message_id"]
+        guide = self.read("wiki", "guide")["guide"]
+        offer = self.guide_example(guide, "know propose WIKI TOPIC ", "--message MESSAGE")
+        values = {"WIKI": wiki, "TOPIC": "t1", "MESSAGE": message, "SUBJECT": "Kestrel", "WORDS": words,
+                  "PAGE": page, "SECTION": "About", "FIELD": "Year", "REASON": "The owner supplied the year."}
+        fact = self.act(*(values.get(word, word) for word in offer))
+        group, = self.read("wiki", "proposed", wiki)["groups"]
+        self.assertEqual([entry["fact_id"] for entry in group["facts"]], [fact["fact_id"]])
+        self.assertEqual(self.read("page", "show", page)["items"], [])
 
     def test_unasked_agent_cannot_create_a_wiki(self):
         code, text, _ = self.run_cli("--json", "wiki", "create", "t1", "--name", "Unasked Wiki",
@@ -80,6 +141,8 @@ class WikiAuthoringCLICase(AgentVerbCase):
         self.assertEqual(words.strip(), guide)
         for command in ("wiki create", "page new --wiki", "wiki contents", "know propose",
                         "note read", "Facts for the front page go on Home.", "Ask before recording",
+                        "Recording: the keeper records directly", "Recording: ask first",
+                        "plain Ask", "Recorded", "page show PAGE",
                         "Put the one-sentence answer on the first line, details below.",
                         "On a concept page, file each claim in Evidence with `--field Strength --value Strong`, "
                         "or Moderate or Early."):
