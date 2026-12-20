@@ -23,7 +23,11 @@ from . import cover_echo
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
-from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_pictures, cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait, pending_preview, section_written_times, stored_value, written
+from .cover_values import (
+    COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_actions, cover_nature, cover_pictures,
+    cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait,
+    pending_preview, section_written_times, stored_value, written,
+)
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
 from .for_you_checks import pending_checks
@@ -862,6 +866,11 @@ class Covers(VisualParts):
             fields["chart_asks"] = [ref for ref in fields["chart_asks"]
                                     if self._chart_ask_ref(db, actor, ref, release_by_workspace)]
         value = dict(before, **fields)
+        if "actions" in fields:
+            if fields["actions"]:
+                value["actions"] = cover_actions(db, fields["actions"], before.get("actions", ()))
+            else:
+                value.pop("actions", None)
         if "hero_from" in fields:
             source_id = value.pop("hero_from")
             if source_id is None:
@@ -1078,6 +1087,8 @@ class Covers(VisualParts):
             return {
                 "stands": value["stands"],
                 "waiting": "\n\n".join(waits) or None,
+                "actions": "\n\n".join("\n".join(filter(None, (a["text"], a.get("risky"))))
+                                        for a in value.get("actions", ())) or None,
                 "payload": (value["payload"] or {}).get("text"),
                 **{key: birth.get(key) for key in ("nature", "done_when")},
                 **{"section." + key: sections.get(key) for key in COVER_SECTIONS},
