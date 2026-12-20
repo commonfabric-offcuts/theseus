@@ -54,6 +54,7 @@ export class TopicPins {
     this.doc = host.ownerDocument;
     this.rows = new Map();
     this.pending = new Set();
+    this.workspacePages = new Set();
     this.abort = new AbortController();
     const win = this.doc.defaultView;
     if (win?.IntersectionObserver) {
@@ -103,6 +104,7 @@ export class TopicPins {
     this.host.hidden = true;
     this.host.replaceChildren();
     this.rows.clear();
+    this.workspacePages.clear();
   }
 
   schedule(force = false) {
@@ -110,10 +112,10 @@ export class TopicPins {
     this.timer = setTimeout(() => { this.timer = null; void this.refresh(); }, 160);
   }
 
-  // A page moved to the outcome stays pinned, but its subsequent revisions
-  // no longer appear on this topic's changes cursor.
+  // Outcome page changes bypass the topic cursor. Delete hides a pin from
+  // the summary, so keep watching for Undo even when the list is empty.
   workspaceChanged() {
-    if (this.hasWorkspacePage && this.doc.visibilityState === 'visible') this.schedule();
+    if (this.workspacePages.size && this.doc.visibilityState === 'visible') this.schedule(true);
   }
 
   // No item means the changes cursor expired. Recheck every open panel.
@@ -154,12 +156,15 @@ export class TopicPins {
       if (!answer) return false;
       if (!Array.isArray(answer.pins)) throw Error('Pins could not be read.');
       this.hasTrashedPins = answer.has_trashed_pins === true;
-      this.hasWorkspacePage = answer.pins.some(pin => pin.kind === 'page' && pin.scope_kind === 'workspace');
       const focus = this.doc.activeElement;
       const before = [...this.rows.values()].filter(row => !row.host.hidden);
       const focused = before.findIndex(row => row.host.contains(focus));
       const next = new Map();
       for (const pin of answer.pins) {
+        if (pin.kind === 'page') {
+          if (pin.scope_kind === 'workspace') this.workspacePages.add(pin.id);
+          else this.workspacePages.delete(pin.id);
+        }
         const key = pinKey(pin);
         const row = this.rows.get(key) ?? this.makeRow(pin);
         if (row.pin.moved !== pin.moved || row.pin.root_id !== pin.root_id) this.close(row);
@@ -238,6 +243,7 @@ export class TopicPins {
       await writePin(this.send, this.topicId, pin, pinned);
       if (!this.current()) return;
       await this.loading;
+      if (pin.kind === 'page' && !pinned) this.workspacePages.delete(pin.id);
       const confirmed = await (this.started ? this.refresh() : this.start());
       if (!confirmed && this.current()) throw Error('The pin change is saved. Reopen the topic to update its Pins.');
     } finally {

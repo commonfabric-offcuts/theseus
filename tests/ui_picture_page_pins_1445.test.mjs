@@ -122,6 +122,36 @@ test('rename preserves the focused page and losing it moves focus to the survivi
   assert.deepEqual(f.opened, ['feed']);
 });
 
+test('undo restores the only outcome page pin live, while unpin and a move back stop watching', async t => {
+  const outcome = { ...page, scope_kind: 'workspace', scope_id: 'w' };
+  const { doc, pins, records, rows } = await fixture(t, [outcome]);
+  doc.visibilityState = 'visible';
+  const refresh = pins.refresh.bind(pins);
+  async function change() {
+    const painted = new Promise(resolve => { pins.refresh = () => resolve(refresh()); });
+    pins.workspaceChanged();
+    assert.ok(pins.timer, 'watch for outcome page changes even with no visible rows');
+    assert.ok(await painted);
+    pins.refresh = refresh;
+  }
+  records.pop();
+  await change();
+  assert.equal(rows().length, 0);
+  records.push(outcome);
+  await change();
+  assert.equal(rows()[0].pin.title, page.title);
+  records[0] = page;
+  await change();
+  pins.workspaceChanged();
+  assert.ok(!pins.timer, 'a topic page uses the topic cursor');
+  records[0] = outcome;
+  await pins.refresh();
+  await pins.unpin(rows()[0]);
+  pins.workspaceChanged();
+  assert.equal(rows().length, 0);
+  assert.ok(!pins.timer, 'an explicit unpin stops the last watch');
+});
+
 test('a standalone picture menu rechecks the verified topic and never sends after the viewer has moved on', async () => {
   const { attachment, source_ref } = picture(), media = { attachment, source: { topic_id, source_ref } };
   let active = true;

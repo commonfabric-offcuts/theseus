@@ -62,14 +62,27 @@ async function check(width, look, label) {
         row.cancelledViews.push(line);
       else row.errors.push(line);
     });
+    const commands = [];
+    // Do not unload the fixture while a write from the previous step is in flight.
+    const finishCommands = async () => {
+      while (commands.length) {
+        const request = commands.shift();
+        const response = await request.response();
+        const kind = request.postDataJSON().kind;
+        assert.ok(response?.ok(), kind);
+        assert.equal(await response.finished(), null, kind);
+      }
+    };
     page.on('request', r => {
       if (r.method() !== 'POST') return;
+      if (r.url() === origin + '/api/command') commands.push(r);
       const request = r.postDataJSON();
       if (request?.kind === 'topic_pin.set') row.writes.push([request.target, request.args]);
     });
     await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     const topicURL = origin + '/?topic=t1&message=' + map + '&land=dossier';
     const visit = async url => {
+      await finishCommands();
       navigating = true;
       await page.goto(url);
       navigating = false;
@@ -191,7 +204,13 @@ async function check(width, look, label) {
       renamed = button(strip, 'Outcome notes, Page');
       await renamed.waitFor();
       row.steps.push('followed page into outcome and observed subsequent rename');
+      await command('memory.delete', { item_id }, { deleted: true }, { item_revision: 4 });
+      await renamed.waitFor({ state: 'detached' });
+      await command('memory.delete', { item_id }, { deleted: false }, { item_revision: 5 });
+      await renamed.waitFor();
+      row.steps.push('restored a deleted outcome page pin without reloading');
     }
+    await finishCommands();
     navigating = phone;
     await press(picture);
     if (phone) {
@@ -249,6 +268,7 @@ async function check(width, look, label) {
     const away = strip.locator('.topic-pin-open').filter({ hasText: 'Moved to Inlet' });
     await away.waitFor();
     assert.equal(await away.locator('img').count(), 0);
+    await finishCommands();
     navigating = phone;
     await press(away);
     if (phone) {
@@ -265,6 +285,7 @@ async function check(width, look, label) {
     await away.waitFor({ state: 'detached' });
     row.steps.push('Delete, move, reopen and remove');
     assert.equal(await boxes.count(), 2);
+    await finishCommands();
     assert.deepEqual(row.errors, []);
     assert.deepEqual(row.writes.slice(0, 2), [
       [{ topic_id, message_id: map, attachment_id }, { kind: 'picture', pinned: true }],
