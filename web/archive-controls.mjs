@@ -35,10 +35,20 @@ export function shelfFold(doc, name, icon, panel, changed) {
     if (rail?.scrollTop > 0 && !panel.hidden) {
       const height = rail.getBoundingClientRect().bottom - shelf.getBoundingClientRect().top;
       shelf.style.minHeight = Math.ceil(height) + 'px';
-    } else if (rail && !rail.scrollTop) shelf.style.removeProperty('min-height');
+    }
     choice.value = panel.hidden ? 'open' : 'closed';
     paint();
-    return changed(!panel.hidden);
+    const result = changed(!panel.hidden);
+    // A reopened list can fill that space itself. Trash does so after
+    // its read. Keep the reserve if a shorter sibling would still jump.
+    if (rail && shelf.style.minHeight) {
+      const release = () => {
+        if (!rail.scrollTop || shelf.offsetHeight > parseFloat(shelf.style.minHeight)) shelf.style.removeProperty('min-height');
+      };
+      if (result?.finally) return result.finally(release);
+      release();
+    }
+    return result;
   };
   paint();
   return { button, count, show(visible) { button.hidden = !visible; paint(); } };
@@ -108,7 +118,7 @@ export function archivedView(doc, head, changed) {
       button.firstElementChild.textContent = i === selected ? '✓' : '';
     });
     head.append(menu);
-    const rail = head.closest('#things').getBoundingClientRect(), row = head.getBoundingClientRect();
+    const rail = (head.closest('#things') ?? doc.documentElement).getBoundingClientRect(), row = head.getBoundingClientRect();
     const below = rail.bottom - row.bottom, above = row.top - rail.top;
     menu.toggleAttribute('data-above', below < menu.offsetHeight + 4 && above > below);
     buttons[index ?? selected].focus({ preventScroll: true });

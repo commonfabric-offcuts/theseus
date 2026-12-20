@@ -156,6 +156,7 @@ export class ArchiveShelf {
   // Gone with its page: a feed left behind that still hears Core draws nothing in the rail.
   leave() {
     this.cancelDoor(); this.view.close();
+    this.root.style.removeProperty('min-height');
     this.tags?.show(false);
     this.tagPanel?.remove();
     this.trash?.show(false); this.closeMenu?.(false);
@@ -240,7 +241,10 @@ export class ArchiveShelf {
     // Even two empty lists have controls. Filtering by tag still hides Trash.
     this.drawn = drawn;
     this.root.hidden = !(visible && (hasRows || this.pickedTag || this.archiveReady && this.trash));
-    if (this.root.hidden) this.view.close();
+    if (this.root.hidden) {
+      this.view.close();
+      this.root.style.removeProperty('min-height');
+    }
     if (this.tagPanel) {
       this.tagPanel.hidden = !(visible && this.tags.hasRows);
       this.tags.show(visible);
@@ -260,7 +264,11 @@ export class ArchiveShelf {
     this.watched?.removeEventListener('scroll', this.flightGeometry, true);
     this.watched = things; this.watching?.disconnect();
     const view = this.doc.defaultView;
-    this.flightGeometry ??= () => this.retarget();
+    this.flightGeometry ??= event => {
+      if (event.target === this.watched && this.watched.scrollTop <= 0 && this.root.style.minHeight)
+        this.root.style.removeProperty('min-height');
+      this.retarget();
+    };
     this.recheck ??= () => { if (!this.gone) { this.update(true); this.retarget(); } };
     things.addEventListener('scroll', this.flightGeometry, { capture: true, passive: true });
     view?.addEventListener('scroll', this.flightGeometry, { passive: true });
@@ -535,7 +543,13 @@ export class ArchiveShelf {
     this.doc.addEventListener('wheel', wheel, { capture: true, passive: true }); win?.addEventListener('blur', blur);
     this.closeMenu = menu.close;
   }
-  replicaRect(id) { return box(this.replicas.get(id)); }
+  // When folded the replicas have no layout. Archive and its Undo
+  // use the tray without changing the reader's fold preference.
+  archiveTarget(id) {
+    const replica = this.replicas.get(id);
+    return replica && this.panel.hidden ? this.toggle : replica;
+  }
+  replicaRect(id) { return box(this.archiveTarget(id)); }
   // A flight ended early: its copy gone now, not when the cancelled animation settles.
   land(id) {
     this.returnFlights.get(id)?.();
@@ -666,7 +680,7 @@ export class ArchiveShelf {
   fly(departure, id, railRow = null, arrived = null, { dock = null, viewport = false, allowCorner = false } = {}) {
     const view = this.doc.defaultView;
     if (!view) return false;
-    const replica = dock ? railRow : railRow ?? this.replicas.get(id);
+    const replica = dock ? railRow : railRow ?? this.archiveTarget(id);
     const reduced = view.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     let at;
     if (dock) {

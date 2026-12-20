@@ -12,8 +12,9 @@ While Archived is open, use ⋯ to choose Grid, List or Auto. Auto uses Grid
 through 18 dossiers and List above 18.
 
 The Archive button, ⌃⌘→ and the dossier menu remove an unstarred row
-from Dossiers before the dossier flies to Archived. On a phone or with a replica
-out of view, the flight ends at the lower right corner. Reduced motion skips the
+from Dossiers before the dossier flies to its replica or the folded Archived
+button. On a phone or with the destination out of view, the flight ends
+at the lower right corner. Reduced motion skips the
 flight. Single Dossier shows the next question, then unread work, or Caught
 up while the save runs. A refused save or Undo restores the row and the
 previous dossier unless the reader has since selected another dossier.

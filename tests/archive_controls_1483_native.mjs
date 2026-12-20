@@ -13,7 +13,7 @@ const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'u
   build: pencilBuild(['archive-shelf.mjs', 'archive-trash.mjs', 'archive-shelf.css', 'things-rail.mjs', 'rails.css',
     'open-dossiers.mjs', 'dossier-selection.mjs',
     'wheelhouse.css', 'pane-keys.mjs', 'stack-feed.mjs', ...before ? [] : ['archive-controls.mjs']]),
-  before, cases: [], errors: [], cancelledReads: [] };
+  before, cases: [], errors: [] };
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -53,21 +53,17 @@ async function check(browser, origin, width, look, scheme, n) {
   await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
   const page = await context.newPage(), trashReads = [];
   page.setDefaultTimeout(6000);
-  // WebKit reports a cancelled view read on the departing document as
-  // an access-control error. Record it only during our own reload or close.
-  let departing = null;
-  const reload = async () => {
-    departing = 'reload';
-    try { await page.reload(); } finally { departing = null; }
-  };
-  page.on('pageerror', error => {
-    const cancelled = '/' + new URL(origin).host + '/api/view due to access control checks.';
-    if (engine === 'webkit' && departing && error.message === cancelled) {
-      report.cancelledReads.push({ key, departing, message: error.message });
-    } else report.errors.push(key + ' ' + error.message);
-  });
+  // Let the outgoing document finish its work before testing persistence.
+  // A reload during a write or view read can cancel it in WebKit.
+  const pending = new Set(), commands = [];
+  let generation = 0;
+  for (const event of ['requestfinished', 'requestfailed']) page.on(event, req => pending.delete(req));
+  page.on('pageerror', error => report.errors.push(key + ' ' + error.message));
   page.on('request', request => {
-    if (new URL(request.url()).pathname === '/api/view' && request.postDataJSON()?.name === 'dossier_trash') {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/view' || path === '/api/command') { pending.add(request); generation++; }
+    if (path === '/api/command') commands.push(request.postDataJSON().kind);
+    if (path === '/api/view' && request.postDataJSON()?.name === 'dossier_trash') {
       trashReads.push(request.postDataJSON().args.cursor);
     }
   });
@@ -77,8 +73,17 @@ async function check(browser, origin, width, look, scheme, n) {
   const replicas = shelf.locator('.shelf-dossier'), bin = shelf.locator('.archive-trash');
   const press = locator => phone ? locator.tap() : locator.click();
   const pause = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const settle = async () => {
+    for (let i = 0; i < 100; i++) {
+      const previous = generation;
+      await pause();
+      if (!pending.size && generation === previous) return;
+    }
+    assert.fail('Rail requests did not settle');
+  };
+  const reload = async () => { await settle(); await page.reload(); };
   const shot = name => (phone ? page : rail).screenshot({ path: join(out, key + '-' + name + '.png') });
-  const result = { key, trashReads, coordinates: [] };
+  const result = { key, trashReads, commands, coordinates: [] };
   report.cases.push(result);
   // Core accepts 200 characters. Stress the actual renderer with a
   // 300-character name on the archived page from this local fixture.
@@ -252,6 +257,15 @@ async function check(browser, origin, width, look, scheme, n) {
       result.scrolled = [scrolled, (await head.boundingBox()).y];
       assert.equal(result.scrolled[0], result.scrolled[1]);
       await press(archive);
+      await pause();
+      assert.equal((await head.boundingBox()).y, scrolled);
+      assert.equal(await shelf.evaluate(el => el.style.minHeight), '', 'reopen left an obsolete spacer');
+      await press(archive);
+      await rail.evaluate(el => { el.scrollTop = 0; });
+      await pause();
+      assert.equal(await shelf.evaluate(el => el.style.minHeight), '', 'scroll to top left an obsolete spacer');
+      assert.equal((await head.boundingBox()).y, result.coordinates[0]);
+      await press(archive);
     }
     await press(archive);
     await reload();
@@ -263,8 +277,7 @@ async function check(browser, origin, width, look, scheme, n) {
     result.failure = String(error.stack);
     throw error;
   } finally {
-    departing = 'close';
-    await context.close();
+    try { await settle(); } finally { await context.close(); }
   }
 }
 

@@ -102,3 +102,61 @@ test('1483 blocked storage leaves both controls usable in this page', async () =
   await shelf.trash.show(true);
   assert.equal(shelf.trash.root.hidden, false);
 });
+
+test('1483 archive flies to the folded tray, or the corner when it is out of view', () => {
+  const { shelf, doc, paint } = shelfFor();
+  paint(1);
+  const target = { left: 1100, top: 450, width: 36, height: 30 };
+  const replica = shelf.replicas.get('d0');
+  shelf.beside = () => true;
+  shelf.toggle.getClientRects = () => [target];
+  shelf.toggle.getBoundingClientRect = () => target;
+  replica.getClientRects = () => shelf.panel.hidden ? [] : [target];
+  replica.getBoundingClientRect = () => target;
+  assert.equal(shelf.replicaRect('d0'), target);
+  Object.assign(doc.defaultView, { innerWidth: 1440, innerHeight: 900 });
+  const ghost = doc.createElement('div');
+  let last;
+  ghost.animate = frames => {
+    last = frames.at(-1).transform;
+    return { finished: new Promise(() => {}), cancel() {} };
+  };
+  for (const visible of [true, false]) {
+    shelf.visibleReplica = el => el === shelf.toggle && visible ? target : null;
+    const rect = { left: 0, top: 0, width: 360, height: 300 };
+    assert.equal(shelf.fly({ ghost, rect }, 'd0', null, null, { allowCorner: true }), true);
+    const end = visible ? target : shelf.corner();
+    assert.ok(last.startsWith(`translate(${end.left}px,${end.top}px)`), last);
+    shelf.land('d0');
+    assert.equal(ghost.isConnected, false);
+    assert.equal(shelf.toggle.classList.contains('shelf-landing'), false);
+  }
+  assert.equal(shelf.panel.hidden, true);
+  shelf.toggle.onclick();
+  shelf.visibleReplica = el => el === replica ? target : null;
+  assert.equal(shelf.fly({ ghost, rect: target }, 'd0'), true);
+  assert.equal(shelf.flights.get('d0').replica, replica);
+  shelf.land('d0');
+});
+
+test('1483 folding a scrolled shelf reserves space only until it reopens or scrolls home', () => {
+  const { doc, shelf } = shelfFor();
+  const rail = doc.body;
+  rail.id = 'things';
+  rail.getBoundingClientRect = () => ({ bottom: 900 });
+  shelf.root.getBoundingClientRect = () => ({ top: 200 });
+  Object.defineProperty(shelf.root, 'style', { value: { removeProperty() { this.minHeight = ''; } } });
+  Object.defineProperty(shelf.root, 'offsetHeight', { get: () => shelf.panel.hidden ? 700 : 900 });
+  shelf.watch(rail);
+  shelf.toggle.onclick();
+  rail.scrollTop = 100;
+  shelf.toggle.onclick();
+  assert.equal(shelf.root.style.minHeight, '700px');
+  shelf.toggle.onclick();
+  assert.equal(shelf.root.style.minHeight, '');
+  shelf.toggle.onclick();
+  assert.equal(shelf.root.style.minHeight, '700px');
+  rail.scrollTop = 0;
+  rail.listeners.scroll({ target: rail });
+  assert.equal(shelf.root.style.minHeight, '');
+});
