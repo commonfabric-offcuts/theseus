@@ -77,6 +77,39 @@ class RecordChoiceCase(ReaderCase):
         self.assertEqual(self.proposed(), [speculative["fact_id"]])
         self.assertEqual(self.offer(self.owner, placement=dict(self.placement, value="Saturday"))["state"], "proposed")
 
+    def test_owner_statement_cannot_authorize_a_shorter_display_value(self):
+        for words, value in [("The budget is $100.", "$10"), ("The flight is not confirmed.", "confirmed")]:
+            with self.subTest(words=words):
+                source = self.post(words, actor="owner")
+                offered = self.offer(source, words=words, placement=dict(self.placement, value=value))
+                self.assertEqual(offered["state"], "proposed")
+                self.assertIn(offered["fact_id"], self.proposed())
+        self.assertFalse(self.sql("SELECT id FROM knowledge_pages WHERE name='Station'"))
+
+    def test_owner_statement_with_the_same_display_value_can_record(self):
+        offered = self.offer(self.owner, placement=dict(self.placement, value=self.words))
+        self.check_page(offered["fact_id"])
+
+    def test_owner_statement_does_not_authorize_a_keeper_supplied_date(self):
+        words = "Departure date is unknown."
+        source = self.post(words, actor="owner")
+        for date in (1798761600000, 0):
+            with self.subTest(date=date):
+                offered = self.offer(source, words=words, date_ms=date)
+                self.assertEqual(offered["state"], "proposed")
+                fact = offered["fact_id"]
+                self.assertIn(fact, self.proposed())
+                self.committed(self.choose(self.ask(fact)))
+                self.assertEqual(self.sql("SELECT state,date_ms FROM knowledge_facts WHERE id=?", (fact,)),
+                                 [("current", date)])
+
+    def test_direct_keeper_can_still_record_a_value_and_date(self):
+        self.update(approve_first=False)
+        offered = self.offer(placement=dict(self.placement, value="Friday"), date_ms=1798761600000)
+        self.check_page(offered["fact_id"])
+        self.assertEqual(self.sql("SELECT value,date_ms FROM knowledge_facts WHERE id=?", (offered["fact_id"],)),
+                         [("Friday", 1798761600000)])
+
     def test_direct_keeper_and_shared_page_policy(self):
         self.update(approve_first=False)
         first = self.offer()
@@ -172,6 +205,7 @@ class RecordChoiceCase(ReaderCase):
         quote = self.post("> " + self.words, "owner")
         self.assertEqual(self.offer(quote)["state"], "proposed")
         embedded = "A traveler guessed\n  > " + self.words
+        self.assertEqual(self.offer(self.post(embedded, "owner"), words=embedded)["state"], "proposed")
         offered = self.offer(self.post(embedded, "owner"), words=embedded,
                              placement=dict(self.placement, value="Friday"))
         self.assertEqual(offered["state"], "proposed")

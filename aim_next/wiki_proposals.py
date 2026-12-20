@@ -312,7 +312,7 @@ class WikiProposals:
         if (state == "proposed" and fact_kind == "fact" and placement[1] is not None
                 and not args.keys() & {"task", "answers", "offered_for"}
                 and self._wiki_keeper_id(db, wiki) == actor
-                and self._keeper_source_allows_recording(db, wiki, kind, ref, words, placement[3], now)):
+                and self._keeper_source_allows_recording(db, wiki, kind, ref, words, placement[3], date_ms, now)):
             direct = self._keeper_placement(db, actor, wiki, subject, placement, page_spec, now, affected)
             if direct is not None:
                 placement, page_spec, state = direct, None, "current"
@@ -358,21 +358,21 @@ class WikiProposals:
         return result, affected + [change]
 
     @staticmethod
-    def _keeper_source_allows_recording(db, wiki, kind, ref, text, value, now):
+    def _keeper_source_allows_recording(db, wiki, kind, ref, text, value, date_ms, now):
         if kind == "message":
             if is_held(db, ref, now) or db.execute("SELECT 1 FROM message_removals WHERE message_id=?", (ref,)).fetchone():
                 return False
         if wiki["approve_first"]:
-            # An agent's paraphrase, an embedded quotation or a separately
-            # inferred field value cannot speak for the owner.
-            if kind != "message" or not db.execute(
+            # Timeline dates are separate keeper input. Fields can replace
+            # the statement with the display value, so it must match in full.
+            if date_ms is not None or kind != "message" or not db.execute(
                 "SELECT 1 FROM messages m JOIN workspaces w ON w.id=? AND w.owner_id=m.author_id "
                 "WHERE m.id=? AND m.writer_id IS NULL AND m.private_to IS NULL", (wiki["workspace_id"], ref),
             ).fetchone():
                 return False
             statement = current_words(db, ref, plain=True)[0].strip()
             if (text.strip() != statement or any(line.lstrip().startswith(">") for line in statement.splitlines())
-                    or (value is not None and value.strip() not in statement)):
+                    or (value is not None and value.strip() != statement)):
                 return False
         return True
 

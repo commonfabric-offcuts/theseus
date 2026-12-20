@@ -981,9 +981,10 @@ from page membership.
 
 When the assigned keeper proposes an ordinary fact with a destination,
 Core records it in the same operation if the Wiki records directly. On
-an Ask before recording Wiki, the fact must match the owner's own public
-statement. Citing a message alone does not establish that the owner said
-the proposed words. Unplaced facts, questions, tasks, moves, research
+an Ask before recording Wiki, the fact and any display value must each
+match the owner's entire current public statement after trimming whitespace.
+Quoted lines and keeper-supplied dates stay in Proposed for a person to
+review. Unplaced facts, questions, tasks, moves, research
 offers and answers keep their review paths. Read the returned `state` and
 `fact_revision` before reporting a result. A recorded fact is `current`.
 
