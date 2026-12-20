@@ -139,12 +139,26 @@ try {
       await press(frame.getByRole('button', { name: 'Fields', exact: true }));
       await field.waitFor();
       await shot('fields', field);
+      const inline = frame.locator('.wiki-inline-offers');
       if (before) {
         assert.match(await field.textContent(), /Book a lounge visit\]\(https:/);
         assert.equal(await field.locator('a.words-link').count(), 0);
+        await press(frame.getByRole('button', { name: 'Read', exact: true }));
+        await press(tab('Options'));
+        await shot('inline', inline);
         continue;
       }
       await check('Fields', field);
+      const hours = frame.locator('.wiki-fields-row').filter({ hasText: 'Opening hours at' });
+      result.spacing = await hours.locator('.wiki-fields-lines').evaluate(line => {
+        const button = line.querySelector('button'), link = line.querySelector('a');
+        const text = button.getBoundingClientRect(), address = link.getClientRects()[0];
+        return { height: text.height, line: parseFloat(getComputedStyle(line).lineHeight),
+          offset: address.top - text.top, target: document.elementFromPoint(address.left + 5, address.top + 5) === link };
+      });
+      const { height, line, offset, target } = result.spacing;
+      assert.ok(Math.abs(height - line) < 2 && Math.abs(offset - line) < 2 && target, JSON.stringify(result.spacing));
+      assert.equal(await link(field, external).evaluate(a => getComputedStyle(a).whiteSpace), 'pre-line');
       await opener.press('Enter');
       await check('Fields card', card.locator('.knowledge-card-words'));
       await check('Card value', card.locator('.knowledge-card-field').filter({ hasText: 'Visit options:' }));
@@ -170,7 +184,12 @@ try {
       await go(visits);
       await openPage();
       await press(tab('Options'));
-      await check('Inline proposal', frame.locator('.wiki-inline-offers'));
+      await check('Inline proposal', inline);
+      await shot('inline', inline);
+      assert.equal(await inline.locator('.wiki-inline-offer').count(), 1);
+      assert.deepEqual(await inline.locator('.wiki-inline-offer-words').evaluateAll(nodes =>
+        nodes.map(n => [n.textContent.trim(), getComputedStyle(n).textDecorationStyle])),
+      [['See Places first.', 'dashed'], ['or', 'dashed'], ['.', 'dashed']]);
       if (phone) await press(frame.getByRole('button', { name: /^Contents/ }));
       await press(frame.getByRole('button', { name: /^✦ Proposed/ }));
       const proposal = frame.locator('.wiki-proposal-queue .wiki-proposal-row');

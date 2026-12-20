@@ -100,22 +100,34 @@ test('table cells keep bare URL punctuation outside the anchor and route prose t
   assert.deepEqual(opened, ['site']);
 });
 
-test('record list and answer values keep every link out of the opener across refreshes', t => {
-  const { doc, frame, opened } = setup(t);
+test('record details, lists and answers never open the fact from a link, even after refresh', t => {
+  const { doc, frame, opened, followed } = setup(t);
   doc.head = doc.createElement('head');
   const host = doc.createElement('div');
   const value = { fact_id: 'when', value: external + ' or ' + internal };
-  const section = renderView({ host, view: { columns: ['Visit'], rows: 'records', layout: 'list' }, items: [
+  const records = layout => renderView({ host, view: { columns: ['Visit'], rows: 'records', layout }, items: [
     { name: 'Nabi', subject_key: 'nabi', cells: [{ column: 'Visit', values: [value] }] },
   ], openFact: id => opened.push(id) });
+  const list = records('list');
+  const table = records('table');
+  const summary = children(table).find(n => n.className === 'wiki-record-mobile-detail');
   const question = Object.assign(Object.create(WikiQuestionRow.prototype), { frame, doc });
   const answer = question.answerButton(value);
   assert.equal(question.answerButton(value, answer), answer);
-  for (const row of [section, answer]) {
-    assert.equal(anchors(row).length, 2);
-    const opener = children(row).find(n => n.dataset?.factId === 'when');
+  for (const row of [list, answer, summary]) {
+    const opener = row === summary ? row.parentNode.firstChild : children(row).find(n => n.dataset?.factId === 'when');
+    const group = row === summary ? row : opener.parentNode;
+    assert.equal(anchors(group).length, 2);
     assert.equal(anchors(opener).length, 0);
-    opener.onclick();
+    opener.click = () => opener.onclick();
+    for (const link of anchors(group)) {
+      assert.equal(bubble(link, 'click').stopped, true);
+      // Even if a link lets the event bubble, the group must leave it alone.
+      group.onclick({ composedPath: () => [link, group] });
+    }
+    assert.equal(followed.pop().wikiPage, 'kp-places');
+    assert.deepEqual(opened, []);
+    group.onclick({ composedPath: () => [group] });
     assert.equal(opened.pop(), 'when');
   }
   const plain = question.answerButton({ fact_id: 'when', value: 'Friday' }, answer);

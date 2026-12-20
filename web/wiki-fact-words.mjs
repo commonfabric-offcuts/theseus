@@ -49,8 +49,9 @@ export function wikiFactControl(doc, opener, parts, className, label, fallback =
 export function factGroup(doc, line, opener, actions = new Set([opener])) {
   line.onclick = event => {
     // A page offer can remove its popup before this handler sees the click.
-    if (!event.composedPath().some(element => actions.has(element)) &&
-        doc.getSelection()?.isCollapsed !== false) opener.click();
+    // Records and answers can replace their links without replacing the group.
+    if (event.composedPath().some(element => actions.has(element) || element.tagName === 'A')) return;
+    if (doc.getSelection()?.isCollapsed !== false) opener.click();
   };
   return line;
 }

@@ -67,8 +67,14 @@ export async function refreshWikiInlineOffers(frame, list, placement, read, curr
       button.dataset.proposalId = fact.fact_id;
       const parts = wikiFactParts(frame.doc, fact.words);
       const offer = wikiFactControl(frame.doc, button, parts, 'wiki-inline-offer', factLabel(parts) + ' Proposed', 'Review proposal');
-      const words = frame.node('span', 'wiki-inline-offer-words', offer === button ? fact.words : button.textContent);
-      button.replaceChildren(words);
+      if (offer === button) {
+        button.append(frame.node('span', 'wiki-inline-offer-words', fact.words));
+      } else {
+        button.className = 'wiki-inline-offer-words';
+        for (const part of [...offer.childNodes]) {
+          if (part.nodeType === 3 && part.data.trim()) part.replaceWith(frame.node('span', 'wiki-inline-offer-words', part.data));
+        }
+      }
       offer.append(' ', frame.node('small', 'wiki-fact-status', 'Proposed'));
       host.append(offer, ' ');
     }
