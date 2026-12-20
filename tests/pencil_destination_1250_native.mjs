@@ -354,8 +354,14 @@ async function verifyReplyPicker(page, facts, run) {
   const list = reply.getByRole('listbox', { name: 'Topics and outcomes' });
   const options = list.getByRole('option');
   const shot = name => page.screenshot({ path: `${out}/${name}-${label}.png`, animations: 'disabled' });
-  await page.locator('#new-message').click();
-  await tab('Reply').click();
+  if (phone) {
+    await page.locator('#things-open').tap();
+    await page.locator('#things #new-message').tap();
+    await tab('Reply').tap();
+  } else {
+    await page.locator('#new-message').click();
+    await tab('Reply').click();
+  }
   await field.waitFor();
   for (const text of ['#31533', '# Heading', '#img']) {
     await field.fill(text);
