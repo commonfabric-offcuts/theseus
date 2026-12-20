@@ -2088,6 +2088,8 @@ dialog.wiki-filing {
   box-shadow: 0 1px 3px rgb(0 0 0 / .3); font: 700 1.25rem/1 system-ui, sans-serif;
 }
 .knowledge-resource-group .knowledge-add-tile { opacity: 0; transition: opacity 300ms cubic-bezier(.3,.7,.2,1); }
+/* When Add is the first tile after the heading, it is the group's only action. */
+.knowledge-resource-group > h3 + .topic-pin-line > .knowledge-add-tile,
 .knowledge-resource-group:is(:hover,:focus-within) .knowledge-add-tile { opacity: 1; }
 .knowledge-grid .knowledge-add-tile .topic-pin-icon {
   border: 1.5px dashed color-mix(in srgb, var(--knowledge-ink) 32%, transparent);

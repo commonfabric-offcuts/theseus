@@ -309,6 +309,8 @@ async function boundaries(page) {
       if (!shelf.more.hidden) { shelf.toggleAll(); result.expanded = shelf.rows.size; shelf.toggleAll(); }
       shelf.sort(true);
       result.actions = [...shelf.grid.querySelectorAll('.knowledge-add-tile')].map(el => el.title);
+      result.visibleAdds = [...shelf.grid.querySelectorAll('.knowledge-add-tile')]
+        .filter(el => getComputedStyle(el).opacity === '1').map(el => el.title);
       results.push(result);
       shelf.sort(false);
     }
@@ -328,6 +330,7 @@ async function boundaries(page) {
     const labels = ['New page', 'Add file', 'Add link'].filter((_, i) => mask & (1 << i));
     assert.equal(result.menu, labels.join(' · '));
     assert.deepEqual(result.actions, labels);
+    assert.deepEqual(result.visibleAdds, labels.filter(label => label !== 'Add link' || !result.n));
     assert.equal(result.visible, Math.min(result.n, 14));
     if (result.n > 14) assert.equal(result.expanded, result.n);
   }
@@ -421,6 +424,12 @@ async function exactFiles(origin) {
         assert.equal(await files.last().getAttribute('title'), 'Report-1.txt');
         assert.equal(await home.locator('.knowledge-files-next').isVisible(), false);
         await fewer.waitFor();
+        if (view === 'By kind') {
+          await page.mouse.move(1, 1);
+          const adds = home.locator('.knowledge-add-tile');
+          assert.deepEqual(await adds.evaluateAll(nodes => nodes.map(el => getComputedStyle(el).opacity)),
+            phone ? ['1', '1', '1'] : ['1', '0', '1']);
+        }
         await page.screenshot({ path: join(output, engine + '-' + width + '-files-' + (view === 'Newest' ? 'newest' : 'kind') + '.png'),
           fullPage: true, animations: 'disabled' });
         await press(fewer);
