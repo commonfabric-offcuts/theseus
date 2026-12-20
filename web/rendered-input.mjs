@@ -292,6 +292,11 @@ export function renderedInput(field, {body = '', caret} = {}) {
     selectionEnd: {get: () => (read() ?? saved).end},
     setSelectionRange: {value: setSelectionRange},
     setReadOnlyCheck: {value: check => { surfaceReadOnly = check; }},
+    composing: {get: () => Boolean(composing)},
+    canUndo: {get: () => history.position > 0},
+    canRedo: {get: () => history.position < history.entries.length},
+    undo: {value: () => replay('historyUndo')},
+    redo: {value: () => replay('historyRedo')},
     applySourceEdit: {value: applySourceEdit},
     // The range a command replaces need not be the user's selection.
     applyRangeEdit: {value: (text, start, end) => {
@@ -421,6 +426,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   }, {capture: true, signal});
 
   field.addEventListener('paste', event => {
+    if (event.defaultPrevented) return;
     event.preventDefault();
     const text = event.clipboardData?.getData('text/plain');
     if (text) apply('insertFromPaste', text, read());

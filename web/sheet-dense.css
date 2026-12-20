@@ -477,6 +477,11 @@ dialog.composer-home[open]:not(.notebook-mode){
 #new-message-sheet[open]:not(.notebook-mode) #inline-composer:is([data-kind=message], [data-kind=note-card]) #inline-writing-body {
   min-height: max(var(--pencil-field-floor, 3.4rem), 100%) !important;
 }
+/* Let the phone recall button share the writing row with the empty field. */
+#new-message-sheet[open]:not(.notebook-mode) #inline-composer:is([data-kind=message], [data-kind=note-card])
+  #inline-mode-panel:has(>.send-history-recall:not([hidden]))>#inline-writing-body {
+  min-height: var(--pencil-field-floor, 3.4rem) !important;
+}
 
 #new-message-sheet[open]:not(.notebook-mode) :is(#inline-search-results, #inline-sheet-dossier, #inline-sheet-dossier > [data-dossier-scroll]) {
   flex-grow: 1;

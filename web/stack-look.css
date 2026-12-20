@@ -273,6 +273,8 @@
   height:2.25rem;
   gap:.15rem;
 }
+/* A standalone card borrows the stack controls for its byline. */
+#messages > .reply-stack[data-unframed=true]:has(.message-card[data-card-edit]) > .stack-tools { display:none; }
 .reply-stack[data-unframed=true]:not(:hover,:focus-within,:has(>.lit)) > .stack-tools > :not([data-tool=reply],[data-tool=menu]) { display:none; }
 .reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb] .reaction-ungiven-emoji { filter:grayscale(1) brightness(.65); }
 .reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb][aria-pressed=true] .reaction-ungiven-emoji { filter:none; }
@@ -527,7 +529,8 @@
 .message-header-tail:has(.message-changes-toggle)>.card-star{display:inline-grid;place-items:center;width:24px;height:24px;vertical-align:middle}
 .message-card:is(.lit,:focus-visible,:focus-within) .card-star,[data-starred=true] .card-star{visibility:visible}
 [data-starred=true] .card-star{color:var(--stack-star)}
-.card-star:hover{background:var(--stack-folder-deep)}
+:is(.card-star,.stack-star)[aria-disabled=true]{cursor:not-allowed;opacity:.55}
+.card-star:not([aria-disabled=true]):hover{background:var(--stack-folder-deep)}
 .card-star:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 /* Under a finger it answers 44px each way around its glyph, which takes no more room in the line. */
 @media(pointer:coarse){.card-star::after{content:'';position:absolute;left:50%;top:50%;width:2.75rem;height:2.75rem;transform:translate(-50%,-50%)}}
@@ -3115,13 +3118,35 @@ main:has(#messages[data-notices-page]) .new-above,
   box-shadow: none;
   padding: .2rem var(--stack-pad);
 }
-#messages[data-notices-page] > .reply-stack[data-notice-card] > .stack-tools {
-  inset-block-start: .25rem;
-  inset-inline-end: var(--stack-pad);
-  height: var(--stack-tool-size);
+#messages[data-notices-page] > .reply-stack[data-notice-card] > .notice-actions {
+  position: absolute;
+  inset-block-start: .55rem;
+  inset-inline-end: calc(var(--stack-pad) + .75rem);
+  z-index: 1;
+  display: flex;
+  gap: .25rem;
+}
+.notice-star-hint {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .5rem .75rem;
+  color: var(--ink);
+  font-size: .875rem;
+}
+.notice-star-hint button { min-block-size: 44px; }
+.notice-actions button {
+  min-block-size: 44px;
+  inline-size: 4.5rem;
+  padding-inline: .25rem;
+  font-size: .875rem;
+  font-weight: 600;
 }
 #messages[data-notices-page] > .reply-stack[data-notice-card] .message-author {
+  --stack-tools-room: 9rem;
   padding-inline-end: var(--stack-tools-room);
+  min-block-size: 2.25rem;
+  flex-wrap: wrap;
 }
 #messages[data-notices-page] > .reply-stack[data-notice-card]:not(:has(~ [data-notice-card])) {
   border-radius: 0 0 var(--stack-r) var(--stack-r);
@@ -3250,9 +3275,18 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 .topic-pin-panel > .topic-pin-cover { padding: 0; }
 .topic-pin-cover > .dossier-cover { padding: .7rem .9rem .75rem; border-radius: inherit; }
 .topic-pin-panel .topic-pin-source { display: block; margin-top: .35rem; }
+.topic-pin-panel > .topic-pin-source {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  color: var(--muted);
+  font-size: .85rem;
+  text-decoration: none;
+}
+.topic-pin-panel > .topic-pin-source:is(:hover, :focus-visible) { text-decoration: underline; }
 .topic-pins-more:not([hidden]) { width: 100%; border-top: 1px solid var(--line); text-align: start; }
 @media (max-width: 760px) {
-  .topic-pin-open, .topic-pin-remove, .topic-pins-more { min-height: 44px; }
+  .topic-pin-open, .topic-pin-remove, .topic-pins-more, .topic-pin-panel > .topic-pin-source { min-height: 44px; }
   .topic-pin-remove { min-width: 44px; opacity: 1; }
   .topic-pin-kind { display: none; }
 }

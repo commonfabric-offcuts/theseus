@@ -15,7 +15,7 @@ import json
 import uuid
 from collections import Counter
 
-from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, organises, _body, _identifier, _json, _page_size, _prefix, _revision
+from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, manages_topic, _body, _identifier, _json, _page_size, _prefix, _revision
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
 from .responsibility import responsibility_note
@@ -258,11 +258,10 @@ class Conversation:
         _identifier(topic_id, "topic_id")
         if self._outside_access is not None and topic_id != self._outside_access[3]:
             raise Refusal("FORBIDDEN", "No permission for this topic")
-        # With manage=True, only those who manage the topic: whoever organises its outcome,
-        # and its creator. Reading is as READABLE says; being coordinator grants none.
+        # Reading is as READABLE says. Being coordinator alone grants no reading.
         row = db.execute("SELECT t.*,w.owner_id,w.coordinator_id FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",
                          (topic_id,)).fetchone()
-        allowed = row and (row["owner_id"] == actor or row["creator_id"] == actor or (manage and organises(row, actor)))
+        allowed = row and (manages_topic(db, row, actor) if manage else actor in (row["owner_id"], row["creator_id"]))
         if row and not allowed and not manage:
             allowed = db.execute("SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?", (row["workspace_id"], actor)).fetchone() or db.execute(
                 "SELECT 1 FROM topic_participants WHERE topic_id=? AND actor_id=? AND active=1", (topic_id, actor)).fetchone()
@@ -1288,10 +1287,12 @@ class Conversation:
         summary = dict(db.execute("SELECT topic_id,message_count,latest_message_id FROM topic_summaries WHERE topic_id=?", (topic["id"],)).fetchone())
         waits = self._waits_by_topic(db, [topic["id"]], reader=actor)
         waiting_on, asks = waits[topic["id"]]
+        manager = manages_topic(db, topic, actor)
         # reader_may_say: whether the reader may say where it stands, so a page offers its form.
         # The message that reopened or started it is named only to a reader who may see it (whispers.py).
         topic = dict(whispers.redact_topic(db, actor, topic), archived=bool(topic["archived"]), waiting_on=waiting_on, asks=asks, work=work_by_topic(db, waits, actor)[topic["id"]],
-                     reader_may_say=self._may_say(db, topic, actor), build=topic["id"] in self._build_topics(db, topic["workspace_id"]))
+                     reader_manages=manager, reader_may_say=self._may_say(db, topic, actor, manager=manager),
+                     build=topic["id"] in self._build_topics(db, topic["workspace_id"]))
         topic["dossier_wake"] = dossier_wakes.enabled(db, topic["workspace_id"])
         if topic["dossier_wake"] and self._outside_access is None:
             _, fallback = dossier_wakes.public_audience(db, actor, topic, set())
@@ -1472,7 +1473,8 @@ class Conversation:
                   "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
         if notice_summary is not None:
             if len(roots) > limit:
-                result.update(notice_read_counts(db, actor, topic["id"], notice_summary, waits))
+                result.update(notice_read_counts(db, actor, topic, notice_summary, waits,
+                                                 moving=args.get("include_moving", False)))
             else:
                 visible_notices = [row for row in items if "notice" in row]
                 result.update(notice_count=len(visible_notices), notice_unread=sum(row["unread"] for row in visible_notices))
@@ -1677,6 +1679,16 @@ class Conversation:
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
         act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
+        if args.get("include_dossier_title"):
+            # The question can belong to an unnamed dossier beyond the Feed
+            # page. Its position already holds this reader's canonical root.
+            from .dossier_feed import dossier_openings
+            questions = [item for item in items if item["intent"] == "ask" and
+                         not (item["withheld"] or item["removal"] or item.get("withdrawal"))]
+            positions = {item["stack_position"]["root_id"]: item["stack_position"] for item in questions}
+            _, labels = dossier_openings(db, actor, topic, list(positions), positions)
+            for item in questions:
+                item["dossier_title"] = labels[item["stack_position"]["root_id"]]["title"]
         wordless = [item for item in wordless if not item["removal"] and not (
             item["stack_position"]["root_id"] == item["id"] and item["stack_position"].get("name"))]
         titles = AttachmentTitles(db, (item["attachments"] for item in wordless))
