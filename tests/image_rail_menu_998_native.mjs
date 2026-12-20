@@ -81,7 +81,7 @@ try {
       assert.equal(await thumb.evaluate(n=>document.activeElement===n),true,'Escape restores thumbnail focus');
       await page.keyboard.press('Shift+F10');await menu.waitFor();result.keyboard=true;
       await menu.getByRole('menuitem',{name:'Copy link',exact:true}).click();
-      await page.getByText('Image link copied.',{exact:true}).waitFor();
+      await page.locator('.toast-tray > .copy-toast').filter({hasText:/^Link copied$/}).waitFor();
       let copied;
       if(engine==='chromium')copied=await page.evaluate(()=>navigator.clipboard.readText());
       else {

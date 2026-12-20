@@ -223,8 +223,8 @@ export async function linksChecks({ check, page, until, control, view, facts, sh
     await choose(p, 'Copy Link');
     const link = `${facts.origin}/?topic=links-m&message=${menuId}`;
     assert.deepEqual(await p.evaluate('window.copied'), [link], 'the message\'s link is on the clipboard');
-    assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(menuMore)}).textContent`), 'Link copied');
-    // The next press on the ⋯ itself opens its menu: its words change back only once that press has landed.
+    assert.equal(await p.evaluate(`document.querySelector('.toast-tray > .copy-toast').textContent`), 'Link copied');
+    // The next press on the same ⋯ opens the menu while the toast is visible.
     // The pointer rests on the card again first: the bar is the lit message's, and the menu may have closed over another card.
     await light(p, menuCard); await p.point(menuMore); await menuOpen(p, ['Mark unread', 'Copy Link']);
     assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(menuMore)}).textContent`), '⋯', 'until the next press');
@@ -625,7 +625,7 @@ export async function linksChecks({ check, page, until, control, view, facts, sh
     await until(() => p.evaluate(`document.querySelector('#reader').dataset.layout === 'stacked'`), 'the Reader is stacked');
     await p.point('#reader-menu'); await menuOpen(p, ['Copy Link', 'Mark unread', 'Start a topic from this', 'Wide layout']); await choose(p, 'Copy Link');
     assert.deepEqual(await p.evaluate('window.copied'), [`${facts.origin}/?topic=links-m&message=${menuId}`]);
-    assert.equal(await p.evaluate(`document.querySelector('#reader-menu').textContent`), 'Link copied');
+    assert.equal(await p.evaluate(`document.querySelector('#reader .toast-tray > .copy-toast').textContent`), 'Link copied');
     await p.key('Shift');
     assert.equal(await p.evaluate(`document.querySelector('#reader-menu').textContent`), '⋯', 'until the next key');
     await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });

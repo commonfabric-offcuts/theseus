@@ -1,6 +1,6 @@
 import { glyph } from './glyphs.mjs';
 import { placeLink } from './links.mjs';
-import { copyText } from './message-menu.mjs';
+import { copyText, copyToast } from './message-menu.mjs';
 import { parseRoute, routeKey, topicWikiTarget } from './topic-navigation.mjs';
 
 export async function readWikiLink(route, read) {
@@ -58,12 +58,13 @@ export function wikiLinkTools(frame, trigger, pageId, title) {
     win.clearTimeout(timeout);
     timeout = win.setTimeout(() => { notice.textContent = ''; }, 2000);
   };
-  const copy = async () => {
+  const copy = async (menu = false) => {
     const mine = attempt = {};
     const value = url();
     const copied = await copyText(value, win.navigator);
     if (frame.active() && tools.isConnected && attempt === mine) {
-      say(copied ? 'Link copied' : 'Couldn’t copy the link');
+      if (menu) copyToast(doc, copied);
+      else say(copied ? 'Link copied' : 'Couldn’t copy the link');
     }
   };
   const share = async () => {
@@ -73,13 +74,13 @@ export function wikiLinkTools(frame, trigger, pageId, title) {
       if (error.name !== 'AbortError' && frame.active() && tools.isConnected) say('Couldn’t share the link');
     }
   };
-  const link = frame.button('', copy, 'wiki-link-tool wiki-copy-link');
+  const link = frame.button('', () => copy(), 'wiki-link-tool wiki-copy-link');
   link.setAttribute('aria-label', label);
   link.append(glyph('link', doc, 18));
   tools.append(link, trigger, notice);
   const items = phone => [
     ...(phone && typeof win.navigator.share === 'function' ? [{ label: 'Share…', glyph: 'link', act: share }] : []),
-    { label: 'Copy link', glyph: 'copy', act: copy },
+    { label: 'Copy link', glyph: 'copy', act: () => copy(true) },
   ];
   return { tools, items };
 }

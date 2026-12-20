@@ -124,14 +124,14 @@ try {
     report.selections.push(entry);
     return entry.html;
   };
-  const copyFrom = async (row, status, said) => {
+  const copyFrom = async (row, said) => {
     await press(row);
-    await locator(status).filter({ hasText: said }).waitFor();
+    await locator('.toast-tray > .copy-toast').last().filter({ hasText: said }).waitFor();
   };
   const feedMore = '.message-bar [data-act=more]';
   const feedMenu = async key => {
     await locator(card(key)).scrollIntoViewIfNeeded();
-    if (phone) await press(card(key) + ' .message-author');
+    if (phone) await locator(card(key)).tap({ position: { x: 5, y: 26 } });
     else await locator(card(key)).hover();
     await press(feedMore);
     await menu.waitFor();
@@ -171,7 +171,7 @@ try {
   const copyFragment = async (more, selected, html) => {
     await press(more);
     assert.equal(await copy.getAttribute('data-menu-label'), 'Copy selected text');
-    await copyFrom(copy, more, 'Selection copied');
+    await copyFrom(copy, 'Selection copied');
     return expectSelection(selected, html);
   };
   const fragmentCases = async (place, host, more) => {
@@ -233,7 +233,7 @@ try {
   const deck = locator('#deck-page');
   const pressCard = control => phone ? control.tap() : control.click();
   const cardCopy = page.getByRole('menu', { name: 'This card', exact: true }).locator('[data-notebook-action=copy-text]');
-  const deckCopyStatus = deck.locator('.deck-copy-status[role=status]');
+  const deckCopyStatus = locator('.toast-tray > .copy-toast').last();
   const cardView = row => row.locator('.deck-title').evaluate(title => {
     const scroll = [];
     for (let node = title; node; node = node.parentElement) scroll.push(node.scrollTop);
@@ -250,33 +250,22 @@ try {
       overflow: geometry(overflow), cards: [...title.closest('.deck-cards').querySelectorAll('.deck-card')]
         .filter(visible).map(node => [node.dataset.index, geometry(node)]) };
   });
-  const checkCardCopy = async (row, focus, take, plain, html, lines = 1) => {
+  const checkCardCopy = async (row, focus, take, plain, html) => {
     assert.equal(await cardCopy.textContent(), 'Copy text');
     const before = await cardView(row);
     assert.equal(before.titleVisible, true);
     await take();
-    await row.locator('.deck-menu.said').filter({ hasText: /^Text copied$/ }).waitFor();
-    const receipt = await row.locator('.deck-copy-receipt').evaluate(label => {
-      const range = document.createRange();
-      range.selectNodeContents(label);
-      const titleRange = document.createRange();
-      titleRange.selectNodeContents(label.closest('.deck-card').querySelector('.deck-title'));
-      const button = label.parentElement.getBoundingClientRect(), rect = label.getBoundingClientRect();
-      const titleClear = [...titleRange.getClientRects()].every(words =>
-        words.right <= rect.left || words.left >= rect.right || words.bottom <= rect.top || words.top >= rect.bottom);
-      return { lines: range.getClientRects().length, extendsLeft: rect.left < button.left,
-        staysRight: Math.abs(rect.right - button.right) <= 1, titleClear };
-    });
-    assert.deepEqual(receipt, { lines, extendsLeft: lines === 1, staysRight: true, titleClear: true });
-    assert.equal(await row.locator('.deck-menu').evaluate(button => getComputedStyle(button).opacity), '1');
+    await deckCopyStatus.filter({ hasText: /^Text copied$/ }).waitFor();
+    assert.equal(await row.locator('.deck-menu').textContent(), '⋯');
+    assert.equal(await row.locator('.deck-copy-receipt').count(), 0);
     assert.equal(await focus.evaluate(node => document.activeElement === node), true);
-    assert.equal(await deck.locator('.deck-menu.said').count(), 1);
-    assert.equal(await deckCopyStatus.textContent(), 'Text copied.');
+    assert.equal(await deck.locator('.deck-menu.said').count(), 0);
+    assert.equal(await deckCopyStatus.getAttribute('data-tone'), 'done');
     assert.equal(await deck.locator('.notebook-page-notice').textContent(), '');
     assert.deepEqual(await cardView(row), before);
     await expectClip(plain, html);
   };
-  await check('Notebook card overflow copies both formats and confirms on the card', async () => {
+  await check('Notebook card overflow copies both formats and confirms in the tray', async () => {
     await page.goto(origin + '/?cards=' + notebook + '&view=cards');
     const row = deck.locator('.deck-card').nth(0);
     const overflow = row.locator('.deck-menu');
@@ -284,17 +273,15 @@ try {
     await screenshot('notebook-card-menu');
     await checkCardCopy(row, overflow, () => pressCard(cardCopy), 'One\n\nText in one.', /<h2>One<\/h2>[\s\S]*Text in <strong>one<\/strong>/);
     await screenshot('notebook-card-copy-feedback');
-    const receipt = row.locator('.deck-copy-receipt');
-    const position = { x: 2, y: 12 };
-    await (phone ? receipt.tap({ position }) : receipt.click({ position }));
+    await pressCard(overflow);
     await cardCopy.waitFor();
     assert.equal(await overflow.textContent(), '⋯');
     await page.keyboard.press('Escape');
     await pressCard(overflow);
     await pressCard(cardCopy);
-    await receipt.waitFor();
+    await deckCopyStatus.waitFor();
     await page.setViewportSize({ width: width - 1, height: 960 });
-    await receipt.waitFor({ state: 'detached' });
+    await deckCopyStatus.waitFor({ state: 'detached' });
     await page.setViewportSize({ width, height: 960 });
   });
   await check('another Notebook card gets its own confirmation', async () => {
@@ -306,9 +293,9 @@ try {
     await page.keyboard.press('Shift');
     assert.equal(await deck.locator('.deck-menu.said').count(), 0);
     assert.equal(await overflow.textContent(), '⋯');
-    assert.equal(await deckCopyStatus.textContent(), '');
+    await deckCopyStatus.waitFor({ state: 'detached' });
   });
-  if (!phone) await check('Notebook keyboard context menu confirms on its card and returns focus to the row', async () => {
+  if (!phone) await check('Notebook keyboard context menu confirms in the tray and returns focus to the row', async () => {
     const row = deck.locator('.deck-card').nth(2);
     await row.focus();
     await page.keyboard.press('Shift+F10');
@@ -333,12 +320,13 @@ try {
     });
     try {
       await pressCard(cardCopy);
-      const error = 'Could not copy. Select the text and use Copy.';
+      const error = 'Could not copy';
       await deckCopyStatus.filter({ hasText: error }).waitFor();
       assert.deepEqual(await page.evaluate(() => window.copyRefusals), ['write', 'writeText']);
       assert.equal(await deckCopyStatus.textContent(), error);
-      assert.equal(await deckCopyStatus.evaluate(node => getComputedStyle(node).position), 'fixed');
-      assert.equal(await deck.getByText(error, { exact: true }).count(), 1);
+      assert.equal(await deckCopyStatus.evaluate(node => getComputedStyle(node.parentElement).position), 'fixed');
+      assert.equal(await deckCopyStatus.getAttribute('data-tone'), 'trouble');
+      assert.equal(await page.getByText(error, { exact: true }).count(), 1);
       assert.equal(await deck.locator('.deck-menu.said').count(), 0);
       assert.equal(await deck.locator('.notebook-page-notice').textContent(), '');
       assert.deepEqual(await cardView(row), before);
@@ -355,7 +343,7 @@ try {
     const row = deck.locator('.deck-card').first();
     const overflow = row.locator('.deck-menu');
     await pressCard(overflow);
-    await checkCardCopy(row, overflow, () => pressCard(cardCopy), refusalTitle + '\n\n' + refusalBody, /<h2>W{100}<\/h2>/, 2);
+    await checkCardCopy(row, overflow, () => pressCard(cardCopy), refusalTitle + '\n\n' + refusalBody, /<h2>W{100}<\/h2>/);
     await screenshot('notebook-long-title-copy-feedback');
   });
   if (!phone) await check('Notebook right-click uses a visible status when the card heading is offscreen', async () => {
@@ -366,8 +354,8 @@ try {
     const before = await cardView(row);
     assert.equal(before.titleVisible, false);
     await pressCard(cardCopy);
-    await deckCopyStatus.filter({ hasText: /^Text copied\.$/ }).waitFor();
-    assert.equal(await deckCopyStatus.evaluate(node => getComputedStyle(node).position), 'fixed');
+    await deckCopyStatus.filter({ hasText: /^Text copied$/ }).waitFor();
+    assert.equal(await deckCopyStatus.evaluate(node => getComputedStyle(node.parentElement).position), 'fixed');
     assert.equal(await deck.locator('.deck-menu.said').count(), 0);
     assert.deepEqual(await cardView(row), before);
     await expectClip(refusalTitle + '\n\n' + refusalBody, /<h2>W{100}<\/h2>/);
@@ -377,7 +365,7 @@ try {
     await feedMenu('message');
     assert.equal(await menu.locator('.palette-marks button').last().getAttribute('data-menu-label'), 'Copy text');
     await screenshot('message-menu');
-    await copyFrom(copy, feedMore, 'Text copied');
+    await copyFrom(copy, 'Text copied');
     await expectClip(message, /<blockquote[\s\S]*<strong[^>]*>marked words<\/strong>[\s\S]*<a [^>]*href="https:\/\/example\.org\/sample"[\s\S]*First memory line<br>Second memory line[\s\S]*<ul[\s\S]*<code/);
   });
   await check('selection inside feed uses the selected words and native shortcut label', async () => {
@@ -392,7 +380,7 @@ try {
     assert.equal(await copy.getAttribute('data-menu-label'), 'Copy selected text');
     assert.ok(['⌘C', 'Ctrl+C'].includes(await copy.getAttribute('data-menu-keys')));
     await screenshot('message-selected');
-    await copyFrom(copy, feedMore, 'Selection copied');
+    await copyFrom(copy, 'Selection copied');
     await expectSelection(selected, /<strong>marked words<\/strong>/);
   });
   await check('selection spanning two list rows preserves exact plain text', async () => {
@@ -401,28 +389,28 @@ try {
     assert.match(selected, /One[\s\S]*Two/);
     await press(feedMore);
     assert.equal(await copy.getAttribute('data-menu-label'), 'Copy selected text');
-    await copyFrom(copy, feedMore, 'Selection copied');
+    await copyFrom(copy, 'Selection copied');
     await expectSelection(selected, /<ul><li>One<\/li><li>Two<\/li><\/ul>/);
   });
-  await check('right-click Copy text uses the status line', async () => {
+  await check('right-click Copy text uses the shared tray', async () => {
     await press('#topic-title');
     await page.keyboard.press('ArrowRight');
     assert.ok(await page.evaluate(() => getSelection().isCollapsed));
     await locator(words('message') + ' strong').click({ button: 'right' });
     assert.equal(await copy.getAttribute('data-menu-label'), 'Copy text');
-    await copyFrom(copy, '#app-status', 'Text copied.');
+    await copyFrom(copy, 'Text copied');
     await expectClip(message, /<blockquote/);
   });
   await check('clipped message copies through its last line', async () => {
     await feedMenu('long');
-    await copyFrom(copy, feedMore, 'Text copied');
+    await copyFrom(copy, 'Text copied');
     await expectClip(long, /Last words of the complete source/);
   });
   await check('the folded card copies its original Markdown without expanding', async () => {
     const foldedLine = locator(card('folded') + ' .fold-line');
     assert.equal(await foldedLine.getAttribute('aria-expanded'), 'false');
     await foldedLine.click({ button: 'right', position: { x: 14, y: 26 } });
-    await copyFrom(copy, '#app-status', 'Text copied.');
+    await copyFrom(copy, 'Text copied');
     await expectClip(folded, /<strong>Exact folded message ending\.<\/strong>/);
     assert.equal(await foldedLine.getAttribute('aria-expanded'), 'false');
   });
@@ -436,7 +424,7 @@ try {
   });
   await check('visible whisper uses the same clipboard path', async () => {
     await feedMenu('private');
-    await copyFrom(copy, feedMore, 'Text copied');
+    await copyFrom(copy, 'Text copied');
     await expectClip('Privately visible **synthetic note**.', /<strong[^>]*>synthetic note<\/strong>/);
   });
   const dossierMenu = page.getByRole('menu', { name: 'This dossier', exact: true });
@@ -452,13 +440,13 @@ try {
       await press(dossier + ' .stack-tools [data-tool=menu]');
     }
     await screenshot('dossier-cover-menu');
-    await copyFrom(dossierCopy, phone ? '#app-status' : dossier + ' .stack-tools [data-tool=menu]', 'Text copied');
+    await copyFrom(dossierCopy, 'Text copied');
     await clipboardStarts('## Decision');
     const entry = await plainAndHTML();
     assert.match(entry.plain, /^## Decision\n\nCover \*\*written words\*\*\.\n\nWaits on .+: Ready to decide\? \(default: Hold\)\n\nPayload: Sample result <https:\/\/example\.org\/result>$/);
     assert.match(entry.html, /<h2[^>]*>Decision<\/h2>[\s\S]*Waits on[\s\S]*Payload:[\s\S]*<a [^>]*href="https:\/\/example\.org\/result"/);
   });
-  await check('cover overflow confirms on its own button and copies the refreshed cover', async () => {
+  await check('cover overflow confirms in the tray and copies the refreshed cover', async () => {
     const dossier = `#messages .reply-stack[data-stack="${ids.root}"]`, sheet = locator(dossier + ' > .dossier-cover');
     const visible = await sheet.elementHandle();
     const updated = { ...cover, stands: '## Decision\n\nRefreshed **dossier words**.' };
@@ -470,11 +458,11 @@ try {
     const previousNotice = locator('#app-status button');
     if (await previousNotice.isVisible()) await press(previousNotice);
     await locator('#app-status').waitFor({ state: 'hidden' });
-    if (phone) await press(card('root') + ' .message-author');
+    if (phone) await locator(card('root')).tap({ position: { x: 5, y: 26 } });
     else await locator(dossier).hover();
     const more = dossier + ' .stack-tools [data-tool=menu]';
     await press(more);
-    await copyFrom(dossierCopy, more, 'Text copied');
+    await copyFrom(dossierCopy, 'Text copied');
     await clipboardStarts(updated.stands);
     const entry = await plainAndHTML();
     assert.match(entry.html, /Refreshed <strong>dossier words<\/strong>/);
@@ -488,14 +476,14 @@ try {
     await readerFromPage({ page, cardSelector: card('message'), prefix: 'Alpha marked words', pressSource: () => press(words('message')) });
     await press('#reader-menu');
     await screenshot('reader-menu');
-    await copyFrom(copy, '#reader-menu', 'Text copied');
+    await copyFrom(copy, 'Text copied');
     await expectClip(message, /<strong[^>]*>marked words<\/strong>/);
     const selected = await select('#source-body strong');
     assert.equal(selected, 'marked words');
     await press('#reader-menu');
     assert.equal(await copy.getAttribute('data-menu-label'), 'Copy selected text');
     await screenshot('reader-selected');
-    await copyFrom(copy, '#reader-menu', 'Selection copied');
+    await copyFrom(copy, 'Selection copied');
     await expectSelection(selected, /<strong>marked words<\/strong>/);
     const devtools = await context.newCDPSession(page);
     const { targetInfo } = await devtools.send('Target.getTargetInfo');
@@ -506,7 +494,7 @@ try {
     assert.equal(await page.evaluate(async () => (await navigator.permissions.query({ name: 'clipboard-write' })).state), 'denied');
     await press('#reader-menu');
     await press(copy);
-    await locator('#reader-notice').filter({ hasText: 'Could not copy. Select the text and use Copy.' }).waitFor();
+    await locator('#reader .toast-tray > .copy-toast[data-tone=trouble]').filter({ hasText: 'Could not copy' }).waitFor();
     await context.clearPermissions();
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
     await press('#reader-close');
@@ -528,13 +516,13 @@ try {
     await press(notebookMore);
     assert.equal(await pageCopy.textContent(), 'Copy text');
     await screenshot('notebook-page-menu');
-    await copyFrom(pageCopy, notebookMore, 'Text copied');
+    await copyFrom(pageCopy, 'Text copied');
     await expectClip(body, /<h2[^>]*>One<\/h2>[\s\S]*<strong[^>]*>one<\/strong>/);
     await press(notebookMore);
     await press(pageMenu.locator('[data-notebook-action=cards]'));
     await locator('#deck-page .deck-card').nth(2).waitFor();
     await press(notebookMore);
-    await copyFrom(pageCopy, notebookMore, 'Text copied');
+    await copyFrom(pageCopy, 'Text copied');
     await expectClip(body, /<h2[^>]*>One<\/h2>[\s\S]*<hr>[\s\S]*<h2[^>]*>Two<\/h2>[\s\S]*<hr>[\s\S]*<h2[^>]*>Three<\/h2>/);
   });
   await check('several Notebook cards copy in page order', async () => {
@@ -546,7 +534,7 @@ try {
     await press(notebookMore);
     assert.equal(await pageCopy.textContent(), 'Copy selected cards');
     await screenshot('notebook-selected');
-    await copyFrom(pageCopy, notebookMore, 'Cards copied');
+    await copyFrom(pageCopy, 'Cards copied');
     await expectClip('## One\n\nText in **one**.\n\n## Two\n\nText in two.', /<h2[^>]*>One<\/h2>[\s\S]*<hr>[\s\S]*<h2[^>]*>Two<\/h2>/);
   });
   await check('Notebook sheet overflow copies the current page', async () => {
@@ -554,7 +542,7 @@ try {
     const over = '.notebook-sheet .notebook-menu';
     await press(over);
     await screenshot('notebook-sheet-menu');
-    await copyFrom(pageCopy, over, 'Text copied');
+    await copyFrom(pageCopy, 'Text copied');
     const receiptFits = await locator(over).evaluate(button => button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight);
     assert.equal(receiptFits, true);
     await screenshot('notebook-sheet-feedback');
@@ -567,7 +555,7 @@ try {
     await row.click({ button: 'right' });
     await screenshot('notebook-rail-menu');
     await press(pageCopy);
-    await page.getByText('Text copied.', { exact: true }).waitFor();
+    await deckCopyStatus.filter({ hasText: 'Text copied' }).waitFor();
     await expectClip(body, /<h2[^>]*>Three<\/h2>/);
     assert.equal(await locator('.notebook-sheet:visible').count(), 0);
   });
@@ -578,7 +566,7 @@ try {
     await row.click({ button: 'right' });
     await screenshot('notebook-outcome-menu');
     await press(pageCopy);
-    await locator('#outcome-references-status').filter({ hasText: 'Text copied.' }).waitFor();
+    await deckCopyStatus.filter({ hasText: 'Text copied' }).waitFor();
     await expectClip(body, /<h2[^>]*>Three<\/h2>/);
   });
   report.served = {};
