@@ -1793,6 +1793,9 @@ textarea.message-edit-field:focus-visible{outline:none}
   white-space:normal;caret-color:var(--accent);cursor:text;-webkit-user-select:text;user-select:text
 }
 .message-edit-body>.message-edit-field>.md-block~.md-block{text-indent:0}
+/* A selected named link paints its own highlight. WebKit also paints
+   the text immediately before the noneditable link with ::selection. */
+#card-edit-field:has(.edit-link-selected) ::selection{background:transparent;color:inherit}
 .message-edit-tools{
   display:flex;flex-wrap:wrap;align-items:center;align-self:flex-start;gap:.2rem;max-width:100%;
   padding:.25rem;border:1px solid var(--line);border-radius:.55rem;background:var(--panel);color:var(--ink)

@@ -189,13 +189,24 @@ try {
       await page.keyboard.press('ArrowLeft');
       await check(linked, 5);
       const label = field.locator('a');
+      const selectionColor = () => label.evaluate(el => getComputedStyle(el.parentElement, '::selection').backgroundColor);
+      const normal = await selectionColor();
       await press(label);
       await check(linked, 5, end);
       assert.ok(await label.evaluate(el => !el.hasAttribute('href') && !el.contains(getSelection().focusNode)));
       await active(link, true);
       assert.equal(await page.evaluate(() => getSelection().toString()), 'lunch');
       assert.ok(await label.evaluate(el => el.classList.contains('edit-link-selected')));
+      // The noneditable label paints its own highlight. WebKit's native
+      // highlight would also shade the preceding word in this paragraph.
+      assert.equal(await selectionColor(), 'rgba(0, 0, 0, 0)');
+      assert.notEqual(await label.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
       await shot('link');
+      await select(0, 4);
+      assert.equal(await page.evaluate(() => getSelection().toString()), 'Pack');
+      assert.notEqual(normal, 'rgba(0, 0, 0, 0)');
+      assert.equal(await selectionColor(), normal);
+      await press(label);
       await page.keyboard.insertText('breakfast');
       await check(original.replace('lunch', 'breakfast'), 14);
       await command('z');
