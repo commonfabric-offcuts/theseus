@@ -105,14 +105,19 @@ async function exercise(context, { origin, message, root }, run) {
     await page.waitForFunction(index => window.results.length > index, index);
     const toast = page.locator('.toast-tray > .copy-toast').last();
     await toast.waitFor();
-    const actual = await toast.evaluate(el => {
+    const actual = await toast.evaluate(async el => {
+      // Tray placement runs on the next animation frame, including after layout changes.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const stacked = el.closest('#reader[data-layout=stacked]');
+      const composerGap = stacked ? stacked.querySelector('#reader-composer').getBoundingClientRect().top -
+        el.parentElement.getBoundingClientRect().bottom : null;
       const probe = document.createElement('span');
       probe.style.color = 'var(--accent)';
       el.append(probe);
       const accent = getComputedStyle(probe).color;
       probe.remove();
       const box = el.getBoundingClientRect();
-      return { text: el.textContent, tone: el.dataset.tone, dot: getComputedStyle(el, '::before').backgroundColor,
+      return { composerGap, text: el.textContent, tone: el.dataset.tone, dot: getComputedStyle(el, '::before').backgroundColor,
         accent, buttons: el.querySelectorAll('button').length, role: el.firstElementChild.getAttribute('role'),
         host: el.parentElement.parentElement.id || el.parentElement.parentElement.tagName,
         visible: box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth &&
@@ -125,6 +130,8 @@ async function exercise(context, { origin, message, root }, run) {
     assert.equal(actual.text, fail ? 'Could not copy' : type === 'link' ? 'Link copied' : type === 'selected cards' ? 'Cards copied' : 'Text copied');
     assert.equal(actual.tone, fail ? 'trouble' : 'done');
     assert.equal(actual.dot, fail ? 'rgb(230, 182, 85)' : actual.accent);
+    if (name === 'reader-stacked' || name === 'reader-refused')
+      assert.ok(actual.composerGap >= 7.5, 'Tray must clear stacked Reader composer by 8 px, got ' + actual.composerGap);
     assert.equal(actual.buttons, 0);
     assert.equal(actual.role, 'status');
     assert.equal(actual.visible, true, name);
