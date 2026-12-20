@@ -31,9 +31,16 @@ export class TopicSharedLinks {
     // A temporary clear must hide every row without treating the restored
     // snapshot as new. Only mounted covers keep target identities for this read.
     if (clear) {
-      if (!this.current()) this.gapTargets = null;
-      else if (this.rows.length) this.gapTargets = new WeakMap();
-      if (this.rows.length) this.replace([], { gapTargets: this.gapTargets });
+      if (!this.current() || !this.seenSnapshot || this.error) {
+        this.gapTargets = null;
+        this.replace([]);
+      } else if (!this.gapTargets) {
+        this.gapTargets = new WeakMap();
+        const options = { captureTargets: this.gapTargets };
+        // Even an empty snapshot has mounted covers. New views opened while
+        // the read is in flight must not inherit those covers' baselines.
+        if (!this.replace([], options)) this.changed(options);
+      }
     }
     return this.retry();
   }

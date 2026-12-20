@@ -119,6 +119,11 @@ function mountedLinks(t) {
   const toggle = sheet.querySelector('.cover-deep-toggle');
   return {
     sheet, toggle, repaint: () => coverSheet(doc, data, ctx, sheet),
+    mount() {
+      const copy = coverSheet(doc, data, ctx);
+      host.append(copy);
+      return copy;
+    },
     gap(rows) {
       items = rows;
       return links.refresh({ clear: true });
@@ -189,6 +194,31 @@ test('1454 a change gap clears links immediately and announces only new targets 
   f.check(false, 0);
   await f.update([a]);
   f.check(true, 1);
+});
+
+test('1454 a cover mounted during a gap gets a quiet initial snapshot alongside an existing cover', async t => {
+  const f = mountedLinks(t), a = link(1), b = link(2);
+  await f.update([a]);
+  const restoring = f.gap([a]);
+  const copy = f.mount();
+  await restoring;
+  f.check(false, 1);
+  assert.equal(copy.querySelectorAll('.cover-link-row').length, 1);
+  assert.equal(copy.querySelector('.cover-deep-toggle').getAttribute('data-news'), null);
+  await f.update([b, a]);
+  f.check(true, 2);
+  assert.equal(copy.querySelector('.cover-deep-toggle').getAttribute('aria-description'), 'Details updated');
+});
+
+test('1454 a change gap distinguishes an empty mounted cover from a newly mounted one', async t => {
+  const f = mountedLinks(t);
+  await f.update([]);
+  const restoring = f.gap([link(1)]);
+  const copy = f.mount();
+  await restoring;
+  f.check(true, 1);
+  assert.equal(copy.querySelectorAll('.cover-link-row').length, 1);
+  assert.equal(copy.querySelector('.cover-deep-toggle').getAttribute('data-news'), null);
 });
 
 test('1454 the first shared link after an empty snapshot is news even when it creates the Links section', async t => {
