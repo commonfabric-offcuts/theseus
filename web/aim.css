@@ -1284,6 +1284,11 @@ dialog.reply-target-confirm{box-sizing:border-box;width:min(26rem,calc(100vw - 2
 .composer>.image-strip{grid-area:strip;margin-bottom:.45rem}
 .composer>.plus-button{grid-area:plus;align-self:end}
 .composer>.field-box{grid-area:field;grid-column:2/-1}
+.send-history-recall{display:none;min-inline-size:0;max-inline-size:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:760px), (pointer:coarse) {
+  .send-history-recall:not([hidden]){display:block;justify-self:start;min-block-size:44px;margin-block-start:.25rem;
+    padding:0 .65rem;border-color:var(--line);color:var(--muted);background:var(--soft);font-size:.8rem;text-align:start}
+}
 .compose-actions{display:flex;align-items:center;justify-content:flex-end;gap:.3rem;flex:none;order:10}
 .compose-actions>:is(.compose-send,.taller-field){margin:0;flex:none}
 .compose-actions>.taller-field{order:-1}

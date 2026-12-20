@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { HistoryField, SendHistory } from '../web/send-history.mjs';
+
+function store() {
+  const values = new Map(), calls = [];
+  const local = {
+    getItem(key) { calls.push(['read', key]); return values.get(key) ?? null; },
+    setItem(key, value) { calls.push(['write', key]); values.set(key, value); },
+  };
+  let epoch = 'epoch-1';
+  const options = { instanceId: 'board', actor: 'reader', epoch: () => epoch, storage: () => local };
+  return { history: new SendHistory(options), options, calls, newEpoch: () => { epoch = 'epoch-2'; }, local };
+}
+
+function writingView(history, key, { phone = false, blocked = () => false } = {}) {
+  const doc = { defaultView: { Event, matchMedia: () => ({ matches: phone }) } };
+  const field = Object.assign(new EventTarget(), {
+    ownerDocument: doc, value: '', selectionStart: 0, selectionEnd: 0, selectionDirection: 'none',
+    setSelectionRange(start, end, direction = 'none') {
+      Object.assign(this, { selectionStart: start, selectionEnd: end, selectionDirection: direction });
+    },
+  });
+  doc.createElement = () => Object.assign(new EventTarget(), { setAttribute() {}, remove() {} });
+  const host = { append(button) { this.button = button; } };
+  const recall = new HistoryField({ field, host, history, key: () => key, blocked });
+  const press = (key, extra = {}) => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key, ...extra });
+    if (extra.handled) event.preventDefault();
+    return { answered: recall.keydown(event), consumed: event.defaultPrevented };
+  };
+  const type = (words, start = 0, end = start) => {
+    field.value = words;
+    field.setSelectionRange(start, end);
+    field.dispatchEvent(new Event('input'));
+  };
+  const focus = () => {
+    doc.activeElement = field;
+    field.dispatchEvent(new Event('focus'));
+  };
+  return { field, host, recall, press, type, focus };
+}
+
+const cover = ['cover-ask', 'root'];
+const pencil = ['pencil', 'topic', 'message'];
+
+test('1447 keeps up to 20 exact non-blank words, separated by device binding and field', () => {
+  const { history, options, newEpoch, calls } = store();
+  const a = history.key(cover), b = history.key(pencil);
+  assert.equal(calls.length, 0);
+  for (let i = 0; i < 25; i++) history.record(a, 'send ' + i);
+  history.record(a, '  \n');
+  history.record(a, 'send 23');
+  history.record(a, 'send 23');
+  assert.deepEqual(history.read(a), [23, 24, ...Array.from({ length: 18 }, (_, i) => 22 - i)].map(i => 'send ' + i));
+  for (const [other, scope] of [
+    [history, ['cover-ask', 'other']],
+    [history, ['pencil', 'other', 'message']],
+    [history, ['pencil', 'topic', 'ask']],
+    [new SendHistory({ ...options, actor: 'other reader' }), cover],
+    [new SendHistory({ ...options, instanceId: 'other board' }), cover],
+  ]) assert.deepEqual(other.read(other.key(scope)), []);
+  history.record(b, '  exact text  \n');
+  assert.deepEqual(history.read(b), ['  exact text  \n']);
+  newEpoch();
+  assert.deepEqual(history.read(history.key(cover)), []);
+  assert.equal(history.key(cover, 'epoch-1'), null);
+});
+
+test('1447 records only confirmed own-epoch sends and keeps the cover quote out of recall', () => {
+  const { history, calls, newEpoch } = store();
+  const item = { status: 'preparing', authority: { authority_epoch: 'epoch-1' },
+    sendHistory: { scope: cover, bodyStart: '> Cover quote\n\n'.length },
+    snapshot: { body: '> Cover quote\n\nMy words.' } };
+  history.confirmed(item);
+  item.status = 'refused';
+  history.confirmed(item);
+  assert.equal(calls.length, 0);
+  const recovered = structuredClone({ ...item, status: 'confirmed' });
+  history.confirmed(recovered);
+  history.confirmed(recovered);
+  assert.deepEqual(calls.map(([kind]) => kind), ['read', 'write']);
+  assert.deepEqual(history.read(history.key(cover)), ['My words.']);
+  newEpoch();
+  history.confirmed({ ...item, status: 'confirmed' });
+  assert.deepEqual(history.read(history.key(cover)), []);
+});
+
+test('1447 recalls lazily at the start, navigates both ways, and restores the exact draft and caret', () => {
+  const { history, calls } = store(), key = history.key(pencil);
+  history.record(key, 'Old');
+  history.record(key, 'New');
+  calls.length = 0;
+  const { field, press, type, focus } = writingView(history, key);
+  focus();
+  type('Draft\nSecond line', 2);
+  assert.equal(press('ArrowUp').answered, false);
+  type('Draft\nSecond line', 0, 2);
+  assert.equal(press('ArrowUp').answered, false);
+  assert.equal(calls.length, 0);
+  field.setSelectionRange(0, 0);
+  assert.deepEqual(press('ArrowUp'), { answered: true, consumed: true });
+  assert.equal(field.value, 'New');
+  assert.equal(field.selectionStart, 0);
+  press('ArrowUp');
+  press('ArrowUp');
+  assert.equal(field.value, 'Old');
+  press('ArrowDown');
+  assert.equal(field.value, 'New');
+  assert.deepEqual(press('Escape'), { answered: true, consumed: true });
+  assert.equal(field.value, 'Draft\nSecond line');
+  assert.equal(field.selectionStart, 0);
+  assert.equal(press('ArrowDown').answered, false);
+  assert.equal(press('Escape').answered, false);
+  assert.equal(calls.length, 1);
+  type('');
+  press('ArrowUp');
+  press('ArrowDown');
+  assert.equal(field.value, '');
+  press('ArrowUp');
+  type('New edited', 10);
+  assert.equal(press('Escape').answered, false);
+  assert.equal(field.value, 'New edited');
+});
+
+test('1447 leaves modifiers, composition and other handlers alone', () => {
+  const { history, calls } = store();
+  let blocked = false;
+  const { press, field, type } = writingView(history, history.key(pencil), { blocked: () => blocked });
+  for (const flags of [{ altKey: true }, { ctrlKey: true }, { shiftKey: true }, { metaKey: true },
+    { handled: true }, { isComposing: true }, { keyCode: 229 }]) assert.equal(press('ArrowUp', flags).answered, false);
+  field.dispatchEvent(new Event('compositionstart'));
+  assert.equal(press('ArrowUp').answered, false);
+  field.dispatchEvent(new Event('compositionend'));
+  blocked = true;
+  assert.equal(press('ArrowUp').answered, false);
+  blocked = false;
+  field.readOnly = true;
+  assert.equal(press('ArrowUp').answered, false);
+  assert.equal(calls.length, 0);
+  field.readOnly = false;
+  type('A draft');
+  assert.equal(press('ArrowUp').answered, false, 'native motion stays available without history');
+  assert.equal(calls.length, 1);
+});
+
+test('1447 phone focus reads one suggestion and pressing it edits the field once', () => {
+  const { history, calls } = store(), key = history.key(pencil);
+  history.record(key, 'Last send');
+  calls.length = 0;
+  const { field, focus, type, host } = writingView(history, key, { phone: true });
+  type('Already written');
+  focus();
+  assert.equal(calls.length, 0);
+  type('');
+  assert.equal(calls.length, 0);
+  focus();
+  assert.equal(calls.length, 1);
+  assert.equal(host.button.hidden, false);
+  assert.equal(host.button.textContent, '↑ Last send');
+  assert.equal(host.button.dispatchEvent(new Event('mousedown', { cancelable: true })), false);
+  let edits = 0;
+  field.addEventListener('input', () => edits++);
+  host.button.onclick();
+  assert.equal(field.value, 'Last send');
+  assert.equal(edits, 1);
+  assert.equal(host.button.hidden, true);
+  type('');
+  assert.equal(host.button.hidden, true);
+  assert.equal(calls.length, 1);
+});
+
+test('1447 does not throw on quota, malformed data or an inaccessible storage getter', () => {
+  const { options, history, local } = store();
+  const key = history.key(cover);
+  local.setItem(key, '{broken');
+  assert.deepEqual(history.read(key), []);
+  local.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  assert.doesNotThrow(() => history.record(key, 'These words were already sent.'));
+  const denied = new SendHistory({ ...options, storage: () => { throw new DOMException('Denied', 'SecurityError'); } });
+  assert.deepEqual(denied.read(key), []);
+  assert.doesNotThrow(() => denied.record(key, 'Already sent'));
+});
