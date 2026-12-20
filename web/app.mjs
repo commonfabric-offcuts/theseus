@@ -14007,7 +14007,7 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
     return page.load(timing);
   }, live, onError: failed });
   const stop = teamRefresh.dispose;
-  teamRefresh.dispose = () => { stop(); cards.dispose(); };
+  teamRefresh.dispose = () => { stop(); page.stopFilterResize(); cards.dispose(); };
   shell.guard(() => cards.holdsRetirement());
   colors.listen(() => { if (!retired) page.paintIdentityColors(); });
   await Promise.all([colors.load('foreground').catch(() => {}), teamRefresh.refresh(), directoryRead?.catch(() => {})]);
@@ -14377,6 +14377,7 @@ function closeTopicAgents(restore = true, { force = false, switchingTabs = false
   showing.refresh?.dispose();
   showing.day?.dispose();
   showing.cards?.dispose();
+  showing.page?.stopFilterResize();
   showing.page?.closeSheet();
   showing.host.replaceChildren();
   showing.host.classList.remove('topic-agents-page');
