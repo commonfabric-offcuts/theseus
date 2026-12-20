@@ -109,7 +109,7 @@ async function verify(page, facts, width, run) {
       await page.goto(facts.origin + url);
       await page.locator('body[data-ready=true]').waitFor();
     } finally { changingDocument = false; }
-    await page.getByRole('button', { name: 'New message', exact: true }).click();
+    await page.keyboard.press('Alt+KeyD');
     await page.waitForFunction(() => !document.getElementById('inline-writing-body').readOnly);
   };
   const type = async words => {
@@ -191,7 +191,7 @@ async function verify(page, facts, width, run) {
   try {
     await fresh.goto(facts.origin + '/?topic=source-1250');
     await fresh.locator('body[data-ready=true]').waitFor();
-    await fresh.getByRole('button', { name: 'New message', exact: true }).click();
+    await fresh.keyboard.press('Alt+KeyD');
     await fresh.locator('#inline-post-destination').waitFor();
     assert.equal(await fresh.locator('#inline-writing-body').inputValue(), 'Long title ');
     assert.match(await fresh.locator('#inline-post-destination').textContent(), new RegExp(long));
@@ -228,7 +228,7 @@ async function verify(page, facts, width, run) {
   await field.press('Meta+Enter');
   await verifyPost('other-1250', topicBody + ' ');
   await Promise.race([emptySave, page.waitForFunction(() =>
-    !document.getElementById('inline-conversation-new').disabled)]);
+    document.querySelector('#inline-writing-body:focus:not([readonly])') && document.getElementById('inline-post-destination').hidden)]);
   await open('/?topic=source-1250');
   assert.equal(await field.inputValue(), '');
   assert.equal(await destination.isVisible(), false);
@@ -272,14 +272,26 @@ async function verify(page, facts, width, run) {
       });
       await fresh.goto(facts.origin + '/?topic=source-1250');
       await fresh.locator('body[data-ready=true]').waitFor();
-      await fresh.getByRole('button', { name: 'New message', exact: true }).click();
-      await fresh.getByRole('link', { name: 'Open dossier', exact: true }).waitFor();
-      assert.match(await fresh.locator('#inline-post-destination').textContent(), /Isolated wiring › Copper trail/);
+      await fresh.keyboard.press('Alt+KeyD');
+      await fresh.locator('#new-message-sheet[open]').waitFor();
+      await fresh.getByRole('link', { name: 'Open dossier', exact: true }).waitFor({ timeout: 8000 });
+      assert.match(await fresh.locator('#inline-save-state').textContent(), /Sent to Isolated wiring › Copper trail · Open dossier/);
+      assert.equal(await fresh.locator('#inline-post-destination').isVisible(), false);
+      assert.equal(await fresh.locator('#inline-conversation-new').isVisible(), false);
       assert.equal(await fresh.locator('#inline-writing-body').inputValue(), '');
       assert.ok(confirmations.some(args => args.operation_id === posted().at(-1).operation_id));
       assert.deepEqual(sentAgain, []);
-      await fresh.getByRole('button', { name: 'New dossier', exact: true }).click();
+      await fresh.locator('#inline-writing-body:focus:not([readonly])').waitFor();
+      const review = fresh.locator('#inline-review-versions');
+      if (await review.isVisible()) {
+        const detail = fresh.locator('#inline-recovery-warning');
+        assert.ok(await detail.isVisible());
+        assert.match(await detail.textContent(), /review|differs/);
+        const receiptBox = await fresh.locator('#inline-post-destination-open').boundingBox();
+        assert.ok(receiptBox.y + receiptBox.height <= (await review.boundingBox()).y);
+      }
       await fresh.locator('#inline-writing-body').fill('Another draft is writable.');
+      assert.equal(await fresh.locator('#inline-post-destination-open').isVisible(), false);
       const { items } = await facts.api.view('topic_messages', { topic_id: 'source-1250', limit: 30 });
       assert.deepEqual(items.filter(item => item.body === lost + ' ').map(item => item.id), [run.lostReceipt]);
     } finally { await fresh.close(); }
@@ -343,6 +355,7 @@ async function verifyReplyPicker(page, facts, run) {
   const options = list.getByRole('option');
   const shot = name => page.screenshot({ path: `${out}/${name}-${label}.png`, animations: 'disabled' });
   await page.locator('#new-message').click();
+  await tab('Reply').click();
   await field.waitFor();
   for (const text of ['#31533', '# Heading', '#img']) {
     await field.fill(text);
@@ -431,7 +444,10 @@ async function verifyReplyPicker(page, facts, run) {
   assert.deepEqual(await main.evaluate(node => [node === document.activeElement, node.selectionStart, node.selectionEnd]),
     [true, 13, 13]);
   assert.ok((await sheet.locator('#inline-post-destination').textContent()).includes('Theseus Build › ' + report));
+  // The field receives focus before the Reply and Dossier journals finish the move.
+  await sheet.locator('#inline-writing-body:focus:not([readonly])').waitFor();
   await main.pressSequentially('the numbers');
+  assert.equal(await main.inputValue(), 'Please check the numbers before lunch.');
   await page.waitForFunction(() => document.querySelector('#inline-save-state').textContent === 'Saved to Theseus');
   await shot('moved');
   await tab('Reply').click();

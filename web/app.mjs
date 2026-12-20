@@ -314,7 +314,7 @@ const differences = editor => reviewDifferences(editor, candidates.get(editor.ke
 const needsReview = editor => differences(editor).length > 0;
 const reviewState = editor => {
   const first = differences(editor)[0];
-  if (first) return { hidden: false, text: 'Check recovery', title: first.label };
+  if (first) return { hidden: false, text: 'Check recovery', title: first.label, warning: first.label };
   // Current writing keeps its own admission guards. Unknown contents are not a version
   // difference, and an empty upload-state object is not a recovery action.
   const unsettled = candidates.get(editor.key)?.items.some(row => row.active !== 0 && !row.superseded_by && (row.availability !== 'available' || row.snapshot?.authorityRecovery ||
@@ -323,9 +323,15 @@ const reviewState = editor => {
   const retained = !editor.uploadOpaque && Array.isArray(editor.uploadState?.entries) && editor.uploadState.entries.some(entry => entry && (!entry.selected && entry.bytes_ref ||
     Array.isArray(entry.attempts) && entry.attempts.some(attempt => !attempt.detached && !attempt.receipt && attempt.publish_response?.recorded !== true &&
       !(attempt.begin_response?.recorded === true && attempt.begin_response.status === 'rejected'))));
-  const recovery = editor.authorityRecovery || (editor.sendConflict ?? editor.conflict) || editor.uploadOpaque ||
-    editor.imageStorageError || editor.openingRecovery || editor.recoveryDiscovery || editor.cleanupError || unsettled || retained;
-  return { hidden: !recovery, text: 'Check recovery', title: recovery ? 'Check saved writing and connection recovery' : '' };
+  // A discovery pass alone is not a warning. Preserve the path to an
+  // actual unresolved copy or upload even when the current draft is saved.
+  const writing = editor.authorityRecovery || (editor.sendConflict ?? editor.conflict) ||
+    editor.openingRecovery === 'retry' || editor.cleanupError || unsettled;
+  const images = editor.uploadOpaque || editor.imageStorageError || retained ||
+    editor.recoveryDiscovery && editor.openingRecovery !== 'checking' && (editor.imageCopiesNext || editor.imageCopies?.size);
+  const recovery = writing || images || editor.openingRecovery || editor.recoveryDiscovery;
+  const warning = writing ? 'Saved writing needs review' : images ? 'Image recovery needs review' : '';
+  return { hidden: !recovery, text: 'Check recovery', title: recovery ? 'Check saved writing and connection recovery' : '', warning };
 };
 const paintVersionButton = (button, editor) => {
   const state = reviewState(editor); button.hidden = state.hidden; button.textContent = state.text;

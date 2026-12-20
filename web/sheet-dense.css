@@ -399,8 +399,38 @@ dialog.composer-home[open]:not(.notebook-mode){
     grid-template-rows: repeat(6, minmax(min-content, auto)) minmax(min-content, 1fr);
   }
 }
+/* A routed post leaves the save sign in its live region. Use the spare
+   line below the controls so the link never pushes Send out of the card. */
+#new-message-sheet.composer-home:not(.notebook-mode) > #inline-composer > .compose-head >
+  .save-status:has(> #inline-save-state[data-save=sent]) {
+  grid-area:review;
+  justify-self:start;
+  min-width:0;
+  max-width:100%;
+  inline-size:100%;
+  justify-content:start;
+  margin-block-start:.25rem;
+  align-self:start;
+  ~ .review-chips {
+    margin-block-start:1.75rem;
+    align-items:center;
+    flex-wrap:wrap;
+    #inline-recovery-warning { color:var(--warn); font-size:.78rem; overflow-wrap:anywhere; }
+  }
+  > #inline-save-state {
+    display:flex;
+    min-width:0;
+    align-items:baseline;
+    gap:.3rem;
+    font-size:.78rem;
+    white-space:nowrap;
+    &::before { content:none; }
+    > span { overflow:hidden; text-overflow:ellipsis; }
+    > a { flex:none; text-decoration:underline; text-underline-offset:.15em; }
+  }
+}
 /* The selected route and Send share the full row, even in a narrow sheet. */
-#new-message-sheet.composer-home[open]:not(.notebook-mode) > #inline-composer:has(>.compose-head #inline-post-destination:not([hidden])) {
+#new-message-sheet.composer-home:not(.notebook-mode) > #inline-composer:has(>.compose-head #inline-post-destination:not([hidden])) {
   grid-template-columns: var(--plus-width,1.75rem) minmax(0,1fr) auto auto;
   grid-template-areas:
     "kinds kinds kinds close"
@@ -413,7 +443,7 @@ dialog.composer-home[open]:not(.notebook-mode){
     "plus field field field";
   grid-template-rows: repeat(7,minmax(min-content,auto)) minmax(min-content,1fr);
 
-  >.compose-head>.compose-actions { min-width:0; justify-self:stretch; }
+  >.compose-head>.compose-actions { display:flex; min-width:0; justify-self:stretch; }
   >.compose-head>.to-note { display:none; }
   >.pencil-destination { min-width:0; }
   .pencil-kinds { flex-wrap:wrap; }

@@ -170,6 +170,7 @@ export function pencilKey(event, composer) {
     }
     return true;
   }
+  if (event.target?.closest?.('#inline-post-destination-open')) return false;
   // A floating pencil has one active editor, even with focus on a toolbar
   // control or a tab. Search owns Command-Return for opening a result.
   if (sheet?.open && composer.popped && !composer.agentDay && composer.mode !== 'search' &&
