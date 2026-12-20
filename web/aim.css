@@ -1798,6 +1798,13 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
   white-space:pre-wrap;overflow-wrap:anywhere;field-sizing:content;resize:none;overflow:hidden;scrollbar-gutter:auto
 }
 textarea.message-edit-field:focus-visible{outline:none}
+.message-card[data-card-edit]:has(> .message-edit-in-card [contenteditable=true]),
+.message-card[data-card-edit]:has(> .message-edit-in-card [contenteditable=true]) > .message-author,
+#reader[data-editing]:has(#message-edit-field:read-write) :is(.reader-header,.reading-pane,#message-edit){cursor:text}
+/* Stop the surface cursor at other Reader sections and embedded controls.
+   Keep this weaker than each control's own cursor, including image zoom. */
+:where(#reader[data-editing] .reading-pane > :not(#message-edit)),
+:where(.message-card[data-card-edit], #reader[data-editing]) :where(.card-reply-composer,.card-image,.image-choice,.chip,[role=listbox]){cursor:default}
 .message-card:has(> .message-edit-in-card) > :is(.message-preview,.message-preview-cue){display:none}
 .message-edit-in-card{
   --panel:var(--message-card-surface);--line:color-mix(in srgb,var(--ink) 25%,transparent);

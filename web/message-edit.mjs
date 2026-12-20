@@ -49,6 +49,20 @@ export function messageEditPoint(words, x, y) {
   return { text: drawnText(words), offset: sourcePosition(node, offset, false, false) };
 }
 
+// Only the active card owns the gesture. The Reader's reply pane and
+// divider are independent of the message being edited.
+export function messageEditSurface(field, target) {
+  if (!field || field.contains(target)) return false;
+  const card = field.closest('.message-card, #reader');
+  if (!card || target.closest('.message-card, #reader') !== card) return false;
+  if (card.id === 'reader' && !target.closest('.reader-header, #message-edit') &&
+      !target.classList.contains('reading-pane')) return false;
+  const control = target.closest('a, button, input, select, textarea, label, summary, img, [contenteditable], [tabindex], ' +
+    '[role=button], [role=link], [role=menu], [role=listbox], .chip, .card-image, .image-choice, .card-reply-composer');
+  // The card itself is a keyboard stop with role=button.
+  return !control || control === card;
+}
+
 export function focusMessageEdit(field, point = null) {
   const normalized = text => field.applySourceEdit ? text : text.replace(/\r\n?/g, '\n');
   const text = typeof point?.text === 'string' ? normalized(point.text) : null;
