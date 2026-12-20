@@ -754,7 +754,7 @@ when the topic or the choice itself refreshes. An omitted
 array leaves the projection pending for a delayed count refresh and preserves
 a complete array already read at the same commit.
 
-`topic_open_dossiers {topic_id, cursor?, limit?, include_notices?}` pages both the feed roots
+`topic_open_dossiers {topic_id, cursor?, limit?, include_notices?, include_moving?}` pages both the feed roots
 and kept dossiers in the reader's dossier order, up to 40 per read.
 It returns `items`, `next_cursor`,
 `counts`, `topic_id` and `commit_seq`. Each row carries its `root_id`,
@@ -768,6 +768,18 @@ were posted and archive through the same message it showed.
 The first page in the ordinary feed also returns `notice_count` and
 `notice_unread` for the whole Dock. The feed uses these counts with the
 first 40 rows. Opening Notices loads the remaining Dock pages when needed.
+On that first ordinary Feed page, `include_moving: true` with
+`include_notices: true` also supplies `moving` when the page has a continuation.
+Its `items` are up to 40 compact titles with `root_id`, `unread` and `stage`,
+in unread-first then Working order across the whole open list. Within
+each group Dossiers order applies. `total` counts all Moving dossiers and
+`more` counts other open dossiers. Both exclude kept rows and grouped
+notices. Question counts and actions still come from the reader’s topic
+summary and the named messages. The Dock cursor and page order do not change.
+On a named `topic_messages {topic_id, message_ids}` read, the Feed may set
+`include_dossier_title: true`. Each visible question then includes the Dock’s
+`dossier_title` for its reader-visible root, even when that root is outside
+the Dock page and Moving. This does not expand the named message list.
 For an unnamed, wordless picture opening, `title_from` carries the sender
 identity and label, `sent_ms`, and the picture count. The client formats the
 timestamp in the reader's time zone. A wordless file uses its filename as

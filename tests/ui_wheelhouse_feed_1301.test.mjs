@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 import { OpenDossiers } from '../web/open-dossiers.mjs';
 import { readWheelhouse, targetMini, TopicWheelhouse } from '../web/wheelhouse.mjs';
 
@@ -84,41 +85,52 @@ test('a rejected background read cannot cancel a newer request to open the whole
     read: () => { reads++; return new Promise((_, fail) => { reject = fail; }); } });
   wheelhouse.showFeed({ isConnected: true, childNodes: [] });
   wheelhouse.card = { classList: { contains: () => true }, remove() {} };
-  wheelhouse.visit.expanded = true;
+  wheelhouse.visit.showAll = true;
   wheelhouse.refresh();
   reject(Error('The old read failed'));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(reads, 2);
-  assert.equal(wheelhouse.visit.expanded, true);
+  assert.equal(wheelhouse.visit.showAll, true);
   wheelhouse.clear();
   reject(Error('Left Feed'));
 });
 
 test('a failed expansion rereads the strip after a concurrent Update now settles', async () => {
   const authority = { authority_id: 'owner', authority_epoch: 1 };
-  const reads = [];
-  let rejectUpdate;
+  // The summary now opens directly. A failed dossier read must still
+  // retire the stale controls when Update now settles during the read.
+  const reads = [], doc = miniDocument(), host = doc.byId('feed');
+  host.ownerDocument = doc;
+  const make = doc.createElement;
+  doc.createElement = tag => Object.assign(make(tag), { ownerDocument: doc });
+  host.childNodes = [];
+  let rejectUpdate, rejectRows, attempts = 0;
   const wheelhouse = new TopicWheelhouse({
     topicId: 'a', bootstrap: { instance_id: 'demo', actor: 'r', authority },
     authority: () => authority, current: feed => feed, context: () => ({}), status() {},
+    hold: paint => paint(),
     command: () => new Promise((_, reject) => { rejectUpdate = reject; }),
     read: async name => {
       reads.push(name);
-      if (name === 'releases') return { items: [] };
-      if (!wheelhouse.visit.expanded) wheelhouse.clear(); // Stop before painting the recovered strip.
-      return { topic_id: 'a', pulse: { revision: 1 }, refresh: { pending: false }, asks: [], activity: { end_ms: 1 } };
+      return { topic_id: 'a', pulse: null, refresh: { pending: false }, asks: [] };
     },
-    feedRows: async () => { throw Error('Map unavailable'); },
+    feedRows: async () => {
+      if (++attempts === 1) await new Promise((_, reject) => { rejectRows = reject; });
+      if (attempts === 2) throw Error('List unavailable');
+      return [];
+    },
   });
-  const button = { setAttribute() {} };
-  wheelhouse.visit = { feed: true, expanded: false, host: { isConnected: true } };
-  wheelhouse.card = { classList: { contains: name => name === 'wh-compact' }, remove() {},
-    querySelector: () => ({ removeAttribute() {} }) };
-  const sending = wheelhouse.update(button, 1, () => true, authority);
-  wheelhouse.visit.expanded = true;
-  wheelhouse.refresh();
+  const turn = () => new Promise(resolve => setImmediate(resolve));
+  const sending = wheelhouse.update({ setAttribute() {} }, 0, () => true, authority);
+  wheelhouse.showFeed(host);
+  await turn();
   rejectUpdate(Error('Offline'));
   await sending;
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(reads, ['topic_pulse', 'releases', 'topic_pulse', 'releases', 'topic_pulse']);
+  rejectRows(Error('List unavailable'));
+  await turn();
+  assert.equal(host.text, 'Try loading the topic summary again');
+  host.querySelector('button').onclick();
+  await turn();
+  assert.deepEqual(reads, ['topic_pulse', 'topic_pulse', 'topic_pulse']);
+  assert.match(host.text, /No summary of this topic yet.*All clear/);
 });

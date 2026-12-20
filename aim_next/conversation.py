@@ -1473,7 +1473,8 @@ class Conversation:
                   "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
         if notice_summary is not None:
             if len(roots) > limit:
-                result.update(notice_read_counts(db, actor, topic["id"], notice_summary, waits))
+                result.update(notice_read_counts(db, actor, topic, notice_summary, waits,
+                                                 moving=args.get("include_moving", False)))
             else:
                 visible_notices = [row for row in items if "notice" in row]
                 result.update(notice_count=len(visible_notices), notice_unread=sum(row["unread"] for row in visible_notices))
@@ -1678,6 +1679,16 @@ class Conversation:
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
         act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
+        if args.get("include_dossier_title"):
+            # The question can belong to an unnamed dossier beyond the Feed
+            # page. Its position already holds this reader's canonical root.
+            from .dossier_feed import dossier_openings
+            questions = [item for item in items if item["intent"] == "ask" and
+                         not (item["withheld"] or item["removal"] or item.get("withdrawal"))]
+            positions = {item["stack_position"]["root_id"]: item["stack_position"] for item in questions}
+            _, labels = dossier_openings(db, actor, topic, list(positions), positions)
+            for item in questions:
+                item["dossier_title"] = labels[item["stack_position"]["root_id"]]["title"]
         wordless = [item for item in wordless if not item["removal"] and not (
             item["stack_position"]["root_id"] == item["id"] and item["stack_position"].get("name"))]
         titles = AttachmentTitles(db, (item["attachments"] for item in wordless))

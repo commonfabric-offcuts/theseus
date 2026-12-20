@@ -481,9 +481,9 @@ VIEWS = {
     "topic_pulse": {"topic_id"},
     "outcome_pulse": {"workspace_id"},
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "dismissed_answers"},
-    "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
+    "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "include_dossier_title", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_dossiers": {"topic_id", "cursor", "through", "limit", "dismissed_answers"}, "topic_dossier_counts": {"topic_id", "window", "dismissed_answers"},
-    "topic_open_dossiers": {"topic_id", "cursor", "limit", "one_dossier", "include_notices"},
+    "topic_open_dossiers": {"topic_id", "cursor", "limit", "one_dossier", "include_notices", "include_moving"},
     "dossier_oldest_unread": {"topic_id", "root_id"},
     "topic_links": {"topic_id", "cursor", "limit"},
     "topic_images": {"topic_id", "limit", "include_pdfs", "include_files"},
@@ -682,6 +682,12 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "read_marks is true or false")
     if "one_dossier" in args and type(args["one_dossier"]) is not bool:
         raise Refusal("INVALID_ARGUMENT", "one_dossier is true or false")
+    if "include_dossier_title" in args and (type(args["include_dossier_title"]) is not bool or
+            args.get("message_ids") is None):
+        raise Refusal("INVALID_ARGUMENT", "include_dossier_title is a boolean for named messages")
+    if "include_moving" in args and (type(args["include_moving"]) is not bool or
+            args["include_moving"] and ("cursor" in args or args.get("one_dossier") or not args.get("include_notices"))):
+        raise Refusal("INVALID_ARGUMENT", "include_moving is for the first Feed page with notices")
     if "include_notices" in args and type(args["include_notices"]) is not bool:
         raise Refusal("INVALID_ARGUMENT", "include_notices is true or false")
     if name == "topic_messages" and "dossier_branch" in args:
