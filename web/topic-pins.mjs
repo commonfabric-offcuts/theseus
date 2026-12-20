@@ -255,11 +255,12 @@ export class TopicPins {
         item.removal || item.withdrawal || item.withheld || item.acts?.trashed) return [];
     const root = item.stack_position?.root_id ?? item.dossier?.root_id;
     if (!root) return [];
-    const choices = root === item.id ? [['dossier', 'Whole dossier'], ['cover', 'Cover card']] : [['message', 'Pin to top']];
+    if (root !== item.id) return this.directItems({ kind: 'message', id: item.id });
+    const choices = [['dossier', 'Whole dossier'], ['cover', 'Cover card'], ['message', 'This card']];
     return choices.map(([kind, title]) => {
       const pinned = this.rows.has(keyFor(item.id, kind));
-      const label = !pinned ? title : kind === 'message' ? 'Unpin' : 'Unpin ' + title.toLowerCase();
-      return { key: 'pin-' + kind, label, glyph: pinned ? 'unpin' : 'pin',
+      const label = pinned ? 'Unpin ' + title.toLowerCase() : title;
+      return { key: 'pin-' + kind, openingPin: true, label, glyph: pinned ? 'unpin' : 'pin',
         act: () => this.run(() => this.set({ id: item.id, kind }, !pinned)) };
     });
   }

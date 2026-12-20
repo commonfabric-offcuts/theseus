@@ -528,3 +528,31 @@ test('strip transitions hold the layout through loading, failure, folding and fi
   await pins.refresh();
   assert.deepEqual(states, ['folded', 'Opening…', 'Unavailable', 'folded', 'empty']);
 });
+
+test('1495 opening card, cover and dossier actions update independently on the same root', async t => {
+  const { pins, items } = setup(t);
+  const root = { id: 'one', topic_id: topic, stack_position: { root_id: 'one' } };
+  const reply = { ...root, id: 'reply' };
+  const menu = (item = root) => pins.menuItems(item);
+  const labels = item => menu(item).map(choice => choice.label);
+  pins.send = async ({ topic_id, message_id }, { kind, pinned }) => {
+    assert.equal(topic_id, topic);
+    if (pinned) items.set(kind, source(message_id, { kind }));
+    else items.delete(kind);
+    return { status: 'committed' };
+  };
+  await pins.start();
+  assert.deepEqual(labels(), ['Whole dossier', 'Cover card', 'This card']);
+  assert.deepEqual(labels(reply), ['Pin to top']);
+  for (const index of [0, 2, 1]) await menu()[index].act();
+  assert.deepEqual(labels(), ['Unpin whole dossier', 'Unpin cover card', 'Unpin this card']);
+  assert.deepEqual([...pins.rows.values()].map(row => [row.pin.id, row.pin.kind]),
+    [['one', 'dossier'], ['one', 'message'], ['one', 'cover']]);
+  await menu()[0].act();
+  assert.deepEqual(labels(), ['Whole dossier', 'Unpin cover card', 'Unpin this card']);
+  await menu()[2].act();
+  assert.deepEqual(labels(), ['Whole dossier', 'Unpin cover card', 'This card']);
+  await menu(reply)[0].act();
+  assert.deepEqual(labels(reply), ['Unpin']);
+  assert.deepEqual(labels(), ['Whole dossier', 'Unpin cover card', 'This card']);
+});

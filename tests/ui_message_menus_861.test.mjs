@@ -461,3 +461,20 @@ test('1307 a direct Reader shortcut loads a missing opening and refuses a change
     assert.deepEqual(calls, [['m-first', 'm-reply'], ...(actual === 'm-first' ? ['file'] : [])]);
   }
 });
+
+test('1495 the feed opening gets all pin actions while Reader keeps only This message', () => {
+  const f = fixture();
+  const keys = ['pin-dossier', 'pin-cover', 'pin-message'];
+  const pins = items => items.filter(item => item.key?.startsWith('pin-'));
+  for (const pinned of [false, true]) {
+    f.feed.pinItems = () => keys.map(key => ({ key, glyph: pinned ? 'unpin' : 'pin',
+      act: () => f.calls.push(key) }));
+    const choices = f.methods.sharedMessageMenuItems(f.item, { anchor: f.anchor, messageOnly: true });
+    assert.deepEqual(pins(choices).map(choice => choice.key), keys);
+    f.methods.openReaderMenu();
+    const reader = pins(f.menu().items);
+    assert.deepEqual(reader.map(choice => choice.label), [pinned ? 'Unpin this message' : 'This message']);
+    reader[0].act();
+  }
+  assert.deepEqual(f.calls, ['pin-message', 'pin-message']);
+});
