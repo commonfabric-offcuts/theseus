@@ -1129,7 +1129,7 @@ export class MessageMenu {
     const entry = this.entryOf(start.nodeType === 1 ? start : start.parentElement);
     const words = entry && cardIn(entry)?.querySelector(':scope > .message-preview');
     if (!words || !hasTextDisplayRules(words)) return;
-    const selected = this.passages.selected(entry);
+    const selected = this.passages.selected(entry, { copy: true });
     if (selected && !copySelectedText(event, selected.text)) noteAt(words, SELECTION_COPY_REFUSED, this.doc);
   }
   // ⌘C (Ctrl-C off a Mac) with no words selected copies the lit message's
@@ -1147,9 +1147,10 @@ export class MessageMenu {
     const item = this.item(this.lit.dataset.id);
     if (!item) return false;
     event.preventDefault();
-    // A passage lit in it is what is copied, as Return would quote it.
+    // Copy a lit passage in preference to the whole message.
     const words = this.passages.copied(this.lit);
-    if (words !== null) this.copy(item, words); else this.copy(item);
+    if (words === null) this.copy(item);
+    else if (words) this.copy(item, words);
     return true;
   }
   // Passage lighting follows the same visible promise as captured Return.
@@ -1506,6 +1507,7 @@ export const SELECTION_COPY_REFUSED = 'Could not copy this selection. Turn Break
 // refusal so the browser cannot substitute the newly drawn paragraph breaks.
 export function copySelectedText(event, text) {
   event.preventDefault();
+  if (!text) return true;
   try {
     if (!event.clipboardData) return false;
     event.clipboardData.setData('text/plain', text);
