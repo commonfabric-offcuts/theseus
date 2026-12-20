@@ -259,15 +259,14 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     assert.deepEqual([...p.errors, ...topic.errors], []);
   });
 
-  // Item 628: the link is the last of the rail's foot, below the side rail's last section (the outline, in the
-  // drawer on a phone). Lit, it keeps the alert colour there and opens Health, at every phone width and a laptop, in
+  // Item 628: Settings ends the rail below the outline (in the drawer on a phone). It carries the Health
+  // alert and opens the dialog with its live link to Health, at every phone width and a laptop, in
   // light and dark. It needs the runner the fixture starts in "the link is quiet while nothing is red": run alone, run
   // that case with it.
   await check('health lit at the foot of the side rail lights Settings and its link in the dialog, at 320, 375, 390 and a laptop, light and dark', async () => {
     const sizes = [['320', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true }], ['375', { width: 375, height: 812, deviceScaleFactor: 2, mobile: true }],
       ['390', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }], ['laptop', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }]];
-    // Where the link is, read from the page as drawn: in the rail, the last of the three under the workspace name, and
-    // below everything else on show there.
+    // Read the Settings button's position relative to the workspace name and the rest of the rail.
     const placed = p => p.evaluate(`(()=>{const a=document.getElementById('settings-open'),foot=a.parentElement,rail=document.getElementById('rail'),shown=e=>e.getClientRects().length>0;
       const others=[...rail.children].filter(e=>e!==foot&&shown(e)),top=foot.getBoundingClientRect().top;
       return {inRail:foot.parentElement===rail,last:foot.lastElementChild===a,afterName:Boolean(foot.querySelector('#instance-label ~ #settings-open')),
@@ -289,6 +288,9 @@ export async function healthChecks({ check, page, until, control, view, facts, s
             await press('#rail-open');
             await until(() => quiet(p, "document.getElementById('rail').classList.contains('open')"), `${where}: "☰ Outcomes" opens the drawer`);
           }
+          // The provisional w1 row can be replaced by several outcomes, moving the foot under a tap.
+          await until(() => quiet(p, `document.querySelector('#outline .ol-name[data-workspace-id="w1"] .ol-title')?.textContent === 'Isolated wiring'`),
+            `${where}: the saved outcome list has replaced the provisional row`);
           const lit = await until(async () => { const l = await readLink(p); return l.red && l; }, `${where}: the link is lit`);
           await p.evaluate("document.getElementById('settings-open').scrollIntoView({block:'center'})");
           assert.equal(await p.evaluate("document.getElementById('settings-open').classList.contains('red')"), true);
