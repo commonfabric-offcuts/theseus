@@ -4759,7 +4759,7 @@ function registerOneDossierWorkflow(view) {
       openingCount: view.quietOpening?.counts.open,
       readOnly: topic.archived || topic.replaced_by || outcomeReached }),
   });
-  function syncReply(root, title) {
+  function syncReply(root) {
     if (root === replyRoot) return;
     const previous = replyRoot, opening = replyOpening = {};
     replyRoot = root;
@@ -4806,8 +4806,12 @@ function registerOneDossierWorkflow(view) {
         if (!field) return;
         reply.enableReplyDestinations(composer);
         resting = field.value === '' && reply.editor?.draft?.attachments?.length === 0;
-        field.placeholder = `Reply in ${title}…`;
-        field.setAttribute('aria-label', field.placeholder);
+        // The reply can open before the dock loads. Keep the name through
+        // subsequent composer paints without putting it in the empty field.
+        const title = openDossiers?.titleOf(root) || feed.dossierName(root) || dossierPreview(p.source);
+        reply.callbacks.replyLabel = title ? `Reply in ${title}` : 'Write a reply';
+        field.placeholder = 'Write a reply…';
+        field.setAttribute('aria-label', reply.callbacks.replyLabel);
         if (!composer.dossierPencilOpen && opening.focus === document.activeElement && !host.hidden)
           field.focus({ preventScroll: true });
       } catch (error) {
@@ -4910,7 +4914,7 @@ function registerOneDossierWorkflow(view) {
       // Hidden tabs have no layout boxes. That is not a dismissal.
       if (view.enabled && (feed.list.hidden || topicAgents || topicKnowledgeHost)) return;
       const root = view.enabled && view.root && view.section() ? view.root : null;
-      syncReply(root, root && openDossiers?.titleOf(root) || 'this dossier');
+      syncReply(root);
       // A live read may retire the center before a local dismissal or
       // answer finishes. Leave the next selection and Undo to its owner.
       const selected = view.root;

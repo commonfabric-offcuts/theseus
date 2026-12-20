@@ -293,7 +293,8 @@ try {
     const reply = page.locator('#inline-center-dossier-reply textarea:visible');
     await reply.waitFor();
     assert.equal(await page.locator('#inline-kind-dossier-reply').getAttribute('aria-selected'), 'true');
-    assert.match(await reply.getAttribute('placeholder'), /Which trail opens first/);
+    assert.equal(await reply.getAttribute('placeholder'), 'Write a reply…');
+    assert.match(await reply.getAttribute('aria-label'), /Which trail opens first/);
     const replyBox = page.locator('#inline-center-dossier-reply');
     const whoChip = replyBox.locator('.who-chip');
     const plusButton = replyBox.locator('button[id$="-plus-button"]');
