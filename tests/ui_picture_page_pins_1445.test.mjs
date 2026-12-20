@@ -6,7 +6,7 @@ import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const topic_id = 'harbor';
 const scope = { kind: 'topic', id: topic_id };
-const page = { id: 'plan', kind: 'page', title: 'Day plan', scope_kind: 'topic', scope_id: topic_id };
+const page = { id: 'plan', kind: 'page', revision: 1, excerpt: 'At the pier', edited_ms: 12345, title: 'Day plan', scope_kind: 'topic', scope_id: topic_id };
 const picture = (id = 'plan', attachment_id = 'map') => ({
   id, kind: 'picture', attachment_id, root_id: 'trip', title: attachment_id + '.png',
   attachment: { id: attachment_id, sha256: 'hash' }, source_ref: { kind: 'message', id },
@@ -15,6 +15,8 @@ const picture = (id = 'plan', attachment_id = 'map') => ({
 async function fixture(t, records = [picture(), page]) {
   const doc = miniDocument(), host = doc.byId('pins');
   host.ownerDocument = doc;
+  const create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: { setProperty() {} } });
   const events = new EventTarget();
   doc.addEventListener = events.addEventListener.bind(events);
   doc.dispatchEvent = events.dispatchEvent.bind(events);
@@ -25,6 +27,8 @@ async function fixture(t, records = [picture(), page]) {
     openPicture: (...args) => opened.push(args), focusFeed: () => opened.push('feed'),
     read: async (name, args) => {
       reads.push([name, args]);
+      if (name === 'memory_current') return { instance_id: 'test', title: page.title, body: 'At the pier\nMeet at nine.',
+        source_ref: { kind: 'memory', id: args.item_id, revision: 1 }, owner_scope: scope };
       return { instance_id: 'test', topic_id, pins: records };
     },
     send: async (target, args) => {
@@ -46,18 +50,22 @@ test('one summary keeps two pictures on a message, reused media and a page with 
   assert.equal(f.rows().length, 4);
   const [a, b, c, note] = f.rows();
   for (const row of f.rows()) {
-    assert.equal(row.button.getAttribute('aria-expanded'), null);
+    assert.equal(row.button.getAttribute('aria-expanded'), 'false');
     assert.equal(row.host.getAttribute('data-dimmed'), null);
     await row.button.onclick();
-    assert.ok(row.panel.hidden);
+    assert.equal(row.button.getAttribute('aria-expanded'), 'true');
+    assert.ok(!row.panel.hidden);
+    await row.panel.querySelector('.topic-pin-launch').onclick();
   }
   assert.equal(a.button.getAttribute('aria-label'), 'map.png, Picture');
   assert.equal(note.button.getAttribute('aria-label'), 'Day plan, Page');
-  assert.equal(note.button.querySelectorAll('svg').length, 2);
+  assert.match(note.sheet.text, /Day planAt the pier/);
+  assert.match(note.panel.text, /At the pier.*Meet at nine.*2 lines · edited/s);
+  assert.equal(new Set(f.rows().map(row => f.pins.foldKey(row.pin))).size, 4);
   assert.deepEqual(f.opened.slice(0, 3).map(([ref]) => [ref.source_ref.id, ref.attachment.id]),
     [['plan', 'map'], ['plan', 'dock'], ['other', 'map']]);
-  assert.deepEqual(f.opened[3], [page.id, note.button]);
-  assert.deepEqual(f.reads, [['topic_pins', { topic_id }]]);
+  assert.deepEqual(f.opened[3], [page.id, note.panel.querySelector('.topic-pin-launch')]);
+  assert.deepEqual(f.reads, [['topic_pins', { topic_id }], ['memory_current', { item_id: page.id }]]);
   await b.host.querySelector('.topic-pin-remove').onclick();
   assert.deepEqual(f.writes, [[{ topic_id, message_id: 'plan', attachment_id: 'dock' }, { kind: 'picture', pinned: false }]]);
   assert.deepEqual(f.rows(), [a, c, note]);
@@ -219,4 +227,56 @@ test('a standalone picture menu rechecks the verified topic and never sends afte
   await item.act();
   assert.equal(await pinModule.picturePagePin(media, handles, () => active), null);
   assert.deepEqual(sent, [[{ topic_id, message_id: 'plan', attachment_id: 'map' }, { kind: 'picture', pinned: true }]]);
+});
+
+test('an arrival keeps the page control and picture in place, a removed page invalidates its open menu and read', async t => {
+  const { pins, rows, reads, records, doc } = await fixture(t);
+  const [photo, note] = rows();
+  await photo.button.onclick();
+  await note.button.onclick();
+  const viewer = photo.panel.querySelector('.topic-pin-picture');
+  const link = note.panel.querySelector('.topic-pin-page-foot').querySelector('button');
+  link.focus();
+  pins.changed({ resource_kind: 'topic', resource_id: topic_id });
+  await pins.refresh();
+  assert.equal(note.panel.querySelector('.topic-pin-page-foot').querySelector('button'), link);
+  assert.equal(doc.activeElement, link);
+  assert.equal(photo.panel.querySelector('.topic-pin-picture'), viewer);
+  assert.equal(reads.filter(([name]) => name === 'memory_current').length, 1);
+  let stale;
+  pins.openMenu = options => {
+    stale = options;
+    return { root: { isConnected: true }, close() { stale.closed = true; } };
+  };
+  pins.menu(note, note.button, { x: 2, y: 3 });
+  assert.equal(stale.requirePress, true);
+  assert.equal(stale.heading, page.title);
+  const read = pins.read;
+  let resolve;
+  pins.read = (...args) => args[0] === 'memory_current' ? new Promise(done => { resolve = done; }) : read(...args);
+  records[1] = { ...page, revision: 2 };
+  await pins.refresh();
+  assert.equal(stale.closed, true);
+  assert.doesNotMatch(note.panel.text, /At the pier/);
+  records.pop();
+  await pins.refresh();
+  resolve({ instance_id: 'test', source_ref: { kind: 'memory', id: page.id, revision: 2 },
+    owner_scope: scope, body: 'Lost page contents' });
+  await new Promise(done => setImmediate(done));
+  assert.equal(note.panel.text, '');
+  assert.equal(note.host.isConnected, false);
+});
+
+test('a current page read must match both the summary revision and Notebook scope', async t => {
+  const { pins, rows } = await fixture(t, [page]);
+  const [note] = rows();
+  const read = pins.read;
+  for (const overrides of [{ owner_scope: { kind: 'workspace', id: 'elsewhere' } },
+    { source_ref: { kind: 'memory', id: page.id, revision: 3 } }, { deleted: true }, { withheld: true }]) {
+    pins.read = async (...args) => ({ ...await read(...args), body: 'Do not preview', ...overrides });
+    await note.button.onclick();
+    assert.doesNotMatch(note.panel.text, /Do not preview/);
+    assert.match(note.panel.text, /no longer available/);
+    await note.button.onclick();
+  }
 });

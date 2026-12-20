@@ -12439,6 +12439,25 @@ async function initialize() {
       },
       openPicture: openImageWindow,
       openPage: (id, opener) => openNotebook(id, { opener }),
+      openMenu: openMessageMenu, copyLink: copyLinkOnPage,
+      openWindow: async (pin, opener, still) => {
+        const windows = messageWindows;
+        if (!windows?.desktop.matches || document.documentElement.hasAttribute('data-touch-card-tools')) {
+          return openSource({ kind: 'message', id: pin.id }, opener, null, 'reply', null, { still });
+        }
+        if (pin.kind !== 'message') return openDockDossierWindow(pin.root_id, null, opener, still);
+        const valid = () => still() && windows === messageWindows && windows.current();
+        if (!valid() || (!windows.isPoppedOut(pin.id) && !windows.canOpen())) return;
+        if (cardReplies.shown(pin.id) && !await cardReplies.close(pin.id, { focus: false })) return;
+        if (!feedMessages().has(pin.id)) {
+          const loaded = await loadDossierMembers(pin.root_id, null, pin.id, valid, { background: false, pin: pin.id });
+          if (!valid()) return;
+          if (!loaded) throw Error('This pinned message is unavailable or has moved.');
+        }
+        if (valid() && !windows.open(pin.id, { focus: true, save: true })) {
+          throw Error('This pinned message cannot be opened in a window.');
+        }
+      },
       thumbnail: pin => cardImageBytes(pin.id)(pin.attachment),
       nameOf: displayActor, displayRules, onScreen, active: readingAllowed,
       see: (item, revision) => readThrough.seenMessage(item.topic_id, { id: item.id, seq: item.seq, revision }),

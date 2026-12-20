@@ -135,6 +135,24 @@ class PicturePagePinsCase(ReaderCase):
         self.assertEqual([p["id"] for p in self.pins()], ["p", self.root])
         self.assertEqual(before, self.public_state())
 
+    def test_page_tile_uses_bounded_current_words_and_their_edit_time(self):
+        self.committed(self.memory(item="note", body="Yesterday"))
+        self.committed(self.page("note"))
+        self.committed(self.memory(item="note", revision=1, title="ø" * 300, body="First line\n" + "x" * 5000))
+        pin, = self.pins()
+        self.assertEqual(pin["title"], "ø" * 300)
+        self.assertEqual(pin["excerpt"], "First line\n" + "x" * 149)
+        self.assertNotIn("body", pin)
+        edited = self.sql("SELECT o.recorded_ms FROM memory_revisions r JOIN operations o "
+                          "ON o.id=r.operation_id AND o.actor_id=r.author_id WHERE r.item_id='note' AND r.revision=2")[0][0]
+        self.assertGreater(edited, 0)
+        self.assertEqual(pin["edited_ms"], edited)
+        self.assertFalse(pin["title_cut"])
+        self.committed(self.memory(item="note", revision=2, title="z" * 513))
+        updated, = self.pins()
+        self.assertEqual(updated["title"], "z" * 512)
+        self.assertTrue(updated["title_cut"])
+
     def test_page_delete_restore_and_unpin_after_loss(self):
         self.committed(self.memory(item="page"))
         self.committed(self.page("page"))

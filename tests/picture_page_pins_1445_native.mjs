@@ -167,16 +167,17 @@ async function check(width, look, label) {
     assert.match(row.names[0], /Dossier$/);
     assert.match(row.names[1], /Message/);
     for (const target of [book, picture]) {
-      assert.equal(await target.getAttribute('aria-expanded'), null);
+      assert.equal(await target.getAttribute('aria-expanded'), 'false');
       assert.equal(await target.locator('..').getAttribute('data-dimmed'), null);
-      assert.equal(await target.locator('.topic-pin-kind').isVisible(), !phone);
+      assert.equal(await target.locator('.topic-pin-kind').count(), 0);
       assert.equal(await target.locator('[title]').count(), 0);
     }
-    assert.equal(await book.locator('svg').count(), 2);
-    assert.ok(await picture.locator('img').evaluate(img => img.naturalWidth > 0 && img.width <= 32 && img.height <= 32));
+    assert.equal(await book.locator('.topic-pin-sheet').count(), 1);
+    assert.ok(await picture.locator('img').evaluate(img => img.naturalWidth > 0 && img.width <= 64 && img.height <= 64));
     assert.ok(await strip.evaluate(n => n.scrollWidth <= n.clientWidth + 1));
     await book.focus();
     await page.keyboard.press('Enter');
+    await press(strip.locator('.topic-pin-page-foot button'));
     await sheet.locator('.notebook-menu').waitFor();
     await sheet.locator('.deck-card').first().waitFor();
     await press(sheet.locator('.notebook-menu'));
@@ -214,6 +215,7 @@ async function check(width, look, label) {
     await finishCommands();
     navigating = phone;
     await press(picture);
+    await press(strip.locator('.topic-pin-picture'));
     if (phone) {
       await page.locator('#image-page img[alt="Coast trail.png"]').waitFor();
       navigating = false;
