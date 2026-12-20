@@ -300,7 +300,9 @@ try {
         assert.equal(await page.evaluate(() => getSelection().toString()), 'lunch');
         await shot('dismiss-' + name);
       }
-      // After dismissal a fresh surface click once again goes to the end.
+      // A plain surface press with a collapsed caret keeps its usual action.
+      await select(5);
+      await field.evaluate(el => el.blur());
       await press(byline);
       await check(original, original.length);
       await select(5, 10);

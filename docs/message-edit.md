@@ -781,8 +781,7 @@ The selected label stays shaded. An invalid address shows a warning in
 the status line until the address changes. Escape, Cancel, a second
 Cmd-K or clicking away dismisses the form without changing the words.
 When the form is open, pressing the card’s byline, status or padding
-dismisses it and keeps the label selected. A second press on the byline
-or padding places the caret at the end as usual.
+dismisses it and keeps the label selected.
 Press a named link to select it as a unit. Arrows step over it.
 Choose Link again to keep the label and remove its address.
 
