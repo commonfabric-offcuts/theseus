@@ -6876,6 +6876,24 @@ async function acceptCoverPayload(id, topicId, button, agentDay = null) {
   return receipt?.status === 'committed';
 }
 
+// Pins read their own roots. A connected feed entry can still be hidden
+// behind another centered dossier. Only navigate when showing the editor,
+// so a direct Ask can leave the reader's current dossier in place.
+async function replyFromPin(id, topicId, button) {
+  const current = () => button.isConnected && coverWritingAvailable(topicId);
+  if (!current()) return;
+  const root = feedMessages().get(id)?.stack_position?.root_id;
+  if ((singleDossier?.enabled && singleDossier.root !== root) || !messageEntries.get(id)?.getClientRects().length) {
+    const landed = await landOnMessage(id, { exact: true, cardOnly: true, current });
+    if (!current()) return;
+    if (!landed || !messageEntries.get(id)?.getClientRects().length) {
+      status('This reply could not be opened.');
+      return;
+    }
+  }
+  return replyInCard(id, cardIn(messageEntries.get(id)));
+}
+
 async function askFromCover(id, topicId, button, quote, recipient) {
   if (!button.isConnected || !coverActionAvailable(topicId)) return;
   if (recipient && !whisperPeople().members(topicId).some(person => person.id === recipient && !person.seat_ended)) {
@@ -6887,7 +6905,8 @@ async function askFromCover(id, topicId, button, quote, recipient) {
     if (reader.dialog.open || !coverActionAvailable(topicId)) return;
   }
   const entry = messageEntries.get(id);
-  const presentation = await replyInCard(id, entry && cardIn(entry));
+  const presentation = button.closest('.topic-pin-cover') ? await replyFromPin(id, topicId, button) :
+    await replyInCard(id, entry && cardIn(entry));
   if (!presentation || !coverActionAvailable(topicId) || !registry.isCurrent(presentation) ||
       presentation.sourceUnavailable || presentation.source?.source_ref?.id !== id ||
       presentation.source.topic_id !== topicId) return;
@@ -6908,6 +6927,7 @@ function coverAskRecipient(keeper, topicId) {
 
 function replyBelowCover(id, topicId, button) {
   if (!button.isConnected || !coverWritingAvailable(topicId)) return;
+  if (button.closest('.topic-pin-cover')) return replyFromPin(id, topicId, button);
   const entry = messageEntries.get(id);
   return entry?.isConnected && !button.closest('#reader-cover') ? replyInCard(id, cardIn(entry)) : replyMessage(id, button);
 }
@@ -6987,7 +7007,8 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
     caret: { start: quoted.length, end: quoted.length, direction: 'none' } };
   const draft = editor.draft;
   const sameAsk = WRITING_FIELDS.every(field => field === 'caret' || same(draft[field], writing[field]));
-  const openComposer = () => replyInCard(id, card);
+  const openComposer = opener.closest('.topic-pin-cover') ?
+    () => replyFromPin(id, topicId, opener) : () => replyInCard(id, card);
   if (!sameAsk && (uploadWork(editor) || holdsWriting(draft))) {
     await openComposer();
     throw Error('There is a reply already in the composer. Your Ask is kept on the cover.');
@@ -7457,7 +7478,8 @@ async function useCoverAsExample(id, topicId, button, callbacks) {
   const feed = stackFeed, workspaceId = topic?.workspace_id;
   const current = () => {
     if (!button.isConnected || feed !== stackFeed || !coverActionAvailable(topicId)) return false;
-    const dossier = feed?.dossierCover(id, { alone: true });
+    const dossier = button.closest('.topic-pin-cover') ?
+      topicPins?.coverFor(id, button) : feed?.dossierCover(id, { alone: true });
     return dossier?.topicId === topicId && dossier.rootId === id && dossier.cover.owner === bootstrap.actor;
   };
   try {
