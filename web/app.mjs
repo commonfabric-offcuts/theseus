@@ -11093,6 +11093,7 @@ async function initialize() {
   const anchored = route.kind === 'topic' && route.act !== 'discussion-answer' ? route.message ?? null : null;
   const anchoredLand = route.land, anchoredDossier = anchoredLand === 'dossier';
   const addressedDossier = anchored && (anchoredDossier || anchoredLand === 'question');
+  const addressGesture = addressedDossier ? readingGesture : null;
   const menuArrival = route.act ? { ...route } : null;
   const openingMessageLink = Boolean(anchored && !anchoredLand && !menuArrival);
   const openingPeopleLink = Boolean(bootstrap.person && openingMessageLink);
@@ -12587,12 +12588,13 @@ async function initialize() {
       run(async () => {
         const arrival = menuArrival && consumeMenuRoute(menuArrival);
         if (atWaiting || addressedDossier) {
+          const current = () => still() && (!addressedDossier || addressGesture === readingGesture);
           try {
             await firstReading;
-            if (!still()) return;
+            if (!current()) return;
             const question = anchoredLand === 'question';
             const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation) :
-              await landOnMessage(anchored, { serial: arrivalNavigation, current: still, dossier: anchoredDossier,
+              await landOnMessage(anchored, { serial: arrivalNavigation, current, dossier: anchoredDossier,
                 question, exact: question, source: anchoredSource });
             if (!landed) return;
           } finally { finishDossierArrival(); }

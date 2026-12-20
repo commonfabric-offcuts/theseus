@@ -124,7 +124,7 @@ for (const land of ['question', 'dossier']) test('1482 ' + land + ' owns the ini
   const addresses = between("  const anchored = route.kind === 'topic'", '  const menuArrival =');
   const opening = between('  const initialLanding = async () =>', '  let openingNotebook =');
   const arrival = between('    if (anchored && anchoredLand) {', '    } else if (anchored) {');
-  for (const cancel of [false, true]) {
+  for (const cancel of [null, 'navigation', 'gesture']) {
     const calls = [], tasks = [];
     let release, current = true;
     const reading = new Promise(resolve => { release = resolve; });
@@ -139,16 +139,17 @@ for (const land of ['question', 'dossier']) test('1482 ' + land + ' owns the ini
       place: { single: true, root: 'root', offset: -800 }, hasSavedPlace: true,
       startSingleDossier: () => calls.push('saved position'), opening: null, messageAnswer: { commit_seq: 7 },
       latestContentCommit: () => 7, bootstrap: {}, atLatest: false, atUnread: false, atWaiting: false,
-      arrivalNavigation: 9, landingSerial: 9, listAccessEpoch: 1, still: () => current,
+      arrivalNavigation: 9, landingSerial: 9, readingGesture: 0, listAccessEpoch: 1, still: () => current,
       loadMarks: () => reading, laidOut: false, noteRead() {}, menuArrival: null, retired: false,
       topicUnavailable: false, notebookReturning: () => false, run: fn => { const p = fn(); tasks.push(p); return p; },
       landOnMessage: (id, options) => { calls.push([id, options.serial, options.current(), options.dossier, options.question]); return true; },
       finishDossierArrival: () => calls.push('finished'),
     };
-    run(addresses + opening + arrival + '}', env);
+    const gesture = run(addresses + opening + arrival + '}\nreturn () => readingGesture++;', env);
     assert.equal(view.arriving?.(), true);
     assert.deepEqual(calls, [['root', false, false]]);
-    current = !cancel;
+    if (cancel === 'navigation') current = false;
+    if (cancel === 'gesture') gesture();
     release();
     await Promise.all(tasks);
     assert.deepEqual(calls.slice(1), cancel ? ['finished'] :
