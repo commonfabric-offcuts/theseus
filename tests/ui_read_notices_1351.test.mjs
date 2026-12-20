@@ -11,6 +11,15 @@ import { WorkspaceLinks } from '../web/workspace-links.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
+function outage(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  return async (pass = tick) => {
+    for (const delay of [750, 1500]) {
+      t.mock.timers.tick(delay);
+      await pass();
+    }
+  };
+}
 const wire = { error: { code: 'REQUEST_UNCONFIRMED', message: 'The request could not be confirmed; reconcile its operation.' } };
 const lost = () => new AttemptError('unconfirmed', 500, wire);
 const response = (body, status = 200) => new Response(JSON.stringify(body), { status });
@@ -50,8 +59,9 @@ test('1351 read errors name the surface even when copied inline, and never expos
 
 for (const [query, subject] of [['workspace_links', 'the links'], ['topic_links_by_tag', 'the links'], ['topic_pages_by_tag', 'the Notebook']]) {
   test('1351 the rail retries only the failed second page of ' + query, async t => {
+    const retryTwice = outage(t);
     const tagged = query !== 'workspace_links', tag = { name: 'Survey', key: 'survey' };
-    let failed = false, painted;
+    let failures = 0, painted;
     const { api, calls, row, notices, host } = fixture(({ name, args }) => {
       const answer = { instance_id: 'i1', workspace_id: 'w', topic_id: 't', key: tag.key,
         items: [], linked: [], next_cursor: null };
@@ -59,8 +69,7 @@ for (const [query, subject] of [['workspace_links', 'the links'], ['topic_links_
         if (!args.cursor) {
           answer.items = [{ id: 'page', seq: 42, title: 'Guide', url: 'https://example.org/', revision: 1, removed: false }];
           answer.next_cursor = 42;
-        } else if (!failed) {
-          failed = true;
+        } else if (++failures <= 3) {
           return response(wire, 500);
         }
       }
@@ -77,7 +86,9 @@ for (const [query, subject] of [['workspace_links', 'the links'], ['topic_links_
     rail.links = Object.assign(Object.create(WorkspaceLinks.prototype), { rail });
     const loading = rail.load();
     await tick();
-    assert.ok(failed);
+    assert.equal(failures, 1);
+    await retryTwice();
+    assert.equal(failures, 3);
     assert.equal(row()?.line.textContent, 'Couldn’t refresh ' + subject + '.');
     const page = calls.find(call => call.data.name === query && call.data.args.cursor === 42);
     const count = calls.length;
@@ -86,7 +97,7 @@ for (const [query, subject] of [['workspace_links', 'the links'], ['topic_links_
     assert.deepEqual(calls.slice(count), [page]);
     assert.equal((query === 'topic_pages_by_tag' ? painted.notebook : painted.links.items)[0].title, 'Guide');
     assert.equal(notices.rows.size, 0);
-    failed = false;
+    failures = 0;
     const stale = rail.load();
     await tick();
     assert.ok(row());
@@ -96,12 +107,14 @@ for (const [query, subject] of [['workspace_links', 'the links'], ['topic_links_
   });
 }
 
-test('1351 Try again shares one in-flight query and delivers the answer to the original renderer', async () => {
+test('1351 Try again shares one in-flight query and delivers the answer to the original renderer', async t => {
+  const retryTwice = outage(t);
   const gate = Promise.withResolvers();
-  const { api, calls, row, host, doc } = fixture((_, n) => n === 1 ? response(wire, 500) : gate.promise);
+  const { api, calls, row, host, doc } = fixture((_, n) => n <= 3 ? response(wire, 500) : gate.promise);
   const args = { topic_id: 't', cursor: 77 };
   const result = displayView(api, 'topic_dossiers', args);
   await tick();
+  await retryTwice();
   const { line, button } = row();
   assert.equal(line.textContent, 'Couldn’t refresh the feed.');
   assert.equal(button.textContent, 'Try again');
@@ -111,8 +124,8 @@ test('1351 Try again shares one in-flight query and delivers the answer to the o
   const retry = button.onclick();
   await button.onclick();
   await tick();
-  assert.equal(calls.length, 2);
-  assert.deepEqual(calls[1], { url: '/api/view', data: { name: 'topic_dossiers', args } });
+  assert.equal(calls.length, 4);
+  for (const call of calls) assert.deepEqual(call, { url: '/api/view', data: { name: 'topic_dossiers', args } });
   gate.resolve(response({ items: [3] }));
   await retry;
   assert.deepEqual(await result, { items: [3] });
@@ -120,24 +133,27 @@ test('1351 Try again shares one in-flight query and delivers the answer to the o
   assert.equal(doc.activeElement, doc.byId('source-body'));
 });
 
-test('1351 a new owner can retry the same list after abort or replacement of the first owner', async () => {
+test('1351 a new owner can retry the same list after abort or replacement of the first owner', async t => {
+  const retryTwice = outage(t);
   const { api, row } = fixture();
   const controller = new AbortController();
   let first = true, count = 0;
   const a = displayRead(api, 'for_you', {}, async () => { throw lost(); }, { signal: controller.signal, whileBusy: () => first });
   await tick();
   first = false;
-  const b = displayRead(api, 'for_you', {}, async () => { if (++count < 2) throw lost(); return 'new'; });
+  const b = displayRead(api, 'for_you', {}, async () => { if (++count <= 3) throw lost(); return 'new'; });
   await tick();
   controller.abort();
   await assert.rejects(a, { name: 'AbortError' });
+  await retryTwice();
   await row().button.onclick();
   assert.equal(await b, 'new');
-  assert.equal(count, 2);
+  assert.equal(count, 4);
   assert.equal(row(), undefined);
 });
 
-test('1351 an overlapping successful display read clears just the matching query', async () => {
+test('1351 an overlapping successful display read clears just the matching query', async t => {
+  const retryTwice = outage(t);
   const { api, row, notices, doc } = fixture();
   const get = (cursor, read = async () => { throw lost(); }) => displayRead(api, 'workspace_topics', { cursor }, read);
   const gate = Promise.withResolvers();
@@ -147,6 +163,7 @@ test('1351 an overlapping successful display read clears just the matching query
   gate.resolve('confirmed');
   assert.deepEqual(await Promise.all([earlier, first]), ['confirmed', 'confirmed']);
   assert.equal(notices.rows.size, 1);
+  await retryTwice();
   const dismissed = row().line;
   dismissed.querySelector('.page-notice-close').onclick();
   notices.place(doc.byId('reader-updates'));
@@ -174,7 +191,7 @@ test('1351 authorization, cancellation, busy reads, command receipts and menu pr
 });
 
 function live(refresh) {
-  const setup = fixture((data, n) => data.name === 'knowledge' && n < 4 ? response(wire, 500) : response({ instance_id: 'i1' }));
+  const setup = fixture((data, n) => data.name === 'knowledge' && n < 6 ? response(wire, 500) : response({ instance_id: 'i1' }));
   const f = new Freshness({ api: setup.api, bootstrap, topicId: 't', checkpoint: {}, read: fn => fn(), refresh,
     timers: { setTimeout() { return 1; }, clearTimeout() {} }, yieldRead: async () => {} });
   f.invalidate('facts'); f.invalidate('other');
@@ -187,9 +204,11 @@ const load = async (key, version, read) => {
   return true;
 };
 
-test('1351 a failed second live read leaves other resources free and repeats only its own page', async () => {
+test('1351 a failed second live read leaves other resources free and repeats only its own page', async t => {
+  const retryTwice = outage(t);
   const { pass, row, calls, f } = live(load);
   await pass();
+  await retryTwice(pass);
   assert.equal(row().line.textContent, 'Couldn’t refresh Knowledge.');
   assert.deepEqual([...f.dirty.keys()], ['facts']);
   await row().button.onclick();
@@ -197,15 +216,17 @@ test('1351 a failed second live read leaves other resources free and repeats onl
   assert.equal(row(), undefined);
   await pass();
   assert.equal(f.settled, true);
-  assert.deepEqual(calls.map(c => c.data.name), ['knowledge_wikis', 'knowledge', 'topic', 'knowledge']);
-  assert.deepEqual(calls[1], calls[3]);
+  assert.deepEqual(calls.map(c => c.data.name), ['knowledge_wikis', 'knowledge', 'topic', 'knowledge', 'knowledge', 'knowledge']);
+  for (const call of calls.slice(3)) assert.deepEqual(calls[1], call);
 });
 
-test('1351 closing a notice stays quiet during automatic retries and still applies the recovered view', async () => {
+test('1351 closing a notice stays quiet during automatic retries and still applies the recovered view', async t => {
+  const retryTwice = outage(t);
   let applied = 0;
   const { pass, row, f, api } = live(async (...args) => { await load(...args); ++applied; });
   f.dirty.delete('other');
   await pass();
+  await retryTwice(pass);
   row().line.querySelector('.page-notice-close').onclick();
   await pass();
   assert.equal(row().line.hidden, true);
@@ -216,18 +237,21 @@ test('1351 closing a notice stays quiet during automatic retries and still appli
   assert.equal(f.settled, true);
 });
 
-test('1351 leaving the page retires suspended reads and makes stale buttons inert', async () => {
+test('1351 leaving the page retires suspended reads and makes stale buttons inert', async t => {
+  const retryTwice = outage(t);
   const { pass, row, f, calls } = live(load);
   await pass();
+  await retryTwice(pass);
   const { button } = row();
   f.dispose();
   await button.onclick();
   await tick();
   assert.equal(row(), undefined);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 5);
 });
 
-test('1351 a delayed child of a manual retry cannot overwrite a newer resource', async () => {
+test('1351 a delayed child of a manual retry cannot overwrite a newer resource', async t => {
+  const retryTwice = outage(t);
   const next = Promise.withResolvers(), painted = [];
   const { pass, row, f, api } = live(async (key, version, read, current) => {
     if (key === 'other') return read('topic', {});
@@ -241,6 +265,7 @@ test('1351 a delayed child of a manual retry cannot overwrite a newer resource',
   const view = api.view.bind(api);
   api.view = (name, ...args) => name === 'topic_files' ? next.promise : view(name, ...args);
   await pass();
+  await retryTwice(pass);
   await row().button.onclick();
   await tick();
   f.invalidate('facts', 2);
@@ -251,7 +276,8 @@ test('1351 a delayed child of a manual retry cannot overwrite a newer resource',
   assert.equal(f.dirty.size, 0);
 });
 
-test('1351 closing Knowledge or stopping on a terminal error retires its pending retry', async () => {
+test('1351 closing Knowledge or stopping on a terminal error retires its pending retry', async t => {
+  const retryTwice = outage(t);
   for (const terminal of [false, true]) {
     const { pass, row, f, calls } = live(async (key, ...args) => {
       if (terminal && key === 'other') throw new AttemptError('bad input', 400, { error: { code: 'INVALID_ARGUMENT' } });
@@ -260,12 +286,13 @@ test('1351 closing Knowledge or stopping on a terminal error retires its pending
     await pass();
     assert.equal(f.stopped, terminal);
     if (!terminal) {
+      await retryTwice(pass);
       const { button } = row();
       f.forget('facts');
       await button.onclick();
     }
     assert.equal(row(), undefined);
     assert.equal(f.reads.size, 0);
-    assert.equal(calls.length, terminal ? 2 : 3);
+    assert.equal(calls.length, terminal ? 2 : 5);
   }
 });

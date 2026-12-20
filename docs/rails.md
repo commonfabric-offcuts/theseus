@@ -299,6 +299,14 @@ each other …", item 547). A reply whose send is not confirmed holds no move
 (`docs/replies-in-doubt.md`; "rail a reply whose send is not confirmed holds no
 move …").
 
+The page retries a lost display or live read quietly. A notice appears only
+if the read still fails after two retries and at least two seconds have
+passed, or three seconds during reconnection. **Try again** repeats the
+failed read. A failed retry leaves the control available. Closing the notice
+lets automatic retries continue quietly. Success clears it. A new load of
+the right rail cancels the previous load’s reads (`web/read-notices.mjs`,
+`web/things-rail.mjs`).
+
 When a command loses its reply, the page names the action in its own notice
 and offers **Check again**. A notice belongs to the original operation, so
 checking or dismissing one leaves the others alone. A matching recorded

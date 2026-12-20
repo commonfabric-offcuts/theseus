@@ -1024,7 +1024,7 @@ export class ThingsRail {
       const next = tail.then(() => {
         if (serial !== this.serial || handles !== this.handles) throw Error('The rail read was superseded.');
         const readClass = this.readingVisible() && this.doc.visibilityState === 'visible' ? 'foreground' : 'background';
-        return handles.view(name, args, readClass, current, openingTrigger);
+        return handles.view(name, args, readClass, current, openingTrigger, signal);
       });
       tail = next.catch(() => {});
       return next;

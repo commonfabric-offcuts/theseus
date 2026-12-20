@@ -347,10 +347,16 @@ export class Shell {
     this.at = route ? routeKey(route) : null;
     const mine = {}, current = () => this.handles === mine;
     const own = job => this.inTurn(() => { if (!current()) throw new Superseded(); return job(); });
-    Object.assign(mine, handles, { route, current, inTurn: own, view: (name, args, readClass, wanted = () => true, openingTrigger) => repeatBusyRead(() => own(() => {
-      if (!wanted()) throw new Superseded();
-      return handles.view(name, args, readClass, openingTrigger);
-    }), () => current() && wanted(), () => new Superseded()) });
+    const view = (name, args, readClass, wanted, openingTrigger, signal) => {
+      const active = () => current() && !signal?.aborted && (!wanted || wanted());
+      return repeatBusyRead(() => own(() => {
+        if (!active()) throw new Superseded();
+        // Keep unscoped menu reads shareable. A scoped read also needs
+        // its owner inside the API's admission and reconnect waits.
+        return handles.view(name, args, readClass, wanted ? active : undefined, openingTrigger, signal);
+      }), active, () => new Superseded());
+    };
+    Object.assign(mine, handles, { route, current, inTurn: own, view });
     this.handles = mine; this.read = handles.view;
     for (const listener of this.listeners) listener.ready?.(mine);
     const waiting = this.up; this.up = null; waiting?.resolve();
@@ -378,6 +384,9 @@ export class Shell {
       await this.up.promise;
     }
     const handles = this.handles;
+    // The outline survives page changes. Keep its busy retries outside
+    // the shared turn so a busy folder sync cannot block the other rail.
+    const read = () => this.read(name, args, readClass, undefined, openingTrigger);
     // The unread badge must follow a confirmed read even if the other rail
     // has a background read waiting on the same lane as draft recovery.
     // The API still gives the list read its usual foreground turn.
@@ -386,10 +395,13 @@ export class Shell {
       const wanted = () => this.handles === handles && current();
       return repeatBusyRead(() => {
         if (!wanted()) throw new Superseded();
-        return this.read(name, args, readClass, openingTrigger);
+        return read();
       }, wanted, () => new Superseded());
     }
-    return repeatBusyRead(() => this.inTurn(() => { if (!current()) throw new Superseded(); return this.read(name, args, readClass, openingTrigger); }), current, () => new Superseded());
+    return repeatBusyRead(() => this.inTurn(() => {
+      if (!current()) throw new Superseded();
+      return read();
+    }), current, () => new Superseded());
   }
   // The run names its own place anew as it starts (a message's link becomes
   // its topic's, a Conversation's topic its Conversation): the address

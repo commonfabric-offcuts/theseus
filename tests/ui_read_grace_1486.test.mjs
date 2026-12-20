@@ -1,0 +1,247 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { Api, AttemptError } from '../web/api.mjs';
+import { checkedView } from '../web/freshness.mjs';
+import { displayRead, displayView, LiveReads, ReadNotices } from '../web/read-notices.mjs';
+import { oneAtATime, Shell } from '../web/in-place-navigation.mjs';
+import { ThingsRail } from '../web/things-rail.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+
+const turn = () => new Promise(resolve => setImmediate(resolve));
+const fault = status => new AttemptError('lost read', status,
+  status === 500 ? { error: { code: 'REQUEST_UNCONFIRMED' } } : null);
+
+function fixture(t, gap = () => false) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const doc = miniDocument(), make = doc.createElement;
+  doc.createElement = tag => Object.defineProperties(make(tag), {
+    ownerDocument: { value: doc }, parentElement: { get() { return this.parent; } },
+  });
+  doc.getElementById = id => doc.byId(id);
+  const host = doc.byId('page-notices'), notices = new ReadNotices(host, () => true, gap);
+  t.after(() => notices.dispose());
+  const wait = async ms => { t.mock.timers.tick(ms); await turn(); };
+  return { doc, host, notices, api: { readNotices: notices }, wait };
+}
+
+for (const status of [0, 502, 500]) {
+  test('1486 a transient ' + status + ' leaves no display or live notice, even when moving to Reader', async t => {
+    const { api, doc, host, wait, notices } = fixture(t);
+    let attempts = 0, liveAttempts = 0;
+    const result = displayRead(api, 'pipeline', {}, async () => {
+      if (!attempts++) throw fault(status);
+      return 'pipeline';
+    });
+    result.catch(() => {}); // Dispose may cancel the read if a preceding assertion fails.
+    const live = new LiveReads(notices, async () => {
+      if (!liveAttempts++) throw fault(status);
+      return 'feed';
+    }, () => true);
+    const refresh = read => read('topic_messages', {});
+    await assert.rejects(live.run(refresh), { status });
+    await turn();
+    assert.equal(host.children.length, 0);
+    const reader = doc.byId('reader-updates');
+    notices.place(reader);
+    assert.equal(reader.children.length, 0);
+    assert.equal(await live.run(refresh), 'feed');
+    await wait(750);
+    assert.equal(attempts, 2);
+    assert.equal(await result, 'pipeline');
+    assert.equal(notices.rows.size, 0);
+    await wait(5000);
+    assert.equal(reader.children.length, 0);
+    assert.equal(attempts, 2);
+    assert.equal(liveAttempts, 2);
+  });
+}
+
+test('1486 the first two seconds stay quiet even when invalidations race live retries', async t => {
+  const { host, notices, wait } = fixture(t);
+  let recovered = false;
+  const live = new LiveReads(notices, async () => {
+    if (!recovered) throw fault(502);
+    return 'fresh';
+  }, () => true);
+  const refresh = read => read('knowledge', {});
+  for (const ms of [0, 500, 1000, 490]) {
+    await wait(ms);
+    await assert.rejects(live.run(refresh), { status: 502 });
+    assert.equal(host.children.length, 0);
+  }
+  await wait(1500);
+  assert.equal(host.children.length, 0, 'elapsed time alone must not mount a stale error');
+  await assert.rejects(live.run(refresh), { status: 502 });
+  const [row] = notices.rows.values();
+  assert.equal(host.children[0].textContent, 'Couldn’t refresh Knowledge.');
+  await row.button.onclick();
+  assert.equal(host.children[0], row.line);
+  recovered = true;
+  await row.button.onclick();
+  assert.equal(await live.run(refresh), 'fresh');
+  assert.equal(host.children.length, 0);
+});
+
+test('1486 a brief release gap recovers silently, a continuing outage remains actionable', async t => {
+  const { api, notices, host, wait } = fixture(t, () => true);
+  let recovered = false, attempts = 0;
+  const read = async () => {
+    attempts++;
+    if (!recovered) throw fault(502);
+    return 'done';
+  };
+  for (const brief of [true, false]) {
+    recovered = false;
+    const result = displayRead(api, 'pipeline', {}, read);
+    result.catch(() => {});
+    await turn();
+    await wait(750);
+    await wait(1500);
+    assert.equal(host.children.length, 0);
+    recovered = brief;
+    await wait(1500);
+    if (!brief) {
+      const [row] = notices.rows.values();
+      assert.equal(host.children[0].textContent, 'Couldn’t refresh the pipeline.');
+      await row.button.onclick();
+      assert.equal(host.children.length, 1);
+      assert.equal(row.button.getAttribute('aria-disabled'), null);
+      recovered = true;
+      await row.button.onclick();
+    }
+    assert.equal(await result, 'done');
+    assert.equal(host.children.length, 0);
+  }
+  assert.equal(attempts, 10);
+});
+
+test('1486 retiring a quiet owner stops retries and a terminal refusal returns immediately', async t => {
+  const { api, notices, host, wait } = fixture(t);
+  const scope = new AbortController();
+  let calls = 0;
+  const read = async () => { calls++; throw fault(0); };
+  const result = displayRead(api, 'for_you', {}, read, { signal: scope.signal });
+  result.catch(() => {});
+  await turn();
+  assert.equal(host.children.length, 0);
+  scope.abort();
+  await assert.rejects(result, { name: 'AbortError' });
+  await wait(5000);
+  assert.equal(calls, 1);
+  const refusal = new AttemptError('denied', 403, { error: { code: 'FORBIDDEN' } });
+  const terminal = displayRead(api, 'topic', {}, async () => { if (++calls === 2) throw fault(502); throw refusal; });
+  const rejected = assert.rejects(terminal, error => error === refusal);
+  await turn();
+  await wait(750);
+  await rejected;
+  assert.equal(notices.rows.size, 0);
+  assert.equal(host.children.length, 0);
+});
+
+test('1486 a quiet retry can confirm recovery on the background connection', async t => {
+  const { api, wait, host } = fixture(t);
+  const classes = [];
+  api.connectionGate = () => true;
+  api.view = async (name, args, { readClass }) => {
+    classes.push(readClass);
+    if (classes.length === 1) throw fault(502);
+    return 'reconnected';
+  };
+  const result = displayView(api, 'topic_opening', {}, { readClass: 'foreground' });
+  result.catch(() => {});
+  await turn();
+  assert.equal(host.children.length, 0);
+  await wait(750);
+  assert.equal(await result, 'reconnected');
+  assert.deepEqual(classes, ['foreground', 'background']);
+});
+
+// Exercise both adapters between ThingsRail and the actual transport.
+const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
+const start = app.indexOf('view: async (name, args, readClass', app.indexOf('function readyRails('));
+const readyView = new Function('api', 'bootstrap', 'checkedView',
+  'return ({' + app.slice(start, app.indexOf('    open: (target, title, from)', start)) + '}).view;');
+
+test('1486 a scoped rail read keeps its trigger and busy owner, and retirement aborts the pipeline fetch', async t => {
+  const { notices, doc, host } = fixture(t);
+  const requests = [], options = [], timers = [];
+  const api = new Api('test', (url, init) => {
+    requests.push(init);
+    if (requests.length === 1) return new Response(JSON.stringify({ error: { code: 'SERVER_BUSY' } }), { status: 503 });
+    return new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  });
+  api.pause = async (ms, signal) => { timers.push(signal); };
+  api.readNotices = notices;
+  const view = api.view.bind(api);
+  api.view = (name, args, opts) => { options.push(opts); return view(name, args, opts); };
+  const shell = Object.assign(Object.create(Shell.prototype), { page: {}, route: () => null, listeners: [], inTurn: f => f() });
+  shell.ready({ api, view: readyView(api, { instance_id: 'i' }, checkedView),
+    workspaceId: 'w', topic: { id: 't', kind: 'conversation' } }, { deferNavigation: true });
+  doc.visibilityState = 'visible';
+  const rail = Object.assign(Object.create(ThingsRail.prototype), {
+    handles: shell.handles, host, doc, holder: host, serial: 0, readingVisible: () => true,
+    topicPlace: () => ({ id: 't' }), readPlace: async () => ({}), paint: () => assert.fail('stale rail painted'),
+  });
+  const loading = rail.load('recorded');
+  await turn();
+  assert.equal(options[0].openingTrigger, 'recorded');
+  assert.equal(options[0].readClass, 'foreground');
+  assert.equal(options[0].signal, rail.readScope.signal);
+  assert.equal(options[0].whileBusy(), true);
+  assert.deepEqual(timers, [rail.readScope.signal]);
+  assert.equal(requests.length, 2);
+  assert.equal(JSON.parse(requests[1].body).name, 'pipeline');
+  rail.retireReads();
+  assert.equal(requests[1].signal.aborted, true);
+  assert.equal(options[0].whileBusy(), false);
+  assert.equal(await loading, true);
+  assert.equal(options.length, 1, 'the queued tools read was dropped');
+  assert.equal(notices.rows.size, 0);
+});
+
+test('1486 queued reads skip an old run, outline triggers survive both paths, and menus remain shareable', async () => {
+  const hold = Promise.withResolvers(), calls = [];
+  const shell = Object.assign(Object.create(Shell.prototype), {
+    page: {}, route: () => null, listeners: [], inTurn: f => hold.promise.then(f),
+  });
+  const api = { view: async (name, args, opts) => { calls.push(opts); return { instance_id: 'i' }; } };
+  const handles = { view: readyView(api, { instance_id: 'i' }, checkedView), workspaceId: 'w', prioritizeTopicList: () => true };
+  shell.ready(handles, { deferNavigation: true });
+  const stale = shell.handles.view('pipeline', {}, 'foreground', () => true, 'initial');
+  shell.ready(handles, { deferNavigation: true });
+  hold.resolve();
+  await assert.rejects(stale, { name: 'Superseded' });
+  assert.equal(calls.length, 0);
+  await shell.view('workspace_topics', { workspace_id: 'w' }, 'foreground', () => true, 'recorded');
+  await shell.view('workspace_topics', { workspace_id: 'z' }, 'background', () => true, 'folder-sync');
+  await shell.handles.view('operation', {}, 'foreground');
+  await shell.view('conversation', {}, 'foreground');
+  assert.deepEqual(calls.map(c => c.openingTrigger), ['recorded', 'folder-sync', undefined, undefined]);
+  assert.ok(calls.every(call => call.whileBusy === undefined));
+});
+
+for (const name of ['outcome_light', 'workspace_topics']) {
+  test('1486 a busy ' + name + ' outline read yields its turn to a different rail request', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const order = [];
+    const api = new Api('test', async (url, init) => {
+      const { name } = JSON.parse(init.body);
+      order.push(name);
+      if (order.length === 1) return new Response(JSON.stringify({ error: { code: 'SERVER_BUSY' } }), { status: 503 });
+      return new Response(JSON.stringify({ instance_id: 'i' }));
+    });
+    const shell = Object.assign(Object.create(Shell.prototype), {
+      page: {}, route: () => null, listeners: [], inTurn: oneAtATime(),
+    });
+    shell.ready({ view: readyView(api, { instance_id: 'i' }, checkedView) }, { deferNavigation: true });
+    const first = name === 'outcome_light' ? shell.view(name, {}, 'foreground')
+      : shell.view(name, {}, 'background', () => true, 'folder-sync');
+    const second = shell.handles.view('conversation', {}, 'foreground');
+    await turn();
+    assert.deepEqual(order, [name, 'conversation']);
+    t.mock.timers.tick(500);
+    await Promise.all([first, second]);
+    assert.deepEqual(order, [name, 'conversation', name]);
+  });
+}
