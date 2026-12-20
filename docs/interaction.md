@@ -348,7 +348,8 @@ the usual marks and waits. Follow restores the global counts immediately.
   forward, and Escape restores the draft and leaves the field open. A phone
   offers the latest send as a chip when you focus an empty field. The chip
   fills the field for editing. History keeps up to 20 entries per pencil topic
-  and kind or per cover, scoped to the instance, account and authority epoch.
+  and tab or per cover, scoped to the instance, account and authority epoch.
+  The Pencil uses the destination topic. Whispers have their own history.
   The writing's mentions and Option-arrow line movement keep their usual keys.
 - **Composer width.** Drag the left or right outer edge of the Reader or New
   message sheet: both sides grow or shrink equally, staying centred, with no

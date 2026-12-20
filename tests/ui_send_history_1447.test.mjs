@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { HistoryField, SendHistory } from '../web/send-history.mjs';
+import { InlineComposer } from '../web/inline-composer.mjs';
 
 function store() {
   const values = new Map(), calls = [];
@@ -56,7 +57,7 @@ test('1447 keeps up to 20 exact non-blank words, separated by device binding and
   for (const [other, scope] of [
     [history, ['cover-ask', 'other']],
     [history, ['pencil', 'other', 'message']],
-    [history, ['pencil', 'topic', 'ask']],
+    [history, ['pencil', 'topic', 'note-card']],
     [new SendHistory({ ...options, actor: 'other reader' }), cover],
     [new SendHistory({ ...options, instanceId: 'other board' }), cover],
   ]) assert.deepEqual(other.read(other.key(scope)), []);
@@ -118,6 +119,9 @@ test('1447 recalls lazily at the start, navigates both ways, and restores the ex
   press('ArrowDown');
   assert.equal(field.value, '');
   press('ArrowUp');
+  field.setSelectionRange(1, 1);
+  assert.equal(press('ArrowDown').answered, false, 'Down inside the recalled text is native');
+  assert.equal(field.value, 'New');
   type('New edited', 10);
   assert.equal(press('Escape').answered, false);
   assert.equal(field.value, 'New edited');
@@ -157,6 +161,7 @@ test('1447 phone focus reads one suggestion and pressing it edits the field once
   focus();
   assert.equal(calls.length, 1);
   assert.equal(host.button.hidden, false);
+  assert.equal(host.button.tabIndex, -1);
   assert.equal(host.button.textContent, '↑ Last send');
   assert.equal(host.button.dispatchEvent(new Event('mousedown', { cancelable: true })), false);
   let edits = 0;
@@ -180,4 +185,25 @@ test('1447 does not throw on quota, malformed data or an inaccessible storage ge
   const denied = new SendHistory({ ...options, storage: () => { throw new DOMException('Denied', 'SecurityError'); } });
   assert.deepEqual(denied.read(key), []);
   assert.doesNotThrow(() => denied.record(key, 'Already sent'));
+});
+
+test('1447 resolves Pencil history from its tab and destination, including an outcome before its editor loads', () => {
+  const composer = {
+    historyField: {}, sheet: { open: true }, admits: () => true,
+    editor: { context: { topicId: 'source' }, draft: {} }, mode: 'message',
+    callbacks: { conversation: { sourceTopicId: 'outcome-conversation' } },
+    selectedPost: () => null,
+  };
+  const scope = choice => InlineComposer.prototype.pencilHistoryScope.call(composer, choice);
+  assert.deepEqual(scope({ intent: 'ask' }), ['pencil', 'source', 'message']);
+  assert.deepEqual(scope({ intent: 'tell' }), scope());
+  assert.deepEqual(scope({ whisper: true }), ['pencil', 'source', 'whisper']);
+  composer.selectedPost = () => ({ topicId: 'target' });
+  assert.deepEqual(scope(), ['pencil', 'target', 'message']);
+  composer.selectedPost = () => null;
+  composer.mode = 'conversation';
+  composer.editor.context = {};
+  assert.deepEqual(scope(), ['pencil', 'outcome-conversation', 'conversation']);
+  composer.conversation = { destination: 'loaded' };
+  assert.deepEqual(scope(), ['pencil', 'loaded', 'conversation']);
 });

@@ -1143,7 +1143,7 @@ export class InlineComposer {
     }).catch(error => this.notice(error));
     if (!job) {
       const writing = notebookWriting(body, kind, images);
-      job = { editor, body, kind, target, attachments, images, historyKey: this.pencilHistoryKey(), title: writing.title, words: writing.body, cardWords: writing.card, scope: { kind: 'topic', id: editor.context.topicId } };
+      job = { editor, body, kind, target, attachments, images, historyKey: this.historyField ? this.pencilHistoryKey() : null, title: writing.title, words: writing.body, cardWords: writing.card, scope: { kind: 'topic', id: editor.context.topicId } };
       job.starter = target ? {
         get pending() { return job.applied === true; },
         create: async () => { await this.callbacks.notebook.append(target, job); return target; },
@@ -1930,12 +1930,13 @@ export class InlineComposer {
     if (!this.historyField || !this.sheet?.open || this.agentDay || !this.admits()) return null;
     const mode = this.mode ?? this.kind;
     if (mode === 'search' || mode === 'dossier-reply') return null;
-    let kind = mode;
-    if (mode === 'message') {
-      choice ??= sending(this.editor.draft, this.names(), this.kindOf);
-      kind = choice.whisper ? 'whisper' : choice.intent ?? mode;
-    }
-    return ['pencil', this.editor.context.topicId, kind];
+    const fallbackTopic = this.callbacks.conversation?.sourceTopicId;
+    const topicId = this.selectedPost()?.topicId ?? (mode === 'conversation'
+      ? this.conversation?.destination ?? fallbackTopic
+      : this.editor.context.topicId ?? fallbackTopic);
+    // Ask and Tell are Dossier addressing choices. Whisper has its own history.
+    const kind = mode === 'message' && (choice?.whisper ?? this.editor.draft.whisper) ? 'whisper' : mode;
+    return ['pencil', topicId, kind];
   }
 
   pencilHistoryKey(choice) {
@@ -2010,7 +2011,7 @@ export class InlineComposer {
       const design = this.designPicker?.value(editor, this.designRecipients(names));
       const choice = sending(editor.draft, names, this.kindOf, replyChoiceContext(this.cardReply ? p?.source : null, editor.context.topicId));
       if (choice.whisper && !canWhisper(names, this.kindOf)) return;
-      const historyScope = this.pencilHistoryScope(choice);
+      const historyScope = this.historyField ? this.pencilHistoryScope(choice) : null;
       editor.edit(choice);
       const draft = editor.draft;
       const history = coverHistory ?? (historyScope ? { scope: historyScope } : null);
@@ -2101,11 +2102,11 @@ export class InlineComposer {
         if (!saved) throw Error('The destination could not be saved. Your draft is kept.');
       }
       const answer = checkedAnswer ?? await this.conversation.send(editor.draft, {
-        ...options, historyScope: this.pencilHistoryScope(),
+        ...options, historyScope: this.historyField ? this.pencilHistoryScope() : null,
       });
       if (!answer) return;
       const pending = this.conversation.pending, history = this.callbacks.sendHistory;
-      if (history && Array.isArray(pending?.historyScope) && pending.historyScope[1] === editor.context.topicId) {
+      if (history && Array.isArray(pending?.historyScope) && pending.historyScope[1] === pending.request.target.topic_id) {
         const key = history.key(pending.historyScope, pending.request.expected.authority.authority_epoch);
         history.record(key, pending.request.args.body);
       }

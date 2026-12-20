@@ -23,21 +23,13 @@ export class SendHistory {
 
   record(key, words) {
     if (!key || !hasWords(words)) return;
-    const epoch = this.epoch();
-    const append = () => {
-      if (epoch !== this.epoch()) return;
-      const previous = this.read(key);
-      if (previous[0] === words) return;
-      try {
-        this.storage().setItem(key, JSON.stringify([words, ...previous.filter(value => value !== words)].slice(0, limit)));
-      } catch { /* Storage may be unavailable or full. Sending has already succeeded. */ }
-    };
-    // Serialize the read and write across tabs on browsers with Web Locks.
+    // Keep confirmation and the device write in the same turn. A recalled
+    // send is available immediately, even when the composer is about to close.
+    const previous = this.read(key);
+    if (previous[0] === words) return;
     try {
-      const locks = globalThis.navigator?.locks;
-      if (locks) { void locks.request(key, append).catch(() => {}); return; }
-    } catch { /* Local history is optional. */ }
-    append();
+      this.storage().setItem(key, JSON.stringify([words, ...previous.filter(value => value !== words)].slice(0, limit)));
+    } catch { /* Storage may be unavailable or full. Sending has already succeeded. */ }
   }
 
   confirmed(item) {
@@ -102,6 +94,7 @@ export class HistoryField {
     if (!this.button) {
       const button = this.button = this.field.ownerDocument.createElement('button');
       button.type = 'button';
+      button.tabIndex = -1;
       button.className = 'send-history-recall';
       button.setAttribute('aria-label', 'Recall last sent message');
       // Keep touch pointerdown native so WebKit still generates the click.
@@ -149,6 +142,10 @@ export class HistoryField {
     } else {
       const browse = this.browse;
       if (!browse) return false;
+      if (key === 'ArrowDown' && field.value && (field.selectionStart !== 0 || field.selectionEnd !== 0)) {
+        this.reset();
+        return false;
+      }
       if (key === 'Escape' || browse.index === 0) {
         this.reset();
         this.replace(browse.words, browse.start, browse.end, browse.direction);

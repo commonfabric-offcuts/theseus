@@ -20,6 +20,7 @@ const prefix = 'theseus-send-history:';
 
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
+  const pencilWords = '@' + agent + ' ' + longWords;
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [1280, 390]) for (const look of ['black', 'paper']) {
     const label = width + '-' + look;
@@ -81,11 +82,11 @@ try {
         if (!request.url().endsWith('/api/command')) return;
         if (['message.post', 'message.send'].includes(request.postDataJSON().kind)) sends.push(request);
       });
-      const send = async (body, act, replyTo = null) => {
+      const send = async (body, act, replyTo = null, destination = topic) => {
         await act();
         for (let attempt = 0; attempt < 40; attempt++) {
           const record = await control({ method: 'agent_view', actor, name: 'topic_messages',
-            args: { topic_id: topic, limit: 20, direction: 'before' } });
+            args: { topic_id: destination, limit: 20, direction: 'before' } });
           const message = record.items.find(item => (item.author ?? item.author_id) === actor &&
             (replyTo ? item.reply_to === replyTo && item.body.endsWith('\n\n' + body) : item.body === body));
           if (message) return message.id;
@@ -102,6 +103,7 @@ try {
           await chip.waitFor();
           assert.equal(await chip.textContent(), '↑ ' + expected);
           assert.equal(await chip.getAttribute('title'), null);
+          assert.equal(await chip.getAttribute('tabindex'), '-1');
           const box = await chip.boundingBox();
           assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= width + 1, JSON.stringify(box));
           const fieldBox = await field.evaluate(node => node.parentElement.getBoundingClientRect().toJSON());
@@ -167,6 +169,12 @@ try {
           await words(field, draft);
           assert.equal(await field.evaluate(node => node === document.activeElement), true);
           assert.equal(await field.evaluate(node => node.selectionStart), 0);
+          await field.press('ArrowUp');
+          await field.press('ArrowRight');
+          await field.press('ArrowDown');
+          await words(field, longWords);
+          await field.fill(draft);
+          await start(field);
           await field.press('Alt+ArrowDown');
           await words(field, 'Keep its second line.\nAn unsent draft.');
           await field.press('Alt+ArrowUp');
@@ -211,18 +219,22 @@ try {
       const closePencil = () => press(sheet.locator('#new-message-close'));
       const emptyPencil = () => sheet.locator('#inline-send').isDisabled();
       await openPencil();
-      await pencil.fill(longWords);
-      await shows(await send(longWords, () => pencil.press('Meta+Enter')));
+      await pencil.fill(pencilWords);
+      const pencilSend = await send(pencilWords, () => pencil.press('Meta+Enter'));
+      await shows(pencilSend);
+      const source = await control({ method: 'agent_view', actor, name: 'source',
+        args: { source_ref: { kind: 'message', id: pencilSend } } });
+      assert.deepEqual(source.addressees, [agent], 'the Dossier send named its recipient');
       await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
       await openPencil();
       await words(pencil, '');
       assert.equal(await emptyPencil(), true);
       row.phase = 'pencil recall';
       const initialPencil = await pencil.boundingBox();
-      if (phone) await showChip(sheet, pencil, longWords, 'pencil-chip');
+      if (phone) await showChip(sheet, pencil, pencilWords, 'pencil-chip');
       else {
         await pencil.press('ArrowUp');
-        await words(pencil, candidate ? longWords : '');
+        await words(pencil, candidate ? pencilWords : '');
         await page.screenshot({ path: out + '/' + label + '-pencil-recalled.png' });
       }
       if (candidate) {
@@ -249,6 +261,30 @@ try {
       await otherPencil.writing.press('ArrowUp');
       await words(otherPencil.writing, '');
       assert.equal(await recallChip(otherPencil.sheet).isVisible(), false, 'another topic has separate history');
+      if (!phone && look === 'black') {
+        row.phase = 'cross-post recall by destination';
+        await page.bringToFront();
+        await openPencil();
+        await pencil.fill('Post to #Another');
+        const destination = sheet.getByRole('listbox', { name: 'Topics and outcomes' })
+          .getByRole('option', { name: /Another station/ });
+        await destination.click();
+        await sheet.locator('#inline-post-destination').waitFor();
+        const moved = 'A dossier carried to the other station.';
+        await pencil.fill(moved);
+        await send(moved, () => pencil.press('Meta+Enter'), null, otherTopic);
+        if (candidate) await otherPage.waitForFunction(({ prefix, moved }) => Object.keys(localStorage)
+          .some(key => key.startsWith(prefix) && JSON.parse(localStorage.getItem(key))?.[0] === moved), { prefix, moved });
+        await otherPage.bringToFront();
+        await otherPencil.writing.press('ArrowUp');
+        await words(otherPencil.writing, candidate ? moved : '');
+        const sourcePage = await context.newPage();
+        sourcePage.on('pageerror', error => faults.push(error.message));
+        await open(topic, sourcePage);
+        const sourcePencil = await openPencil(sourcePage);
+        await sourcePencil.writing.press('ArrowUp');
+        await words(sourcePencil.writing, candidate ? pencilWords : '');
+      }
       assert.deepEqual(faults, []);
       row.passed = true;
     } catch (error) {
