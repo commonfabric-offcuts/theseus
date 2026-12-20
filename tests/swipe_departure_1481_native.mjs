@@ -44,6 +44,7 @@ try {
     try {
       const [seed] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Trail reports' }] });
       assert.equal(seed.status, 'committed');
+      let starred;
       for (const body of ['West trail', 'North gate', 'River crossing']) {
         const post = await control({ method: 'agent_message', topic_id: topic, operation_id: randomUUID(),
           sender: agent, join: true, whole_topic: true, body, read: true, post_args: {
@@ -52,6 +53,13 @@ try {
               options: ['Open · Mark done', 'Keep closed'], default: 'Keep closed', reason: null, closes: 0 }] },
           } });
         assert.equal(post.status, 'committed', JSON.stringify(post.error));
+        if (scenario === 'starred' && body === 'River crossing') {
+          starred = post.result.message_id;
+          const star = await api.command({ v: 1, instance_id, operation_id: randomUUID(),
+            kind: 'message.star', target: { message_id: starred }, args: { starred: true },
+            expected: { star_revision: 0, authority: { authority_id, authority_epoch } } });
+          assert.equal(star.status, 'committed');
+        }
       }
       await page.route('**/api/command', async route => {
         const command = route.request().postDataJSON();
@@ -79,6 +87,7 @@ try {
       const root = await center.getAttribute('data-dossier'), next = await prepared.getAttribute('data-dossier');
       const visible = id => page.locator('#messages > [data-center-dossier][data-dossier="' + id + '"]').waitFor();
       assert.ok(next && root && next !== root);
+      if (starred) assert.equal(root, starred);
       const bar = center.locator('.stack-head').first();
       await bar.scrollIntoViewIfNeeded();
       const box = await bar.boundingBox();
@@ -127,7 +136,7 @@ try {
         };
         check();
       }), key);
-      if (scenario === 'save') await shot('rest');
+      if (scenario === 'save' || starred) await shot('rest');
       const receipt = response();
       receipt.catch(() => {});
       if (phone) {
@@ -155,7 +164,7 @@ try {
         if (metaKey) await page.keyboard.up('Meta');
       }
       await observed('released');
-      if (!reduced && scenario === 'save') {
+      if (scenario === 'save' || starred) {
         await page.waitForTimeout(120);
         await shot('moving');
       }
@@ -182,7 +191,7 @@ try {
       assert.equal(answer.status, refused ? 'rejected' : 'committed', JSON.stringify(answer.error));
       if (!refused) {
         await visible(next);
-        if (scenario === 'save') await shot('next');
+        if (scenario === 'save' || starred) await shot('next');
         if (action === 'Dock') await page.keyboard.press('Meta+z');
         else {
           const undo = page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo' });
@@ -195,7 +204,7 @@ try {
       }
       if (!(base && action === 'Trash' && !refused)) await visible(root);
       result.restored = await center.getAttribute('data-dossier') === root;
-      if (scenario === 'save') await shot('undo');
+      if (scenario === 'save' || starred) await shot('undo');
       assert.deepEqual(writes, !refused && action !== 'Dock' ? [root, root] : [root]);
       assert.deepEqual(faults, []);
     } catch (error) {
@@ -207,6 +216,7 @@ try {
   for (const width of [390, 1280]) for (const look of ['black', 'paper']) {
     for (const action of ['Dock', 'Archive', 'Trash']) {
       await run(width, look, action, 'save');
+      if (action === 'Archive') await run(width, look, action, 'starred');
       if (base) continue;
       if (action !== 'Dock') await run(width, look, action, 'refuse');
       await run(width, look, action, 'reduce');

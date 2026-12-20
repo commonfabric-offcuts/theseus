@@ -326,8 +326,30 @@ export class OneDossierWorkflow {
       }
       return false;
     }
-    // Archive owns a reversible selection and a revision-fenced write.
-    // Keep the next dossier interactive while that write is in flight.
+    // A previewed dismissal owns its own reversible selection and revision.
+    // Leave the next dossier interactive even if this write needs replay.
+    if (trash && departure?.swipe) {
+      if (this.pendingDeparture) return false;
+      const center = this.dismissal(root);
+      let confirmed, landing;
+      try {
+        const saving = trash(center);
+        if (!saving) return false;
+        landing = this.leaving(root, departure, { trash: true });
+        this.holdFlight(landing);
+        center.preview(departure);
+        confirmed = await saving;
+        return confirmed;
+      } catch (error) {
+        if (!this.disposed && view.enabled) this.failed(error);
+        return false;
+      } finally {
+        if (!confirmed) {
+          if (landing) await landing;
+          center.restored();
+        }
+      }
+    }
     if (archived) {
       if (this.pendingDeparture) return false;
       const dismissal = this.dismissal(root);
@@ -359,25 +381,10 @@ export class OneDossierWorkflow {
     };
     try {
       if (trash) {
-        // Share the menu's receipt and Undo. Only preview after the
-        // captured revision was accepted for sending, never on a stale drag.
-        const center = this.dismissal(root);
-        const saving = trash(center);
-        if (!saving) return false;
-        if (departure?.swipe) {
-          this.holdFlight(this.leaving(root, departure, { trash: true }));
-          center.preview(departure);
-          this.pendingPreview = view.root;
-        }
-        try {
-          confirmed = await saving;
-          return confirmed;
-        } finally {
-          if (!confirmed && departure?.swipe) {
-            if (this.flight) await this.flight;
-            center.restored();
-          }
-        }
+        // With no motion the current dossier stays put until confirmation.
+        // The same durable Trash receipt owns both selection and Undo.
+        confirmed = await trash(this.dismissal(root));
+        return confirmed;
       } else {
         const saving = this.clearNew(root, through);
         // Reserve Undo before another act can claim it. An early Undo keeps
@@ -503,7 +510,6 @@ export class OneDossierWorkflow {
       if (!confirmed || view.root !== root || view.putAwayRoot !== root) view.putAwayRoot = null;
       this.pendingRoot = this.pendingClear = null;
       this.discardFollowUp();
-      preview = this.pendingPreview;
       this.pendingPreview = null;
       if (confirmed && followUp && followUp.still() && this.centered(followUp.root)) {
         void this.putAway(followUp);

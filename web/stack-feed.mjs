@@ -2212,6 +2212,7 @@ export class StackFeed {
       } });
       return false; // Trash announces the reversal on confirmation.
     }, { kind: undoKind, ready: () => Boolean(saved) }) : null;
+    const undoEntry = settle && this.undos.at(-1);
     this.act('stack.trash', item, { trashed, ...(through !== undefined && { through }) }, [], {
       quiet: true, projected,
       recorded: undo ? result => {
@@ -2236,7 +2237,13 @@ export class StackFeed {
         this.press.after('stacks', () => this.arrange());
         this.say(trashed ? 'Moved to Trash' : 'Moved out of Trash');
         if (result.changed) {
-          if (saved) dismiss = this.showDossierUndo(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, undo, title, item.id);
+          if (saved) {
+            const show = () => {
+              if (this.gone || undoEntry && !this.undos.includes(undoEntry)) return;
+              dismiss = this.showDossierUndo(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, undo, title, item.id);
+            };
+            if (!settle || !this.singleDossierWorkflow?.defer('trash-notice:' + item.id, show)) show();
+          }
           restored?.(result);
         }
       },
@@ -2500,7 +2507,10 @@ export class StackFeed {
     for (const each of messages.values()) if (each.stack_position?.root_id === root) { this.state.peeked.delete(each.id); this.state.here.delete(each.id); }
     // Capture the dossier at release, before the optimistic redraw moves it.
     const section = this.state.sections?.get(stack.id);
-    const dockFlight = dock ? this.archiveShelf()?.departing(section, { dock: true }) : null;
+    // Archived stars keep their Dock row. A One Dossier drag already
+    // captured a clipped copy with the translation applied exactly once.
+    const swipeDock = dock && departure?.swipe && this.singleDossierWorkflow;
+    const dockFlight = dock && !swipeDock ? this.archiveShelf()?.departing(section, { dock: true }) : null;
     const archiving = below && !position.below && !done && !keep && undoable;
     const toShelf = archiving && !kept;
     const flight = toShelf && !phoneSwipe ? departure ?? this.departSingleDossier(section)
@@ -2618,7 +2628,7 @@ export class StackFeed {
               if (this.gone || !this.undos.includes(undoEntry)) return;
               dismiss = this.showDossierUndo(`${done ? 'Marked done' : keep ? 'Closed' : 'Archived'} “${title}”`, undo, title, root, done, result.wiki_offer);
             };
-            if (!toShelf || !this.singleDossierWorkflow?.defer('archive-notice:' + root, show)) show();
+            if (!(toShelf || swipeDock) || !this.singleDossierWorkflow?.defer('archive-notice:' + root, show)) show();
           } else if (!below) {
             this.dossierNotices?.get(root)?.();
           }
@@ -2664,7 +2674,8 @@ export class StackFeed {
       // The swipe already has a flying copy. Suppress the separate fade
       // for a dossier closed by a quiet placement update.
       closeUp(this.list, () => this.arrange(undefined, false));
-      if (dock && this.shelf) queueMicrotask(() => {
+      if (swipeDock) swipeDock.holdFlight(swipeDock.leaving(root, departure));
+      else if (dock && this.shelf) queueMicrotask(() => {
         // The containing card action restores the feed's anchor before
         // choosing a visible target, especially the non-sticky phone button.
         const closed = () => !this.gone && this.list.isConnected && !this.list.hidden &&

@@ -81,3 +81,43 @@ test('reduced motion skips the Trash flight and Undo still owns the automatic de
   f.undo();
   assert.equal(f.view.root, 'first');
 });
+
+for (const cold of [false, true]) {
+  test('a delayed Trash receipt leaves the ' + (cold ? 'cold' : 'prepared') + ' destination free to swipe', async () => {
+    const moves = [], first = Promise.withResolvers(), loaded = Promise.withResolvers();
+    let serial = 0;
+    const view = {
+      enabled: true, root: 'one', lastMessage: () => 'last', notify() {},
+      rows: () => ['one', 'two', 'three'].map(root_id => ({ root_id, unread: 1 })),
+      clear() { this.root = null; },
+      async open(root) {
+        ++serial;
+        if (cold && root === 'two') await loaded.promise;
+        this.root = root;
+      },
+    };
+    const workflow = new OneDossierWorkflow({
+      view, topic: 'trail', queue: new OneDossierQueue(), preloaded: () => !cold,
+      sameSelection() { const at = serial; return () => serial === at; },
+      leaving(root) { moves.push(root); return Promise.resolve(true); },
+      archive(root) { moves.push(root); return { through: 3, aside_revision: 1 }; },
+      clearNew: assert.fail, undo: assert.fail, failed: assert.fail,
+    });
+    const departure = { swipe: {} };
+    const pending = workflow.putAway({ departure, trash: () => first.promise });
+    if (cold) {
+      assert.equal(view.root, null);
+      loaded.resolve();
+      await loaded.promise;
+    }
+    assert.equal(view.root, 'two');
+    const later = workflow.putAway({ departure, archived: true });
+    assert.deepEqual(moves, ['one', 'two']);
+    assert.equal(view.root, 'three');
+    assert.equal(await later, true);
+    first.resolve(false);
+    assert.equal(await pending, false);
+    assert.equal(view.root, 'three');
+    assert.deepEqual(moves, ['one', 'two']);
+  });
+}
