@@ -229,7 +229,7 @@ try {
     await choose(wikiActions);
   }
   await press(menu.getByRole('menuitem', { name: 'Copy link', exact: true }));
-  await frame.getByText('Link copied', { exact: true }).waitFor();
+  await page.locator('.toast-tray > .copy-toast').last().filter({ hasText: /^Link copied$/ }).waitFor();
   assert.deepEqual(Object.fromEntries(new URL(await page.evaluate(() => window.copiedLink)).searchParams), homeLink);
   await choose(wikiActions, 'Rename…');
   await frame.getByLabel('Wiki name').fill('Harbor Survey Guide');

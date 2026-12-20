@@ -958,8 +958,8 @@ export async function readingChecks({ check, page, until, view, control, shot, f
   });
 
   // A go-ahead Ask keeps its five primary controls in one row. Update and Keep
-  // can fold into More, including while its button reads "Link copied."
-  await check('reading a go-ahead ask\'s bar keeps every button in the window at 390, 375 and 320 pixels, even with "Link copied" on its ⋯', async () => {
+  // can fold into More, including while the tray confirms a copy.
+  await check('reading a go-ahead ask\'s bar keeps every button in the window at 390, 375 and 320 pixels, even with "Link copied" in the tray', async () => {
     const long = Array.from({ length: 70 }, (_, i) => `Step ${i}. What the deploy will do, in words that need the whole card.`).join('\n\n');
     // The bar as it stands: its buttons in order, each one's box, and the bar's and its card's boxes.
     const barNow = (p, id) => p.evaluate(`(()=>{const b=document.querySelector('${BAR}');if(!b||b.hidden)return null;const box=e=>{const r=e.getBoundingClientRect();return {left:Math.round(r.left),right:Math.round(r.right),top:Math.round(r.top),bottom:Math.round(r.bottom),width:Math.round(r.width),height:Math.round(r.height)}};
@@ -977,7 +977,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         ['long', { sender: 'aim-core', whole_topic: true, body: 'May I deploy release 34 now?\n\n' + long,
           post_args: ask('May I deploy release 34 now?', 'Long go-ahead fixture.') }]]);
       const p = await open(topic, device, topic, ids.short);
-      // The page's own clipboard, so Copy Link says "Link copied" on the ⋯ and the Mac's pasteboard is never touched.
+      // The page's own clipboard, so Copy Link shows "Link copied" in the tray and the Mac's pasteboard is never touched.
       await p.evaluate(`(()=>{if(!navigator.clipboard)Object.defineProperty(navigator,'clipboard',{configurable:true,value:{}});Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async text=>{(window.copied??=[]).push(text)}});return true})()`);
       const problems = [];
       const look = async (width, id, state) => {
@@ -989,7 +989,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           ? [['update', 'keep']] : [['update', 'keep'], ['keep'], []];
         const valid = optionalOrders.some(extras => JSON.stringify(shown) === JSON.stringify([...primary, ...extras, 'more']));
         if (!valid) problems.push(`${where}: the bar has the wrong controls or fold order: ${shown.join(' ')}`);
-        if (state === 'Link copied' && at.said !== 'Link copied') problems.push(`${where}: the ⋯ says ${JSON.stringify(at.said)}`);
+        if (state === 'Link copied' && at.said !== '⋯') problems.push(`${where}: the ⋯ says ${JSON.stringify(at.said)}`);
         for (const b of at.buttons) {
           if (b.left < 0 || b.right > at.window) problems.push(`${where}: ${b.act} runs off the window (${b.left}–${b.right} in ${at.window})`);
           if (device === 'phone' && (b.width < 44 || b.height < 44)) problems.push(`${where}: ${b.act} is ${b.width}×${b.height}, under 44px`);
@@ -1012,11 +1012,11 @@ export async function readingChecks({ check, page, until, view, control, shot, f
             'folded actions head More in order with their glyphs');
         }
       };
-      // Copy Link from that menu, and the ⋯ says "Link copied".
+      // Copy Link from that menu, and the tray confirms it.
       const copy = async (id, width) => {
         await offers(width);
         await press(p, device, '.message-menu-list [data-menu-key="Copy Link"]');
-        await until(() => p.evaluate(`!document.querySelector('.message-menu-list') && document.querySelector('${BAR} [data-act=more]').textContent === 'Link copied'`), `${device}: the ⋯ says Link copied`);
+        await until(() => p.evaluate(`!document.querySelector('.message-menu-list') && document.querySelector('.toast-tray > .copy-toast')?.textContent === 'Link copied'`), `${device}: the tray says Link copied`);
         await frames(p);
         assert.ok((await lit(p)).includes(id), `${device}: the message keeps its light`);
       };

@@ -44,10 +44,10 @@ export class NotebookRailMenu {
     }
     return choices;
   }
-  copyWords(source, {doc, handles, notice = this.notice} = {}) {
+  copyWords(source, {doc, handles} = {}) {
     const choice = copyWordsChoice({ empty: !hasClipboardWords(source.body),
       contents: () => notebookClipboard(source.body, this.mode(source.source_ref.id), null, doc),
-      status: notice, doc, current: () => !handles || this.current(handles) });
+      doc, current: () => !handles || this.current(handles) });
     return { ...choice, key: 'copy-text' };
   }
   async act(source, key, label, row, commands, handles, notice) {
@@ -64,7 +64,7 @@ export class NotebookRailMenu {
     };
     const choiceOf = page => page?.menuItems({rail:true}).find(item => item.key === key && item.label === label && !item.disabled);
     if (key === 'copy-text') {
-      const choice = loaded ? loaded.copyWordsItem({notice}) : this.copyWords(source, {doc:row.ownerDocument, handles, notice});
+      const choice = loaded ? loaded.copyWordsItem() : this.copyWords(source, {doc:row.ownerDocument, handles});
       if (choice.label !== label || choice.disabled) throw Error('The page changed. Open its menu again.');
       return choice.act();
     }
@@ -79,7 +79,7 @@ export class NotebookRailMenu {
     }
     if (key === 'copy') {
       const link = pageLink(source.owner_scope, id), line = this.noticeLine?.();
-      await copyLinkWithNotice(link, { copy: text => this.copy(text), line, notice: words => this.notice(words), selectionHint: false,
+      await copyLinkWithNotice(link, { doc: row.ownerDocument, copy: text => this.copy(text), line, notice: words => this.notice(words), selectionHint: false,
         current: () => this.current(handles) && this.noticeLine?.() === line });
       return;
     }

@@ -66,7 +66,7 @@ export class OutlineMenus {
     this.outline.message.hidden = !words;
   }
   copyLink(link, handles, selectionHint = true) {
-    return copyLinkWithNotice(link, { copy: text => this.copy(text), line: this.outline.message, notice: words => this.notice(words),
+    return copyLinkWithNotice(link, { doc: this.outline.doc, copy: text => this.copy(text), line: this.outline.message, notice: words => this.notice(words),
       current: () => this.outline.handles === handles, selectionHint });
   }
   folderAt(row, outcome) {

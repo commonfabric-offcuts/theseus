@@ -134,7 +134,8 @@ test('873 Copy Link uses canonical page identity, preserves errors, reports refu
   p.pageNotice.append(p.node('p','','Existing action error'));
   f.set('navigator',{clipboard:{writeText:async text=>copied.push(text)}});
   await item(p,'Copy link').act();assert.equal(copied[0],'https://fixture.example/?topic=t-fixture&page=p-fixture');
-  assert.match(p.pageNotice.text,/Existing action error/);assert.match(p.pageNotice.text,/Link copied/);
+  assert.match(p.pageNotice.text,/Existing action error/);assert.doesNotMatch(p.pageNotice.text,/Link copied/);
+  assert.equal(p.doc.body.querySelector('.copy-toast').children[0].textContent,'Link copied');
   globalThis.navigator.clipboard.writeText=async()=>{throw Error('denied');};await item(p,'Copy link').act();assert.match(p.pageNotice.text,/Could not copy/);assert.match(p.pageNotice.text,/https:\/\/fixture.example/);
   let finish;globalThis.navigator.clipboard.writeText=()=>new Promise(resolve=>finish=resolve);
   const before=p.pageNotice.text,pending=item(p,'Copy link').act();p.writing.closed=true;finish();await pending;assert.equal(p.pageNotice.text,before);
