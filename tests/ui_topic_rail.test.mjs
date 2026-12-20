@@ -844,8 +844,8 @@ test('1336 Retry after a failed post-publish read retires a moved topic instead 
   assert.equal(outline.createdLists.size, 0);
 });
 
-for (const read of ['waiting', 'already painted']) {
-  test('1484 a rapid move and Undo restores the source under the pointer with its previous read ' + read, async t => {
+for (const action of ['Undo', 'move back']) for (const read of ['waiting', 'already painted']) {
+  test(`1484 a rapid move and ${action} restores the source under the pointer with its previous read ${read}`, async t => {
     const { OutlineRail } = await import('../web/outline-rail.mjs');
     const { rail, host, queue, page, calls } = fixture(t);
     rail.pages.folderId = 'inspection';
@@ -858,7 +858,9 @@ for (const read of ['waiting', 'already painted']) {
     });
     const before = { home: 'inspection', alias: false }, after = { home: 'repairs', alias: false };
     const move = { workspace_id: 'w1', dest: 'repairs', changes: [{ topic_id: 'a', before, after }] };
-    const undo = { ...move, undo_of: 'move', changes: [{ topic_id: 'a', before: after, after: before }] };
+    const back = { ...move, changes: [{ topic_id: 'a', before: after, after: before }] };
+    if (action === 'Undo') back.undo_of = 'move';
+    else back.dest = 'inspection';
     queue.push(original);
     await rail.load();
     rail.pointed = true;
@@ -873,7 +875,7 @@ for (const read of ['waiting', 'already painted']) {
         await pending;
       }
       queue.push(original);
-      const refresh = outline.reloadTopicPlacements(outcome, undo);
+      const refresh = outline.reloadTopicPlacements(outcome, back);
       if (read === 'waiting') {
         assert.deepEqual(shown(host), ['a', 'b']);
         old.resolve(page(['b']));
@@ -886,28 +888,31 @@ for (const read of ['waiting', 'already painted']) {
   });
 }
 
-test('1484 Undo retires a hidden alias read without opening the folder or changing other placements', async t => {
-  const { OutlineRail } = await import('../web/outline-rail.mjs');
-  const { rail, host, queue, page, calls } = fixture(t);
-  rail.pages.folderId = 'alias';
-  rail.pages.current = rail.selected = null;
-  queue.push(page(['a', 'b', 'c']));
-  await rail.load();
-  rail.removePlacements(['a', 'b']);
-  const folder = { rail, body: { hidden: true } };
-  const outcome = { id: 'w1', folders: { rows: new Map([['alias', folder]]) } };
-  const outline = Object.assign(Object.create(OutlineRail.prototype), { refreshFolders() {} });
-  const change = { topic_id: 'a', before: { home: 'other', alias: false }, after: { home: 'other', alias: true } };
-  const receipt = { workspace_id: 'w1', dest: 'alias', changes: [change], undo_of: 'remove-alias' };
-  await outline.reloadTopicPlacements(outcome, { ...receipt, workspace_id: 'elsewhere' });
-  assert.deepEqual(shown(host), ['c']);
-  const old = Promise.withResolvers();
-  queue.push(() => old.promise);
-  const pending = rail.load(false, false, 'folder-sync');
-  await outline.reloadTopicPlacements(outcome, receipt);
-  old.resolve(page(['c']));
-  await pending;
-  assert.deepEqual(shown(host), ['a', 'c']);
-  assert.equal(calls.length, 2);
-  assert.equal(folder.body.hidden, true);
-});
+for (const action of ['Undo', 're-alias']) {
+  test(`1484 ${action} retires a hidden alias read without opening the folder or changing other placements`, async t => {
+    const { OutlineRail } = await import('../web/outline-rail.mjs');
+    const { rail, host, queue, page, calls } = fixture(t);
+    rail.pages.folderId = 'alias';
+    rail.pages.current = rail.selected = null;
+    queue.push(page(['a', 'b', 'c']));
+    await rail.load();
+    rail.removePlacements(['a', 'b']);
+    const folder = { rail, body: { hidden: true } };
+    const outcome = { id: 'w1', folders: { rows: new Map([['alias', folder]]) } };
+    const outline = Object.assign(Object.create(OutlineRail.prototype), { refreshFolders() {} });
+    const change = { topic_id: 'a', before: { home: 'other', alias: false }, after: { home: 'other', alias: true } };
+    const receipt = { workspace_id: 'w1', dest: 'alias', changes: [change] };
+    if (action === 'Undo') receipt.undo_of = 'remove-alias';
+    await outline.reloadTopicPlacements(outcome, { ...receipt, workspace_id: 'elsewhere' });
+    assert.deepEqual(shown(host), ['c']);
+    const old = Promise.withResolvers();
+    queue.push(() => old.promise);
+    const pending = rail.load(false, false, 'folder-sync');
+    await outline.reloadTopicPlacements(outcome, receipt);
+    old.resolve(page(['c']));
+    await pending;
+    assert.deepEqual(shown(host), ['a', 'c']);
+    assert.equal(calls.length, 2);
+    assert.equal(folder.body.hidden, true);
+  });
+}

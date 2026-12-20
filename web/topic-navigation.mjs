@@ -712,9 +712,10 @@ export class TopicRail {
     this.paint(true);
   }
 
-  // Undo can arrive while the post-move read is in flight. Retire that
-  // read before revealing any cached rows. A reload supplies missing rows.
+  // A return can overtake the departure read. Retire that read before
+  // revealing cached rows. A reload supplies missing rows.
   restorePlacements(ids) {
+    if (!ids.length) return;
     this.invalidate();
     for (const list of this.lists) for (const id of ids) list.moved?.delete(id);
     this.paint(true);
