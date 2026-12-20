@@ -193,6 +193,62 @@ test('1353 leaving Knowledge during an empty window stops the search before the 
   assert.equal(rail.keptKnowledgeFiles, undefined);
 });
 
+function attachFileShelf(rail) {
+  const shelf = rail.knowledgeShelf = Object.assign(Object.create(KnowledgeShelf.prototype), {
+    rail, owner: {}, paint() {},
+  });
+  rail.paint = found => shelf.update(found, []);
+  return shelf;
+}
+
+test('one Show all follows every exact Files cursor and reuses the completed read', async () => {
+  const { rail, calls, release } = knowledgeFilesFixture();
+  const shelf = attachFileShelf(rail);
+  release.resolve();
+  await rail.reload();
+  assert.equal(shelf.files.length, 24);
+  assert.equal(shelf.fileCount.label, '25');
+  for (let i = 0; i < 2; i++) {
+    await shelf.toggleAll();
+    assert.equal(shelf.files.length, 25);
+    assert.equal(shelf.files.at(-1).attachment.id, 'file-1');
+    assert.equal(shelf.next, null);
+    shelf.toggleAll();
+  }
+  assert.deepEqual(calls, [[1, null], [1, [2, 'file-2']]]);
+});
+
+test('an expanded shelf follows three exact Files pages on refresh but leaves a sparse search bounded', async () => {
+  const { rail, topic, calls } = knowledgeFilesFixture();
+  const shelf = attachFileShelf(rail);
+  let count = 49, exact = true;
+  rail.handles.view = async (name, { cursor }) => {
+    if (name === 'topic_tools') return { linked: [] };
+    assert.equal(name, 'topic_files');
+    calls.push(cursor ?? null);
+    const start = cursor ? cursor[0] - 1 : count;
+    const items = Array.from({ length: Math.min(start, 24) }, (_, i) => knowledgeFile(topic, start - i));
+    return { topic_id: topic.id, items, next_cursor: start > 24 ? items.at(-1).cursor : null,
+      ...(!cursor && (exact ? { total: count } : { total_at_least: count })) };
+  };
+  await rail.reload();
+  await shelf.toggleAll();
+  assert.equal(shelf.files.length, 49);
+  assert.deepEqual(calls.splice(0), [null, [26, 'file-26'], [2, 'file-2']]);
+  count = 50;
+  topic.version++;
+  await rail.reload();
+  assert.equal(shelf.files.length, 50);
+  assert.deepEqual(calls.splice(0), [null, [27, 'file-27'], [3, 'file-3']]);
+  exact = false;
+  topic.version++;
+  await rail.reload();
+  assert.equal(shelf.fileCount.exact, false);
+  // Replay only to the original 24th row, now the 25th after a new post.
+  assert.deepEqual(shelf.next, [26, 'file-26']);
+  assert.deepEqual(calls, [null, [27, 'file-27']]);
+});
+
 test('Knowledge Files keeps a delayed continuation when another commit refreshes the same topic version', async () => {
   const { rail, calls, started, release } = knowledgeFilesFixture();
   await rail.reload();

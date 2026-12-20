@@ -1182,7 +1182,11 @@ export class ThingsRail {
       const accessError = (await topicAccess)?.error;
       if (denied(accessError)) throw accessError;
       if (!current()) throw Error('The Files read was superseded.');
-      const progress = this.knowledgeFilesProgress;
+      // Show all covers the whole exact result, including a restored or
+      // refreshed shelf. Keep this end boundary local to this read. A later
+      // approximate count must still use the bounded sparse search.
+      const progress = this.knowledgeShelf?.expanded && shelf.filesCount.exact
+        ? { through: null, advance: false } : this.knowledgeFilesProgress;
       const needsMore = cursor => cursor !== null && progress && (progress.advance
         ? !olderFileCursor(cursor, progress.through)
         : olderFileCursor(progress.through, cursor));

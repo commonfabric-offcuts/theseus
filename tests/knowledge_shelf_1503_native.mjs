@@ -386,6 +386,65 @@ async function longNames(origin, width) {
   } finally { await page.close(); }
 }
 
+// Cross the 24-file read boundary with separate messages, so the initial
+// exact total is larger than the number of loaded resources.
+async function exactFiles(origin) {
+  const topic = 'twenty-five-files';
+  const attachment = i => ({ name: 'Report-' + i + '.txt', text: 'Inspection ' + i });
+  committed(await control({ method: 'item_757', action: 'knowledge_topic_with_files', topic,
+    attachments: [attachment(1)] }));
+  for (let i = 2; i <= 25; i++) committed(await control({
+    method: 'agent_message', sender: 'person', source: 'topic', topic_id: topic,
+    operation_id: crypto.randomUUID(), body: 'Inspection ' + i, attachments: [attachment(i)],
+  }));
+  for (const width of [1440, 390]) {
+    const phone = width === 390;
+    const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
+      isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(8000);
+    try {
+      await page.goto(origin + '/?topic=' + topic);
+      await page.locator('body[data-ready=true]').waitFor();
+      const press = button => phone ? button.tap() : button.click();
+      await press(page.getByRole('tab', { name: /^Knowledge/ }));
+      const home = page.locator('.topic-knowledge-home');
+      const files = home.locator('.knowledge-grid [data-rail-file]');
+      const show = home.getByRole('button', { name: 'Show all 25', exact: true });
+      const fewer = home.getByRole('button', { name: 'Show fewer', exact: true });
+      for (const view of ['Newest', 'By kind']) {
+        if (view === 'By kind') await press(home.getByRole('button', { name: view, exact: true }));
+        await show.waitFor();
+        assert.equal(await files.count(), phone ? 8 : 14);
+        await press(show);
+        await files.nth(24).waitFor();
+        assert.equal(await files.count(), 25);
+        assert.equal(await files.last().getAttribute('title'), 'Report-1.txt');
+        assert.equal(await home.locator('.knowledge-files-next').isVisible(), false);
+        await fewer.waitFor();
+        await page.screenshot({ path: join(output, engine + '-' + width + '-files-' + (view === 'Newest' ? 'newest' : 'kind') + '.png'),
+          fullPage: true, animations: 'disabled' });
+        await press(fewer);
+        await show.waitFor();
+        assert.equal(await files.count(), phone ? 8 : 14);
+      }
+      console.log(engine, width, 'one press reveals all 25 files in each sort');
+      if (!phone) {
+        // Start again without the completed read. A narrower grid expands
+        // to keep the focused tile, and must load the remaining file too.
+        await page.reload();
+        await page.locator('body[data-ready=true]').waitFor();
+        await page.getByRole('tab', { name: /^Knowledge/ }).click();
+        await show.waitFor();
+        await files.nth(13).focus();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await files.nth(24).waitFor();
+        assert.ok(await files.nth(13).evaluate(el => el === document.activeElement));
+        console.log(engine, 'narrowing keeps focus and reveals all 25 files');
+      }
+    } finally { await page.close(); }
+  }
+}
+
 async function sparse(origin) {
   const topic = 'old-files';
   committed(await control({ method: 'item_757', action: 'knowledge_topic_with_files', topic,
@@ -438,6 +497,7 @@ try {
       } finally { await page.close(); }
     }
   if (!before) {
+    await exactFiles(origin);
     await sparse(origin);
     for (const width of [1440, 390]) await longNames(origin, width);
   }

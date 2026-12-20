@@ -234,7 +234,7 @@ export class KnowledgeShelf {
     const limit = this.phone.matches ? 8 : 14;
     const active = this.doc.activeElement;
     const focused = active?.closest('[data-resource-key]')?.dataset.resourceKey;
-    if (focused && tiles.findIndex(t => t.key === focused) >= limit) this.expanded = true;
+    if (!this.expanded && focused && tiles.findIndex(t => t.key === focused) >= limit) this.setExpanded(true);
     const visible = this.expanded ? tiles : tiles.slice(0, limit);
     const pictures = this.files.filter(picture);
     const rows = new Map();
@@ -248,10 +248,10 @@ export class KnowledgeShelf {
     }
     this.controls();
     this.count.textContent = '· ' + count;
-    this.more.hidden = tiles.length <= limit;
+    this.more.hidden = tiles.length <= limit && !(this.next && this.fileCount?.exact);
     this.more.textContent = this.expanded ? 'Show fewer' : 'Show all ' + count;
     this.more.setAttribute('aria-expanded', String(this.expanded));
-    this.older.hidden = !this.next || !(this.more.hidden || this.expanded);
+    this.older.hidden = !this.next || this.fileCount?.exact || !(this.more.hidden || this.expanded);
     this.older.textContent = this.files.length ? 'Show more files' : 'Check older messages';
     const layout = JSON.stringify([this.grouped, Boolean(this.next), ...kinds.map(({ kind }) => this.allowed(kind))]);
     if (layout === this.layout && rows.size === this.rows.size &&
@@ -280,11 +280,17 @@ export class KnowledgeShelf {
     }
   }
 
+  setExpanded(expanded) {
+    this.expanded = expanded;
+    if (!expanded || !this.fileCount) return;
+    this.rail.knowledgeFilesProgress ??= { through: this.next, advance: false };
+    if (this.next && this.fileCount.exact) return this.rail.reload();
+  }
+
   toggleAll() {
-    this.expanded = !this.expanded;
-    if (this.expanded && !this.rail.knowledgeFilesProgress && this.fileCount)
-      this.rail.knowledgeFilesProgress = { through: this.next, advance: false };
+    const loading = this.setExpanded(!this.expanded);
     this.paint();
+    return loading;
   }
 
   focusAfterFiles(count) {
