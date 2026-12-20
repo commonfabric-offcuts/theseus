@@ -181,6 +181,10 @@ test('1402 a reload can resume only its own interrupted send, without taking an 
     prepareReceipt: { recorded: true, instance_id: 'i1', operation_id: 'prepare', kind: 'submission.prepare',
       status: 'committed', result: { submission_id: 'unverified', send_operation_id: 'different' } } }];
   await first.save(copy);
+  // Before the single box, this tab stored its offline text under its writer ID.
+  const legacy = await save('legacy-draft', false);
+  const old = rows.get(first.id(legacy));
+  Object.assign(old.snapshot, { localVersion: 1, ackVersion: 0, activeAuthority: { authority_id: 'a', authority_epoch: 'e' } });
   const clone = await tab(new Map(hints), 'reload');
   assert.equal(await clone.resumeInterruptedSend(pending), null, 'another tab owns the send');
   first.close();
@@ -188,6 +192,8 @@ test('1402 a reload can resume only its own interrupted send, without taking an 
   const fresh = await tab(new Map(hints), 'navigate');
   assert.equal(fresh.resumeInterruptedSend, undefined);
   const reload = await tab(hints, 'reload');
+  assert.equal((await reload.resumeUnsaved(legacy)).snapshot.draft.body, 'legacy-draft');
+  assert.equal(rows.has(first.id(legacy)), false);
   assert.equal(await reload.resumeInterruptedSend(draft), null);
   assert.equal(await reload.resumeInterruptedSend(invalid), null, 'preparation must reserve this send ID');
   assert.equal((await reload.resumeInterruptedSend(pending)).snapshot.draft.body, 'unsent');
@@ -195,7 +201,9 @@ test('1402 a reload can resume only its own interrupted send, without taking an 
   const deferred = (await reload.resumeInterruptedSend(waiting)).snapshot;
   assert.equal(deferred.draft.body, 'Second');
   assert.equal(deferred.submissions[0].snapshot.body, 'First');
-  assert.deepEqual([...rows.keys()].sort(), [first.id(draft), first.id(invalid), reload.id(pending), reload.id(waiting)].sort());
+  assert.deepEqual([...rows.keys()].sort(), [
+    first.id(draft), first.id(invalid), JSON.stringify([legacy, 'unsaved']), reload.id(pending), reload.id(waiting),
+  ].sort());
   assert.equal(await clone.resumeInterruptedSend(pending), null);
 });
 
@@ -288,3 +296,45 @@ for (const [cut, picture] of [['prepared', false], ['prepared', true], ['busy', 
     if (picture) assert.equal(posted[0].attachments[0].id, facts.media[0].id);
   });
 }
+
+test('219 one unsaved box survives reload, late saves, and actor switches without taking an active writer', async t => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), rows = new Map();
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: fakeLocks() } });
+  globalThis.indexedDB = rowDatabase(rows);
+  t.after(() => { Object.defineProperty(globalThis, 'navigator', saved); delete globalThis.indexedDB; });
+  const { openJournal } = await import('../web/journal.mjs'), { Editor } = await import('../web/editor.mjs');
+  const scope = { instanceId: 'i1', actor: 'person' };
+  const tab = async (actor = scope.actor) => {
+    const journal = await openJournal({ ...scope, actor, win: fakeWindow() });
+    t.after(() => journal.close());
+    return journal;
+  };
+  const a = await tab(), b = await tab(), other = await tab('someone-else');
+  const boxes = ['note', 'reply'].map(kind => new Editor({ ...scope, kind,
+    sourceRef: { kind: 'message', id: 'm1' }, topicId: 't1' }, { id: kind, revision: 1, generation: 'ga' }));
+  for (const editor of boxes) {
+    const snapshot = () => ({ ...editor.snapshot(), activeAuthority: { authority_id: 'a', authority_epoch: 'e' }, attempts: [] });
+    editor.edit({ body: 'Old' });
+    await a.save(snapshot());
+    editor.edit({ body: 'Typed offline' });
+    await b.save(snapshot());
+    await b.save(snapshot());
+    assert.equal(await a.resumeUnsaved(editor.key), null);
+    await assert.rejects(async () => other.resumeUnsaved(editor.key), /actor/);
+    assert.equal(await a.own(editor.key), null);
+    editor.ackVersion = editor.localVersion;
+    await a.save(snapshot());
+    assert.equal((await b.own(editor.key)).snapshot.draft.body, 'Typed offline');
+  }
+  assert.equal([...rows.values()].filter(row => row.pending).length, 2);
+  b.close();
+  await new Promise(resolve => setImmediate(resolve));
+  const reload = await tab();
+  for (const editor of boxes) {
+    const restored = await reload.resumeUnsaved(editor.key);
+    assert.equal(restored.snapshot.draft.body, 'Typed offline');
+    assert.equal(restored.writerId, reload.writerId);
+    await reload.save({ ...restored.snapshot, ackVersion: restored.snapshot.localVersion });
+  }
+  assert.equal([...rows.values()].filter(row => row.pending).length, 0);
+});

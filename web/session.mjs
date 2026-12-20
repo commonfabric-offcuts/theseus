@@ -102,6 +102,38 @@ export class EditorSession {
   get recovery() { return this.editor.authorityRecovery; }
   set recovery(value) { this.editor.authorityRecovery = value; }
 
+  // A refresh can race a keystroke or a save receipt. Only replace
+  // acknowledged writing from this same slot and send cycle.
+  acceptSharedSave(remote, through) {
+    const e = this.editor, old = e.draft;
+    if (!remote || !(remote.revision > old.revision) || !same(remote.source_ref, e.sourceRef) ||
+        old.revision && (remote.id !== old.id || remote.generation !== old.generation) ||
+        e.visibleReply && through !== old.reply_through) return false;
+    if (e.dirty || this.unsettledSave()) {
+      // A later commit can arrive before the receipt for our earlier save.
+      // Read again when the local queue drains, never cache the remote body.
+      this.sharedSaveDue = true;
+      return false;
+    }
+    if (e.unavailable || e.conflict || e.journalError || this.recovery || this.sends.size ||
+        this.registered?.() === false ||
+        !same(authorityPair(this.authority), authorityPair(this.runtime.current)) ||
+        e.context.kind === 'reply' && !this.sharedReplyFence()) return false;
+    const previous = currentImages(e);
+    this.sharedSaveDue = false;
+    e.draft = { body: '', attachments: [], quotes: [], addressees: [], caret: { start: 0, end: 0 },
+      ...copy(remote), ...(e.visibleReply ? { reply_through: through } : {}) };
+    e.replyEdit = null;
+    e.localVersion++; e.ackVersion = e.localVersion;
+    if (previous.length) {
+      for (const image of previous) { image.selected = false; image.association = null; image.version++; }
+      e.uploadState.revision++;
+    }
+    this.uploads?.importRetained();
+    this.changed(e);
+    return true;
+  }
+
   // Keep the exact local writing and cycle while checking the other device's
   // publication. The current reply may have edits Core has never seen.
   sharedReplyFence() {
@@ -260,7 +292,9 @@ export class EditorSession {
     if (!note) Object.assign(args, { topic_id: this.editor.context.topicId, generation: ticket.draft.generation });
     return this.envelope(note ? 'note.save' : 'draft.save', ticket.operationId,
       note ? { note_id: ticket.draft.id } : { draft_id: ticket.draft.id },
-      note ? { note_revision: ticket.draft.revision } : { draft_revision: ticket.draft.revision }, args, authority);
+      note ? { note_revision: ticket.draft.revision } : { draft_revision: ticket.draft.revision,
+        ...(ticket.draft.revision === 0 && Number.isSafeInteger(ticket.draft.reply_through)
+          ? { reply_through: ticket.draft.reply_through } : {}) }, args, authority);
   }
 
   replyWriting(draft, sourceRef, fields = writingFields) {
@@ -339,7 +373,7 @@ export class EditorSession {
     if (!['AUTHORITY_CHANGED', 'INVALID_BINDING', 'RESYNC_REQUIRED'].includes(code) ||
         !same(authorityPair(failedPair), authorityPair(this.authority)) || this.recovery) return Promise.resolve(this.recovery);
     this.recovery = { id: this.id(), failedPair: copy(authorityPair(failedPair)), phase: 'parked', authority: null,
-      remote: null, error: code, message: 'The runtime changed. Your writing is kept. Review versions and Retry when ready.' };
+      remote: null, error: code, message: 'The runtime changed. Your writing is kept. Check recovery and retry when ready.' };
     // The gate is synchronous. Persist does not probe or manufacture an attempt.
     return this.persist().then(() => this.recovery);
   }
@@ -655,6 +689,8 @@ export class EditorSession {
     } else {
       if (!await this.saveBeforePrepare(item, timing)) return false;
       expected.draft_revision = item.snapshot.revision;
+      if (item.sourceRef.kind !== 'topic')
+        args.saved_reply = { ...this.replyWriting(item.snapshot, item.sourceRef), generation: item.snapshot.generation };
     }
     if (typeof item.replyArchiveConfirmed === 'boolean') expected.reply_archive_confirmed = item.replyArchiveConfirmed;
     const envelope = this.envelope('submission.prepare', item.prepareOperationId,

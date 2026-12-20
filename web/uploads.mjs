@@ -113,7 +113,7 @@ export class Uploads {
     if (selected.some(e => !Number.isInteger(size(e)))) throw Error('Check or remove the retained attachment before adding an image.');
     if (selected.length >= l.attachment_count || selected.reduce((n, e) => n + size(e), file.size) > l.attachment_bytes) throw Error('The selected attachments exceed the count or combined size limit.');
     const retained = (this.editor.uploadState?.entries ?? []).filter(e => e.bytes_ref || ['memory-only', 'capturing'].includes(e.bytes_state));
-    if (retained.length >= l.attachment_count || retained.reduce((n, e) => n + (e.file?.size ?? 0), file.size) > l.attachment_bytes) throw Error('Local image storage is full for this reply. Check or discard retained files in Review versions.');
+    if (retained.length >= l.attachment_count || retained.reduce((n, e) => n + (e.file?.size ?? 0), file.size) > l.attachment_bytes) throw Error('Local image storage is full for this reply. Open Check recovery to inspect or discard retained files.');
     if (!samePin(this.session.authority, this.registry.runtime.current) || this.editor.authorityRecovery) throw Error('Review the runtime change before adding an image.');
   }
   async add(file, { start = true, fromFilePicker = false } = {}) {

@@ -336,15 +336,22 @@ export class EditorRegistry {
     const args = { source_ref: editor.context.sourceRef, topic_id: editor.context.topicId };
     const state = await read('editor_state', { ...args, limit: 20, unsent: true });
     this.validateState(state, args.source_ref, args.topic_id);
-    if (!held() || !state.source_available || !state.destination_available || !state.draft) return true;
+    if (!held() || !state.source_available || !state.destination_available) return true;
+    const note = reader?.editors.note;
+    const noteUpdated = note && this.sessionFor(note).acceptSharedSave(state.note);
+    const updated = { updated: true, presentation: p, reader: Boolean(reader) };
+    if (!state.draft) return noteUpdated ? updated : true;
     // An edit while reading either box still needs this confirmation.
     // Let freshness retry against the new writing while it is on screen.
     if (!same(session.sharedReplyFence(), fence)) return !editor.visibleReply;
     const previous = fence.snapshot.draft.reply_through;
     const through = state.submissions.reply_through;
     const visible = Number.isSafeInteger(previous) && Number.isSafeInteger(through);
-    if (visible ? through <= previous : state.draft.id !== editor.draft.id ||
-        state.draft.generation === editor.draft.generation) return true;
+    if (visible ? through <= previous : state.draft.generation === editor.draft.generation) {
+      if (session.acceptSharedSave(state.draft, through) || noteUpdated) return updated;
+      return true;
+    }
+    if (!visible && state.draft.id !== editor.draft.id) return true;
     this.setPending(editor.key, copy(state.submissions));
     const own = editor.submissions.reduce((seq, item) => Math.max(seq, item.prepareReceipt?.result?.seq ?? 0), 0);
     // Check the send that created this slot, even if several sends arrived
@@ -425,7 +432,11 @@ export class EditorRegistry {
   async register(context, remote, opening = null) {
     if (!this.journal) throw Error('Reply recovery is not ready.');
     const key = editorKey(context);
-    if (this.sessions.has(key)) return this.sessions.get(key).editor;
+    if (this.sessions.has(key)) {
+      const session = this.sessions.get(key);
+      session.acceptSharedSave(remote, this.pages.get(key)?.reply_through);
+      return session.editor;
+    }
     if (this.registering.has(key)) return this.registering.get(key);
     const pending = this.createEditor(context, remote, opening);
     this.registering.set(key, pending);
@@ -437,6 +448,7 @@ export class EditorRegistry {
     let row = await this.journal.own(key);
     if (!row && context.kind === 'reply' && this.journal.resumeInterruptedSend)
       row = await this.journal.resumeInterruptedSend(key);
+    if (!row && this.journal.resumeUnsaved) row = await this.journal.resumeUnsaved(key);
     if (row && (row.scope !== JSON.stringify([context.instanceId, context.actor]) || row.editorKey !== key ||
         row.snapshot?.context?.instanceId !== context.instanceId || row.snapshot.context.actor !== context.actor ||
         editorKey(row.snapshot.context) !== key || row.snapshot.key !== key)) throw Error('Recovery identity does not match this actor and source.');
@@ -480,6 +492,12 @@ export class EditorRegistry {
       } });
     this.sessions.set(key, session);
     session.sharedThrough = this.pages.get(key)?.through ?? 0;
+    // The server may already have a later peer edit while we replay a
+    // save whose receipt was lost before reload.
+    if (remote?.revision > editor.draft.revision && session.unsettledSave()) session.sharedSaveDue = true;
+    if (row && editor.dirty && !editor.authorityRecovery && !editor.conflict && !editor.unavailable &&
+        !editor.submissions.some(item => !item.detached && ['preparing', 'prepared'].includes(item.status)))
+      this.schedule(editor);
     if (context.sourceRef.kind === 'topic' && editor.visibleReply && through > editor.draft.reply_through)
       session.sharedRefreshDue = true;
     Object.defineProperties(editor, { reviewWriterId: { value: this.journal.writerId }, reviewAuthority: { get: () => session.authority } });
@@ -655,17 +673,6 @@ export class EditorRegistry {
     const reply = await this.register({ ...context, kind: 'reply' }, state.draft);
     const note = await this.register({ ...context, kind: 'note' }, state.note);
     if (!ownsOpen(availableSource)) return null;
-    // A corner can appear after this document saved an empty note. Reuse its
-    // editor, but admit the newer saved words while there is no local writing
-    // or unsettled save to protect. Never replace a nonempty or uncertain copy.
-    const noteSession = this.sessionFor(note);
-    if (mode === 'note' && state.note && state.note.revision > (note.draft.revision ?? 0) &&
-        (!note.draft.revision || state.note.id === note.draft.id) && !holdsWriting(note.draft) &&
-        !note.dirty && !note.conflict && !note.authorityRecovery && !note.journalError && !noteSession.unsettledSave()) {
-      note.draft = { ...noWriting(), ...copy(state.note) };
-      await noteSession.persist();
-      if (token !== this.generation || this.disposed) return null;
-    }
     // Writing typed while the step waited is kept on this device before the
     // step replaces it, or the step is refused and the writing stays in front.
     this.leaving = token; this.activity();
@@ -1007,7 +1014,7 @@ export class EditorRegistry {
     if (editor.unavailable) return sign('device', 'Source or destination unavailable — writing kept on this device');
     if (editor.authorityRecovery) return sign('attention', 'Runtime changed — review saved version');
     if (editor.retryNotice && !editor.sendConflict) return sign('attention', "Didn't send. Send again.");
-    if (editor.conflict) return editor.sendConflict ? sign('attention', 'Not saved — another version needs review')
+    if (editor.conflict) return editor.sendConflict ? sign('attention', 'Could not save — writing kept on this device')
       : sign('device', 'Saved on this device');
     if (editor.cleanupError && !editor.dirty) return sign('', editor.cleanupError);
     if (!editor.dirty) return sign('saved', 'Saved to Theseus');
@@ -1082,7 +1089,7 @@ export class EditorRegistry {
       }
       shown(page, continued);
     }, openingRead);
-    if (stale) throw Error('These saved versions changed. Review versions again.');
+    if (stale) throw Error('Recovery changed. Try again.');
     if (editor.context.kind === 'reply') await this.settleImageCopies(editor);
     return result;
   }

@@ -342,7 +342,11 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
       return { id: row.id, editorKey: key, stamp: row.stamp, saved_ms: row.saved_ms, availability: 'unreadable', uploadPresent: row.snapshot?.format === 2 };
     }
     if (active === 0 || await free(row.writerId)) return { ...row, availability: 'available' };
-    return { id: row.id, editorKey: row.editorKey, writerId: row.writerId, stamp: row.stamp, saved_ms: row.saved_ms, availability: 'open-in-another-tab', uploadPresent: row.snapshot.format === 2 };
+    // Every current reply uses format 2, including a box with no files.
+    const uploadPresent = row.snapshot.format === 2 &&
+      (!readableUploads(row.snapshot) || row.snapshot.uploadState.entries.length > 0);
+    return { id: row.id, editorKey: row.editorKey, writerId: row.writerId, stamp: row.stamp,
+      saved_ms: row.saved_ms, availability: 'open-in-another-tab', uploadPresent };
   };
   const validBytes = (bytes, row) => {
     const size = bytes?.blob instanceof Blob ? bytes.blob.size : bytes?.data instanceof ArrayBuffer && bytes.blob === undefined ? bytes.data.byteLength : null;
@@ -359,6 +363,19 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
     const { data, ...row } = bytes;
     return { ...row, blob: new Blob([data], { type: row.metadata.type }) };
   };
+  // A plain unsaved box has one location across tabs. Keep in-flight
+  // publication and retained bytes in their existing writer-owned rows.
+  // The box is outside the candidate indexes, so it never becomes history.
+  const boxId = key => JSON.stringify([scopedKey(key), 'unsaved']);
+  const plain = s => s.activeAuthority && !s.authorityRecovery && !s.conflict &&
+    (s.format === 1 || readableUploads(s) && !s.uploadState.entries.length) &&
+    Array.isArray(s.submissions) && s.submissions.every(item => item?.status === 'confirmed' && !item.detached) &&
+    Array.isArray(s.attempts) && s.attempts.every(entry => entry && !entry.detached && (entry.receipt?.status === 'committed' ||
+      entry.ticket && !entry.receipt && ['draft.save', 'note.save'].includes(entry.envelope?.kind)));
+  const clearOwnBox = (store, get, key) => {
+    const id = boxId(key);
+    get(id, box => { if (box?.pending?.writerId === writerId) store.delete(id); });
+  };
   const journal = new RecoveryJournal({
     put: (row, guard = () => true, timing) => transact('readwrite', (store, _finish, get) => {
       if (!valid(row, row.editorKey) || row.writerId !== writerId || !held.has(writerId)) throw Error('Recovery write identity does not match this document.');
@@ -367,7 +384,17 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
         if (!guard()) throw Error('This editor was replaced before its recovery write.');
         timingCall(timing, 'count', 'journal_writes');
         const putDone = timingCall(timing, 'span', 'journal_put');
-        const request = store.put(row);
+        let request;
+        if (plain(row.snapshot) && row.snapshot.localVersion > row.snapshot.ackVersion) {
+          // Only an unconfirmed save needs its original operation id on reload.
+          row.snapshot.attempts = row.snapshot.attempts.filter(entry => !entry.receipt);
+          row.snapshot.submissions = [];
+          request = store.put({ id: boxId(row.editorKey), pending: row });
+          if (existing) store.delete(row.id);
+        } else {
+          clearOwnBox(store, get, row.editorKey);
+          request = store.put(row);
+        }
         if (request && putDone) request.onsuccess = () => putDone();
       });
     }, timing),
@@ -375,7 +402,11 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
       const [key, writer] = JSON.parse(id); scopedKey(key);
       get(id, row => {
         if (row && (!valid(row, key) || writer !== writerId || row.superseded_by)) throw Error('Recovery identity does not match this document.');
-        finish(row);
+        if (row) return finish(row);
+        get(boxId(key), box => {
+          const pending = box?.pending;
+          if (pending?.writerId === writerId && valid(pending, key)) finish(pending);
+        });
       });
     }),
     forEditor: (key, options) => page(key, 1, options),
@@ -427,6 +458,7 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
           if (existing && (!valid(existing, row.editorKey) || existing.superseded_by)) throw Error('Image capture ownership changed.');
           get(bytes.id, previous => {
             if (previous || !validBytes(bytes, row) || !guard()) throw Error('Image bytes cannot be replaced.');
+            clearOwnBox(store, get, row.editorKey);
             store.put({ ...metadata, data }); store.put(row);
           });
         });
@@ -639,11 +671,34 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
     close: () => { database.close(); release(); },
   }, writerId);
   journal.previousWriter = previousWriter;
-  // A reload continues this tab's interrupted send only. The tab hint is
-  // never sufficient to claim another writer's data. Hold both Web Locks
-  // and move the one active row atomically without creating a draft version.
-  if (win.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload' &&
-      previousWriter !== writerId && /^[0-9a-f-]{36}$/.test(previousWriter ?? '')) {
+  const reloadWriter = win.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload' &&
+    previousWriter !== writerId && /^[0-9a-f-]{36}$/.test(previousWriter ?? '') ? previousWriter : null;
+  // Never race an active tab or take a pending publication. On upgrade,
+  // this tab's previous writer may still hold its unsaved text at the old
+  // per-writer address. It can only move into an empty box on reload.
+  journal.resumeUnsaved = key => journal.enqueue(scopedKey(key), async () => {
+    const id = boxId(key);
+    const read = (get, done) => get(id, box => {
+      if (box || !reloadWriter) return done(box?.pending, false);
+      get(JSON.stringify([key, reloadWriter]), row => done(row, true));
+    });
+    const saved = await transact('readonly', (_store, finish, get) => read(get, row => finish(row)));
+    if (!valid(saved, key) || saved.active !== 1 || saved.superseded_by || !plain(saved.snapshot) ||
+        !(saved.snapshot.localVersion > saved.snapshot.ackVersion) || saved.writerId === writerId) return null;
+    return borrow(saved.writerId, granted => {
+      if (!granted || !held.has(writerId)) return null;
+      return transact('readwrite', (store, finish, get) => read(get, (current, legacy) => {
+        if (current?.stamp !== saved.stamp || current.id !== saved.id) return;
+        const resumed = { ...saved, id: journal.id(key), writerId, stamp: crypto.randomUUID() };
+        store.put({ id, pending: resumed });
+        if (legacy) store.delete(saved.id);
+        finish(resumed);
+      }));
+    });
+  });
+  // Only an interrupted send from this tab can resume on reload. Hold both
+  // Web Locks and move its original operation and receipt together.
+  if (reloadWriter) {
     journal.resumeInterruptedSend = key => journal.enqueue(scopedKey(key), () => borrow(previousWriter, granted => {
       if (!granted || !held.has(writerId)) return null;
       const id = JSON.stringify([key, previousWriter]), own = journal.id(key);
