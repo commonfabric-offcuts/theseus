@@ -55,10 +55,44 @@ def lone_notice_roots(db, actor, topic, roots, waits):
     return {root for root in alone if not (covers.get(root, {}).get("cover") or {}).get("waiting")}
 
 
-def notice_read_counts(db, actor, topic, roots, waits):
-    notices = lone_notice_roots(db, actor, topic, roots, waits)
-    unread = sum(row["id"] in notices for row in dossier_unread_rows(db, actor, topic)) if notices else 0
-    return {"notice_count": len(notices), "notice_unread": unread}
+def notice_read_counts(db, actor, topic, roots, waits, *, moving=False):
+    topic_id = topic["id"]
+    notices = lone_notice_roots(db, actor, topic_id, roots, waits)
+    ancestry = StackRoots(db, actor)
+    eligible = list(dossier_unread_rows(db, actor, topic_id, roots=ancestry)) if notices or moving else []
+    result = {"notice_count": len(notices), "notice_unread": sum(row["id"] in notices for row in eligible)}
+    if moving:
+        # Only grouped notices leave Moving. A single notice keeps its ordinary place.
+        ordered = [root for root in roots if root not in notices] if len(notices) > 1 else roots
+        unread = dossier_unread_for_roots(db, actor, topic_id, ancestry, ordered, eligible=eligible)
+        result["moving"] = _moving_summary(db, actor, topic, ordered, waits, unread)
+    return result
+
+
+def _moving_summary(db, actor, topic, ordered, waits, unread):
+    # Dossiers order already excludes kept and archived roots. Read no member
+    # pages or drafts here. Only a current cover with sections and no
+    # payload can be Working. Resolve waits for those candidates as usual.
+    covered = [row[0] for row in db.execute(
+        "SELECT roots.value FROM json_each(?) AS roots WHERE ("
+        " SELECT json_type(a.value,'$.sections')='object' AND json_extract(a.value,'$.payload') IS NULL"
+        " FROM message_acts a WHERE a.message_id=roots.value AND a.kind='cover' AND a.owner=''"
+        " ORDER BY a.revision DESC LIMIT 1)", (json.dumps(ordered),))]
+    working = set()
+    for start in range(0, len(covered), OPEN_LIST_SIZE):
+        batch = [root for root in covered[start:start + OPEN_LIST_SIZE]
+                 if not unread[root]["unread"] and root not in waits and not withheld(root)]
+        acts = current_acts(db, actor, batch, source_items=False, section_times=False)
+        working.update(root for root, current in acts.items() if _stage(current.get("cover"), None) == "Working")
+    arrivals = [root for root in ordered if unread[root]["unread"]]
+    total = len(arrivals) + len(working)
+    shown = (arrivals + [root for root in ordered if root in working])[:OPEN_LIST_SIZE]
+    acts = current_acts(db, actor, shown, source_items=False, section_times=False)
+    _, titles = dossier_openings(db, actor, topic, shown, acts)
+    items = [{"root_id": root, **titles[root], "unread": unread[root]["unread"],
+              "stage": _stage(None if withheld(root) else acts.get(root, {}).get("cover"), waits.get(root))}
+             for root in shown]
+    return {"items": items, "total": total, "more": len(ordered) - total}
 
 
 def _front_page_key(db, binding, actor, topic):
@@ -499,6 +533,27 @@ def dossier_openings(db, actor, topic, ids, acts, *, include_notices=False):
     return first, titles
 
 
+def _stage(cover, wait_kind):
+    reader_stage = ("Checking" if wait_kind == "checking" else
+                    "Waiting on you" if wait_kind in ("questions", "to_accept") else None)
+    if not cover:
+        return reader_stage
+    payload = cover.get("payload")
+    done = payload.get("done") if payload else None
+    shipment = (payload or {}).get("shipment") or (done if done and done["how"] == "release" else None)
+    if shipment:
+        return "Live · Release %d" % shipment["release"]
+    if reader_stage:
+        return reader_stage
+    if cover.get("waiting"):
+        return "Waiting"
+    if payload and payload.get("kind") == "release":
+        return "Release"
+    if payload:
+        return "Accepted" if done else "Delivered"
+    return "Working" if cover.get("sections") else "Open"
+
+
 def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state=False, include_placement=False,
                     include_notices=False, newest_unread=False, stars=None):
     ids = [row["id"] for row in rows]
@@ -526,7 +581,6 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
         lone_notice = not hidden and source["notice_author"]
         wait_kind = wait_kinds.get(root)
         waits = wait_kind in ("questions", "to_accept")
-        reader_stage = "Checking" if wait_kind == "checking" else "Waiting on you" if waits else None
         starred = stars is not None and root in stars
         for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None, return_after=return_after):
             lone_notice = lone_notice and member["seq"] == row["seq"]
@@ -540,25 +594,9 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             if include_archive_state and member["returns"]:
                 newest_other = max(newest_other, member["seq"])
         kind = display_cover_nature(current.get("cover_nature")) if not hidden else None
-        stage = reader_stage
+        stage = _stage(None if hidden else cover, wait_kind)
         if cover and not hidden:
-            waiting = cover.get("waiting", [])
             kind = display_cover_nature((cover.get("birth") or {}).get("nature", kind))
-            payload = cover.get("payload")
-            done = payload.get("done") if payload else None
-            shipment = (payload or {}).get("shipment") or (done if done and done["how"] == "release" else None)
-            if shipment:
-                stage = "Live · Release %d" % shipment["release"]
-            elif reader_stage:
-                stage = reader_stage
-            elif waiting:
-                stage = "Waiting"
-            elif payload and payload.get("kind") == "release":
-                stage = "Release"
-            elif payload:
-                stage = "Accepted" if done else "Delivered"
-            else:
-                stage = "Working" if cover.get("sections") else "Open"
         author = source["author_id"]
         item = {"root_id": root, **titles[root], "unread": unread, "waits": waits,
                 "starred": starred, "kind": kind, "stage": stage}

@@ -9055,6 +9055,23 @@ function review931() {
   const list = items => f.owners().candidates.set(f.editor.key, { items, nextCursor: null });
   return { f, row, list, needs: () => f.runObservation('needsReview(registry.inline.editors.reply)') };
 }
+test('1458 background discovery is quiet while a separate saved copy or image needs a warning', () => {
+  const { f, list } = review931();
+  const warning = () => f.runObservation('reviewState(registry.inline.editors.reply)').warning;
+  f.editor.recoveryDiscovery = true;
+  f.editor.openingRecovery = 'checking';
+  assert.equal(warning(), '');
+  f.editor.openingRecovery = null;
+  f.editor.imageCopiesNext = 'next';
+  assert.equal(warning(), 'Image recovery needs review');
+  f.editor.imageCopiesNext = null;
+  f.editor.recoveryDiscovery = false;
+  list([{ id: 'elsewhere', active: 1, availability: 'open-in-another-tab' }]);
+  assert.equal(warning(), 'Saved writing needs review');
+  list([]);
+  assert.equal(warning(), '');
+});
+
 test('1044 Check recovery keeps saved text readable after typing or quoting disables adoption', async () => {
   const f = fixture('https://fixture/?topic=t1', { readableUploads: uploadState931.readableUploads, uploadWork: uploadState931.uploadWork });
   const saved = { id: 'alternate1044', stamp: 'saved1044', availability: 'available', snapshot: { format: 1, draft: { ...structuredClone(f.editor.draft), body: 'An alternate saved version to copy by hand' }, submissions: [] } };

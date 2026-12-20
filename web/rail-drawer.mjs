@@ -3,10 +3,10 @@
 // rail's notices stay above the topic while it is closed. It opens on the
 // open topic, in the middle of the drawer, so a lit topic beside it shows
 // whole. Anything in the rail that goes somewhere (a topic, a Notebook page,
-// "← Outcomes", the logo) closes the drawer as it goes; so do a tap on the
-// dimmed page beside it and Escape. What opens in the drawer itself (New
-// topic's title line, More topics, Retry, the Done group) leaves it open, so
-// what the tap opened shows, with the focus on it. At desktop width the rail
+// "← Outcomes", the logo) closes the drawer as it goes. Escape, Close on
+// phones and the backdrop on wider touch screens restore the opener.
+// In-place actions (New topic's title line, More topics, Retry, the Done
+// group) keep the drawer open with focus on what appeared. On desktop the rail
 // stays beside the topic and the control is not shown (aim.css), so the
 // drawer is never open there. Inside a topic or a Conversation the drawer
 // holds the outline, which says where it opens (place): on the row the keys
@@ -53,6 +53,7 @@ export function railDrawer(doc = document, win = doc.defaultView, listen = (targ
   listen(doc, 'click', event => { if (event.target?.closest?.(OPENS)) set(!isOpen(), false, event.detail > 0); });
   listen(backdrop, 'click', () => set(false, true));
   listen(rail, 'click', event => {
+    if (event.target.closest?.('#rail-close')) return set(false, true);
     const selecting = event.defaultPrevented && (event.metaKey || event.ctrlKey || event.shiftKey);
     if (isOpen() && !selecting && event.target.closest?.(GOES)) set(false);
   });

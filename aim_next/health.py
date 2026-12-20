@@ -1105,6 +1105,7 @@ class Health:
     def _command_message_answered_in(self, db, actor, envelope):
         from .message_edit import is_held
         from .delivery import _now_ms
+        from .operation_records import run_notice
         from .removal import value as removal
         from .stacks import StackRoots
 
@@ -1130,6 +1131,8 @@ class Health:
             raise Refusal("FORBIDDEN", "The answer must be readable by you and the post’s author") from None
         if answer["private_to"] is not None or removal(db, answer["id"]) or is_held(db, answer["id"], _now_ms()):
             raise Refusal("FORBIDDEN", "The answer must be a readable public message")
+        if run_notice(db, answer["id"]):
+            raise Refusal("INVALID_ARGUMENT", "Choose an authored answer instead of a generated Run")
         if answer["seq"] <= source["seq"]:
             raise Refusal("INVALID_ARGUMENT", "Choose an answer written after the post")
         if source["topic_id"] == answer["topic_id"]:

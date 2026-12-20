@@ -45,6 +45,7 @@
     <nav id="rail" class="rail" aria-label="Outcomes and topics">
       <div class="brand">
         <a class="wordmark" href="/" aria-label="Theseus Outcomes">Theseus<span class="presence-dot" aria-hidden="true"></span></a>
+        <button id="rail-close" type="button" aria-label="Close">✕</button>
         <button id="notify" type="button" hidden>Turn on notifications</button>
       </div>
       <div id="page-notices" class="page-notices">
@@ -226,7 +227,7 @@
           </div>
           <div id="inline-design-mobile" class="design-picker-mobile" hidden></div>
           <div id="inline-design-options" class="design-picker" aria-label="Card designs" role="group" hidden></div>
-          <div class="review-chips"><button id="inline-wiki-subject" type="button" class="person-pill wiki-subject-chip" hidden></button><div id="inline-pending" class="pending-submissions" aria-label="Submitted writing"></div><button id="inline-review-versions" class="recovery-link" type="button" hidden>Check recovery</button></div>
+          <div class="review-chips"><button id="inline-wiki-subject" type="button" class="person-pill wiki-subject-chip" hidden></button><div id="inline-pending" class="pending-submissions" aria-label="Submitted writing"></div><span id="inline-recovery-warning" role="status" hidden></span><button id="inline-review-versions" class="recovery-link" type="button" hidden>Check recovery</button></div>
           <p id="inline-writing-to" class="muted to-note" aria-live="polite" hidden></p>
         </div>
         <div id="inline-who-panel" class="compose-panel who-panel" role="dialog" aria-label="Who sees this message" hidden>
@@ -253,7 +254,6 @@
           <div id="inline-conversation-feedback" class="pencil-conversation-feedback" hidden>
             <p id="inline-conversation-to" class="muted"></p>
             <p id="inline-conversation-status" role="status"></p>
-            <a id="inline-post-destination-open" hidden>Open dossier</a>
             <button id="inline-conversation-new" type="button" hidden>New question</button>
           </div>
           <section id="inline-sheet-dossier" class="sheet-dossier" aria-label="Posted dossier" hidden>

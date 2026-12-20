@@ -73,13 +73,15 @@ function returnShown(el, doc) {
 export function returnIntent(event, doc, host, shown = entry => entry, controls = true) {
   const at = doc.activeElement;
   if (!plainReturn(event) || event.defaultPrevented || event.isComposing || writing(event.target) || writing(at) || at?.isContentEditable || doc.querySelector('dialog[open]:not([data-card-reply])')) return null;
-  if (at?.matches?.('#feed-wheelhouse a[href], #feed-wheelhouse button') && returnShown(at, doc)) return null;
+  if (at?.matches?.('#feed-wheelhouse a[href], #feed-wheelhouse button, #messages .wh-topic a[href], #messages .wh-topic button') && returnShown(at, doc)) return null;
   if (at?.matches?.('.inline-code-copy, .fence-copy')) return null;
   if (at?.matches?.('a[href]') && at.querySelector('.inline-code-linked')) return null;
   if (at?.closest?.('.agent-card-waits, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;
   if (at?.matches?.('.topic-header-tabs [role="tab"]') && returnShown(at, doc)) return null;
   if (at?.closest?.('.topic-knowledge') && at.matches?.('button, a[href], summary, [role="button"]')) return null;
   if (at?.closest?.('.message-window-reference') || at?.matches?.('.message-pop-out, .message-window button, .message-window a[href]')) return null;
+  // An interactive cover can also be pinned outside the message list.
+  if (at?.matches?.('.cover-actions button, .cover-actions a[href]')) return null;
   if (at?.matches?.('.dossier-cover summary, .dossier-cover a[href], .cover-example-button, .cover-settled-rule, .cover-wait-more') && host.contains(at)) return null;
   if (at?.matches?.('.cover-evidence-toggle, .dossier-source-status a[href], .dossier-source-status button') && host.contains(at)) return null;
   if (at?.matches?.('.stack-record-toggle, .stack-cover-changes, .stack-cover-history-control, .stack-cover-revision-summary, .stack-pending-elsewhere') && host.contains(at)) return null;

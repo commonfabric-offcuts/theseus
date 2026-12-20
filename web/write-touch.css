@@ -98,9 +98,6 @@
       padding-inline-end:3rem;
     }
   }
-  @container composer-audience (inline-size < 6ch) {
-    .to-note-words {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-  }
   /* An interrupted reply uses the full row below the audience. Keep
      the field and the Design controls in their usual grid rows. */
   #new-message-sheet[open] #inline-composer .compose-head:has(> .save-status > [data-retry-send=yes][data-save=attention]) {
@@ -126,6 +123,10 @@
     &>.pencil-destination>.pencil-kinds button{flex:none;padding-inline:.45rem}
     &>.compose-head>.save-status{max-width:100%}
   }
+}
+
+@container composer-audience (inline-size < 6ch) {
+  .to-note-words {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 }
 
 /* Safari zooms into small fields on focus. Cover narrow windows and touch tablets,

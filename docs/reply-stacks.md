@@ -462,27 +462,70 @@ and reopens. Fold all and Open all change the visit alone.
 
 ## Personal pins in a topic
 
-A signed-in person can pin a whole dossier, its current cover, or a single
-reply to the top of that topic. Each reader has a separate list.
-Changing it leaves stars, feed order and everyone else's list alone.
+A signed-in person can pin a dossier, its cover, a single reply, a
+picture, or a Notebook page to the top of a topic. Each reader has a
+separate list. Changes leave stars, feed order and other readers’ pins alone.
 
-`topic_pin.set` takes `target {topic_id, message_id}`, the current authority,
-and `args {kind, pinned}`. The kind is `dossier` or `cover` for an opening
-message and `message` for a reply. Repeating the same boolean returns
-`changed: false`. The result includes both target IDs, kind and pinned state.
+`topic_pin.set` takes the current authority, `args {kind, pinned}` and a
+target chosen by kind. The result repeats the target, kind and pinned
+state. Repeating a successful set on an available target returns
+`changed: false`. Unpinning needs only the original identifiers and
+access to the source topic, even when the target is gone.
+
+| Kind | Target | What it identifies |
+| --- | --- | --- |
+| `dossier`, `cover` | `{topic_id, message_id}` | Opening message |
+| `message` | `{topic_id, message_id}` | Reply |
+| `picture` | `{topic_id, message_id, attachment_id}` | Available inline picture on the opening or a reply |
+| `page` | `{topic_id, item_id}` | Readable page in this topic’s Notebook or its outcome’s Notebook |
+
 Core keeps the ordered list in metadata under `topic_pins.v1:` followed by
-the JSON pair of reader and topic IDs. Adding a 51st pin returns `PIN_LIMIT`.
+the JSON pair of reader and topic IDs. All kinds share 50 slots. Before
+returning `PIN_LIMIT`, Core reclaims slots for lost targets. Trash hides a
+pin and keeps its slot until restore. Inaccessible whispers disappear.
 
 `topic_pins {topic_id}` returns `topic_id`, `pins` in insertion order and
-`has_trashed_pins`. Each pin has `kind`, `id` and `pinned_ms`. Local rows
-include `root_id`, `title`, `dimmed` and the feed's `unread` count.
-Message rows also give `author_id`, `author_name` and `replies`, counting
-only visible descendants for both reply counts. Moved rows have `moved`
-and a `destination` with id, workspace_id and title when readable, otherwise
-null. Trash hides a pin until restore. Inaccessible whispers disappear.
+`has_trashed_pins`. Each pin has `kind`, `id` and `pinned_ms`. A page’s
+`id` is the Notebook item ID. Other pins use the message ID. A picture
+also keeps `attachment_id` so two pictures on one message pin independently.
 
-The page requests one summary after the reply box is ready. Opening a row
-reads its content through `topic_messages` with read marks. A message pin
+- Local dossier, cover and reply rows include `root_id`, `title`, `dimmed`
+  and the feed’s `unread` count. Reply rows also give `author_id`,
+  `author_name` and `replies`. Counts include only visible descendants.
+- Local pictures give `root_id`, filename as `title`, `mime_type` and the
+  `source_ref` and `attachment` descriptor used by the picture viewer.
+  Core checks the current message attachment list and skips removed,
+  withdrawn or unavailable pictures.
+- Moved messages give `moved` and a `destination` with id, workspace_id
+  and title when readable, otherwise null. Moved pictures appear only
+  for a readable destination and carry no picture content.
+- Pages give the current Notebook title preview in `title`, `revision`,
+  `scope_kind` (`topic` or `workspace`) and `scope_id`. A move within the
+  two eligible scopes follows the page. Deleted pages, pages moved out
+  of scope and pages the reader cannot read disappear.
+
+The page requests one summary after the reply box is ready. **Pin to top**
+and **Unpin** lead the picture and Notebook page menus in a topic.
+A picture row shows the file name and loads its thumbnail when visible.
+Selecting it opens the picture window on desktop or the picture page on
+a phone. The viewer checks the source message again, including after a
+move. A page row opens the current Notebook page. Neither expands in the
+list. Press Delete on a focused row or use its × button to remove a pin.
+
+The browser remembers which inline panels are open on this device, separately
+for each instance, reader, topic, pin kind and pinned message. A title press
+saves that choice immediately. Unpinning clears it on this device.
+Hiding overflow rows leaves it intact. Only
+visible rows restore their panels, after the summary arrives. If local storage
+is unavailable the toggles still work for the current visit.
+
+An inline panel reads its content through `topic_messages` with read marks.
+A cover pin requests just the current root and uses the feed’s cover, including
+its Ask field, quote, footer and refresh request. The cover alone never marks
+the opening message read. Opening the reply composer brings the original
+dossier into view. Applying the Example tag works from the pin even when
+that dossier is outside the loaded messages. A whole dossier still previews its cover above the
+messages. A message pin
 requests only the pinned ID. Its **Open in topic** link shows the live reply
 count from the summary and takes the reader to the message in the feed.
 Opening the pin leaves unseen replies unread. In one-dossier
