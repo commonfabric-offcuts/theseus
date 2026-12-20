@@ -60,9 +60,10 @@ export function scrollPadding(style, side) {
 }
 
 // Scrolls el's nearest scrolling box by revealBy. The area is what of that
-// box shows in the window, less its scroll-padding.
+// box shows in the window, less its scroll-padding. A rendered editor can
+// supply its caret rectangle while keeping the field's scrolling parent.
 export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffscreen = false,
-  scroller, bottomGap = 0, scrollerBehavior = 'instant' } = {}) {
+  scroller, bottomGap = 0, scrollerBehavior = 'instant', selectionRect } = {}) {
   if (!el?.getBoundingClientRect || !el.isConnected) return;
   const doc = el.ownerDocument, view = doc.defaultView, box = scroller ?? scrollerOf(el);
   const shown = box ? box.getBoundingClientRect() : { top: 0, bottom: view.innerHeight };
@@ -70,7 +71,7 @@ export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffs
   const top = viewport?.offsetTop ?? 0;
   const bottom = top + (viewport?.height ?? view.innerHeight);
   const area = { top: Math.max(shown.top, top) + scrollPadding(style, 'Top'), bottom: Math.min(shown.bottom, bottom) - scrollPadding(style, 'Bottom') };
-  const selection = el.getBoundingClientRect();
+  const selection = selectionRect ?? el.getBoundingClientRect();
   // Sticky controls and the bottom shelf declare what they cover.
   for (const cover of box?.querySelectorAll?.('[data-selection-occluder]') ?? []) {
     if (cover.contains(el)) continue;

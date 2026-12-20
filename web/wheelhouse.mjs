@@ -12,7 +12,7 @@ import { mayAnswer, reactionsOf } from './reactions.mjs';
 import { groupCounts, WORD } from './targets-words.mjs';
 import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
-import { dossierMap, recentWork, topicTiles } from './wheelhouse-map.mjs';
+import { dossierMap, movingList, recentWork, topicTiles } from './wheelhouse-map.mjs';
 import { pair, samePin } from './upload-state.mjs';
 import { activityChart, activityPlot } from './wheelhouse-activity.mjs';
 import { heartbeatControl, nextUpdate } from './wheelhouse-heartbeat.mjs';
@@ -88,7 +88,7 @@ export async function readWheelhouse({ topicId, workspaceId, viewer, read, curre
     : await read('topic_pulse', { topic_id: topicId });
   if (!current() || (workspaceId ? answer?.workspace_id !== workspaceId : answer?.topic_id !== topicId)) return null;
   const { pulse, refresh, heartbeat } = answer;
-  if (pulse === null) return { pulse, refresh, heartbeat };
+  if (pulse === null && (!compact || !answer.asks)) return { pulse, refresh, heartbeat };
   const asks = answer.asks.filter(ask => ask.actor_id === viewer);
   // On a checking ask it is the asker who owes the next answer.
   if (compact) return { pulse, refresh, heartbeat, activity: answer.activity, asks: asks.filter(ask => !ask.checking) };
@@ -127,27 +127,65 @@ export function targetMini({ word, counts }) {
   return counts.total ? state + ' · ' + groupCounts(counts) : state;
 }
 
-function stripFor(doc, node, card, data, context, active, toggle) {
-  const { asks, pulse, activity } = data;
-  const { target } = context;
-  const plot = activityPlot(activity, asks, null, null);
-  const summary = node('div', 'wh-summary');
-  summary.append(node('h3', 'wh-headline', pulse.headline), activityChart(doc, plot, active.length, true));
-  const counts = node('div', 'wh-minis');
-  if (target) {
-    const state = node('a', 'wh-mini wh-word', targetMini(target));
-    state.dataset.word = target.word;
-    state.dataset.whFocus = 'target';
-    state.setAttribute('aria-label', state.textContent + ' · Open ' + target.workspace_title);
-    state.href = routeHref({ kind: 'workspace', id: target.workspace_id });
-    state.onclick = context.openTarget;
-    counts.append(state);
+// Topics need live answer fences even before the writer’s first headline.
+// A compact chart has no release series. Never walk deployment history here.
+export async function readTopicSummary(options) {
+  const data = await readWheelhouse({ ...options, compact: true });
+  if (!data || !options.current()) return null;
+  const { topicId, read, current } = options;
+  const messages = await askMessages(data.asks ?? [], topicId, read, current);
+  if (!current()) return null;
+  const asks = (data.asks ?? []).filter(ask => {
+    if (ask.withheld) return true;
+    const item = messages.get(ask.message_id);
+    const question = item && questionOf(item);
+    return question?.state === 'waiting' && question.waiting_on?.includes(options.viewer);
+  });
+  return { ...data, messages, asks };
+}
+
+function updateButton(doc, node, data, context) {
+  const button = node('button', 'wh-update');
+  button.type = 'button';
+  button.dataset.whFocus = 'update';
+  const pending = data.refresh?.pending;
+  const first = !context.workspaceId && !data.pulse;
+  const waiting = context.workspaceId ? 'Waiting for a Wheelhouse update' : 'Waiting for a topic summary';
+  const label = pending ? waiting : first ? 'Start summary' : 'Update now';
+  button.setAttribute('aria-label', label);
+  button.setAttribute('aria-disabled', String(Boolean(pending || context.sending)));
+  button.append(pending ? waitingDots(doc, label) : glyph('refresh', doc, 15));
+  button.onclick = () => {
+    if (button.getAttribute('aria-disabled') === 'false' && button.isConnected && context.current()) context.update(button);
+  };
+  return button;
+}
+
+function topicHeader(doc, node, card, data, context) {
+  const { pulse, heartbeat } = data;
+  if (!pulse) {
+    const first = node('div', 'wh-first');
+    first.append(node('span', '', 'No summary of this topic yet'));
+    if (!context.readOnly) {
+      const start = updateButton(doc, node, data, context);
+      if (!data.refresh?.pending) start.append('Start');
+      first.append(' · ', start);
+      if (heartbeat) {
+        first.append(' · ');
+        context.menu = heartbeatControl(node, doc, first, heartbeat, context);
+      }
+    }
+    card.append(first);
+    return;
   }
-  counts.append(node('span', 'wh-mini' + (asks.length ? ' wh-you' : ''), `${asks.length} ${asks.length === 1 ? 'waits' : 'wait'} on you`),
-    node('span', 'wh-mini', `${plot.messages} ${plot.messages === '1' ? 'message' : 'messages'} in 24 h`),
-    node('span', 'wh-mini', `${active.length} at work`),
-    node('span', 'wh-mini', `${plot.births} new ${plot.births === '1' ? 'dossier' : 'dossiers'}`), toggle);
-  card.append(summary, counts);
+  const summary = node('header', 'wh-summary');
+  const text = node('div', 'wh-summary-text');
+  const byline = node('div', 'wh-byline');
+  byline.append(context.nameOf(pulse.writer_id), ' · ', timeNode(pulse.written_ms, doc));
+  if (!context.readOnly) byline.append(updateButton(doc, node, data, context));
+  text.append(node('h3', 'wh-headline', pulse.headline), byline);
+  summary.append(text, activityChart(doc, activityPlot(data.activity, data.asks, null, null), 0, true));
+  card.append(summary);
 }
 
 function firstSummaryWords({ refresh, heartbeat }) {
@@ -172,7 +210,7 @@ export function waitingQuestion(doc, ask, prompt, revision) {
 }
 
 function cardFor(doc, data, context) {
-  const { title, topicId, workspaceId, viewer, nameOf, open, current, readOnly, target, rows, topic, participants, looked } = context;
+  const { title, topicId, workspaceId, viewer, nameOf, open, current, readOnly, target, rows, participants, looked } = context;
   const { pulse, asks, activity, deployments, messages, course, missing } = data;
   const node = (tag, className, words = '') => {
     const el = doc.createElement(tag);
@@ -181,62 +219,42 @@ function cardFor(doc, data, context) {
     return el;
   };
   const card = node('article', 'wheelhouse');
-  card.setAttribute('aria-label', 'Wheelhouse');
-  const top = node('div', 'wh-top');
-  const { compact, toggle } = context;
-  const mark = node('span', 'wh-mark', 'Wheelhouse');
-  top.append(mark);
-  if (!compact) top.append(node('span', 'wh-title', '· ' + title));
-  // Feed headers wrap. Keep Show less, the schedule and Update now together.
-  const controls = toggle ? node('div', 'wh-controls') : top;
-  if (toggle && !compact) controls.append(toggle);
-  if (!readOnly) {
-    if (data.heartbeat) context.menu = heartbeatControl(node, doc, controls, data.heartbeat, context);
-    const button = node('button', 'wh-update');
-    button.type = 'button';
-    button.dataset.whFocus = 'update';
-    const pending = data.refresh?.pending;
-    const label = pending ? 'Waiting for a Wheelhouse update' : 'Update now';
-    button.setAttribute('aria-label', label);
-    button.setAttribute('aria-disabled', String(Boolean(pending || context.sending)));
-    button.append(pending ? waitingDots(doc, label) : glyph('refresh', doc, 15));
-    button.onclick = () => {
-      if (button.getAttribute('aria-disabled') === 'false' && button.isConnected && current()) context.update(button);
-    };
-    controls.append(button);
-  }
-  if (toggle && controls.childElementCount) top.append(controls);
-  card.append(top);
-  if (!pulse) {
-    card.append(node('div', 'wh-empty', firstSummaryWords(data)));
-    return { card };
-  }
-  const active = workspaceId ? participants.filter(person => data.topicMap.workers.has(person.actor_id) &&
-    person.active !== false && person.enabled !== false && !person.seat_ended) : workers(topic, participants, activity.end_ms);
-  const byline = node('div', 'wh-byline');
-  byline.append(compact ? '· written by ' : 'Written by ', node('strong', '', nameOf(pulse.writer_id)), ' at ', timeNode(pulse.written_ms, doc));
-  if (compact) {
-    card.classList.add('wh-compact');
-    mark.after(byline);
-    stripFor(doc, node, card, data, context, active, toggle);
-    return { card };
-  }
-  // Count open rows for this reader, independently of what the writer saw.
+  card.setAttribute('aria-label', workspaceId ? 'Wheelhouse' : 'Topic summary');
   const openCount = node('span', 'wh-open-count');
-  byline.append(openCount);
-  card.append(node('h3', 'wh-headline', pulse.headline), byline);
-  if (target) {
-    const heading = node('div', 'wh-box wh-heading');
-    const goal = node('div', 'wh-goal', target.text?.split(/\r?\n/)[0] || 'No target written yet.');
-    const facts = node('div', 'wh-facts');
-    const state = node('b', 'wh-word', WORD[target.word] ?? 'No target yet');
-    state.dataset.word = target.word;
-    facts.append(state, node('span', 'wh-checks', groupCounts(target.counts)));
-    goal.append(facts);
-    heading.append(node('div', 'wh-label', 'Heading'), goal);
-    card.append(heading);
+  let active;
+  if (!workspaceId) {
+    card.classList.add('wh-topic');
+    topicHeader(doc, node, card, data, context);
+  } else {
+    const top = node('div', 'wh-top');
+    top.append(node('span', 'wh-mark', 'Wheelhouse'), node('span', 'wh-title', '· ' + title));
+    if (!readOnly) {
+      if (data.heartbeat) context.menu = heartbeatControl(node, doc, top, data.heartbeat, context);
+      top.append(updateButton(doc, node, data, context));
+    }
+    card.append(top);
+    if (!pulse) {
+      card.append(node('div', 'wh-empty', firstSummaryWords(data)));
+      return { card };
+    }
+    active = participants.filter(person => data.topicMap.workers.has(person.actor_id) &&
+      person.active !== false && person.enabled !== false && !person.seat_ended);
+    const byline = node('div', 'wh-byline');
+    byline.append('Written by ', node('strong', '', nameOf(pulse.writer_id)), ' at ', timeNode(pulse.written_ms, doc), openCount);
+    card.append(node('h3', 'wh-headline', pulse.headline), byline);
+    if (target) {
+      const heading = node('div', 'wh-box wh-heading');
+      const goal = node('div', 'wh-goal', target.text?.split(/\r?\n/)[0] || 'No target written yet.');
+      const facts = node('div', 'wh-facts');
+      const state = node('b', 'wh-word', WORD[target.word] ?? 'No target yet');
+      state.dataset.word = target.word;
+      facts.append(state, node('span', 'wh-checks', groupCounts(target.counts)));
+      goal.append(facts);
+      heading.append(node('div', 'wh-label', 'Heading'), goal);
+      card.append(heading);
+    }
+    card.append(activityChart(doc, activityPlot(activity, asks, deployments, looked), active.length));
   }
-  card.append(activityChart(doc, activityPlot(activity, asks, deployments, looked), active.length));
   const face = id => {
     const initials = nameOf(id).split(/[\s-]+/u).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase();
     const avatar = node('span', 'wh-face ' + context.pill(id), initials);
@@ -309,6 +327,32 @@ function cardFor(doc, data, context) {
     entry.append(face(ask.by), description, actions);
     waits.append(entry);
   }
+  if (!workspaceId) {
+    const count = waits.childElementCount;
+    const status = node('h4', 'wh-status', count ? count + (count === 1 ? ' question for you' : ' questions for you') : 'All clear');
+    if (!count) {
+      status.classList.add('wh-clear');
+      const check = node('span', '', '✓');
+      check.setAttribute('aria-hidden', 'true');
+      status.prepend(check, ' ');
+    }
+    card.append(status);
+    if (count) card.append(waits);
+    const section = node('section', 'wh-moving');
+    const paint = movingList(section, { node, link, current, openDock: context.openDock,
+      more: context.mapOpener, visit: context.visit });
+    const updateMap = list => {
+      if (!list) return;
+      if (labels.length) {
+        const titles = new Map(list.map(row => [row.root_id, row.title]));
+        for (const label of labels.splice(0)) label(titles);
+      }
+      paint(list);
+    };
+    updateMap(rows);
+    card.append(section);
+    return { card, updateMap };
+  }
   if (waits.childElementCount) card.append(node('h4', 'wh-label', 'Waiting on you · ' + waits.childElementCount), waits);
   if (course.length || missing) {
     card.append(node('h4', 'wh-label', 'Course · next steps'));
@@ -322,7 +366,7 @@ function cardFor(doc, data, context) {
         card.append(row);
         continue;
       }
-      const row = link(step.root_id, '', 'wh-step', workspaceId ? topicTarget(step.topic_id, step.root_id) : null);
+      const row = link(step.root_id, '', 'wh-step', topicTarget(step.topic_id, step.root_id));
       // The same dossier can also appear in Log. Restore the exact link.
       row.dataset.whFocus = 'course:' + step.root_id;
       const text = node('span', 'wh-step-words');
@@ -336,26 +380,17 @@ function cardFor(doc, data, context) {
       card.append(row);
     }
     const missingText = missing === 1 ? '1 dossier has no next step' : `${missing} dossiers have no next step`;
-    if (missing && workspaceId) card.append(node('p', 'wh-missing', missingText));
-    else if (missing) {
-      const button = node('button', 'wh-missing', missingText);
-      button.type = 'button';
-      button.dataset.whFocus = 'course:missing';
-      button.setAttribute('aria-haspopup', 'dialog');
-      button.setAttribute('aria-controls', 'open-dossiers-popup');
-      button.onclick = () => { if (current()) context.openDock(button); };
-      card.append(button);
-    }
+    if (missing) card.append(node('p', 'wh-missing', missingText));
   }
   if (pulse.moves.length) {
     card.append(node('h4', 'wh-label', 'Log · latest moves'));
     for (const move of pulse.moves.slice(0, 3)) {
-      const row = link(move.root_id, '', 'wh-move', workspaceId ? topicTarget(move.topic_id, move.root_id) : null);
+      const row = link(move.root_id, '', 'wh-move', topicTarget(move.topic_id, move.root_id));
       row.dataset.whFocus = move.root_id;
       const text = node('span', 'wh-move-words');
       text.append(move.words);
       labels.push(titles => {
-        const name = titles.get(workspaceId ? move.topic_id : move.root_id);
+        const name = titles.get(move.topic_id);
         if (name && !move.words.startsWith(name)) text.prepend(node('strong', '', name), ' · ');
       });
       row.append(text);
@@ -364,17 +399,12 @@ function cardFor(doc, data, context) {
   }
   const section = node('section', 'wh-dossiers');
   const paintMap = dossierMap(section, { node, link, current, openCount, openDock: context.openDock,
-    more: context.mapOpener, topics: Boolean(workspaceId), details: data.tiles, asOf: activity.end_ms });
+    more: context.mapOpener, topics: true, details: data.tiles, asOf: activity.end_ms });
   const updateMap = list => {
-    if (labels.length) {
-      const titles = workspaceId ? list.titles : new Map(list.map(row => [row.root_id, row.title]));
-      for (const label of labels.splice(0)) label(titles);
-    }
+    for (const label of labels.splice(0)) label(list.titles);
     paintMap(list);
   };
-  if (workspaceId) updateMap(data.topicMap);
-  else if (rows) updateMap(rows);
-  else paintMap(null, context.openingCount);
+  updateMap(data.topicMap);
   card.append(section);
   const people = node('div', 'wh-people');
   if (active.length) people.append(node('span', 'wh-label', 'At work'));
@@ -403,6 +433,7 @@ export class TopicWheelhouse {
   }
 
   clear() {
+    clearTimeout(this.visit?.rowTimer);
     this.menu?.close();
     this.menu = null;
     this.visit = null;
@@ -414,6 +445,43 @@ export class TopicWheelhouse {
 
   showFeed(host) {
     if (this.visit?.host !== host) this.show(host, host, { feed: true });
+  }
+
+  // Reading or moving a dossier can change the list without changing the
+  // pulse. Refill only the Feed list and coalesce changes during a read.
+  feedRowsChanged() {
+    const visit = this.visit;
+    if (!visit?.feed || visit.rowTimer) return;
+    // A single answer can invalidate the Dock via topic, acts and reading.
+    // Give the regular refresh a chance to serve that same list first.
+    visit.rowTimer = setTimeout(() => {
+      visit.rowTimer = null;
+      if (this.visit === visit) this.refillFeedRows();
+    }, 150);
+  }
+
+  async refillFeedRows() {
+    const visit = this.visit;
+    if (!visit?.feed) return;
+    if (visit.pending || visit.filling) {
+      visit.rowsDirty = true;
+      return;
+    }
+    const paint = this.updateMap;
+    const current = () => this.visit === visit && visit.host.isConnected && this.options.current(true) &&
+      this.updateMap === paint && !visit.pending;
+    if (!paint || !current()) return;
+    visit.filling = true;
+    visit.rowsDirty = false;
+    try {
+      const rows = await this.options.feedRows(current);
+      if (current() && !visit.rowsDirty) this.options.hold(() => paint(rows));
+    } catch {
+      if (current()) this.refresh();
+    } finally {
+      visit.filling = false;
+      if (visit.rowsDirty && this.visit === visit) this.feedRowsChanged();
+    }
   }
 
   show(host, page = host, { feed = false, opening = false } = {}) {
@@ -428,7 +496,7 @@ export class TopicWheelhouse {
         this.updateMap?.(this.options.context().rows);
         // A failed or superseded opening read must get the same chance
         // the ordinary completed landing would have had.
-        if (!this.visit.pending && (this.visit.again || !this.card && !this.visit.emptyReadOnly)) {
+        if (!this.visit.pending && (this.visit.again || !this.card)) {
           this.visit.again = false;
           this.refresh();
         }
@@ -439,7 +507,7 @@ export class TopicWheelhouse {
     this.clear();
     let looked;
     try { looked = Number(localStorage.getItem(this.key)); } catch {}
-    this.visit = { host, looked, feed, opening, expanded: false, fallback: [...host.childNodes] };
+    this.visit = { host, looked, feed, opening, showAll: false, fallback: [...host.childNodes] };
     this.refresh();
   }
 
@@ -547,39 +615,22 @@ export class TopicWheelhouse {
     if (!visit) return;
     if (visit.holding) { visit.afterAnswer = true; return; }
     if (visit.pending) { visit.again = true; return; }
-    const { host, looked, opening, feed, expanded } = visit;
-    const compact = feed && !expanded;
+    const { host, looked, opening, feed } = visit;
     const current = () => this.visit === visit && host.isConnected && this.options.current(feed);
     if (!current()) return;
     visit.pending = true;
-    visit.emptyReadOnly = false;
     const pin = pair(this.options.authority());
-    readWheelhouse({ ...this.options, current, compact }).then(async data => {
+    const readSummary = this.options.workspaceId ? readWheelhouse : readTopicSummary;
+    readSummary({ ...this.options, current }).then(async data => {
       if (!current() || visit.again) return;
       if (!data) throw Error('The Wheelhouse could not be confirmed.');
       const details = this.options.context(feed);
-      // An empty card belongs only on a writable caught-up page.
-      if (!data.pulse && (feed || details.readOnly)) {
-        // Closing the schedule menu can remove the focused option.
-        const focused = !feed && this.card?.contains(host.ownerDocument.activeElement);
-        visit.expanded = false;
-        this.menu?.close();
-        this.menu = null;
-        this.observer?.disconnect();
-        if (feed) {
-          if (this.card) this.options.hold(() => this.card.remove());
-        } else {
-          visit.emptyReadOnly = true;
-          this.card?.remove();
-          const { fallback } = visit;
-          if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
-          if (focused) host.querySelector('h2')?.focus({ preventScroll: true });
-        }
-        this.card = null;
-        this.updateMap = null;
-        return;
+      if (feed) {
+        clearTimeout(visit.rowTimer);
+        visit.rowTimer = null;
+        visit.rowsDirty = false;
       }
-      const rows = expanded ? await this.options.feedRows(current) : null;
+      const rows = feed ? await this.options.feedRows(current) : details.rows;
       if (!current() || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
       visit.askIds = new Set(data.asks?.map(ask => ask.message_id));
@@ -591,29 +642,12 @@ export class TopicWheelhouse {
       }
       if (data.refresh?.pending) this.request = null;
       const update = button => this.update(button, data.pulse?.revision ?? 0, current, pin);
-      const context = { ...this.options, ...details, looked, current, compact,
+      const context = { ...this.options, ...details, looked, current, rows, visit,
         mapOpener: this.card?.querySelector('button.wh-more'),
         sending: this.sending, update, savingCadence: Boolean(this.savingCadence),
         setCadence: value => this.setCadence(value, data.heartbeat, current, pin),
         refresh: () => { if (current() && !visit.pending) this.refresh(); } };
       const doc = host.ownerDocument;
-      if (feed) {
-        if (expanded) context.rows = rows;
-        const toggle = context.toggle = doc.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'wh-toggle';
-        toggle.dataset.whFocus = 'toggle';
-        toggle.setAttribute('aria-expanded', String(expanded));
-        toggle.textContent = !compact ? 'Show less ▴' :
-          visit.retryExpansion ? 'Try the whole Wheelhouse again ▾' : 'Show the whole Wheelhouse ▾';
-        toggle.onclick = () => {
-          if (!current() || !toggle.isConnected || visit.expanded !== expanded) return;
-          visit.retryExpansion = false;
-          visit.expanded = !expanded;
-          toggle.setAttribute('aria-busy', 'true');
-          this.refresh();
-        };
-      }
       const key = doc.activeElement?.dataset.whFocus;
       this.menu?.close();
       const { card, updateMap } = cardFor(doc, data, context);
@@ -647,7 +681,7 @@ export class TopicWheelhouse {
           this.refresh();
         }
       });
-      if (!compact && data.pulse && !visit.seen) {
+      if (this.options.workspaceId && data.pulse && !visit.seen) {
         this.observer = new IntersectionObserver(entries => {
           if (!current() || card !== this.card || doc.hidden || !entries.some(entry => entry.isIntersecting)) return;
           try { localStorage.setItem(this.key, String(data.activity.end_ms)); } catch {}
@@ -660,22 +694,12 @@ export class TopicWheelhouse {
       if (!current() || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
       if (feed || this.options.workspaceId) {
-        // A failed expansion can keep its strip. An old full card has
-        // answer buttons, so replace it with a fresh read affordance.
-        if (expanded && this.card?.classList.contains('wh-compact')) {
-          visit.expanded = false;
-          // Update now or a cadence change may have settled during expansion.
-          // Reread just the summary so its controls reflect the latest receipt.
-          visit.retryExpansion = true;
-          visit.again = true;
-          return;
-        }
         this.menu?.close();
         this.menu = null;
         this.observer?.disconnect();
         const retry = host.ownerDocument.createElement('button');
         retry.type = 'button';
-        retry.textContent = 'Try loading Wheelhouse again';
+        retry.textContent = feed ? 'Try loading the topic summary again' : 'Try loading Wheelhouse again';
         retry.dataset.whFocus = 'toggle';
         retry.onclick = () => { if (current() && retry.isConnected) this.refresh(); };
         const focused = host.contains(host.ownerDocument.activeElement);
@@ -698,10 +722,10 @@ export class TopicWheelhouse {
       visit.pending = false;
       // If the list won the race, give a failed early read its one
       // ordinary attempt now. A second failure keeps the fallback.
-      if ((visit.again || opening && !visit.opening && !this.card && !visit.emptyReadOnly) && current()) {
+      if ((visit.again || opening && !visit.opening && !this.card) && current()) {
         visit.again = false;
         this.refresh();
-      }
+      } else if (visit.rowsDirty && current()) this.feedRowsChanged();
     });
   }
 }

@@ -4740,7 +4740,6 @@ function registerOneDossierWorkflow(view) {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
     bootstrap, topicId, viewer: bootstrap.actor, read: readRecordCover, nameOf: displayActor,
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
-    openTarget: openTopicTarget,
     current: inFeed => target() && !feed.noticePage && (inFeed ?
       !view.enabled && !shell.peopleFenced && topic.kind === 'topic' : view.enabled && !view.root && !view.waitingForCenter),
     feedRows: async current => {
@@ -4754,9 +4753,7 @@ function registerOneDossierWorkflow(view) {
     },
     openDock: opener => openDossiers.open(openDossiers.heading, opener),
     pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
-    context: inFeed => ({ topic, title: topicDisplayTitle(topic), target: views.outcomeTarget,
-      participants: views.participants, rows: inFeed || view.loading ? null : workflow.rows(),
-      openingCount: view.quietOpening?.counts.open,
+    context: inFeed => ({ rows: inFeed || view.loading ? null : workflow.rows(),
       readOnly: topic.archived || topic.replaced_by || outcomeReached }),
   });
   function syncReply(root, title) {
@@ -4960,13 +4957,14 @@ function registerOneDossierWorkflow(view) {
       }
       caughtKey = key;
       const page = caughtUpDossierPage(document, { choices, open });
-      if (!choices.next && caught?.isConnected && view.wheelhouse.visit)
+      // While nothing is centered the summary owns both new and passed
+      // questions. Keep the ordinary arrival buttons only as a read fallback.
+      if (caught?.isConnected && view.wheelhouse.visit)
         return view.wheelhouse.show(caught, page, { opening: !rows });
       if (caught?.isConnected) caught.replaceWith(page);
       else $('messages').insertBefore(page, $('new-message-sheet'));
       caught = page;
-      if (choices.next) view.wheelhouse.clear();
-      else if (!rows) view.wheelhouse.show(page, page, { opening: true });
+      if (!rows) view.wheelhouse.show(page, page, { opening: true });
       else afterPaint(window, () => {
         if (target() && caught === page && page.isConnected && !view.root && !view.loading)
           view.wheelhouse.show(page);
@@ -8190,10 +8188,10 @@ async function editMessageInCard(id, point = null, surface = null) {
       const words = card.querySelector(':scope > .message-preview');
       const scroller = card.closest('.message-window-body');
       const scrollTop = scroller?.scrollTop;
-      view = new MessageEdit({ host, writing, words, doc: document, nameOf: displayActor,
+      view = session.view = new MessageEdit({ host, writing, words, doc: document, nameOf: displayActor,
+        cardMembers: () => whisperPeople().members(source.topic_id ?? shownTopicId),
         beforeSave: field => { session.savePlace = captureWritingPlace(field); },
         cancel: () => leaveEdit(session), done: state => run(() => finishEdit(session, state)) });
-      view.field.removeAttribute('id');
       const marker = words.querySelector('.reply-echo-marker');
       if (marker?.getClientRects().length) {
         const line = words.getBoundingClientRect(), button = marker.getBoundingClientRect();
@@ -8202,7 +8200,7 @@ async function editMessageInCard(id, point = null, surface = null) {
         view.field.style.textIndent = `${end + parseFloat(style.marginInlineEnd)}px`;
         host.style.setProperty('--edit-marker-x', `${button.left - line.left}px`);
         host.style.setProperty('--edit-marker-y', `${button.top - line.top}px`);
-        host.append(marker);
+        view.body.append(marker);
         session.replyMarker = marker;
       }
       words.before(host);
@@ -8219,7 +8217,7 @@ async function editMessageInCard(id, point = null, surface = null) {
     });
     host.addEventListener('keydown', event => {
       session.focusGesture = readingGesture;
-      if (event.isComposing) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || view.field.composing) return;
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation();
         if (!writing.sending) leaveEdit(session);
@@ -8304,6 +8302,7 @@ function leaveEdit(session, { closing = false, release = null } = {}) {
     const focused = document.activeElement;
     const restoreFocus = session.host?.contains(focused) ||
       (focused === document.body && session.focusGesture === readingGesture);
+    session.view?.dispose();
     if (session.host) {
       session.writing.cancelDraft();
       // Finish keeping the last input before releasing the device's store.
@@ -11063,6 +11062,7 @@ async function initialize() {
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
       currentChanged: syncForYouDossier, chooseView: bootstrap.actor_kind === 'human' ? chooseDossierView : null,
       openNotices: openDockNotices,
+      feedInvalidated: () => singleDossier?.wheelhouse?.feedRowsChanged(),
       rowsChanged: () => {
         syncDockNotices();
         singleDossier?.returning?.retry?.();
