@@ -9,7 +9,7 @@ import { nameForId } from './actor-names.mjs';
 // shows them.
 import { showLine } from './lines.mjs';
 import { revealSelection } from './reveal.mjs';
-import { caretRect, caretRevealBy } from './notebook-caret.mjs';
+import { revealFieldCaret } from './notebook-caret.mjs';
 
 const PHONE = '(max-width: 760px)';
 const TYPING = 'textarea, input:not([type]), input[type=text], input[type=search]';
@@ -705,15 +705,7 @@ export class ComposeBar {
           if (this.pastedEnd) this.pastedEnd.revealed = true;
           return;
         }
-        const box = field.getBoundingClientRect();
-        const clientTop = box.top + field.clientTop;
-        const area = {
-          top: clientTop + parseFloat(style.paddingTop),
-          bottom: clientTop + field.clientHeight - parseFloat(style.paddingBottom),
-        };
-        // The mirror has no scrollbar, so give it the textarea's text width.
-        const width = Math.min(box.width, field.clientWidth + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth));
-        field.scrollTop += caretRevealBy(caretRect(field, width), area, field.scrollTop, maximum);
+        revealFieldCaret(field);
       });
     });
   }

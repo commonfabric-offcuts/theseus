@@ -174,7 +174,11 @@ export class TopicPins {
         }
         const key = pinKey(pin);
         const row = this.rows.get(key) ?? this.makeRow(pin);
-        if (row.pin.moved !== pin.moved || row.pin.root_id !== pin.root_id) this.close(row);
+        if (row.pin.moved !== pin.moved || row.pin.root_id !== pin.root_id) {
+          // A move or split changes the destination. Keep it closed this visit.
+          this.close(row);
+          row.wantsOpen = false;
+        }
         row.pin = pin;
         next.set(key, row);
       }
@@ -248,6 +252,9 @@ export class TopicPins {
     this.pending.add(key);
     try {
       await writePin(this.send, this.topicId, pin, pinned);
+      // Menu actions can target overflow pins that were never drawn. The
+      // row can also disappear before the write is confirmed.
+      if (!pinned && !direct(pin)) this.remember(pin, false);
       if (!this.current()) return;
       await this.loading;
       if (pin.kind === 'page' && !pinned) this.workspacePages.delete(pin.id);
@@ -345,7 +352,33 @@ export class TopicPins {
       else row.button.setAttribute('aria-expanded', String(Boolean(row.open)));
       if (this.list.children[index] !== row.host) this.list.insertBefore(row.host, this.list.children[index] ?? null);
       if (row.thumb) this.paintThumbnail(row, show);
+      if (show && !pin.moved && !direct(pin) && !row.open) this.restore(row);
     }
+  }
+
+  foldKey({ kind, id }) {
+    const { instance_id, actor } = this.bootstrap;
+    return 'aim-next-pin-open:' + JSON.stringify([instance_id, actor, this.topicId, kind, id]);
+  }
+
+  // Showing fewer rows hides their panels without changing the saved choice.
+  // Read one key when the panel first becomes available, never on arrivals.
+  restore(row) {
+    if (row.wantsOpen === undefined) {
+      try { row.wantsOpen = this.doc.defaultView?.localStorage?.getItem(this.foldKey(row.pin)) === 'open'; }
+      catch { row.wantsOpen = false; }
+    }
+    if (row.wantsOpen) void this.openPanel(row, 'background');
+  }
+
+  remember(pin, open) {
+    const row = this.rows.get(pinKey(pin));
+    if (row) row.wantsOpen = open;
+    try {
+      const storage = this.doc.defaultView?.localStorage;
+      if (open) storage?.setItem(this.foldKey(pin), 'open');
+      else storage?.removeItem(this.foldKey(pin));
+    } catch { /* A denied or full store still allows in-page toggles. */ }
   }
 
   unpin(row) {
@@ -382,20 +415,26 @@ export class TopicPins {
       if (pin.destination) await this.openTopic(pin.destination, pin.id, row.button);
       return;
     }
-    if (row.open) { this.close(row); return; }
+    if (row.open) { this.remember(pin, false); this.close(row); return; }
     if (pin.kind === 'dossier' && this.center) {
       const centered = await this.center(pin.root_id, still);
-      if (centered || !still()) return;
+      if (centered || !still() || row.open || row.pin.moved) return;
     }
+    this.remember(pin, true);
+    await this.openPanel(row, 'foreground');
+  }
+
+  // Restoration never takes the reader to another dossier or steals focus.
+  async openPanel(row, readClass) {
     const request = row.open = {};
-    const current = () => still() && row.open === request;
+    const current = () => this.current() && row.open === request && !row.host.hidden && row.host.isConnected;
     row.panel.hidden = false;
     row.button.setAttribute('aria-expanded', 'true');
     row.panel.replaceChildren(this.node('p', 'muted', 'Opening…'));
-    await this.load(row, null, current);
+    await this.load(row, null, current, 1, readClass);
   }
 
-  async load(row, cursor, still, pageCount = 1) {
+  async load(row, cursor, still, pageCount = 1, readClass = 'foreground') {
     const { pin } = row;
     const request = ++row.read;
     const current = () => still() && row.read === request;
@@ -408,7 +447,7 @@ export class TopicPins {
         const args = singleId ? { message_ids: [singleId] } : {
           dossier_id: pin.root_id, limit: 20, ...(next !== null && { cursor: next }),
         };
-        const page = await this.view('topic_messages', { ...args, window_snapshot: true, read_marks: true }, 'foreground', current);
+        const page = await this.view('topic_messages', { ...args, window_snapshot: true, read_marks: true }, readClass, current);
         if (!page) return;
         for (const item of page.items) if (item.topic_id === this.topicId && item.stack_position?.root_id === pin.root_id &&
             (!singleId || item.id === singleId) && !item.withheld && item.removal?.kind !== 'unsent') items.set(item.id, item);
@@ -436,6 +475,20 @@ export class TopicPins {
     return link;
   }
 
+  // A pin can be the only loaded copy of this cover. Recheck the exact
+  // button's row and its latest root on both sides of the tag-name read.
+  coverFor(id, button) {
+    if (!this.current() || this.abort.signal.aborted) return null;
+    for (const row of this.rows.values()) {
+      if (row.pin.kind !== 'cover' || row.pin.root_id !== id || !row.open || row.host.hidden ||
+          !row.cover?.contains(button) || !row.panel.contains(button)) continue;
+      const root = row.items.get(id);
+      const cover = root && !root.removal && !root.withdrawal && coverOf(root);
+      if (cover) return { topicId: this.topicId, rootId: id, cover };
+    }
+    return null;
+  }
+
   paintPanel(row, cursor, current) {
     const pin = row.pin;
     const root = row.items.get(pin.root_id);
@@ -447,7 +500,8 @@ export class TopicPins {
       const card = row.cover ??= this.node('article', 'message-card topic-pin-cover');
       const sheet = coverSheet(this.doc, cover, {
         viewer: this.bootstrap.actor, topicId: this.topicId, rootId: root.id, nameOf: this.nameOf,
-        readOnly: true, current,
+        namer: root.acts?.name?.by, privateRoot: root.whisper === true,
+        readOnly: pin.kind !== 'cover', current,
       }, card.firstElementChild);
       if (sheet !== card.firstElementChild) card.replaceChildren(sheet);
       nodes.push(card);
