@@ -103,6 +103,11 @@ if __name__ == "__main__":
 
     def control(store, command, actor, request):
         action = request.get("action")
+        if action == "knowledge_shelf_setup":
+            for index, name in enumerate(request["names"]):
+                command("wiki.create", f"shelf-{request['topic']}-{index}",
+                        {"name": name, "purpose": "keeps"}, {"topic_id": request["topic"]})
+            return {"count": len(request["names"])}
         if action == "knowledge_topic_with_files":
             return topic_with_files(store(), command, actor, request["topic"], request["attachments"])
         if action == "knowledge_paged_files_gap":

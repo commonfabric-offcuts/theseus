@@ -1,7 +1,7 @@
 // The outline's topic fold (item 828): seven visible rows chosen so nothing
 // needing the reader folds, followed by an explicit "＋ N more topics" /
 // "− Show fewer" button remembered per outcome on this device.
-import { revealTopicGroup } from './topic-navigation.mjs';
+import { revealTopicGroup, topicFoldIndex } from './topic-navigation.mjs';
 
 export const TOPICS_AT_REST = 7;
 export const topicFoldStorageKey = (workspaceId, scope = null) =>
@@ -195,6 +195,16 @@ export class RailTopicFold {
     if (this.disposed || this.frame !== null || !this.win?.requestAnimationFrame) return;
     this.frame = this.win.requestAnimationFrame(() => { this.frame = null; this.measure(); });
   }
+  positionButton() {
+    const { host, button, doc } = this;
+    const before = host.children[topicFoldIndex(host.children)] ?? null;
+    // With no trailing folder the original slot after the list already works.
+    const current = button.parentElement === host ? button.nextElementSibling : null;
+    if (current === before) return;
+    const focused = doc.activeElement === button;
+    host.insertBefore(button, before);
+    if (focused && doc.activeElement !== button) button.focus({ preventScroll: true });
+  }
   measure(force = false) {
     if (this.disposed || !this.win) return;
     this.dirty = false;
@@ -270,6 +280,7 @@ export class RailTopicFold {
         this.button.setAttribute('aria-expanded', expandedText);
       }
       if (showButton) {
+        this.positionButton();
         const words = foldButtonWords(foldableCount, this.expanded);
         if (this.button.textContent !== words) this.button.textContent = words;
       }
