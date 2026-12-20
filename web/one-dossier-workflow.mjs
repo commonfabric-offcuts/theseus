@@ -347,7 +347,6 @@ export class OneDossierWorkflow {
         if (!receipt) dismissal.restored();
       }
     }
-    const removed = Boolean(trash);
     // A topic switch can happen before the receipt. A later open,
     // even of this same root, supersedes the intention to put it away.
     view.putAwayRoot = this.pendingRoot = root;
@@ -360,10 +359,25 @@ export class OneDossierWorkflow {
     };
     try {
       if (trash) {
-        // A swipe waits on setTrash's own receipt and Undo. Only the
-        // shared put-away step below should advance this selection.
-        if (!await trash()) return false;
-        confirmed = true;
+        // Share the menu's receipt and Undo. Only preview after the
+        // captured revision was accepted for sending, never on a stale drag.
+        const center = this.dismissal(root);
+        const saving = trash(center);
+        if (!saving) return false;
+        if (departure?.swipe) {
+          this.holdFlight(this.leaving(root, departure, { trash: true }));
+          center.preview(departure);
+          this.pendingPreview = view.root;
+        }
+        try {
+          confirmed = await saving;
+          return confirmed;
+        } finally {
+          if (!confirmed && departure?.swipe) {
+            if (this.flight) await this.flight;
+            center.restored();
+          }
+        }
       } else {
         const saving = this.clearNew(root, through);
         // Reserve Undo before another act can claim it. An early Undo keeps
@@ -462,11 +476,11 @@ export class OneDossierWorkflow {
       }
       if (!this.centered(root)) return true;
       const next = advance && this.choices().next;
-      if (next) await this.advance(root, next.root_id, departure, removed);
+      if (next) await this.advance(root, next.root_id, departure, false);
       else {
         if (advance && view.arriving?.()) this.cancelLanding();
         view.clear();
-        if (!removed && !departure?.swipe) this.leaving(root, departure);
+        if (!departure?.swipe) this.leaving(root, departure);
         if (advance && view.dock?.hasFullRows === false) await this.resumeSelection();
       }
       return true;
@@ -489,6 +503,7 @@ export class OneDossierWorkflow {
       if (!confirmed || view.root !== root || view.putAwayRoot !== root) view.putAwayRoot = null;
       this.pendingRoot = this.pendingClear = null;
       this.discardFollowUp();
+      preview = this.pendingPreview;
       this.pendingPreview = null;
       if (confirmed && followUp && followUp.still() && this.centered(followUp.root)) {
         void this.putAway(followUp);

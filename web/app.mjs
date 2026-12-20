@@ -4891,8 +4891,9 @@ function registerOneDossierWorkflow(view) {
     undo: (restore, ready) => feed.remember(() => {
       if (target() && view.enabled) void Promise.resolve(restore()).catch(status);
     }, { kind: 'put-dossier-away', ready }),
-    leaving: (root, departure) => {
-      const node = view.flightTarget(root);
+    leaving: (root, departure, { trash = false } = {}) => {
+      // Trash has no surviving Dock row. Fly to the offscreen-row corner.
+      const node = trash ? null : view.flightTarget(root);
       if (!node && !departure?.swipe) return;
       const options = { dock: () => node && target() && view.enabled && view.flightTarget(root) === node, viewport: true };
       if (!departure?.swipe) {

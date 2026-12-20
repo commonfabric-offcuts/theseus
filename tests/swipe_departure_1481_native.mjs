@@ -1,0 +1,217 @@
+// Run in the checkout under test with OUTPUT, chromium|webkit and optionally "control".
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Api } from '../web/api.mjs';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine = 'chromium', mode, filter = ''] = process.argv.slice(2);
+const base = mode === 'control';
+await mkdir(out, { recursive: true });
+const build = pencilBuild(['one-dossier-swipe.mjs', 'one-dossier-workflow.mjs', 'stack-feed.mjs']);
+const { [engine]: type } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const results = [];
+let browser;
+try {
+  const { origin, token, actor, agent, instance_id } = await control({ method: 'ready' });
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+  const order = await api.command({ v: 1, instance_id, operation_id: randomUUID(), target: {},
+    kind: 'dossier_order.set', args: { enabled: true }, expected: { order_revision: 0, authority: { authority_id, authority_epoch } } });
+  assert.equal(order.status, 'committed');
+  browser = await type.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+
+  async function run(width, look, action, scenario) {
+    const topic = [action, width, look, scenario].join('-').toLowerCase();
+    if (!topic.includes(filter)) return;
+    const phone = width === 390, reduced = scenario === 'reduce', refused = scenario === 'refuse';
+    const kind = { Dock: 'stack.clear_new', Archive: 'stack.aside', Trash: 'stack.trash' }[action];
+    const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 940 }, hasTouch: phone,
+      isMobile: phone, reducedMotion: reduced ? 'reduce' : 'no-preference' });
+    const gate = Promise.withResolvers(), faults = [], writes = [];
+    const result = { topic, faults, writes };
+    results.push(result);
+    const shot = state => page.screenshot({ path: join(out, topic + '-' + state + '.png') });
+    page.setDefaultTimeout(7500);
+    page.on('pageerror', e => faults.push(e.message));
+    await page.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+    try {
+      const [seed] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Trail reports' }] });
+      assert.equal(seed.status, 'committed');
+      for (const body of ['West trail', 'North gate', 'River crossing']) {
+        const post = await control({ method: 'agent_message', topic_id: topic, operation_id: randomUUID(),
+          sender: agent, join: true, whole_topic: true, body, read: true, post_args: {
+            divergence_reason: 'Separate trail report.', intent: 'ask', addressees: [actor],
+            ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: actor, text: body + ' ready to open?',
+              options: ['Open · Mark done', 'Keep closed'], default: 'Keep closed', reason: null, closes: 0 }] },
+          } });
+        assert.equal(post.status, 'committed', JSON.stringify(post.error));
+      }
+      await page.route('**/api/command', async route => {
+        const command = route.request().postDataJSON();
+        if (command.kind !== kind) return route.continue();
+        writes.push(command.target.message_id);
+        if (writes.length === 1) {
+          await gate.promise;
+          if (refused) {
+            const field = action === 'Trash' ? 'trash_revision' : 'aside_revision';
+            assert.ok(Number.isInteger(command.expected[field]));
+            command.expected[field]++;
+            return route.continue({ postData: JSON.stringify(command) });
+          }
+        }
+        return route.continue();
+      });
+      const response = () => page.waitForResponse(r => r.url().endsWith('/api/command') &&
+        r.request().postDataJSON()?.kind === kind).then(r => r.json());
+      await page.goto(origin + '/?topic=' + topic);
+      await verifyPencilBuild(page, build);
+      const center = page.locator('#messages > [data-center-dossier]');
+      const prepared = page.locator('#messages > [data-prepared-dossier]');
+      await center.waitFor();
+      await prepared.waitFor({ state: 'attached' });
+      const root = await center.getAttribute('data-dossier'), next = await prepared.getAttribute('data-dossier');
+      const visible = id => page.locator('#messages > [data-center-dossier][data-dossier="' + id + '"]').waitFor();
+      assert.ok(next && root && next !== root);
+      const bar = center.locator('.stack-head').first();
+      await bar.scrollIntoViewIfNeeded();
+      const box = await bar.boundingBox();
+      const x = Math.round(box.x + 55), y = Math.round(box.y + 10);
+      const metaKey = action !== 'Dock', shiftKey = action === 'Trash';
+      if (!phone) await page.mouse.move(x, y);
+      await page.evaluate(() => {
+        const source = document.querySelector('#messages > [data-center-dossier]');
+        const origin = source.getBoundingClientRect().left;
+        const trace = window.trace = { origin, flights: [], fades: [], samples: [] };
+        const animate = Element.prototype.animate;
+        Element.prototype.animate = function (keys, options) {
+          if (this.matches('.shelf-ghost') && options.duration === 440)
+            trace.flights.push({ x: this.getBoundingClientRect().left, keys });
+          if (this.matches('[data-center-dossier]') && options.duration === 220)
+            trace.fades.push({ root: this.dataset.dossier, keys });
+          return animate.call(this, keys, options);
+        };
+        const measure = () => {
+          const ghost = document.querySelector('.shelf-ghost');
+          const current = document.querySelector('#messages > [data-center-dossier]');
+          if (source.dataset.oneDossierSwipe != null) trace.shifted = source.getBoundingClientRect().left;
+          else if (trace.shifted != null && !trace.released) {
+            trace.released = true;
+            trace.first = ghost?.getBoundingClientRect().left ?? null;
+            trace.center = current?.dataset.dossier;
+          }
+        };
+        new MutationObserver(measure).observe(source, { attributes: true, attributeFilter: ['data-one-dossier-swipe', 'style'] });
+        const sample = () => {
+          const ghost = document.querySelector('.shelf-ghost');
+          if (ghost) trace.samples.push([ghost.getBoundingClientRect().left, +getComputedStyle(ghost).opacity]);
+          if (!trace.released || ghost) requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      });
+      const observed = key => page.evaluate(key => new Promise((resolve, reject) => {
+        const until = performance.now() + 3000;
+        const check = () => {
+          if (window.trace[key] != null) resolve();
+          else if (performance.now() > until) reject(new Error('Missing swipe state ' + key));
+          else requestAnimationFrame(check);
+        };
+        check();
+      }), key);
+      if (scenario === 'save') await shot('rest');
+      const receipt = response();
+      receipt.catch(() => {});
+      if (phone) {
+        // WebKit exposes no native drag driver. Preserve the initial hit target through touchend.
+        const cdp = engine === 'chromium' && await page.context().newCDPSession(page);
+        const start = !cdp && await page.evaluateHandle(({ x, y }) => document.elementFromPoint(x, y), { x, y });
+        for (const [type, dx] of [['touchStart', 0], ['touchMove', 50], ['touchMove', 94], ['touchEnd', 94]]) {
+          if (cdp) await cdp.send('Input.dispatchTouchEvent', { type,
+            touchPoints: type === 'touchEnd' ? [] : [{ x: x + dx, y }], modifiers: (metaKey ? 4 : 0) | (shiftKey ? 8 : 0) });
+          else await start.evaluate((target, { type, x, y, metaKey, shiftKey }) => {
+            const touch = { target, identifier: 1, clientX: x, clientY: y };
+            const event = new Event(type.toLowerCase(), { bubbles: true, cancelable: true });
+            target.dispatchEvent(Object.assign(event, { touches: type === 'touchEnd' ? [] : [touch],
+              changedTouches: [touch], metaKey, shiftKey }));
+          }, { type, x: x + dx, y, metaKey, shiftKey });
+        }
+        if (start) await start.dispose();
+      } else {
+        if (metaKey) await page.keyboard.down('Meta');
+        if (shiftKey) await page.keyboard.down('Shift');
+        await page.mouse.wheel(-64, 0);
+        await observed('shifted');
+        await page.mouse.wheel(-32, 0);
+        if (shiftKey) await page.keyboard.up('Shift');
+        if (metaKey) await page.keyboard.up('Meta');
+      }
+      await observed('released');
+      if (!reduced && scenario === 'save') {
+        await page.waitForTimeout(120);
+        await shot('moving');
+      }
+      await page.locator('.shelf-ghost').waitFor({ state: 'detached' });
+      const trace = await page.evaluate(() => window.trace);
+      Object.assign(result, { root, next, trace });
+      console.log(topic, trace.origin, trace.shifted, trace.first, trace.flights.length, trace.fades.length, trace.center === next);
+      assert.ok(trace.shifted > trace.origin + 30);
+      if (reduced) {
+        assert.deepEqual(trace.flights, []);
+        assert.deepEqual(trace.fades, []);
+      } else if (!base || action === 'Dock') {
+        assert.equal(trace.flights.length, 1);
+        assert.ok(Math.abs(trace.first - trace.shifted) <= 1);
+        assert.ok(Math.abs(trace.flights[0].x - trace.shifted) <= 1);
+        assert.equal(trace.center, next);
+        assert.equal(trace.fades.length, 1);
+        assert.equal(trace.fades[0].root, next);
+        assert.deepEqual(trace.fades[0].keys, [{ opacity: .55 }, { opacity: 1 }]);
+        assert.ok(trace.samples.length > 2 && trace.samples.some(([, opacity]) => opacity < .9));
+      } else if (action === 'Trash') assert.equal(trace.flights.length, 0);
+      gate.resolve();
+      const answer = await receipt;
+      assert.equal(answer.status, refused ? 'rejected' : 'committed', JSON.stringify(answer.error));
+      if (!refused) {
+        await visible(next);
+        if (scenario === 'save') await shot('next');
+        if (action === 'Dock') await page.keyboard.press('Meta+z');
+        else {
+          const undo = page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo' });
+          const [back] = await Promise.all([response(), phone ? undo.tap() : undo.click()]);
+          assert.equal(back.status, 'committed');
+          assert.equal(back.result.message_id, root);
+          if (action === 'Trash') assert.equal(back.result.trashed, false);
+          else assert.equal(back.result.through, null);
+        }
+      }
+      if (!(base && action === 'Trash' && !refused)) await visible(root);
+      result.restored = await center.getAttribute('data-dossier') === root;
+      if (scenario === 'save') await shot('undo');
+      assert.deepEqual(writes, !refused && action !== 'Dock' ? [root, root] : [root]);
+      assert.deepEqual(faults, []);
+    } catch (error) {
+      console.error(topic, error.message, await page.evaluate(() => window.trace && JSON.stringify(window.trace).slice(0, 380)));
+      await shot('error');
+      throw error;
+    } finally { gate.resolve(); await page.close(); }
+  }
+  for (const width of [390, 1280]) for (const look of ['black', 'paper']) {
+    for (const action of ['Dock', 'Archive', 'Trash']) {
+      await run(width, look, action, 'save');
+      if (base) continue;
+      if (action !== 'Dock') await run(width, look, action, 'refuse');
+      await run(width, look, action, 'reduce');
+    }
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await writeFile(join(out, 'results.json'), JSON.stringify(results, null, 2));
+  assert.equal((await exit).code, 0, errors());
+}

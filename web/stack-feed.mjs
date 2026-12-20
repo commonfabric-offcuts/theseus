@@ -2952,16 +2952,16 @@ export class StackFeed {
     if (position?.root_id !== root || position.trashed || stack.archivedProjection) return null;
     const item = this.trashChoice(stack, position);
     const through = this.observedThrough(root, position.at.messages);
-    return () => {
+    return center => {
       const latest = this.stackFor(root);
       const now = latest && positionOf(latest);
       if (now?.root_id !== root || now.trashed || latest.archivedProjection ||
           now.trash_revision !== item.acts.trash_revision) return false;
       // A busy or interrupted attempt can still commit on replay. Wait
       // for the final callback that also owns the Undo notice.
-      return new Promise(settle => {
-        if (!this.setTrash(item, true, { through, settle })) settle(false);
-      });
+      let settle;
+      const saving = new Promise(resolve => { settle = resolve; });
+      return this.setTrash(item, true, { through, center, settle }) && saving;
     };
   }
 

@@ -117,7 +117,12 @@ The same rule applies when a live update removes the dossier you are
 reading. You can still choose a kept archive in Dossiers. Undo can return
 you to that choice.
 
-Before a swipe to the Dock, the next dossier is laid out off screen. On
+In One Dossier, swipe to close, hold ⌘ to archive, or hold ⇧⌘ to move the
+dossier to Trash. All three start from the position of the dragged card.
+Trash flies to the lower corner, since its row leaves the Dock. Undo and
+a refused write restore the original dossier unless you chose another.
+
+Before a swipe, the next dossier is laid out off screen. On
 release, a copy leaves from the drag position and follows a fixed path for
 440 ms. The prepared dossier fades in beneath it. If the next dossier is
 still loading, the copy leaves on time and the new dossier fades in when
