@@ -77,6 +77,7 @@ async function setup(page, { retryEmpty = false, pdfHistory = false, longHistory
     const member = { actor_id: actor, kind: 'hosted', name: 'Builder' };
     const state = Object.assign(Object.create(TeamPage.prototype), {
       doc: document, grid: document.querySelector('#grid'), cards, answer: { owner_id: 'reader', items: [member] }, buttons: new Map(),
+      filterBar: document.createElement('div'), createdHere: [], send: () => {}, current: () => true,
       filter: { id: 'everyone' }, retiredPage: { next: null }, note: document.createElement('p'),
       moreRetired: document.createElement('button'), filterButtons: Array.from({ length: 4 }, () => document.createElement('button')),
       canEdit: () => false, color: () => '',
@@ -296,6 +297,8 @@ try {
     await page.evaluate(() => fixture.refreshHeader());
     assert.equal(await page.evaluate(() => window.previousCard.isConnected), true);
     assert.ok(await isFocused(card), 'A focused deep-linked card keeps focus when the member state changes');
+    await page.keyboard.press('Tab');
+    assert.ok(await isFocused(page.getByRole('button', { name: 'Builder', exact: true })));
     await page.keyboard.press('Tab');
     assert.ok(await isFocused(page.getByRole('button', { name: 'Setup for Builder', exact: true })));
   });

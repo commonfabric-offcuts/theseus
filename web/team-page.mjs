@@ -501,10 +501,10 @@ export class TeamPage {
     const color = this.agentColors?.color(agent.id) ?? this.arrival.color;
     const card = [...this.grid.children].find(card => card.dataset.teamActor === agent.id);
     if (!card) return;
-    card.dataset.creationArrival = '';
-    card.tabIndex = -1;
+    if (card.dataset.creationArrival !== '') card.dataset.creationArrival = '';
+    if (!card.hasAttribute('tabindex') || card.tabIndex !== -1) card.tabIndex = -1;
     const badge = card.querySelector('.agent-creation-arrived') ?? el(this.doc, 'p', 'agent-creation-arrived');
-    badge.textContent = words;
+    if (badge.textContent !== words) badge.textContent = words;
     for (const family of AGENT_PALETTE) card.classList.toggle(`agent-${family}`, family === color);
     if (!badge.isConnected) card.firstElementChild.after(badge);
   }
@@ -773,6 +773,9 @@ export class TeamPage {
     this.moreRetired.hidden = !retired || page.next === null;
     this.moreRetired.disabled = page.loading;
     if (focused && active !== this.doc.activeElement) {
+      // A child such as the wait panel may already have focused its
+      // replacement control during the repaint.
+      if (this.grid.contains(this.doc.activeElement)) return;
       if (this.draft?.footer.contains(active)) {
         active.focus({ preventScroll: true });
         return;

@@ -119,6 +119,18 @@ try {
     return { ...stats, updated: builder().querySelector('.agent-card-waits-title').textContent.endsWith(String(value.count)),
       retainedLatest: latest.isConnected, retainedWait: open.isConnected };
   });
+  results.waitFocus = await page.evaluate(() => {
+    const { builder, page, actor } = window.probe;
+    // The fixture also has Asks you, which normally hides the compact
+    // wait. Exercise the visible fallback as it appears before Asks loads.
+    builder().querySelector('.agent-card-messages').remove();
+    const open = () => builder().querySelector('.agent-card-wait-open');
+    open().focus();
+    const focused = document.activeElement === open();
+    page.waitSummary(actor).first.dossier_title = 'Revised wait title';
+    page.paint();
+    return focused && open() === document.activeElement && open().textContent.includes('Revised wait title');
+  });
   await page.waitForLoadState('networkidle');
   await ready('/?team=w1');
   await page.locator('.team-agent-card[data-team-actor="agent-b"] .agent-card-hours').waitFor();
@@ -130,6 +142,13 @@ try {
       if (!await page.load()) throw Error('Team read failed');
       document.dispatchEvent(new Event('visibilitychange'));
     });
+  });
+  results.arrival = await page.evaluate(async () => {
+    const { page, observe } = window.probe;
+    page.arrival = { agent: { id: 'agent-b' }, words: 'Added to this team', onTeam: true,
+      color: page.color('agent-b') };
+    page.paint();
+    return observe(() => page.paint());
   });
   results.minute = await page.evaluate(async () => {
     const { cards, builder, observe, actor } = window.probe;
@@ -274,7 +293,7 @@ try {
   await page.waitForFunction(() => window.testTeam?.workspace === 'health-work');
   results.outcome = await page.evaluate(() => !window.testTeam.grid.querySelector('[data-team-actor=scribe]'));
   assert.deepEqual(errors, []);
-  for (const name of ['quiet', 'minute', 'hour', 'queue', 'pieces', 'action', 'reply', 'setup', 'topicWait']) {
+  for (const name of ['quiet', 'arrival', 'minute', 'hour', 'queue', 'pieces', 'action', 'reply', 'setup', 'topicWait']) {
     const value = results[name];
     assert.ok(value.cards > 0 && value.bars >= 12, name);
     assert.equal(value.kept, value.cards, name + ' kept all cards');
@@ -284,12 +303,14 @@ try {
     if (name !== 'minute') assert.equal(value.sibling, 0, name + ' sibling');
   }
   assert.equal(results.quiet.mutations, 0);
+  assert.equal(results.arrival.mutations, 0);
   assert.ok(results.minute.advanced && results.minute.calendarRead && results.minute.messagesRead && results.minute.topicsRead);
   assert.match(results.hour.label, /1 act$/);
   assert.ok(results.queue.updated && results.queueReturned);
   assert.equal(results.pieces.links, 2);
   assert.match(results.action.status, /Idle10 min/);
   assert.match(results.action.where, /New work.*Wrote 5 min ago/);
+  assert.ok(results.waitFocus);
   assert.ok(results.topicWait.updated && results.topicWait.retainedLatest && results.topicWait.retainedWait);
   assert.equal(results.reply.newest, 'A new reply arrived');
   assert.ok(results.reply.keptAsks && results.setup.retained && results.setup.count.startsWith('9 '));
