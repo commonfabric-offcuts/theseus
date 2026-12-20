@@ -39,27 +39,32 @@ try {
     const pulse = await control({ method: 'agent_pulse', topic_id, revision: 0, sender: agent,
       operation_id: crypto.randomUUID(), args: { headline: 'The west trail is open and repairs are underway on the east bridge.' } });
     assert.equal(pulse.status, 'committed');
-    const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1000 },
-      isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
-    page.setDefaultTimeout(8000);
     const faults = [], writes = [];
-    page.on('pageerror', error => faults.push(error.message));
+    const openPage = async () => {
+      const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1000 },
+        isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+      page.setDefaultTimeout(8000);
+      page.on('pageerror', error => faults.push(error.message));
+      await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+      return page;
+    };
+    const page = await openPage();
     page.on('request', request => {
       if (new URL(request.url()).pathname !== '/api/command') return;
       const { kind, args } = request.postDataJSON();
       if (kind === 'topic.pulse_cadence') writes.push(args.cadence);
     });
-    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     const url = origin + '/?topic=' + topic_id;
-    const card = page.locator((feed ? '#feed-wheelhouse' : '#messages') + ' .wh-topic');
+    const selector = (feed ? '#feed-wheelhouse' : '#messages') + ' .wh-topic';
+    const card = page.locator(selector);
     const line = card.locator('.wh-byline');
     const chip = line.locator('.wh-heartbeat');
     const menu = line.getByRole('menu', { name: 'Keep this summary current', exact: true });
     const press = button => phone ? button.tap() : button.click();
-    const shot = state => page.screenshot({ path: join(out, topic_id + '-' + state + '.png'), animations: 'disabled' });
+    const shot = (state, target = page) => target.screenshot({ path: join(out, topic_id + '-' + state + '.png'), animations: 'disabled' });
     async function checkLine(label) {
       await line.getByRole('button', { name: 'Summary updates · ' + label, exact: true }).waitFor();
-      assert.equal(await chip.innerText(), label);
+      assert.equal(await chip.locator('.wh-heartbeat-label').innerText(), label);
       assert.equal(await chip.locator('svg').isVisible(), false);
       const box = await line.evaluate(el => {
         const rect = selector => el.closest('.wh-topic').querySelector(selector).getBoundingClientRect();
@@ -89,12 +94,13 @@ try {
       assert.deepEqual(await menu.locator('small').allTextContents().then(words => words.slice(0, 3)), [
         'Only when someone presses Update now', 'Rewrites once something new has happened, at most hourly',
         'A fresh one at 7 AM, if anything moved']);
-      const margins = await menu.evaluate(el => {
+      const menuMargins = () => menu.evaluate(el => {
         const rect = el.getBoundingClientRect(), outer = el.closest('.wh-topic').getBoundingClientRect();
         const button = el.parentNode.querySelector('.wh-heartbeat').getBoundingClientRect();
         return [rect.left - outer.left, outer.right - rect.right, outer.bottom - rect.bottom,
           rect.top - button.bottom, el.clientWidth - el.scrollWidth, innerWidth - rect.right];
       });
+      const margins = await menuMargins();
       await shot('menu');
       assert.ok(margins.every(value => value >= -1), JSON.stringify(margins));
       await page.keyboard.press('Escape');
@@ -107,24 +113,47 @@ try {
         await checkLine(label);
       }
       await shot('after-activity');
+      await press(chip);
+      await menu.waitFor();
+      const afterMargins = await menuMargins();
+      await shot('after-menu');
+      assert.ok(afterMargins.every(value => value >= -1), JSON.stringify(afterMargins));
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
       assert.deepEqual(writes, ['morning', 'hand', 'after_activity']);
       assert.equal((await api.view('topic_pulse', { topic_id })).heartbeat.cadence, 'after_activity');
-      // The fixture viewer owns the outcome. Vary only the permission in the returned topic view.
-      await page.route('**/api/view*', async route => {
-        const { name, args } = route.request().postDataJSON();
-        if (name !== 'topic_pulse' || args.topic_id !== topic_id) return route.continue();
-        const response = await route.fetch(), body = await response.json();
-        body.heartbeat.can_change = false;
-        await route.fulfill({ response, json: body });
-      });
-      await page.goto(url);
-      await line.locator('.wh-cadence-label').waitFor();
-      assert.equal(await line.locator('.wh-cadence-label').innerText(), 'After activity · hourly');
-      assert.equal(await chip.count(), 0);
-      await shot('reader');
+      // Use fresh pages so navigation never cancels a live view read in the previous one.
+      for (const state of ['reader', 'archived']) {
+        const view = await openPage();
+        try {
+          if (state === 'reader') {
+            // The fixture viewer owns the outcome. Vary just the permission in the topic response.
+            await view.route('**/api/view*', async route => {
+              const { name, args } = route.request().postDataJSON();
+              if (name !== 'topic_pulse' || args.topic_id !== topic_id) return route.continue();
+              const response = await route.fetch(), body = await response.json();
+              body.heartbeat.can_change = false;
+              await route.fulfill({ response, json: body });
+            });
+          } else {
+            const archive = await control({ method: 'topic_state', topic_id, operation_id: crypto.randomUUID(),
+              args: { archived: true } });
+            assert.equal(archive.status, 'committed');
+          }
+          await view.goto(url);
+          const byline = view.locator(selector + ' .wh-byline');
+          await byline.locator('time').waitFor();
+          assert.equal(await byline.locator('.wh-heartbeat').count(), 0);
+          if (state === 'reader') {
+            assert.equal(await byline.locator('.wh-cadence-label').innerText(), 'After activity · hourly');
+            assert.ok(await byline.locator('.wh-update').isVisible());
+          } else assert.equal(await byline.locator('button, .wh-cadence-label').count(), 0);
+          await shot(state, view);
+        } finally { await view.close(); }
+      }
       assert.deepEqual(faults, []);
-      results.push({ topic_id, rest, margins, writes });
-      console.log(topic_id, JSON.stringify({ rest, margins, writes }));
+      results.push({ topic_id, rest, margins, afterMargins, writes });
+      console.log(topic_id, JSON.stringify({ rest, margins, afterMargins, writes }));
     } catch (error) {
       await shot('error');
       console.error(topic_id, faults, await card.allTextContents());

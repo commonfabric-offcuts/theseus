@@ -392,6 +392,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   font-weight: 500;
 }
 .wh-summary .wh-byline time { font: inherit; }
+/* Allow for a two-line headline and a wrapped schedule above the open menu. */
+.wh-topic:has(.wh-byline .wh-heartbeat-menu) { min-height: min(29rem, calc(65dvh + 10rem)); }
 .wh-first {
   position: relative;
   display: flex;
@@ -424,9 +426,10 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
 }
 .wh-topic .wh-update svg { width: 13px; height: 13px; }
 .wh-summary .wh-update { margin-inline-start: 5px; }
+.wh-byline .wh-heartbeat { font: inherit; }
 .wh-first .wh-update { color: var(--ink); font-weight: 650; }
-.wh-topic .wh-heartbeat-menu { inset-inline: min(12rem, max(0px, 100% - 268px)) auto; }
-.wh-byline .wh-heartbeat-menu { inset-inline-start: min(7rem, max(0px, 100% - 268px)); }
+.wh-first .wh-heartbeat-menu { inset-inline: min(12rem, max(0px, 100% - 268px)) auto; }
+.wh-byline .wh-heartbeat-menu { inset-inline: min(7rem, max(0px, 100% - 268px)) auto; }
 .wh-topic .wh-heartbeat svg { display: none; }
 .wh-topic .wh-heartbeat-label { display: inline; }
 .wh-topic :is(.wh-update, .wh-heartbeat)[aria-disabled="false"]:hover { background: var(--row-hover); color: var(--ink); }
