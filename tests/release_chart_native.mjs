@@ -138,7 +138,7 @@ try {
       if (terminal && chartMode !== 'day-waiting') {
         if (phone) await page.locator('#rail-open').tap();
         await page.getByRole('group', { name: 'Type', exact: true }).getByRole('button', { name: 'Terminal' }).click();
-        if (phone) await page.locator('#rail-backdrop').tap({ position: { x: width - 10, y: 490 } });
+        if (phone) await page.locator('#rail-close').tap();
         assert.equal(await page.locator('html').getAttribute('data-type'), 'terminal');
       }
       if (chartMode === 'lead-split') {
