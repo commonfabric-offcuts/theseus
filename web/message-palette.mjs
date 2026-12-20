@@ -58,6 +58,7 @@ export function cardPaletteParts(items, { reader = false } = {}) {
       pick(['Quote selection', 'Withdraw question']),
     ] : [
       groupRows(pick(['open-reader']), [open]),
+      pick(['keep-dossier']),
       groupRows(pick(['File to wiki…', 'pin-message', ...quote.choices.keys(), 'split']), [quote]),
       pick(['Show full message', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
     ],
