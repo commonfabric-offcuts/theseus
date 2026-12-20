@@ -1,3 +1,4 @@
+import { KnowledgeShelf } from '../web/knowledge-shelf.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { RailReadOrder } from '../web/rail-read-order.mjs';
@@ -330,20 +331,10 @@ test('Knowledge Files honors All opened after Files returns while Pages is still
     return { topic_id: topic.id, items: rows([1]), next_cursor: null };
   };
   await rail.reload();
-  const details = rail.doc.createElement('details'), body = rail.doc.createElement('div');
-  const sum = rail.doc.createElement('span'), rows = rail.doc.createElement('div');
-  sum.textContent = '4';
-  rows.className = 'things-thumbs';
-  for (const image of rail.lastFound.images) {
-    const tile = rail.doc.createElement('a');
-    tile.textContent = image.attachment.id;
-    rows.append(tile);
-  }
-  body.append(rows);
-  details.append(sum, body);
-  rail.paintResourceMore('images', { details, body, sum }, rail.lastFound);
-  const all = body.querySelector('.knowledge-resource-more');
-  assert.equal(all.textContent, 'All 4 ›');
+  // The mixed shelf can be expanded for pages or links even with four files.
+  const shelf = Object.assign(Object.create(KnowledgeShelf.prototype), {
+    rail, fileCount: rail.lastFound.filesCount, next: rail.lastFound.imagesNext, paint() {},
+  });
 
   topic.version = 2;
   const refresh = rail.reload();
@@ -352,8 +343,8 @@ test('Knowledge Files honors All opened after Files returns while Pages is still
   assert.deepEqual(calls.filter(([version]) => version === 2), [
     [2, 'topic_tools', null], [2, 'memory_items', null], [2, 'topic_files', null], [2, 'memory_items', 1],
   ]);
-  all.click();
-  assert.equal(all.getAttribute('aria-expanded'), 'true');
+  shelf.toggleAll();
+  assert.equal(shelf.expanded, true);
   release.resolve();
   await refresh;
   assert.deepEqual(rail.lastFound.images.map(row => row.cursor[0]), [1000, 999, 998, 1]);
@@ -393,11 +384,9 @@ test('Knowledge Files restores focus when a refresh shortens the list during pag
   rail.doc.body = {};
   rail.doc.activeElement = button;
   const fallback = { focus() { rail.doc.activeElement = fallback; } };
-  rail.sections = new Map([['images', {
-    details: { hasAttribute: () => false },
-    body: { querySelectorAll: () => assert.fail('A collapsed shelf has no visible appended row'),
-      querySelector: selector => selector === '.knowledge-resource-more' ? fallback : null },
-  }]]);
+  rail.knowledgeShelf = Object.assign(Object.create(KnowledgeShelf.prototype), {
+    files: shortShelf, older: { hidden: true }, more: fallback,
+  });
   rail.paint = function (found) {
     this.lastFound = found;
     button.isConnected = false;
@@ -653,4 +642,17 @@ test('259 a late More tags page cannot displace a new tag page or its selected s
   assert.equal(selected.getAttribute('aria-checked'), 'true');
   selected.onclick();
   assert.deepEqual([...panel.controls.keys()], ['garden']);
+});
+
+test('Knowledge discards the last Notebook and its write permission on a refused read', async () => {
+  const { rail } = knowledgeFilesFixture();
+  rail.readNotebook = async () => ({ items: [{ id: 'note' }], reader_may_write: true });
+  await rail.reload();
+  assert.equal(rail.lastFound.notebook[0].id, 'note');
+  assert.equal(rail.lastFound.notebookMayWrite, true);
+  rail.readNotebook = async () => { throw Object.assign(Error('Denied'), { code: 'FORBIDDEN' }); };
+  await rail.reload();
+  assert.equal(rail.lastFound.notebook, null);
+  assert.equal(rail.lastFound.notebookMayWrite, false);
+  assert.equal(rail.lastFound.images.length, 24);
 });

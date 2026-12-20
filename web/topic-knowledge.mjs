@@ -4,6 +4,7 @@ import { notTaken, NOT_TAKEN } from './api.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { messageOf } from './links.mjs';
 import { openMessageMenu } from './message-menu.mjs';
+import { KnowledgeShelf } from './knowledge-shelf.mjs';
 import { pinTile } from './pin-tile.mjs';
 import { replaceChanged } from './replace-changed.mjs';
 import { searchExcerpt } from './search-excerpt.mjs';
@@ -201,20 +202,18 @@ export class TopicKnowledge {
     this.allFacts.append(this.node('b', '', 'All facts'), this.allCount);
     this.home.append(homeHead, this.homeSearch.root, this.wikis);
     const materials = this.node('section', 'knowledge-materials');
-    const materialsHead = this.node('div', 'knowledge-materials-head');
+    const materialsHead = this.materialsHead = this.node('div', 'knowledge-materials-head');
     const materialsTitle = this.node('h2', 'knowledge-small-caps', 'Notes, files and links');
     materialsTitle.id = 'knowledge-materials-title';
     materials.setAttribute('aria-labelledby', materialsTitle.id);
-    materialsHead.append(materialsTitle, this.node('span', '', 'what the wikis are built from'));
+    materialsHead.append(materialsTitle);
     this.resources = this.node('div', 'knowledge-resources');
     this.resourceStatus = this.node('div', 'knowledge-resource-status');
     materials.append(materialsHead, this.resources, this.resourceStatus);
     this.home.append(materials, this.allFacts);
     if (outcome) this.outcomeSections = new OutcomeKnowledgeSections(this, outcome);
     this.home.append(section);
-    // Wait for the wikis before choosing cards or facts, so the page doesn't show one and then the other.
-    this.home.dataset.view = 'opening';
-    this.factsBack.hidden = true;
+    this.paintHomeView();
     host.replaceChildren(this.home);
     this.phone = this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)');
     host.hidden = false;
@@ -324,7 +323,7 @@ export class TopicKnowledge {
     }
   }
 
-  // A topic with a wiki opens on its cards. All facts is one press away, and any link to a fact opens it.
+  // Every home starts on the shelves. A direct fact link can still open the list.
   showFacts(open, focus = true) {
     this.factsOpen = open;
     this.paintHomeView();
@@ -333,10 +332,7 @@ export class TopicKnowledge {
   }
 
   paintHomeView() {
-    const hasWikis = this.outcome || this.wikiRows.childElementCount > 0;
-    this.home.dataset.hasWikis = String(hasWikis);
-    this.home.dataset.view = this.factsOpen || !hasWikis ? 'facts' : 'cards';
-    this.factsBack.hidden = !hasWikis;
+    this.home.dataset.view = this.factsOpen ? 'facts' : 'cards';
   }
 
   paintTell(answer) {
@@ -348,6 +344,10 @@ export class TopicKnowledge {
     this.tell.hidden = !this.keeper || !canTell || this.keeper.id === this.wikiWriting?.bootstrap?.actor;
     const words = this.keeper ? '✦ Tell ' + this.keeper.name + '…' : '';
     if (this.tell.textContent !== words) this.tell.textContent = words;
+  }
+
+  mountShelf(rail, expanded) {
+    return this.shelf = new KnowledgeShelf(this, rail, expanded);
   }
 
   wikiCard(open, wiki, mark) {
@@ -365,8 +365,13 @@ export class TopicKnowledge {
     const byline = this.node('span', 'topic-wiki-keeper');
     if (learns) byline.append(this.node('span', 'topic-wiki-purpose', 'Learns'), ' · ');
     byline.append(wiki.keeper?.name ?? 'no keeper yet');
-    meta.append(byline);
-    if (wiki.fact_count != null) meta.append(this.node('span', 'topic-wiki-count', ' · ' + pluralFacts(wiki.fact_count)));
+    const credit = this.node('span', 'topic-wiki-credit');
+    credit.append(byline);
+    meta.append(credit);
+    if (wiki.fact_count != null) {
+      credit.append(' ·');
+      meta.append(this.node('span', 'topic-wiki-count', ' ' + pluralFacts(wiki.fact_count)));
+    }
     meta.id = 'topic-wiki-meta-' + wiki.id;
     open.setAttribute('aria-label', wiki.name + (learns ? ' Learns' : ''));
     open.setAttribute('aria-describedby', meta.id);
@@ -477,8 +482,8 @@ export class TopicKnowledge {
     if (this.factCount == null) return;
     this.summary.textContent = pluralFacts(this.factCount) + (this.wikiCount == null ? '' :
       ' · ' + count(this.wikiCount) + (this.wikiCount === 1 ? ' wiki' : ' wikis'));
-    this.allCount.textContent = '· ' + count(this.factCount) + (this.outcome ? '' : ' · by subject') +
-      (this.unplaced ? ' · ' + count(this.unplaced) + ' not in a wiki yet' : '') + ' ›';
+    this.allCount.textContent = '· ' + count(this.factCount) + (this.outcome || !this.factCount && !this.wikiCount ? '' : ' · by subject') +
+      (this.unplaced && (this.outcome || this.wikiCount) ? ' · ' + count(this.unplaced) + ' not in a wiki yet' : '') + ' ›';
   }
 
   async newWiki(from = null, { restoring = false } = {}) {
