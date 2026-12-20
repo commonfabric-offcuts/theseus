@@ -1,4 +1,5 @@
 import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { lineText } from './lines.mjs';
 import { notebookActionEnvelope } from './notebook-writing.mjs';
 import { NotebookStart, sent } from './quick-create.mjs';
 import { linkURL } from './workspace-links.mjs';
@@ -63,10 +64,10 @@ export class KnowledgePaste {
       try {
         if (!this.available(handles)) throw Error('Knowledge is now read-only.');
         await undo();
-      } catch (error) { this.notice(handles, error.message, null, 'trouble'); }
+      } catch (error) { this.notice(handles, error, null, 'trouble'); }
     });
     let dismiss;
-    dismiss = showDossierUndo(doc, words, run, undefined, 'Undo', {
+    dismiss = showDossierUndo(doc, lineText(words), run, undefined, 'Undo', {
       tone, preserveFocus: true, removed: () => signal.removeEventListener('abort', dismiss),
     });
     signal.addEventListener('abort', dismiss, { once: true });
@@ -102,7 +103,7 @@ export class KnowledgePaste {
       } else {
         await this.createPage(handles, data);
       }
-    } catch (error) { this.notice(handles, error.message, null, 'trouble'); }
+    } catch (error) { this.notice(handles, error, null, 'trouble'); }
   }
 
   async createPage(handles, { title, body }) {

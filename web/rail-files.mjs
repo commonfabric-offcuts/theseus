@@ -218,13 +218,13 @@ export class RailFiles {
         batch.feedback?.(null, result.message_id);
       }
     } catch (error) {
-      if (!signal.aborted) batch.error = error.message;
+      if (!signal.aborted) {
+        batch.error = error.message;
+        if (ownsBatch() && showingTopic()) batch.feedback?.(error);
+      }
     } finally {
       batch.running = false;
-      if (ownsBatch() && showingTopic()) {
-        this.paint();
-        if (batch.error) batch.feedback?.(batch.error);
-      }
+      if (ownsBatch() && showingTopic()) this.paint();
     }
   }
 }
