@@ -2535,7 +2535,10 @@ test('an outcome\'s owner changes its team on the outcome page; the owner cannot
   pickerApi(other, { workspace: { owner_id: 'tony' } });
   await other.initialize();
   assert.equal(walk(other.get('team-people')).find(node => node.className === 'people-add').hidden, true);
-  assert.equal(walk(other.get('team-people')).some(node => node.textContent === '+ Add'), true, 'a member can open Coordinator; team management and Invite keep their existing rights');
+  assert.equal(walk(other.get('team-people')).some(node => node.textContent === '+ Add'), false,
+    'a member has no management opener after the coordinator picker moves to the cards');
+  assert.equal(other.get('team-heading').href, '?team=w1', 'a member can reach the team cards from the outcome');
+  assert.equal(other.runObservation('teamInvite.opener.hidden'), true, 'Invite keeps its existing rights');
   assert.deepEqual([f.get('outcome-purpose').hidden, other.get('outcome-purpose').hidden], [false, true], 'its owner sets the purpose in place; a member reads it');
 
   // Its coordinator organises it beside the owner, so they set the purpose too.
