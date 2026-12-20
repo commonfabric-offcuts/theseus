@@ -121,7 +121,7 @@ export class PencilConversation {
     }
   }
 
-  async send(draft, { target = this.pending?.target, addressing = {} } = {}) {
+  async send(draft, { target = this.pending?.target, addressing = {}, historyScope = null } = {}) {
     if (this.sending || this.checking || this.result || !target && (this.loading || !this.destination && !this.pending)) return null;
     this.sending = true;
     this.words = 'Sending…';
@@ -149,7 +149,7 @@ export class PencilConversation {
               pencil_draft: { id: draft.id, generation: draft.generation, revision: draft.revision } } : {}) },
           args: { body, attachments, quotes, ...(target ? addressing : {}) },
         };
-        this.remember({ request, writing, ...(target ? { target } : {}) });
+        this.remember({ request, writing, ...(target ? { target } : {}), ...(historyScope ? { historyScope } : {}) });
       }
       const { request } = dispatched = this.pending;
       const answer = await sent(this.api, request, () => { uncertain = true; }, AGAIN);
