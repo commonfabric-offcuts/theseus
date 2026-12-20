@@ -87,11 +87,14 @@ the usual marks and waits. Follow restores the global counts immediately.
 ## The topic page
 
 - **The light.** The message under the pointer lights, as a passage lights in
-  the Reader, and a bar sits over its top corner: 👍, ✅ and 🚫 when it asks you
-  for a go-ahead, Reply, and ⋯, the message's menu (Copy Link, Mark read or
-  unread; docs/links.md; in the Reader also Start a topic from this and Add to
-  pipeline, as a sheet from the bottom on a phone), which a right-click on the
-  message also opens. The bar is only as wide as its buttons (one taking more
+  the Reader. Its floating bar offers ✅ and 🚫 for a go-ahead, Ask for
+  update when available, Pin to top and ⋯. A reply pins or unpins directly.
+  An opening offers Whole dossier and Cover card. The pin stays pressed
+  while either is pinned. Only the opening of a thread with replies gets
+  a Close shortcut on the bar. Where available, Close or Put away is also
+  in ⋯ on standalone cards and replies. Right-click opens the message menu
+  where the pointer is (docs/links.md). On a phone the menu opens as a
+  sheet from the bottom. The bar is only as wide as its buttons (one taking more
   than half its card, as on a phone, sits flush with the card's end), and never
   wider than the window less 8px each side. The ⋯ menu offers Open in Reader
   and Show full message where available. The bar keeps clear of
@@ -111,7 +114,7 @@ the usual marks and waits. Follow restores the global counts immediately.
   the card to open the inline reply. Escape and × fold it and keep drafts.
   A closed draft shows as Draft and the add panel offers Clear reply.
   In Single Dossier the centered card’s pill and strip offer the same
-  pencil and Edit action as the bar when you can edit your message.
+  pencil and Edit action as ⋯ when you can edit your message.
   R still replies. The pill keeps its width and holds its label under
   the pointer. If Edit becomes unavailable, pressing it replies.
   Reply on the opening message brings the existing docked sheet into
@@ -140,8 +143,8 @@ the usual marks and waits. Follow restores the global counts immediately.
   card's own words (`web/feed-passages.mjs`), so nothing on the card, and
   nothing stored, changes for it; the keys lighting a message light no
   passage of it, and a passage lights only where Return would quote it: the
-  focus moving where Return does something else (the message's ☆, its bar's
-  👍, Reply and ⋯, writing, a pop-up, the Reader) puts the light out, as in
+  focus moving where Return does something else (the message's ☆, Pin,
+  ⋯, Reply, writing, a pop-up, the Reader) puts the light out, as in
   the Reader, and back on the card the pointer resting on the words lights a
   passage again.
 

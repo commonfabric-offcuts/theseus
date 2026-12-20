@@ -224,7 +224,7 @@ message's words opens here as well.
 ## A message's menu
 
 Every message on the topic page has a ⋯ button on its bar, the one bar that
-shows over a lit message (docs/interaction.md), beside 👍 and Reply. It opens a
+shows over a lit message (docs/interaction.md), beside Pin when available. It opens a
 short menu, and a right-click anywhere on a message (its card, or a folded
 message's line) opens the same menu where the pointer is; on a link or a
 selection the browser's own menu stays. On a phone a tap lights the message

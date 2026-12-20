@@ -5172,7 +5172,8 @@ function openTopicDossierMenu(item, anchor, first = [], at = null, closeFloating
     }
     choices.push(...dossierDestinations(target, closeFloating));
   }
-  return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), label: 'This dossier', sheet: true, fit: true });
+  return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), label: 'This dossier',
+    showRename: anchor === menu?.buttons?.more, sheet: true, fit: true });
 }
 
 // The topic's feed and its Team, drawn or not, with any other
@@ -7170,6 +7171,9 @@ function openMessageMore(item, more, anchor = more, at = null) {
   clearVisitNew(item.id);
   const copy = menu?.copyChoice?.(item, { say: anchor === more ? more : null });
   const choices = sharedMessageMenuItems(item, { say: more, anchor, messageOnly: true });
+  const keep = menu?.keepChoice?.(item);
+  if (keep) choices.push({ key: 'keep-dossier', label: keep.putAway ? 'Put away · stays in Dossiers' : 'Close · stays in Dossiers',
+    glyph: 'close', keys: '⌘→', act: () => menu?.keepChoice?.(item)?.act() });
   if (copy) choices.push(copy);
   return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), card: true, label: 'This message', sheet: true, fit: true });
 }
@@ -11850,12 +11854,17 @@ async function initialize() {
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
   menu = new MessageMenu({ host: $('messages'), feedTop: readingFeedTop, nameOf: displayActor, cardLayer: messageWindows?.layer, acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
+    pinChoices: (item, card) => topicUnavailable ? [] : cardMenuActs(item, stackFeed?.pinItems?.(item) ?? [], card),
     keepChoice: item => {
       if (topicUnavailable || item.topic_id !== topic?.id || holdCardReplyRestores) return null;
       const feed = stackFeed, stack = feed?.stackFor(item.id);
-      if (stack && singleDossier?.enabled && singleDossier.root === stack.dossier)
-        return { putAway: true, act: () => feed.putDossierAway(stack.dossier) };
-      return feed?.canKeepDossier(stack) ? { act: () => feed.keepDossier(stack) } : null;
+      if (!stack) return null;
+      // Even a standalone Ask has a root id and an automatic cover.
+      // Count the dossier's earlier pages as well as its visible replies.
+      const head = item.id === stack.dossier && Boolean(stack.replies.length || feed.earlierReplies?.(stack.dossier));
+      if (singleDossier?.enabled && singleDossier.root === stack.dossier)
+        return { head, putAway: true, act: () => feed.putDossierAway(stack.dossier) };
+      return feed.canKeepDossier(stack) ? { head, act: () => feed.keepDossier(stack) } : null;
     },
     canPopOut: item => messageWindows?.canPop(item),
     popOut: id => messageWindows?.popOut(id),
@@ -11889,7 +11898,10 @@ async function initialize() {
       });
     },
     answer: (item, answer) => act(reactions.answer(item, answer, cardSaid('message.answer', item, { answer }, 'reaction:' + item.id))),
-    more: openMessageMore, copy: copyMessage,
+    // A bare card has no separate dossier tab. Keep its byline menu on the
+    // visible button so closing it restores focus to the same place.
+    more: (item, anchor) => menu.bylineTools(menu.lit) ? openTopicDossierMenu(item, anchor) : openMessageMore(item, anchor),
+    copy: copyMessage,
     expand: (card, item) => cardScroll.expand(card, item),
     // The reaction row's Show all uses the same whole-message action as ⋯.
     clipped: (card, item) => Boolean(cardScroll?.clipped(card, item)),
@@ -12298,6 +12310,7 @@ async function initialize() {
     });
     const pins = topicPins, view = singleDossier;
     stackFeed.pinItems = item => pins.menuItems(item);
+    pins.pinsChanged = () => { if (current() && menu?.lit) menu.paintBar(); };
     readThrough.pinsShown = () => pins.readShown();
     readThrough.pinsChanged = () => pins.schedule();
     void initialWriting.then(() => {

@@ -6550,18 +6550,18 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('890 Build2
     } finally { f.runObservation('messageEdit?.writing.close()'); }
   }
 });
-test('890 Build2 a late outcome_light answer removes the stale pencil when its shared Edit recheck refuses', async () => {
+test('890 Build2 a late outcome_light answer blocks Edit when its shared recheck refuses', async () => {
   const light = defer();
   const x = await editClick890({ beforeInitialize(f) {
     const read = f.api.view; f.api.view = (name, args, options) => name === 'outcome_light' ? light.promise : read(name, args, options);
   } }), { f } = x, menu = f.runObservation('menu');
   try {
-    menu.lit = x.card; menu.paintBar(); assert.equal(menu.buttons.edit.hidden, false);
+    menu.lit = x.card; menu.paintBar(); assert.ok(menu.editChoice(x.item, x.card));
     light.resolve({ instance_id: 'fixture', lead: { kind: 'reached' } }); await settle();
     assert.equal(f.runObservation('outcomeReached'), true, 'actual background read changed shared rights');
-    assert.equal(menu.buttons.edit.hidden, false, 'no background repaint: this is the stale control');
-    await menu.buttons.edit.onclick(); await settle();
-    assert.equal(x.edits.length, 0); assert.equal(menu.buttons.edit.hidden, true, 'the rejected stale press repaints the bar');
+    await menu.act('edit'); await settle();
+    assert.equal(x.edits.length, 0); assert.equal(x.cardEdits.length, 0);
+    assert.ok(!menu.editChoice(x.item, x.card));
   } finally { light.resolve({ instance_id: 'fixture' }); }
 });
 

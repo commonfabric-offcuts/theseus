@@ -255,8 +255,9 @@
   padding-inline-end:calc((var(--byline-tools) + var(--byline-thumb)) * var(--byline-tool-width) + .35rem);
 }
 @media (min-width:761px) and (pointer:fine) {
-  .reply-stack[data-unframed=true]:is(:hover,:focus-within,:has(>.lit),:has(>.stack-tools [aria-expanded=true])) {
-    --byline-tools:4;
+  .reply-stack[data-unframed=true]:is(:hover,:focus-within):not(:has(>.lit)),
+  .reply-stack[data-unframed=true]:has(>.stack-tools [data-tool=menu]:is(:focus,[aria-expanded=true])) {
+    --byline-tools:3;
   }
   .reply-stack[data-unframed=true]:has(> .stack-tools > [data-tool=thumb]) { --byline-thumb:1; }
 }
@@ -273,7 +274,10 @@
   height:2.25rem;
   gap:.15rem;
 }
-/* A standalone card borrows the stack controls for its byline. */
+/* The lit standalone card borrows More from its byline. Close stays in
+   that menu. Keep its anchor available for focus and an open menu. */
+.reply-stack[data-unframed=true] > .stack-tools > [data-tool=keep],
+.reply-stack[data-unframed=true]:has(>.lit) > .stack-tools > [data-tool=menu]:not(:focus,[aria-expanded=true]) { display:none; }
 #messages > .reply-stack[data-unframed=true]:has(.message-card[data-card-edit]) > .stack-tools { display:none; }
 .reply-stack[data-unframed=true]:not(:hover,:focus-within,:has(>.lit)) > .stack-tools > :not([data-tool=reply],[data-tool=menu]) { display:none; }
 .reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb] .reaction-ungiven-emoji { filter:grayscale(1) brightness(.65); }

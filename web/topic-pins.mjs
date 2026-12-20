@@ -55,6 +55,7 @@ export class TopicPins {
     this.host.hidden = true;
     this.host.replaceChildren();
     this.rows.clear();
+    this.pinsChanged?.();
   }
 
   schedule() {
@@ -109,6 +110,7 @@ export class TopicPins {
       for (const [key, row] of this.rows) if (!next.has(key)) { this.close(row); row.host.remove(); }
       this.rows = next;
       this.paint();
+      this.pinsChanged?.();
       for (const row of next.values()) if (row.open && row.refreshPanel) {
         row.refreshPanel = false;
         const opened = row.open;
