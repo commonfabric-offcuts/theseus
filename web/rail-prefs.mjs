@@ -110,7 +110,10 @@ export function railPrefs(doc) {
   const detail = doc.createElement('span');
   detail.className = 'health-detail sr-only';
   detail.textContent = health.textContent.slice('Health'.length);
-  health.replaceChildren('Health', detail);
+  const name = doc.createElement('span');
+  name.className = 'health-name';
+  name.textContent = 'Health';
+  health.replaceChildren(name, detail);
 
   const notify = panel.querySelector('#notify');
   notify.setAttribute('aria-label', notify.textContent);

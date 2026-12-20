@@ -184,8 +184,9 @@
   .settings-sidebar h2 { font-size: 1.28rem; }
   .settings-search input { min-height: 2.5rem; font-size: 1rem; }
   #settings-dialog nav :is(button,a) { border-radius: 0; border-bottom: 1px solid var(--line); padding-right: 1.9rem; position: relative; }
-  #settings-dialog nav :is(button,a)::after { content: "›"; position: absolute; right: .55rem; color: var(--muted); }
-  #settings-dialog nav .health-link.red::after { content: ""; right: 1.9rem; }
+  /* Health keeps its own ::after for the alert alongside the chevron. */
+  #settings-dialog nav :is(button, #settings-people, .health-name)::after { content: "›"; position: absolute; right: .55rem; color: var(--muted); }
+  #settings-dialog nav .health-link.red::after { position: absolute; right: 1.9rem; }
   #settings-dialog nav .health-link.red { padding-right: 2.7rem; }
   #settings-dialog nav .health-link.red .rail-hotkeycap { margin-left: auto; }
   #settings-dialog nav [aria-current] { font-weight: inherit; background: transparent; }

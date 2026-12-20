@@ -113,7 +113,11 @@ async function exercise(page, origin, control, run) {
     }), ['7px', '7px', true]);
   }
   assert.ok(await panel.locator('#settings-people').isVisible());
-  if (phone) await shot('list');
+  if (phone) {
+    const arrow = await panel.locator('#health-link .health-name').evaluate(el => getComputedStyle(el, '::after').content);
+    assert.match(arrow, /›/, 'the alert and the phone navigation chevron coexist');
+    await shot('list');
+  }
   const first = phone ? panel.locator('.settings-sidebar .settings-close') : search;
   await first.focus();
   await page.keyboard.press('Shift+Tab');
