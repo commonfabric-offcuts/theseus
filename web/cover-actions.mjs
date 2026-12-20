@@ -12,10 +12,13 @@ const displayedReplies = new WeakMap();
 // A pinned cover can show a reply that has no card in the loaded feed.
 // Only mounted result spans need to hear about edits. With a gap in the
 // changes cursor, recheck all of them.
-export function refreshRunReplies(root, id = null) {
+export function refreshRunReplies(root, changes = null) {
+  const ids = changes && new Set(changes.filter(item => ['edit', 'removal', 'withdrawal'].includes(item.resource_kind))
+    .map(item => item.resource_id));
+  if (ids?.size === 0) return;
   for (const host of root.querySelectorAll('.cover-action-reply')) {
     const entry = displayedReplies.get(host);
-    if (entry && (id === null || entry.id === id)) entry.reload();
+    if (entry && (!ids || ids.has(entry.id))) entry.reload();
   }
 }
 

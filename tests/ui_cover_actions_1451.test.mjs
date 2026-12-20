@@ -236,9 +236,10 @@ for (const outcome of ['done', 'failed']) {
     const { draw, doc } = setup(t, { knownReply: () => undefined,
       readReply: (ref, current) => new Promise(resolve => reads.push({ ref, current, resolve })) });
     const host = doc.byId('host'), result = completion(outcome, now), value = { runs: [result] };
+    const edit = { resource_kind: 'edit', resource_id: result.reply_message_id };
     const row = draw(value), why = row.querySelector('.cover-action-why');
     if (why) {
-      refreshRunReplies(host, result.reply_message_id);
+      refreshRunReplies(host, [edit]);
       assert.equal(reads.length, 0);
       why.focus();
       await press(why);
@@ -246,12 +247,12 @@ for (const outcome of ['done', 'failed']) {
     reads[0].resolve(source('The bridge is open.'));
     await Promise.resolve();
     assert.match(row.text, /The bridge is open/);
-    refreshRunReplies(host, 'm-other');
+    refreshRunReplies(host, [{ ...edit, resource_id: 'm-other' }, { ...edit, resource_kind: 'reaction' }]);
     assert.equal(draw(value, 8), row);
     assert.equal(reads.length, 1);
-    refreshRunReplies(host, result.reply_message_id);
+    refreshRunReplies(host, [edit, edit]);
     assert.doesNotMatch(row.text, /The bridge is open/);
-    refreshRunReplies(host, result.reply_message_id);
+    refreshRunReplies(host, [edit]);
     assert.equal(draw(value, 9), row);
     assert.deepEqual(reads.map(r => r.ref), Array(3).fill(result.reply_source));
     assert.equal(reads[1].current(), false);
@@ -266,7 +267,7 @@ for (const outcome of ['done', 'failed']) {
       assert.equal(why.getAttribute('aria-expanded'), 'true');
       await press(why);
     } else draw({ runs: [] }, 10);
-    refreshRunReplies(host, result.reply_message_id);
+    refreshRunReplies(host, [edit]);
     assert.equal(reads.length, 3);
   });
 }

@@ -10300,10 +10300,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (topicKnowledge?.wikiFrame?.documents?.visible()) freshness.invalidate('wiki_documents', seq);
       if (topicKnowledge?.wikiFrame?.pagePhotos) freshness.invalidate('wiki_photos', seq);
     },
-    messageChange: (id, seq) => {
-      shell.messageEdited(id, seq);
-      refreshRunReplies(document, id);
-    },
+    messageChange: (id, seq) => shell.messageEdited(id, seq),
     fileWorkspaceChange: (id, seq) => {
       shell.fileWorkspaceChanged(id, seq);
       if (topicKnowledge?.wikiFrame?.documents?.visible()) freshness.invalidate('wiki_documents', seq);
@@ -10317,6 +10314,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       // Edits, retractions, moves and personal marks come through the reader's
       // checkpoint, independently of changes to the topic itself.
       if (topicPins) for (const item of items) topicPins.changed(item);
+      refreshRunReplies(document, items);
       if (singleDossier?.workflow) for (const item of items) {
         if (item.resource_kind === 'steady_dossier_order' && item.resource_id === bootstrap.actor &&
             item.version > (singleDossier.preference?.revision ?? -1)) freshness.invalidate('dossier_view', item.version);
