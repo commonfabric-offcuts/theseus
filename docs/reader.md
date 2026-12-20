@@ -222,9 +222,12 @@ In, adopting a saved version, its access checked) is no move: the composer,
 an open panel, the focus and the place in the message stay as they were, so
 a phone's keyboard or panel stays up. Writing left in one message's reply is
 kept when the Reader moves to the next, and the notice says "Your reply to
-the last one is kept". Quoting keeps your place: the quote lands at the
-end of the reply with the cursor after it, as it always has, and the message
-does not move, so the words quoted stay where they were on screen and the
+the last one is kept". With the reply focused, hovering over a source
+passage lights it while you type. Plain Return quotes the lit passage at
+the caret, replacing any selected writing. The light clears after quoting,
+when the pointer leaves the message, or when you press Escape. Shift-Return
+adds a new line. With focus outside the reply, quotes append at the end.
+Quoting keeps your place so the words stay where they were on screen and the
 topic page behind the Reader stays where it was. What is kept in sight is the
 words quoted, as much of them as showed, not the whole passage they are in: a
 code block, a table, a quote or a list item is one passage, and an agent's
