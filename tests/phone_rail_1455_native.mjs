@@ -9,7 +9,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [output, engine, side = 'src'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['control', 'src'].includes(side));
-const build = pencilBuild(['rail-drawer.mjs', 'rail-dense.css', 'aim.css']);
+const build = pencilBuild(['rail-drawer.mjs', 'rail-dense.css', 'aim.css', 'look-touch.css']);
 const driver = await import(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -124,6 +124,23 @@ try {
       assert.deepEqual(initial.scrolling, ['hidden', 'auto', 'contain', 'pan-y pinch-zoom']);
       if (phone) assert.equal(initial.pageOverflow, 0);
       assert.equal(initial.viewport[0], width);
+      // Paper's docked rail is transparent. An open drawer floats over content
+      // and must use the opaque page ground in both light and dark schemes.
+      if (side === 'src') assert.match(initial.background, /^rgb\(/);
+      if (look === 'paper') {
+        const ground = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+        if (side === 'src') assert.equal(initial.background, await ground());
+        await page.emulateMedia({ colorScheme: 'dark' });
+        await settle();
+        record.darkBackground = (await rail.evaluate(geometry)).background;
+        if (side === 'src') {
+          assert.equal(record.darkBackground, await ground());
+          assert.notEqual(record.darkBackground, initial.background);
+          assert.match(record.darkBackground, /^rgb\(/);
+        }
+        await page.emulateMedia({ colorScheme: 'light' });
+        await settle();
+      }
       assert.equal(initial.backdrop, !full);
       assert.equal(initial.edge, full ? 'rail' : 'rail-backdrop');
       if (full) {

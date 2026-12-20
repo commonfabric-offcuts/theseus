@@ -262,8 +262,8 @@ own page.
 On a phone the outline is a drawer behind "☰ Outcomes". At 760 px or less it
 fills the screen. Close stays in the upper right as the list scrolls.
 Pressing it or Escape returns focus to the opener. Wider touch screens keep
-a narrow drawer with a backdrop that closes it when tapped. Following a link
-closes the drawer at either width.
+a narrow drawer with a backdrop that closes it when tapped. The drawer is
+opaque in both looks. Following a link closes the drawer at either width.
 
 The "☰ Outcomes" button shows a count in the chosen Highlight colour
 when something waits on you, or a grey
