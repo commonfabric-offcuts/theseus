@@ -6,7 +6,7 @@ People and agents who work in a topic say where it stands, so the person
 running an outcome can see at a glance what is moving, what waits on them,
 what is ready for their review and what is finished. Renaming a topic and
 archiving it, which takes it out of the outcome's list without changing
-where it stands, stay with the outcome's owner and the topic's creator.
+where it stands, are reserved for topic managers (contract.manages_topic).
 
 A topic waits on someone for either of two reasons, kept on one row per
 topic and person in topic_waiting: someone said so (`said`, the topic's
@@ -18,7 +18,7 @@ lives while either reason holds; its order time is the state's time while
 it is said, else the ask's.
 """
 
-from .contract import LIMITS, READABLE, Refusal, organises, _body, _identifier, _json, _prefix, _revision
+from .contract import LIMITS, READABLE, Refusal, manages_topic, _body, _identifier, _json, _prefix, _revision
 from .delivery import _now_ms
 from .for_you_checks import pending_checks
 from .whispers import VISIBLE, redact_topic
@@ -187,14 +187,14 @@ class TopicState:
         keep = "keep_note" in args
         if keep and (args["keep_note"] is not True or "note" in args or "state" not in args):
             raise Refusal("INVALID_ARGUMENT", "keep_note is true, with a state and without a note")
-        manager = organises(topic, actor) or actor == topic["creator_id"]
+        manager = manages_topic(db, topic, actor)
         if "title" in args and not manager:
-            raise Refusal("FORBIDDEN", "Only the outcome's owner or coordinator, or the topic's creator, can rename it")
+            raise Refusal("FORBIDDEN", "Only a topic manager can rename it")
         if "archived" in args and not manager:
-            raise Refusal("FORBIDDEN", "Only the outcome's owner or coordinator, or the topic's creator, can archive it")
-        if args.keys() & {"state", "note", "waiting_on"} and not self._may_say(db, topic, actor):
-            raise Refusal("FORBIDDEN", "Only the topic's participants, those who have written in it, its creator or the outcome's owner or coordinator "
-                          "can say where it stands; you can say where a topic stands once you have written in it")
+            raise Refusal("FORBIDDEN", "Only a topic manager can archive it")
+        if args.keys() & {"state", "note", "waiting_on"} and not self._may_say(db, topic, actor, manager=manager):
+            raise Refusal("FORBIDDEN", "Topic managers and participants can say where a topic stands. "
+                          "You can also say where it stands once you have written in it.")
         return self._set_topic_state(db, topic, actor, args, operation_id=envelope["operation_id"])
 
     def _set_topic_state(self, db, topic, actor, args, *, operation_id=None):
@@ -320,14 +320,15 @@ class TopicState:
                              (source["message_id"],)).fetchone()
         return message, self._close_question(db, actor or message["author_id"], topic, message, "resolved")
 
-    def _may_say(self, db, topic, actor):
-        """Whether actor, who can read topic, may say where it stands: its creator,
-        whoever organises the outcome, its participants and whoever has written in it.
+    def _may_say(self, db, topic, actor, *, manager=None):
+        """Managers, participants and writers can say where the topic stands.
         Having written grants no participation, so it wakes no one."""
+        if manager is None:
+            manager = manages_topic(db, topic, actor)
         # Every message's author has a reply horizon in its topic: each publish
         # writes one, version 16 made one for every earlier author, version 18
         # keeps them, and nothing else writes them.
-        return organises(topic, actor) or actor == topic["creator_id"] or bool(db.execute(
+        return manager or bool(db.execute(
             "SELECT 1 FROM topic_participants WHERE topic_id=?1 AND actor_id=?2 AND active=1 "
             "UNION ALL SELECT 1 FROM reply_horizons WHERE topic_id=?1 AND actor_id=?2", (topic["id"], actor)).fetchone())
 

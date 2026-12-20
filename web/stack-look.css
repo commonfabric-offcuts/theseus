@@ -273,6 +273,8 @@
   height:2.25rem;
   gap:.15rem;
 }
+/* A standalone card borrows the stack controls for its byline. */
+#messages > .reply-stack[data-unframed=true]:has(.message-card[data-card-edit]) > .stack-tools { display:none; }
 .reply-stack[data-unframed=true]:not(:hover,:focus-within,:has(>.lit)) > .stack-tools > :not([data-tool=reply],[data-tool=menu]) { display:none; }
 .reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb] .reaction-ungiven-emoji { filter:grayscale(1) brightness(.65); }
 .reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb][aria-pressed=true] .reaction-ungiven-emoji { filter:none; }
