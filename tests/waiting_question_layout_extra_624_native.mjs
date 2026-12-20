@@ -65,10 +65,10 @@ try {
   await question.waitFor();
   assert.equal(await isDeferred(), true);
   await question.press('e');
-  const field = entry.locator('.message-edit-in-card textarea');
+  const field = entry.locator('.message-edit-in-card .message-edit-field');
   await field.waitFor();
   assert.equal(await field.evaluate(input => input === document.activeElement), true);
-  assert.ok((await field.inputValue()).endsWith(ending), 'Edit opens the whole deferred question');
+  assert.ok((await field.evaluate(el => el.value)).endsWith(ending), 'Edit opens the whole deferred question');
   await field.press('Escape');
   await field.waitFor({ state: 'detached' });
   assert.equal(await dossier.locator('.stack-answer-waiting').isVisible(), true);

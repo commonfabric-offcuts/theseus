@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { SingleDossierView } from '../web/single-dossier.mjs';
@@ -109,13 +110,14 @@ test('a dropped early summary retries after the list, an active read keeps its u
 test('a confirmed empty read-only opening needs no retry when the list arrives', async () => {
   for (const listFirst of [false, true]) {
     let reads = 0;
-    const heading = {};
-    const host = { isConnected: true, firstChild: heading, childNodes: [heading],
+    const heading = {}, ownerDocument = miniDocument();
+    let summary;
+    const host = { isConnected: true, ownerDocument, after(card) { summary = card; }, firstChild: heading, childNodes: [heading],
       replaceChildren(...children) { this.childNodes = children; this.firstChild = children[0]; } };
     const wheelhouse = new TopicWheelhouse({ bootstrap: { authority: {} }, topicId: 'trail',
       current: () => true, authority: () => ({ authority_id: 'test', authority_epoch: 1 }),
       context: () => ({ readOnly: true }),
-      read: async () => { reads++; return { topic_id: 'trail', pulse: null }; },
+      read: async () => { reads++; return { topic_id: 'trail', pulse: null, asks: [] }; },
     });
     wheelhouse.show(host, host, { opening: true });
     if (!listFirst) await new Promise(resolve => setImmediate(resolve));
@@ -123,6 +125,8 @@ test('a confirmed empty read-only opening needs no retry when the list arrives',
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(reads, 1);
     assert.equal(wheelhouse.visit.pending, false);
+    assert.match(summary.text, /No summary of this topic yet.*All clear/);
+    assert.equal(summary.querySelector('button'), null);
   }
 });
 
