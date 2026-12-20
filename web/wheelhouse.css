@@ -1,21 +1,6 @@
-/* Keep the regular caught-up page intact when no Wheelhouse is showing. */
-#messages > .one-dossier-caught-up:has(+ .wheelhouse) {
-  min-block-size: 0;
-  padding-block: 2.75rem .875rem;
-}
-#messages > .one-dossier-caught-up[data-all-caught-up]:has(+ .wheelhouse) {
-  padding-block: 0;
-  > h2 {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
-#messages[data-notices-page] > .wheelhouse,
-#topic-target:has(~ #messages:not([hidden], [data-notices-page]) > .wheelhouse .wh-heading) { display: none; }
+/* The ordinary caught-up controls remain a fallback if the read fails. */
+#messages > .one-dossier-caught-up:has(+ .wh-topic),
+#messages[data-notices-page] > .wheelhouse { display: none; }
 
 .wheelhouse {
   --wh-start: color-mix(in srgb, var(--accent) 13%, var(--panel));
@@ -241,8 +226,8 @@
   line-height: 1.25;
   text-decoration: none;
 }
-.wh-actions .ask-choice-suffix { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-.wheelhouse .wh-actions :is(.wh-open, .ask-choice-chip[data-default], .cover-answer[data-answer=yes]):not([data-result=other]) {
+.wheelhouse:not(.wh-topic) .wh-actions .ask-choice-suffix { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.wheelhouse:not(.wh-topic) .wh-actions :is(.wh-open, .ask-choice-chip[data-default], .cover-answer[data-answer=yes]):not([data-result=other]) {
   background: var(--ink);
   border-color: var(--ink);
   color: var(--paper);
@@ -371,53 +356,201 @@
 
 /* The three-bar Feed owns this slot above private Pins. */
 #feed-wheelhouse:empty,
-body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden], [data-notices-page], [data-single-dossier-view]))) #feed-wheelhouse,
-body:not([data-topic-agents], [data-topic-knowledge]) #topic-target:has(~ #feed-wheelhouse :is(.wh-heading, .wh-mini.wh-word)):has(~ #messages:not([hidden], [data-notices-page], [data-single-dossier-view])) { display: none; }
-#feed-wheelhouse { margin-block: 1.5rem; }
-#feed-wheelhouse .wh-top { flex-wrap: wrap; row-gap: 3px; }
-.wh-controls { display: flex; flex: none; align-items: center; gap: inherit; margin-inline-start: auto; }
-.wh-controls:has(.wh-toggle) { gap: 8px; }
-.wh-compact { padding: 14px 18px 12px; }
-.wh-compact .wh-byline { margin: 0; }
-.wh-summary { display: grid; grid-template-columns: minmax(0, 1fr) min(34%, 230px); gap: 16px; align-items: end; }
-.wh-summary .wh-headline { margin: 8px 0 2px; font-size: 1.125rem; text-wrap: pretty; }
-.wh-summary svg { display: block; width: 100%; height: 54px; }
-.wh-minis { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.wh-mini {
+body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden], [data-notices-page], [data-single-dossier-view]))) #feed-wheelhouse { display: none; }
+
+/* Topic summaries share the question controls with the outcome card. */
+.wheelhouse.wh-topic {
+  padding: 1rem 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.wh-topic::before { content: none; }
+.wh-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(30%, 230px);
+  gap: 1rem;
+  align-items: center;
+}
+.wh-summary .wh-headline {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 0;
+  font-size: 1.125rem;
+  text-wrap: pretty;
+  letter-spacing: -.025em;
+}
+.wh-summary > svg { display: block; width: 100%; height: 48px; }
+.wh-summary .wh-byline {
+  position: relative;
+  margin: 0;
+  font-size: .6875rem;
+  line-height: 1.5;
+  font-weight: 500;
+}
+.wh-summary .wh-byline time { font: inherit; }
+/* Allow for a two-line headline and a wrapped schedule above the open menu. */
+.wh-topic:has(.wh-byline .wh-heartbeat-menu) { min-height: min(29rem, calc(65dvh + 10rem)); }
+.wh-first {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 .4rem;
+  align-items: center;
+  font-size: .75rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.wh-topic :is(.wh-update, .wh-heartbeat, .wh-show-all, .wh-more) {
+  margin: 0;
+  min-height: 0;
+  border: none;
+  padding: 0;
+  width: auto;
+  height: auto;
+  background: transparent;
+  color: var(--muted);
+  font-size: .75rem;
+}
+.wh-topic .wh-update, .wh-topic .wh-heartbeat {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 26px;
-  padding: 2px 10px;
-  border-radius: 8px;
-  font-size: .75rem;
-  border: 1px solid var(--wh-edge);
-  background: var(--wh-box);
+  justify-content: center;
+  gap: 3px;
+  min-width: 28px;
+  min-height: 28px;
+  vertical-align: middle;
 }
-.wh-mini.wh-word { text-decoration: none; }
-.wh-mini.wh-word:is(:hover, :focus-visible) { text-decoration: underline; }
-.wh-mini.wh-you, .wh-mini.wh-word:not([data-word="on_target"], [data-word="reached"]) {
-  background: var(--highlight-soft);
-  border-color: color-mix(in srgb, var(--highlight) 55%, var(--wh-edge));
-  color: var(--highlight-text);
-  font-weight: 600;
+.wh-topic .wh-update svg { width: 13px; height: 13px; }
+.wh-summary .wh-update { margin-inline-start: 5px; }
+.wh-byline .wh-heartbeat { font: inherit; }
+.wh-first .wh-update { color: var(--ink); font-weight: 650; }
+.wh-first .wh-heartbeat-menu { inset-inline: min(12rem, max(0px, 100% - 268px)) auto; }
+.wh-byline .wh-heartbeat-menu { inset-inline: min(7rem, max(0px, 100% - 268px)) auto; }
+.wh-topic .wh-heartbeat svg { display: none; }
+.wh-topic .wh-heartbeat-label { display: inline; }
+.wh-topic :is(.wh-update, .wh-heartbeat)[aria-disabled="false"]:hover { background: var(--row-hover); color: var(--ink); }
+.wh-topic .wh-status { margin: 2rem 0 1rem; font-size: 1rem; font-weight: 650; }
+.wh-status:not(.wh-clear)::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--highlight);
 }
-.wheelhouse .wh-toggle {
-  margin-inline-start: auto;
-  border: 0;
+.wh-topic .wh-clear { color: var(--muted); }
+.wh-clear > span { color: var(--accent); }
+.wh-topic .wh-waits { gap: .625rem; grid-template-columns: minmax(0, 1fr); }
+.wh-topic .wh-wait {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .6rem;
+  padding: .8rem .875rem;
+  border-radius: .75rem;
+  border-color: color-mix(in srgb, var(--highlight) 56%, var(--line));
+  background: color-mix(in srgb, var(--highlight) 6%, var(--panel));
+}
+.wh-topic .wh-question { font-size: 1rem; font-weight: 650; }
+.wh-topic .wh-actions { grid-column: 1; align-items: center; }
+/* Answer notices follow the visible group, which needs a measurable box. */
+.wh-topic .wh-actions :is(.ask-choice-group, .cover-answers) { inline-size: auto; max-inline-size: 100%; }
+.wheelhouse.wh-topic .wh-actions button, .wh-topic .wh-dossier {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: .25rem .625rem;
+  border: 1px solid transparent;
+  border-radius: 1.125rem;
   background: transparent;
-  padding: 4px 0;
-  font-size: .75rem;
-  font-weight: 600;
-  color: var(--accent);
+  color: var(--muted);
+  font: inherit;
+  font-size: .8125rem;
+  font-weight: 500;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-decoration: none;
 }
-.wh-toggle:hover { text-decoration: underline; }
-.wh-toggle[aria-busy] { cursor: progress; }
+.wheelhouse.wh-topic .wh-actions button[hidden] { display: none; }
+.wh-topic .wh-actions :is(.ask-choice-chip:not(.ask-choice-other), .cover-answer):not([data-result]) {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--line);
+}
+.wh-topic .wh-actions .ask-choice-other {
+  background: transparent;
+  color: var(--muted);
+  border-color: transparent;
+}
+.wh-topic .wh-actions .ask-choice-suffix { white-space: normal; }
+.wheelhouse.wh-topic .wh-actions button:not(:disabled):hover, .wh-topic .wh-dossier:hover {
+  color: var(--ink);
+  background: var(--row-hover);
+  border-color: var(--accent);
+}
+.wh-topic .wh-expanded { min-width: 0; font-size: .875rem; }
+.wh-topic .wh-explanation { white-space: pre-wrap; line-height: 1.5; }
+.wh-topic .wh-files { display: flex; flex-wrap: wrap; gap: .625rem; margin-block: .625rem; }
+.wh-topic .wh-files > span { display: inline-flex; max-width: 100%; }
+.wh-topic .wh-files img.image-thumb:not([hidden]) {
+  width: auto;
+  max-width: min(100%, 12rem);
+  height: auto;
+  max-height: 8rem;
+  object-fit: contain;
+  border-radius: .5rem;
+}
+.wh-topic .wh-dossier { margin-inline-start: -.625rem; }
+@media (max-width: 760px), (pointer: coarse) {
+  .wheelhouse.wh-topic .wh-actions button, .wh-topic .wh-dossier, .wh-topic .wh-wait .for-you-link {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+.wh-topic .wh-moving .wh-label { margin: 1.25rem 0 .375rem; }
+.wh-moving-row {
+  display: block;
+  position: relative;
+  padding: .45rem .5rem .45rem 2.125rem;
+  font-size: .875rem;
+  font-weight: 550;
+  color: var(--ink);
+  border-radius: 6px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  text-decoration: none;
+}
+.wh-moving-row[data-unread] { font-weight: 700; }
+.wh-moving-row[data-unread]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: .6875rem;
+  top: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.wh-moving-row:hover { background: var(--row-hover); }
+.wh-moving :is(.wh-show-all, .wh-more) {
+  display: block;
+  min-height: 44px;
+  margin-top: .5rem;
+  padding-inline: .375rem;
+}
+.wh-moving .wh-show-all { margin-inline-start: 1.5rem; color: var(--accent); font-weight: 650; }
+.wh-moving :is(.wh-show-all, .wh-more):hover { text-decoration: underline; }
 @container (max-width: 450px) {
-  /* Keep the schedule and update controls together above the metadata. */
-  #feed-wheelhouse .wh-top :is(.wh-byline, .wh-title) { order: 1; flex-basis: 100%; }
-  .wh-summary { gap: 10px; align-items: center; }
+  .wh-summary { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
   .wh-summary .wh-headline { font-size: 1rem; }
-  .wh-summary svg { height: 36px; }
-  .wh-summary svg path { vector-effect: non-scaling-stroke; stroke-width: 1.5; }
+  .wh-summary > svg { height: 36px; }
+  .wh-summary > svg path { vector-effect: non-scaling-stroke; stroke-width: 1.5; }
+  .wh-topic .wh-update, .wh-topic .wh-heartbeat { min-width: 44px; min-height: 44px; }
+  .wh-first { gap: 0 .25rem; }
+  .wh-moving-row { padding-block: .78rem; }
 }

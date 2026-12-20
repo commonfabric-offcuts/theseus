@@ -7,8 +7,9 @@ Only a changed agent cover write completes it. See docs/cover-refresh.md.
 """
 
 from .contract import Refusal
-from .cover_values import has_cover_words
+from .cover_values import action_definition, has_cover_words
 from .delivery import _now_ms
+from .operation_records import run_notice
 import uuid
 
 
@@ -83,7 +84,7 @@ class CoverRefresh:
             raise self._closed_refusal(db, actor, topic["workspace_id"], closed)
         if not is_cover:
             author = db.execute("SELECT kind,enabled FROM actors WHERE id=?", (message["author_id"],)).fetchone()
-            if author["kind"] != "agent" or message["author_id"] == actor:
+            if author["kind"] != "agent" or message["author_id"] == actor or run_notice(db, message["id"]):
                 raise Refusal("UPDATE_AUTHOR_REQUIRED", "Ask for update is only for another agent's message")
             if not author["enabled"]:
                 raise Refusal("UPDATE_AUTHOR_UNAVAILABLE", "This message's author is unavailable; the message is kept")
@@ -153,7 +154,8 @@ class CoverRefresh:
     def _cover_refreshed(self, db, actor, message, before, value, revision, version):
         def content(cover):
             payload = cover["payload"]
-            return dict(cover, payload={key: item for key, item in payload.items() if key != "done"} if payload else None)
+            return dict(cover, payload={key: item for key, item in payload.items() if key != "done"} if payload else None,
+                        actions=[action_definition(action) for action in cover.get("actions", ())])
         if content(before) == content(value):
             return version
         # Record writer separately so the owner's automatic Done never steals it.

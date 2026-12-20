@@ -38,18 +38,19 @@ test('Core and the page list the same kinds and render only approved labels', ()
   }
 });
 
-test('the shared cover puts payload first, folds ordered authored fields, and keeps the words and the delivery link', () => {
+test('the shared cover puts the payload after the open authored fields and keeps the words and the delivery link', () => {
   const cover = { ...base, owner_name: 'Tony', sections: fields, payload: proposal };
   const view = sheet(cover, { ...context, viewer: 'reader' });
   assert.match(view.children[1].className, /cover-heading/);
-  assert.match(view.children[2].className, /cover-payload/);
+  const body = view.querySelector('.cover-deep-body');
+  assert.ok(body.children.indexOf(view.querySelector('.cover-payload')) > body.children.indexOf(find(view, 'cover-field').at(-1)));
   assert.equal(find(view, 'cover-payload-acceptance')[0].text, 'Waiting for Tony');
   assert.equal(find(view, 'cover-src')[0].href, '?topic=t&message=m-delivery');
   assert.equal(coverSummary(cover, miniDocument()), 'How do we ship?');
   assert.deepEqual(find(view, 'cover-section-label').map(node => node.text), ['Why', 'What', 'Log']);
-  assert.equal(find(view, 'cover-section-peek')[0].text, 'For readers');
-  assert.equal(find(view, 'cover-section-peek')[1].text, 'Item, State · 1 row');
-  assert.deepEqual(find(view, 'cover-structured-section').map(node => node.open), [false, true, false]);
+  assert.equal(find(view, 'cover-section-peek').length, 0);
+  assert.deepEqual(find(view, 'cover-structured-section').map(node => node.tagName), ['DIV', 'DIV', 'DIV']);
+  assert.match(body.text, /For readers/);
   assert.equal(find(view, 'cover-state-pill')[0].text, 'Ready');
   assert.equal(find(view, 'md-table').length, 1);
   assert.match(copyOfCover(view)(), /^Payload: Cover preview.*\n\nHow do we ship\?/);
@@ -77,16 +78,19 @@ test('1386 a cover picture follows the kind and linked title for the owner and o
   }
 });
 
-test('field peeks summarize the first block in plain words', () => {
+test('Deep dive shows all field content without section peeks or counts', () => {
   const view = sheet({ ...base, sections: [
     { key: 'why', text: 'Preserve this sentence. The rest stays folded.' },
     { key: 'what', text: '- [x] Measure the path\n- [ ] Add the route\n- [ ] Print the guide\n- [x] Check the scale' },
     { key: 'how', text: '1. Check the legend\n2. Update the map' },
     { key: 'log', text: '- [x] Checked the scale\n- [x] Printed the guide' },
   ] });
-  assert.deepEqual(find(view, 'cover-section-peek').map(node => node.text), [
-    'Preserve this sentence.', '2 of 4 done · Add the route', 'Check the legend', '2 of 2 done',
-  ]);
+  assert.equal(find(view, 'cover-section-peek').length, 0);
+  assert.equal(find(view, 'cover-shape-progress').length, 0);
+  assert.match(view.text, /The rest stays folded/);
+  assert.match(view.text, /Add the route/);
+  assert.match(view.text, /Update the map/);
+  assert.match(view.text, /Printed the guide/);
 });
 
 test('a section-only cover uses the same plain peek in the closed row and Reader', () => {
@@ -151,9 +155,9 @@ test('908 designed cover leads and closed previews share the first sentence', ()
   const cover = { ...base, stands: 'The **map** is ready. The crew gets it next.' };
   const rendered = sheet(cover);
   const heading = rendered.querySelector('.cover-heading');
-  assert.equal(heading.querySelector('.cover-label').textContent, 'TL;DR');
+  assert.equal(heading.querySelector('.cover-label'), null);
   assert.equal(heading.querySelector('[data-cover-stands-title]').text, 'The map is ready.');
-  assert.equal(heading.querySelector('.cover-stands-body').text.trim(), 'The crew gets it next.');
+  assert.equal(rendered.querySelector('.cover-stands').text, 'The map is ready. The crew gets it next.');
   const doc = miniDocument();
   const create = doc.createElement;
   doc.createElement = tag => {
@@ -167,7 +171,7 @@ test('908 designed cover leads and closed previews share the first sentence', ()
   };
   assert.equal(coverPreview(doc, cover, context).querySelector('.stack-cover-lead').textContent, 'The map is ready.');
   assert.equal(coverSummary(cover, doc), 'The map is ready.');
-  assert.equal(sheet({ ...cover, birth: { nature: 'Research' } }).querySelector('.cover-heading').querySelector('.cover-label').textContent, 'Finding');
+  assert.equal(sheet({ ...cover, birth: { nature: 'Research' } }).querySelector('.cover-heading').querySelector('.cover-label'), null);
 });
 
 test('908 a long first sentence has a bounded preview and its full text on hover', () => {
@@ -181,10 +185,10 @@ test('908 a long first sentence has a bounded preview and its full text on hover
 
 });
 
-test('908 a settled cover supplies a lead and an unwritten cover shows the empty state', () => {
+test('1454 settled words stay in Deep dive and no status is invented for unwritten covers', () => {
   const empty = { ...base, stands: null };
   const settled = { ...empty, sections: [{ key: 'settled', text: 'The team chose the north route. The map is final.' }] };
-  assert.equal(sheet(empty).querySelector('.cover-lead-empty').textContent, 'not written yet');
-  assert.equal(sheet(settled).querySelector('.cover-lead-fallback').textContent, 'The team chose the north route.');
+  assert.equal(sheet(empty).querySelector('.cover-heading'), null);
+  assert.equal(sheet(settled).querySelector('.cover-heading'), null);
   assert.equal(coverSummary(settled, miniDocument()), 'The team chose the north route.');
 });

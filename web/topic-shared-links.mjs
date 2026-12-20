@@ -12,6 +12,7 @@ export class TopicSharedLinks {
     this.generation = 0;
     this.loaded = false;
     this.seenSnapshot = false;
+    this.pendingTargets = null;
     this.pending = null;
     this.armed = false;
     this.error = null;
@@ -24,10 +25,27 @@ export class TopicSharedLinks {
     return this.load();
   }
 
+  // Keep one baseline through overlapping gaps and transient retries. Capture
+  // empty views too, so we can distinguish them from views opened mid-read.
+  captureTargets() {
+    if (!this.seenSnapshot || this.pendingTargets) return;
+    this.pendingTargets = new WeakMap();
+    return { captureTargets: this.pendingTargets };
+  }
+
+  resetSnapshot() {
+    this.seenSnapshot = false;
+    this.pendingTargets = null;
+  }
+
   refresh({ clear = false } = {}) {
     this.generation++;
     this.loaded = false;
-    if (clear && this.rows.length) this.replace([]);
+    if (clear) {
+      if (!this.current()) this.resetSnapshot();
+      const options = this.captureTargets();
+      if (!this.replace([], options) && options) this.changed(options);
+    }
     return this.retry();
   }
 
@@ -53,18 +71,24 @@ export class TopicSharedLinks {
       if (rows && current()) {
         this.loaded = true;
         const recovered = this.error;
-        const animateFirst = this.seenSnapshot && !recovered;
+        const animateFirst = this.seenSnapshot && (!recovered || recovered.kind === 'retry');
         this.seenSnapshot = true;
         this.error = null;
-        const changed = this.replace(rows.filter(sharedLinkTarget), { animateFirst });
+        const pendingTargets = this.pendingTargets;
+        this.pendingTargets = null;
+        const changed = this.replace(rows.filter(sharedLinkTarget), { animateFirst, pendingTargets });
         if (recovered && !changed) this.changed();
       }
     }).catch(error => {
       if (!current()) return;
       const failure = readFailure(error);
       this.error = failure;
-      const cleared = ['authority', 'forbidden'].includes(failure.kind) && this.replace([]);
-      if (!cleared) this.changed();
+      if (['authority', 'forbidden'].includes(failure.kind)) {
+        this.resetSnapshot();
+        if (!this.replace([])) this.changed();
+      } else {
+        this.changed(failure.kind === 'retry' ? this.captureTargets() : undefined);
+      }
       if (failure.kind === 'retry' && this.attempts < 3) {
         this.retryTimer = setTimeout(() => {
           if (current()) this.load();

@@ -22,7 +22,7 @@
   }
   /* Leave 4px for the focus outline. Keep the drawer's safe-area insets
      when open and its zero padding when closed. */
-  .rail.open{padding-inline:max(.2rem,4px) .55rem}
+  .rail.open{--drawer-left:max(.2rem,4px);--drawer-right:.55rem}
   @media (min-width:761px){ .rail:not(.open){padding:1rem .55rem 1rem max(.2rem,4px)} }
   .rail .brand{margin:0 0 .7rem .35rem;gap:.25rem}
   .rail .wordmark{font-size:1.05rem}
@@ -315,7 +315,7 @@
       &:not([data-rail-w])[data-rails] :where(body[data-topic-knowledge]) .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr)}
     }
   }
-  .rail.open{padding-inline:.3rem .6rem}
+  .rail.open{--drawer-left:.3rem;--drawer-right:.6rem}
   @media (min-width:761px){ .rail:not(.open){padding:1.1rem .6rem 1rem .3rem} }
   .rail .wordmark{font-size:1.12rem}
   .ol-sums .chip{height:1.6rem;font-size:.78rem}

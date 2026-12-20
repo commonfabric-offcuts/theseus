@@ -9,7 +9,7 @@ fold under it as they always have.
 
 ## What a cover holds
 
-A cover holds its standing words, waits and payload. It can also hold ordered sections.
+A cover holds its standing words, waits and payload. It can also hold actions and ordered sections.
 
 - **Where it stands**: at most 32,000 characters, including line breaks (913). LF
   separates lines and stays a line break through command, storage and the
@@ -30,6 +30,16 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
   separate payload. The source still determines which message opens and
   whether the reader can thumb it. A new manual wait cannot explicitly link
   to the waiting reader’s own message. Send that reader an Ask instead.
+- **Actions**. A cover writer can replace the ordered list of up to four
+  actions with `aim-next cover ROOT --actions FILE`. The file contains a
+  [JSON array of definitions](agent-cli.md#cover-actions). For example,
+  `[{"id":"share","text":"Send the draft","owner":"agent-b","risky":"This emails the draft to everyone on the review list."}]`.
+  An action ID is unique on this cover and has up to 64 letters or digits
+  in ASCII, dots, hyphens or underscores, starting with a letter or digit.
+  The owner must be an enabled agent ID. The label (`text`, up to 80
+  characters) and optional warning (`risky`, up to 200) each take one
+  nonempty line. Omit the warning for a routine action.
+  Use `--no-actions` or an empty list to remove all actions.
 - **The payload**: a deliverable for the owner to accept, in at most 500
   characters, and the message of the dossier that delivered it. To close a
   dossier, use `--stands` or `--settled` with `--no-waits`. A payload may carry a link
@@ -44,7 +54,7 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
   The cover remembers the source and the selected media ID. Each reader
   gets `hero: {message_id, image}` only while that picture is still
   available to them on that message. Removing it does not select a
-  replacement. The picture opens from under the header. A matching payload
+  replacement. The picture opens from Deep dive. A matching payload
   picture appears there once, with the payload text and actions kept below.
 
 A cover with every field clear is no cover, and the page shows none.
@@ -184,21 +194,37 @@ latest authored text change within the last 40 revisions. A section with no
 recorded write in that window omits `at_ms` until it is written again.
 Status-only dossier lists skip this history lookup.
 
-The closed section row shows its authored time at the right. It
-uses the viewer's local time today and includes the date on earlier days.
-Opening the fold hides the time. Optional Settled appears after Where and
-before Log. The plain CLI
-shows the first nonempty line of each section. Use `aim-next --json cover ROOT`
-to read the full Markdown. The cover and its preview lead with the first
-sentence of Where it stands. An opening paragraph without sentence punctuation
-is the lead on its own. When the lead comes from a standalone list, More
-opens the original list with its quote ranges.
-Covers with a Settled section can use its summary when Where it stands is
-empty. The cover labels the lead TL;DR, or Finding for research. A first
-sentence longer than 160 characters ends in an ellipsis with its full text on
-hover. Opening the fold after a capped lead reveals the full sentence and
-the rest of the standing words in order. An empty lead
-reads “not written yet” and the existing refresh control requests an update.
+The Web cover shows the kind and stage above the first sentence of Where it
+stands. That sentence takes up to two lines. If the first paragraph has no
+sentence punctuation, it supplies the lead. The current step in How appears
+on one line beside **NOW**. Without a current step, the line is absent.
+Day covers keep their live release charts in view.
+
+The reader's open questions follow, oldest first. Each shows the author and
+time, the question, and its answers. **Reply…** opens the same composer as
+**Other…** on the original Ask. A preview awaiting your acceptance appears
+with your questions. A dot after the closed switch indicates changes to the
+hidden details and clears when you open it. The Ask field stays
+above **Deep dive**, immediately below the questions or the last status line.
+In the feed, **Pop out cover** and **More** sit beside the switch and appear
+on hover or keyboard focus even when the details are closed. Touch keeps
+**More** visible and omits the desktop pop-out. Refresh stays in the footer.
+
+**Deep dive** starts closed. Opening it reveals the keeper and next checkpoint,
+the full Where it stands, Done when, every written section in order, and the
+remaining cover material including any payload, hero and footer. Settled
+follows Where and precedes Log. Section headings have no individual switches,
+counts or timestamps. The device remembers the switch per reader and dossier.
+It leaves earlier section preferences untouched. Enter and Space operate the
+switch. Moving the dossier to another topic preserves the choice. When a
+question calls for answers in a table, **Choose in What ›** opens Deep dive,
+remembers that choice, and focuses the first answer. A direct jump to a
+preview awaiting acceptance lands above Ask without changing Deep dive.
+
+The plain CLI shows the first nonempty line of each section. Use
+`aim-next --json cover ROOT` to read the full Markdown. Short previews outside
+the sheet can still use Settled when Where it stands is empty and limit their
+lead to 160 characters.
 
 CLI cover and birth writes warn on stderr when the saved cover has neither
 standing words nor Settled. A refresh request also reports a missing lead.
@@ -304,7 +330,7 @@ adds an index from a cover's payload message to the cover, so the owner's 👍
 settles Done in the same transaction. Stepping back to 45 is refused
 once any cover was written, even one cleared since.
 
-The stored value is
+The base fields in the stored value are
 `{"stands": TEXT|null, "waiting": [{"text", "default", "message_id"?}…], "payload": null|{"text", "message_id", "seq", "link", "kind", "done_by", "done"}}`,
 where `done_by` is the owner's reply the writer named, or `null`, and `done` is
 `null` or `{"how": "thumb"|"word", "by", "at_ms"}`. A word's `done` also
@@ -315,15 +341,80 @@ carries the reply's `message_id` and `seq`.
 `stack.cover` names the dossier's first message as
 `target: {"message_id": "m-…"}`. It is fenced on
 `expected: {"cover_revision": N}`, and its `args` hold any of `stands`,
-`waiting`, `hero_from` and `payload`. A payload is `{"text", "message_id"}`, with `link`,
-`kind` and `done_by` as it has them. A field given as `null`, `""` or `[]` is cleared, and
-a field left out is kept. A message that is not the dossier's first now is
+`waiting`, `actions`, `hero_from` and `payload`. A payload is `{"text", "message_id"}`, with `link`,
+`kind` and `done_by` as it has them. Clear a field with its empty value. For actions, use `[]`.
+A field left out is kept. A message that is not the dossier's first now is
 refused with `STACK_CHANGED`. A late write is refused with
 `REVISION_CONFLICT`, and the refusal carries the current `cover_revision`.
 Writing the cover as it already stands records nothing and answers
 `changed: false`. An outcome that is archived or completed refuses the write,
 as it refuses every act ([targets.md](targets.md)). Whoever reads the topic
 can write its covers; agents are the ones expected to.
+
+The optional `actions` array replaces all definitions in the same cover
+act. Omitting it keeps the entire list. Core alone records `open` and
+`runs`. Supplying either field, even as `null` or `[]`, refuses the whole
+write. An ID keeps its state across edits and reordering. Removing an ID
+drops its state from the current cover. Reusing it later starts fresh.
+
+### Running a cover action
+
+`action.run` targets the dossier root (`message_id`), takes `action_id`
+and requires the `cover_revision` the reader saw. This binds a press to
+the exact definition, including any risk warning. Anyone who can say where
+the topic stands (`_may_say`) can run an action. This includes topic
+managers, invited human outcome members, participants and people or agents
+who have written in the topic. The CLI shows `risky` on the cover read.
+Check the warning before issuing `action.run`, which runs without a prompt.
+
+Core posts a generated reply, `<name> ran: <text>`, addressed to the
+owner agent as a Tell, even when the owner runs it. The normal whisper
+boundary still applies. An outside agent cannot record results, so Core
+refuses to dispatch to one. The reply and cover revision commit together.
+A Run notice leaves questions open and cannot be edited, removed or sent
+an update request. Core sets `open` to `{run_message_id, by, at_ms}`.
+Different actions can run concurrently. A second press on the same action
+at the current cover revision gets `ACTION_RUNNING` until 3,600,000 ms
+have elapsed. At one hour, **No result yet** means a new press can replace
+the open run. The original work may still finish. Core waits for an explicit
+result or another press.
+
+`action.result` targets the same root and takes `action_id`,
+`run_message_id`, `reply_message_id` and `outcome` (`done` or `failed`).
+Only the current action owner can record a result. The named message must
+be that agent's direct reply to that run, visible to the dossier's readers.
+See [handling a cover Run](agent-guide.md#handling-a-cover-run) for the
+reply and result commands.
+Core appends `{run_message_id, reply_message_id, reply_source, outcome, at_ms}`
+to `runs` in completion order and keeps the latest ten. The `reply_source`
+link (`{"kind": "message", "id": reply_message_id}`) projects the current
+summary and details without copying editable words onto the cover.
+A result clears only its own `open`. Core also remembers up to ten
+unanswered, superseded run IDs per action so a late reply can be recorded
+once without closing its replacement. Removing the action drops these IDs.
+
+Both commands return the root, action ID, run message ID and new cover
+revision. A run also returns its message receipt. Use the same operation
+ID to retry either command. Changes to run state preserve the content
+writer and any pending request for a cover update.
+
+`aim-next cover ROOT` lists the retained results newest first.
+
+On the Web cover, **Actions** appears below the reader’s waits and above
+**Ask**. Everyone who can read the cover sees the status. Readers who can
+write in the topic also see **Run**. For a risky action, **Run now?** shows
+the `risky` warning. Press **Run** again to confirm, or use **Cancel** or
+Escape to return to the original row.
+
+While the action is **Running**, another press cannot start a second run.
+After an hour without a result, **No result yet** appears and **Run** becomes
+available again. **Done** shows the first line of the owner’s reply for an
+hour, then returns to the owner, the last three marks in completion order
+and the age of the latest result. The newest mark opens its run. **Failed**
+keeps **Show why** available until the next run starts. It expands the
+reply in place. **Open the run** leads back to the notice.
+
+### Release charts and payloads
 
 The release chart writer can supply `chart_asks` alongside `stands`. Each
 entry names an item number, recipient actor ID and Ask message ID. Core keeps
@@ -366,8 +457,11 @@ refused reply until a checked reply lands there.
 ### Reading it
 
 Each message's `acts` (on `topic_messages` and `message_acts`) carry `cover`,
-null or `{"stands", "waiting", "payload", "by", "at_ms", "owner"}` with an optional
-`hero`, and `cover_revision`. `by` and `at_ms` say who wrote the cover last and when, and
+null or `{"stands", "waiting", "payload", "by", "at_ms", "owner"}` with optional
+`hero` and `actions`, and `cover_revision`. When present, `actions` gives each
+cover reader the ordered definitions with the current `open` (default
+`null`) and `runs` (default `[]`). Covers without actions omit the field.
+`by` and `at_ms` say who wrote the cover last and when, and
 `owner` is the outcome's owner, whose 👍 or named reply gives Done. A reader
 is told Done, not the `done_by` the writer named. Only the dossier's first
 message carries a cover in its acts.
@@ -404,7 +498,8 @@ tells everyone who reads the dossier, as any act about a message does.
 ## For agents
 
 `aim-next cover MESSAGE` prints the cover of the dossier MESSAGE is in. With
-`--stands`, `--waits TEXT --default TEXT`, `--hero-from MESSAGE`, `--no-hero`, `--payload TEXT --from MESSAGE`
+`--stands`, `--waits TEXT --default TEXT`, [`--actions FILE` or `--no-actions`](agent-cli.md#cover-actions),
+`--hero-from MESSAGE`, `--no-hero`, `--payload TEXT --from MESSAGE`
 (with `--link` and `--kind`), `--no-waits` or `--no-payload` it writes those
 fields ([agent-cli.md](agent-cli.md)). When to write the cover is in
 [agent-guide.md](agent-guide.md), "Keeping a dossier's cover".
@@ -427,8 +522,7 @@ maintenance instructions at the foot of the cover, beside the revision and
 refresh control. It names the keeper when one is recorded
 and explains when to refresh, how message edits relate to the cover and how the
 owner accepts a payload. The Maintenance prompt label reserves space for future
-readable guidance. Opening this fold uses the same reading preference as the
-other cover sections and only changes the reader's view.
+readable guidance. Opening this help affects only the current sheet.
 
 A dossier's cover is drawn first in the folder, directly under its name row
 and above the first message's card, both closed and open (`web/dossier-cover.mjs`).
@@ -470,13 +564,20 @@ The sheet shows:
   them in place. Each row opens the link by its title and the source message
   by its credit. The payload's own address appears once. Whispered sources
   carry a Whisper tag and follow their source's access;
-- the reader’s asks and previews to accept, gathered under **Waits on you**.
-  Waits on someone else keep that person’s name.
+- the reader’s questions and previews awaiting their acceptance above the
+  Ask field. Other payloads appear inside **Deep dive**. Waits on someone
+  else keep that person’s name.
 
 The feed and cover windows use the same reader-scoped `topic_links` data
 as the topic rail. This read follows the first card and serves every cover
-on the topic. Message changes refresh it. A narrow sheet moves the credit
-under the title and a touch row stays at least 44 pixels high.
+on the topic. The first snapshot is quiet. A new shared link after that,
+including the first link after an empty read, marks the closed switch on
+its dossier until opened. A gap in updates hides the links while they load
+again. If a read fails temporarily, the automatic retry compares the links
+with the last successful read. Restoring the same links leaves the switch
+quiet. A cover opened during a gap or retry gets its first snapshot quietly.
+Losing access clears that history. A narrow sheet moves the credit under
+the title and a touch row stays at least 44 pixels high.
 
 A message on its own takes no cover. If someone wrote one on it, its payload's
 pill and a "waits on" pill show under who wrote it. Only New shows no cover.
@@ -634,8 +735,7 @@ ends before the message does, a link opens the whole message.
 
 Choice cards show the first twelve authored Markdown lines, with paragraphs,
 lists and scrollable tables. A visible **Whole message** button above the
-choices expands a longer message in place. A cover without choices keeps its
-usual standing-words disclosure.
+choices expands a longer message in place.
 
 ## Answer beside a linked wait (782)
 The asked person sees the existing go-ahead choices beside the cover wait,
@@ -649,8 +749,8 @@ both the derived count index and the linked questions atomically.
 
 ## The reader’s waits (736)
 
-The cover groups the reader’s active asks and any preview they can accept
-after its standing words. Waits use the visible source message’s author,
+The cover groups the reader’s active asks above the Ask field. A preview
+awaiting acceptance appears with the payload. Waits use the visible source message’s author,
 send time, and sequence from the existing cover read. Source-free waits use
 the cover’s writer and time. The Now and Next strip contains only those
 authored rows. Waits for other readers keep their existing lines.
@@ -707,15 +807,13 @@ schema change.
 
 A choice made on the open cover appears in Decided after its receipt. On a
 fresh visit, answered choices stay beside the waits until the first cover
-write at least ten minutes after the answer. Older answers share a Decided
-disclosure, newest answer time first. It starts folded and uses the reader's
-saved disclosure preference. The folded row shows the
-count, the latest choice and its time. The open rows show the question,
+write at least ten minutes after the answer. Older answers appear in Decided inside
+Deep dive, newest answer time first. Rows show the question,
 chosen option, person and time on one line above 480 px. At 480 px or
 less the question has its own line, with the choice, person and time
 on the line below.
 
-The disclosure uses the cover's existing bounded choice history, which
+Decided uses the cover's existing bounded choice history, which
 keeps the latest eight recorded answers by answer time. A
 decision row quotes `decision.REPLY_ID` in the cover revision. Its exact
 source is the recorded question, a space, `→`, a space, and the chosen
@@ -731,10 +829,9 @@ dossier, matching cells show one set of choices per row. Cells with other
 words stay as written. A second press clears a pick. Reloading the page
 clears unsent picks.
 
-The reader's current Ask points to the section with the choices. The section
-opens by default while the Ask is open. The reader can keep it closed using
-the existing fold preference, and the heading shows how many rows accept a
-choice. Both the topic feed and Reader use the cover's existing data.
+The reader's current Ask points to the section with the choices inside
+Deep dive. An Ask leaves the reader's disclosure preference intact.
+Both the topic feed and Reader use the cover's existing data.
 In the Reader, a tall open choice section scrolls above the composer so the
 Send choices button remains reachable.
 
@@ -757,10 +854,9 @@ The same palette paints the full line height of cover prose and the full
 width of a lit table row. An authored passage under a mouse or trackpad
 can be copied with Command+C or quoted with Return from the feed or Reader.
 The quote opens the dossier root's inline reply and appends to its draft.
-Native selection and focused controls keep their keyboard actions. An open
-heading or **N more ›** button yields Return when the pointer lights the passage it
-reveals. Folded peeks offer Light for displayed words that map to a
-contiguous authored range.
+Native selection and focused controls keep their keyboard actions. The **N more ›** button yields Return when the pointer lights the passage it
+reveals. The Now line offers Light for words that map to a contiguous
+authored range in How.
 The same root and stored cover revision identify a quote from `done_when`
 or `section.<key>` as from stands, a payload, or a wait. Coordinates count
 Unicode code points in the authored field, including its Markdown.
