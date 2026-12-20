@@ -212,6 +212,8 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "[--why TEXT] [--what TEXT] [--how TEXT] [--when TEXT] [--who TEXT] [--where TEXT] [--settled TEXT] [--log TEXT] "
          "[--actions FILE | --no-actions] "
          "[--hero-from MESSAGE | --no-hero] [--payload TEXT --from MESSAGE [--link URL] [--kind answer|decision|preview|page|release] [--done-by MESSAGE]] [--no-payload] "
+         "| action.run ROOT ACTION --expected N [--operation ID] "
+         "| action.result ROOT ACTION RUN REPLY done|failed [--operation ID] "
          "| start OUTCOME --title TITLE [--with A,B] [--from MESSAGE [--seen T1,T2]] [--operation ID] [--attach FILE]... TEXT|- "
          "| pulse TOPIC --headline T [--move ROOT=WORDS]... --expected N [--operation ID] "
          "| outcome-pulse OUTCOME [--headline T --expected N [--move ROOT=WORDS]... [--operation ID]] "
@@ -3320,7 +3322,7 @@ def _agent_verb(options, stdin, stdout, stderr):
                     agent.fail(capability['error'])
                 if not capability.get('delegated_acts'):
                     return attempt('DELEGATION_DISABLED', 'Delegated commands are unavailable')
-            getattr(agent, "do_" + options.verb.replace("-", "_"))()
+            getattr(agent, "do_" + options.verb.replace("-", "_").replace(".", "_"))()
             agent.show_work_context()
             return agent.exit
         except BrokerFailure as error:

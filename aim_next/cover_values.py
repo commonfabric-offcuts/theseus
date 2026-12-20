@@ -147,6 +147,15 @@ def _actions(value):
     return actions
 
 
+def action_definition(action):
+    """Only these authored fields count towards cover refresh."""
+    return {key: action[key] for key in ("id", "text", "owner", "risky") if key in action}
+
+
+def shown_action(action):
+    return dict(action_definition(action), open=action.get("open"), runs=action.get("runs", []))
+
+
 def cover_actions(db, definitions, previous):
     """Check the new owners and carry forward only the run state for each retained ID."""
     by_id = {action["id"]: action for action in previous}
@@ -156,7 +165,10 @@ def cover_actions(db, definitions, previous):
                           (definition["owner"],)).fetchone():
             raise Refusal("INVALID_ARGUMENT", "Each cover action needs an enabled agent as owner")
         old = by_id.get(definition["id"], {})
-        actions.append(dict(definition, open=old.get("open"), runs=old.get("runs", [])))
+        action = dict(definition, open=old.get("open"), runs=old.get("runs", []))
+        if old.get("superseded"):
+            action["superseded"] = old["superseded"]
+        actions.append(action)
     return actions
 
 
@@ -435,7 +447,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
     cover = {"stands": value["stands"], "waiting": waiting,
              "payload": dict(payload) if payload is not None else None, "by": by, "at_ms": at_ms, "owner": owner}
     if value.get("actions"):
-        cover["actions"] = [{"open": None, "runs": [], **action} for action in value["actions"]]
+        cover["actions"] = [shown_action(action) for action in value["actions"]]
     if closed_asks:
         cover["closed_asks"] = closed_asks
     chart_asks, release_by_workspace = [], {}
