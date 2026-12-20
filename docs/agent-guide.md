@@ -39,10 +39,11 @@ Check **Ask before recording** with `aim-next wiki show WIKI`.
 - `Recording: the keeper records directly` means file sourced facts with
   steps 2 and 3, especially facts the owner stated or asked you to file.
 - `Recording: ask first` means offer even the owner's facts with
-  `know propose WIKI TOPIC` and leave Record to the person. Use this path
-  for a shared page that asks first and for offers requiring approval,
-  such as open questions or speculative suggestions. Include a source,
-  a reason and the placement. For `--message`, use the public message's topic
+  `know propose WIKI TOPIC`. Check the returned state. If it is `proposed`,
+  leave Record to the person. Verify any `current` fact on its page as in
+  step 3. Also use this path for a shared page that asks first or for offers
+  requiring approval, such as open questions or speculative suggestions.
+  Include a source, a reason and the placement. For `--message`, use the public message's topic
   in the Wiki's outcome for TOPIC. For a new page use `--new-page NAME --page-kind KIND`.
   Ask the person to rename or remove existing material.
 
@@ -92,7 +93,8 @@ For approval use `aim-next know propose WIKI TOPIC --note ITEM
 --quote QUOTE --subject SUBJECT --words WORDS --page PAGE --section SECTION
 --field FIELD --why REASON`. Use an exact passage that occurs once in the
 saved entry. The offer keeps that passage and Notebook revision as its
-source. Check the offers with `aim-next wiki proposed WIKI`.
+source. Check the returned state and use `aim-next wiki proposed WIKI`
+to review outstanding offers.
 Report the Wiki and its Contents to the person.
 
 See the [Wiki CLI reference](agent-cli.md#wiki-pages) for examples and options.

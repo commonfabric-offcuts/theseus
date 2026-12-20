@@ -233,8 +233,8 @@ class KnowledgeVerbs:
             wiki = self.view("knowledge_wiki", target)["wiki"]
             self.out.plain(f"{wiki['id']} · {wiki['name']} · {wiki['purpose']}")
             if wiki["approve_first"]:
-                self.out.plain(f"Recording: ask first · Offer with `know propose {wiki['id']} {wiki['topic_id']} …` "
-                               "and a person records the offer.")
+                self.out.plain(f"Recording: ask first · Offer with `know propose {wiki['id']} {wiki['topic_id']} …`. "
+                               "If proposed, a person records the offer.")
                 self.out.plain("For `--message`, use the source message's topic in this outcome.")
             else:
                 self.out.plain("Recording: the keeper records directly")

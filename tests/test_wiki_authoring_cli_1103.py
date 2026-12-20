@@ -48,7 +48,7 @@ class WikiAuthoringCLICase(AgentVerbCase):
         code, words, error = self.run_cli("wiki", "show", wiki)
         self.assertEqual(code, 0, error)
         self.assertIn("Recording: ask first", words.splitlines()[1])
-        self.assertIn("a person records", words.splitlines()[1])
+        self.assertIn("If proposed, a person records", words.splitlines()[1])
         self.assertNotIn("know add", words)
         self.assertIn(f"know propose {wiki} t1", words.splitlines()[1])
         code, output, error = self.run_cli("page", "new", "--wiki", wiki,
@@ -99,16 +99,18 @@ class WikiAuthoringCLICase(AgentVerbCase):
                                  (field, value, kind, ref))
         self.assertEqual(self.read("wiki", "proposed", wiki)["groups"], [])
 
-    def test_guide_offers_the_owners_fact_when_the_wiki_asks_first(self):
+    def test_guide_offers_an_agent_estimate_when_the_wiki_asks_first(self):
         wiki = self.make_wiki("--approve-first")
         page = self.owner_page(wiki)
-        words = "My Kestrel is from 1990."
-        message = self.committed(self.command("message.post", {"body": words}, {"topic_id": "t1"}))["message_id"]
+        words = "The frame details suggest 1990."
+        message = self.committed(self.command("message.post", {"body": words}, {"topic_id": "t1"},
+                                              actor="agent-a"))["message_id"]
         guide = self.read("wiki", "guide")["guide"]
         offer = self.guide_example(guide, "know propose WIKI TOPIC ", "--message MESSAGE")
         values = {"WIKI": wiki, "TOPIC": "t1", "MESSAGE": message, "SUBJECT": "Kestrel", "WORDS": words,
-                  "PAGE": page, "SECTION": "About", "FIELD": "Year", "REASON": "The owner supplied the year."}
+                  "PAGE": page, "SECTION": "About", "FIELD": "Year", "REASON": "The model year needs review."}
         fact = self.act(*(values.get(word, word) for word in offer))
+        self.assertEqual(fact["state"], "proposed")
         group, = self.read("wiki", "proposed", wiki)["groups"]
         self.assertEqual([entry["fact_id"] for entry in group["facts"]], [fact["fact_id"]])
         self.assertEqual(self.read("page", "show", page)["items"], [])
@@ -142,6 +144,7 @@ class WikiAuthoringCLICase(AgentVerbCase):
         for command in ("wiki create", "page new --wiki", "wiki contents", "know propose",
                         "note read", "Facts for the front page go on Home.", "Ask before recording",
                         "Recording: the keeper records directly", "Recording: ask first",
+                        "Check the returned state", "If it is proposed", "Verify any current fact",
                         "plain Ask", "Recorded", "page show PAGE",
                         "Put the one-sentence answer on the first line, details below.",
                         "On a concept page, file each claim in Evidence with `--field Strength --value Strong`, "

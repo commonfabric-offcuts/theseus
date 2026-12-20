@@ -105,8 +105,9 @@ records the fields for one option together and offers its own Undo.
 ## Ask before recording
 
 When a Wiki has **Ask before recording** enabled (`approve_first`), an agent
-makes a sourced offer with `aim-next know propose WIKI TOPIC` and the person
-decides whether to record it. Use `--new-page NAME --page-kind KIND` for a
+uses `aim-next know propose WIKI TOPIC` and checks the returned state.
+A person decides whether to record any offer still in Proposed.
+Use `--new-page NAME --page-kind KIND` for a
 page the offer needs and `--answers QUESTION` for an answer. Core applies the setting
 whenever any current Wiki containing the page asks first, including shared pages.
 
@@ -304,7 +305,7 @@ with its page links on the first line, for example
 
    **`Recording: ask first`**
 
-   Offer even owner-supplied facts and leave Record to the person.
+   Use `know propose` even when the owner supplied the fact.
    Also use this path when another Wiki sharing the page asks first or
    the offer needs approval, such as a speculative suggestion, an open
    question or an explicit request for review.
@@ -322,10 +323,11 @@ with its page links on the first line, for example
    question or `--answers QUESTION` for its answer. Sharing a page and field
    alone leaves the question open. Use `--aside REASON` for Set aside.
 
-   Check `aim-next wiki proposed WIKI` for outstanding offers. Never post a
-   plain Ask choice saying “Recorded” for a fact still in Proposed. Only say
-   it is recorded after `aim-next page show PAGE` confirms the fact and its
-   source on the intended page.
+   Check the state returned by `know propose`. If it is `proposed`, leave
+   Record to the person. Check outstanding offers with `aim-next wiki proposed WIKI`.
+   Never post a plain Ask choice saying “Recorded” for a fact still in Proposed.
+   For any `current` fact, verify the fact and its source on the intended page
+   with `aim-next page show PAGE` before saying it is recorded.
 5. At the end of a nightly pass, call `wiki ran WIKI --operation RUN-ID`
    to record when you finished. Use the saved operation to retry if the
    confirmation was lost.
@@ -359,8 +361,9 @@ dossiers. Follow step 4 of the Keeper runbook for Concept pages or Home.
 When direct recording is allowed, add, place and verify sourced facts,
 then link a current answer with `know link ANSWER --answers QUESTION`.
 When approval is required, offer the answer with `know propose` and
-`--answers QUESTION` and leave Record to the person. Propose new questions
-with a short reason for Frontier.
+`--answers QUESTION`. Check the returned state as in step 4. Propose new
+questions for Frontier with `--question` and a short reason. Omit the
+placement flags for Frontier questions.
 
 Use `wiki ran WIKI` at the end of the run. The runner schedules wakes
 for nightly and weekly Wikis at 3 AM Pacific. For the weekly digest, Ask in the Wiki

@@ -16,18 +16,21 @@ Recording: the keeper records directly
   This includes facts the owner stated or asked you to file. Cite their
   message and any source needed to support the claim.
 Recording: ask first
-  Ask before recording is on. Even for the owner's own facts, offer the
-  change and leave Record to the person. Use this path also for a shared
-  page that asks first or an offer requiring review, such as an open question.
+  Ask before recording is on. Use know propose even for facts the owner
+  supplied. Also use it for a shared page that asks first or an offer
+  requiring review, such as an open question.
   know propose WIKI TOPIC --message MESSAGE --subject SUBJECT --words WORDS --page PAGE --section SECTION --field FIELD --why REASON
   For --message, use the public message's topic in this outcome as TOPIC.
   For a new page replace --page PAGE with --new-page NAME --page-kind KIND.
   Use --question for an open question, --answers QUESTION for an answer,
-  or --task for a task. Ask the person to rename or remove existing material.
+  or --task for a task. A Learns Wiki's research agent proposes Frontier
+  questions without placement flags. Ask the person to rename or remove
+  existing material.
 
-Check wiki proposed WIKI for outstanding offers. Never label a plain Ask
-choice "Recorded" for a fact still in Proposed. Verify the fact and source
-with page show PAGE before saying it was recorded.
+Check the returned state after know propose. If it is proposed, leave Record
+to the person. Check wiki proposed WIKI for outstanding offers. Never label
+a plain Ask choice "Recorded" for a fact still in Proposed. Verify any current fact
+and its source with page show PAGE before saying it was recorded.
 
 1. Use the request's topic. Reuse the intended Wiki if one exists.
    When a person who manages the topic asks you to make a Wiki, use:
@@ -73,7 +76,7 @@ know add TOPIC --subject SUBJECT --sources '[{"kind":"page","ref":"ITEM"}]' WORD
 Place and verify each fact as in step 3. Keep the original entry.
 For approval, quote a unique exact passage from the saved entry.
 know propose WIKI TOPIC --note ITEM --quote QUOTE --subject SUBJECT --words WORDS --page PAGE --section SECTION --field FIELD --why REASON
-The offer links to that revision. Check it with wiki proposed WIKI.
+The offer links to that revision. Check its state as above.
 
 Choose a view for the facts already on a page
 
