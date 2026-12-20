@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { continueList, indentList, toggleBlock, toggleTask } from '../web/rendered-blocks.mjs';
+import { parseBlocks } from '../web/message-format.mjs';
 
 const at = (start, end = start) => ({ start, end });
 const edit = (body, start, end = start) => ({ body, caret: at(start, end) });
@@ -76,4 +77,52 @@ test('1361 moves the complete subtree when the selection ends on an earlier chil
   assert.deepEqual(indentList(moved.body, moved.caret, true), { body, caret });
   assert.equal(indentList(body, caret, true).body, '- Parent\n- First child\n- Second child\n- Other');
   assert.equal(indentList(body, at(caret.start), true), null);
+});
+
+test('1361 outdent preserves ownership of continuations with spaces or tabs', () => {
+  for (const [detail, expected] of [
+    ['  detail', ' detail'],
+    ['\tdetail', ' detail'],
+    ['    # literal heading', '    # literal heading'],
+    ['\t> literal quote', '\t> literal quote'],
+  ]) {
+    const body = '- Parent\n  - Child\n' + detail + '\n- Last';
+    const moved = indentList(body, at(body.indexOf('Child') + 2), true);
+    assert.equal(moved.body, '- Parent\n- Child\n' + expected + '\n- Last', detail);
+    assert.equal(moved.body.slice(moved.caret.start, moved.caret.end + 3), 'ild');
+    const blocks = parseBlocks(moved.body);
+    assert.deepEqual(blocks.map(block => block.kind), ['list']);
+    assert.deepEqual(blocks[0].items.map(item => [item.depth, item.words.text]),
+      [[0, 'Parent'], [0, 'Child\n' + detail.trimStart()], [0, 'Last']]);
+  }
+});
+
+test('1361 Tab moves quoted subtrees by one depth with or without a quote separator', () => {
+  for (const [body, expected, quoteDepth] of [
+    ['>- Parent\n>- Child\n>   - Grandchild', '>- Parent\n>   - Child\n>     - Grandchild', 1],
+    ['>>- Parent\n> >- Child\n>>\t  - Grandchild', '>>- Parent\n> >   - Child\n>>\t    - Grandchild', 2],
+  ]) {
+    const moved = indentList(body, at(body.indexOf('Child') + 2), false);
+    assert.equal(moved.body, expected);
+    const itemsAt = source => {
+      let blocks = parseBlocks(source);
+      for (let i = 0; i < quoteDepth; i++) {
+        assert.deepEqual(blocks.map(block => block.kind), ['quote']);
+        blocks = blocks[0].blocks;
+      }
+      assert.deepEqual(blocks.map(block => block.kind), ['list']);
+      return blocks[0].items.map(item => [item.depth, item.words.text]);
+    };
+    assert.deepEqual(itemsAt(moved.body), [[0, 'Parent'], [1, 'Child'], [2, 'Grandchild']]);
+    const returned = indentList(moved.body, moved.caret, true);
+    assert.deepEqual(itemsAt(returned.body), itemsAt(body));
+  }
+});
+
+test('1361 Shift+Tab removes two rendered columns from mixed whitespace', () => {
+  const body = '- Parent\n \t- Child\n \t\t- Grandchild\n- Last';
+  const moved = indentList(body, at(body.indexOf('Child') + 2), true);
+  assert.equal(moved.body, '- Parent\n - Child\n \t- Grandchild\n- Last');
+  assert.deepEqual(parseBlocks(moved.body)[0].items.map(item => item.depth), [0, 0, 1, 0]);
+  assert.equal(indentList(moved.body, moved.caret, true), null);
 });

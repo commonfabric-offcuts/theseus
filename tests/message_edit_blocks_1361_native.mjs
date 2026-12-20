@@ -169,6 +169,26 @@ try {
       await press(tool('Undo'));
       await press(tool('Undo'));
       await value(withItems(bullets));
+      result.phase = 'quoted subtree indent and outdent';
+      const quotedList = '\n\n>- Quoted parent\n>- Quoted child\n>  carried text\n>   - Quoted grandchild';
+      await toEnd('Bring a packed lunch');
+      await page.keyboard.insertText(quotedList);
+      await value(withItems(bullets + quotedList));
+      await toEnd('Quoted child');
+      const movedQuote = quotedList.replace('>- Quoted child', '>   - Quoted child')
+        .replace('>  carried text', '>    carried text')
+        .replace('>   - Quoted grandchild', '>     - Quoted grandchild');
+      await step(() => field.press('Tab'), withItems(bullets + movedQuote));
+      const quoteItems = field.locator('.md-quote .md-item');
+      assert.deepEqual(await quoteItems.evaluateAll(items => items.map(item => [
+        item.style.getPropertyValue('--md-depth'), item.querySelector('.md-item-words').textContent,
+      ])), [['0', 'Quoted parent'], ['1', 'Quoted child\ncarried text'], ['2', 'Quoted grandchild']]);
+      await step(() => field.press('Shift+Tab'),
+        withItems(bullets + quotedList.replace('>- Quoted child', '> - Quoted child')));
+      await press(tool('Undo'));
+      await press(tool('Undo'));
+      await press(tool('Undo'));
+      await value(withItems(bullets));
       await choose(bullets);
       await step(() => press(tool('Numbered list')), withItems(numbered));
 

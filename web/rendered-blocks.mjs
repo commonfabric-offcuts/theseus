@@ -1,4 +1,4 @@
-import { listLineParts, parseBlocks, quoteLinePrefix } from './message-format.mjs';
+import { hasBlockMarker, listIndentColumns, listLineParts, parseBlocks, quoteLinePrefix } from './message-format.mjs';
 
 function lineAt(body, offset) {
   const start = offset === 0 ? 0 : body.lastIndexOf('\n', offset - 1) + 1;
@@ -97,7 +97,7 @@ export function toggleBlock(body, caret, kind) {
     let marker = kind === 'checklist' ? '- [ ] ' : '- ';
     if (kind === 'numbered') {
       if (!previous || previous.nextStart !== line.start || previous.quotes !== line.quotes) numbers.clear();
-      const depth = indent.replace(/\t/g, '  ').length;
+      const depth = listIndentColumns(indent);
       for (const level of numbers.keys()) if (level > depth) numbers.delete(level);
       const n = same ? Number.parseInt(item.marker, 10) : Math.min((numbers.get(depth) ?? 0) + 1, 999999999);
       numbers.set(depth, n);
@@ -145,22 +145,40 @@ export function indentList(body, caret, outdent) {
   const last = lists.get(selection.at(-1).start);
   const { items } = first.block;
   const selected = items.slice(first.index, last.index + 1);
-  const hasIndent = line => /^[ \t]/.test(body[line.bodyStart] ?? '');
   // At the outer level Shift+Tab can still leave the field. A mixed
   // selection outdents its indented members without dropping the parent
   // or leaving other children behind.
-  if (outdent && !selected.some(item => hasIndent(lineAt(body, item.start)))) return null;
+  if (outdent && !selected.some(item => item.depth > 0)) return null;
   const shallowest = selected.reduce((depth, item) => Math.min(depth, item.depth), Infinity);
   let through = last.index + 1;
   while (through < items.length && items[through].depth > shallowest) through++;
   const edits = [];
   for (const item of items.slice(first.index, through)) {
+    if (outdent && item.depth === 0) continue;
     const lines = linesIn(body, item.start, item.end);
-    if (outdent && !hasIndent(lines[0])) continue;
     for (const line of lines) {
       const start = line.bodyStart;
-      const spaces = outdent ? /^(?:\t| {1,2})/.exec(body.slice(start, line.end))?.[0].length ?? 0 : 0;
-      if (!outdent || spaces) edits.push(change(start, start + spaces, outdent ? '' : '  '));
+      if (!outdent) {
+        // The quote parser consumes the first space after an unseparated >.
+        const separator = start > line.start && body[start - 1] === '>' ? ' ' : '';
+        edits.push(change(start, start, separator + '  '));
+        continue;
+      }
+      const text = body.slice(start, line.end);
+      const indent = /^[ \t]*/.exec(text)[0];
+      const continued = line !== lines[0];
+      // The renderer attaches a continuation only while it keeps some indent.
+      const columnsToRemove = Math.min(2, listIndentColumns(indent) - (continued ? 1 : 0));
+      if (columnsToRemove <= 0) continue;
+      const prefixLength = columnsToRemove === 2 && indent[0] === ' ' ? 2 : 1;
+      const padding = ' '.repeat(listIndentColumns(indent.slice(0, prefixLength)) - columnsToRemove);
+      if (continued) {
+        const next = line.newline < 0 ? null : lineAt(body, line.newline + 1);
+        const nextText = next?.quotes === line.quotes ? body.slice(next.bodyStart, next.end) : undefined;
+        // A continuation can contain a literal heading, quote, rule or fence.
+        if (hasBlockMarker(padding + text.slice(prefixLength), nextText)) continue;
+      }
+      edits.push(change(start, start + prefixLength, padding));
     }
   }
   return changed(body, caret, edits);
