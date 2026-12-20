@@ -1929,6 +1929,13 @@ export class Reader {
     }
     if (this.pendingSource || target === this.field && this.writingReadOnly()) return;
     if (target === this.field && this.terminalKey(event)) return;
+    if (event.key === 'Escape' && this.hover && this.hoverWhileWriting(target)) {
+      // Keep the writing's selection. The dialog's cancel path clears the
+      // window selection, which can also clear the textarea caret in WebKit.
+      event.preventDefault();
+      this.disarm();
+      return;
+    }
     if (target !== this.field && target.closest(QUOTE_STOPS)) {
       if (event.key === 'Enter' && event.repeat) event.preventDefault();
       return;

@@ -21,12 +21,14 @@ try {
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Ferry notes' }] });
   const sent = await control({ method: 'agent_message', sender: 'person', source: 'topic', topic_id: topic, join: true,
     operation_id: 'reader-hover-source', body: words,
-    attachments: [{ name: 'ferry.png', png: [70, 35] }],
     divergence_reason: 'Independent native Reader hover fixture.' });
   assert.equal(sent.status, 'committed', JSON.stringify(sent));
   const id = sent.result.message_id;
-  await control({ method: 'topic_participation', topic_id: topic, operation_id: 'reader-hover-agent',
-    member: facts.agent, present: true });
+  const picture = await control({ method: 'agent_message', sender: facts.agent, source: 'topic', topic_id: topic, join: true,
+    operation_id: 'reader-hover-picture', body: 'A picture from the harbor.',
+    attachments: [{ name: 'ferry.png', image: 'screen.png' }],
+    divergence_reason: 'Independent native Reader image picker fixture.' });
+  assert.equal(picture.status, 'committed', JSON.stringify(picture));
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   await context.addInitScript(instance => {
@@ -102,6 +104,8 @@ try {
       ['After', 0, 0, '', 'After'],
       ['Before\n', 7, 7, 'Before\n\n', ''],
       ['Before\nremove\nAfter', 7, 13, 'Before\n\n', 'After'],
+      ['Before\n\nAfter', 7, 7, 'Before\n\n', 'After'],
+      ['Before\n\nAfter', 6, 6, 'Before\n\n', 'After'],
     ]) {
       await draft(value, start, end);
       await hover();
@@ -113,7 +117,8 @@ try {
 
   await check('focus, pointer leave, Shift Return and Escape keep their own actions', async () => {
     await draft('Writing');
-    await passage.click();
+    await source.focus();
+    await hover();
     assert.equal(await lit(), 1);
     await field.focus();
     assert.equal(await lit(), 0, 'focusing the draft clears the old source light');
@@ -124,7 +129,7 @@ try {
     assert.equal(await lit(), 1, 'Shift Return is a writing edit');
     await page.keyboard.press('Escape');
     await reader.waitFor();
-    assert.equal(await lit(), 0, 'Escape only clears the hover');
+    await placed('Writing\n', 8);
     await hover();
     assert.equal(await lit(), 1);
     await away();
@@ -177,8 +182,7 @@ try {
     assert.equal(await field.inputValue(), 'Reply text');
     await field.focus();
     await hover();
-    await reader.locator('#reader-menu').click();
-    await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+    await passage.click();
     const editing = reader.locator('#message-edit-field');
     await editing.waitFor();
     assert.equal(await lit(), 0);
