@@ -173,10 +173,16 @@ export async function headerChecks({ check, page, until, control, view, facts, s
   });
 
   await check('header a reader who may not say where a topic stands sees Ready for review and no ✅', async () => {
-    const made = await control({ method: 'agent_topic', operation_id: 'header-done-watching', title: 'Shipped by the agent', body: 'Live now.', team: true, watching: true });
-    await control({ method: 'agent_state', operation_id: 'header-done-watching-review', topic_id: made.topic_id, sender: 'fixture-notebook-agent', args: { state: 'review', note: LIVE } });
-    assert.equal((await view('topic', { topic_id: made.topic_id })).topic.reader_may_say, false, 'Core does not let this reader say where it stands');
-    const p = await page('header-done-watching', null, true, { url: `${facts.origin}/?topic=${made.topic_id}` });
+    // A human team member can now manage the topic. Use an agent member
+    // who has neither participated nor written to exercise the refusal.
+    const topic_id = 'header-done-watching', actor = 'fixture-planning-agent', workspace_id = 'review-team';
+    await control({ method: 'navigation_workspaces', workspaces: [{ id: workspace_id, title: 'Review team', team: [actor] }] });
+    const reader = await control({ method: 'second_agent_reader', actor_id: actor });
+    await control({ method: 'navigation_topics', topics: [{ id: topic_id, workspace_id, title: 'Shipped by the team' }] });
+    await setState('header-done-watching-review', { state: 'review', note: LIVE }, topic_id);
+    const read = await control({ method: 'agent_view', actor, name: 'topic', args: { topic_id } });
+    assert.equal(read.topic.reader_may_say, false, 'Core does not let this reader say where it stands');
+    const p = await page('header-done-watching', null, true, { url: `${reader.origin}/?topic=${topic_id}` });
     await until(async () => (await subtitle(p)).text === 'Ready for review ' + LIVE, 'the topic reads Ready for review');
     assert.equal(await doneButton(p), null, 'no ✅ for a reader Core does not let say where it stands');
     assert.equal(await p.evaluate(`document.querySelectorAll('#topic-state .state-chips button').length`), 0, 'and no chips in Topic settings either');
@@ -255,12 +261,11 @@ export async function headerChecks({ check, page, until, control, view, facts, s
     assert.deepEqual(p.errors, []);
   });
 
-  // Whoever organises an outcome, its owner and its coordinator, renames and
-  // archives its topics and changes who takes part, beside each topic's
-  // creator. The open page learns of a handover or a cleared coordinator from
+  // Topic creators, human members, owners and coordinators can manage a topic.
+  // The open page learns of a handover or a cleared coordinator from
   // the outcome's own change key: no topic version moves, and nothing reloads.
   const managing = p => p.evaluate(`(()=>{const people=document.querySelector('#participants .add-chip');
-    return {rename:Boolean(document.querySelector('#topic-settings #topic-rename')),add:Boolean(people&&people.isConnected&&!people.hidden),
+    return {rename:!document.querySelector('#topic-title-rename').hidden,add:Boolean(people&&people.isConnected&&!people.hidden),
       removes:[...document.querySelectorAll('#participants [aria-label^="Remove "]')].map(b=>b.getAttribute('aria-label'))}})()`);
   const openTopic = async (suffix, made, title) => {
     const p = await page(suffix, null, true, { url: `${facts.origin}/?topic=${made.topic_id}` });
@@ -300,12 +305,16 @@ export async function headerChecks({ check, page, until, control, view, facts, s
   await check('header an open topic page shows its outcome handed to the reader, and handed on again, without a reload', async () => {
     const made = await control({ method: 'agent_topic', operation_id: 'header-handover', title: 'Handed over', body: 'Yours soon.', team: true });
     const p = await openTopic('header-handover', made, 'Handed over');
-    assert.deepEqual(await managing(p), { rename: false, add: true, removes: [] }, 'a team member can add people');
+    const pencil = () => p.evaluate('!document.querySelector("#topic-title-rename").hidden');
+    assert.equal(await pencil(), true, 'a human member can rename');
     await control({ method: 'outcome_change', operation_id: 'header-handover-to-reader', sender: facts.agent, workspace_id: made.workspace_id, owner: facts.actor });
-    await until(async () => { const m = await managing(p); return m.rename && m.add; }, 'the new owner\'s Rename and add field arrive without a reload');
     assert.equal((await view('workspace', { workspace_id: made.workspace_id })).workspace.owner_id, facts.actor);
+    assert.equal(await pencil(), true);
     await control({ method: 'outcome_change', operation_id: 'header-handover-back', sender: facts.actor, workspace_id: made.workspace_id, owner: facts.agent });
-    await until(async () => { const m = await managing(p); return !m.rename && m.add && !m.removes.length; }, 'handed back, only Add stays without a reload');
+    assert.equal((await view('topic', { topic_id: made.topic_id })).topic.reader_manages, true);
+    assert.equal(await pencil(), true, 'the former owner is still a member');
+    await control({ method: 'outcome_change', operation_id: 'header-left-team', sender: facts.agent, workspace_id: made.workspace_id, member: facts.actor, present: false });
+    await until(async () => !await pencil(), 'a participant who leaves the team loses Rename without a reload');
     assert.deepEqual(p.errors, []);
   });
 
