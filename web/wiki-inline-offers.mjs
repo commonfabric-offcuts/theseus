@@ -1,3 +1,4 @@
+import { factLabel, wikiFactControl, wikiFactParts } from './wiki-fact-words.mjs';
 import { wikiTextPress } from './wiki-section-facts.mjs';
 
 const offerSnapshot = (facts, cursor) => JSON.stringify([facts.map(({ fact_id, words }) => [fact_id, words]), cursor]);
@@ -64,9 +65,12 @@ export async function refreshWikiInlineOffers(frame, list, placement, read, curr
         focus: { placement, factId: fact.fact_id },
       }));
       button.dataset.proposalId = fact.fact_id;
-      button.append(frame.node('span', 'wiki-inline-offer-words', fact.words), ' ',
-        frame.node('small', 'wiki-fact-status', 'Proposed'));
-      host.append(button, ' ');
+      const parts = wikiFactParts(frame.doc, fact.words);
+      const offer = wikiFactControl(frame.doc, button, parts, 'wiki-inline-offer', factLabel(parts) + ' Proposed', 'Review proposal');
+      const words = frame.node('span', 'wiki-inline-offer-words', offer === button ? fact.words : button.textContent);
+      button.replaceChildren(words);
+      offer.append(' ', frame.node('small', 'wiki-fact-status', 'Proposed'));
+      host.append(offer, ' ');
     }
   };
   const pageIsCurrent = () => frame.active() && host.isConnected &&

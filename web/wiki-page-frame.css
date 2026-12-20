@@ -557,6 +557,8 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+/* Links and the fact opener must remain visible when the value wraps. */
+.topic-knowledge .wiki-fields-value .wiki-fields-lines:has(a.words-link) { display: block; }
 .topic-knowledge .wiki-fields-value[data-unknown] > .wiki-value-words {
   color: var(--knowledge-muted);
   font-style: italic;

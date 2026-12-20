@@ -1,3 +1,5 @@
+import { factGroup, wikiFactControl, wikiFactParts } from './wiki-fact-words.mjs';
+
 const statusStyles = new Map([
   ['shortlisted', 'shortlisted'],
   ['quote requested', 'quote-requested'],
@@ -54,7 +56,7 @@ function renderCell(doc, column, cell, openFact, records) {
     button.dataset.factId = fact_id;
     if (style) button.dataset.status = style;
     button.onclick = () => openFact(fact_id, button);
-    values.append(button);
+    values.append(wikiFactControl(doc, button, wikiFactParts(doc, value), 'wiki-table-value'));
   }
   if (cell.more) values.append(node(doc, 'span', 'More values', 'wiki-table-more-values'));
   td.append(values);
@@ -77,7 +79,10 @@ function renderRow(doc, columns, item, records, openFact, openPage) {
     const detail = cells.get(detailColumn)?.values.map(({ value }) => value).join(' · ');
     if (detail) {
       const words = detailColumn.toLowerCase() === 'from' ? 'From ' + detail : detail;
-      link.append(node(doc, 'span', words, 'wiki-record-mobile-detail'));
+      const summary = node(doc, 'span', '', 'wiki-record-mobile-detail');
+      summary.append(...wikiFactParts(doc, words));
+      if (summary.querySelector('a')) name.append(factGroup(doc, summary, link));
+      else link.append(summary);
     }
     link.dataset.recordSubject = item.subject_key;
     const first = item.cells.find(cell => cell.values.length)?.values[0];
@@ -86,7 +91,7 @@ function renderRow(doc, columns, item, records, openFact, openPage) {
     link.dataset.pageId = item.page_id;
     link.onclick = () => openPage(item.page_id);
   }
-  name.append(link);
+  name.prepend(link);
   row.append(name);
   for (const column of columns) row.append(renderCell(doc, column, cells.get(column), openFact, records));
   return row;
@@ -166,22 +171,31 @@ function listRow(doc, item, openFact, openPage) {
   }
   title.append(node(doc, 'span', item.name));
   button.append(title);
+  const fields = [];
   const statusCell = item.cells.find(cell => cell.column.trim().toLowerCase() === 'status');
   const status = statusCell?.values.find(({ value }) => value.trim());
   if (status) {
-    const chip = node(doc, 'span', status.value, 'wiki-record-list-chip');
+    const chip = node(doc, 'span', '', 'wiki-record-list-chip');
+    chip.append(...wikiFactParts(doc, status.value));
     chip.dataset.status = listStatusStyles.get(status.value.trim().toLowerCase()) ?? 'other';
-    button.append(chip);
+    fields.push(chip);
   }
   const details = item.cells.filter(cell => cell !== statusCell)
     .flatMap(cell => cell.values.map(({ value }) => value.trim()).filter(Boolean));
-  if (details.length) button.append(node(doc, 'span', details.join(' · '), 'wiki-record-list-detail'));
+  if (details.length) {
+    const detail = node(doc, 'span', '', 'wiki-record-list-detail');
+    details.forEach((text, i) => {
+      if (i) detail.append(' · ');
+      detail.append(...wikiFactParts(doc, text));
+    });
+    fields.push(detail);
+  }
   for (const dispute of (item.disputed ?? []).slice(0, 2)) {
     const words = dispute.words?.trim() || dispute.value;
     if (!words) continue;
     const line = node(doc, 'span', '', 'wiki-record-list-disputed');
-    line.append(node(doc, 'span', 'Disputed: ', 'sr-only'), node(doc, 'span', words));
-    button.append(line);
+    line.append(node(doc, 'span', 'Disputed: ', 'sr-only'), ...wikiFactParts(doc, words));
+    fields.push(line);
   }
   if (item.subject_key !== undefined) button.dataset.recordSubject = item.subject_key;
   if (item.page_id) {
@@ -192,7 +206,15 @@ function listRow(doc, item, openFact, openPage) {
     button.dataset.factId = fact?.fact_id ?? item.fact_id;
     button.onclick = () => openFact(button.dataset.factId, button, item.cells);
   }
-  row.append(button);
+  if (fields.some(field => field.querySelector('a'))) {
+    const group = node(doc, 'span', '', button.className);
+    button.className = 'wiki-record-title-opener';
+    group.append(button, ...fields);
+    row.append(factGroup(doc, group, button));
+  } else {
+    button.append(...fields);
+    row.append(button);
+  }
   return row;
 }
 

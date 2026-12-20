@@ -834,12 +834,13 @@ export function splitInlineAt(doc, nodes, boundary, options = {}) {
   return [before, after];
 }
 
-// Literal fields keep every character outside explicit authored links. Reuse
-// the same bracket/code/escape reader, without enabling unrelated formatting.
-export function literalLinkNodes(input, options = {}) {
+// Literal fields keep every character outside the links they accept (by
+// default, authored links). Reuse the same bracket/code/escape reader without
+// enabling unrelated formatting.
+export function literalLinkNodes(input, { includeLink = link => link.written, ...options } = {}) {
   const text = String(input ?? ''), m = Mapped.of(text), doc = options.doc ?? globalThis.document;
   const spans = readInlineSpans(m, options), nodes = []; let at = 0;
-  for (const span of spans) if (span?.kind === 'link' && span.link.written && span.start >= at) {
+  for (const span of spans) if (span?.kind === 'link' && includeLink(span.link) && span.start >= at) {
     if (span.start > at) nodes.push(doc.createTextNode(text.slice(at, span.start)));
     nodes.push(...inlineNodes(m.slice(span.start, span.end), options)); at = span.end;
   }
