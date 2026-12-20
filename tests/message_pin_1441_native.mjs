@@ -74,6 +74,19 @@ try {
       row.assets = await verifyPencilBuild(page, build);
       assert.equal(await page.evaluate(() => document.documentElement.dataset.look), look);
       await strip.scrollIntoViewIfNeeded();
+      // On a phone the opening dossier can still move the page after Pins appears.
+      // Wait for the actual tap target to settle before sending a single gesture.
+      if (phone) await page.waitForFunction(() => {
+        const button = document.querySelector('.topic-pin-open');
+        const rect = button.getBoundingClientRect();
+        const top = rect.top;
+        if (window.pinTop !== top) {
+          window.pinTop = top;
+          window.pinStableSince = performance.now();
+        }
+        return performance.now() - window.pinStableSince >= 350 &&
+          button.contains(document.elementFromPoint(rect.left + rect.width / 2, top + rect.height / 2));
+      });
       row.requests.length = 0;
       await press(buttons.first());
       const source = panel.locator(`[data-pin-message="${message}"]`);

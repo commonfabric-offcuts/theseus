@@ -294,3 +294,16 @@ test('a retraction during the first pin read prevents a late snapshot from resto
   assert.doesNotMatch(row.panel.text, /Old words/);
   assert.match(row.panel.text, /Retracted message/);
 });
+
+test('a cover pin follows its current root when its former opening is retracted', async t => {
+  const f = renderedPins(t, [source('former', { kind: 'cover', root_id: 'current' })], () => ({
+    items: [{ id: 'current', topic_id: topic, stack_position: { root_id: 'current' },
+      acts: { cover: { revision: 1, by: 'writer', waiting: [], stands: 'Keep the current route.' } } }],
+  }));
+  await f.pins.start();
+  const [row] = f.pins.rows.values();
+  await row.button.onclick();
+  f.pins.changed({ resource_kind: 'removal', resource_id: 'former' });
+  assert.ok(!row.refreshPanel);
+  assert.match(row.panel.text, /Keep the current route/);
+});

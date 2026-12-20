@@ -71,7 +71,7 @@ export class TopicPins {
     for (const row of this.rows.values()) {
       if (!row.open) continue;
       if (item && (!panelChanges.has(item.resource_kind) ||
-          !(row.items.has(item.resource_id) || item.resource_id === row.pin.id ||
+          !(row.items.has(item.resource_id) || (row.pin.kind === 'message' && item.resource_id === row.pin.id) ||
             item.resource_id === row.pin.root_id || item.resource_id === this.topicId))) continue;
       row.refreshPanel = true;
       if (!item || lostContent.has(item.resource_kind)) {
