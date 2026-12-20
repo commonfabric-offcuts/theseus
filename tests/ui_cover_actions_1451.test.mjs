@@ -288,14 +288,35 @@ test('a changes gap rechecks visible results even when the feed supplied the ori
   assert.doesNotMatch(row.text, /Map published/);
 });
 
-test('removal and withdrawal clear displayed words immediately even while the source is being checked', t => {
-  const { draw, doc } = setup(t, { knownReply: () => source('Map published.'), readReply: () => new Promise(() => {}) });
-  for (const [index, resource_kind] of ['removal', 'withdrawal'].entries()) {
-    const row = draw({ runs: [completion('done', now - index)] }, 7 + index);
-    assert.match(row.text, /Map published/);
-    refreshRunReplies(doc.byId('host'), [{ resource_kind, resource_id: 'm-reply-1' }]);
-    assert.doesNotMatch(row.text, /Map published/);
+test('removal and withdrawal clear both result text and credit before a new source read finishes', async t => {
+  const { draw, doc } = setup(t, { knownReply: () => ({ ...source('Map checked.'), author_id: 'Arlo' }),
+    readReply: async () => ({ ...source('Map checked.'), withheld: true }) });
+  let revision = 7;
+  for (const outcome of ['done', 'failed']) {
+    for (const resource_kind of ['removal', 'withdrawal']) {
+      const row = draw({ runs: [completion(outcome, now - revision)] }, revision++);
+      const why = row.querySelector('.cover-action-why');
+      if (why && why.getAttribute('aria-expanded') === 'false') await press(why);
+      assert.match(row.text, why ? /Arlo: Map checked/ : /Map checked/);
+      refreshRunReplies(doc.byId('host'), [{ resource_kind, resource_id: 'm-reply-1' }]);
+      assert.match(row.text, /Reply unavailable/);
+      assert.doesNotMatch(row.text, /Arlo|Map checked/);
+      await Promise.resolve();
+      assert.doesNotMatch(row.text, /Arlo|Map checked/);
+    }
   }
+});
+
+test('a withheld reply after a changes gap loses its author credit with its text', async t => {
+  const { draw, doc } = setup(t, { knownReply: () => ({ ...source('Bridge closed.'), author_id: 'Arlo' }),
+    readReply: async () => ({ ...source('Bridge closed.'), withheld: true }) });
+  const row = draw({ runs: [completion('failed', now)] });
+  await press(row.querySelector('.cover-action-why'));
+  refreshRunReplies(doc.byId('host'));
+  assert.match(row.text, /Arlo: Bridge closed/);
+  await Promise.resolve();
+  assert.doesNotMatch(row.text, /Arlo|Bridge closed/);
+  assert.match(row.text, /Reply unavailable.*Open the run/);
 });
 
 test('unavailable, wrong-topic and stale replies never fill a different run', async t => {

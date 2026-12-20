@@ -109,7 +109,11 @@ function createRow(doc) {
     const fill = reply => {
       const body = reply && (reply.source_ref?.id ?? reply.id) === id && reply.topic_id === ctx.topicId &&
         !reply.withheld && !reply.removal && !reply.withdrawal && replyWords(reply.body ?? '', reply.reply_basis, true).trim();
-      if (!body) { host.replaceChildren('Reply unavailable'); return; }
+      if (!body) {
+        if (credit) credit.textContent = '';
+        host.replaceChildren('Reply unavailable');
+        return;
+      }
       // A retained action ID can change owners after this reply.
       if (credit) credit.textContent = ctx.nameOf(reply.author_id ?? reply.author ?? action.owner) + ': ';
       host.replaceChildren(...inlineNodes(credit ? body : body.split(/\r?\n/, 1)[0], { doc }));
