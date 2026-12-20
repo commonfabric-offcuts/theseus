@@ -11,7 +11,7 @@ const [output, engine = 'chromium'] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['rails.css', 'look.mjs', 'rail-prefs.mjs', 'pane-keys.mjs', 'outline-rail.mjs',
-  ...(before ? [] : ['soft-monograms.mjs'])]);
+  ...(before ? [] : ['soft-monograms.mjs', 'rail-topic-fold.mjs'])]);
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -207,7 +207,16 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
       return;
     }
     await verify('garden-3');
+    const fold = active.locator('.ol-topic-more');
+    const pager = active.locator('.ol-core-more');
+    await fold.waitFor();
+    assert.equal(await fold.getAttribute('aria-expanded'), 'true');
     await capture('on');
+    const tree = active.locator(':scope > .ol-topics');
+    const currentRow = await tree.locator('a[aria-current=page]').boundingBox();
+    const port = await tree.boundingBox();
+    assert.ok(currentRow.y >= port.y - 1 && currentRow.y + currentRow.height <= port.y + port.height + 1,
+      'current topic fully visible on activation ' + JSON.stringify({ currentRow, port }));
     result.metrics = await page.evaluate(() => {
       const rect = s => document.querySelector(s).getBoundingClientRect();
       return { strip: rect('.ol-strip'), tile: rect('.ol-tile'), face: rect('.ol-tile span'),
@@ -226,10 +235,24 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
     assert.equal(await page.locator(tile('garden-2')).getAttribute('data-color'), 'blue');
     assert.equal(await page.locator(tile('garden-2')).getAttribute('data-dot'), 'waiting');
     assert.equal(await page.locator(tile('garden-1')).getAttribute('data-dot'), 'new');
-    // Expand a long tree, keep its nested folders and verify both scrollports
-    // are independent from the rail that contains the Prefs panel.
-    const tree = active.locator(':scope > .ol-topics');
-    await active.locator('.ol-topic-more').filter({ hasText: 'more topics' }).click();
+    // The expanded default is independent of the ordinary seven-row fold.
+    const quiet = async button => {
+      await button.waitFor();
+      assert.deepEqual(await button.evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.borderWidth, style.backgroundColor, el.offsetHeight];
+      }), ['0px', 'rgba(0, 0, 0, 0)', phone ? 44 : 28]);
+    };
+    await quiet(pager);
+    await fold.click();
+    assert.equal(await fold.getAttribute('aria-expanded'), 'false');
+    assert.equal(await pager.isVisible(), false);
+    await capture('folded');
+    await page.locator(tile('garden-1')).click();
+    await page.locator(tile('garden-3')).click();
+    assert.equal(await fold.getAttribute('aria-expanded'), 'false');
+    await fold.click();
+    assert.equal(await fold.getAttribute('aria-expanded'), 'true');
     for (const title of ['Summer', 'Watering rota']) {
       const folder = active.locator('.ol-folder-name').filter({ hasText: title });
       if (await folder.getAttribute('aria-expanded') !== 'true') await folder.click();
@@ -262,7 +285,8 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
           const box = page.locator('#ol-topics-' + id);
           const more = box.locator('.ol-topic-more');
           await more.waitFor();
-          if ((await more.textContent()).includes('more topics')) await more.click();
+          assert.equal(await more.getAttribute('aria-expanded'), 'true');
+          if (id !== 'garden-3') await quiet(box.locator('.ol-core-more'));
           assert.ok(await box.evaluate(el => el.clientHeight > 600 && el.scrollHeight <= el.clientHeight + 1));
         }
         await shared.evaluate(el => { el.scrollTop = el.querySelector('[data-workspace-id="garden-4"]').offsetTop -
@@ -362,12 +386,19 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
     await verify('garden-2', 'garden-8');
     await page.locator(tile('garden-3')).click();
     await verify('garden-3');
+    await pager.scrollIntoViewIfNeeded();
+    await capture('paging');
+    await pager.click();
+    await page.waitForFunction(() => document.querySelectorAll('#ol-topics-garden-3 a[data-topic-id^="school-"]').length === 25);
+    result.paged = true;
+    await capture('paged');
     await leave(() => page.reload());
     await ready();
     await verify('garden-3');
     await toggle('');
     assert.equal(await page.locator('.ol-strip').count(), 0);
     assert.deepEqual(await saved(), initial);
+    assert.equal(await page.locator('#ol-topics-garden-3 .ol-topic-more').getAttribute('aria-expanded'), 'false');
     assert.deepEqual(await rows.evaluateAll(lis => lis.map(li => [li.dataset.workspaceId, li.hasAttribute('data-open')])),
       result.off.map(row => row.slice(0, 2)));
   } catch (error) {

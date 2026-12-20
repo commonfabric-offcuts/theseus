@@ -65,6 +65,10 @@ and ⌘-Return or Space toggles it. Each open outcome has an ink ring.
 A dot on a closed outcome shows new activity and turns amber for a wait.
 Hover or focus for the full name and counts.
 
+Each selected list starts unfolded. **Show fewer** folds it to the usual
+short list. **More topics** loads another page. The strip remembers these
+fold choices separately from the ordinary outline.
+
 Selected trees share one scroll in outcome order. The strip scrolls
 separately. Each tree keeps its own place when shown alone until reload.
 Scroll the rail past the trees for Keys, the account line and Prefs.

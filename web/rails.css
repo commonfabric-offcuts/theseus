@@ -268,9 +268,13 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .ol-own[data-rail-folded] .ol-core-more,
 .ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers,.ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers+.ol-dossiers,
 .ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers+.ol-dossiers+.ol-dossiers{display:none!important}
+#outline[data-single] .ol-topics button:is(.ol-core-more,.ol-folder-more):not([hidden]),
 .ol-topics button.ol-topic-more{display:flex;align-items:center;width:100%;min-height:28px;height:28px;margin:.1rem 0;padding:0 .65rem 0 calc(.65rem + 1px);border:0;border-radius:.5rem;background:transparent;color:var(--muted);font-size:12.5px;font-weight:400;line-height:1.2;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-tap-highlight-color:transparent}
+#outline[data-single] .ol-topics button:is(.ol-core-more,.ol-folder-more):not([hidden]):hover,
 .ol-topics button.ol-topic-more:hover{background:var(--rail-hover,var(--row-hover));color:var(--ink)}
-@media(prefers-color-scheme:light){:root[data-look=paper] .ol-topics button.ol-topic-more:not(:hover){color:#535b61}}
+@media(prefers-color-scheme:light){:root[data-look=paper] #outline[data-single] .ol-topics button:is(.ol-core-more,.ol-folder-more):not([hidden]):not(:hover),
+:root[data-look=paper] .ol-topics button.ol-topic-more:not(:hover){color:#535b61}}
+@media(max-width:760px),(pointer:coarse){#outline[data-single] .ol-topics button:is(.ol-core-more,.ol-folder-more):not([hidden]){min-height:44px;height:44px}}
 @media(max-width:760px),(pointer:coarse){.ol-topics button.ol-topic-more{min-height:44px;height:44px}}
 /* Only New hides rows. Waiting keeps the rail's shape with 973's dim paint. */
 .outline[data-only=new] .ol-topics :is(.topic-list,#topics) a.nav-item:not(:has(.unread-count)),

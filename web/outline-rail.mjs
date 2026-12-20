@@ -1648,7 +1648,7 @@ export class OutlineRail {
   folderRail(outcome, folder) {
     const doc = this.doc;
     const host = folder.children;
-    const more = element(doc, 'button', { type: 'button', textContent: 'More topics', hidden: true });
+    const more = element(doc, 'button', { type: 'button', className: 'ol-folder-more', textContent: 'More topics', hidden: true });
     const retry = element(doc, 'button', { type: 'button', textContent: 'Retry topics', hidden: true });
     const message = element(doc, 'div', { className: 'notice', hidden: true });
     message.setAttribute('role', 'status');
@@ -2282,7 +2282,7 @@ export class OutlineRail {
     // Restore rows before revealing the host. Cold workspace arrival still
     // gives the current topic list its foreground reads before any stars.
     if (this.host.hidden) this.host.hidden = false;
-    for (const outcome of this.outcomes.values()) outcome.fold.syncInitial?.();
+    for (const outcome of this.outcomes.values()) outcome.fold.syncInitial?.(Boolean(this.single));
     if (!this.starting || this.restored) { this.dossiers.sync(); this.notebookStars.sync(); this.imageStars.sync(); }
     if (this.pages?.started || this.failed) this.handles.outcomeList?.(this.followedItems(), this.failed || null, () => this.reload());
     this.publishTopics();

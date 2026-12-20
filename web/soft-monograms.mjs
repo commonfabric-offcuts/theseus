@@ -124,6 +124,7 @@ export class SoftMonograms {
     if (!this.strip.clientHeight) return;
     const top = this.strip.getBoundingClientRect().top - this.rail.getBoundingClientRect().top + this.rail.scrollTop;
     host.style.setProperty('--ol-top', Math.round(top) + 'px');
+    this.measured = true;
     this.revealTile = true;
     this.restore();
     this.reposition();
@@ -140,6 +141,9 @@ export class SoftMonograms {
     if (!this.restoreTree) return;
     if (!stacked && this.scrolls.has(this.id)) port.scrollTop = this.scrolls.get(this.id);
     else if (this.id === this.outline.here && this.outline.handles?.route?.kind === 'topic') {
+      // Wait for the first ResizeObserver measurement. The fallback
+      // header height can leave the current row cut off on a phone.
+      if (!this.measured) return;
       const current = outcome.topics.querySelector('a[aria-current=page], .ol-folder-name[data-current-topic]');
       if (!current?.getClientRects().length) return;
       reveal(port, current);
