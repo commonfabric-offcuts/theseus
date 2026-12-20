@@ -5351,6 +5351,7 @@ function landOn(id, { full = false, waiting = false, question = false, windowOnl
   anchorHold = null;
   if (!open) {
     const card = opened(reveal(entry, { full, landing: true, ...(record && { record }) }));
+    if (waiting && !card.getClientRects().length) return null;
     revealLanding(card);
     rememberListAnchor(true);
     return card;
@@ -5404,10 +5405,9 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
       if (source.source_ref?.kind !== 'message' || source.source_ref.id !== id || source.topic_id !== topic.id ||
           !Number.isSafeInteger(source.seq) || source.seq < 1) throw Error('This message could not be found in this topic.');
       const root = source.dossier?.root_id;
-      if (root && root !== id && !views.messages.has(root) && views.dossierPaging) {
-        // An older dossier needs its normal page and continuation even when
-        // the jump shows just one message. Fetch the exact member if it falls
-        // before that page.
+      if (root && root !== id && views.dossierPaging) {
+        // Even a resident root needs its dossier layout and continuation.
+        // Fetch the exact member if it falls before that page.
         if (!await loadDossierMembers(root, null, null, current) || !current()) return false;
         return views.messages.has(id) || await loadDossierMembers(root, null, id, current);
       }
@@ -5502,20 +5502,30 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     }
     if (!mine()) return false;
   }
-  if (waiting && stackFeed.landingEntry(id)?.dataset.id !== id) return Boolean(await openExact());
-  const card = landOn(id, { full: true, record: Boolean(starRoot) });
-  if (!card || waiting && !card.getClientRects().length) return Boolean(await openExact());
-  if (starRoot && (card.dataset.id !== id || !card.getClientRects().length)) return false;
   if (question) {
-    const stack = card.closest('.reply-stack') ?? card;
-    const row = stack.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
-    const target = row ?? card;
-    if (target === card && card.dataset.id !== id) return Boolean(await openExact());
+    // The cover can already show the question. Opening its thread first
+    // would change the Record fold and scroll past the answer controls.
+    releaseTopArrivals();
+    const root = feedMessages().get(id)?.stack_position?.root_id;
+    let target = dossierSection(root)?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
+    if (!target?.getClientRects().length) {
+      const entry = stackFeed.landingEntry(id);
+      if (entry?.dataset.id !== id) return Boolean(await openExact());
+      target = opened(reveal(entry, { full: true, landing: true, record: true }));
+      if (target?.dataset.id !== id || !target.getClientRects().length) return Boolean(await openExact());
+    }
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
     revealLanding(target);
+    rememberListAnchor(true);
     lightWaitingCard(target);
-  } else if (waiting) lightWaitingCard(card);
+    return true;
+  }
+  if (waiting && stackFeed.landingEntry(id)?.dataset.id !== id) return Boolean(await openExact());
+  const card = landOn(id, { full: true, waiting, record: Boolean(starRoot) });
+  if (!card) return Boolean(await openExact());
+  if (starRoot && (card.dataset.id !== id || !card.getClientRects().length)) return false;
+  if (waiting) lightWaitingCard(card);
   else {
     card.focus({ preventScroll: true });
     if (starRoot && document.activeElement !== card) return false;
@@ -11062,6 +11072,7 @@ async function initialize() {
   // A message's link names the message to open once the page is up (docs/links.md).
   const anchored = route.kind === 'topic' && route.act !== 'discussion-answer' ? route.message ?? null : null;
   const anchoredLand = route.land, anchoredDossier = anchoredLand === 'dossier';
+  const addressedDossier = anchored && (anchoredDossier || anchoredLand === 'question');
   const menuArrival = route.act ? { ...route } : null;
   const openingMessageLink = Boolean(anchored && !anchoredLand && !menuArrival);
   const openingPeopleLink = Boolean(bootstrap.person && openingMessageLink);
@@ -12283,14 +12294,15 @@ async function initialize() {
       // A prefetched opening can predate an Archive or Trash on another device.
       const commit = opening?.commit ?? messageAnswer.commit_seq;
       const fresh = () => Number.isSafeInteger(commit) && commit >= Math.max(bootstrap.transport?.live?.seq ?? 0, latestContentCommit());
-      if (atUnread || atLatest || atWaiting) {
+      if (atUnread || atLatest || atWaiting || addressedDossier) {
         if (!atLatest || result.summary.latest_message_id) singleDossier.arriving = still;
-        // Sidebar rows can address a particular question or unread message.
+        // An explicit address takes precedence over the saved reading place.
         // Draw its folder now. The normal landing still owns focus, read
         // marks, and scrolling to the exact card after writing recovers.
         const message = atUnread ? views.oldestUnread?.id : atLatest ? result.summary.latest_message_id :
           anchored ?? firstActiveQuestionOf(topic, bootstrap.actor);
-        const root = views.messages.get(message)?.stack_position?.root_id;
+        const root = views.messages.get(message)?.stack_position?.root_id ??
+          (addressedDossier ? anchoredSource?.dossier?.root_id : null);
         if (root && still() && fresh() && document.visibilityState === 'visible' &&
             !(atWaiting && topic.asks?.some(ask => ask.message_id === message && ask.checking)) &&
             singleDossier.openingRoot(messageAnswer, { explicit: root }))
@@ -12554,11 +12566,17 @@ async function initialize() {
     if (anchored && anchoredLand) {
       run(async () => {
         const arrival = menuArrival && consumeMenuRoute(menuArrival);
-        if (atWaiting) {
-          if (!await firstReading.then(() => still() && landOnTopicWait(anchored, arrivalNavigation))
-            .finally(finishDossierArrival)) return;
-        } else if (!await landOnMessage(anchored, { dossier: anchoredDossier,
-          question: anchoredLand === 'question', exact: anchoredLand === 'question', source: anchoredSource })) return;
+        if (atWaiting || addressedDossier) {
+          try {
+            await firstReading;
+            if (!still()) return;
+            const question = anchoredLand === 'question';
+            const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation) :
+              await landOnMessage(anchored, { serial: arrivalNavigation, current: still, dossier: anchoredDossier,
+                question, exact: question, source: anchoredSource });
+            if (!landed) return;
+          } finally { finishDossierArrival(); }
+        } else if (!await landOnMessage(anchored, { source: anchoredSource })) return;
         if (retired || topicUnavailable) return;
         if (arrival) openDossierMenuRoute(anchored, menuArrival);
         else if (notebookReturning()) notebookSheetOf().resume();

@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+// Exercise the app's real handlers. Native tests cover focus and geometry.
+const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
+function between(start, end) {
+  const from = app.indexOf(start), to = app.indexOf(end, from);
+  assert.ok(from >= 0 && to > from);
+  return app.slice(from, to);
+}
+function run(code, env) {
+  return new Function(...Object.keys(env), code)(...Object.values(env));
+}
+const handlers = between('function landOn(id,', '// The header New act');
+function fixture({ row = true, visible = true, projected = 'ask', resident = true } = {}) {
+  const calls = [];
+  const target = (name, shown) => ({
+    dataset: { id: projected }, getClientRects: () => shown ? [{}] : [],
+    focus: () => calls.push('focus ' + name), classList: { add: () => calls.push('light ' + name) },
+    name,
+  });
+  const cover = target('cover', row), card = target('card', visible);
+  const section = { querySelector: selector => selector === '[data-question-source="ask"]' ? cover : null };
+  card.closest = selector => selector === '.reply-stack' ? section : null;
+  const messages = new Map([['root', { id: 'root' }]]);
+  const ask = { id: 'ask', stack_position: { root_id: 'root' } };
+  if (resident) messages.set('ask', ask);
+  const env = {
+    windowReadSerial: 0, listAccessEpoch: 1, windowTargets: new Set(), document: {}, retired: false,
+    topicUnavailable: false, topic: { id: 'topic' }, singleDossier: null, shell: {}, messageWindows: null,
+    registry: { generation: 1, cleanup: { foreground: () => ({ release() {}, read: fn => fn() }) } },
+    views: { messages, dossierPaging: {}, messagesPage: () => true }, feedMessages: () => messages,
+    bootstrap: { actor: 'reader' }, ownWithdrawnQuestion: () => false, CSS: { escape: id => id },
+    checkedView: value => value, api: { view: (name, args) => { calls.push([name, args]); return {}; } },
+    loadDossierMembers: async (root, cursor, wanted, current) => {
+      assert.ok(current());
+      calls.push(['page', root, cursor, wanted]);
+      if (wanted === 'ask') messages.set(wanted, ask);
+      return true;
+    },
+    dossierSection: root => root === 'root' ? section : null,
+    stackFeed: { landingEntry: () => card }, releaseTopArrivals() {}, anchorHold: null,
+    opened: node => node, reveal: (node, options) => { calls.push(['open', options]); return node; },
+    revealLanding: node => calls.push('reveal ' + node.name),
+    rememberListAnchor: landing => calls.push(['anchor', landing]),
+    openSource: source => { calls.push(['reader', source.id]); return true; },
+    matchMedia: () => ({ matches: false }), setTimeout() {},
+  };
+  const land = run(handlers + '\nreturn landOnMessage;', env);
+  const source = { topic_id: 'topic', seq: 4, source_ref: { kind: 'message', id: 'ask' }, dossier: { root_id: 'root' } };
+  return { calls, jump: () => land('ask', { source, exact: true, question: true }) };
+}
+
+test('1482 a visible cover question receives the only reveal and the final anchor, twice', async () => {
+  const f = fixture();
+  for (let i = 0; i < 2; i++) {
+    assert.equal(await f.jump(), true);
+    assert.deepEqual(f.calls.splice(0), ['focus cover', 'reveal cover', ['anchor', true], 'light cover']);
+  }
+});
+
+test('1482 an older member of a resident dossier gets its layout page and exact reply before Record opens', async () => {
+  const f = fixture({ row: false, resident: false });
+  assert.equal(await f.jump(), true);
+  assert.deepEqual(f.calls, [['page', 'root', null, null], ['page', 'root', null, 'ask'],
+    ['open', { full: true, landing: true, record: true }], 'focus card', 'reveal card', ['anchor', true], 'light card']);
+});
+
+test('1482 a hidden card or substitute projected message cannot receive the question jump', async () => {
+  for (const options of [{ visible: false }, { projected: 'other' }]) {
+    const f = fixture({ row: false, ...options });
+    assert.equal(await f.jump(), true);
+    assert.deepEqual(f.calls.filter(call => call[0] !== 'open'), [['reader', 'ask']]);
+  }
+});
+
+for (const land of ['question', 'dossier']) test('1482 ' + land + ' owns the initial reading and yields to a newer move', async () => {
+  const addresses = between("  const anchored = route.kind === 'topic'", '  const menuArrival =');
+  const opening = between('  const initialLanding = async () =>', '  let openingNotebook =');
+  const arrival = between('    if (anchored && anchoredLand) {', '    } else if (anchored) {');
+  for (const cancel of [false, true]) {
+    const calls = [], tasks = [];
+    let release, current = true;
+    const reading = new Promise(resolve => { release = resolve; });
+    const view = { enabled: true, openingRoot: () => 'root', open: (root, options) => {
+      calls.push([root, options.restore, options.focus]); view.root = root;
+    } };
+    const env = {
+      route: { kind: 'topic', message: land === 'question' ? 'ask' : 'root', land },
+      anchoredSource: { dossier: { root_id: 'root' } }, views: { messages: new Map() },
+      singleDossier: view, singleDossierStarted: false, canReadOpenDossiers: () => true,
+      openDossiers: { openBeforeRail: fn => fn() }, document: { visibilityState: 'visible' },
+      place: { single: true, root: 'root', offset: -800 }, hasSavedPlace: true,
+      startSingleDossier: () => calls.push('saved position'), opening: null, messageAnswer: { commit_seq: 7 },
+      latestContentCommit: () => 7, bootstrap: {}, atLatest: false, atUnread: false, atWaiting: false,
+      arrivalNavigation: 9, landingSerial: 9, listAccessEpoch: 1, still: () => current,
+      loadMarks: () => reading, laidOut: false, noteRead() {}, menuArrival: null, retired: false,
+      topicUnavailable: false, notebookReturning: () => false, run: fn => { const p = fn(); tasks.push(p); return p; },
+      landOnMessage: (id, options) => { calls.push([id, options.serial, options.current(), options.dossier, options.question]); return true; },
+      finishDossierArrival: () => calls.push('finished'),
+    };
+    run(addresses + opening + arrival + '}', env);
+    assert.equal(view.arriving?.(), true);
+    assert.deepEqual(calls, [['root', false, false]]);
+    current = !cancel;
+    release();
+    await Promise.all(tasks);
+    assert.deepEqual(calls.slice(1), cancel ? ['finished'] :
+      [[env.route.message, 9, true, land === 'dossier', land === 'question'], 'finished']);
+  }
+});
