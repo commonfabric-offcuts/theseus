@@ -338,7 +338,9 @@ update (↻) where offered, ⋯, and Close (✕). Close or Escape returns the
 cards to the dossier. A folded window shows the author, first words and
 new-reply count, and offers Ask for update in ⋯. The window folds down to
 its bottom edge. Drag the folded bar to move it. Opening the bar restores
-the full window above that edge, with its top inside the screen.
+the full window above that edge, with its top inside the screen. When the
+contents need more room than fits above the bar, the window uses up to its
+previously visible height.
 
 When the first message lights in a floating window with room above, its hover
 bar aligns with the window's right edge above the window. Otherwise the bar

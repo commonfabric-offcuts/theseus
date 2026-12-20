@@ -5192,7 +5192,10 @@ function drawFeed(on, ...parts) {
     stackFeed.shelf?.setAvailable(on);
   }
   for (const id of ['messages', 'topic-people', ...parts]) $(id).hidden = !on;
-  $('message-windows').toggleAttribute('data-feed-hidden', !on);
+  const floating = $('message-windows');
+  const showWindows = on && floating.hasAttribute('data-feed-hidden');
+  floating.toggleAttribute('data-feed-hidden', !on);
+  if (showWindows) messageWindows?.placeDeferred();
   if (!on && windowGapHost) windowGapHost.hidden = true;
   reader?.keepReplyVisible();
   if (on) paintStarredStatus(); else $('starred-status').hidden = true;

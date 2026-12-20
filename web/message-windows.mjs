@@ -168,9 +168,10 @@ export class MessageWindows {
       .map(([topic, records]) => [topic, records.filter(record => record?.seen > recent).slice(0, LIMIT)]));
     const local = [...this.windows.values()].filter(index => !index.remote);
     if (local.length || this.unrestored.size) saved[this.topicId] = [
-      ...local.map(({ id, dossier, cover, first, x, y, width, height, folded, expandedHeight, seen, openedThrough, priorUnread, tornFromCover, historyCursor, recordBefore }) =>
+      ...local.map(({ id, dossier, cover, first, x, y, width, height, folded, expandedHeight, restoredHeight, seen, openedThrough, priorUnread, tornFromCover, historyCursor, recordBefore }) =>
         ({ id, dossier: first ? true : dossier, x, y, width, height, folded, seen,
           ...(folded && expandedHeight !== null && { expandedHeight }),
+          ...(!folded && restoredHeight !== null && { restoredHeight }),
           ...(tornFromCover && { tornFromCover }),
           ...(cover && { cover: true }),
           ...(first && { historyCursor, recordBefore }),
@@ -588,6 +589,7 @@ export class MessageWindows {
       width: saved?.width ?? 400, minWidth: this.minimumWidth(),
       height: Number.isFinite(saved?.height) && saved.height > 0 ? Math.max(MIN_RESIZE_HEIGHT, saved.height) : null,
       expandedHeight: Number.isFinite(saved?.expandedHeight) && saved.expandedHeight > 0 ? saved.expandedHeight : null,
+      restoredHeight: Number.isFinite(saved?.restoredHeight) && saved.restoredHeight > 0 ? saved.restoredHeight : null,
       seen: Date.now(), folded: Boolean(saved?.folded),
     };
     this.bindSwipe(index);
@@ -1135,13 +1137,35 @@ export class MessageWindows {
   }
 
   setFolded(index, folded) {
-    if (folded) index.expandedHeight = index.panel.getBoundingClientRect().height;
+    const before = index.panel.getBoundingClientRect();
     index.folded = folded;
-    if (!folded) this.position(index, index.x, Math.max(8, index.y));
+    if (folded) index.expandedHeight = before.height;
+    else {
+      index.restoredHeight = null;
+      this.position(index, index.x, index.y < 0 ? 8 : index.y);
+    }
     if (!folded && index.record) this.sync();
     else this.paint(index);
     if (folded) this.position(index, index.x, index.y);
+    else if (before.height && index.expandedHeight !== null) this.placeAboveBar(index, before.bottom);
     this.save();
+  }
+
+  placeAboveBar(index, bottom) {
+    const box = index.panel.getBoundingClientRect();
+    if (!box.height) return;
+    const margin = Math.min(8, index.y);
+    const room = bottom - margin;
+    // Keep the previous visible height when a newly larger frame cannot fit
+    // above the bar. Leave the user's height ceiling available for resizing.
+    const height = box.height > room ? Math.min(box.height, index.expandedHeight) : box.height;
+    const top = Math.max(margin, bottom - height);
+    const viewportLimited = box.bottom >= this.win.innerHeight - 8.5;
+    if (height < box.height || (viewportLimited && top < box.top)) {
+      index.restoredHeight = height;
+      this.size(index);
+    }
+    this.position(index, index.x, top, false, box);
   }
 
   expose(index, id) {
@@ -1547,7 +1571,8 @@ export class MessageWindows {
     index.panel.style.width = index.width + 'px';
     // A ceiling lets the grid fit its header, body and footer as their
     // intrinsic height changes, without losing the person's chosen height.
-    if (!index.folded && index.height !== null) index.panel.style.setProperty('--message-window-height', index.height + 'px');
+    const height = Math.min(index.height ?? Infinity, index.restoredHeight ?? Infinity);
+    if (!index.folded && Number.isFinite(height)) index.panel.style.setProperty('--message-window-height', height + 'px');
     else index.panel.style.removeProperty('--message-window-height');
     if (index.remote) this.syncScrollLine(index.body);
     else this.pendingScrollLines.add(index.body);
@@ -1569,7 +1594,22 @@ export class MessageWindows {
     body.parentElement.toggleAttribute('data-window-scrolled', body.scrollTop > 0);
   }
 
-  position(index, x, y, fully = false, box = index.panel.getBoundingClientRect()) {
+  placeDeferred() {
+    for (const index of this.windows.values()) {
+      if (index.deferredPosition !== undefined) this.position(index, index.x, index.y, index.deferredPosition);
+    }
+    if (this.windows.size) this.scheduleReading();
+  }
+
+  position(index, x, y, fully = false, box = null) {
+    if (this.layer.hasAttribute('data-feed-hidden')) {
+      index.x = x;
+      index.y = y;
+      index.deferredPosition = index.deferredPosition || fully;
+      return;
+    }
+    delete index.deferredPosition;
+    box ??= index.panel.getBoundingClientRect();
     index.x = fully ? clamp(x, 8, this.win.innerWidth - box.width - 8) : clamp(x, 72 - box.width, this.win.innerWidth - 72);
     let top;
     if (index.folded) {
@@ -1666,6 +1706,7 @@ export class MessageWindows {
       index.width = Math.min(box.width + dx, this.win.innerWidth - Math.max(0, x) - 8);
       // Ignore tiny vertical drift while moving the corner sideways.
       const vertical = Math.abs(dy) <= RESIZE_DRIFT && Math.abs(dx) > Math.abs(dy) ? 0 : dy;
+      if (vertical) index.restoredHeight = null;
       this.gesture.resizeVertical = vertical;
       const room = this.win.innerHeight - Math.max(0, y) - 8;
       // Resize from the visible corner. A downward drag cannot lower the

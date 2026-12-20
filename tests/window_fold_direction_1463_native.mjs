@@ -17,26 +17,29 @@ let browser;
 await mkdir(output, { recursive: true });
 
 try {
-  const { origin, actor, instance_id: instance } = await control({ method: 'ready' });
+  const { origin, actor, agent, instance_id: instance } = await control({ method: 'ready' });
   const storageKey = 'theseus-message-windows:' + JSON.stringify([instance, actor]);
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const look of ['black', 'paper']) for (const motion of ['reduce', 'no-preference']) {
     if (mode !== 'candidate' && motion !== 'reduce') continue;
-    for (const [position, x, y] of [['top', 40, 8], ['middle', 470, 320], ['bottom', 888, 692]]) {
+    for (const [position, x, y] of [['top', 40, 0], ['middle', 470, 320], ['bottom', 888, 692],
+      ['auto', 470, 8], ['growing', 470, 320]]) {
       const key = [look, motion, position].join('-'), topic = 'downward-fold-' + key;
       if (!new RegExp(filter).test(key)) continue;
+      const auto = position === 'auto', growing = position === 'growing';
+      if ((auto || growing) && (mode !== 'candidate' || motion !== 'reduce')) continue;
       const frame = { key, phase: 'fixture', failures: [] };
       cases.push(frame);
       await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Floating windows' }] });
       const receipt = await control({ method: 'agent_message', sender: 'person', topic_id: topic,
         operation_id: topic + '-open', whole_topic: true, join: true, read: true,
         post_args: { divergence_reason: 'A separate window for the placement fixture.' },
-        body: '**' + position + ' of the page**\n\n' + Array.from({ length: 9 }, (_, index) =>
+        body: '**' + position + ' of the page**\n\n' + Array.from({ length: auto ? 30 : growing ? 2 : 9 }, (_, index) =>
           `Note ${index + 1}. The reading window holds the full workshop plan and its schedule.`).join('\n\n'),
       });
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       const id = receipt.result.message_id, dossier = position === 'bottom';
-      const layout = { id, x, y, width: 330, height: 220, folded: false, dossier };
+      const layout = { id, x, y, width: 330, height: auto || growing ? null : 220, folded: false, dossier };
       const context = await browser.newContext({ viewport: screen, reducedMotion: motion,
         colorScheme: look === 'black' ? 'dark' : 'light' });
       try {
@@ -73,8 +76,9 @@ try {
         await page.locator('body[data-ready=true]').waitFor();
         assert.equal(await page.locator('html').getAttribute('data-look'), look);
         await body.waitFor();
+        if (auto) await dragBy(0, 400 - (await box()).top);
         frame.before = await box();
-        near(frame.before.top, y, 'saved full-size starting top');
+        near(frame.before.top, auto ? 400 : y, 'full-size starting top');
         await shot('open');
 
         frame.phase = 'bottom edge';
@@ -93,6 +97,23 @@ try {
         const kept = await stored();
         near(kept.y, frame.before.top, 'the folded record keeps the full-size top');
         assert.equal(kept.height, layout.height);
+        if (growing) {
+          frame.phase = 'content growth while folded';
+          const reply = await control({ method: 'agent_message', sender: agent, join: true,
+            topic_id: topic, operation_id: topic + '-growth', reply_to: id, addressees: [actor],
+            reply_without_quote: 'An additional part of the workshop plan.', whole_topic: true,
+            body: 'The updated schedule includes extra breaks.\n\nBring the handouts and note which items need a response.',
+          });
+          assert.equal(reply.status, 'committed', JSON.stringify(reply));
+          await body.locator(`[data-id="${reply.result.message_id}"]`).waitFor({ state: 'attached' });
+          await title.press('Enter');
+          const grown = await box();
+          assert.ok(grown.height > frame.before.height, 'the window fits the new content');
+          near(grown.bottom, frame.after.bottom, 'content growth restores above the bar');
+          assert.deepEqual(frame.failures, []);
+          frame.passed = true;
+          continue;
+        }
         await title.press('Enter');
         near((await box()).top, frame.before.top, 'restore grows above the bar');
         await title.press('Enter');
@@ -120,6 +141,28 @@ try {
           near(restored.x, frame.moved.x, 'restore keeps the moved left edge');
           near(restored.bottom, frame.moved.bottom, 'a moved bar restores above its bottom edge');
           near(restored.height, frame.before.height, 'restore recovers the full height');
+        } else if (auto) {
+          frame.phase = 'viewport-clamped window moved up';
+          await dragBy(0, -300);
+          const moved = await box();
+          near(moved.bottom, frame.after.bottom - 300, 'move the viewport-clamped bar up');
+          await title.press('Enter');
+          const restored = await box();
+          near(restored.bottom, moved.bottom, 'the auto-sized window restores above the moved bar');
+          near(restored.height, frame.before.height, 'moving the bar keeps the visible full height');
+          assert.equal((await stored()).height, null, 'the window keeps automatic sizing');
+          await page.reload();
+          await body.waitFor();
+          near((await box()).bottom, moved.bottom, 'reload retains the restored open frame');
+        } else if (position === 'bottom') {
+          frame.phase = 'viewport resize away from Feed';
+          await page.getByRole('tab', { name: 'Agents', exact: true }).click();
+          assert.equal(await page.locator('#message-windows[data-feed-hidden]').count(), 1);
+          await page.setViewportSize({ width: screen.width, height: screen.height - 100 });
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          await page.getByRole('tab', { name: 'Feed', exact: true }).click();
+          await title.waitFor();
+          near((await box()).bottom, screen.height - 108, 'the bar returns above the lower viewport margin');
         }
         assert.deepEqual(frame.failures, []);
         frame.passed = true;
