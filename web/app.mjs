@@ -4961,7 +4961,6 @@ function registerOneDossierWorkflow(view) {
       // questions. Keep the ordinary arrival buttons only as a read fallback.
       if (caught?.isConnected && view.wheelhouse.visit)
         return view.wheelhouse.show(caught, page, { opening: !rows });
-      page.hidden = true;
       if (caught?.isConnected) caught.replaceWith(page);
       else $('messages').insertBefore(page, $('new-message-sheet'));
       caught = page;
@@ -11062,6 +11061,7 @@ async function initialize() {
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
       currentChanged: syncForYouDossier, chooseView: bootstrap.actor_kind === 'human' ? chooseDossierView : null,
       openNotices: openDockNotices,
+      feedInvalidated: () => singleDossier?.wheelhouse?.feedRowsChanged(),
       rowsChanged: () => {
         syncDockNotices();
         singleDossier?.returning?.retry?.();

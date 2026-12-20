@@ -80,11 +80,12 @@ function dossierPage(tag = null) {
 export class OpenDossiers {
   constructor({ title, newMessage, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
     mayMove, planMove, writeMove, prepareJoin,
-    focusKept, headerVisible, quietDossier, centeredDossier, currentChanged, tearLayer, openWindow, openLink, inWindow, chooseView, rowsChanged, openNotices,
+    focusKept, headerVisible, quietDossier, centeredDossier, currentChanged, tearLayer, openWindow, openLink, inWindow, chooseView, rowsChanged, feedInvalidated, openNotices,
     doc = title.ownerDocument, win = doc.defaultView }) {
     Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, mayMove, planMove, writeMove, prepareJoin, focusKept, headerVisible, quietDossier, centeredDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc, win });
     this.unfiltered = dossierPage();
     this.openNotices = openNotices;
+    this.feedInvalidated = feedInvalidated;
     this.openLink = openLink;
     this.archivedFromRail = new Set();
     this.archiveFolds = new Map();
@@ -904,6 +905,8 @@ export class OpenDossiers {
     this.unfiltered.dirty = true;
     if (this.narrowed) this.narrowed.dirty = true;
     this.shown();
+    // A closed phone rail may never refill its own page.
+    if (!this.singleDossier) this.feedInvalidated?.();
   }
 
   // A live act can beat the HTTP receipt. Hold just one candidate echo

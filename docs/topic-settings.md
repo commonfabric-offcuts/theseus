@@ -295,8 +295,9 @@ controls. Questions and Moving are available even before the first write.
 
 The status line shows how many questions need the reader’s answer, or
 **All clear**. The same question controls appear in both topic layouts.
-Moving lists the first six Working dossiers in Dossiers order. A dot marks
-unread news. Show all reveals the rest. The footer opens Dossiers and counts
+Moving lists dossiers with unread news first, each with a dot, then other
+Working dossiers. Each group keeps Dossiers order. Show all reveals any
+titles beyond the first six. The footer opens Dossiers and counts
 the other open dossiers, excluding closed stars and the Notices group.
 
 ### Outcome Wheelhouse

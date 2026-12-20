@@ -1,7 +1,6 @@
 /* The ordinary caught-up controls remain a fallback if the read fails. */
-#messages > .one-dossier-caught-up[hidden],
-#messages[data-notices-page] > .wheelhouse,
-#topic-target:has(~ #messages:not([hidden], [data-notices-page]) > .wh-topic) { display: none; }
+#messages > .one-dossier-caught-up:has(+ .wh-topic),
+#messages[data-notices-page] > .wheelhouse { display: none; }
 
 .wheelhouse {
   --wh-start: color-mix(in srgb, var(--accent) 13%, var(--panel));
@@ -358,7 +357,6 @@
 /* The three-bar Feed owns this slot above private Pins. */
 #feed-wheelhouse:empty,
 body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden], [data-notices-page], [data-single-dossier-view]))) #feed-wheelhouse { display: none; }
-body:not([data-topic-agents], [data-topic-knowledge]) #topic-target:has(~ #feed-wheelhouse .wh-topic):has(~ #messages:not([hidden], [data-notices-page], [data-single-dossier-view])) { display: none; }
 
 /* Topic summaries share the question controls with the outcome card. */
 .wheelhouse.wh-topic {
@@ -426,6 +424,7 @@ body:not([data-topic-agents], [data-topic-knowledge]) #topic-target:has(~ #feed-
 .wh-topic .wh-update svg { width: 13px; height: 13px; }
 .wh-summary .wh-update { margin-inline-start: 5px; }
 .wh-first .wh-update { color: var(--ink); font-weight: 650; }
+.wh-first .wh-heartbeat-menu { inset-inline: min(12rem, max(0px, 100% - 268px)) auto; }
 .wh-first .wh-heartbeat svg { display: none; }
 .wh-first .wh-heartbeat-label { display: inline; }
 .wh-topic :is(.wh-update, .wh-heartbeat)[aria-disabled="false"]:hover { background: var(--row-hover); color: var(--ink); }

@@ -33,18 +33,21 @@ export function dossierTiles(rows) {
 }
 
 // The Dock projection already accounts for this reader’s waits and stage.
-// Hidden Working rows belong to Show all, never to the footer count.
+// Show unread news first, keeping Dock order within each group.
 export function movingDossiers(rows) {
-  const moving = [];
+  const arrivals = [], working = [];
   let more = 0;
   for (const row of rows) {
     if (row.kept || row.root_id === NOTICE_DOCK_ROOT) continue;
-    if (row.stage === 'Working') moving.push({
-      id: row.root_id, title: attachmentTitle(row) || row.title, unread: row.unread > 0,
-    });
-    else more++;
+    const unread = row.unread > 0;
+    if (!unread && row.stage !== 'Working') {
+      more++;
+      continue;
+    }
+    const group = unread ? arrivals : working;
+    group.push({ id: row.root_id, title: attachmentTitle(row) || row.title, unread });
   }
-  return { moving, more };
+  return { moving: arrivals.concat(working), more };
 }
 
 export function movingList(section, { node, link, current, openDock, more, visit }) {

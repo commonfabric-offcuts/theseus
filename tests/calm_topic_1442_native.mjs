@@ -47,8 +47,8 @@ try {
     for (const [i, body] of [...titles, 'Camp permits', 'Ridge map'].entries()) {
       const { message_id } = await commit({ method: 'agent_message', sender: 'person', topic_id,
         at_ms: Date.now() - [21, 19, 13, 13, 12, 11, 6, 5, 5, 3][i] * 3600000, whole_topic: true, read: true, body });
-      if (i >= titles.length) continue;
       ids.push(message_id);
+      if (i >= titles.length) continue;
       await commit({ method: 'stack_act', sender: agent, kind: 'stack.cover', message_id,
         args: { nature: 'Tracking', stands: 'Preparing for winter',
           sections: { how: '| Slot | Work |\n| --- | --- |\n| Now | Check near the lodge |\n| Next | Walk the trail |' }, waiting: [] } });
@@ -158,8 +158,12 @@ try {
       if (state === 'fresh') {
         assert.equal((await card.locator('.wh-first').innerText()).replace(/\s+/g, ' '), 'No summary of this topic yet · Start · By hand');
         for (let i = 0; i < 2; i++) {
-          await press(card.locator('.wh-heartbeat'));
+          await press(card.getByRole('button', { name: 'Summary updates · By hand' }));
           await card.getByRole('menuitemradio', { name: /By hand/ }).waitFor();
+          const menu = await card.getByRole('menu').boundingBox();
+          const button = await card.locator('.wh-heartbeat').boundingBox();
+          assert.ok(menu.x <= button.x + button.width && menu.x + menu.width >= button.x);
+          assert.ok(menu.x >= 0 && menu.x + menu.width <= width);
           await page.keyboard.press('Escape');
           await card.getByRole('menu').waitFor({ state: 'hidden' });
         }
@@ -178,15 +182,24 @@ try {
         await card.locator('.wh-clear').waitFor();
         await page.locator('.topic-header-wait:visible, #phone-for-you:visible').waitFor({ state: 'hidden' });
       }
+      if (feed) {
+        await page.locator('#topic-target:visible').waitFor();
+        await commit({ method: 'stack_act', sender: agent, kind: 'stack.cover', message_id: ids[9],
+          args: { nature: 'Tracking', stands: 'Mapping the ridge',
+            sections: { how: '| Slot | Work |\n| --- | --- |\n| Now | Mark the ridge |\n| Next | Walk it |' }, waiting: [] } });
+        await row.filter({ hasText: 'Ridge map' }).waitFor();
+      }
       if (state === 'caught') {
-        for (const reply_to of ids.slice(-2)) await commit({ method: 'agent_message', sender: agent,
+        for (const reply_to of [ids[0], ids[8]]) await commit({ method: 'agent_message', sender: agent,
           topic_id: topic, whole_topic: true, body: 'A trail update is ready.',
           post_args: { reply_to, reply_without_quote: 'Update for this trail.', addressees: [actor], intent: 'tell' } });
         await card.locator('.wh-moving-row[data-unread]').nth(1).waitFor();
         assert.equal(await card.locator('.wh-moving-row[data-unread]').count(), 2);
+        assert.deepEqual(new Set((await row.allTextContents()).slice(0, 2)), new Set([titles[0], 'Camp permits']));
+        assert.equal(await card.locator('.wh-more').innerText(), '2 more in Dossiers ›');
         await shot('-unread');
         await press(card.locator('.wh-show-all'));
-        await row.nth(7).waitFor();
+        await row.nth(8).waitFor();
         const footer = card.locator('.wh-more');
         assert.match(await footer.innerText(), /^\d+ more in Dossiers ›$/);
         for (let i = 0; i < 2; i++) {
@@ -206,7 +219,7 @@ try {
         }
       }
       if (state !== 'busy') {
-        await press(card.getByRole('button', { name: 'Update now' }));
+        await press(card.getByRole('button', { name: state === 'fresh' ? 'Start summary' : 'Update now', exact: true }));
         await card.locator('.wh-update .item-waiting').waitFor();
         assert.deepEqual(updates, [state === 'fresh' ? 0 : 1]);
       }
@@ -220,6 +233,7 @@ try {
   for (const width of [390, 1280]) for (const look of ['black', 'paper'])
     for (const state of ['caught', 'fresh', 'busy', 'archive']) await run(width, look, state);
   await setOrder(false, revision);
+  await commit({ method: 'targets', kind: 'target.propose', args: { text: 'The trail map reaches every ranger.' } });
   for (const width of [390, 1280]) await run(width, 'black', 'busy', true);
 } finally {
   await browser?.close();

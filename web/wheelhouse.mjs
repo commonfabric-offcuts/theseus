@@ -149,7 +149,9 @@ function updateButton(doc, node, data, context) {
   button.type = 'button';
   button.dataset.whFocus = 'update';
   const pending = data.refresh?.pending;
-  const label = pending ? 'Waiting for a Wheelhouse update' : 'Update now';
+  const first = !context.workspaceId && !data.pulse;
+  const waiting = context.workspaceId ? 'Waiting for a Wheelhouse update' : 'Waiting for a topic summary';
+  const label = pending ? waiting : first ? 'Start summary' : 'Update now';
   button.setAttribute('aria-label', label);
   button.setAttribute('aria-disabled', String(Boolean(pending || context.sending)));
   button.append(pending ? waitingDots(doc, label) : glyph('refresh', doc, 15));
@@ -431,6 +433,7 @@ export class TopicWheelhouse {
   }
 
   clear() {
+    clearTimeout(this.visit?.rowTimer);
     this.menu?.close();
     this.menu = null;
     this.visit = null;
@@ -442,6 +445,43 @@ export class TopicWheelhouse {
 
   showFeed(host) {
     if (this.visit?.host !== host) this.show(host, host, { feed: true });
+  }
+
+  // Reading or moving a dossier can change the list without changing the
+  // pulse. Refill only the Feed list and coalesce changes during a read.
+  feedRowsChanged() {
+    const visit = this.visit;
+    if (!visit?.feed || visit.rowTimer) return;
+    // A single answer can invalidate the Dock via topic, acts and reading.
+    // Give the regular refresh a chance to serve that same list first.
+    visit.rowTimer = setTimeout(() => {
+      visit.rowTimer = null;
+      if (this.visit === visit) this.refillFeedRows();
+    }, 150);
+  }
+
+  async refillFeedRows() {
+    const visit = this.visit;
+    if (!visit?.feed) return;
+    if (visit.pending || visit.filling) {
+      visit.rowsDirty = true;
+      return;
+    }
+    const paint = this.updateMap;
+    const current = () => this.visit === visit && visit.host.isConnected && this.options.current(true) &&
+      this.updateMap === paint && !visit.pending;
+    if (!paint || !current()) return;
+    visit.filling = true;
+    visit.rowsDirty = false;
+    try {
+      const rows = await this.options.feedRows(current);
+      if (current() && !visit.rowsDirty) this.options.hold(() => paint(rows));
+    } catch {
+      if (current()) this.refresh();
+    } finally {
+      visit.filling = false;
+      if (visit.rowsDirty && this.visit === visit) this.feedRowsChanged();
+    }
   }
 
   show(host, page = host, { feed = false, opening = false } = {}) {
@@ -585,6 +625,11 @@ export class TopicWheelhouse {
       if (!current() || visit.again) return;
       if (!data) throw Error('The Wheelhouse could not be confirmed.');
       const details = this.options.context(feed);
+      if (feed) {
+        clearTimeout(visit.rowTimer);
+        visit.rowTimer = null;
+        visit.rowsDirty = false;
+      }
       const rows = feed ? await this.options.feedRows(current) : details.rows;
       if (!current() || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
@@ -616,7 +661,6 @@ export class TopicWheelhouse {
       } else {
         if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
         this.card?.remove();
-        host.hidden = true;
         host.after(card);
       }
       this.card = card;
@@ -667,7 +711,6 @@ export class TopicWheelhouse {
         return;
       }
       // On a failed read retain the ordinary caught-up controls, never old answers.
-      host.hidden = false;
       this.menu?.close();
       this.menu = null;
       this.card?.remove();
@@ -682,7 +725,7 @@ export class TopicWheelhouse {
       if ((visit.again || opening && !visit.opening && !this.card) && current()) {
         visit.again = false;
         this.refresh();
-      }
+      } else if (visit.rowsDirty && current()) this.feedRowsChanged();
     });
   }
 }
