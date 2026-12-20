@@ -396,9 +396,11 @@ try {
         const topic = 'trail-' + key, root = await setup(topic, sample, actor, agent);
         const page = await context.newPage();
         page.setDefaultTimeout(8000);
-        page.on('pageerror', error => faults.push(error.message));
+        page.on('pageerror', error => faults.push({ key, message: error.message, stack: error.stack }));
         try {
           await run(page, origin, root, topic, sample, key, phone, actor, agent);
+          // Avoid closing a WebKit page while the interaction is still loading its views.
+          await page.waitForLoadState('networkidle');
         } catch (error) {
           await page.screenshot({ path: join(output, key + '-failure.png') });
           throw error;
