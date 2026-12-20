@@ -133,22 +133,21 @@ Refusals are recorded unless the code is `INVALID_ARGUMENT`.
 
 An outcome has one owner (`owner_id`) and at most one coordinator
 (`coordinator_id`, chosen at creation from the team; removing them from the
-team clears it). Both organise the outcome: they change its team, and, beside
-each topic's creator, rename and archive any of its topics, say where any of
-them stands and remove participants. Any reader may add a person or agent
-to an existing topic with `participation.set` and choose the outcome's coordinator
-with `workspace.coordinator_set` ([agent-settings.md](agent-settings.md)).
+team clears it). Both organise the outcome and can change its team.
+They, each human outcome member and the topic's creator can rename and archive
+the topic, say where it stands and remove participants. Any topic reader may
+add a person or agent with `participation.set`. Any outcome reader can choose
+a coordinator from the team with `workspace.coordinator_set` ([agent-settings.md](agent-settings.md)).
 Only the owner hands the
 outcome on (`workspace.owner_set`), and the owner can never be removed from the
 team, by the coordinator or anyone else. The `wakes` notice for agents whose
 work waits in the outcome while wakes are not going out goes to the owner
 alone. Reading is unchanged: the owner and every member read the outcome.
 With no coordinator, the owner alone organises it. A topic read carries
-its outcome's `owner_id` and `coordinator_id`, as the `workspace` view does,
-so a page decides as Core does. The web offers the same
-controls to both (the team panel's member controls, a topic's participant,
-rename and archive controls); the team panel's fixed chip, the one person it
-offers no remove for, is the owner.
+its outcome's `owner_id` and `coordinator_id`, as the `workspace` view does.
+Core also returns `reader_manages` for the topic controls. The team panel's
+member controls remain with the owner and coordinator. The owner's chip
+offers no removal action.
 
 ### `workspace.update`
 

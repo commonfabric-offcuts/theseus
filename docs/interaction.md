@@ -294,7 +294,7 @@ the usual marks and waits. Follow restores the global counts immediately.
   can jump to its oldest waiting question, open its page or card, or show it
   in Agents. Any signed-in reader of an ordinary topic can add a person or
   agent. The dashed visitor pill offers to have that agent follow the topic.
-  The topic creator, outcome owner or coordinator can remove another
+  A [topic manager](topic-settings.md#rename-at-the-title-item-656) can remove another
   participant and has six seconds to Undo. Escape
   or an outside press dismisses the menu and returns focus to its pill.
 - **A Notebook page** opens in that sheet, over the feed, from wherever it is

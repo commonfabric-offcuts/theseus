@@ -1,5 +1,9 @@
 # An outcome's topics
 
+Every topic row includes the reader’s current `reader_manages` boolean,
+including folder pages, Build rows and incremental updates. It has the same
+meaning as on the [open topic](topic-settings.md#rename-at-the-title-item-656).
+
 Each outcome lists its topics in stable position order, newest topics first.
 A new message or a state change updates the row without moving it (item 641).
 Done topics are listed apart, below the rest, and archived topics apart again.
