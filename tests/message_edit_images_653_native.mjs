@@ -37,9 +37,9 @@ async function verify(engine, width) {
       page.setDefaultTimeout(6500);
       await page.goto(facts.origin + '/?topic=t1');
       const card = page.locator(`#messages .message-card[data-id="${id}"]`);
-      const field = card.locator('.message-edit-in-card textarea');
+      const field = card.locator('.message-edit-in-card .message-edit-field');
       const chips = card.locator('.message-edit-attachments');
-      const save = card.getByRole('button', { name: 'Save the edit', exact: true });
+      const save = card.getByRole('button', { name: 'Done', exact: true });
       const beginEdit = async () => {
         await page.locator('body[data-ready=true]').waitFor();
         const words = card.locator(':scope > .message-preview');
@@ -104,7 +104,7 @@ async function verify(engine, width) {
       } finally { releaseBegin(); }
       await ready('First drop.png');
       await page.unroute('**/api/command', pauseFirstUpload);
-      assert.equal(await field.inputValue(), original.body, 'an image-only edit keeps the same words');
+      assert.equal(await field.evaluate(el => el.value), original.body, 'an image-only edit keeps the same words');
       assert.ok(await chips.evaluate(strip => strip.scrollHeight <= strip.clientHeight), 'all three staged chips fit at this viewport');
       await card.screenshot({ path: join(out, engine + '-chips.png') });
       const saved = page.waitForResponse(response => response.url().endsWith('/api/command') &&

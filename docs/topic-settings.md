@@ -6,8 +6,8 @@ when it is still visible, or to the topic header’s ⋯ menu.
 A topic Ready for review also offers ✅ Done at its top, outside Topic
 settings (below).
 Four chips say where the topic stands, and Waiting adds a chip for each of
-its people. The note, the reader's own part ("Your part") and, for whoever
-organises the outcome and the topic's creator, the title are one line each. A tap
+its people. The note, the reader's own part ("Your part") and, for topic
+managers, the title are one line each. A tap
 saves at once; a line saves on Return or when the person leaves it, by Tab,
 by a press elsewhere, by ✕ or by closing Topic settings. Escape saves the
 line too and keeps that press inside it; a second Escape closes settings.
@@ -20,10 +20,14 @@ Return, Escape or leaving saves, and an unchanged or emptied title
 line sends nothing. The saved title appears in the header and the outline,
 also after reload. The pencil is a quiet 44px target in both themes.
 
-The pencil follows `managesTopic`, the same permission as Rename in Topic
-settings: the outcome's owner and coordinator, and the topic's creator.
-Other members and a Conversation show no pencil. Permission changes update
-it without a reload. Rename in Topic settings remains available as before.
+The pencil and Rename in Topic settings follow `reader_manages` on the topic.
+The topic creator, the outcome owner and coordinator, and every human member
+of the outcome manage the topic. Membership alone gives agents no management
+rights. Topic management lets a reader rename, archive, remove participants
+and manage the topic’s Wikis. Only the outcome owner and coordinator can
+change the outcome team, title or purpose. Only the owner can transfer it.
+Readers without this permission see no pencil. A Conversation never shows
+one. Permission changes update the controls without a reload.
 
 Both entry points use the very same title field and `topic.update`, fenced
 only on the title. While saving it keeps the line; an error or a conflict
@@ -31,8 +35,8 @@ keeps the typed words and notice together in the header, with Return to
 retry; Escape follows the same save path and retains a refusal. Opening Topic settings brings its field back
 there, keeping its words and any save in flight. Nothing else is renamed.
 
-If ownership is lost while editing, the header shows the saved heading and
-the pencil disappears, including when Core also revokes `reader_may_say`
+If the reader loses topic management permission while editing, the header
+shows the saved heading and hides the pencil, even if Core revokes `reader_may_say`
 and the settings panel must rebuild. Before replacing that panel it reclaims
 the lent field. The same field retains exact unsaved words, fences and any
 operation already sent, disabled and hidden in settings while permission is
@@ -45,8 +49,8 @@ new title or archive command starts without the current permission.
 A topic Ready for review shows ✅ Done right after its state at the top of the
 topic, before the note, whoever set it there: a shipped piece's topic waits
 there for the person to mark it Done ([pipeline.md](pipeline.md)). It shows
-only to a reader Core lets say where the topic stands (its participants, its
-creator, whoever organises the outcome and whoever has written in it, as
+only to a reader Core lets say where the topic stands (topic managers,
+participants and anyone who has written in it, as
 `reader_may_say` says); anyone else sees the state alone. No other state shows
 it, and a conversation never does.
 
@@ -188,7 +192,9 @@ waits and messages. It sends no deliveries and leaves activity alone.
 Send `topic.pulse` with target `{topic_id}`, `expected.pulse_revision`
 (zero for the first write) and arguments `{headline, moves}`. The headline
 is one nonempty line of at most 140 Unicode characters and one sentence.
-Final punctuation is optional. The ordered list of up to three moves
+Final punctuation is optional. Leave counts of open questions and waits
+out of the headline. The status line shows the reader’s current count.
+The ordered list of up to three moves
 defaults to empty. Each move is `{root_id, words}`, where the words occupy
 one nonempty line of at most 100 characters. The root must be a current
 public dossier opening in that topic. Even a whisper to the writer is
@@ -216,7 +222,7 @@ attention counts alone.
 
 ### Wheelhouse heartbeat
 
-The topic creator, outcome owner or coordinator can set the shared schedule
+Topic managers can set the shared schedule
 on an open topic with `topic.pulse_cadence`, target `{topic_id}`, arguments
 `{cadence}` and `expected.cadence_revision` from the card. The command returns
 `{topic_id, cadence, revision, changed}`. The schedule has its own revision,
@@ -285,13 +291,26 @@ can change without a new summary revision.
   notice stays in place. Each entry gives `root_id`, visible `replies`,
   the latest visible message time `last_ms` (null if untimed), and the
   cover’s `now` text (null if absent). A held root has no detail entry.
-  The map matches by ID and keeps stage and unread for unmatched rows,
-  so neither the rail nor a separate request needs to count replies.
 
-In One dossier at a time, the Wheelhouse card shows Course between
-Waiting on you and Log. A dot marks a wait and the text names who can
-answer it. Open a step to bring its dossier to the center. Press the
-count of dossiers without a next step to open the Dock.
+The topic summary shows the headline, writer, time and 24-hour sparkline.
+Before the first write, Start requests a summary and the cadence opens
+the schedule for a reader who can change it. Read-only topics omit both
+controls. Questions and Moving are available even before the first write.
+
+The status line shows how many questions need the reader’s answer, or
+**All clear**. In both topic layouts, a question card shows the writer,
+time, question and available answers. **Reply…** opens a written reply to
+that question. **More** reads the individual message to show the explanation,
+links, attachments and a link to its dossier. **Less** closes the details.
+A summary refresh uses the viewer’s named waiting messages and keeps open
+details for unchanged questions without reading their full text again.
+Moving lists dossiers with unread news first, each with a dot, then other
+Working dossiers. Each group keeps Dossiers order. Show all reveals any
+titles beyond the first six. In Feed, a live refresh of an expanded list
+keeps up to 40 current titles open. If more remain, **+ N more** opens
+the complete list again. Only an explicit expansion loads continuation
+pages for Moving. The footer opens Dossiers and counts
+the other open dossiers, excluding closed stars and the Notices group.
 
 ### Outcome Wheelhouse
 

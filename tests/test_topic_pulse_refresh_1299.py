@@ -109,6 +109,7 @@ class WheelhouseUpdateCase(ReaderCase):
         self.assertIn("aim-next pulse t1", notice["body"])
         self.assertIn("--expected 1", notice["body"])
         self.assertIn("Wheelhouse", notice["body"])
+        self.assertIn("Leave counts of open questions and waits out of the headline.", notice["body"])
 
     def test_system_and_reader_requests_share_the_same_pending_notice(self):
         connection, _ = _connect(self.path, write=True)

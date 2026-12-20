@@ -3,6 +3,7 @@ import { EditorSession } from './session.mjs';
 import { Uploads } from './uploads.mjs';
 import { currentImages, imageBarrier } from './upload-state.mjs';
 import { WritingInput } from './writing-input.mjs';
+import { HistoryField } from './send-history.mjs';
 import { MentionPick } from './mention-pick.mjs';
 import { retainTouchSendFocus } from './compose-bar.mjs';
 import { paintImageRows } from './image-rows.mjs';
@@ -116,8 +117,8 @@ export function drawCoverAsk(doc, row) {
 // The cover owns its own draft and uploaded selections until the normal
 // reply editor durably takes the writing and verified attachment refs.
 export class CoverAsks {
-  constructor({ instanceId, actor, nameOf, available, eligible, replyBelow, transfer, review, members, uploadOwner }) {
-    Object.assign(this, { instanceId, actor, nameOf, available, eligible, replyBelow, transfer, review, members, uploadOwner });
+  constructor({ instanceId, actor, nameOf, available, eligible, replyBelow, transfer, review, members, uploadOwner, history }) {
+    Object.assign(this, { instanceId, actor, nameOf, available, eligible, replyBelow, transfer, review, members, uploadOwner, history });
     this.drafts = new Map();
   }
 
@@ -128,12 +129,19 @@ export class CoverAsks {
     const entry = this.drafts.get(key);
     for (const other of entry.controls) if (other !== controls && !other.row.isConnected) {
       other.chipSizes?.disconnect();
+      other.historyField?.dispose();
+      other.historyField = null;
       entry.controls.delete(other);
     }
     entry.controls.add(controls);
     controls.target = { keeper, quote };
     controls.writingInput ??= new WritingInput({ field: controls.field });
     controls.writingInput.admits = () => controls.row.isConnected && this.canWrite(entry) && Boolean(this.target(entry, controls));
+    if (this.history) controls.historyField ??= new HistoryField({
+      field: controls.field, host: controls.fieldBox, history: this.history,
+      key: () => controls.writingInput.admits() ? this.history.key(['cover-ask', entry.id]) : null,
+      blocked: () => Boolean(controls.mention?.open || !controls.panel.hidden),
+    });
     controls.field.oninput = () => {
       const target = this.target(entry, controls);
       if (!this.canWrite(entry) || !controls.row.isConnected || !target) {
@@ -151,7 +159,7 @@ export class CoverAsks {
     };
     controls.field.onkeydown = event => {
       event.stopPropagation();
-      if (controls.writingInput.writingKey(event)) return;
+      if (controls.writingInput.writingKey(event) || controls.historyField?.keydown(event)) return;
       if (event.key === 'Enter' && event.metaKey && !event.isComposing && event.keyCode !== 229 && !event.repeat) submit(event, true);
     };
     controls.ask.onclick = event => submit(event, true);
@@ -391,6 +399,7 @@ export class CoverAsks {
       const busy = Boolean(entry.busy || entry.adopting);
       reply.disabled = busy;
       field.readOnly = busy;
+      controls.historyField?.sync();
       ask.disabled = !available || busy || !typed || Boolean(blocked && !uploading);
       composer.disabled = !available || busy || Boolean(blocked);
       composer.hidden = !hasTarget || !typed;
@@ -527,7 +536,8 @@ export class CoverAsks {
         ...file.ready_descriptor, id: file.ready_descriptor.media_id,
       })) ?? [];
       moved = await this.transfer({ ...entry.writing, attachments, attachmentProofs,
-        id: entry.id, topicId: entry.topicId, opener, direct });
+        id: entry.id, topicId: entry.topicId, opener, direct,
+      });
       if (!moved) return;
       if (!await moved.keep(row, cleared.snapshot()))
         throw Error('Your Ask is still on the cover. Try moving it again.');

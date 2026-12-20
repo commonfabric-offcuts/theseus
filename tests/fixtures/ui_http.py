@@ -2534,10 +2534,11 @@ def main():
                         command("participation.set", topic + "-emoji-person", {"actor_id": person, "present": True},
                                 {"topic_id": topic}, {"topic_revision": revision})
                         answer = person
-                    elif freshness and request["method"] == "second_reader":
+                    elif freshness and request["method"] in ("second_reader", "second_agent_reader"):
                         assert reader_server is None, "The second reader is already open"
                         person = request["actor_id"]
-                        assert store().view(person, "capabilities", {})["actor_kind"] == "human"
+                        reader_kind = "agent" if request["method"] == "second_agent_reader" else "human"
+                        assert store().view(person, "capabilities", {})["actor_kind"] == reader_kind
                         if request.get("workspace_id"):
                             workspace = request["workspace_id"]
                             revision = store().view(actor, "workspace", {"workspace_id": workspace})["workspace"]["version"]
@@ -2588,6 +2589,11 @@ def main():
                                 db.row_factory = sqlite3.Row
                                 acts = current_acts(db, request["sender"], [request["message_id"]]).get(request["message_id"], {})
                             expected = {key: acts.get(key, 0) for key in ("name_revision", "cover_revision")}
+                        elif request["kind"] == "action.run":
+                            cover = store().view(request["sender"], "dossier_cover", {"message_id": request["message_id"]})
+                            expected = {"cover_revision": cover["cover_revision"]}
+                        elif request["kind"] == "action.result":
+                            expected = {}
                         elif request["kind"] == "stack.tag":
                             sender = request["sender"]
                             topic = store().view(sender, "topic", {"topic_id": request["topic_id"]})["topic"]
@@ -2788,7 +2794,7 @@ def main():
                         # the outcome's owner nor the topic's creator.
                         # With "team": true the reader is on the outcome's team, and with
                         # "coordinator": true also its coordinator; with "watching": true
-                        # (and "team") the reader only reads it.
+                        # (and "team") the reader manages it solely through membership.
                         agent, prefix = "fixture-notebook-agent", request["operation_id"]
                         workspace, topic_id = prefix + "-w", prefix + "-t"
                         command("workspace.create", prefix + "-workspace", dict(
@@ -2804,9 +2810,7 @@ def main():
                                 {"topic_id": topic_id}, {"draft_revision": 1}, sender=agent)
                         command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id}, sender=agent)
                         if request.get("watching"):
-                            # The agent takes the reader out of the topic: on the team, they still read
-                            # it, but neither take part in it nor have written there, so they may not say
-                            # where it stands.
+                            # The human stays on the team without participating or writing in this topic.
                             revision = store().view(agent, "topic", {"topic_id": topic_id})["topic"]["version"]
                             command("participation.set", prefix + "-watching", {"actor_id": actor, "present": False},
                                     {"topic_id": topic_id}, {"topic_revision": revision}, sender=agent)

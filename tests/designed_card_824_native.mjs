@@ -398,10 +398,10 @@ try {
             const before = await styling(ownFrame);
             await ownFrame.locator('.broadsheet-headline').click({ button: 'right' });
             await activate(page.getByRole('menuitem', { name: 'Edit', exact: true }));
-            const edit = ownCard.locator('textarea.message-edit-field');
-            assert.equal(await edit.inputValue(), body);
+            const edit = ownCard.locator('.message-edit-in-card .message-edit-field');
+            assert.equal(await edit.evaluate(el => el.value), body);
             await edit.fill(newWords);
-            await activate(ownCard.getByRole('button', { name: 'Save the edit', exact: true }));
+            await activate(ownCard.getByRole('button', { name: 'Done', exact: true }));
             await ownFrame.locator('.broadsheet-prose').getByText(newWords, { exact: true }).waitFor();
             assert.deepEqual(await styling(ownFrame), before);
             assert.equal(await exact(ownCard), newWords);
