@@ -118,6 +118,8 @@ try {
       await press(tool('Undo'));
       await press(tool('Undo'));
       await value(withItems(bullets));
+      result.phase = 'block toolbar after mention';
+      await choose(bullets);
       await step(() => press(tool('Numbered list')), withItems(numbered));
       assert.deepEqual(await field.locator('.md-item .md-marker').allTextContents(), ['1.', '2.']);
       await step(() => press(tool('Numbered list')), original);
