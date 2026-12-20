@@ -1781,13 +1781,26 @@ export class OutlineRail {
   async reloadTopicPlacements(outcome, receipt) {
     const cards = this.cardRail?.pages.workspaceId === outcome.id ? this.cardRail : null;
     const rails = [outcome.rail, cards, ...Array.from(outcome.folders.rows.values(), row => row.rail)];
+    const restored = [];
+    // An Undo receipt reverses the original move. Match the original
+    // departures using the same home and alias rules as the forward move.
+    const forward = receipt?.undo_of ? receipt.changes.map(({ topic_id, before, after }) =>
+      ({ topic_id, before: after, after: before })) : [];
     if (receipt?.workspace_id === outcome.id) for (const rail of rails) {
       if (!rail || !rail.pages.folderId && (!rail.rootScope || rail.pages.outlineScope === 'flat')) continue;
       const scope = rail.pages.folderId;
       rail.removePlacements(receipt.changes.filter(change => leavesPlacement(change, receipt.dest, scope))
         .map(change => change.topic_id));
+      const ids = forward.filter(change => leavesPlacement(change, receipt.dest, scope)).map(change => change.topic_id);
+      if (!ids.length) continue;
+      rail.restorePlacements(ids);
+      // The root and cards already reload below. An open source folder
+      // needs the same explicit read even if a background refresh is busy.
+      const row = scope && outcome.folders.rows.get(scope);
+      if (row && !row.body.hidden && !row.box.closest('[hidden]') && this.isOpen(outcome.id))
+        restored.push(rail.load(false, true));
     }
-    await Promise.all([outcome.rail?.load(false, true), cards?.load(false, true)]);
+    await Promise.all([outcome.rail?.load(false, true), cards?.load(false, true), ...restored]);
     this.refreshFolders(outcome, true);
   }
   refreshFolders(outcome, asked = false) {

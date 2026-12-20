@@ -712,6 +712,14 @@ export class TopicRail {
     this.paint(true);
   }
 
+  // Undo can arrive while the post-move read is in flight. Retire that
+  // read before revealing any cached rows. A reload supplies missing rows.
+  restorePlacements(ids) {
+    this.invalidate();
+    for (const list of this.lists) for (const id of ids) list.moved?.delete(id);
+    this.paint(true);
+  }
+
   row(item, labelsOnly = false) {
     // Pointer hold freezes placement only. A stale read must not repaint
     // the old name while the pointer remains in the list.
