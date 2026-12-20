@@ -67,6 +67,35 @@ test('1091 a message palette orders its marks, takes focus, and one act closes i
   assert.deepEqual([menu.root.parent, anchor.getAttribute('aria-expanded'), doc.activeElement, doc.listening()], [null, 'false', anchor, 0], 'closed, the focus back, nothing left listening');
 });
 
+test('a live change that removes the notice menu anchor closes its popup and returns focus to the card', () => {
+  const { doc, win, anchor } = page();
+  const section = doc.createElement('section'), group = doc.createElement('div'), card = doc.createElement('article');
+  section.dataset.noticeCard = '';
+  Object.defineProperty(section, 'parentElement', { value: doc.body });
+  group.className = 'notice-actions';
+  card.dataset.id = 'notice';
+  card.getClientRects = () => [{}];
+  doc.body.append(section);
+  section.append(card, group);
+  group.append(anchor);
+  let changed, disconnected = false;
+  win.MutationObserver = class {
+    constructor(callback) { changed = callback; }
+    observe(list) { assert.equal(list, doc.body); }
+    disconnect() { disconnected = true; }
+  };
+  const menu = openMessageMenu({ anchor, items: [{ label: 'Copy Link', glyph: 'link', act() {} }], doc, win });
+  changed();
+  assert.ok(menu.root.isConnected);
+  group.remove();
+  changed();
+  assert.equal(menu.root.isConnected, false);
+  assert.equal(anchor.getAttribute('aria-expanded'), 'false');
+  assert.equal(doc.activeElement, card);
+  assert.equal(doc.listening(), 0);
+  assert.ok(disconnected);
+});
+
 test('Up and Down step through a menu and wrap, Home and End go to its ends, and Escape or Tab closes it and gives the focus back', () => {
   for (const closing of ['Escape', 'Tab']) {
     const { doc, win, anchor } = page();

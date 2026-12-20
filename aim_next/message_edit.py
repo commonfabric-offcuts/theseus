@@ -41,6 +41,7 @@ import re
 import uuid
 
 from .contract import Refusal, _body, _identifier, _revision
+from .operation_records import run_notice
 
 
 # Version 40: each later revision of a message's words, and each delivery's
@@ -833,6 +834,8 @@ class MessageEdit:
             # An edit writes only actor-scoped changes, which the guard passes: refused here in an outcome kept to
             # read, reached, archived or completed (item 404).
             self._refuse_if_closed(db, actor, db.execute("SELECT workspace_id FROM topics WHERE id=?", (message["topic_id"],)).fetchone()[0])
+        if run_notice(db, message_id):
+            raise Refusal("FORBIDDEN", "A cover Run notice cannot be edited or removed")
         from .release_cards import editing, message_key
         if not editing.get() and db.execute("SELECT 1 FROM metadata WHERE key=?", (message_key(message["id"]),)).fetchone():
             raise Refusal("TYPED_CARD_UPDATE_REQUIRED", "Update this release through its typed release-card writer")

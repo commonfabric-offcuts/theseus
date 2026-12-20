@@ -10,11 +10,13 @@ a 👍 on the payload's message or by their own reply to it, which the writer na
 `cover --parts` reads the visual parts registry from Core.
 """
 
+import json
 import shlex
 import time
 
 from .contract import StoreError
 from .cover_echo import COVER_FIRST, cover_echo, cover_heading_warning, cover_next_words
+from .cover_runs import RETRY_MS
 from .cover_values import COVER_NATURES, COVER_SECTIONS, PAYLOAD_KINDS
 from .release_chart import snapshot, update_stands
 
@@ -57,6 +59,17 @@ def register(verb):
     day_cover.add_argument("--expected", type=int)
     day_cover.add_argument("--operation")
 
+    run = verb("action.run")
+    result = verb("action.result")
+    for command in (run, result):
+        command.add_argument("root")
+        command.add_argument("action_id")
+        command.add_argument("--operation")
+    run.add_argument("--expected", type=int, required=True)
+    result.add_argument("run_message_id")
+    result.add_argument("reply_message_id")
+    result.add_argument("outcome", choices=("done", "failed"))
+
     cover = verb("cover")
     choice = cover.add_mutually_exclusive_group(required=True)
     choice.add_argument("message", nargs="?")
@@ -81,6 +94,9 @@ def register(verb):
     cover.add_argument("--waits", action="append", default=[])
     cover.add_argument("--default", dest="defaults", action="append", default=[])
     cover.add_argument("--no-waits", dest="no_waits", action="store_true")
+    actions = cover.add_mutually_exclusive_group()
+    actions.add_argument("--actions", metavar="FILE", help="Replace cover actions with a JSON array of up to four definitions")
+    actions.add_argument("--no-actions", action="store_true", help="Clear all cover actions")
     hero = cover.add_mutually_exclusive_group()
     hero.add_argument("--hero-from", metavar="MESSAGE", help="Choose the first picture on this dossier message")
     hero.add_argument("--no-hero", action="store_true", help="Clear the cover picture")
@@ -142,6 +158,16 @@ def cover_lines(root, revision, cover, owner, *, nature=None):
         if wait.get('reason'):
             details.append(wait['reason'])
         lines.append("  waits on %s: %s (%s)" % (wait.get('actor_id', owner), wait['text'], '; '.join(details)))
+    for action in cover.get("actions", ()):
+        lines.append("  action %s (%s): %s" % (action["id"], action["owner"], action["text"]))
+        if action.get("risky"):
+            lines.append("    warning: " + action["risky"])
+        if active := action.get("open"):
+            status = "Running" if int(time.time() * 1000) - active["at_ms"] < RETRY_MS else "No result yet, can retry"
+            lines.append("    %s · %s at %s · %s" % (status, active["by"], _at(active["at_ms"]), active["run_message_id"]))
+        for result in reversed(action.get("runs", ())):
+            lines.append("    %s at %s · run %s · reply %s" %
+                         (result["outcome"], _at(result["at_ms"]), result["run_message_id"], result["reply_message_id"]))
     if hero := cover.get("hero"):
         lines.append("  hero: %s  [%s]" % (hero["image"]["name"], hero["message_id"]))
     payload = cover["payload"]
@@ -158,6 +184,20 @@ def cover_lines(root, revision, cover, owner, *, nature=None):
 
 
 class CoverVerbs:
+    def do_action_run(self):
+        options = self.options
+        result = self.command("action.run", {"message_id": options.root}, {"action_id": options.action_id},
+                              {"cover_revision": options.expected}, operation=self.operation_of())
+        self.out.plain("Running %s · run %s · cover revision %d" %
+                       (result["action_id"], result["run_message_id"], result["cover_revision"]))
+
+    def do_action_result(self):
+        options = self.options
+        args = {key: getattr(options, key) for key in ("action_id", "run_message_id", "reply_message_id", "outcome")}
+        result = self.command("action.result", {"message_id": options.root}, args, operation=self.operation_of())
+        self.out.plain("Recorded %s · run %s · reply %s · cover revision %d" %
+                       (result["outcome"], result["run_message_id"], result["reply_message_id"], result["cover_revision"]))
+
     def do_cover_trial(self):
         options = self.options
         target = {"workspace_id": options.outcome, "actor_id": options.agent}
@@ -254,6 +294,16 @@ class CoverVerbs:
             args["nature"] = options.nature
         if options.note is not None:
             args["note"] = options.note
+        if options.actions is not None:
+            raw = self.read_file(options.actions, 65537)
+            if len(raw) > 65536:
+                self.refuse("INVALID_ARGUMENT", "The actions file must be at most 64 KiB")
+            try:
+                args["actions"] = json.loads(raw)
+            except (ValueError, RecursionError):
+                self.refuse("INVALID_ARGUMENT", "The actions file must contain a JSON array")
+        elif options.no_actions:
+            args["actions"] = []
         if options.hero_from is not None or options.no_hero:
             args["hero_from"] = options.hero_from
         if options.stands is not None:

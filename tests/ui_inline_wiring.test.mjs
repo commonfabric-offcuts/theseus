@@ -6550,18 +6550,18 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('890 Build2
     } finally { f.runObservation('messageEdit?.writing.close()'); }
   }
 });
-test('890 Build2 a late outcome_light answer removes the stale pencil when its shared Edit recheck refuses', async () => {
+test('890 Build2 a late outcome_light answer blocks Edit when its shared recheck refuses', async () => {
   const light = defer();
   const x = await editClick890({ beforeInitialize(f) {
     const read = f.api.view; f.api.view = (name, args, options) => name === 'outcome_light' ? light.promise : read(name, args, options);
   } }), { f } = x, menu = f.runObservation('menu');
   try {
-    menu.lit = x.card; menu.paintBar(); assert.equal(menu.buttons.edit.hidden, false);
+    menu.lit = x.card; menu.paintBar(); assert.ok(menu.editChoice(x.item, x.card));
     light.resolve({ instance_id: 'fixture', lead: { kind: 'reached' } }); await settle();
     assert.equal(f.runObservation('outcomeReached'), true, 'actual background read changed shared rights');
-    assert.equal(menu.buttons.edit.hidden, false, 'no background repaint: this is the stale control');
-    await menu.buttons.edit.onclick(); await settle();
-    assert.equal(x.edits.length, 0); assert.equal(menu.buttons.edit.hidden, true, 'the rejected stale press repaints the bar');
+    await menu.act('edit'); await settle();
+    assert.equal(x.edits.length, 0); assert.equal(x.cardEdits.length, 0);
+    assert.ok(!menu.editChoice(x.item, x.card));
   } finally { light.resolve({ instance_id: 'fixture' }); }
 });
 
@@ -9055,6 +9055,23 @@ function review931() {
   const list = items => f.owners().candidates.set(f.editor.key, { items, nextCursor: null });
   return { f, row, list, needs: () => f.runObservation('needsReview(registry.inline.editors.reply)') };
 }
+test('1458 background discovery is quiet while a separate saved copy or image needs a warning', () => {
+  const { f, list } = review931();
+  const warning = () => f.runObservation('reviewState(registry.inline.editors.reply)').warning;
+  f.editor.recoveryDiscovery = true;
+  f.editor.openingRecovery = 'checking';
+  assert.equal(warning(), '');
+  f.editor.openingRecovery = null;
+  f.editor.imageCopiesNext = 'next';
+  assert.equal(warning(), 'Image recovery needs review');
+  f.editor.imageCopiesNext = null;
+  f.editor.recoveryDiscovery = false;
+  list([{ id: 'elsewhere', active: 1, availability: 'open-in-another-tab' }]);
+  assert.equal(warning(), 'Saved writing needs review');
+  list([]);
+  assert.equal(warning(), '');
+});
+
 test('1044 Check recovery keeps saved text readable after typing or quoting disables adoption', async () => {
   const f = fixture('https://fixture/?topic=t1', { readableUploads: uploadState931.readableUploads, uploadWork: uploadState931.uploadWork });
   const saved = { id: 'alternate1044', stamp: 'saved1044', availability: 'available', snapshot: { format: 1, draft: { ...structuredClone(f.editor.draft), body: 'An alternate saved version to copy by hand' }, submissions: [] } };

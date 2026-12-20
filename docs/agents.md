@@ -490,7 +490,7 @@ authorize decisions. `wait` returns on a delivery, revocation, or after
 
 ## Agents in a topic
 
-A topic’s Agents view shows the agents who participate in that topic. A
+An ordinary topic’s Agents view shows the agents who participate in that topic. A
 waiting visitor on the outcome’s team can still have a pill under the
 title that opens its day. The visitor gets a roster card after joining.
 
@@ -509,8 +509,7 @@ the previous inline field. Closing the sheet keeps the draft on Agents.
 A confirmed send opens Feed with the new dossier in view and current in
 the Dock, including when the topic has already refreshed.
 
-The outcome Team page keeps This team and All agents. Full cards in a topic
-use its existing Team read for the outcome’s members. A participant from
+Full cards in a topic use its existing Team read for the outcome’s members. A participant from
 outside that team gets a short card and may have a link to their oldest
 wait here, from the topic’s existing agent attention. Their Team history
 and setup require the existing Team access.
@@ -521,7 +520,13 @@ and setup require the existing Team access.
 team in `items`, ordered by actor ID. The existing outcome access rule and
 128-member limit apply. Choose “Team page ›” beside the outcome's team chips,
 or open Team in Health and choose an active outcome you can
-read. The page at `?team=WORKSPACE_ID` reads the roster only while open.
+read. Both links and `?team=WORKSPACE_ID` open the Agents tab of the
+outcome’s Conversation. The tab shows the entire team, identifies the
+coordinator who answers there, and explains how to name an agent when
+there is no coordinator. Conversation membership follows the outcome, so
+there is no topic add line. A member link focuses that card. The new-agent
+link opens team creation. An outcome without a Conversation keeps a
+standalone Team view. Both views read the roster only while open.
 The Everyone, Hosted and On Tony's Mac filters work on that snapshot. Hosted
 includes pending and ended hosted seats, whose kind is kept by Core.
 The snapshot includes the outcome title, owner and
@@ -668,8 +673,8 @@ rows keep their place and focus. A denial clears the sheet's rows, and a
 denied Team read clears the roster and outcome title. Stale status names
 the last visible turn or says when a turn time is unavailable.
 
-The scope switch offers “This team” and “All agents”. All agents pages the
-enabled agent directory and shows agents outside the outcome below the team.
+The team filters leave the separate “Not on this team” section in place.
+It names the outcome and pages the enabled agent directory below the team.
 `actors` with `kind: "agent", with_runtime: true` includes `runtime` (“hosted”
 or “mac”). The outside cards use directory names and runtime, with teams
 only where the directory already supplies them.
@@ -794,12 +799,11 @@ quotes and Open stays whole on a narrow screen.
 The setup control shows the existing setup actions beside the covers and Done restores
 the activity panels.
 
-The outcome’s Team page shows the same agent cards. A name there opens the
-agent’s day from the outcome’s Conversation, where the message box starts
-its dossier. The “for you” chip opens the oldest public waiting dossier for
+Team cards in Conversation open the agent’s day there. The Team
+view’s “for you” chip opens the oldest public waiting dossier for
 that agent in the outcome. Its count comes from the opt-in `workspace_waits`
 projection of `workspace_team`, which supplies the count and oldest root per
-agent. Topic Agents and the floating agent card use the local wait details
+agent. Ordinary topic rosters and the floating agent card use the local wait details
 from `workspace_team` with `topic_id`. The first wait carries
 `dossier_title`, using the dossier name or the same opening line as the
 Dock, and `sent_ms` for the source. The row opens that source in the dossier.

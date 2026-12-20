@@ -101,9 +101,16 @@ try {
       await shot('opening');
 
       result.phase = 'block toolbar';
+      const inlineTools = ['Bold', 'Italic', 'Link', 'Inline code'];
+      const blockTools = ['Bulleted list', 'Numbered list', 'Checklist', 'Quote'];
       assert.deepEqual(await tools.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
-        candidate ? ['Bulleted list', 'Numbered list', 'Checklist', 'Quote', 'Undo', 'Redo'] : ['Undo', 'Redo']);
+        [...inlineTools, 'Undo', 'Redo', ...(candidate ? blockTools : [])]);
       if (!candidate) continue;
+      const firstRow = await tool('Bold').boundingBox();
+      const blockBounds = await Promise.all(blockTools.map(name => tool(name).boundingBox()));
+      assert.ok(blockBounds.every(box => Math.abs(box.y - blockBounds[0].y) < 1));
+      if (phone) assert.ok(blockBounds[0].y >= firstRow.y + firstRow.height);
+      else assert.ok(Math.abs(blockBounds[0].y - firstRow.y) < 1);
       await field.evaluate(el => {
         el.editInputs = 0;
         el.addEventListener('input', () => el.editInputs++);

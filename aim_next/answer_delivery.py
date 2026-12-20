@@ -6,6 +6,7 @@ import json
 import uuid
 
 from .contract import Refusal
+from .operation_records import NOT_RUN_NOTICE
 from .message_edit import DELIVERY_COLUMNS, _rebuilt_deliveries
 from .refresh_delivery import REQUEST_DELIVERIES, REQUEST_GUARD
 
@@ -109,7 +110,7 @@ class AnswerDelivery:
                     answer, question_id = dict(receipt), receipt['message_id']
                 else:
                     reply = db.execute("SELECT r.id,r.author_id,r.private_to,r.reply_to,q.author_id AS asker,q.intent,q.addressees "
-                        "FROM messages r JOIN messages q ON q.id=r.reply_to WHERE r.id=? "
+                        "FROM messages r JOIN messages q ON q.id=r.reply_to WHERE r.id=? AND " + NOT_RUN_NOTICE.format(m="r") + " "
                         "AND NOT EXISTS (SELECT 1 FROM metadata k WHERE k.key=?||r.id)",
                         (delivery['message_id'], QUESTION_BACK)).fetchone()
                     if (reply is None or reply['asker'] != actor or reply['intent'] != 'ask'

@@ -20,6 +20,7 @@
 import { afterPaint } from './after-paint.mjs';
 import { glyph } from './glyphs.mjs';
 import { revealSelection } from './reveal.mjs';
+import { markTools } from './message-edit-marks.mjs';
 import { renderedInput } from './rendered-input.mjs';
 import { onMac, WritingInput } from './writing-input.mjs';
 import { MentionPick } from './mention-pick.mjs';
@@ -47,6 +48,20 @@ export function messageEditPoint(words, x, y) {
   if (![...line.getClientRects()].some(rect => rect.width && x >= rect.left - 1 && x <= rect.right + 1 &&
       y >= rect.top && y <= rect.bottom)) return null;
   return { text: drawnText(words), offset: sourcePosition(node, offset, false, false) };
+}
+
+// Only the active card owns the gesture. The Reader's reply pane and
+// divider are independent of the message being edited.
+export function messageEditSurface(field, target) {
+  if (!field || field.contains(target)) return false;
+  const card = field.closest('.message-card, #reader');
+  if (!card || target.closest('.message-card, #reader') !== card) return false;
+  if (card.id === 'reader' && !target.closest('.reader-header, #message-edit') &&
+      !target.classList.contains('reading-pane')) return false;
+  const control = target.closest('a, button, input, select, textarea, label, summary, img, [contenteditable], [tabindex], ' +
+    '[role=button], [role=link], [role=menu], [role=listbox], .chip, .card-image, .image-choice, .card-reply-composer');
+  // The card itself is a keyboard stop with role=button.
+  return !control || control === card;
 }
 
 export function focusMessageEdit(field, point = null) {
@@ -95,7 +110,7 @@ export class MessageEdit {
       this.tools = node('div', 'message-edit-tools');
       this.tools.setAttribute('role', 'group');
       this.tools.setAttribute('aria-label', 'Edit tools');
-      const tool = (act, name, icon, action, shortcut = '') => {
+      const tool = (group, act, name, icon, action, shortcut = '') => {
         const button = control('', act, 'stack-tool');
         button.append(icon);
         button.title = shortcut ? name + ' ' + shortcut : name;
@@ -105,17 +120,26 @@ export class MessageEdit {
           field.focus({ preventScroll: true });
           action();
         };
-        this.tools.append(button);
+        group.append(button);
         return button;
       };
+      const mac = onMac();
+      const textTools = node('div', 'message-edit-text-tools');
+      const marks = node('div', 'message-edit-tool-group');
+      const history = node('div', 'message-edit-tool-group');
+      const blocks = node('div', 'message-edit-tool-group');
+      textTools.append(marks, history);
+      this.tools.append(textTools, blocks);
+      this.marks = markTools({field, tools: marks, node, control, mac});
+      this.toolbar = node('div', 'message-edit-toolbar');
+      this.toolbar.append(this.tools, this.marks.form);
+      this.undo = tool(history, 'undo', 'Undo', glyph('undo', doc), field.undo, mac ? '⌘Z' : 'Ctrl+Z');
+      this.redo = tool(history, 'redo', 'Redo', glyph('undo', doc), field.redo, mac ? '⇧⌘Z' : 'Ctrl+Shift+Z');
       this.blockTools = [
         ['bullet', 'Bulleted list', '•'], ['numbered', 'Numbered list', '1.'],
         ['checklist', 'Checklist', '☐'], ['quote', 'Quote', '❝'],
-      ].map(([act, name, mark]) => tool(act, name, node('span', 'message-edit-block-mark', mark),
+      ].map(([act, name, mark]) => tool(blocks, act, name, node('span', 'message-edit-block-mark', mark),
         () => field.toggleBlock(act)));
-      const mac = onMac();
-      this.undo = tool('undo', 'Undo', glyph('undo', doc), field.undo, mac ? '⌘Z' : 'Ctrl+Z');
-      this.redo = tool('redo', 'Redo', glyph('undo', doc), field.redo, mac ? '⇧⌘Z' : 'Ctrl+Shift+Z');
       const input = new WritingInput({ field });
       this.mentions = new MentionPick({ field, members: cardMembers,
         admits: () => !input.readOnly(), insert: text => input.insertText(text) });
@@ -197,6 +221,7 @@ export class MessageEdit {
     if (cardMembers) this.save.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
     this.save.onclick = () => { beforeSave(this.field); return writing.save(); };
     const feedback = node('div', 'message-edit-feedback');
+    if (this.marks) feedback.append(this.marks.error);
     feedback.append(this.status, this.here, this.retry);
     const actions = node('div', 'message-edit-actions');
     if (cardMembers) {
@@ -212,7 +237,7 @@ export class MessageEdit {
       this.field.addEventListener('paste', event => pasteImages(event, files => writing.images.add(files)), true);
       listenForFileDrop(this.field, () => writing.images.current, files => writing.images.add(files));
     }
-    host.replaceChildren(...(this.tools ? [this.tools, this.body] : [this.field]),
+    host.replaceChildren(...(this.tools ? [this.toolbar, this.body] : [this.field]),
       ...(this.chips ? [this.chips] : []), this.askLine, this.conflictBox, this.bar);
     this.ended = false;
     writing.changed = () => this.paint();
@@ -220,6 +245,7 @@ export class MessageEdit {
   }
   dispose() {
     this.cancelReveal?.();
+    this.marks?.dispose();
     this.mentions?.dispose();
     this.field.dispose?.();
   }
@@ -241,6 +267,7 @@ export class MessageEdit {
       if (field.readOnly) this.mentions.close();
       for (const button of this.blockTools) button.disabled = field.readOnly;
       for (const button of field.querySelectorAll('.md-task-toggle')) button.disabled = field.readOnly;
+      this.marks.paint();
       this.undo.disabled = field.readOnly || !field.canUndo;
       this.redo.disabled = field.readOnly || !field.canRedo;
     }
