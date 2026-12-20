@@ -1901,8 +1901,11 @@ const editClickMatches = event => {
 };
 document.addEventListener('pointerdown', event => {
   finishSecondEditPress(false);
+  // The link form closes on focusout, before click. That first surface
+  // press dismisses it and keeps the selected words in place.
+  const dismissingLink = messageEdit?.view?.marks?.form.hidden === false;
   editPointer = { type: event.pointerType, id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false,
-    editSurface: messageEditSurface(activeMessageField(), event.target),
+    editSurface: !dismissingLink && messageEditSurface(activeMessageField(), event.target),
     hadSelection: window.getSelection?.()?.isCollapsed === false };
   if (event.pointerType !== 'touch') editBodyClick = null;
 }, true);

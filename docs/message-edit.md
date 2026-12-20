@@ -773,6 +773,26 @@ Mention completion and terminal deletion use `field.applyRangeEdit(text,
 start, end)` so undo can restore the original caret even when a command
 replaces more than the selected text.
 
+In a card, select words and press Bold, Italic, Link or Inline code
+(Cmd-B, Cmd-I, Cmd-K or Cmd-E, with Ctrl on other platforms). Enter a
+link address in place of the toolbar and press Return to apply it.
+The selected label stays shaded. An invalid address shows a warning in
+the status line until the address changes. Escape, Cancel, a second
+Cmd-K or clicking away dismisses the form without changing the words.
+When the form is open, pressing the card’s byline, status or padding
+dismisses it and keeps the label selected.
+Press a named link to select it as a unit. Arrows step over it.
+Choose Link again to keep the label and remove its address.
+
+Each toggle keeps the words selected and takes one undo step. A pressed
+button shows the mark around the selection. With just a caret inside a
+marked run, press its button to remove the mark from the run. Place the
+caret at the end of a run to type outside the closing mark. When replacing
+selected words or correcting the last letter with Backspace, continued
+typing stays inside the mark until the caret moves or the field loses
+focus. Select words before adding a new mark. The Reader continues to
+edit the Markdown.
+
 Run `tests/rendered_input_native.mjs` in Chromium and WebKit to exercise the
 field without a live card or a server. During composition the browser owns
 the provisional drawing. The field keeps the original Markdown and selection
