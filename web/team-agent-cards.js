@@ -8,7 +8,9 @@ import { ROLE_LABELS, roleChips } from './role-chips.mjs';
 import { timeNode, shownTime } from './times.mjs';
 import { cardDisclosure } from './team-agent-disclosure.js';
 import { glyph } from './glyphs.mjs';
-import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { cardText, cardAttribute } from './team-card-fields.js';
+import { AGENT_PALETTE } from './author-colors.mjs';
+import { arrange, routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintWork } from './topic-state.mjs';
 import { TeamCardOutputs } from './team-agent-outputs.js';
 import { TeamCardMessages } from './team-agent-messages.js';
@@ -97,37 +99,49 @@ function topicRow(doc, item, viewer, openPost = false) {
   return cardFocusRow(row, 'topic:' + item.topic_id, item, link);
 }
 
-export function makeAgentSetup(page, row, doc) {
-  const panel = element(doc, 'section', 'agent-card-setup');
-  const roles = element(doc, 'div', 'team-roles');
-  if (row.actor_id === page.answer.coordinator_id) roles.append(element(doc, 'span', 'team-role coordinator', 'Coordinator'));
-  if (row.roles?.length) roles.append(roleChips(doc, row.roles));
-  if (roles.childElementCount) panel.append(roles);
-  if (row.prompt?.state === 'saved') {
+// Read-only setup and person cards use the small panel. Keep its buttons
+// live when roles, permissions or the applied prompt change underneath it.
+export function makeAgentSetup(page, row, doc, entry = { row }) {
+  const panel = entry.panel ??= element(doc, 'section', 'agent-card-setup');
+  const children = [];
+  const coordinator = row.actor_id === page.answer.coordinator_id;
+  const rolesKey = JSON.stringify([coordinator, row.roles]);
+  if (rolesKey !== entry.rolesKey) {
+    const roles = element(doc, 'div', 'team-roles');
+    if (coordinator) roles.append(element(doc, 'span', 'team-role coordinator', 'Coordinator'));
+    if (row.roles?.length) roles.append(roleChips(doc, row.roles));
+    entry.roles = roles;
+    entry.rolesKey = rolesKey;
+  }
+  if (entry.roles.childElementCount) children.push(entry.roles);
+  if (row.prompt?.state === 'saved' || row.prompt?.state === 'missing') {
     const when = Number.isFinite(row.prompt.recorded_ms) ? ` · ${date.format(row.prompt.recorded_ms)}` : '';
-    panel.append(element(doc, 'p', 'agent-card-prompt', `Prompt v${row.prompt.version}${when}`));
-  } else if (row.prompt?.state === 'missing') {
-    panel.append(element(doc, 'p', 'agent-card-prompt', 'No prompt yet'));
+    const prompt = entry.prompt ??= element(doc, 'p', 'agent-card-prompt');
+    cardText(prompt, row.prompt.state === 'saved' ? `Prompt v${row.prompt.version}${when}` : 'No prompt yet');
+    children.push(prompt);
   }
   if (row.kind !== 'person') {
-    const status = seatStates[row.seat_state] ?? (row.kind === 'hosted' ? 'Hosted seat' : "On Tony's Mac");
-    panel.append(element(doc, 'p', 'agent-card-seat', status));
+    const seat = entry.seat ??= element(doc, 'p', 'agent-card-seat');
+    cardText(seat, seatStates[row.seat_state] ?? (row.kind === 'hosted' ? 'Hosted seat' : "On Tony's Mac"));
+    children.push(seat);
   }
-  if (page.canEdit(row)) {
-    const edit = page.button(row, 'prompt', 'Edit role and prompt…', () => page.openEditor(row, 'prompt'));
-    panel.append(edit);
-  }
-  if (row.kind !== 'person' && page.changeAgentTopic) {
-    const topics = page.button(row, 'setup-topics', 'Topics…', event =>
-      void page.cards.openTopics(row.actor_id, page.identityName(row), event.currentTarget, page));
-    topics.setAttribute('aria-haspopup', 'dialog');
-    panel.append(topics);
-  }
-  if (row.can_retire && page.management) {
-    const retire = page.button(row, 'retire', 'Retire…', () =>
-      void page.management.openRetire(row, page.buttons.get(row.actor_id)?.get('retire') ?? page.back));
-    panel.append(retire);
-  }
+  const control = (show, action, words, callback) => {
+    if (!show) {
+      entry.buttons?.delete(action);
+      return;
+    }
+    const node = entry.buttons?.get(action) ?? page.button(row, action, words, callback);
+    children.push(node);
+    return node;
+  };
+  control(page.canEdit(row), 'prompt', 'Edit role and prompt…', () => page.openEditor(entry.row, 'prompt'));
+  const topics = control(row.kind !== 'person' && page.changeAgentTopic, 'setup-topics', 'Topics…', event =>
+    void page.cards.openTopics(row.actor_id, page.identityName(entry.row), event.currentTarget, page));
+  if (topics) cardAttribute(topics, 'aria-haspopup', 'dialog');
+  control(row.can_retire && page.management, 'retire', 'Retire…', event =>
+    void page.management.openRetire(entry.row, event.currentTarget));
+  control(entry.allowColor, 'color', 'Color…', event => page.topicAgents.color(row.actor_id, event.currentTarget));
+  arrange(panel, children, children.find(child => child.contains(doc.activeElement)));
   return panel;
 }
 
@@ -137,11 +151,14 @@ export function openInlineAgentSetup(host, page, row, options) {
   return setup;
 }
 
-function cardSignature(row, page, name) {
+function cardSignature(row, page, name, color, waiting) {
   const { holds, ...member } = row;
-  const counts = Object.values(holds ?? {}).map(entry => [entry.count, entry.opening, entry.preview, entry.targets]);
-  return JSON.stringify([member, counts, name, page.answer.owner_id, page.answer.coordinator_id,
-    !page.topicAgents?.topicId && page.waitSummary?.(row.actor_id)]);
+  const counts = Object.keys(holdWords).map(key => {
+    const entry = holds?.[key];
+    return entry && [entry.count, entry.opening, entry.preview, entry.targets];
+  });
+  return JSON.stringify([member, counts, name, color, waiting, page.canEdit(row),
+    page.answer.owner_id, page.answer.coordinator_id]);
 }
 
 export function mountAgentCardStyle(doc) {
@@ -194,87 +211,95 @@ export class TeamCardViews {
   }
 
   render(page, row) {
+    const actor = row.actor_id;
+    let entry = this.mounts.get(actor);
+    if (entry && this.retiring.get(actor) === entry.card) return this.register(page, row, entry);
     const name = page.identityName?.(row) ?? actorName(row);
-    const signature = cardSignature(row, page, name);
-    const mounted = this.mounts.get(row.actor_id);
-    const setupOpen = mounted?.setup && !mounted.setup.closed && !mounted.card.hasAttribute('data-retiring-agent');
-    const sameRights = setupOpen && page.canEdit(row) === page.canEdit(mounted.setup.row) &&
-      mounted.setup.row.enabled === row.enabled;
-    const retaining = mounted && this.retiring.get(row.actor_id) === mounted.card;
-    if (mounted?.signature === signature || sameRights || retaining) {
-      if (setupOpen) mounted.setup.updateRow(row);
-      page.buttons.set(row.actor_id, mounted.buttons);
-      this.waits.paint(page, row, mounted);
-      return mounted.card;
+    const color = page.color(actor, row.kind === 'person' ? 'human' : 'agent');
+    const waiting = !page.topicAgents?.topicId && page.waitSummary?.(actor);
+    const signature = cardSignature(row, page, name, color, waiting);
+    const mode = JSON.stringify([page.workspace, page.topicAgents?.topicId, row.kind, row.seat_state === 'ended',
+      Boolean(row.retired), Boolean(page.send)]);
+    if (!entry || entry.mode !== mode) {
+      entry = this.mount(page, row, name);
+      entry.mode = mode;
+      this.mounts.set(actor, entry);
     }
-    const buttons = new Map();
-    page.buttons.set(row.actor_id, buttons);
+    // Retained controls always act on the newest reading, including hold
+    // details which don't affect the visible signature.
+    Object.assign(entry, { row, name, waiting });
+    if (entry.view) entry.view.row = row;
+    if (entry.signature !== signature) {
+      page.buttons.set(actor, entry.buttons);
+      this.paintHeader(page, entry, color);
+      this.paintQueue(page, entry);
+      if (entry.view) {
+        this.paintLocation(entry.view, this.cache.get(actor)?.value);
+        this.outputs.views.get(actor).name = name;
+        this.calendar.cards.get(actor).name = name;
+        // Keeping the observed article removes the old remount notification.
+        // A new recorded act needs fresh messages even inside the minute TTL.
+        const act = JSON.stringify(row.last_recorded_act ?? null);
+        if (entry.act !== undefined && entry.act !== act) this.messages?.invalidate(actor);
+        entry.act = act;
+        if (this.visible.has(actor)) this.schedule();
+      }
+      entry.signature = signature;
+    }
+    return this.register(page, row, entry);
+  }
+
+  register(page, row, entry) {
+    // Agent day temporarily registers its own queue openers for the same
+    // actor. They must never replace the grid's retained controls.
+    page.buttons.set(row.actor_id, new Map(entry.buttons));
+    this.waits.paint(page, row, entry);
+    return entry.card;
+  }
+
+  mount(page, row, name) {
     const { doc } = this;
+    const buttons = new Map();
+    const actor = row.actor_id;
+    page.buttons.set(actor, buttons);
     const card = element(doc, 'article', 'team-card team-agent-card');
-    const entry = { card, buttons, signature, setup: null };
-    this.mounts.set(row.actor_id, entry);
-    card.dataset.teamActor = row.actor_id;
+    card.dataset.teamActor = actor;
     const gallery = row.kind !== 'person' && row.seat_state !== 'ended';
-    if (gallery) card.dataset.cardLook = 'agent';
-    if (row.seat_state === 'ended') card.dataset.endedAgent = '';
-    const activity = cardActivity(row);
-    if (activity.busy) card.dataset.busy = '';
     const header = element(doc, 'header', 'agent-card-header');
-    const avatar = element(doc, 'span', 'team-identity-dot agent-card-avatar', initials(name));
-    avatar.dataset.teamIdentity = row.actor_id;
-    avatar.dataset.teamIdentityKind = row.kind === 'person' ? 'human' : 'agent';
-    avatar.setAttribute('aria-hidden', 'true');
-    const color = page.color(row.actor_id, avatar.dataset.teamIdentityKind);
-    if (color) avatar.classList.add(`agent-${color}`);
-    const identity = element(doc, 'div', 'agent-card-identity');
-    const role = ROLE_LABELS[row.roles?.[0]];
-    const kind = row.kind === 'person'
-      ? row.actor_id === page.answer.owner_id ? 'Owner' : 'Person'
-      : row.kind === 'mac' ? "On Tony's Mac" : ['Hosted', role].filter(Boolean).join(' · ');
-    const title = element(doc, 'h2', 'agent-card-name');
-    paintActorChoice(title, row.actor_id, name);
-    identity.append(title, element(doc, 'p', 'agent-card-kind', kind));
     const status = element(doc, 'div', 'agent-card-status');
-    status.append(element(doc, 'span', 'agent-card-label', activity.since == null && activity.label === 'Last wrote'
-      ? 'No recorded writes yet' : activity.label));
-    if (Number.isFinite(activity.since)) {
-      const duration = element(doc, 'span', 'agent-card-duration', cardDuration(activity.since, Date.now()));
-      duration.dataset.cardSince = activity.since;
-      status.append(duration);
-    }
+    const label = element(doc, 'span', 'agent-card-label');
+    status.append(label);
+    const entry = { card, buttons, row, name, gallery, header, status, label, lines: new Map() };
     if (gallery) {
-      card.dataset.teamIdentity = row.actor_id;
-      card.dataset.teamIdentityKind = 'agent';
-      if (color) card.classList.add(`agent-${color}`);
-      const openAgent = page.topicAgents?.openAgent ?? page.openAgentDay;
+      card.dataset.cardLook = 'agent';
       const title = element(doc, 'h2', 'person-pill');
       title.append(page.button(row, 'agent', name, event => {
         if (page.topicRoster && (event.metaKey || event.ctrlKey)) {
-          const href = routeHref({ kind: 'conversation', id: page.workspace, member: row.actor_id });
+          const href = routeHref({ kind: 'conversation', id: page.workspace, member: actor });
           this.win.open(href, '_blank', 'noopener,noreferrer');
           return;
         }
-        return openAgent ? openAgent(row, { opener: event.currentTarget }) : page.menu(row);
+        const openAgent = page.topicAgents?.openAgent ?? page.openAgentDay;
+        return openAgent ? openAgent(entry.row, { opener: event.currentTarget }) : page.menu(entry.row);
       }, 'pill-name'));
-      const waiting = page.waitSummary?.(row.actor_id);
       header.append(title, status);
-      if (!page.topicAgents?.topicId && waiting?.count && waiting.first?.root_id)
-        header.append(page.button(row, 'for-you', mixedWaitWords(waiting.wait_counts) || `${waiting.count} for you`,
-          event => openAgent?.(row, { waiting: waiting.first.root_id, opener: event.currentTarget }), 'agent-card-for-you'));
-      if (this.messages?.options.ask && row.actor_id !== this.reader && row.enabled !== false &&
-          !Object.hasOwn(seatStates, row.seat_state)) {
-        const ask = page.button(row, 'ask', 'Ask',
-          event => this.messages.options.ask(row.actor_id, event.currentTarget), 'agent-card-ask-chip');
-        ask.prepend(glyph('pencil', doc, 14));
-        ask.setAttribute('aria-label', `Ask ${name}`);
-        header.append(ask);
-      }
-    } else header.append(avatar, identity, status);
+      entry.dot = card;
+    } else {
+      if (row.seat_state === 'ended') card.dataset.endedAgent = '';
+      entry.dot = element(doc, 'span', 'team-identity-dot agent-card-avatar');
+      entry.dot.setAttribute('aria-hidden', 'true');
+      const identity = element(doc, 'div', 'agent-card-identity');
+      entry.title = element(doc, 'h2', 'agent-card-name');
+      entry.kind = element(doc, 'p', 'agent-card-kind');
+      identity.append(entry.title, entry.kind);
+      header.append(entry.dot, identity, status);
+    }
+    entry.dot.dataset.teamIdentity = actor;
+    entry.dot.dataset.teamIdentityKind = row.kind === 'person' ? 'human' : 'agent';
     card.append(header);
     if (page.topicAgents?.topicId) {
       entry.waitHost = element(doc, 'section', 'agent-card-waits');
       entry.waitHost.hidden = true;
-      this.waits.paint(page, row, entry);
     }
     if (row.kind !== 'person' && page.send) {
       const gear = page.button(row, 'more', '⚙', () => {
@@ -289,12 +314,12 @@ export class TeamCardViews {
           host.remove();
           entry.signature = null;
           page.paint();
-          (page.buttons.get(row.actor_id)?.get('more') ?? page.back).focus({ preventScroll: true });
+          (page.buttons.get(row.actor_id)?.get('more') ?? page.backTarget()).focus({ preventScroll: true });
         };
         card.dataset.inlineAgentSetup = '';
         gear.setAttribute('aria-expanded', 'true');
         card.append(host);
-        entry.setup = openInlineAgentSetup(host, page, row, {
+        entry.setup = openInlineAgentSetup(host, page, entry.row, {
           allowColor: row.actor_id !== this.reader, close: finish,
           retainRetirement: retained => {
             card.toggleAttribute('data-retiring-agent', retained);
@@ -308,25 +333,10 @@ export class TeamCardViews {
       gear.setAttribute('aria-controls', `agent-card-setup-${row.actor_id}`);
       header.append(gear);
     } else {
-      const panel = makeAgentSetup(page, row, doc);
-      if (page.topicAgents && row.actor_id !== this.reader) {
-        panel.append(page.button(row, 'color', 'Color…', event => page.topicAgents.color(row.actor_id, event.currentTarget)));
-      }
-      if (panel.childElementCount) {
-        const gear = page.button(row, 'more', '⚙', () => {
-          panel.hidden = !panel.hidden;
-          if (panel.hidden) this.openSetups.delete(row.actor_id);
-          else this.openSetups.add(row.actor_id);
-          gear.setAttribute('aria-expanded', String(!panel.hidden));
-        }, 'agent-card-gear');
-        gear.setAttribute('aria-label', `Setup for ${name}`);
-        panel.id = `agent-card-setup-${row.actor_id}`;
-        gear.setAttribute('aria-controls', panel.id);
-        panel.hidden = !this.openSetups.has(row.actor_id);
-        gear.setAttribute('aria-expanded', String(!panel.hidden));
-        header.append(gear);
-        card.append(panel);
-      }
+      entry.allowColor = page.topicAgents && actor !== this.reader;
+      entry.panel = element(doc, 'section', 'agent-card-setup');
+      entry.panel.id = `agent-card-setup-${actor}`;
+      entry.panel.hidden = !this.openSetups.has(actor);
     }
     let view = null;
     if (row.kind !== 'person') {
@@ -335,7 +345,7 @@ export class TeamCardViews {
       const heading = element(doc, 'h3', 'agent-card-label', 'Topics');
       const count = this.topicCounts.get(row.actor_id);
       const all = page.button(row, 'card-topics', count === undefined ? 'All ›' : `All ${count} ›`,
-        event => void this.openTopics(row.actor_id, name, event.currentTarget), 'agent-card-all');
+        event => void this.openTopics(row.actor_id, entry.name, event.currentTarget), 'agent-card-all');
       all.setAttribute('aria-label', `All topics for ${name}`);
       const topics = element(doc, 'ul', 'agent-card-topic-list');
       section.append(heading, all, topics);
@@ -344,6 +354,7 @@ export class TeamCardViews {
       card.append(section);
       const summary = gallery ? cardDisclosure(section, 'topics', 'Topics', heading) : null;
       view = { card, row, where, topics, all, gallery, summary };
+      entry.view = view;
       this.nodes.set(row.actor_id, view);
       this.paintTopics(view, this.cache.get(row.actor_id)?.value);
       card.append(this.outputs.section(page, row, name, { compact: gallery, fold: gallery }));
@@ -356,58 +367,186 @@ export class TeamCardViews {
       actions.setAttribute('role', 'list');
       waiting.append(element(doc, 'h3', 'agent-card-queue-label', 'Its queue'));
     } else waiting.append(element(doc, 'h3', 'agent-card-label', 'Waiting'));
-    for (const [category, word] of Object.entries(holdWords)) {
-      if (gallery && category === 'teams') continue;
-      const entry = row.holds?.[category];
-      const count = entry?.count;
-      if (!count) continue;
-      const line = gallery ? doc.createElement('li') : actions;
-      if (line !== actions) actions.append(line);
-      if (gallery && category === 'pieces' && entry.targets?.length) {
-        line.append(count === 1 ? 'Build item ' : 'Build items ');
-        entry.targets.forEach(({ workspace_id, item_number }, index) => {
-          if (index) line.append(', ');
-          const link = element(doc, 'a', 'agent-card-build-link', String(item_number));
-          link.href = routeHref({ kind: 'item', id: workspace_id, item: String(item_number) });
-          line.append(link);
-        });
-        if (count > entry.targets.length) {
-          const extra = count - entry.targets.length;
-          line.append(page.button(row, category, `+${extra}`, () => page.openList(row, category, category)));
-        }
-        continue;
-      }
-      const opening = category === 'asks' && count === 1 && entry.opening ? ` · “${entry.opening}”` : '';
-      const numbers = entry.preview?.join(', ');
-      const label = gallery && category === 'deliveries' ? `${count} ${word}${count === 1 ? '' : 's'} to handle`
-        : gallery && category === 'pieces' && numbers
-          ? `Build ${count === 1 ? 'item' : 'items'} ${numbers}${count > entry.preview.length ? ` +${count - entry.preview.length}` : ''}`
-        : `${count} ${word}${count === 1 ? '' : 's'}${opening}`;
-      line.append(page.button(row, category, label,
-        () => page.openList(row, category, category)));
-    }
-    if (!actions.childElementCount) actions.append(element(doc, gallery ? 'li' : 'span', 'agent-card-empty', 'Nothing waiting'));
+    entry.actions = actions;
     waiting.append(actions);
     if (gallery) {
-      const summary = cardDisclosure(waiting, 'queue', 'Its queue', waiting.firstElementChild);
-      const { deliveries, asks, pieces } = row.holds ?? {};
-      const firstItem = pieces?.targets?.[0]?.item_number ?? pieces?.preview?.[0];
-      summary.textContent = [
-        deliveries?.count ? `${deliveries.count} ${deliveries.count === 1 ? 'message' : 'messages'}` : '',
-        asks?.count ? `${asks.count} ${asks.count === 1 ? 'ask' : 'asks'}` : '',
-        firstItem ? `item ${firstItem}` : '',
-      ].filter(Boolean).join(' · ') || 'Nothing waiting';
+      entry.queueSummary = cardDisclosure(waiting, 'queue', 'Its queue', waiting.firstElementChild);
       (entry.waitHost ?? view.where).after(waiting);
       if (this.messages && !row.retired) view.where.after(this.messages.mount(page, row));
     } else card.append(waiting);
     if (view) this.calendar.mount(card, row, { bars: gallery, activityAfter: gallery ? view.where : null });
-    const teams = row.holds?.teams;
-    if (gallery && teams?.preview?.length) {
-      const extra = teams.count - teams.preview.length;
-      card.append(element(doc, 'p', 'agent-card-empty agent-card-teams',
-        `On: ${teams.preview.join(', ')}${extra > 0 ? ` +${extra}` : ''}`));
+    return entry;
+  }
+
+  paintHeader(page, entry, color) {
+    const { doc } = this;
+    const { row, name, card, dot, header, buttons, status, label, waiting, panel, setup } = entry;
+    const actor = row.actor_id;
+    for (const key of AGENT_PALETTE) dot.classList.toggle(`agent-${key}`, key === color);
+    const activity = cardActivity(row);
+    card.toggleAttribute('data-busy', Boolean(activity.busy));
+    cardText(label, activity.since == null && activity.label === 'Last wrote' ? 'No recorded writes yet' : activity.label);
+    if (Number.isFinite(activity.since)) {
+      if (!entry.duration) {
+        entry.duration = element(doc, 'span', 'agent-card-duration');
+        status.append(entry.duration);
+      }
+      cardText(entry.duration, cardDuration(activity.since, Date.now()));
+      cardAttribute(entry.duration, 'data-card-since', activity.since);
+    } else {
+      entry.duration?.remove();
+      entry.duration = null;
     }
-    return card;
+    if (entry.gallery) {
+      cardText(buttons.get('agent'), name);
+      if (waiting?.count && waiting.first?.root_id) {
+        const words = mixedWaitWords(waiting.wait_counts) || `${waiting.count} for you`;
+        if (!buttons.has('for-you')) {
+          status.after(page.button(row, 'for-you', words, event =>
+            (page.topicAgents?.openAgent ?? page.openAgentDay)?.(entry.row, { waiting: entry.waiting.first.root_id, opener: event.currentTarget }),
+          'agent-card-for-you'));
+        } else cardText(buttons.get('for-you'), words);
+      } else {
+        buttons.get('for-you')?.remove();
+        buttons.delete('for-you');
+      }
+      if (this.messages?.options.ask && actor !== this.reader && row.enabled !== false &&
+          !Object.hasOwn(seatStates, row.seat_state)) {
+        if (!buttons.has('ask')) {
+          const ask = page.button(row, 'ask', 'Ask', event => this.messages.options.ask(actor, event.currentTarget),
+            'agent-card-ask-chip');
+          ask.prepend(glyph('pencil', doc, 14));
+          (buttons.get('for-you') ?? status).after(ask);
+        }
+        cardAttribute(buttons.get('ask'), 'aria-label', `Ask ${name}`);
+      } else {
+        buttons.get('ask')?.remove();
+        buttons.delete('ask');
+      }
+    } else {
+      cardText(dot, initials(name));
+      if (entry.title.textContent !== name) paintActorChoice(entry.title, actor, name);
+      const role = ROLE_LABELS[row.roles?.[0]];
+      cardText(entry.kind, row.kind === 'person' ? actor === page.answer.owner_id ? 'Owner' : 'Person'
+        : row.kind === 'mac' ? "On Tony's Mac" : ['Hosted', role].filter(Boolean).join(' · '));
+    }
+    if (panel) {
+      makeAgentSetup(page, row, doc, entry);
+      if (panel.childElementCount && !buttons.has('more')) {
+        const gear = page.button(row, 'more', '⚙', () => {
+          panel.hidden = !panel.hidden;
+          if (panel.hidden) this.openSetups.delete(actor);
+          else this.openSetups.add(actor);
+          gear.setAttribute('aria-expanded', String(!panel.hidden));
+        }, 'agent-card-gear');
+        gear.setAttribute('aria-controls', panel.id);
+        gear.setAttribute('aria-expanded', String(!panel.hidden));
+        header.append(gear);
+        header.after(panel);
+      } else if (!panel.childElementCount && buttons.has('more')) {
+        buttons.get('more').remove();
+        buttons.delete('more');
+        panel.remove();
+      }
+    }
+    if (setup && !setup.closed) {
+      if (entry.editable === page.canEdit(row) && entry.enabled === row.enabled) setup.updateRow(row);
+      else {
+        // An open editor cannot outlive its editing permissions.
+        setup.closed = true;
+        setup.host.remove();
+        card.removeAttribute('data-inline-agent-setup');
+        buttons.get('more').setAttribute('aria-expanded', 'false');
+      }
+    }
+    entry.editable = page.canEdit(row);
+    entry.enabled = row.enabled;
+    if (buttons.has('more')) cardAttribute(buttons.get('more'), 'aria-label', `Setup for ${name}`);
+    if (entry.view) cardAttribute(entry.view.all, 'aria-label', `All topics for ${name}`);
+  }
+
+  paintQueue(page, entry) {
+    const { doc } = this;
+    const { row, actions, lines, gallery, buttons, card } = entry;
+    const rows = [];
+    for (const [category, word] of Object.entries(holdWords)) {
+      if (gallery && category === 'teams') continue;
+      const hold = row.holds?.[category];
+      const count = hold?.count;
+      if (!count) {
+        buttons.delete(category);
+        lines.delete(category);
+        continue;
+      }
+      const control = words => {
+        const button = buttons.get(category) ?? page.button(row, category, words,
+          () => page.openList(entry.row, category, category));
+        cardText(button, words);
+        return button;
+      };
+      const line = lines.get(category) ?? {};
+      lines.set(category, line);
+      if (gallery && !line.node) line.node = doc.createElement('li');
+      if (gallery && category === 'pieces' && hold.targets?.length) {
+        const children = [];
+        const links = new Map();
+        line.prefix ??= element(doc, 'span', '');
+        cardText(line.prefix, count === 1 ? 'Build item ' : 'Build items ');
+        children.push(line.prefix);
+        hold.targets.forEach(({ workspace_id, item_number }, index) => {
+          const href = routeHref({ kind: 'item', id: workspace_id, item: String(item_number) });
+          let target = line.targets?.get(href);
+          if (!target) {
+            const link = element(doc, 'a', 'agent-card-build-link', String(item_number));
+            link.href = href;
+            target = { link, separator: element(doc, 'span', '', ', ') };
+          }
+          links.set(href, target);
+          if (index) children.push(target.separator);
+          children.push(target.link);
+        });
+        line.targets = links;
+        const extra = count - hold.targets.length;
+        if (extra > 0) children.push(control(`+${extra}`));
+        else buttons.delete(category);
+        arrange(line.node, children, doc.activeElement);
+      } else {
+        const opening = category === 'asks' && count === 1 && hold.opening ? ` · “${hold.opening}”` : '';
+        const numbers = hold.preview?.join(', ');
+        const label = gallery && category === 'deliveries' ? `${count} ${word}${count === 1 ? '' : 's'} to handle`
+          : gallery && category === 'pieces' && numbers
+            ? `Build ${count === 1 ? 'item' : 'items'} ${numbers}${count > hold.preview.length ? ` +${count - hold.preview.length}` : ''}`
+            : `${count} ${word}${count === 1 ? '' : 's'}${opening}`;
+        const button = control(label);
+        if (!gallery) line.node = button;
+        else if (line.targets || !line.node.contains(button)) {
+          line.targets = null;
+          line.node.replaceChildren(button);
+        }
+      }
+      rows.push(line.node);
+    }
+    if (!rows.length) rows.push(entry.empty ??= element(doc, gallery ? 'li' : 'span', 'agent-card-empty', 'Nothing waiting'));
+    arrange(actions, rows, rows.find(child => child.contains(doc.activeElement)));
+    if (!gallery) return;
+    const { deliveries, asks, pieces, teams } = row.holds ?? {};
+    const firstItem = pieces?.targets?.[0]?.item_number ?? pieces?.preview?.[0];
+    cardText(entry.queueSummary, [
+      deliveries?.count ? `${deliveries.count} ${deliveries.count === 1 ? 'message' : 'messages'}` : '',
+      asks?.count ? `${asks.count} ${asks.count === 1 ? 'ask' : 'asks'}` : '',
+      firstItem ? `item ${firstItem}` : '',
+    ].filter(Boolean).join(' · ') || 'Nothing waiting');
+    if (teams?.preview?.length) {
+      if (!entry.teams) {
+        entry.teams = element(doc, 'p', 'agent-card-empty agent-card-teams');
+        card.insertBefore(entry.teams, entry.setup?.host.parentNode === card ? entry.setup.host : null);
+      }
+      const extra = teams.count - teams.preview.length;
+      cardText(entry.teams, `On: ${teams.preview.join(', ')}${extra > 0 ? ` +${extra}` : ''}`);
+    } else {
+      entry.teams?.remove();
+      entry.teams = null;
+    }
   }
 
   mountDaySide(page, host, row) {
@@ -437,48 +576,74 @@ export class TeamCardViews {
     container.append(notice);
   }
 
-  paintTopics(view, value) {
+  paintLocation(view, value, now = Date.now()) {
     const { doc } = this;
-    const { row, topics, where, all, gallery } = view;
-    const revision = JSON.stringify(value ?? null);
-    if (view.revision === revision) return;
-    view.revision = revision;
+    const { row, where, all, gallery } = view;
     const busy = row.now?.state === 'working' && !seatStates[row.seat_state];
     const location = row.now?.where ?? (busy ? value?.working_in : value?.topics?.[0]);
     const lastWrote = row.last_recorded_act?.recorded_ms;
-    const locationKey = JSON.stringify(location
-      ? [busy, location.topic_id, location.title, location.more] : lastWrote ?? null);
-    if (view.locationKey !== locationKey) {
-      const hadFocus = view.locationLink && doc.activeElement === view.locationLink;
-      view.locationKey = locationKey;
-      view.locationLink = location && topicLink(doc, location, 'agent-card-location');
-      where.replaceChildren();
-      if (view.locationLink) {
-        view.locationLink.dataset.agentCardFocus = 'location';
-        const place = gallery ? element(doc, 'span', 'agent-card-place') : where;
+    if (location) {
+      if (!view.locationLink) {
+        const link = topicLink(doc, location, 'agent-card-location');
+        link.dataset.agentCardFocus = 'location';
+        view.locationLink = link;
+        view.place = gallery ? element(doc, 'span', 'agent-card-place') : where;
+        view.locationTitle = gallery ? element(doc, 'span', 'agent-card-location-title') : link;
         if (gallery) {
-          view.locationLink.replaceChildren(element(doc, 'span', 'agent-card-location-title', location.title));
-          where.append(place);
-        }
-        place.append(busy ? 'Working in ' : 'Last worked in ', view.locationLink);
-        if (location.more > 0) place.append(element(doc, 'span', 'agent-card-location-count', ` +${location.more}`));
-      } else if (!gallery && Number.isFinite(lastWrote)) {
-        where.textContent = `Last wrote ${date.format(lastWrote)}`;
+          link.replaceChildren(view.locationTitle);
+          where.prepend(view.place);
+        } else where.replaceChildren();
+        view.prefix = doc.createTextNode('');
+        view.place.append(view.prefix, link);
       }
-      if (gallery) {
-        const activity = [];
-        if (Number.isFinite(lastWrote)) {
-          const ago = Math.floor((Date.now() - lastWrote) / MINUTE);
-          activity.push(ago < 1 ? 'Wrote just now' : `Wrote ${cardDuration(lastWrote, Date.now())} ago`);
+      const words = busy ? 'Working in ' : 'Last worked in ';
+      if (view.prefix.data !== words) view.prefix.data = words;
+      cardText(view.locationTitle, location.title);
+      cardAttribute(view.locationLink, 'href', routeHref(topicTarget(location.topic_id)));
+      if (location.more > 0) {
+        if (!view.more) {
+          view.more = element(doc, 'span', 'agent-card-location-count');
+          view.place.append(view.more);
         }
-        activity.push(row.kind === 'mac' ? "On Tony's Mac" : 'Hosted');
-        where.append(element(doc, 'span', 'agent-card-activity', activity.join(' · ')));
+        cardText(view.more, ` +${location.more}`);
+      } else {
+        view.more?.remove();
+        view.more = null;
       }
-      if (hadFocus) (view.locationLink ?? all).focus({ preventScroll: true });
+    } else {
+      const hadFocus = view.locationLink && doc.activeElement === view.locationLink;
+      if (gallery) view.place?.remove();
+      else cardText(where, Number.isFinite(lastWrote) ? `Last wrote ${date.format(lastWrote)}` : '');
+      view.place = view.locationLink = view.more = null;
+      if (hadFocus) all.focus({ preventScroll: true });
     }
-    if (view.summary) view.summary.textContent = topicsSummary(value, this.topicCounts.get(row.actor_id));
-    topics.setAttribute('aria-busy', value ? 'false' : 'true');
-    all.disabled = !value;
+    if (gallery) {
+      if (!view.activity) {
+        view.activity = element(doc, 'span', 'agent-card-activity');
+        where.append(view.activity);
+      }
+      this.paintLastWrote(view, now);
+    }
+  }
+
+  paintLastWrote({ row, activity }, now) {
+    const lastWrote = row.last_recorded_act?.recorded_ms;
+    const kind = row.kind === 'mac' ? "On Tony's Mac" : 'Hosted';
+    const wrote = !Number.isFinite(lastWrote) ? '' : now - lastWrote < MINUTE
+      ? 'Wrote just now · ' : `Wrote ${cardDuration(lastWrote, now)} ago · `;
+    cardText(activity, wrote + kind);
+  }
+
+  paintTopics(view, value) {
+    const { doc } = this;
+    const { row, topics, all } = view;
+    const revision = JSON.stringify(value ?? null);
+    if (view.revision === revision) return;
+    view.revision = revision;
+    this.paintLocation(view, value);
+    if (view.summary) cardText(view.summary, topicsSummary(value, this.topicCounts.get(row.actor_id)));
+    cardAttribute(topics, 'aria-busy', !value);
+    if (all.disabled !== !value) all.disabled = !value;
     let rows;
     if (!value) {
       rows = Array.from({ length: 3 }, () => {
@@ -529,7 +694,10 @@ export class TeamCardViews {
       }
     }
     for (const [actor, mount] of this.mounts) {
-      if (!grid.contains(mount.card)) this.mounts.delete(actor);
+      if (!grid.contains(mount.card)) {
+        this.mounts.delete(actor);
+        this.retiring.delete(actor);
+      }
     }
     this.outputs.observe(grid);
     this.messages?.retain(grid);
@@ -542,6 +710,7 @@ export class TeamCardViews {
       const words = cardDuration(Number(node.dataset.cardSince), now);
       if (node.textContent !== words) node.textContent = words;
     }
+    for (const view of this.nodes.values()) if (view.activity) this.paintLastWrote(view, now);
     this.schedule();
   }
 
@@ -853,9 +1022,18 @@ export class AgentCardWaits {
       this.receipts.delete(row.actor_id);
       receipt = null;
     }
-    const key = JSON.stringify([summary, receipt?.source, receipt?.at, receipt?.timer === null]);
-    if (key === entry.waitKey) return;
+    // A changed count alone must not detach the question or its reply editor.
+    const key = JSON.stringify([first, Boolean(summary?.count), receipt?.source, receipt?.at, receipt?.timer === null]);
+    // WindowAgentCard supplies its own entry and can refresh the row
+    // without changing the wait or its controls.
+    entry.row = row;
+    entry.waitSummary = summary;
+    if (key === entry.waitKey) {
+      entry.paintWaitCount?.();
+      return;
+    }
     entry.waitKey = key;
+    entry.paintWaitCount = null;
     const active = doc.activeElement;
     const hadFocus = panel.contains(active);
     const agentLinkFocused = active && (active === entry.waitLink || active === entry.waitFallback);
@@ -883,32 +1061,33 @@ export class AgentCardWaits {
     const header = element(doc, 'div', 'agent-card-waits-head');
     const heading = element(doc, 'h3', 'agent-card-label agent-card-waits-title', count ? `For you · ${count}` : 'For you');
     heading.tabIndex = -1;
-    const details = waitWords(summary?.wait_counts);
-    if (details) heading.setAttribute('aria-description', details);
     header.append(heading);
     const linkWords = total => total > 1 ? `All ${total} ›` : 'Agent view ›';
     const link = first ? element(doc, 'button', 'agent-card-wait-link agent-card-all', linkWords(count)) : null;
     if (link) {
       entry.waitLink = link;
       link.type = 'button';
-      link.onclick = () => openAgent(row, { waiting: first.root_id, opener: link });
+      link.onclick = () => openAgent(entry.row, { waiting: first.root_id, opener: link });
       header.append(link);
     }
-    if (first?.ask_id || first?.go_ahead) watchAnswerFeedback(heading, () => {
-      const answered = waitingAnswered(doc, { ask_id: source, actor_id: reader, revision: first.revision });
+    const question = first?.ask_id || first?.go_ahead;
+    entry.paintWaitCount = () => {
+      const answered = question && waitingAnswered(doc, { ask_id: source, actor_id: reader, revision: first.revision });
       const settled = answered && !first.more_from_author;
       const toAccept = answered && first.accept_after_answer === true;
-      const remaining = Math.max(0, count - Number(settled));
-      const counts = summary.wait_counts;
+      const remaining = Math.max(0, (entry.waitSummary?.count ?? 0) - Number(Boolean(settled)));
+      const counts = entry.waitSummary?.wait_counts;
       const projected = (settled || toAccept) && counts?.questions > 0
         ? { questions: counts.questions - 1, to_accept: counts.to_accept + Number(toAccept) }
         : counts;
-      heading.setAttribute('aria-description', waitWords(projected));
-      const label = remaining ? `For you · ${remaining}` : 'For you';
-      if (heading.textContent !== label) heading.textContent = label;
-      const words = linkWords(remaining);
-      if (link && link.textContent !== words) link.textContent = words;
-    });
+      const details = waitWords(projected);
+      if (details) cardAttribute(heading, 'aria-description', details);
+      else heading.removeAttribute('aria-description');
+      cardText(heading, remaining ? `For you · ${remaining}` : 'For you');
+      if (link) cardText(link, linkWords(remaining));
+    };
+    if (question) watchAnswerFeedback(heading, entry.paintWaitCount);
+    else entry.paintWaitCount();
     panel.append(header);
     if (receipt) {
       const status = element(doc, 'p', 'agent-card-wait-receipt');
@@ -1031,7 +1210,7 @@ export class AgentCardWaits {
     if (writing?.isConnected) {
       writing.focus({ preventScroll: true });
       if (selection) writing.setSelectionRange(...selection);
-    } else focus(panel.querySelector('.ask-choice-group button:not(:disabled), button.cover-answer:not(:disabled)') ?? heading);
+    } else if (hadFocus || agentLinkFocused) focus(panel.querySelector('.ask-choice-group button:not(:disabled), button.cover-answer:not(:disabled)') ?? heading);
   }
 
   dispose() {

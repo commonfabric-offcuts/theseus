@@ -501,10 +501,10 @@ export class TeamPage {
     const color = this.agentColors?.color(agent.id) ?? this.arrival.color;
     const card = [...this.grid.children].find(card => card.dataset.teamActor === agent.id);
     if (!card) return;
-    card.dataset.creationArrival = '';
-    card.tabIndex = -1;
+    if (card.dataset.creationArrival !== '') card.dataset.creationArrival = '';
+    if (!card.hasAttribute('tabindex') || card.tabIndex !== -1) card.tabIndex = -1;
     const badge = card.querySelector('.agent-creation-arrived') ?? el(this.doc, 'p', 'agent-creation-arrived');
-    badge.textContent = words;
+    if (badge.textContent !== words) badge.textContent = words;
     for (const family of AGENT_PALETTE) card.classList.toggle(`agent-${family}`, family === color);
     if (!badge.isConnected) card.firstElementChild.after(badge);
   }
@@ -735,10 +735,18 @@ export class TeamPage {
     const focusedCard = focused && active.closest('.team-agent-card');
     this.buttons.clear();
     const retained = this.answer ? this.cards?.retiring : null;
-    const cards = rows.map(row => retained?.get(row.actor_id) ?? this.card(row));
-    if (retained?.size && !this.topicRoster) {
+    // A retirement holds the confirmation open, but the retained card
+    // still has to register its controls and refresh its waits.
+    const cards = rows.map(row => retained?.has(row.actor_id) ? this.cards.render(this, row) : this.card(row));
+    if (retained?.size) {
       const drawn = new Set(rows.map(row => row.actor_id));
-      for (const [actor, card] of retained) if (!drawn.has(actor)) cards.push(card);
+      for (const actor of retained.keys()) {
+        if (drawn.has(actor)) continue;
+        const entry = this.cards.mounts.get(actor);
+        // A topic might lose the participant before the command returns.
+        // Keep Retry and then Undo until setup releases the card.
+        if (entry) cards.push(this.cards.register(this, entry.row, entry));
+      }
     }
     if (!this.topicRoster && this.arrival && (this.outside || !this.arrival.onTeam) &&
         !roster.some(row => row.actor_id === this.arrival.agent.id)) {
@@ -773,6 +781,9 @@ export class TeamPage {
     this.moreRetired.hidden = !retired || page.next === null;
     this.moreRetired.disabled = page.loading;
     if (focused && active !== this.doc.activeElement) {
+      // A child such as the wait panel may already have focused its
+      // replacement control during the repaint.
+      if (this.grid.contains(this.doc.activeElement)) return;
       if (this.draft?.footer.contains(active)) {
         active.focus({ preventScroll: true });
         return;
@@ -789,7 +800,10 @@ export class TeamPage {
       const target = focused.agentCardFocus && focusedCard
         ? this.cards?.focusTarget(focusedCard.dataset.teamActor, active)
         : actions?.get(focused.teamAction) ?? (focused.teamAction === 'for-you' ? actions?.get('agent') : null);
-      target?.focus({ preventScroll: true });
+      // A queue entry can disappear or an active seat can become an
+      // ended card with only setup controls. Stay on the same member.
+      const fallback = focusedCard && this.buttons.get(focusedCard.dataset.teamActor);
+      (target ?? fallback?.get('agent') ?? fallback?.get('more'))?.focus({ preventScroll: true });
     }
   }
 
