@@ -107,12 +107,14 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
   const observer = new win.ResizeObserver(() => { if (strip.clientWidth !== previousWidth) schedule(); });
   observer.observe(strip);
   win.addEventListener('resize', schedule);
+  strip.addEventListener('picture-size', loaded, true);
   strip.addEventListener('load', loaded, true);
   strip.addEventListener('error', loaded, true);
   layouts.set(strip, { schedule, dispose() {
     observer.disconnect();
     win.cancelAnimationFrame(frame);
     win.removeEventListener('resize', schedule);
+    strip.removeEventListener('picture-size', loaded, true);
     strip.removeEventListener('load', loaded, true);
     strip.removeEventListener('error', loaded, true);
     delete strip.dataset.wholePictures;

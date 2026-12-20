@@ -36,16 +36,21 @@ file chosen with Add image.
 
 Each image in a composer is a small thumbnail in the strip above the field,
 at every width (docs/reader.md). It holds its place before it loads, and one
-with nothing to show gives its place to the image's name. A thumbnail is
-the file as chosen while it is in memory, else the copy saved on this device, else the verified
-original read back from Theseus (`Uploads.preview`). Each image in the #img
-list has one too, read through its message. Theseus keeps no smaller copy and
-refuses a second image read while one is under way, so the page's image reads
-take turns (`readInTurn`): thumbnails load one after another, a picked image
-goes ahead of thumbnails not yet started, and a thumbnail whose row has gone
-is not read. A sent message's images in the Reader keep their Open button;
-its read does not take a turn, so it can still meet a busy refusal while
-thumbnails load.
+with nothing to show gives its place to the image's name. It uses the file as
+chosen while it is in memory, else the copy saved on this device, else the
+verified original read back from Theseus (`Uploads.preview`). Each image in
+the #img list has one too, read through its message. Reads take turns
+(`readInTurn`). A picked image goes ahead of thumbnails that have yet to start.
+A thumbnail whose row has gone skips its read.
+
+Large JPEGs and still PNGs use a display copy sized for their painted area and
+the device pixel ratio. Layout uses the original image dimensions and density
+before the first copy, and a larger surface can get a larger copy. The decode
+that makes a copy takes a turn in the same queue. The page keeps the original
+bytes for opening and releases them once the last thumbnail using them leaves.
+Animated formats and originals already within the display size use their
+original bytes. The Reader's Open button can read directly and may meet a busy
+refusal while thumbnails load.
 
 Pictures also show in the message's card once it comes near the window.
 Pictures from people use the available width, and agents' pictures use small

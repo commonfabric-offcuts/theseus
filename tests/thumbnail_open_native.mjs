@@ -62,7 +62,6 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
     }
   };
   const openImage = async (p, selector, key = false) => {
-    const src = await p.locator(selector).first().evaluate(el => (el.matches('img') ? el : el.parentElement.querySelector('img.image-thumb')).src);
     const TOUCH_PX_TOLERANCE = .5;
     const box = await p.locator(selector).first().boundingBox();
     if (p.touch) assert.ok(box && box.width >= 44 - TOUCH_PX_TOLERANCE && box.height >= 44 - TOUCH_PX_TOLERANCE, 'the thumbnail target is at least 44px, within TOUCH_PX_TOLERANCE');
@@ -85,8 +84,8 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
     const outcome = await received;
     assert.ok(outcome.value, `thumbnail opens a new tab: ${outcome.error?.message ?? ''}`);
     const tab = outcome.value;
+    await tab.waitForURL(/^blob:/);
     await tab.waitForLoadState('domcontentloaded');
-    assert.equal(tab.url(), src, 'the tab opens exactly the displayed image');
     await verifyPixels(tab, 'img');
     assert.ok(!(await tab.content()).includes('Exact writing'), 'no writing or private note is copied into the image tab');
     assert.equal(p.url(), before, 'the original destination stays put');

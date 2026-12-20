@@ -5,7 +5,7 @@ import { presentImage } from './image-window-links.mjs';
 import { shownTime } from './times.mjs';
 import { keepTop, revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
-import { pngPicture, shownSize } from './card-picture-layout.mjs';
+import { displayPictureSize, pngPicture, shownSize } from './card-picture-layout.mjs';
 
 const node = (doc, tag, text, className) => {
   const el = doc.createElement(tag);
@@ -57,34 +57,56 @@ function nextRead() {
 // MutationObserver), so a picture goes as its last image goes, not only when
 // the next thumbnail is painted: a place whose access was withdrawn, or a
 // run a move ended, keeps none of its bytes.
-const pictures = new Map(), placed = new WeakSet();
+const pictures = new Map(), placed = new WeakSet(), displays = new WeakMap();
+const pictureObservers = new WeakMap();
 let watcher = null;
 function letGo() {
   for (const [key, picture] of pictures) {
-    for (const image of picture.images) if (image.isConnected) placed.add(image); else if (placed.has(image)) picture.images.delete(image);
-    if (!picture.images.size) { pictures.delete(key); URL.revokeObjectURL(picture.url); }
+    for (const image of picture.images) {
+      if (image.isConnected) placed.add(image);
+      else if (placed.has(image)) {
+        picture.images.delete(image);
+        const display = displays.get(image);
+        if (display) {
+          display.observer?.unobserve(image);
+          releaseCopy(picture, display.copy);
+          displays.delete(image);
+        }
+      }
+    }
+    if (!picture.images.size) { pictures.delete(key); URL.revokeObjectURL(picture.src); }
   }
   if (!pictures.size) { watcher?.disconnect(); watcher = null; }
 }
 function keep(key, blob, png) {
-  const size = png && !png.exif ? shownSize(png.width, png.height, png.scale) : null;
-  pictures.set(key, { url: URL.createObjectURL(blob), images: new Set(), scale: png?.scale ?? 1, png: Boolean(png), size });
+  const pixels = png && !png.exif ? { width: png.width, height: png.height } : null;
+  const scale = png?.scale ?? 1;
+  const picture = {
+    blob, src: URL.createObjectURL(blob), images: new Set(), copies: new Map(),
+    scale, png: Boolean(png), pixels, size: pixels && shownSize(pixels.width, pixels.height, scale),
+    sizeable: blob.type === 'image/jpeg' || Boolean(png && !png.animated && blob.type !== 'image/apng'),
+  };
+  pictures.set(key, picture);
   const doc = globalThis.document;
-  if (watcher || typeof globalThis.MutationObserver !== 'function' || !doc) return;
-  watcher = new globalThis.MutationObserver(() => letGo());
-  watcher.observe(doc, { childList: true, subtree: true });
+  if (!watcher && typeof globalThis.MutationObserver === 'function' && doc) {
+    watcher = new globalThis.MutationObserver(() => letGo());
+    watcher.observe(doc, { childList: true, subtree: true });
+  }
+  return picture;
 }
 // Opening uses only the bytes already on this page, synchronously in the
 // person's gesture. Nothing is read or written and no parent act also runs.
-export function openThumbnail(image, event) {
-  if (!image?.src || image.hidden || !image.isConnected) return false;
-  if (event && presentImage(event, image, image.parentElement?.imageWindowSource)) return true;
+export function openThumbnail(thumbnail, event) {
+  if (!thumbnail?.src || thumbnail.hidden || !thumbnail.isConnected) return false;
+  if (event && presentImage(event, thumbnail, thumbnail.parentElement?.imageWindowSource)) return true;
   event?.preventDefault(); event?.stopPropagation();
+  const image = displays.get(thumbnail)?.picture ?? thumbnail;
   window.open(image.src, '_blank', 'noopener');
   return true;
 }
 
-export const pictureSize = image => shownSize(image.naturalWidth, image.naturalHeight, Number(image.dataset.pictureScale) || 1);
+export const pictureSize = image => displays.get(image)?.picture.size ??
+  shownSize(image.naturalWidth, image.naturalHeight, Number(image.dataset.pictureScale) || 1);
 
 function setInlinePictureSize(image, { width, height }) {
   image.dataset.inlinePictureSize = '';
@@ -95,11 +117,13 @@ function setInlinePictureSize(image, { width, height }) {
 export function setInlineImageRatio(image, initialSize) {
   if (initialSize) setInlinePictureSize(image, initialSize);
   const setRatio = () => {
-    if (!image.naturalHeight) return;
-    if (image.dataset.inlinePng === '') setInlinePictureSize(image, pictureSize(image));
-    else image.style.setProperty('--inline-image-ratio', image.naturalWidth / image.naturalHeight);
+    if (!displays.get(image)?.picture.size && !image.naturalHeight) return;
+    const size = pictureSize(image);
+    if (image.dataset.inlinePng === '') setInlinePictureSize(image, size);
+    else image.style.setProperty('--inline-image-ratio', size.width / size.height);
   };
-  if (image.naturalHeight) setRatio();
+  image.addEventListener('picture-size', setRatio, { once: true });
+  if (image.naturalHeight || displays.get(image)?.picture.size) setRatio();
   else image.addEventListener('load', setRatio, { once: true });
 }
 
@@ -153,21 +177,179 @@ function inlineCardImage(row, image, name) {
   showSize(false);
 }
 
-const show = (image, picture, row, inlineName, alt, decorative) => {
+function releaseCopy(picture, copy) {
+  if (copy && --copy.users === 0) {
+    picture.copies.delete(copy.key);
+    URL.revokeObjectURL(copy.url);
+  }
+}
+
+function showCopy(image, display, copy = null) {
+  const { picture } = display;
+  const url = copy?.url ?? picture.src;
+  if (image.src !== url) image.src = url;
+  if (display.copy !== copy) {
+    if (copy) copy.users++;
+    releaseCopy(picture, display.copy);
+    display.copy = copy;
+  }
+  if (image.dataset.pictureSizing === '') {
+    image.style.removeProperty('visibility');
+    delete image.dataset.pictureSizing;
+  }
+  image.hidden = false;
+}
+
+function pictureBox(image, win) {
+  if (!image.getClientRects().length) return null;
+  const style = win.getComputedStyle(image);
+  const pixels = name => parseFloat(style[name]) || 0;
+  const borderBox = style.boxSizing === 'border-box';
+  return {
+    width: pixels('width') - (borderBox ? pixels('paddingLeft') + pixels('paddingRight') +
+      pixels('borderLeftWidth') + pixels('borderRightWidth') : 0),
+    height: pixels('height') - (borderBox ? pixels('paddingTop') + pixels('paddingBottom') +
+      pixels('borderTopWidth') + pixels('borderBottomWidth') : 0),
+    fit: style.objectFit,
+  };
+}
+
+function pictureLayout(win) {
+  // Let a whole-picture strip lay out its rows from the original size before
+  // allocating a copy. The timer also lets a background document give up its turn.
+  return new Promise(resolve => {
+    const frame = win.requestAnimationFrame(() => { win.clearTimeout(timer); resolve(); });
+    const timer = win.setTimeout(() => { win.cancelAnimationFrame(frame); resolve(); }, 50);
+  });
+}
+
+function reservePicture(image, picture, win) {
+  if (picture.png) setInlinePictureSize(image, picture.size);
+  image.style.aspectRatio = picture.pixels.width + ' / ' + picture.pixels.height;
+  image.dataset.pictureSizing = '';
+  image.style.visibility = 'hidden';
+  image.hidden = false;
+  image.dispatchEvent(new win.Event('picture-size', { bubbles: true }));
+}
+
+async function renderDisplayPicture(image, display) {
+  const { picture } = display, doc = image.ownerDocument, win = doc.defaultView;
+  let bitmap;
+  const current = () => image.isConnected && displays.get(image) === display;
+  const decode = () => win.createImageBitmap(picture.blob, { imageOrientation: 'from-image' });
+  try {
+    if (!current()) return;
+    if (!picture.pixels) {
+      bitmap = await decode();
+      if (!current()) return;
+      picture.pixels = { width: bitmap.width, height: bitmap.height };
+      picture.size = shownSize(bitmap.width, bitmap.height, picture.scale);
+    }
+    if (!image.hasAttribute('src')) {
+      if (image.hidden) reservePicture(image, picture, win);
+      await pictureLayout(win);
+      if (!current()) return;
+    }
+    const box = pictureBox(image, win);
+    if (!box) return;
+    const size = displayPictureSize(picture.pixels, box, win.devicePixelRatio || 1, box.fit);
+    if (!size) return;
+    if (size.width === picture.pixels.width && size.height === picture.pixels.height) {
+      showCopy(image, display);
+      return;
+    }
+    const key = size.width + 'x' + size.height;
+    let copy = picture.copies.get(key);
+    if (!copy) {
+      bitmap ??= await decode();
+      if (!current()) return;
+      const canvas = doc.createElement('canvas');
+      canvas.width = size.width;
+      canvas.height = size.height;
+      try {
+        const context = canvas.getContext('2d');
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(bitmap, 0, 0, size.width, size.height);
+        bitmap.close();
+        bitmap = null;
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!current()) return;
+        if (!blob) throw Error('Could not make a display copy.');
+        copy = { key, url: URL.createObjectURL(blob), users: 0 };
+        picture.copies.set(key, copy);
+      } finally {
+        canvas.width = canvas.height = 0;
+      }
+    }
+    showCopy(image, display, copy);
+  } finally {
+    bitmap?.close();
+  }
+}
+
+function refreshDisplayPicture(image) {
+  const display = displays.get(image);
+  if (!display || display.failed || !image.isConnected) return;
+  if (display.pending) { display.changed = true; return; }
+  display.pending = true;
+  readInTurn(() => renderDisplayPicture(image, display), { later: display.later }).catch(() => {
+    display.failed = true;
+    if (image.isConnected && displays.get(image) === display) showCopy(image, display);
+  }).finally(() => {
+    display.pending = false;
+    if (display.changed) {
+      display.changed = false;
+      refreshDisplayPicture(image);
+    }
+  });
+}
+
+function observeDisplayPicture(image) {
+  const win = image.ownerDocument.defaultView;
+  let observer = pictureObservers.get(win);
+  if (!observer) {
+    observer = new win.ResizeObserver(entries => {
+      for (const { target } of entries) refreshDisplayPicture(target);
+    });
+    pictureObservers.set(win, observer);
+    const watchScale = () => {
+      win.matchMedia(`(resolution: ${win.devicePixelRatio}dppx)`).addEventListener('change', () => {
+        for (const picture of pictures.values())
+          for (const image of picture.images)
+            if (image.ownerDocument.defaultView === win) refreshDisplayPicture(image);
+        watchScale();
+      }, { once: true });
+    };
+    watchScale();
+  }
+  observer.observe(image);
+  return observer;
+}
+
+const show = (image, picture, row, inlineName, alt, decorative, later) => {
   picture.images.add(image);
+  if (image.isConnected) placed.add(image);
+  const display = { picture, copy: null, later };
+  displays.set(image, display);
   image.dataset.pictureScale = picture.scale;
   if (picture.png) image.dataset.inlinePng = '';
-  if (picture.size) setInlinePictureSize(image, picture.size);
-  image.src = picture.url; image.hidden = false;
-  if (decorative) return;
-  image.tabIndex = 0; image.setAttribute('role', 'link');
-  image.alt = alt ?? 'Open image in a new tab';
-  image.setAttribute('aria-description', row.imageWindowSource ? 'Open image' : 'Open image in a new tab');
-  if (inlineName) inlineCardImage(row, image, inlineName);
+  if (picture.png && picture.size) setInlinePictureSize(image, picture.size);
+  if (!decorative) {
+    image.tabIndex = 0; image.setAttribute('role', 'link');
+    image.alt = alt ?? 'Open image in a new tab';
+    image.setAttribute('aria-description', row.imageWindowSource ? 'Open image' : 'Open image in a new tab');
+    if (inlineName) inlineCardImage(row, image, inlineName);
+  }
+  const win = image.ownerDocument.defaultView;
+  if (picture.sizeable && win?.ResizeObserver && typeof win.createImageBitmap === 'function') {
+    if (picture.pixels) reservePicture(image, picture, win);
+    display.observer = observeDisplayPicture(image);
+    refreshDisplayPicture(image);
+  } else showCopy(image, display);
 };
 // A thumbnail in the row, at its start unless place(image) puts it elsewhere:
-// the image itself, made small (Theseus keeps no smaller copy), from the bytes
-// load() gives (null for none). A row keeps its thumbnail while its key is the
+// a display copy where the original is larger than needed, from the verified
+// bytes load() gives (null for none). A row keeps its thumbnail while its key is the
 // same, so a repaint of the row's words never reads it again; a picture still
 // shown elsewhere is not read again either. Each image otherwise reads its
 // own bytes, when its turn comes and only if it is still in the page; with
@@ -186,6 +368,7 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
   }
   image?.remove();
   image = node(row.ownerDocument, 'img', undefined, 'image-thumb'); image.alt = ''; image.dataset.key = key; image.hidden = true;
+  image.setAttribute('decoding', 'async');
   if (cardControl) image.dataset.cardImageControl = '';
   if (!decorative) {
     image.onclick = event => {
@@ -204,15 +387,25 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
     };
   }
   place(image);
-  if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName, alt, decorative); return; }
+  if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName, alt, decorative, later); return; }
   const shown = image;
-  readInTurn(() => (shown.isConnected ? load() : null), { later }).catch(() => null).then(async blob => {
-    const png = blob ? await pngPicture(blob) : null;
-    if (!shown.isConnected) { shown.remove(); return; }
-    if (!blob) { shown.remove(); onUnavailable?.(); return; }
-    letGo();
-    if (!pictures.has(key)) keep(key, blob, png);
-    placed.add(shown); show(shown, pictures.get(key), row, inlineName, alt, decorative);
+  readInTurn(async () => {
+    if (!shown.isConnected) return null;
+    let picture = pictures.get(key);
+    if (!picture) {
+      const blob = await load();
+      if (!blob || !shown.isConnected) return null;
+      const png = await pngPicture(blob);
+      if (!shown.isConnected) return null;
+      picture = keep(key, blob, png);
+    }
+    picture.images.add(shown);
+    placed.add(shown);
+    return picture;
+  }, { later }).catch(() => null).then(picture => {
+    if (!shown.isConnected) { shown.remove(); letGo(); return; }
+    if (!picture) { shown.remove(); onUnavailable?.(); return; }
+    show(shown, picture, row, inlineName, alt, decorative, later);
   });
 }
 
