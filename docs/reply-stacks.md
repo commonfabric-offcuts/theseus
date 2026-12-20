@@ -336,7 +336,9 @@ same treatment under reduced motion. The card's own header moves or folds
 the window. The author and time can shorten to fit beside the star, Ask for
 update (↻) where offered, ⋯, and Close (✕). Close or Escape returns the
 cards to the dossier. A folded window shows the author, first words and
-new-reply count, and offers Ask for update in ⋯.
+new-reply count, and offers Ask for update in ⋯. The window folds down to
+its bottom edge. Drag the folded bar to move it. Opening the bar restores
+the full window above that edge, with its top inside the screen.
 
 When the first message lights in a floating window with room above, its hover
 bar aligns with the window's right edge above the window. Otherwise the bar
@@ -375,7 +377,8 @@ If a floating panel or its folded strip covers the middle of a visible
 card, that card stays unread until it is uncovered.
 
 Positions, sizes and folds are local to this device, reader and topic. A
-topic keeps up to six windows, restored after the opening and composer are
+folded window keeps its full-size placement and height. A topic keeps up to
+six windows, restored after the opening and composer are
 ready. Independent dossier reads start together at background priority,
 and windows open in their saved order. Windows from the same dossier share
 the history read or one named batch for cards outside the opening. Earlier

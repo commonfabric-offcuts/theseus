@@ -168,8 +168,9 @@ export class MessageWindows {
       .map(([topic, records]) => [topic, records.filter(record => record?.seen > recent).slice(0, LIMIT)]));
     const local = [...this.windows.values()].filter(index => !index.remote);
     if (local.length || this.unrestored.size) saved[this.topicId] = [
-      ...local.map(({ id, dossier, cover, first, x, y, width, height, folded, seen, openedThrough, priorUnread, tornFromCover, historyCursor, recordBefore }) =>
+      ...local.map(({ id, dossier, cover, first, x, y, width, height, folded, expandedHeight, seen, openedThrough, priorUnread, tornFromCover, historyCursor, recordBefore }) =>
         ({ id, dossier: first ? true : dossier, x, y, width, height, folded, seen,
+          ...(folded && expandedHeight !== null && { expandedHeight }),
           ...(tornFromCover && { tornFromCover }),
           ...(cover && { cover: true }),
           ...(first && { historyCursor, recordBefore }),
@@ -586,17 +587,15 @@ export class MessageWindows {
     const index = { id, key, dossier, cover, panel, header, legacyWriter, controls, title, byline, preview, fresh, actions, updateStatus, body, footer, foldCue, foldPill,
       width: saved?.width ?? 400, minWidth: this.minimumWidth(),
       height: Number.isFinite(saved?.height) && saved.height > 0 ? Math.max(MIN_RESIZE_HEIGHT, saved.height) : null,
+      expandedHeight: Number.isFinite(saved?.expandedHeight) && saved.expandedHeight > 0 ? saved.expandedHeight : null,
       seen: Date.now(), folded: Boolean(saved?.folded),
     };
     this.bindSwipe(index);
     index.toggle = () => {
       this.closeAgentCard?.(panel);
       this.clearStarredFold?.(panel);
-      index.folded = !index.folded;
       index.seen = Date.now();
-      if (index.record && !index.folded) this.sync();
-      else this.paint(index);
-      this.save();
+      this.setFolded(index, !index.folded);
     };
     const pressFold = event => {
       event.stopPropagation();
@@ -1135,14 +1134,19 @@ export class MessageWindows {
     if (raiseWindow(this.layer, index.panel)) this.scheduleReading();
   }
 
+  setFolded(index, folded) {
+    if (folded) index.expandedHeight = index.panel.getBoundingClientRect().height;
+    index.folded = folded;
+    if (!folded) this.position(index, index.x, Math.max(8, index.y));
+    if (!folded && index.record) this.sync();
+    else this.paint(index);
+    if (folded) this.position(index, index.x, index.y);
+    this.save();
+  }
+
   expose(index, id) {
     this.front(index);
-    if (index.folded) {
-      index.folded = false;
-      if (index.record) this.sync();
-      else this.paint(index);
-      this.save();
-    }
+    if (index.folded) this.setFolded(index, false);
     if (index.record?.ids.has(id)) index.record.show(true);
   }
 
@@ -1567,9 +1571,18 @@ export class MessageWindows {
 
   position(index, x, y, fully = false, box = index.panel.getBoundingClientRect()) {
     index.x = fully ? clamp(x, 8, this.win.innerWidth - box.width - 8) : clamp(x, 72 - box.width, this.win.innerWidth - 72);
-    index.y = clamp(y, 0, this.win.innerHeight - (fully ? box.height + 8 : 34));
-    index.panel.style.setProperty('--message-window-top', index.y + 'px');
-    index.panel.style.transform = `translate3d(${index.x}px,${index.y}px,0)`;
+    let top;
+    if (index.folded) {
+      const barHeight = index.header.getBoundingClientRect().height;
+      const foldOffset = Math.max(0, (index.expandedHeight ?? barHeight) - barHeight);
+      top = clamp(y + foldOffset, 8, this.win.innerHeight - barHeight - 8);
+      // Drag and storage use the full-size top even when only the bar is visible.
+      index.y = top - foldOffset;
+    } else {
+      top = index.y = clamp(y, 0, this.win.innerHeight - (fully ? box.height + 8 : 34));
+    }
+    index.panel.style.setProperty('--message-window-top', top + 'px');
+    index.panel.style.transform = `translate3d(${index.x}px,${top}px,0)`;
   }
 
   press(event) {
