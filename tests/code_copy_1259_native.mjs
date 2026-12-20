@@ -192,7 +192,7 @@ async function verifyEditing(p, host, words, field, body, screenshot) {
   if (screenshot) await p.screenshot({ path: join(output, screenshot + '.png') });
   await gesture(code, p.phone, { position: await textPoint(code) });
   await field.waitFor();
-  const value = await field.inputValue();
+  const value = await field.evaluate(el => el.value);
   assert.equal(value, body ?? value);
   const caret = await field.evaluate(element => element.selectionStart);
   assert.ok(caret > value.indexOf(words) - 2 && caret <= value.indexOf(words) + words.length,
@@ -219,7 +219,7 @@ async function verifyLinkedCode(p, host) {
   await copy(p, button, linkedCode, undefined, true);
   assert.deepEqual(await layout(), before, 'the Copy overlay does not move the words');
   assert.equal(p.url(), url, 'Copy leaves the link closed');
-  assert.equal(await p.locator('.message-edit-in-card textarea:visible, .deck-editor:visible').count(), 0, 'Copy leaves editing closed');
+  assert.equal(await p.locator('.message-edit-in-card .message-edit-field:visible, .deck-editor:visible').count(), 0, 'Copy leaves editing closed');
 }
 
 try {
@@ -253,12 +253,12 @@ try {
       assert.deepEqual(reader.errors, []);
       await reader.close();
       const own = fixtures.own, message = await open(context, '/?topic=' + own.topic);
-      const ownCard = cardOf(message, own), edit = message.locator('.message-edit-in-card textarea');
+      const ownCard = cardOf(message, own), edit = message.locator('.message-edit-in-card .message-edit-field');
       await verifyFences(message, ownCard, ['blocks', 'blocks']);
       await verifyEditing(message, ownCard, 'those cases', edit, ticket, name + '-own');
       if (width === 390 && look === 'paper') {
         await edit.fill(ticket.replace('those cases', 'fresh code'));
-        await ownCard.getByRole('button', { name: 'Save the edit' }).click();
+        await ownCard.getByRole('button', { name: 'Done' }).click();
         const fresh = chip(ownCard, 'fresh code');
         await fresh.waitFor();
         assert.equal(await fresh.evaluate(e => e.classList.contains('inline-code-editable')), true);

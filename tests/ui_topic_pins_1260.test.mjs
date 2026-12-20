@@ -159,10 +159,15 @@ test('a visible cover leaves the unseen opener unread and the whole dossier show
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(sent, [], 'reading the cover alone sends no message sighting');
 
+  const previews = [];
+  f.pins.openPreview = id => previews.push(id);
   await whole.button.onclick();
   assert.match(whole.panel.text, /The gate opens at nine.*Read the route/s);
   const card = whole.panel.querySelector('[data-pin-message="one"]');
-  assert.equal(card.querySelector('.topic-pin-source').text, 'Open message in topic ›');
+  const link = card.querySelector('.topic-pin-source');
+  assert.equal(link.text, 'Open message in topic ›');
+  link.onclick({ button: 0, preventDefault() {} });
+  assert.deepEqual(previews, ['one']);
   f.pins.readShown();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(sent, [], 'only the cover is on screen in the whole dossier');
@@ -173,10 +178,88 @@ test('a visible cover leaves the unseen opener unread and the whole dossier show
   assert.deepEqual(sent, [[topic, { from_seq: 4, seq: 4, seen_revisions: { one: 2 } }]]);
 });
 
-test('a message pin follows a joined opening through a split and earlier pages', async t => {
-  const joined = source('b', { root_id: 'a', kind: 'message' });
-  const pages = [];
+test('a message pin reads and shows just its target before and after a split', async t => {
+  const joined = source('b', { root_id: 'a', kind: 'message', replies: 125 });
+  const pages = [], seen = [];
   const f = renderedPins(t, [joined], args => {
+    pages.push(args);
+    const message = (id, seq) => ({ id, seq, topic_id: topic, author_id: 'writer', body: id,
+      revision: 2, unread: true, stack_position: { root_id: f.items.get('b').root_id } });
+    return { items: [message('b', 1), message('later', 3)], next_cursor: 3 };
+  });
+  f.pins.active = f.pins.onScreen = () => true;
+  f.pins.see = async (item, revision) => {
+    seen.push([item.id, revision]);
+    return { result: { seen_revisions: { [item.id]: revision } } };
+  };
+  await f.pins.start();
+  const [row] = f.pins.rows.values();
+  for (const root_id of ['a', 'b']) {
+    f.items.set('b', { ...joined, root_id });
+    await f.pins.refresh();
+    assert.equal(row.panel.hidden, true);
+    await row.button.onclick();
+    assert.deepEqual(pages.splice(0), [{ topic_id: topic, message_ids: ['b'], read_marks: true, window_snapshot: true }]);
+    assert.deepEqual(row.panel.querySelectorAll('[data-pin-message]').map(card => card.dataset.pinMessage), ['b']);
+    assert.doesNotMatch(row.panel.text, /Earlier replies|later/);
+    assert.equal(row.panel.querySelector('a').text, '125 replies · Open in topic ›');
+    f.pins.readShown();
+    f.pins.readShown();
+    assert.deepEqual(seen.splice(0), [['b', 2]]);
+  }
+});
+
+test('one message footer follows summary changes, leaves modified clicks alone and expires on close', async t => {
+  const record = source('b', { kind: 'message', root_id: 'a', replies: 0 });
+  let reads = 0;
+  const f = renderedPins(t, [record], () => {
+    reads++;
+    return { items: [{ id: 'b', topic_id: topic, author_id: 'writer', stack_position: { root_id: 'a' },
+      body: 'The route', preview: true, attachments: [{ id: 'map' }] }] };
+  });
+  // The preview cue is inserted after the message words.
+  const create = f.pins.doc.createElement;
+  f.pins.doc.createElement = tag => Object.assign(create(tag), {
+    after(node) { this.parent.insertBefore(node, this.parent.children[this.parent.children.indexOf(this) + 1]); },
+  });
+  const visits = [];
+  f.pins.openMessage = (...args) => visits.push(args);
+  await f.pins.start();
+  const [row] = f.pins.rows.values();
+  await row.button.onclick();
+  const link = row.panel.querySelector(':scope > a');
+  assert.equal(link.href, '?topic=topic&message=b');
+  assert.equal(link.text, 'Open in topic ›');
+  link.focus();
+  for (const [replies, prefix] of [[1, '1 reply · '], [2, '2 replies · '], [0, '']]) {
+    f.items.set('b', { ...record, replies });
+    await f.pins.refresh();
+    assert.equal(row.panel.querySelectorAll('a').length, 1);
+    assert.equal(row.panel.querySelector('a'), link);
+    assert.equal(f.pins.doc.activeElement, link);
+    assert.equal(link.text, prefix + 'Open in topic ›');
+  }
+  assert.equal(reads, 1, 'summary updates do not need the message body');
+  let prevented = 0;
+  const click = modifiers => link.onclick({ button: 0, preventDefault() { prevented++; }, ...modifiers });
+  for (const key of ['metaKey', 'ctrlKey', 'altKey', 'shiftKey']) click({ [key]: true });
+  click({ button: 1 });
+  assert.equal(prevented, 0);
+  assert.equal(visits.length, 0);
+  click();
+  assert.equal(prevented, 1);
+  assert.equal(visits[0][0], 'b');
+  assert.equal(visits[0][1], link);
+  assert.ok(visits[0][2]());
+  await row.button.onclick();
+  assert.equal(visits[0][2](), false);
+  click();
+  assert.equal(visits.length, 1);
+});
+
+test('a whole dossier still loads earlier replies in sequence', async t => {
+  const pages = [];
+  const f = renderedPins(t, [source('b')], args => {
     pages.push([args.dossier_id, args.dossier_branch, args.cursor]);
     const message = (id, seq) => ({ id, seq, topic_id: topic, author_id: 'writer', body: id,
       stack_position: { root_id: args.dossier_id } });
@@ -186,13 +269,41 @@ test('a message pin follows a joined opening through a split and earlier pages',
   await f.pins.start();
   const [row] = f.pins.rows.values();
   await row.button.onclick();
-  assert.deepEqual(pages, [['a', 'b', undefined]]);
-  f.items.set('b', { ...joined, root_id: 'b' });
-  await f.pins.refresh();
-  assert.equal(row.panel.hidden, true, 'the old branch closed on split');
-  await row.button.onclick();
   await row.more.onclick();
-  assert.deepEqual(pages.slice(1), [['b', undefined, undefined], ['b', undefined, 3]]);
+  assert.deepEqual(pages, [['b', undefined, undefined], ['b', undefined, 3]]);
   assert.deepEqual(row.panel.querySelectorAll('[data-pin-message]').map(card => card.dataset.pinMessage),
     ['b', 'earlier', 'later']);
+});
+
+test('a retraction during the first pin read prevents a late snapshot from restoring the body', async t => {
+  const pin = source('b', { kind: 'message', root_id: 'a' });
+  const original = { id: 'b', topic_id: topic, author_id: 'writer', body: 'Old words', stack_position: { root_id: 'a' } };
+  const f = renderedPins(t, [pin], () => ({ items: [{ ...original, removal: { kind: 'retracted' } }] }));
+  const read = f.pins.read;
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  await f.pins.start();
+  const [row] = f.pins.rows.values();
+  f.pins.read = () => delayed;
+  const opening = row.button.onclick();
+  f.pins.read = read;
+  f.pins.changed({ resource_kind: 'removal', resource_id: pin.id });
+  await f.pins.refresh();
+  release({ instance_id: instance, topic_id: topic, items: [original], next_cursor: null });
+  await opening;
+  assert.doesNotMatch(row.panel.text, /Old words/);
+  assert.match(row.panel.text, /Retracted message/);
+});
+
+test('a cover pin follows its current root when its former opening is retracted', async t => {
+  const f = renderedPins(t, [source('former', { kind: 'cover', root_id: 'current' })], () => ({
+    items: [{ id: 'current', topic_id: topic, stack_position: { root_id: 'current' },
+      acts: { cover: { revision: 1, by: 'writer', waiting: [], stands: 'Keep the current route.' } } }],
+  }));
+  await f.pins.start();
+  const [row] = f.pins.rows.values();
+  await row.button.onclick();
+  f.pins.changed({ resource_kind: 'removal', resource_id: 'former' });
+  assert.ok(!row.refreshPanel);
+  assert.match(row.panel.text, /Keep the current route/);
 });

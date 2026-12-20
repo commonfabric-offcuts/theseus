@@ -18,7 +18,7 @@ from .ask_choice_views import ask_rows
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
 from .choice_context import choice_context
 from .data_subjects import answer_dismissals, discussion_answers
-from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
+from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, manages_topic, organises, topic_management_roles
 from .covers import dossier_question_ids
 from .delivery import _now_ms
 from .outside_agents import records_for as outside_records
@@ -1261,7 +1261,7 @@ class Team(TeamOutputs):
         # Read at most a page from each, then combine them by activity alone.
         for done in (0, 1):
             rows.extend(db.execute(
-                "SELECT t.id,t.activity_ms,t.version,t.creator_id,w.owner_id,w.coordinator_id,"
+                "SELECT t.id,t.activity_ms,t.version,t.creator_id,t.workspace_id,"
                 "substr(CAST(t.title AS BLOB),1,1025) AS title_prefix"
                 " FROM topics t INDEXED BY workspace_topic_order"
                 " JOIN workspaces w ON w.id=t.workspace_id"
@@ -1274,11 +1274,13 @@ class Team(TeamOutputs):
                 dict(params, done=done)))
         rows.sort(key=lambda row: (row["activity_ms"], row["id"]), reverse=True)
 
+        roles = topic_management_roles(db, actor, [workspace])
+
         def item(row):
             title, truncated = _prefix(row["title_prefix"])
             return {"topic_id": row["id"], "title": title, "title_truncated": truncated,
                     "activity_ms": row["activity_ms"], "topic_revision": row["version"],
-                    "may_remove": row["creator_id"] == actor or organises(row, actor)}
+                    "may_remove": manages_topic(db, row, actor, roles=roles)}
 
         return _bounded_page({"instance_id": self.instance_id}, rows, limit, item,
                              lambda row: [row["activity_ms"], row["topic_id"]])
