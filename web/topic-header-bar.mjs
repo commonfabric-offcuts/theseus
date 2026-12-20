@@ -2,10 +2,28 @@ import { discussionMark, paintDiscussionMark } from './discussion-mark.mjs';
 import { closeOnOutsidePress } from './dismiss.mjs';
 import { waitTotal } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
-import { arrange, followPlainLink } from './topic-navigation.mjs';
+import { arrange, followPlainLink, routeHref } from './topic-navigation.mjs';
 import { activeAskFor } from './topic-state.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { dismissMenuIn, messageMenuContains } from './message-menu.mjs';
+
+// A later workspace read can fill in the title while the link has focus.
+export function paintTopicOutcome(eyebrow, id, title, open) {
+  if (!id || eyebrow.hidden) {
+    eyebrow.replaceChildren(title);
+    return;
+  }
+  const target = { kind: 'workspace', id };
+  let link = eyebrow.querySelector(':scope > a.topic-outcome-link');
+  if (!link) {
+    link = eyebrow.ownerDocument.createElement('a');
+    link.className = 'topic-outcome-link';
+    eyebrow.replaceChildren(link);
+  }
+  link.href = routeHref(target);
+  link.textContent = title;
+  link.onclick = event => followPlainLink(event, () => open(target, title));
+}
 
 const GAP = 6;
 const count = (waiting, id) => waiting[id]?.count ?? 0;

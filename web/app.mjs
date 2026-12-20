@@ -104,7 +104,7 @@ import { TopicStatePanel, activeAskFor, paintWaiting, managesTopic, organises, t
 import { paintTopicHeader } from './topic-header.mjs';
 import { appendOutside, OutsideAgentCard, outsideAudience, paintOutsideWarning } from './outside-agent.mjs';
 import { OutsideAgentInvite } from './outside-agent-invite.mjs';
-import { answerCountWords, TopicHeaderBar } from './topic-header-bar.mjs';
+import { answerCountWords, paintTopicOutcome, TopicHeaderBar } from './topic-header-bar.mjs';
 import { SingleDossierView } from './single-dossier.mjs';
 import { outcomeColors } from './outcome-colors.mjs';
 import { TopicSettings } from './topic-settings.mjs';
@@ -11371,7 +11371,10 @@ async function initialize() {
   const paintWorkspace = workspace => {
     const eyebrow = $('workspace-name');
     eyebrow.hidden = here.conversation;
-    eyebrow.textContent = workspace?.title ?? here.title;
+    // The header can be used before writing recovery completes. Queue the choice
+    // with the shell so the current page runs its leave guard when ready.
+    paintTopicOutcome(eyebrow, workspace?.id ?? topic?.workspace_id, workspace?.title ?? here.title,
+      (target, title) => shell.open(target, title));
     if (!workspace) return;
     enableNewTopic(workspace.id);
     here.title = workspace.title;
