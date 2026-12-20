@@ -73,7 +73,7 @@ function returnShown(el, doc) {
 export function returnIntent(event, doc, host, shown = entry => entry, controls = true) {
   const at = doc.activeElement;
   if (!plainReturn(event) || event.defaultPrevented || event.isComposing || writing(event.target) || writing(at) || at?.isContentEditable || doc.querySelector('dialog[open]:not([data-card-reply])')) return null;
-  if (at?.matches?.('#feed-wheelhouse a[href], #feed-wheelhouse button') && returnShown(at, doc)) return null;
+  if (at?.matches?.('#feed-wheelhouse a[href], #feed-wheelhouse button, #messages .wh-topic a[href], #messages .wh-topic button') && returnShown(at, doc)) return null;
   if (at?.matches?.('.inline-code-copy, .fence-copy')) return null;
   if (at?.matches?.('a[href]') && at.querySelector('.inline-code-linked')) return null;
   if (at?.closest?.('.agent-card-waits, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;

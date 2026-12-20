@@ -1,0 +1,222 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as pinModule from '../web/topic-pins.mjs';
+import { notebookMenuItems } from '../web/notebook-page.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+
+const topic_id = 'harbor';
+const scope = { kind: 'topic', id: topic_id };
+const page = { id: 'plan', kind: 'page', title: 'Day plan', scope_kind: 'topic', scope_id: topic_id };
+const picture = (id = 'plan', attachment_id = 'map') => ({
+  id, kind: 'picture', attachment_id, root_id: 'trip', title: attachment_id + '.png',
+  attachment: { id: attachment_id, sha256: 'hash' }, source_ref: { kind: 'message', id },
+});
+
+async function fixture(t, records = [picture(), page]) {
+  const doc = miniDocument(), host = doc.byId('pins');
+  host.ownerDocument = doc;
+  const events = new EventTarget();
+  doc.addEventListener = events.addEventListener.bind(events);
+  doc.dispatchEvent = events.dispatchEvent.bind(events);
+  doc.defaultView = new EventTarget();
+  const reads = [], writes = [], opened = [];
+  const pins = new pinModule.TopicPins({ host, topicId: topic_id, bootstrap: { instance_id: 'test' },
+    current: () => true, run: job => job(), openPage: (...args) => opened.push(args),
+    openPicture: (...args) => opened.push(args), focusFeed: () => opened.push('feed'),
+    read: async (name, args) => {
+      reads.push([name, args]);
+      return { instance_id: 'test', topic_id, pins: records };
+    },
+    send: async (target, args) => {
+      writes.push([target, args]);
+      if (!args.pinned) {
+        const index = records.findIndex(p => p.id === (target.message_id ?? target.item_id) &&
+          p.kind === args.kind && p.attachment_id === target.attachment_id);
+        if (index >= 0) records.splice(index, 1);
+      }
+      return { status: 'committed' };
+    } });
+  t.after(() => pins.dispose());
+  await pins.start();
+  return { pins, doc, opened, records, reads, writes, rows: () => [...pins.rows.values()] };
+}
+
+test('one summary keeps two pictures on a message, reused media and a page with the same ID distinct', async t => {
+  const f = await fixture(t, [picture(), picture('plan', 'dock'), picture('other'), page]);
+  assert.equal(f.rows().length, 4);
+  const [a, b, c, note] = f.rows();
+  for (const row of f.rows()) {
+    assert.equal(row.button.getAttribute('aria-expanded'), null);
+    assert.equal(row.host.getAttribute('data-dimmed'), null);
+    await row.button.onclick();
+    assert.ok(row.panel.hidden);
+  }
+  assert.equal(a.button.getAttribute('aria-label'), 'map.png, Picture');
+  assert.equal(note.button.getAttribute('aria-label'), 'Day plan, Page');
+  assert.equal(note.button.querySelectorAll('svg').length, 2);
+  assert.deepEqual(f.opened.slice(0, 3).map(([ref]) => [ref.source_ref.id, ref.attachment.id]),
+    [['plan', 'map'], ['plan', 'dock'], ['other', 'map']]);
+  assert.deepEqual(f.opened[3], [page.id, note.button]);
+  assert.deepEqual(f.reads, [['topic_pins', { topic_id }]]);
+  await b.host.querySelector('.topic-pin-remove').onclick();
+  assert.deepEqual(f.writes, [[{ topic_id, message_id: 'plan', attachment_id: 'dock' }, { kind: 'picture', pinned: false }]]);
+  assert.deepEqual(f.rows(), [a, c, note]);
+});
+
+test('the exact attachment and current page scope determine the first menu action', async t => {
+  const { pins, writes } = await fixture(t);
+  const file = { ...picture(), topic_id };
+  assert.deepEqual(pins.pictureItems({ ...file, topic_id: 'other' }), []);
+  assert.deepEqual(pins.pictureItems({ ...file, source_ref: { kind: 'memory', id: 'plan' } }), []);
+  assert.deepEqual(pins.pageItems(page.id, { ...scope, id: 'other' }), []);
+  assert.equal(pins.pageItems(page.id, { kind: 'workspace', id: 'w' }, 'w')[0].label, 'Unpin');
+  const [add] = pins.pictureItems({ ...picture('plan', 'dock'), topic_id });
+  assert.equal(add.label, 'Pin to top');
+  await add.act();
+  const [remove] = pins.pictureItems(file);
+  assert.equal(remove.label, 'Unpin');
+  const menu = () => notebookMenuItems({ writing: { pageState: {} }, ownerScope: () => scope, item: page.id,
+    pagePinItems: (...args) => pins.pageItems(...args), drafted: () => false });
+  assert.equal(menu()[0].label, 'Unpin');
+  await menu()[0].act();
+  assert.equal(menu()[0].label, 'Pin to top');
+  assert.deepEqual(writes, [
+    [{ topic_id, message_id: 'plan', attachment_id: 'dock' }, { kind: 'picture', pinned: true }],
+    [{ topic_id, item_id: 'plan' }, { kind: 'page', pinned: false }],
+  ]);
+  pins.dispose();
+  await remove.act();
+  assert.equal(writes.length, 2);
+});
+
+test('a move drops the thumbnail and opens only a readable destination through the existing picture viewer', async t => {
+  const f = await fixture(t);
+  const [row] = f.rows();
+  f.records[0] = { id: 'plan', kind: 'picture', attachment_id: 'map', moved: true, destination: null };
+  await f.pins.refresh();
+  assert.equal(f.rows()[0], row);
+  assert.equal(row.button.getAttribute('aria-label'), 'Moved');
+  assert.ok(row.thumb.hidden);
+  await row.button.onclick();
+  assert.equal(f.opened.length, 0);
+  f.records[0] = { ...f.records[0], destination: { id: 'cove', title: 'Cove' } };
+  await f.pins.refresh();
+  await row.button.onclick();
+  const [[ref]] = f.opened;
+  assert.deepEqual(ref, { topic_id: 'cove', source_ref: picture().source_ref, attachment: { id: 'map' }, useMessagePictures: true });
+  assert.equal(row.button.getAttribute('aria-label'), 'Moved to Cove ›, Picture');
+});
+
+test('rename preserves the focused page and losing it moves focus to the surviving neighbor', async t => {
+  const f = await fixture(t);
+  const [photo, note] = f.rows();
+  note.button.focus();
+  f.records[1] = { ...page, title: 'Sunday plan' };
+  const refresh = f.pins.refresh.bind(f.pins);
+  f.pins.changed({ resource_kind: 'memory', resource_id: page.id });
+  assert.ok(f.pins.timer, 'the rename schedules a bounded read');
+  clearTimeout(f.pins.timer);
+  await refresh();
+  assert.equal(note.button.getAttribute('aria-label'), 'Sunday plan, Page');
+  assert.equal(f.doc.activeElement, note.button);
+  f.records.pop();
+  await refresh();
+  assert.equal(f.doc.activeElement, photo.button);
+  await f.pins.unpin(photo);
+  assert.deepEqual(f.opened, ['feed']);
+});
+
+async function expectRefresh(pins, notify) {
+  const refresh = pins.refresh.bind(pins);
+  const painted = new Promise(resolve => { pins.refresh = () => resolve(refresh()); });
+  notify();
+  assert.ok(pins.timer, 'expected a scheduled summary read');
+  assert.ok(await painted);
+  pins.refresh = refresh;
+}
+
+test('returning from a separate picture tab picks up private unpin and pin, including an empty list', async t => {
+  const { doc, pins, records, rows, reads } = await fixture(t, [picture()]);
+  const file = { ...picture(), topic_id };
+  for (const pinned of [false, true]) {
+    doc.visibilityState = 'hidden';
+    doc.dispatchEvent(new Event('visibilitychange'));
+    assert.ok(!pins.timer);
+    if (pinned) records.push(picture());
+    else records.pop();
+    await expectRefresh(pins, () => {
+      doc.visibilityState = 'visible';
+      doc.dispatchEvent(new Event('visibilitychange'));
+      assert.ok(pins.timer, 'visibility alone schedules a read');
+      doc.defaultView.dispatchEvent(new Event('focus'));
+    });
+    assert.equal(rows().length, Number(pinned));
+    assert.equal(pins.pictureItems(file)[0].label, pinned ? 'Unpin' : 'Pin to top');
+  }
+  assert.deepEqual(reads, Array(3).fill(['topic_pins', { topic_id }]));
+  pins.dispose();
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.ok(!pins.timer);
+});
+
+test('a second dossier move follows the pinned picture destination and ignores unrelated moves', async t => {
+  const { pins, records, rows, reads, opened } = await fixture(t, [picture()]);
+  const move = id => pins.changed({ resource_kind: 'dossier_move', resource_id: id });
+  const moved = id => ({ id: 'plan', attachment_id: 'map', kind: 'picture', moved: true,
+    destination: { id, title: id } });
+  records[0] = moved('Inlet');
+  await expectRefresh(pins, () => move(topic_id));
+  const [row] = rows();
+  assert.equal(row.title.textContent, 'Moved to Inlet ›');
+  move('Elsewhere');
+  assert.ok(!pins.timer);
+  records[0] = moved('Cove');
+  await expectRefresh(pins, () => { move('Inlet'); move('Cove'); });
+  assert.equal(row.title.textContent, 'Moved to Cove ›');
+  await row.button.onclick();
+  assert.deepEqual(opened[0][0], { topic_id: 'Cove', source_ref: picture().source_ref,
+    attachment: { id: 'map' }, useMessagePictures: true });
+  move('Inlet');
+  assert.ok(!pins.timer);
+  assert.deepEqual(reads, Array(3).fill(['topic_pins', { topic_id }]));
+});
+
+test('undo restores the only outcome page pin live, while unpin and a move back stop watching', async t => {
+  const outcome = { ...page, scope_kind: 'workspace', scope_id: 'w' };
+  const { doc, pins, records, rows } = await fixture(t, [outcome]);
+  doc.visibilityState = 'visible';
+  const change = () => expectRefresh(pins, () => pins.workspaceChanged());
+  records.pop();
+  await change();
+  assert.equal(rows().length, 0);
+  records.push(outcome);
+  await change();
+  assert.equal(rows()[0].pin.title, page.title);
+  records[0] = page;
+  await change();
+  pins.workspaceChanged();
+  assert.ok(!pins.timer, 'a topic page uses the topic cursor');
+  records[0] = outcome;
+  await pins.refresh();
+  await pins.unpin(rows()[0]);
+  pins.workspaceChanged();
+  assert.equal(rows().length, 0);
+  assert.ok(!pins.timer, 'an explicit unpin stops the last watch');
+});
+
+test('a standalone picture menu rechecks the verified topic and never sends after the viewer has moved on', async () => {
+  const { attachment, source_ref } = picture(), media = { attachment, source: { topic_id, source_ref } };
+  let active = true;
+  const sent = [], handles = { view: async (name, args) => {
+    assert.equal(name, 'topic_pins');
+    assert.deepEqual(args, { topic_id });
+    return { topic_id, pins: [picture('other'), picture('plan', 'dock')] };
+  }, send: async (...args) => { sent.push(args); return { status: 'committed' }; } };
+  const item = await pinModule.picturePagePin(media, handles, () => active);
+  assert.equal(item.label, 'Pin to top');
+  await item.act();
+  active = false;
+  await item.act();
+  assert.equal(await pinModule.picturePagePin(media, handles, () => active), null);
+  assert.deepEqual(sent, [[{ topic_id, message_id: 'plan', attachment_id: 'map' }, { kind: 'picture', pinned: true }]]);
+});

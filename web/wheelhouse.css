@@ -226,8 +226,8 @@
   line-height: 1.25;
   text-decoration: none;
 }
-.wh-actions .ask-choice-suffix { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-.wheelhouse .wh-actions :is(.wh-open, .ask-choice-chip[data-default], .cover-answer[data-answer=yes]):not([data-result=other]) {
+.wheelhouse:not(.wh-topic) .wh-actions .ask-choice-suffix { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.wheelhouse:not(.wh-topic) .wh-actions :is(.wh-open, .ask-choice-chip[data-default], .cover-answer[data-answer=yes]):not([data-result=other]) {
   background: var(--ink);
   border-color: var(--ink);
   color: var(--paper);
@@ -438,6 +438,74 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
 }
 .wh-topic .wh-clear { color: var(--muted); }
 .wh-clear > span { color: var(--accent); }
+.wh-topic .wh-waits { gap: .625rem; grid-template-columns: minmax(0, 1fr); }
+.wh-topic .wh-wait {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .6rem;
+  padding: .8rem .875rem;
+  border-radius: .75rem;
+  border-color: color-mix(in srgb, var(--highlight) 56%, var(--line));
+  background: color-mix(in srgb, var(--highlight) 6%, var(--panel));
+}
+.wh-topic .wh-question { font-size: 1rem; font-weight: 650; }
+.wh-topic .wh-actions { grid-column: 1; align-items: center; }
+/* Answer notices follow the visible group, which needs a measurable box. */
+.wh-topic .wh-actions :is(.ask-choice-group, .cover-answers) { inline-size: auto; max-inline-size: 100%; }
+.wheelhouse.wh-topic .wh-actions button, .wh-topic .wh-dossier {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: .25rem .625rem;
+  border: 1px solid transparent;
+  border-radius: 1.125rem;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: .8125rem;
+  font-weight: 500;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.wheelhouse.wh-topic .wh-actions button[hidden] { display: none; }
+.wh-topic .wh-actions :is(.ask-choice-chip:not(.ask-choice-other), .cover-answer):not([data-result]) {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--line);
+}
+.wh-topic .wh-actions .ask-choice-other {
+  background: transparent;
+  color: var(--muted);
+  border-color: transparent;
+}
+.wh-topic .wh-actions .ask-choice-suffix { white-space: normal; }
+.wheelhouse.wh-topic .wh-actions button:not(:disabled):hover, .wh-topic .wh-dossier:hover {
+  color: var(--ink);
+  background: var(--row-hover);
+  border-color: var(--accent);
+}
+.wh-topic .wh-expanded { min-width: 0; font-size: .875rem; }
+.wh-topic .wh-explanation { white-space: pre-wrap; line-height: 1.5; }
+.wh-topic .wh-files { display: flex; flex-wrap: wrap; gap: .625rem; margin-block: .625rem; }
+.wh-topic .wh-files > span { display: inline-flex; max-width: 100%; }
+.wh-topic .wh-files img.image-thumb:not([hidden]) {
+  width: auto;
+  max-width: min(100%, 12rem);
+  height: auto;
+  max-height: 8rem;
+  object-fit: contain;
+  border-radius: .5rem;
+}
+.wh-topic .wh-dossier { margin-inline-start: -.625rem; }
+@media (max-width: 760px), (pointer: coarse) {
+  .wheelhouse.wh-topic .wh-actions button, .wh-topic .wh-dossier, .wh-topic .wh-wait .for-you-link {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 .wh-topic .wh-moving .wh-label { margin: 1.25rem 0 .375rem; }
 .wh-moving-row {
   display: block;
