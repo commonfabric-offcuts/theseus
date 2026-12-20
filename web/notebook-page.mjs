@@ -44,6 +44,7 @@ export function notebookMenuItems(page,{rail=false,say=rail?null:page.more}={}) 
     const canWriteCards=()=>canWrite()&&page.mode==='cards'&&page.menuCurrent?.()!==false;
     const extras=position=>page.menuExtras?.(position)??[];
     const items=[
+      ...(!rail && page.pagePinItems ? page.pagePinItems(page.item, page.ownerScope()) : []),
       {key:'star',place:'mark',label:state.starred?'Unstar':'Star',glyph:state.starred?'starred':'star',checked:Boolean(state.starred),act:()=>page.pageAction('memory.star',{starred:!state.starred})},
       {key:'draft',place:'mark',label:'Private draft',glyph:'lock',checked:page.drafted(),disabled:!canWrite(),act:()=>{if(canWrite())page.markDraft(!page.drafted());}},
       {key:'copy',place:'mark',label:'Copy link',glyph:'link',act:()=>page.copyLink()},
@@ -72,6 +73,7 @@ export function notebookMenuItems(page,{rail=false,say=rail?null:page.more}={}) 
 export class NotebookPage extends DeckPage {
   constructor(options) {
     super({ ...options, interactiveHTML: true });
+    this.pagePinItems = options.pagePinItems;
     this.attachFiles = options.attachFiles === true;
     this.passages = options.passages;
     this.deleteUI=options.deleteUI;this.closeDeleted=options.closeDeleted;this.startNotebook=options.startNotebook;
