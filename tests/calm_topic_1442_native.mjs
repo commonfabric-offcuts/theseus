@@ -208,10 +208,10 @@ try {
           await page.keyboard.press('Escape');
           await page.locator('#open-dossiers-popup[open]').waitFor({ state: 'hidden' });
         }
-        if (!feed) for (let i = 0; i < 2; i++) {
-          const id = (await row.nth(i).getAttribute('data-wh-focus')).slice('moving:'.length);
-          assert.ok(ids.includes(id));
-          await press(row.nth(i));
+        // An unread Open dossier leaves Moving as its read receipt lands.
+        // Select by identity across that reorder, never by a changing index.
+        for (const id of [ids[8], ids[7]]) {
+          await press(card.locator('.wh-moving-row[data-wh-focus="moving:' + id + '"]'));
           await page.locator('#messages [data-center-dossier][data-dossier="' + id + '"]').waitFor();
           assert.equal(await card.count(), 0);
           await press(close);
