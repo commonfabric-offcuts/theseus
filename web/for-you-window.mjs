@@ -7,6 +7,7 @@ import { choiceControls } from './ask-choice-controls.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
+import { DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { ForYouArrivals } from './for-you-arrivals.mjs';
 import { forYouPayloadLink, forYouRow, forYouSourceLinks, forYouWords } from './for-you-row.mjs';
@@ -121,6 +122,21 @@ function matchesWaitSource(item, source) {
     Number.isSafeInteger(source.revision) && typeof source.body === 'string';
 }
 
+// The list projects waits, not the author's kind or whether a record owns
+// the answer. Use the same visible source read as the card's links and files.
+function canFinishAsk(item, source, reader) {
+  const { wait } = item;
+  if (!matchesWaitSource(item, source) || wait.kind !== 'ask' || wait.ask_id !== wait.message_id ||
+      !wait.can_thumb || wait.actor_id !== reader || wait.go_ahead || wait.options?.length ||
+      source.author_kind !== 'human' || source.author !== wait.author_id || source.author === reader ||
+      source.intent !== 'ask' || source.go_ahead || !source.addressees?.includes(reader) ||
+      source.revision !== (wait.revision ?? wait.ask_context?.revision ?? source.revision) ||
+      (source.edited_ms ?? null) !== (wait.edited_ms ?? null)) return false;
+  const question = source.question;
+  return question?.state === 'waiting' && !question.archived && question.can_answer_by_reply === true &&
+    question.waiting_on?.includes(reader) && !question.choice_rows?.some(row => row.actor_id === reader && row.options?.length);
+}
+
 function projectedLinks(doc, wait, heading, summary) {
   const links = [];
   const payload = forYouPayloadLink(doc, wait.link);
@@ -161,10 +177,10 @@ function forYouContext(doc, wait, heading, title) {
 export class ForYouWindow {
   constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, dismissalChanged, notice,
-    readSource, watchSourceChanges, paintAttachments, dismissedAnswers = new Map(), openAnswer, thumbAnswer,
+    readSource, watchSourceChanges, paintAttachments, thumbAsk, dismissedAnswers = new Map(), openAnswer, thumbAnswer,
     replyToAnswer, keepAnswerReply, answerDismissed }) {
     Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
-      reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource, paintAttachments });
+      reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource, paintAttachments, thumbAsk });
     Object.assign(this, { dismissedAnswers, openAnswer, thumbAnswer, replyToAnswer, keepAnswerReply, answerDismissed });
     this.answers = new Map();
     this.answerPages = 1;
@@ -1024,6 +1040,7 @@ export class ForYouWindow {
     const active = this.doc?.activeElement;
     if (!active || !row?.element.contains(active)) return null;
     if (active === row.checkControl) return { kind: 'check', item: row.item };
+    if (active === row.doneButton) return { kind: 'done', item: row.item };
     if (active === row.replyButton) return { kind: 'reply', item: row.item };
     if (active === row.poppedOut) return { kind: 'popped-out', item: row.item };
     if (active.classList?.contains('cover-answer') && active.dataset?.answer)
@@ -1053,6 +1070,8 @@ export class ForYouWindow {
     if (sameWait) {
       if (saved.kind === 'check') {
         target = row.checkControl;
+      } else if (saved.kind === 'done') {
+        target = row.doneButton ?? row.replyButton;
       } else if (saved.kind === 'reply') {
         target = row.replyButton;
       } else if (saved.kind === 'popped-out' && row.poppedOut && !row.poppedOut.hidden) {
@@ -1617,6 +1636,7 @@ export class ForYouWindow {
       !this.listeners.signal.aborted && this.available() && !this.fenced &&
       this.loaded && !this.readFailed && !this.readingList && this.refreshTimer == null && !this.refreshPending &&
       !this.wantsMore && !this.wantsCheckingMore && !this.answerMore?.disabled &&
+      ![...this.rows.values()].some(row => row.donePosition != null && this.showsRow(row)) &&
       !surface.querySelector('.card-reply-composer:not([hidden])');
   }
 
@@ -1651,13 +1671,19 @@ export class ForYouWindow {
     const keepsDraft = row.superseded && row.item.root_id !== this.root &&
       row.element.querySelector('.card-reply-composer:not([hidden])');
     return matchesScope && this.inWorkspace(row, this.readWorkspace()) &&
-      (row.result || keepsDraft || !this.answeredRow(row.item));
+      (row.result || row.donePosition != null || keepsDraft || !this.answeredRow(row.item));
   }
 
   paintRows(first, visible, shownCount) {
     const { scope } = this;
     const rows = [...this.rows.values()];
     const here = row => this.inTopic(row);
+    // The refresh triggered by a thumb omits its wait. Keep the local
+    // receipt in that slot while Undo is available, even on a long list.
+    for (const row of rows.filter(row => row.donePosition != null)) {
+      rows.splice(rows.indexOf(row), 1);
+      rows.splice(row.donePosition, 0, row);
+    }
     const elements = rows.map(row => row.element);
     let ordered = elements;
     const desktopOutcome = this.onDesktopOutcome();
@@ -1825,6 +1851,7 @@ export class ForYouWindow {
   }
 
   paintResources(row, candidates, source, current) {
+    row.updateDone?.(source);
     const preview = row.sourcePreview, { strip } = preview;
     const active = this.doc.activeElement;
     const focused = strip.contains(active);
@@ -2041,8 +2068,9 @@ export class ForYouWindow {
         : choiceControls(doc, { ...wait, can_close_stale: false }, context);
       if (answers) actions.append(answers);
     }
-    const runCheck = button => async () => {
-      if (!context.current() || button.disabled || entry.checking || !this.checkAsk) return;
+    const runAction = (button, doneRevision = null) => async () => {
+      const done = doneRevision !== null;
+      if (!context.current() || button.disabled || entry.checking || (!done && !this.checkAsk)) return;
       const feedback = answerFeedback(doc, wait.ask_id, reader, wait.revision);
       if (feedback && feedback.phase !== 'refused') return;
       const hadFocus = element.contains(doc.activeElement);
@@ -2055,8 +2083,31 @@ export class ForYouWindow {
       let settled = false;
       try {
         if (!await this.keepRowReply(entry) || !context.current()) return;
-        const checked = await this.checkAsk(wait.ask_id, entry.checkOperation ??= crypto.randomUUID());
-        if (checked) {
+        if (done) {
+          // Recheck the question and take the reader's current thumb revision.
+          // Both revisions fence the write if another device acts in between.
+          const source = await this.readSource(wait.ask_id, this.listeners.signal, context.current, true);
+          if (!context.current()) return;
+          if (source?.revision !== doneRevision || !canFinishAsk(item, source, reader)) {
+            this.sourceChanged(wait.ask_id);
+            throw Error('This ask changed. Check the updated card.');
+          }
+          entry.donePosition = [...this.rows.values()].indexOf(entry);
+          const result = await this.thumbAsk(wait.ask_id, doneRevision, source.reactions.thumb_revision, true);
+          if (!result?.thumbed || !result.answered || !result.changed) {
+            this.refresh(0);
+            throw Error('Could not confirm this answer. Check the updated card.');
+          }
+          settled = true;
+          await this.settle(entry, `Done · 👍 on ${nameOf(wait.author_id)}'s message · `, 'done', async () => {
+            // A later thumb belongs to its own action. Never remove it.
+            const undone = await this.thumbAsk(wait.ask_id, doneRevision, result.thumb_revision, false);
+            if (undone?.thumbed !== false) throw Error('Could not undo this thumbs-up.');
+            this.sourceReads.delete(wait.ask_id);
+          });
+          if (hadFocus && doc.activeElement === doc.body)
+            element.querySelector('.for-you-undo')?.focus({ preventScroll: true });
+        } else if (await this.checkAsk(wait.ask_id, entry.checkOperation ??= crypto.randomUUID())) {
           settled = true;
           if (hadFocus && doc.activeElement === doc.body) {
             (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
@@ -2064,13 +2115,14 @@ export class ForYouWindow {
           await this.settle(entry, `Asked ${nameOf(wait.author_id)} if it's still needed`);
         }
       } catch (error) {
-        if (error?.recorded) entry.checkOperation = null;
+        if (!done && error?.recorded) entry.checkOperation = null;
         if (element.isConnected) status.textContent = error.message;
         if (!this.readRows.has(rowId(item))) this.refresh(0);
       } finally {
         entry.checking = false;
         element.removeAttribute('data-checking');
         if (!entry.result) {
+          delete entry.donePosition;
           const activeFeedback = answerFeedback(doc, wait.ask_id, reader, wait.revision);
           const lockedByAnswer = Boolean(activeFeedback && activeFeedback.phase !== 'refused');
           button.disabled = Boolean(entry.superseded || lockedByAnswer);
@@ -2088,7 +2140,7 @@ export class ForYouWindow {
       const corner = node(doc, 'button', 'for-you-check-corner');
       corner.append(glyph('still-needed', doc, 14));
       corner.setAttribute('aria-label', 'Ask if still needed');
-      corner.onclick = runCheck(corner);
+      corner.onclick = runAction(corner);
       card.querySelector('.agent-card-wait-meta')?.after(corner);
       entry.corner = corner;
       checkControl = corner;
@@ -2100,12 +2152,26 @@ export class ForYouWindow {
       actions.append(reply);
     }
     entry.replyButton = reply;
+    if (reply && wait.ask_id && this.thumbAsk) {
+      entry.updateDone = source => {
+        if (!canFinishAsk(item, source, reader)) {
+          entry.doneButton?.remove();
+          entry.doneButton = null;
+          return;
+        }
+        if (!entry.doneButton) {
+          entry.doneButton = node(doc, 'button', 'ask-choice-chip for-you-done', '✓ Done');
+          reply.after(entry.doneButton);
+        }
+        entry.doneButton.onclick = runAction(entry.doneButton, source.revision);
+      };
+    }
     if (checkTier === 'outlined' || checkTier === 'yellow') {
       const classes = checkTier === 'yellow'
         ? 'ask-choice-chip for-you-still-needed for-you-still-needed-aged'
         : 'ask-choice-chip for-you-still-needed';
       const check = node(doc, 'button', classes, 'Still needed?');
-      check.onclick = runCheck(check);
+      check.onclick = runAction(check);
       if (reply) reply.after(check);
       else actions.append(check);
       checkControl = check;
@@ -2363,7 +2429,7 @@ export class ForYouWindow {
     }
   }
 
-  async settle(row, words, receipt = 'row') {
+  async settle(row, words, receipt = 'row', undo = null) {
     const dismissing = receipt === 'dismissal';
     const current = () => row.element.isConnected && !row.result && !this.fenced &&
       (!dismissing || this.available() && !row.superseded && this.rows.get(rowId(row.item)) === row);
@@ -2385,12 +2451,17 @@ export class ForYouWindow {
     if (!isNotice(row.item) && this.readRows.has(rowId(row.item))) this.count = Math.max(0, this.count - 1);
     if (row.item.wiki_deadline) this.deadlineCount = Math.max(0, this.deadlineCount - 1);
     const focus = row.element.contains(this.doc.activeElement);
+    let undoButton;
     if (receipt !== 'chip') {
-      const status = node(this.doc, 'p', 'for-you-result', words ? `✓ ${words}` : '');
+      const status = node(this.doc, 'p', 'for-you-result', undo ? words : words ? `✓ ${words}` : '');
+      if (undo) {
+        undoButton = node(this.doc, 'button', 'quiet for-you-undo', 'Undo');
+        status.append(undoButton);
+      }
       status.setAttribute('role', 'status');
       row.element.replaceChildren(status);
     }
-    if (focus) (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
+    if (focus) (undoButton ?? (this.sheet?.open ? this.sheetTitle : this.frame?.title))?.focus({ preventScroll: true });
     this.paint();
     if (dismissing) this.dismissalChanged?.(row.item);
     const collapse = () => {
@@ -2403,7 +2474,32 @@ export class ForYouWindow {
         this.refresh(0);
       }, this.motion.matches ? 0 : settleTime);
     };
-    this.win.setTimeout(collapse, receipt === 'row' ? 650 : 0);
+    if (!undo) {
+      this.win.setTimeout(collapse, receipt === 'row' ? 650 : 0);
+      return;
+    }
+    let timeout = this.win.setTimeout(collapse, DOSSIER_UNDO_MS);
+    undoButton.onclick = async () => {
+      if (undoButton.disabled || !row.element.isConnected || this.fenced || !this.available() ||
+          row.element.classList.contains('for-you-settled') ||
+          this.rows.get(rowId(row.item)) !== row) return;
+      this.win.clearTimeout(timeout);
+      const focused = this.doc.activeElement === undoButton;
+      undoButton.disabled = true;
+      try {
+        await undo();
+        if (focused && this.doc.activeElement === this.doc.body)
+          (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
+        // Only a fresh list may restore the wait. A direct reply since Done
+        // still answers the ask, even after removing the thumb.
+        collapse();
+      } catch (error) {
+        if (!row.element.isConnected) return;
+        this.notice(error);
+        undoButton.disabled = false;
+        timeout = this.win.setTimeout(collapse, DOSSIER_UNDO_MS);
+      }
+    };
   }
 
   showPhoneOutcome() {

@@ -888,6 +888,12 @@ and a `dismissed` object mapping dismissed roots to their cover revisions.
 These are display choices for this read. They change the count and page together
 without settling any wait. A revised cover appears again.
 
+For a plain Ask from a person that the reader can answer by replying, For you
+offers ✓ Done just after Reply…. It adds a 👍 to that message. Undo takes back
+that thumb and restores the wait unless a direct reply has since answered it.
+Opening the topic or posting elsewhere in it leaves the Ask open. Agent Asks,
+options, go-aheads and questions answered by a record keep their own actions.
+
 On a fresh Ask, the 14 px circled question mark on the Ask card and in For you has the
 tooltip “Still needed?” and the accessible name “Ask if still needed”.
 

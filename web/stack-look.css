@@ -2934,6 +2934,8 @@ button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;paddi
 .for-you-list-row.for-you-settled{grid-template-rows:0fr;opacity:0}
 .for-you-result,.for-you-empty{margin:0;padding:.65rem .7rem;color:var(--muted)}
 .for-you-result{display:flex;align-items:center;box-sizing:border-box;min-block-size:2.5rem;padding-block:.45rem;line-height:1.35;overflow-wrap:anywhere}
+.for-you-result .for-you-undo{flex:none;min-inline-size:44px;color:var(--ink);text-decoration:underline}
+.for-you-sheet-body .for-you-undo{min-block-size:44px}
 .for-you-reply:empty{display:none}
 .for-you-reply .card-reply-composer>.who-panel{
   position:static;grid-area:panel;width:auto;max-width:none;box-shadow:none
