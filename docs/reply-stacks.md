@@ -1116,7 +1116,9 @@ width and focuses the composer beneath the dossier's head. The phone's Reply
 glyph does the same. Where a cover offers an Ask, its field remains reachable
 through the cover and the phone menu.
 Archive is in ⋯ at every width. ⌘→ closes from the feed.
-Close uses the ✕ glyph on both the dossier tools and the card hover bar.
+Close uses the ✕ glyph on the dossier tools and on the opening card’s
+hover bar when the dossier has replies. Standalone cards and replies
+keep Close in ⋯.
 It leaves a starred or unstarred dossier in the Dock as the feed closes
 the gap. Press a kept row or swipe it left to return it to the feed. Close is
 available in topics.
