@@ -82,7 +82,7 @@ try {
     // Phone drawers hide the disclosure; use the actual Outcomes control first.
     if(width===390)await page.locator('#rail-open').click();
     if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
-    if(width===390)await page.locator('#rail-backdrop').click({position:{x:380,y:500}});
+    if(width===390)await page.locator('#rail-close').click();
     const card=page.locator('.outcome-topic-card[data-topic-id="t960two"]');await card.waitFor();
     assert.equal(views.filter(name=>name==='topic_messages').length,0,'no per-card topic reads');
     const wide=!withoutMedia,opening=card.locator('.outcome-topic-latest');
