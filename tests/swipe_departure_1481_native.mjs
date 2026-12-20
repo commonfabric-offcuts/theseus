@@ -9,7 +9,8 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium', mode, filter = ''] = process.argv.slice(2);
-const base = mode === 'control', chain = mode === 'chain', queued = chain || mode === 'queued' || mode === 'held';
+const boundary = mode === 'boundary', base = mode === 'control', chain = boundary || mode === 'chain';
+const queued = chain || mode === 'queued' || mode === 'held';
 await mkdir(out, { recursive: true });
 const build = pencilBuild(['one-dossier-swipe.mjs', 'one-dossier-workflow.mjs', 'stack-feed.mjs']);
 const { [engine]: type } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -48,6 +49,7 @@ try {
       let starred;
       const reports = ['West trail', 'North gate', 'River crossing'];
       if (chain) reports.unshift('Lake bridge');
+      if (boundary) reports.unshift('Viewpoint');
       for (const body of reports) {
         const post = await control({ method: 'agent_message', topic_id: topic, operation_id: randomUUID(),
           sender: agent, join: true, whole_topic: true, body, read: true, post_args: {
@@ -67,7 +69,9 @@ try {
       }
       await page.route('**/api/command', async route => {
         const command = route.request().postDataJSON();
-        if (chain && [kind, 'stack.clear_new'].includes(command.kind))
+        if (boundary && command.kind === 'stack.aside')
+          result.archive = { args: command.args, root: command.target.message_id, revision: command.expected.aside_revision };
+        if (chain && [kind, 'stack.clear_new', 'stack.aside'].includes(command.kind))
           (result.commands ??= []).push([command.kind, command.target.message_id]);
         if (queued && !result.docked && command.kind === 'stack.clear_new') {
           result.docked = command.target.message_id;
@@ -218,8 +222,8 @@ try {
         assert.equal(trace.flights.length, 1);
         assert.ok(Math.abs(trace.first - trace.shifted) <= 1);
         assert.ok(Math.abs(trace.flights[0].x - trace.shifted) <= 1);
-        if (!queued) assert.equal(trace.center, next);
-        else assert.notEqual(result.beforeClear.center, root);
+        assert.equal(trace.center, next);
+        if (queued) assert.equal(result.beforeClear.center, next);
         assert.equal(trace.fades.length, 1);
         assert.equal(trace.fades[0].root, next);
         assert.deepEqual(trace.fades[0].keys, [{ opacity: .55 }, { opacity: 1 }]);
@@ -229,12 +233,70 @@ try {
         await visible(next);
         // Wait for the new name bar to settle and receive pointer events.
         await bar.hover({ position: { x: 124, y: 10 } });
+        if (boundary) await page.keyboard.down('Meta');
         await page.mouse.wheel(-96, 0);
-        await visible(roots[0]);
+        if (boundary) await page.keyboard.up('Meta');
+        await visible(roots.at(-4));
         await page.locator('.shelf-ghost').waitFor({ state: 'detached' });
         assert.deepEqual(result.commands, [['stack.clear_new', result.docked]]);
         result.beforeSave = await page.evaluate(() => window.trace.flights.length);
         assert.equal(result.beforeSave, 2);
+        if (boundary) {
+          // A has not written yet. Change C after its flight, with D centered.
+          const joined = scenario === 'join';
+          const see = async ids => (await control({ method: 'agent_view', actor, name: 'topic_messages',
+            args: { topic_id: topic, message_ids: ids } })).items;
+          const [before] = await see([next]);
+          result.before = before.stack_position;
+          const change = joined ? await api.command({ v: 1, instance_id, operation_id: randomUUID(), kind: 'stack.join',
+            target: { message_id: next }, args: { into: roots[0] },
+            expected: { join_revision: before.stack_position.join_revision, authority: { authority_id, authority_epoch } } }) :
+            await control({ method: 'agent_message', topic_id: topic, operation_id: randomUUID(), sender: agent,
+              whole_topic: true, body: 'The rocks are slippery.', post_args: { reply_to: next, addressees: [actor],
+                intent: 'tell', reply_without_quote: 'A change in the trail conditions.' } });
+          assert.equal(change.status, 'committed', JSON.stringify(change.error));
+          const changed = joined ? next : change.result.message_id;
+          const [pending] = await see([changed]);
+          assert.equal(pending.stack_position.root_id, joined ? roots[0] : next);
+          if (!joined) assert.equal(pending.unread, true);
+          result.changed = { id: changed, seq: pending.seq, root: pending.stack_position.root_id };
+          const archived = page.waitForResponse(r => r.url().endsWith('/api/command') &&
+            r.request().postDataJSON()?.kind === 'stack.aside').then(r => r.json());
+          archived.catch(() => {});
+          gate.resolve();
+          assert.equal((await receipt).status, 'committed');
+          if (joined) {
+            const notice = page.locator('.kept-dossier-toast [role=status]').filter({ hasText: 'Later actions were cancelled.' });
+            await notice.waitFor();
+            result.notice = await notice.innerText();
+            const expected = [['stack.clear_new', result.docked], [kind, root]];
+            // If the join reached Core first, only the original root may
+            // be attempted and its refusal must produce the same notice.
+            if (result.archive) {
+              expected.push(['stack.aside', next]);
+              const answer = await archived;
+              assert.equal(answer.status, 'rejected');
+              result.rejection = answer.error.code;
+              assert.equal(result.rejection, 'STACK_CHANGED');
+            }
+            assert.deepEqual(result.commands, expected);
+          } else {
+            const saved = await archived;
+            assert.equal(saved.status, 'committed', JSON.stringify(saved.error));
+            assert.deepEqual(result.commands, [['stack.clear_new', result.docked], [kind, root], ['stack.aside', next]]);
+            assert.equal(result.archive.revision, result.before.aside_revision);
+            assert.ok(result.archive.args.through < pending.seq);
+            assert.equal(result.archive.args.clear_new, true);
+          }
+          const [after] = await see([changed]);
+          result.after = { root: after.stack_position.root_id, below: after.stack_position.below, unread: after.unread };
+          assert.equal(after.stack_position.below, false);
+          if (!joined) assert.equal(after.unread, true);
+          await visible(roots.at(-4));
+          assert.deepEqual(faults, []);
+          await shot('result');
+          return;
+        }
         const cancel = scenario === 'cancel';
         const last = page.waitForResponse(r => r.url().endsWith('/api/command') &&
           r.request().postDataJSON()?.kind === 'stack.clear_new' &&
@@ -294,7 +356,10 @@ try {
       throw error;
     } finally { gate.resolve(); await page.close(); }
   }
-  if (chain) {
+  if (boundary) {
+    await run(1280, 'black', 'Trash', 'reply');
+    await run(1280, 'paper', 'Trash', 'join');
+  } else if (chain) {
     for (const action of ['Archive', 'Trash']) {
       await run(1280, 'black', action, 'save');
       await run(1280, 'paper', action, 'cancel');

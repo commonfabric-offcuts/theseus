@@ -310,3 +310,79 @@ for (const action of ['Archive', 'Trash']) {
     });
   }
 }
+
+for (const change of ['reply', 'join', 'server-side join', 'aside', 'Undo receipt', 'trash']) {
+  test('Dock then Trash then Archive keeps the choice at lift across a later ' + change, async () => {
+    const { StackFeed } = await import('../web/stack-feed.mjs');
+    const clear = Promise.withResolvers(), moves = [], commands = [], cancelled = [], failures = [];
+    const position = { root_id: 'c', at: { messages: 50 }, through: null, aside_revision: 7, below: false };
+    const c = { id: 'c', seq: 45, body: 'Cliff path', stack_position: position };
+    const messages = new Map([['c', c]]);
+    const stack = { id: 'c', head: c, replies: [] };
+    const state = { stacks: [stack], landingPeeks: new Set(), peeked: new Set(), here: new Set() };
+    const feed = Object.assign(Object.create(StackFeed.prototype), {
+      messages: () => messages, dossierName: () => 'Cliff path', arrange() {},
+      instanceId: 'i', authority: () => ({ authority_id: 'v', authority_epoch: 1 }),
+      undos: [], remember() {}, act(kind, item, args, also, callbacks) {
+        commands.push(callbacks.envelope);
+        if (change === 'server-side join')
+          return callbacks.refused({ message: 'joined', receipt: { error: { code: 'STACK_CHANGED' } } });
+        callbacks.committed({ through: args.through, aside_revision: 8 });
+      },
+    });
+    Object.defineProperty(feed, 'state', { value: state });
+    let serial = 0;
+    const rows = ['a', 'b', 'c', 'd'].map(root_id => ({ root_id, unread: 1 }));
+    const view = {
+      root: 'a', enabled: true, lastMessage: () => view.root, rows: () => rows, notify() {},
+      open(root) { ++serial; this.root = root; }, clear() { ++serial; this.root = null; },
+    };
+    const flow = new OneDossierWorkflow({
+      view, topic: 'trail', queue: new OneDossierQueue(), preloaded: () => true,
+      sameSelection() { const at = serial; return () => at === serial; },
+      clearNew: () => clear.promise, leaving(root) { moves.push(root); return Promise.resolve(true); },
+      prepareArchive: root => feed.prepareSingleDossierArchive(root),
+      archive: (root, copy, restored) => feed.archiveSingleDossier(root, restored, copy),
+      undo() {}, cancelled: root => cancelled.push(root), failed: error => failures.push(error.message),
+    });
+    const departure = { swipe: {} };
+    const saving = flow.putAway({ departure });
+    await flow.putAway({ departure, trash: async center => {
+      await center.commit({ trashed: true, trash_revision: 4 });
+      return true;
+    } });
+    await flow.putAway({ departure, archived: true });
+    assert.deepEqual(moves, ['a', 'b', 'c']);
+    assert.equal(view.root, 'd');
+    assert.deepEqual(commands, []);
+    if (change === 'reply') {
+      position.at.messages = 51;
+      messages.set('late', { id: 'late', seq: 51, stack_position: position });
+    } else if (change === 'join') {
+      const parent = { id: 'e', seq: 40, stack_position: { ...position, root_id: 'e' } };
+      messages.set('e', parent);
+      state.stacks = [{ id: 'e', head: parent, replies: [c] }];
+    } else if (change === 'aside') position.aside_revision++;
+    else if (change === 'Undo receipt') c.acts = { aside_revision: 8 };
+    else if (change === 'trash') position.trashed = true;
+    clear.resolve(1);
+    await saving;
+    await settled();
+    assert.deepEqual(failures, change === 'server-side join' ? ['joined'] : []);
+    assert.equal(view.root, 'd');
+    if (change === 'reply') {
+      assert.equal(commands.length, 1);
+      const [command] = commands;
+      assert.deepEqual(command.target, { message_id: 'c' });
+      assert.equal(command.expected.aside_revision, 7);
+      assert.deepEqual(command.args, { through: 50, clear_new: true });
+      assert.deepEqual(cancelled, []);
+      const reopened = { root_id: 'c', unread: 1, placement: { observed_through: 51 } };
+      assert.deepEqual(flow.rows([reopened]), [reopened]);
+    } else {
+      assert.deepEqual(commands.map(command => command.target.message_id), change === 'server-side join' ? ['c'] : []);
+      assert.deepEqual(cancelled, ['c']);
+      assert.equal(flow.dismissed.has('c'), false);
+    }
+  });
+}

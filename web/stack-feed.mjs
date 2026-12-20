@@ -2469,7 +2469,7 @@ export class StackFeed {
     return this.setAside(stack, true, { ...options, done: true, returnFocus: !position.below || focusNode ? returnFocus : null });
   }
 
-  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, noticeWhenKept = false, restoreCenter, departure } = {}) {
+  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, noticeWhenKept = false, restoreCenter, departure, archiveChoice } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
@@ -2496,7 +2496,8 @@ export class StackFeed {
     let railArrival = null, displaced = null;
     // Below More through the newest message of the dossier the page has seen.
     const through = restoreThrough !== undefined ? restoreThrough : !below ? null
-      : done && position.below ? position.through : this.observedThrough(root, Math.max(position.at.messages, observedSeq));
+      : done && position.below ? position.through
+      : archiveChoice?.through ?? this.observedThrough(root, Math.max(position.at.messages, observedSeq));
     // The person's own move here ends what a link drew where it sits at once,
     // before Core answers, and also when Core finds the place unchanged (the
     // same through keeps its revision, so drawnBelow's place would hold).
@@ -2588,7 +2589,7 @@ export class StackFeed {
     // A second Archive can be queued behind the first. Keep the revision
     // chosen at the press even if a newer placement arrives in the meantime.
     // rootOf also knows about a recorded Undo while its position read is in flight.
-    const asideFence = undoRevision ?? (archiving ? item.acts?.aside_revision ?? position.aside_revision
+    const asideFence = undoRevision ?? archiveChoice?.revision ?? (archiving ? item.acts?.aside_revision ?? position.aside_revision
       : phoneSwipe || done ? position.aside_revision : undefined);
     const envelope = asideFence === undefined ? null : stackActEnvelope({
       instanceId: this.instanceId, authority: this.authority(), kind: 'stack.aside',
@@ -2976,12 +2977,42 @@ export class StackFeed {
     };
   }
 
-  archiveSingleDossier(root, restoreCenter, departure) {
+  prepareSingleDossierArchive(root) {
+    const target = () => {
+      const stack = this.stackFor(root);
+      if (this.gone || !stack || stack.archivedProjection) return null;
+      const found = this.rootOf(stack);
+      return found?.position.root_id === root && !found.position.trashed ? found : null;
+    };
+    const found = target();
+    if (!found) return null;
+    const revisionOf = ({ item, position }) => item.acts?.aside_revision ?? position.aside_revision;
+    const revision = revisionOf(found);
+    const through = this.observedThrough(root, found.position.at.messages);
+    const choice = {
+      through, revision,
+      save: (departure, restore) => {
+        const latest = target();
+        if (!latest || revisionOf(latest) !== revision) {
+          choice.stale = true;
+          return false;
+        }
+        return this.archiveSingleDossier(root, restore, departure, choice);
+      },
+    };
+    return choice;
+  }
+
+  archiveSingleDossier(root, restoreCenter, departure, archiveChoice) {
     const stack = this.stackFor(root);
     if (!stack) return false;
     return new Promise((resolve, reject) => {
       if (!this.setAside(stack, true, { focus: false, noticeWhenKept: true, restoreCenter,
-        departure, committed: resolve, refused: reject }))
+        departure, archiveChoice, committed: resolve, refused: error => {
+          // A join may reach Core before the updated stack reaches this page.
+          if (archiveChoice && error?.receipt?.error?.code === 'STACK_CHANGED') archiveChoice.stale = true;
+          reject(error);
+        } }))
         resolve(false);
     });
   }

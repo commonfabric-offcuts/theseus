@@ -133,6 +133,12 @@ write starts. If a write fails, the card finishes its flight and returns
 to the center unless you chose another dossier. Later unsaved swipes
 are cancelled, their dossiers return to the list, and a notice explains
 what happened.
+
+A queued Archive only clears New through the last message observed at
+release. A later reply addressed to you stays New and brings the dossier
+back. If the dossier joins another or its archive status changes while
+waiting, Archive is cancelled. The new parent stays where it was.
+
 Only a confirmed clear changes the queue. Reopening a dossier during that
 wait keeps the reader’s new selection. Reduced motion skips the flight.
 
