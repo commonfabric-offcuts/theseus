@@ -12286,7 +12286,8 @@ async function initialize() {
       see: (item, revision) => readThrough.seenMessage(item.topic_id, { id: item.id, seq: item.seq, revision }),
       openTopic: (destination, message, opener) => openDestination({ ...topicTarget(destination.id, message), land: 'dossier' },
         destination.title, opener),
-      openMessage: (id, opener, still) => openSource({ kind: 'message', id }, opener, null, 'reply', null, { still }),
+      openMessage: (id, opener, current) => landOnMessage(id, { exact: true, highlight: true, current }),
+      openPreview: (id, opener, still) => openSource({ kind: 'message', id }, opener, null, 'reply', null, { still }),
       focusFeed: () => { const feed = $('messages'); feed.tabIndex = -1; feed.focus({ preventScroll: true }); },
       hold: paint => {
         const bounds = $('topic-pins').getBoundingClientRect();

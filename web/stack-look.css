@@ -3284,9 +3284,18 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 .topic-pin-panel > .topic-pin-cover { padding: 0; }
 .topic-pin-cover > .dossier-cover { padding: .7rem .9rem .75rem; border-radius: inherit; }
 .topic-pin-panel .topic-pin-source { display: block; margin-top: .35rem; }
+.topic-pin-panel > .topic-pin-source {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  color: var(--muted);
+  font-size: .85rem;
+  text-decoration: none;
+}
+.topic-pin-panel > .topic-pin-source:is(:hover, :focus-visible) { text-decoration: underline; }
 .topic-pins-more:not([hidden]) { width: 100%; border-top: 1px solid var(--line); text-align: start; }
 @media (max-width: 760px) {
-  .topic-pin-open, .topic-pin-remove, .topic-pins-more { min-height: 44px; }
+  .topic-pin-open, .topic-pin-remove, .topic-pins-more, .topic-pin-panel > .topic-pin-source { min-height: 44px; }
   .topic-pin-remove { min-width: 44px; opacity: 1; }
   .topic-pin-kind { display: none; }
 }
