@@ -15,6 +15,8 @@ const { control, exit, errors } = fixtureControl(fixture);
 const topic = 'display-pictures', wholeTopic = 'whole-display-picture';
 const questionTopic = 'wheelhouse-display-picture';
 const note = 'display-picture-notebook';
+const foldTopics = new Map([1280, 390].map(width => [width, { topic: 'fold-display-picture-' + width }]));
+const foldOnly = mode === 'fold-held' || mode === 'fold-candidate';
 const report = { engine, mode, cases: [] };
 const violations = [];
 let browser;
@@ -83,7 +85,7 @@ function instrument(instance) {
   URL.createObjectURL = blob => {
     const url = create(blob);
     blobs.set(url, blob);
-    state.created.push({ url, type: blob.type });
+    state.created.push({ url, type: blob.type, raster: copies.get(blob) ?? null });
     if (copies.has(blob)) urls.set(url, copies.get(blob));
     return url;
   };
@@ -240,6 +242,83 @@ async function sharedDisplay(page) {
   return { initial, grown, retina, logical, colors, originalAndCopiesReleased: true };
 }
 
+async function foldedDisplay(page, origin, { topic, first, reply, attachment }, expectedReads, phone, width) {
+  const card = page.locator('#messages .message-card[data-id="' + reply + '"]');
+  const header = card.locator(':scope > .message-fold-header');
+  const row = card.locator(':scope > .message-folded');
+  const fullImage = card.locator(':scope > .card-images img.image-thumb[src]');
+  const foldImage = row.locator('.fold-picture img.image-thumb[src]');
+  const reads = [];
+  let deny = false;
+  const matches = request => {
+    const {media_id, source_ref} = request.postDataJSON();
+    return media_id === attachment.id && source_ref?.id === reply;
+  };
+  await page.route('**/api/media/read', route => {
+    if (matches(route.request())) {
+      reads.push(route.request().postDataJSON().media_id);
+      if (deny) return route.fulfill({status: 503, body: 'Repeated read refused by the fixture'});
+    }
+    return route.continue();
+  });
+  await page.goto(origin + '/?topic=' + topic);
+  await page.locator('body[data-ready=true]').waitFor();
+  const stack = page.locator('#messages .reply-stack[data-stack="' + first + '"]');
+  const toggle = stack.locator(':scope > .stack-toggle');
+  if (await toggle.count() && await toggle.getAttribute('data-state') !== 'open') {
+    await (phone ? toggle.tap() : toggle.click());
+  }
+  if (!await header.isVisible()) {
+    const run = stack.locator('.stack-run[aria-expanded=false]:visible').first();
+    if (await run.isVisible()) await (phone ? run.tap() : run.click());
+    const earlier = card.locator(':scope > .message-earlier:visible');
+    if (await earlier.isVisible()) await (phone ? earlier.tap() : earlier.click());
+  }
+  await header.scrollIntoViewIfNeeded();
+  const [full] = await geometry(fullImage, 1, 3200, 3016, false);
+  const original = await page.evaluate(() => pictureEvidence.created.findLast(
+    entry => !entry.raster && !pictureEvidence.revoked.includes(entry.url)).url);
+  assert.equal(await urlHash(page, original), attachment.sha256);
+  const beforeFold = reads.length;
+  assert.equal(beforeFold, 1, 'The mounted card has one verified original');
+  deny = true;
+  const folds = [];
+  for (let repeat = 0; repeat < 2; repeat++) {
+    const refused = expectedReads > 1 ? page.waitForResponse(response =>
+      response.url().endsWith('/api/media/read') && response.status() === 503 && matches(response.request()))
+      .catch(error => error) : null;
+    await card.press('x');
+    await row.waitFor();
+    await row.scrollIntoViewIfNeeded();
+    console.log(width, 'folded picture-only reply', repeat + 1, 'requests', reads.length);
+    assert.equal(await fullImage.count(), 1, 'The folded card retains its full image');
+    if (refused) {
+      const response = await refused;
+      if (response instanceof Error) throw response;
+      await row.locator('.fold-picture img').waitFor({state: 'detached'});
+      assert.equal(await foldImage.count(), 0);
+    } else {
+      const [folded] = await geometry(foldImage, 1, 3200, 3016, false);
+      assert.ok(folded.width <= full.width && folded.height <= full.height);
+      if (mode !== 'control') assert.notEqual(folded.src, full.src);
+      folds.push(folded);
+    }
+    await page.screenshot({path: join(output, width + '-fold-' + (repeat + 1) + '.png')});
+    if (repeat === 0) {
+      await (phone ? row.tap() : row.click());
+      await row.waitFor({state: 'hidden'});
+      const [reopened] = await geometry(fullImage, 1, 3200, 3016, false);
+      assert.equal(reopened.src, full.src);
+    }
+  }
+  assert.equal(reads.length - beforeFold, expectedReads - 1);
+  const urls = Array.from(new Set([original, full.src, ...folds.map(fold => fold.src)]));
+  assert.ok(await page.evaluate(url => !pictureEvidence.revoked.includes(url), original));
+  await card.evaluate(element => element.remove());
+  await page.waitForFunction(values => values.every(url => pictureEvidence.revoked.includes(url)), urls);
+  return { full, folds, readsBeforeFold: beforeFold, foldReads: reads.length - beforeFold, urlsReleased: urls.length };
+}
+
 try {
   const facts = await control({ method: 'ready' });
   await control({ method: 'coordinator', coordinator: facts.agent, operation_id: 'harbor-fixture-coordinator' });
@@ -247,8 +326,20 @@ try {
     { ...init, headers: { ...init.headers, Origin: facts.origin } }));
   const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Six harbor charts' },
-    { id: wholeTopic, title: 'A whole chart' }, { id: questionTopic, title: 'Harbor decisions', participants: [facts.agent] }] });
+    { id: wholeTopic, title: 'A whole chart' }, { id: questionTopic, title: 'Harbor decisions', participants: [facts.agent] },
+    ...[...foldTopics.values()].map(({ topic }) => ({ id: topic, title: 'A folded harbor chart', participants: [facts.agent] }))] });
   const photos = Array.from({ length: 6 }, (_, index) => ({ name: 'harbor-' + (index + 1) + '.png', png: [3200, 3016] }));
+  for (const target of foldTopics.values()) {
+    const post = (suffix, fields) => send({ operation_id: target.topic + suffix, topic_id: target.topic,
+      sender: facts.agent, ...fields });
+    target.first = await post('-start', { body: 'Seasonal harbor charts.' });
+    const reply = (suffix, fields) => post(suffix, { sender: 'person', reply_to: target.first, ...fields });
+    target.reply = await reply('-picture', { body: '', attachments: [photos[0]] });
+    await reply('-end', { sender: facts.agent, body: 'The seasonal charts are ready.',
+      reply_without_quote: 'Add to the harbor record.', addressees: [facts.actor] });
+    const source = await api.view('source', { kind: 'message', id: target.reply });
+    target.attachment = source.attachments[0];
+  }
   const baseline = await send({ operation_id: 'six-harbor-charts', topic_id: topic, sender: facts.agent, join: true,
     body: 'Six charts of the harbor.', attachments: photos });
   const animation = await send({ operation_id: 'harbor-animation', topic_id: topic, sender: facts.agent,
@@ -299,6 +390,20 @@ try {
       await tab.goto(facts.origin + route);
       return tab;
     };
+
+    report.phase = width + ' repeated picture-only reply folding';
+    const foldPage = await context.newPage();
+    foldPage.setDefaultTimeout(16000);
+    foldPage.on('pageerror', error => sample.faults.push(error.message));
+    currentPage = foldPage;
+    sample.fold = await foldedDisplay(foldPage, facts.origin, foldTopics.get(width),
+      mode === 'fold-held' ? 3 : 1, width === 390, width);
+    await foldPage.close();
+    if (foldOnly) {
+      assert.deepEqual(sample.faults, []);
+      await context.close();
+      continue;
+    }
 
     report.phase = width + ' feed';
     let page = await visit('/?topic=' + topic);
