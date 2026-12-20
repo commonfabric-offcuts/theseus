@@ -200,6 +200,7 @@ class Changes:
                                                  unread=sum(row[0] for row in totals.values()),
                                                  addressed=sum(row[1] for row in totals.values()))
             if changed:
+                from .contract import topic_management_roles
                 from .store import _TOPIC_SUMMARY
                 # The IDs came only from authorized workspace scopes, but a
                 # projection still checks current topic access before reading.
@@ -209,7 +210,8 @@ class Changes:
                                   'WHERE t.id IN (%s)' % ','.join('?'*len(changed)), tuple(sorted(changed))).fetchall()
                 workspaces = sorted({row['workspace_id'] for row in rows})
                 builds = set().union(*(self._build_topics(db, ident) for ident in workspaces))
-                answer['topics'] = self._topic_items(db, actor, rows, builds)
+                roles = topic_management_roles(db, actor, workspaces)
+                answer['topics'] = self._topic_items(db, actor, rows, builds, roles)
                 answer['counts'] = self._view_workspace_counts(db, actor, {'workspace_ids':workspaces})['items'] if workspaces else []
         if len(_json(answer).encode('utf-8')) > LIMITS['summary_utf8_bytes']:
             raise Refusal('VIEW_TOO_LARGE', 'These change windows and rows exceed the bounded page; retain their cursors')

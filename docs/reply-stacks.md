@@ -462,8 +462,8 @@ and reopens. Fold all and Open all change the visit alone.
 
 ## Personal pins in a topic
 
-A signed-in person can pin a dossier, its cover, a reply and its branch,
-a picture, or a Notebook page to the top of a topic. Each reader has a
+A signed-in person can pin a dossier, its cover, a single reply, a
+picture, or a Notebook page to the top of a topic. Each reader has a
 separate list. Changes leave stars, feed order and other readers’ pins alone.
 
 `topic_pin.set` takes the current authority, `args {kind, pinned}` and a
@@ -505,7 +505,10 @@ also keeps `attachment_id` so two pictures on one message pin independently.
   of scope and pages the reader cannot read disappear.
 
 The page requests one summary after the reply box is ready. Opening a row
-reads its content through `topic_messages` with read marks. In one-dossier
+reads its content through `topic_messages` with read marks. A message pin
+requests only the pinned ID. Its **Open in topic** link shows the live reply
+count from the summary and takes the reader to the message in the feed.
+Opening the pin leaves unseen replies unread. In one-dossier
 view, selecting a dossier brings it to the center. Changes made on another
 device appear on the next visit.
 

@@ -8,15 +8,17 @@ import { routeHref, topicTarget } from './topic-navigation.mjs';
 
 const keyFor = (id, kind) => JSON.stringify([id, kind]);
 const INITIAL_ROWS = 5;
+const replyCount = count => (count ?? 0) + (count === 1 ? ' reply' : ' replies');
+const footerText = count => (count > 0 ? replyCount(count) + ' · ' : '') + 'Open in topic ›';
 const topicChanges = new Set(['acts', 'topic', 'dossier_move', 'whisper', 'source_cover']);
 const summaryChanges = new Set([...topicChanges, 'delivery', 'mark', 'edit', 'removal', 'withdrawal']);
 const lostContent = new Set(['whisper', 'removal', 'withdrawal', 'dossier_move']);
 const panelChanges = new Set([...lostContent, ...topicChanges, 'edit']);
 
 export class TopicPins {
-  constructor({ host, topicId, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage,
+  constructor({ host, topicId, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview = openMessage,
     center, see, onScreen, active, run, focusFeed, hold = paint => paint() }) {
-    Object.assign(this, { host, topicId, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage,
+    Object.assign(this, { host, topicId, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview,
       center, see, onScreen, active, run, focusFeed, hold });
     this.doc = host.ownerDocument;
     this.rows = new Map();
@@ -69,7 +71,8 @@ export class TopicPins {
     for (const row of this.rows.values()) {
       if (!row.open) continue;
       if (item && (!panelChanges.has(item.resource_kind) ||
-          !(row.items.has(item.resource_id) || item.resource_id === row.pin.root_id || item.resource_id === this.topicId))) continue;
+          !(row.items.has(item.resource_id) || (row.pin.kind === 'message' && item.resource_id === row.pin.id) ||
+            item.resource_id === row.pin.root_id || item.resource_id === this.topicId))) continue;
       row.refreshPanel = true;
       if (!item || lostContent.has(item.resource_kind)) {
         row.read++;
@@ -196,7 +199,8 @@ export class TopicPins {
       if (!show && row.open) this.close(row);
       row.host.hidden = !show;
       const label = pin.kind === 'dossier' ? 'Dossier' : pin.kind === 'cover' ? 'Cover card' :
-        'Message + ' + (pin.replies ?? 0) + (pin.replies === 1 ? ' reply' : ' replies');
+        'Message + ' + replyCount(pin.replies);
+      if (row.footer) row.footer.textContent = footerText(pin.replies);
       row.title.textContent = pin.moved ? pin.destination ? 'Moved to ' + pin.destination.title + ' ›' : 'Moved' :
         (pin.kind === 'message' && pin.author_id ? (pin.author_id === this.bootstrap.actor ? 'You' : pin.author_name) + ': ' : '') + pin.title;
       row.unread.textContent = pin.unread > 0 ? pin.unread + ' new' : '';
@@ -228,7 +232,7 @@ export class TopicPins {
   close(row) {
     row.open = null;
     row.refreshPanel = false;
-    row.cover = row.more = null;
+    row.cover = row.more = row.footer = null;
     row.items.clear();
     row.nodes.clear();
     row.seen.clear();
@@ -265,20 +269,19 @@ export class TopicPins {
     const current = () => still() && row.read === request;
     try {
       const items = cursor === null ? new Map() : new Map(row.items);
-      // A pinned reply can become its own dossier when it is split back out.
-      const branch = pin.kind === 'message' && pin.id !== pin.root_id;
+      // A message pin still targets just that message if it becomes a dossier root.
+      const singleId = pin.kind === 'message' ? pin.id : pin.kind === 'cover' ? pin.root_id : null;
       let loaded = 0, next = cursor;
       do {
-        const args = pin.kind === 'cover' ? { message_ids: [pin.root_id] } : {
-          dossier_id: pin.root_id, ...(branch && { dossier_branch: pin.id }),
-          limit: 20, ...(next !== null && { cursor: next }),
+        const args = singleId ? { message_ids: [singleId] } : {
+          dossier_id: pin.root_id, limit: 20, ...(next !== null && { cursor: next }),
         };
         const page = await this.view('topic_messages', { ...args, window_snapshot: true, read_marks: true }, 'foreground', current);
         if (!page) return;
         for (const item of page.items) if (item.topic_id === this.topicId && item.stack_position?.root_id === pin.root_id &&
-            !item.withheld && item.removal?.kind !== 'unsent') items.set(item.id, item);
+            (!singleId || item.id === singleId) && !item.withheld && item.removal?.kind !== 'unsent') items.set(item.id, item);
         if (next !== null && page.next_cursor !== null && page.next_cursor >= next) throw Error('The reply page did not advance.');
-        next = pin.kind === 'cover' ? null : page.next_cursor;
+        next = singleId ? null : page.next_cursor;
         loaded++;
       } while (next !== null && loaded < pageCount);
       row.pages = (cursor === null ? 0 : row.pages) + loaded;
@@ -288,6 +291,17 @@ export class TopicPins {
     } catch (error) {
       if (current()) row.panel.replaceChildren(this.node('p', 'muted', error.message || 'This pin could not be opened.'));
     }
+  }
+
+  sourceLink(id, words, current, open) {
+    const link = this.node('a', 'topic-pin-source', words);
+    link.href = routeHref(topicTarget(this.topicId, id));
+    link.onclick = event => {
+      if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !current()) return;
+      event.preventDefault();
+      this.run(() => open(id, link, current));
+    };
+    return link;
   }
 
   paintPanel(row, cursor, current) {
@@ -329,18 +343,15 @@ export class TopicPins {
       card.append(byline);
       if (item.removal || item.withdrawal) card.append(this.node('p', 'muted', item.removal ? 'Retracted message' : 'Withdrawn message'));
       else paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), displayRules: this.displayRules() }));
-      if (item.preview || item.attachments?.length) {
-        const link = this.node('a', 'topic-pin-source', 'Open message in topic ›');
-        link.href = routeHref(topicTarget(this.topicId, item.id));
-        link.onclick = event => {
-          if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !current()) return;
-          event.preventDefault();
-          this.run(() => this.openMessage(item.id, link, current));
-        };
-        card.append(link);
+      if (pin.kind === 'dossier' && (item.preview || item.attachments?.length)) {
+        card.append(this.sourceLink(item.id, 'Open message in topic ›', current, this.openPreview));
       }
       nodes.push(card);
       keptCards.set(item.id, { card, signature });
+    }
+    if (pin.kind === 'message' && keptCards.has(pin.id)) {
+      row.footer ??= this.sourceLink(pin.id, footerText(pin.replies), current, this.openMessage);
+      nodes.push(row.footer);
     }
     row.nodes = keptCards;
     const wanted = new Set(nodes);

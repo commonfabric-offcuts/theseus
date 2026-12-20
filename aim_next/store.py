@@ -11,7 +11,7 @@ import uuid
 from typing import Any
 
 
-from .contract import HOSTED_JSON_FRAME_BYTES, ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, organises, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
+from .contract import HOSTED_JSON_FRAME_BYTES, ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, manages_topic, organises, topic_management_roles, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
 from .data_subjects import register_answer_words
 from .database_contention import WriteHold
 from .schedule_definitions import ScheduleDefinitions, SCHEDULE_UP
@@ -1425,7 +1425,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         page_rows = rows[:limit]
         if conversation is not None:
             page_rows.append(conversation)
-        items = self._topic_items(db, actor, page_rows, builds)
+        roles = topic_management_roles(db, actor, [workspace_id])
+        items = self._topic_items(db, actor, page_rows, builds, roles)
         conversation_item = items.pop() if conversation is not None else None
         last = items[-1] if items else None
         if in_folder:
@@ -1454,7 +1455,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             answer["building"] = self._topic_items(db, actor, db.execute(
                 "SELECT t.*,s.message_count,m.seq AS latest_seq FROM topics t " + _TOPIC_SUMMARY +
                 "WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.list_position DESC,t.id DESC",
-                (json.dumps(building),)).fetchall(), builds) if building else []
+                (json.dumps(building),)).fetchall(), builds, roles) if building else []
         placed_items = items + answer.get("building", [])
         self._add_topic_placements(db, workspace_id, placed_items)
         listed_items = placed_items + ([conversation_item] if conversation_item is not None else [])
@@ -1515,7 +1516,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             available = room - len(_json(message_edit.plain(answer)).encode("utf-8"))
         return available
 
-    def _topic_items(self, db, actor, rows, builds):
+    def _topic_items(self, db, actor, rows, builds, roles):
         """A topic list's items as every list gives them: each with the reader's unread count, where it stands, its work
         and whether it is a Build topic (builds, item 297)."""
         # A topic names the message that reopened or started it only to a reader who may see it (whispers.py).
@@ -1532,6 +1533,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         cover_waits = self._cover_wait_counts(db, actor, topics=topic_ids)
         reader_waits = self._reader_wait_counts(db, actor, topics=topic_ids)
         for item in items:
+            item["reader_manages"] = manages_topic(db, item, actor, roles=roles)
             item["latest_message"] = latest.get(item["id"])
             item["unread"], item["addressed"] = counts.get(item["id"], (0, 0, None))[:2]
             item["archived"] = bool(item["archived"])

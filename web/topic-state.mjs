@@ -11,9 +11,12 @@ export const STATES = ['active', 'waiting', 'review', 'done'];
 // owner, and its coordinator while it has one. Organising is everything the owner
 // may do but hand the outcome on (docs/openings.md); Core decides the same way.
 export const organises = (record, actor) => actor != null && [record?.owner_id, record?.coordinator_id].includes(actor);
-// Who renames, archives and changes who takes part in a topic: whoever organises
-// its outcome, and its creator.
-export const managesTopic = (topic, actor) => organises(topic, actor) || (actor != null && topic?.creator_id === actor);
+// Older rows can lack both the reader flag and the outcome fields.
+export const managesTopic = (topic, actor, outcome) => {
+  if (typeof topic?.reader_manages === 'boolean') return topic.reader_manages;
+  return organises(topic, actor) || (actor != null && topic?.creator_id === actor) ||
+    (topic?.owner_id === undefined && organises(outcome, actor));
+};
 const LABELS = { active: 'Active', waiting: 'Waiting', review: 'Ready for review', done: 'Done' };
 
 const named = (id, reader, nameOf = nameForId) => id === reader ? 'you' : nameOf(id);
@@ -198,7 +201,7 @@ function lineField(props, { touch, save, cancel, escape = save, empty = 'save', 
 
 // Where the topic stands, in Topic settings, set in place: four chips, the
 // topic's people as chips while it waits, the note and the reader's part as
-// one line each, and for whoever organises the outcome or created the topic,
+// one line each, and for topic managers,
 // a quiet Rename and Archive. The controls are built once per topic and kept
 // across repaints, so focus and typed words survive fresh data.
 //
@@ -271,8 +274,7 @@ export class TopicStatePanel {
   reset() { this.restoreTitleSurface(); this.managedTitle = null; this.controls = null; this.fields = {}; this.kept = null; this.show(null); }
 
   // Whether the reader may say where the topic stands, by Core's rule: its
-  // participants, its creator, whoever organises the outcome and whoever has
-  // written in it (reader_may_say). Their chips are buttons.
+  // managers, participants and writers (reader_may_say). Their chips are buttons.
   get says() { return this.controls?.says === true; }
 
   // ✅ Done at the top of a topic: the Done chip's tap, from the topic as it
@@ -343,8 +345,7 @@ export class TopicStatePanel {
     return Object.fromEntries(keys.map(key => [key, { ...this.held(key), version: key === 'duty' ? this.at.duty : this.at.said }]));
   }
 
-  // Renaming and archiving, for whoever organises the outcome and the
-  // topic's creator: two quiet actions. Rename puts a one-line title in their place.
+  // Topic managers get Rename and Archive. Rename puts a one-line title in their place.
   manage(manager) {
     const controls = this.controls;
     if (manager && !this.managedTitle) {
