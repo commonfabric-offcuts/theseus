@@ -13951,7 +13951,7 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
   if (!current()) { finishUnpainted(openingTiming, 'agents_grid_dom'); return; }
   const messageActions = agentCardMessageActions(route.id, current);
   configureOutcomeAnswers(current);
-  const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor, messageActions,
+  const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor, messageActions, wheelhouse: true,
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
@@ -14836,7 +14836,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     read: readTopicAgentCard,
   };
   const cards = showing.cards = new CardViews({
-    host: list, ...cardOptions, messageActions: agentCardMessageActions(workspace, current, topicId),
+    host: list, ...cardOptions, messageActions: agentCardMessageActions(workspace, current, topicId), wheelhouse: true,
   });
   const startAction = () => {
     showing.memberRequest = null;

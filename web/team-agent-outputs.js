@@ -8,9 +8,12 @@ import { isPictureAttachment } from './api.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 
 const previewSize = 6;
+const TEAM_BATCH = 8;
+const MINUTE = 60_000;
 const labels = { file: 'FILE', payload: 'LINK', page: 'NOTE', release: 'RELEASE' };
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const attributionClock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', hourCycle: 'h23' });
 
 function node(doc, tag, className, text = '') {
   const element = doc.createElement(tag);
@@ -54,19 +57,39 @@ function outputDate(doc, ms, timeOnly = false) {
   return time;
 }
 
-export function renderAgentOutputTiles(doc, outputs, { openPdf, onError = () => {}, compact = false, thumbnail } = {}) {
+function outputAttribution(doc, author, recorded) {
+  const footer = node(doc, 'span', 'agent-output-attribution');
+  if (author.color) footer.classList.add('agent-' + author.color);
+  const dot = node(doc, 'span', 'agent-output-author-dot');
+  dot.setAttribute('aria-hidden', 'true');
+  const name = node(doc, 'span', 'agent-output-author', author.name);
+  name.title = author.name;
+  footer.append(dot, name);
+  const time = outputDate(doc, recorded);
+  if (time) {
+    time.title = date.format(recorded) + ' · ' + clock.format(recorded);
+    if (new Date(recorded).toDateString() === new Date().toDateString()) time.textContent = attributionClock.format(recorded);
+    footer.append('·', time);
+  }
+  return footer;
+}
+
+export function renderAgentOutputTiles(doc, outputs, { openPdf, onError = () => {}, compact = false, thumbnail, attribution } = {}) {
   const grid = node(doc, 'div', 'agent-output-grid');
   const occurrences = new Map();
-  for (const row of outputs) {
+  for (const [index, row] of outputs.entries()) {
+    const author = attribution?.(index);
     const href = outputHref(row, doc.baseURI);
     const tile = doc.createElement(href ? 'a' : 'span');
     if (href) tile.href = href;
     const picture = row.kind === 'file' && isPictureAttachment(row.attachment) && !row.attachment.removal;
     if (href && picture) bindImageTile(tile, row);
     paintFileTile(doc, tile, {
-      name: compact && row.kind === 'release' ? String(row.release) : row.title,
-      kind: outputLabel(row), time: outputDate(doc, row.recorded_ms, compact && row.kind === 'release'),
+      name: compact && row.kind === 'release' && !author ? String(row.release) : row.title,
+      kind: outputLabel(row), time: author ? outputAttribution(doc, author, row.recorded_ms)
+        : outputDate(doc, row.recorded_ms, compact && row.kind === 'release'),
     });
+    if (author) tile.setAttribute('aria-label', tile.getAttribute('aria-label') + ' · ' + author.name);
     if (picture && thumbnail) {
       const photo = node(doc, 'img', 'agent-output-image');
       photo.alt = '';
@@ -92,7 +115,8 @@ export function renderAgentOutputTiles(doc, outputs, { openPdf, onError = () => 
     occurrences.set(identity, occurrence);
     const sourceKey = `output:${identity}:${occurrence}`;
     const key = row.cover_root_id ? `output:cover:${row.cover_root_id}` : sourceKey;
-    grid.append(cardFocusRow(tile, key, row, href ? tile : null, row.kind === 'payload' ? identity : ''));
+    grid.append(cardFocusRow(tile, author ? key + ':' + author.actor : key, author ? [row, author] : row,
+      href ? tile : null, row.kind === 'payload' ? identity : ''));
   }
   return grid;
 }
@@ -177,11 +201,48 @@ function outputThumbnails(readImage, dialog) {
 }
 
 export class TeamCardOutputs {
-  constructor({host, workspace, read, openPdf, readImage}) {
+  constructor({host, workspace, read, openPdf, readImage, shareTeam = false}) {
     Object.assign(this, {host, workspace, read, openPdf, readImage, doc: host.ownerDocument});
     this.timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.views = new Map();
     this.cache = new Map();
+    this.team = new Set();
+    this.previewStarted = shareTeam ? new Map() : null;
+  }
+
+  setTeam(ids) {
+    if (ids.length === this.team.size && ids.every(id => this.team.has(id))) return;
+    this.team = new Set(ids);
+  }
+
+  async refreshTeam() {
+    if (this.readingTeam || this.disposed || this.doc.visibilityState !== 'visible' || !this.previewStarted) return;
+    const team = this.team;
+    const now = Date.now();
+    const due = [...team].filter(actor => now - (this.previewStarted.get(actor) ?? -Infinity) >= MINUTE);
+    if (!due.length) return;
+    this.readingTeam = true;
+    try {
+      for (let start = 0; start < due.length && !this.disposed && this.doc.visibilityState === 'visible'; start += TEAM_BATCH) {
+        const ids = due.slice(start, start + TEAM_BATCH).filter(actor => this.team.has(actor));
+        if (!ids.length) continue;
+        await this.load(ids);
+      }
+    } finally {
+      this.readingTeam = false;
+      if (team !== this.team) void this.refreshTeam();
+    }
+  }
+
+  paintTeam(host, entries, status, fallback) {
+    this.teamPhotos ??= outputThumbnails(this.readImage);
+    const fresh = renderAgentOutputTiles(this.doc, entries.map(entry => entry.output), {
+      compact: true, openPdf: this.openPdf, thumbnail: this.teamPhotos.thumbnail,
+      attribution: index => entries[index].author,
+      onError: words => { status.textContent = words; status.hidden = !words; },
+    });
+    arrangeCardFocusRows(this.doc, host, [...fresh.children], fallback, { preferNeighbor: true });
+    this.teamPhotos.prune?.(host);
   }
 
   section(page, row, name, { compact = false, limit = compact ? 3 : previewSize, fold = false } = {}) {
@@ -254,6 +315,12 @@ export class TeamCardOutputs {
   }
 
   async load(ids) {
+    if (this.previewStarted) {
+      const now = Date.now();
+      ids = ids.filter(actor => now - (this.previewStarted.get(actor) ?? -Infinity) >= MINUTE);
+      if (!ids.length) return;
+      for (const actor of ids) this.previewStarted.set(actor, now);
+    }
     try {
       const answer = await this.read('workspace_team_card_outputs', {
         workspace_id: this.workspace, actor_ids: ids, time_zone: this.timeZone, allow_missing: true,
@@ -265,6 +332,7 @@ export class TeamCardOutputs {
         const view = this.views.get(item.actor_id);
         if (view) this.paint(view, item);
       }
+      this.teamUpdated?.();
     } catch { /* Keep the previous reading until the next visible refresh. */ }
   }
 
@@ -347,6 +415,7 @@ export class TeamCardOutputs {
   dispose() {
     this.disposed = true;
     for (const view of this.views.values()) view.photos.clear?.();
+    this.teamPhotos?.clear?.();
     this.dialog?.close();
   }
 }

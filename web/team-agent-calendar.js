@@ -69,11 +69,24 @@ export class TeamCardCalendar {
     });
     this.recordsBegin = RECORDS_BEGIN;
     this.cards = new Map();
+    this.team = new Map();
+  }
+
+  setTeam(ids) {
+    // The wheelhouse and the current card calendars own the same date ranges,
+    // even for agents whose cards are offscreen or filtered away.
+    this.team = new Map(ids.map(actor => {
+      const card = this.cards.get(actor);
+      return [actor, this.team.get(actor) ?? { actor, ranges: card?.ranges ?? new Map(), activity: card?.activity }];
+    }));
   }
 
   mount(card, row, { bars = false, activityAfter = null } = {}) {
     const previous = this.cards.get(row.actor_id);
-    const state = previous?.bars === bars ? previous : { start: calendarStart(this.today, bars), ranges: new Map(), bars };
+    const shared = bars ? this.team.get(row.actor_id) : null;
+    const state = previous?.bars === bars ? previous : {
+      start: calendarStart(this.today, bars), bars, ranges: shared?.ranges ?? new Map(), activity: shared?.activity,
+    };
     const { doc } = this;
     const section = element(doc, 'section', 'agent-calendar');
     section.classList.toggle('agent-calendar-bars', bars);
@@ -282,13 +295,20 @@ export class TeamCardCalendar {
         this.paint(state);
       }
     }
-    const due = [...this.visible].map(actor => this.cards.get(actor))
+    const recent = calendarStart(today, true);
+    const team = [...(this.team?.values() ?? [])].map(member => ({ ...member, start: recent }));
+    const due = [...team, ...[...this.visible].map(actor => this.cards.get(actor))]
       .filter(state => state && now - (state.ranges.get(state.start)?.started ?? -Infinity) >= MINUTE);
     if (!due.length) return;
     const start = due[0].start;
-    const requested = due.filter(state => state.start === start).slice(0, BATCH);
-    const actor_ids = requested.map(state => state.actor);
-    for (const state of requested) state.ranges.set(start, { ...state.ranges.get(start), started: now });
+    const requested = new Map();
+    for (const state of due) {
+      if (state.start !== start || requested.has(state.actor)) continue;
+      requested.set(state.actor, state.ranges);
+      if (requested.size === BATCH) break;
+    }
+    const actor_ids = [...requested.keys()];
+    for (const ranges of requested.values()) ranges.set(start, { ...ranges.get(start), started: now });
     this.reading = true;
     try {
       const answer = await this.read('workspace_team_card_calendar', {
@@ -297,13 +317,20 @@ export class TeamCardCalendar {
       if (this.disposed || answer.start_date !== start) return;
       this.recordsBegin = answer.records_begin;
       for (const item of answer.items) {
+        const ranges = requested.get(item.actor_id);
+        if (!ranges) continue;
         const state = this.cards.get(item.actor_id);
-        if (!state || !actor_ids.includes(item.actor_id) || !state.ranges.has(start)) continue;
-        state.ranges.get(start).days = item.days;
-        state.activity = item.activity;
-        this.paintActivity(state);
-        if (state.start === start) this.paint(state);
+        const member = this.team?.get(item.actor_id);
+        if (state?.ranges !== ranges && member?.ranges !== ranges) continue;
+        ranges.get(start).days = item.days;
+        if (member?.ranges === ranges) member.activity = item.activity;
+        if (state?.ranges === ranges) {
+          state.activity = item.activity;
+          this.paintActivity(state);
+          if (state.start === start) this.paint(state);
+        }
       }
+      if (this.team?.size) this.teamUpdated?.();
     } catch {
       // The next visibility refresh can retry without disturbing the card.
     } finally {
