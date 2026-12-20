@@ -10,7 +10,7 @@ export function inlineRuns(field) {
     if (!span) continue; // unmapped children of an atomic label
     const {start, end} = span;
     if (span.link) {
-      if (atomicLinkSpan(node)) runs.push({kind: span.atomic ? 'link' : 'unit', start, end});
+      if (atomicLinkSpan(node)) runs.push({kind: span.atomic ? 'link' : 'unit', start, end, node});
     } else if (node.classList.contains('md-pre')) {
       runs.push({kind: 'literal', start, end});
     } else {

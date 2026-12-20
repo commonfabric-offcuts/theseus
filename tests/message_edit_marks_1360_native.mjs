@@ -33,6 +33,7 @@ try {
     await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
     const page = await context.newPage(), problems = [], acts = [];
     page.setDefaultTimeout(7000);
+    page.setDefaultNavigationTimeout(30000);
     page.on('pageerror', e => problems.push(e.message));
     page.on('request', request => {
       if (new URL(request.url()).pathname !== '/api/command') return;
@@ -192,7 +193,13 @@ try {
       await check(linked, 5, end);
       assert.ok(await label.evaluate(el => !el.hasAttribute('href') && !el.contains(getSelection().focusNode)));
       await active(link, true);
+      assert.equal(await page.evaluate(() => getSelection().toString()), 'lunch');
+      assert.ok(await label.evaluate(el => el.classList.contains('edit-link-selected')));
       await shot('link');
+      await page.keyboard.insertText('breakfast');
+      await check(original.replace('lunch', 'breakfast'), 14);
+      await command('z');
+      await check(linked, 5, end);
       await command('k');
       await check(original, 5, 10);
       await command('z');

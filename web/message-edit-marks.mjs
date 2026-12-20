@@ -90,9 +90,18 @@ export function markTools({field, tools, node, control, mac}) {
     tools.append(button);
     buttons.set(kind, button);
   }
+  let selectedLink;
   function paint() {
     if (pending && (locked() || pending.body !== field.value)) close(false);
     const range = selection();
+    // WebKit can shade the preceding text instead of a noneditable label.
+    // Paint the unit itself without changing line breaks or caret positions.
+    const link = range.active.get('link')?.node;
+    if (selectedLink !== link) {
+      selectedLink?.classList.remove('edit-link-selected');
+      link?.classList.add('edit-link-selected');
+      selectedLink = link;
+    }
     for (const {kind, name, key} of commands) {
       const button = buttons.get(kind);
       button.setAttribute('aria-pressed', String(range.active.has(kind)));
