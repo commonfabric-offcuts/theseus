@@ -1,5 +1,5 @@
 import { pairFeedFence } from './feed-fence-copy.mjs';
-import { detailRanges, stripDetails } from './card-details.mjs';
+import { detailParts, detailRanges, stripDetails } from './card-details.mjs';
 import { applyTextDisplayRules } from './text-display-rules.mjs';
 import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
 // A message's words as they were written to be read: headings, lists and task
@@ -278,7 +278,7 @@ function headingWords(line, opening) {
 // as words. depth: how many quotes hold m. images, for a Notebook page's words: images.of(line) names the image a
 // line outside a fenced block puts there ({name, id}, docs/decks.md "Images in a card"), or null; such a line is a
 // block of its own ({kind: 'image', image}), at the top only, never inside a quote.
-function blocksOf(m, partial, depth, meter, images = null) {
+function blocksOf(m, partial, depth, meter, images = null, quotePrefixes = null) {
   const lines = linesOf(m, meter), blocks = [], n = lines.length;
   const words = (a, b) => (a <= b ? m.slice(lines[a].s, lines[b].e) : m.slice(lines[a - 1].e, lines[a - 1].e));
   const newline = k => m.slice(lines[k].e, lines[k].e + 1);
@@ -374,10 +374,12 @@ function blocksOf(m, partial, depth, meter, images = null) {
       for (let quote; j < n && (quote = QUOTE.exec(lines[j].text)); j++) {
         tick(meter, lines[j].text.length + 1);
         if (j > i) parts.push(newline(j - 1));
-        parts.push(m.slice(lines[j].e - quote[1].length, lines[j].e));
+        const content = lines[j].e - quote[1].length;
+        quotePrefixes?.push({ start: m.pos(lines[j].s), end: m.at(content) });
+        parts.push(m.slice(content, lines[j].e));
       }
       const inner = Mapped.join(parts);
-      blocks.push({ kind: 'quote', words: inner, blocks: depth < MAX_QUOTE_DEPTH ? blocksOf(inner, partial && j === n, depth + 1, meter) : null, ...span(i, j - 1) });
+      blocks.push({ kind: 'quote', words: inner, blocks: depth < MAX_QUOTE_DEPTH ? blocksOf(inner, partial && j === n, depth + 1, meter, null, quotePrefixes) : null, ...span(i, j - 1) });
       i = j; continue;
     }
     if (looseStart(lines, i)) {
@@ -420,6 +422,31 @@ export function parseBlocks(text, { partial = false, meter, images = null, cover
     }
   }
   return blocks;
+}
+
+// Copy projects the selected range onto the authored text, omitting only the
+// source markers read as quotes. Parse the source, since a clipped range can
+// begin inside prose, a fence or a nested quote.
+export function copyPassageText(body, start, end, { replyBasis, agentReply, notebook = false, partial = false } = {}) {
+  const headingEnd = notebook ? 0 : replyBasisPresentation(body, { replyBasis, agentReply })?.headingEnd ?? 0;
+  const omitted = headingEnd ? [{ start: 0, end: headingEnd }] : [];
+  if (body.slice(start, end).includes('>')) {
+    const source = Mapped.of(body, notebook).slice(headingEnd);
+    blocksOf(source, partial, 0, undefined, null, omitted);
+    omitted.sort((a, b) => a.start - b.start);
+  }
+  const project = (from, to) => {
+    const parts = [];
+    let at = from;
+    for (const { start, end } of omitted) {
+      if (start >= to) break;
+      if (end <= at) continue;
+      if (start > at) parts.push(body.slice(at, start));
+      at = Math.min(end, to);
+    }
+    return parts.join('') + body.slice(at, to);
+  };
+  return notebook ? detailParts(body, start, end, project).join('') : project(start, end);
 }
 
 // ---- Inline: `code`, **bold** and __bold__, *italics* and _italics_,
@@ -1376,8 +1403,9 @@ export function formatWords(host, text, options = {}) {
   if (marker) placeInlineReplyMarker(host, marker);
   if (options.showChanges !== false) { strike(host, options.struck); mark(host, options.struck?.added); }
   host.classList.add('formatted');
-  DRAWN.set(host, String(text ?? ''));
-  if (options.displayRules !== undefined) MESSAGE_DRAWINGS.set(host, { ...options });
+  const drawing = { ...options };
+  DRAWN.set(host, { text: String(text ?? ''), options: drawing });
+  if (options.displayRules !== undefined) MESSAGE_DRAWINGS.set(host, drawing);
   else MESSAGE_DRAWINGS.delete(host);
   DISPLAY_RULES.set(host, options.displayRules ?? []);
   if (options.revision === undefined) REVISIONS.delete(host); else REVISIONS.set(host, options.revision);
@@ -1398,9 +1426,14 @@ export const drawnDisplayRules = host => DISPLAY_RULES.get(host) ?? [];
 // excerpt options. No fetch, read mark or writing lifecycle is involved.
 export function redrawMessageWords(host, displayRules, changes = {}) {
   const options = MESSAGE_DRAWINGS.get(host);
-  if (options) formatWords(host, DRAWN.get(host), { ...options, displayRules, ...changes });
+  if (options) formatWords(host, drawnText(host), { ...options, displayRules, ...changes });
 }
-export const drawnText = host => DRAWN.get(host);
+export const drawnText = host => DRAWN.get(host)?.text;
+export function copyDrawnPassage(host, start, end) {
+  const drawing = DRAWN.get(host);
+  if (!drawing) return null;
+  return drawing.literal ? drawing.text.slice(start, end) : copyPassageText(drawing.text, start, end, drawing.options);
+}
 // The revision of a message those words are (formatWords' revision), when the
 // one who drew them said: a quote of them names it (docs/message-edit.md).
 const REVISIONS = new WeakMap();
@@ -1444,7 +1477,7 @@ export function literalWords(host, text, revision, { fences = false } = {}) {
   } else nodes.push(literal(0,words.text.length));
   host.replaceChildren(...nodes);
   SOURCE.set(host, { start: 0, end: words.text.length });
-  DRAWN.set(host, words.text); REVISIONS.set(host, revision); DISPLAY_RULES.set(host, []);
+  DRAWN.set(host, { text: words.text, literal: true }); REVISIONS.set(host, revision); DISPLAY_RULES.set(host, []);
   return host;
 }
 
@@ -1472,7 +1505,7 @@ export function composeFormattedWords(host, text, revision, parts) {
     SOURCE.set(node, { start, end });
     PART_OFFSETS.set(node, { offset, first: node.firstChild, last: node.lastChild, text: drawnText(node), revision });
   }
-  DRAWN.set(host, text); REVISIONS.set(host, revision); DISPLAY_RULES.set(host, []);
+  DRAWN.set(host, { text }); REVISIONS.set(host, revision); DISPLAY_RULES.set(host, []);
   return host;
 }
 
@@ -1546,7 +1579,7 @@ export function drawPassages(host, body, doc = globalThis.document, { meter, cop
   if (copyFences) wireCodeWords(host, { doc, editable: editablePlain });
   if (broadcastWords) paintBroadcastWords(host, body, doc);
   if (showChanges) { strike(host, struck); mark(host, struck?.added); }
-  DRAWN.set(host, body);
+  DRAWN.set(host, { text: body, options: { replyBasis, agentReply, notebook } });
   DISPLAY_RULES.set(host, displayRules);
   afterDraw?.();
 }

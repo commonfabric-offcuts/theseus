@@ -3,7 +3,7 @@ import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { coverPeekSpan, coverQuoteSource } from './dossier-cover.mjs';
 import { paintLitField, passageAt } from './feed-passages.mjs';
-import { drawnText, sourcePosition, tableSourceSpan } from './message-format.mjs';
+import { copyDrawnPassage, drawnText, sourcePosition, tableSourceSpan } from './message-format.mjs';
 import { LightTableRows } from './light-table-rows.mjs';
 import { clearLitField, lineDistance } from './lit-field.mjs';
 import { observePointerLight, pointerLight } from './pointer-light.mjs';
@@ -287,6 +287,9 @@ export function installCoverQuote({ host, floatingHost, readerHost, agentDayHost
     event.preventDefault(); event.stopImmediatePropagation();
     if (picked) choose(words, picked, true);
     else if (hover && returning) { clear(); choose(hover.words, hover.excerpt, true); }
-    else if (hover && copying) copy(tableLight.copied() ?? hover.excerpt.text);
+    else if (hover && copying) {
+      const words = tableLight.copied() ?? copyDrawnPassage(hover.words, hover.excerpt.start, hover.excerpt.end);
+      if (words) copy(words);
+    }
   }, { capture: true });
 }

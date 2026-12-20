@@ -5,6 +5,7 @@ import { messageLink, pageLink, placeLink } from './links.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { formatWords } from './message-format.mjs';
 import { shownTime } from './times.mjs';
+import { pinTile } from './pin-tile.mjs';
 import { glyph } from './glyphs.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { paintByline } from './message-attribution.mjs';
@@ -324,9 +325,8 @@ export class TopicPins {
     host.dataset.kind = pin.kind;
     const line = this.node('div', 'topic-pin-line');
     const open = row.button = this.button('', () => this.toggle(row));
-    open.className = 'topic-pin-open';
-    const icon = this.node('span', 'topic-pin-icon');
-    icon.setAttribute('aria-hidden', 'true');
+    const { icon, title } = pinTile(this.doc, open);
+    row.title = title;
     const symbol = { picture: 'image', message: 'conversation', page: 'draft' }[pin.kind] ?? 'dossier-closed';
     if (pin.kind === 'picture') {
       row.thumb = this.node('span', 'topic-pin-thumbnail');
@@ -340,10 +340,6 @@ export class TopicPins {
     } else icon.append(glyph(symbol, this.doc));
     row.unread = this.node('span', 'topic-pin-unread');
     icon.append(row.unread);
-    row.title = this.node('span', 'topic-pin-title');
-    const name = this.node('span', 'topic-pin-name');
-    name.append(row.title);
-    open.append(icon, name);
     open.onkeydown = event => {
       if (event.key !== 'Delete' || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
