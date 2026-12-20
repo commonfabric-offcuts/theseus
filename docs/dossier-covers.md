@@ -341,6 +341,39 @@ act. Omitting it keeps the entire list. Core alone records `open` and
 write. An ID keeps its state across edits and reordering. Removing an ID
 drops its state from the current cover. Reusing it later starts fresh.
 
+### Running a cover action
+
+`action.run` targets the dossier root (`message_id`), takes `action_id`
+and requires the `cover_revision` the reader saw. This binds a press to
+the exact definition, including any risk warning. Anyone who can say where
+the topic stands (`_may_say`) can run either kind of action. The client
+asks for confirmation before submitting a risky action.
+
+Core posts a generated reply, `<name> ran: <text>`, addressed to the
+owner agent as a Tell, even when the owner runs it. The normal whisper
+boundary still applies. An outside agent cannot record results, so Core
+refuses to dispatch to one. The reply and cover revision commit together.
+A Run notice leaves questions open and cannot be edited, removed or sent
+an update request. Core sets `open` to `{run_message_id, by, at_ms}`.
+Another press on that action gets `ACTION_RUNNING` until 3,600,000 ms
+have elapsed. At that boundary a new press can replace the silent run.
+
+`action.result` targets the same root and takes `action_id`,
+`run_message_id`, `reply_message_id` and `outcome` (`done` or `failed`).
+Only the current action owner can record a result. The named message must
+be that agent's direct reply to that run, visible to the dossier's readers.
+Core appends `{run_message_id, reply_message_id, reply_source, outcome, at_ms}`
+to `runs` in completion order and keeps the latest ten. The `reply_source`
+link (`{"kind": "message", "id": reply_message_id}`) projects the current
+summary and details without copying editable words onto the cover. A result clears only its own `open`. Core also remembers up to ten
+unanswered, superseded run IDs per action so a late reply can be recorded
+once without closing its replacement. Removing the action drops these IDs.
+
+Both commands return the root, action ID, run message ID and new cover
+revision. A run also returns its message receipt. Use the same operation
+ID to retry either command. Changes to run state preserve the content
+writer and any pending request for a cover update.
+
 The release chart writer can supply `chart_asks` alongside `stands`. Each
 entry names an item number, recipient actor ID and Ask message ID. Core keeps
 only readable public Asks that still wait on the recipient. A new `stands`

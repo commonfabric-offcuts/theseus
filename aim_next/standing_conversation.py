@@ -387,7 +387,11 @@ class StandingConversation:
         # Theseus's own notices (health.py) are nobody's request, as the coordinator's posts are not.
         # An ambiguous default reply has its own Ask wait. An acknowledgement
         # settles it without leaving a second obligation in the New list.
+        # The owner's response belongs to the Run. A fresh Ask still
+        # creates its own wait and follows ordinary Conversation routing.
         reply_only = ambiguous_reply or (snapshot.get("intent") == DEFAULT_REPLY and intent == "tell")
+        if parent_id and intent != "ask" and not reply_only and parent_item is None:
+            reply_only = self._run_owner_reply(db, actor, parent_id)
         if private is None and actor not in (coordinator, HEALTH_ACTOR) and not (answering or open_ask or edit_reply or reply_only):
             db.execute("INSERT INTO conversation_items(message_id) VALUES (?)", (message_id,))
         if answering:

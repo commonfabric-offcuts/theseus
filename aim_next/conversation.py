@@ -691,7 +691,7 @@ class Conversation:
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
-                 message_id=None, addressed_only=False, label_key=None, cover_check=None):
+                 message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -744,7 +744,11 @@ class Conversation:
                            and actor == writer == HEALTH_ACTOR and parent is not None
                            and parent["author_id"] == actor and parent["reply_to"] is None
                            and not any(field in snapshot for field in reply_passages.FIELDS))
-        basis = None if health_recovery else reply_passages.validate(self, db, writer, snapshot)
+        # Core generates a Run notice directly from a fenced cover definition.
+        # It is neither authored prose nor a take on the Conversation item.
+        if run_notice and not (internal_notice and record_only and addressed_only and parent is not None):
+            raise ValueError("A cover Run notice must be a generated, addressed-only reply")
+        basis = None if health_recovery or run_notice else reply_passages.validate(self, db, writer, snapshot)
         intent = self._intent(db, actor, snapshot)
         ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
             snapshot["body"], snapshot["attachments"]) is None
@@ -761,7 +765,8 @@ class Conversation:
         agent_post = not internal_notice and self._actor(db, actor)["kind"] == "agent"
         divergence = root_posts.check(db, actor, topic, snapshot) if agent_post else None
         # In an outcome's conversation an agent answers only the items it answers (standing_conversation.py).
-        self._conversation_check_publish(db, actor, topic, snapshot, snapshot.get("reply_to"), private)
+        if not run_notice:
+            self._conversation_check_publish(db, actor, topic, snapshot, snapshot.get("reply_to"), private)
         self._check_unread_answers(db, actor, topic, snapshot, intent)
         if snapshot["addressees"] and intent is None and private is None:
             raise Refusal("INTENT_REQUIRED", INTENT_REQUIRED, recorded=False)
@@ -825,7 +830,8 @@ class Conversation:
                 raise Refusal("REPLY_PATH_UNAVAILABLE",
                               "Recipient %s cannot reply in this topic; nobody was sent this message" % recipient)
             audience.setdefault(recipient, {})["addressed"] = None
-        audience.pop(actor, None)
+        if not run_notice:
+            audience.pop(actor, None)
         dossier = None
         if private is None and dossier_wakes.enabled(db, topic["workspace_id"]):
             routes_by_dossier = not internal_notice and not record_only

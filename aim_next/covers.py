@@ -23,6 +23,7 @@ from . import cover_echo
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
+from .cover_runs import CoverRuns
 from .cover_values import (
     COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_actions, cover_nature, cover_pictures,
     cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait,
@@ -81,7 +82,7 @@ def dossier_wait_kind(authors):
     return "questions" if next(dossier_question_ids(authors), None) is not None else "to_accept"
 
 
-class Covers(VisualParts):
+class Covers(VisualParts, CoverRuns):
     def _validate_cover_quote(self, db, actor, topic_id, reply_to, quote, private_to):
         from .whispers import quote_allowed
 
@@ -714,8 +715,10 @@ class Covers(VisualParts):
         return (ask_waits(db, topic, ask, ref["actor_id"])
                 and chart_ask_matches_item(db, workspace, ask["id"], ref["number"], release_by_workspace))
 
-    def _record_cover(self, db, actor, message, before, value, revision, note=None, *, tell=True, section_patch=None):
+    def _record_cover(self, db, actor, message, before, value, revision, note=None, *, tell=True, section_patch=None, credit=None):
         entry = {"changed_fields": changed_cover_fields(before, value)}
+        if credit:
+            entry["credit"] = credit
         if note is not None:
             entry["note"] = note
         if section_patch:
