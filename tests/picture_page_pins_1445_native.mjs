@@ -155,7 +155,8 @@ async function check(width, look, label) {
     if (!before) await visit(topicURL);
     await boxes.nth(3).waitFor();
     await strip.evaluate(node => node.scrollIntoView({ block: 'center' }));
-    if (!before) await picture.locator('img').evaluate(img => img.decode());
+    // The thumbnail loader inserts its hidden image before the queued read supplies a URL.
+    if (!before) await picture.locator('img[src]:not([hidden])').evaluate(img => img.decode());
     row.names = await boxes.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')));
     await capture('list');
     if (before) {
