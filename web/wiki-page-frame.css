@@ -1956,6 +1956,22 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   .wiki-discussion-button { min-inline-size: 44px; min-block-size: 44px; }
   .wiki-figure-source { margin-inline-end: 44px; }
 }
+.wiki-pinned-row:not(.wiki-pinned-figure) .wiki-pinned-value > .wiki-discussion-button {
+  position: relative;
+  min-inline-size: 44px;
+  min-block-size: 0;
+  block-size: 1lh;
+  padding-block: 0;
+  border-block-width: 0;
+  line-height: inherit;
+}
+.wiki-pinned-row:not(.wiki-pinned-figure) .wiki-pinned-value > .wiki-discussion-button::after {
+  /* Enlarge the hit area without adding height to the value's last line. */
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block: min(0px, calc((1lh - 44px) / 2));
+}
 .wiki-discussion-button[aria-expanded=true] { color: var(--knowledge-accent); }
 /* In a paragraph, 💬 shows only once there's a message. The fact's card starts one. */
 .wiki-prose-paragraph > .wiki-discussion-button {
