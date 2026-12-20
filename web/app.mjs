@@ -721,8 +721,7 @@ function takeWritingPlace(place, identity) {
     scrollTop: port.scrollTop, scrollEnd: port.scrollHeight - port.clientHeight };
 }
 
-function captureWritingPlace(field) {
-  const box = field?.closest('.field-box') ?? field;
+function captureWritingPlace(box) {
   if (!box?.getClientRects().length) return null;
   const panel = box.closest('.message-window');
   const body = panel?.querySelector('.message-window-body');
@@ -743,7 +742,7 @@ function activeWritingPlace() {
 }
 
 function writtenMessageId(place = activeWritingPlace()) {
-  return place?.id ?? (place?.item?.status === 'confirmed' ? place.item.receipt?.result?.message_id : null);
+  return place?.item?.status === 'confirmed' ? place.item.receipt?.result?.message_id : null;
 }
 
 function windowWritingPosition(body, target) {
@@ -978,7 +977,7 @@ function captureCenterPost(topicId) {
 
 function captureDossierSend(card, field) {
   if (bootstrap.actor_kind !== 'human') return;
-  const place = captureWritingPlace(field);
+  const place = captureWritingPlace(field?.closest('.field-box') ?? field);
   const feed = stackFeed, root = FOLD_DOSSIER_AFTER_SEND && card && feed?.dossierToFoldAfterSend(card);
   return item => {
     if (!place?.current()) return;
@@ -7600,7 +7599,8 @@ function dossierMenuShortcut(event) {
 function messageCopyChoice(item, { say, presentation, cover, selected, notice = status } = {}) {
   const entry = messageEntries.get(item.id);
   const host = cover ?? (presentation ? reader.sourceBody : cardIn(entry)?.querySelector(':scope > .message-preview'));
-  const selection = selected ?? clipboardSelection(host, () => presentation ? reader.selectedPassage() : menu?.passages.selected(entry)?.text);
+  const selection = selected ?? clipboardSelection(host, () => presentation
+    ? reader.copiedPassage() : menu?.passages.selected(entry, { copy: true })?.text);
   const coverWords = cover && copyOfCover(cover);
   const page = shell.page, shownTopic = topic, serial = landingSerial;
   const revision = revisionOf(presentation?.source ?? item);
@@ -8261,7 +8261,7 @@ async function editMessageInCard(id, point = null, surface = null) {
       const scrollTop = scroller?.scrollTop;
       view = session.view = new MessageEdit({ host, writing, words, doc: document, nameOf: displayActor,
         cardMembers: () => whisperPeople().members(source.topic_id ?? shownTopicId),
-        beforeSave: field => { session.savePlace = captureWritingPlace(field); },
+        beforeSave: () => { session.savePlace = captureWritingPlace(card); },
         cancel: () => leaveEdit(session), done: state => run(() => finishEdit(session, state)) });
       const marker = words.querySelector('.reply-echo-marker');
       if (marker?.getClientRects().length) {
@@ -8364,7 +8364,7 @@ async function editMessage(id, opener, point = null) {
 // (saved, cancelled, discarded). A Reader opened for the edit closes, giving
 // the focus back to the card; one already open goes back to the message,
 // with the focus on its ⋯.
-function leaveEdit(session, { closing = false, release = null } = {}) {
+function leaveEdit(session, { closing = false, release = null, saved = false } = {}) {
   if (messageEdit !== session) return;
   messageEdit = null;
   if (!session.presentation) {
@@ -8388,6 +8388,7 @@ function leaveEdit(session, { closing = false, release = null } = {}) {
     if (session.host?.isConnected && !retired) {
       keepListAnchor(() => { remove(); if (!closing) stackMessages(); });
       menu?.paintBar();
+      if (saved) restoreEditPlace(session.savePlace, session.opener);
     } else remove();
     if (restoreFocus && !closing && !retired && session.opener?.isConnected) session.opener.focus({ preventScroll: true });
     return;
@@ -8398,6 +8399,15 @@ function leaveEdit(session, { closing = false, release = null } = {}) {
   if (session.opened && registry.isSourceCurrent(session.presentation)) { run(() => reader.close()); return; }
   if (session.opener?.isConnected) session.opener.focus({ preventScroll: true });
 }
+// An edit has the same card on both sides of the closing paint. Restore it
+// once within the natural scroll range. Only sends need room for a receipt.
+function restoreEditPlace(place, card) {
+  if (!place?.current() || !place.room.contains(card) || !card.getClientRects().length) return;
+  const top = card.getBoundingClientRect().top - (place.body?.getBoundingClientRect().top ?? 0);
+  const delta = top - place.top;
+  if (Math.abs(delta) > 1) place.port.scrollBy({ top: delta, behavior: 'instant' });
+}
+
 // The edit ended. Saved: the Reader shows the new words at once, and the
 // page reads the message from Core, which says the new revision to everyone
 // reading it. Use saved: the saved words Core gave in the conflict.
@@ -8413,7 +8423,6 @@ function finishEdit(session, state) {
   const refreshTitle = root === session.id && (previousAttachmentCount || saved?.attachments?.length);
   const useSaved = state === 'discarded' && (!source || revisionOf(source) < saved.revision);
   if (state === 'saved') {
-    if (session.savePlace?.current()) takeWritingPlace(session.savePlace, { id: session.id });
     if (!refreshTitle && currentSource() && (!w.result.imagesAdded || w.result.attachments) && revisionOf(source) < w.result.revision)
       Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms,
         attachments: w.result.attachments ?? source.attachments, added_edit_asks: w.result.added_edit_asks });
@@ -8421,7 +8430,7 @@ function finishEdit(session, state) {
   } else if (useSaved && !refreshTitle && currentSource()) {
     Object.assign(source, { body: saved.body, revision: saved.revision, attachments: saved.attachments ?? source.attachments });
   }
-  leaveEdit(session);
+  leaveEdit(session, { saved: state === 'saved' });
   if (state === 'saved' || useSaved) {
     // A live refresh can skip the Reader while it is editing and still be
     // in flight. Supersede it only if the open Reader needs the saved revision.
@@ -11598,6 +11607,10 @@ async function initialize() {
     messageChanges: () => messageChanges, toggleMessageChanges,
     sourceRedrawn: () => { paintReaderThumb$(); noteRead(); },
     cardSelection: card => menu?.passages.chosen(messageEntries.get(card.dataset.id)) ?? null,
+    cardCopySelection: card => {
+      const entry = messageEntries.get(card.dataset.id);
+      return entry ? menu?.passages.selected(entry, { copy: true })?.text ?? menu?.passages.copied(entry) : null;
+    },
     actorName: displayActor,
     openOutside: (source, opener) => run(() => showOutsideAgentCard(source.author_id ?? source.author, source.topic_id, opener)),
     observeActorHistory: source => rememberActorHistory(historicalActors, source),
@@ -12098,7 +12111,7 @@ async function initialize() {
     const presentation = registry.current;
     readerCopyHeld = {
       presentation, source: presentation?.source,
-      selection: clipboardSelection(reader.sourceBody, () => reader.selectedPassage()),
+      selection: clipboardSelection(reader.sourceBody, () => reader.copiedPassage()),
     };
   }, true);
   for (const kind of ['pointercancel', 'keydown']) readerMore.addEventListener(kind, () => { readerCopyHeld = null; });
