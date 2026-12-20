@@ -40,8 +40,15 @@ export function runServices({ api, binding, changed, canRun, knownReply, readRep
     },
     async send(request, accept) {
       const checked = receipt => {
-        if (receipt?.instance_id !== request.instance_id || receipt.operation_id !== request.operation_id ||
-            receipt.kind !== request.kind || !receipt.recorded) throw Error('Unconfirmed run');
+        const code = receipt?.error?.code;
+        const rejected = receipt?.status === 'rejected' && receipt.recorded === false &&
+          receipt.error?.retryable === false && code && code !== 'REQUEST_UNCONFIRMED';
+        // A different instance can only report a mismatch. Never adopt its
+        // result or change the captured binding of an uncertain operation.
+        const mismatch = rejected && code === 'INSTANCE_MISMATCH';
+        if (receipt?.operation_id !== request.operation_id || receipt.kind !== request.kind ||
+            (receipt.instance_id !== request.instance_id && !mismatch) ||
+            (receipt.recorded !== true && !rejected)) throw Error('Unconfirmed run');
         accept(receipt);
         changed();
       };
@@ -131,7 +138,9 @@ function createRow(doc) {
         node.setAttribute('aria-label', (result === last ? 'Open the run · ' : '') + (failed ? 'Failed' : 'Done'));
         status.append(node);
       }
-      status.append(' · last run ', time);
+      const recent = make('span', 'cover-action-recent');
+      recent.append('last run ', time);
+      status.append(' · ', recent);
     }
   }
 
@@ -203,6 +212,8 @@ function createRow(doc) {
         request = null;
         busy = false;
         if (receipt.status === 'committed') { confirmed = receipt.result; notice = ''; }
+        else if (receipt.error?.code === 'AUTHORITY_CHANGED') notice = 'The session changed. Check the latest run before trying again.';
+        else if (receipt.error?.code === 'INSTANCE_MISMATCH') notice = 'The instance changed. Reload this page to check the latest run.';
         else if (receipt.error?.code === 'ACTION_RUNNING') notice = 'This action is already running.';
         else if (receipt.error?.code === 'REVISION_CONFLICT') notice = 'The cover changed. Check the latest run.';
         else notice = receipt.error?.message ?? 'Couldn’t start this run.';

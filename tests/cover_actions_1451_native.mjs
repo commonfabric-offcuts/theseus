@@ -72,6 +72,22 @@ async function exercise(context, key, topic, phone, origin, reader, data) {
   const sheet = locator(page), row = sheet.locator('.cover-action'), run = row.locator('.cover-action-run');
   const phase = (name, card = sheet) => card.locator('.cover-action[data-phase="' + name + '"]').waitFor();
   const press = node => phone ? node.tap() : node.click();
+  const layout = () => row.evaluate(node => {
+    const area = node.getBoundingClientRect();
+    const box = selector => node.querySelector(selector)?.getBoundingClientRect();
+    const recent = node.querySelector('.cover-action-recent');
+    // One inline can yield multiple boxes on the same line. Compare the
+    // rendered words on either side of the time element.
+    const textTop = text => {
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      return range.getBoundingClientRect().top;
+    };
+    return { height: area.height, labelTop: box('.cover-action-label').top - area.top,
+      timeTop: box('time') && box('time').top - area.top, cancelHeight: box('.cover-action-cancel')?.height,
+      whyHeight: box('.cover-action-why')?.height,
+      recentOffset: recent && textTop(recent.querySelector('time').firstChild) - textTop(recent.firstChild) };
+  });
   const contrast = async selector => {
     // Resolve and measure in one browser turn, even during a live reply update.
     const ratio = await page.evaluate(({ root, selector }) => {
@@ -150,6 +166,8 @@ async function exercise(context, key, topic, phone, origin, reader, data) {
     record.geometry = await run.evaluate(button => ({ height: button.getBoundingClientRect().height,
       ownRow: button.getBoundingClientRect().top >= button.closest('.cover-action').querySelector('.cover-action-words').getBoundingClientRect().bottom }));
     if (phone) assert.ok(record.geometry.ownRow && record.geometry.height >= 44, JSON.stringify(record.geometry));
+    record.ready = await layout();
+    if (phone) assert.equal(record.ready.recentOffset, 0, 'keep last run and its time together');
     await shot('ready');
     await press(run);
     await phase('confirm');
@@ -165,6 +183,12 @@ async function exercise(context, key, topic, phone, origin, reader, data) {
     await phase('confirm');
     assert.ok(await run.evaluate(b => b === document.activeElement && b.matches(':focus-visible') && getComputedStyle(b).outlineStyle !== 'none'));
     await shot('confirm-focus');
+    record.confirm = await layout();
+    if (phone) assert.ok(record.confirm.cancelHeight >= 44);
+    else {
+      assert.ok(Math.abs(record.confirm.labelTop - record.ready.labelTop) <= 1, 'confirmation shifted the title');
+      assert.ok(Math.abs(record.confirm.height - record.ready.height) <= 1, 'confirmation changed the row height');
+    }
     record.confirmContrast = await contrast('.cover-action-run');
     const read = await context.newPage(), readSheet = locator(read);
     track(read);
@@ -203,6 +227,12 @@ async function exercise(context, key, topic, phone, origin, reader, data) {
     await phase('failed');
     await phase('failed', readSheet);
     await shot('failed');
+    record.failed = await layout();
+    if (phone) assert.ok(record.failed.whyHeight >= 44);
+    else {
+      assert.ok(Math.abs(record.failed.timeTop - record.ready.timeTop) <= 1, 'Show why shifted the status');
+      assert.ok(Math.abs(record.failed.height - record.ready.height) <= 1, 'Show why changed the row height');
+    }
     record.failedContrast = await contrast('.cover-action-failed');
     await press(row.locator('.cover-action-why'));
     await row.locator('.cover-action-detail .cover-action-reply strong').waitFor();

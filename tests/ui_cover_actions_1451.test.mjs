@@ -140,6 +140,57 @@ test('uncertain delivery retries the same envelope and a committed run stays blo
   assert.equal(row.dataset.phase, 'running');
 });
 
+test('busy retries keep their identity, but a rejected epoch refreshes and the next press uses the current authority', async t => {
+  let epoch = 3, refreshes = 0;
+  const { draw, requests } = setup(t, {
+    binding: () => ({ instance_id: 'sample', authority: { authority_id: 'pilot', authority_epoch: epoch } }),
+    changed: () => ++refreshes,
+  });
+  const row = draw({}), button = row.querySelector('button');
+  let sending = press(button);
+  requests[0].answer({ status: 'retryable', recorded: false, error: { code: 'DATABASE_BUSY', retryable: true } });
+  await sending;
+  assert.match(row.text, /retry the same request/);
+  assert.equal(refreshes, 0);
+  epoch = 4;
+  sending = press(button);
+  assert.deepEqual(requests[1].request, requests[0].request);
+  requests[1].answer({ status: 'rejected', recorded: false, error: { code: 'AUTHORITY_CHANGED', retryable: false } });
+  await sending;
+  assert.equal(refreshes, 1);
+  assert.match(row.text, /Check the latest run/);
+  assert.doesNotMatch(row.text, /retry the same request/);
+  assert.equal(requests.length, 2);
+  sending = press(button);
+  assert.notEqual(requests[2].request.operation_id, requests[1].request.operation_id);
+  assert.equal(requests[2].request.expected.authority.authority_epoch, 4);
+  assert.equal(requests[2].request.expected.cover_revision, 7);
+  requests[2].answer({ status: 'committed', result: { at_ms: now, run_message_id: 'm-live' } });
+  await sending;
+  assert.equal(row.dataset.phase, 'running');
+});
+
+test('only a matching definitive rejection releases the saved request', async t => {
+  const { draw, requests } = setup(t);
+  const row = draw({}), button = row.querySelector('button');
+  const rejected = { status: 'rejected', recorded: false, error: { code: 'INVALID_ARGUMENT', retryable: false, message: 'Invalid action.' } };
+  for (const fields of [{ operation_id: 'other' }, { kind: 'action.result' }, { instance_id: 'other' },
+    { error: { code: 'REQUEST_UNCONFIRMED', retryable: false } }, {}]) {
+    const sending = press(button);
+    const { request, answer } = requests.at(-1);
+    assert.deepEqual(request, requests[0].request);
+    answer({ ...rejected, ...fields });
+    await sending;
+  }
+  assert.match(row.text, /Invalid action/);
+  const sending = press(button);
+  assert.notEqual(requests.at(-1).request.operation_id, requests[0].request.operation_id);
+  requests.at(-1).answer({ ...rejected, instance_id: 'other', error: { code: 'INSTANCE_MISMATCH', retryable: false } });
+  await sending;
+  assert.match(row.text, /Reload/);
+  assert.doesNotMatch(row.text, /retry the same request/);
+});
+
 test('the open run outranks a late result and automatically returns Run at exactly one hour', t => {
   const { draw, advance, ticks } = setup(t);
   const row = draw({ open: { at_ms: now - hour + 1, run_message_id: 'm-live' }, runs: [completion('failed', now)] });
