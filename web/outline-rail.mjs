@@ -694,7 +694,7 @@ export class OutlineRail {
   currentTopicIn(id) { const topic = this.handles?.route?.kind === 'topic' ? (this.handles.currentTopic?.() ?? this.handles.topic) : null; return topic && topic.workspace_id === id ? topic : null; }
   // Whether an outcome shows its topics (Opened): the one being read, a peek, or every one a chip shows.
   isOpen(id) {
-    if (this.single) return this.single.id === id;
+    if (this.single) return this.single.open.has(id);
     return this.opened.isOpen(id, this.phone ? this.here : null, this.filter === 'new' ? 'new' : null);
   }
   // The outline is how a person moves, so it reads in the foreground lane, as
@@ -1125,17 +1125,29 @@ export class OutlineRail {
       this.reload(Object.assign(new Set(['topics']), { topicWorkspaces: this.following.ids, sidebar: true }));
     }
   }
+  pressMonogram(id, mode) {
+    const previous = this.single.open;
+    this.single.select(id, mode);
+    this.setFilter(null);
+    for (const shown of this.single.open) {
+      if (!previous.has(shown)) this.loadOpened(this.outcomes.get(shown));
+    }
+  }
   // Opens or folds one outcome, from its disclosure or the existing keys.
   setOpen(outcome, open, { load = true } = {}) {
     if (this.isOpen(outcome.id) === open && !this.filter) return;
-    const run = this.run;
     if (this.single) {
       if (!open) return;
-      this.single.destination = null;
-      this.single.id = outcome.id;
+      // A folder move or keyboard jump can target an outcome hidden by
+      // the current filter. Resolve it once the full list is showing.
+      this.single.destination = outcome.id;
     } else this.opened.set(outcome.id, open);
     this.setFilter(null);
-    if (open && load) Promise.resolve(this.loadTopics(outcome)).then(() => {
+    if (open && load) this.loadOpened(outcome);
+  }
+  loadOpened(outcome) {
+    const run = this.run;
+    Promise.resolve(this.loadTopics(outcome)).then(() => {
       if (run !== this.run) return;
       this.paint();
       this.refreshFolders(outcome);

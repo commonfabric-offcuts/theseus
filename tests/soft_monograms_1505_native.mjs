@@ -52,6 +52,8 @@ async function seed(from, to, agent, actor) {
     'New planting', 'Roof garden', 'Seed bank', 'Tree care', 'Garden shed', 'Tool library', 'Winter garden',
     'Tool order', 'Seed swap', 'Outdoor classroom', 'Flower beds', 'Mulch delivery', 'Gates'];
   await control({ method: 'navigation_topics', topics: [
+    ...[4, 5].flatMap(n => topics.map((title, i) => ({ id: 'extra-' + n + '-' + i,
+      workspace_id: 'garden-' + n, title: (n === 4 ? 'Club' : 'Walk') + ' · ' + title }))),
     ...topics.map((title, i) => ({ id: 'school-' + i, workspace_id: 'garden-3', title })),
     { id: 'water', title: 'Seaside parking', workspace_id: 'garden-2' },
     { id: 'seeds', title: 'Rain barrels', workspace_id: 'garden-1' },
@@ -123,20 +125,22 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
     if (size === 1) result.build = await verifyPencilBuild(page, build);
     const strip = page.locator('.ol-strip');
     const active = page.locator(current);
-    const verify = async id => {
-      await page.locator(tile(id) + '[aria-current=true]').waitFor();
-      assert.equal(await active.count(), 1);
-      assert.equal(await active.getAttribute('data-workspace-id'), id);
+    const verify = async (...ids) => {
+      for (const id of ids) await page.locator(tile(id) + '[aria-pressed=true]').waitFor();
+      assert.deepEqual(await active.evaluateAll(rows => rows.map(row => row.dataset.workspaceId)), ids);
       assert.equal(await page.locator('.ol-tile').count(), size);
-      assert.equal(await page.locator('.ol-tile[aria-current=true][data-dot]').count(), 0);
+      assert.equal(await page.locator('.ol-tile[aria-pressed=true]').count(), ids.length);
+      assert.equal(await page.locator('.ol-tile[aria-pressed=true][data-dot], .ol-tile[aria-current]').count(), 0);
     };
     if (navigate) {
       await toggle('on');
       if (phone) await page.locator('#rail-close').tap();
+      const reached = new Set(['garden-3']);
       const arrival = async (topic, id) => {
         await page.waitForURL(url => url.searchParams.get('topic') === topic);
         await ready();
-        await verify(id);
+        reached.add(id);
+        await verify(...[...reached].sort());
         await capture('from-' + topic);
         if (phone) await page.locator('#rail-close').tap();
       };
@@ -162,6 +166,8 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
       await arrival('school-9', 'garden-3');
       result.arrivals = ['For you', 'Search', 'Back', 'Forward', 'link'];
       if (phone) await page.locator('#rail-open').tap();
+      await page.locator(tile('garden-3')).click();
+      await verify('garden-3');
       const other = page.locator(tile('garden-1'));
       const label = await other.getAttribute('aria-label');
       const place = await active.boundingBox();
@@ -246,10 +252,80 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
     await active.locator('.ol-folder-name').filter({ hasText: 'Weekdays' }).waitFor();
     result.restored = position;
     if (size === 20) {
+      const third = page.locator(tile('garden-3')), fourth = page.locator(tile('garden-4'));
+      const fifth = page.locator(tile('garden-5')), shared = page.locator('.ol-list[data-stacked]');
+      const stack = async (count, suffix) => {
+        const ids = Array.from({ length: count }, (_, i) => 'garden-' + (i + 3));
+        await verify(...ids);
+        await shared.waitFor();
+        for (const id of ids.slice(0, 3)) {
+          const box = page.locator('#ol-topics-' + id);
+          const more = box.locator('.ol-topic-more');
+          await more.waitFor();
+          if ((await more.textContent()).includes('more topics')) await more.click();
+          assert.ok(await box.evaluate(el => el.clientHeight > 600 && el.scrollHeight <= el.clientHeight + 1));
+        }
+        await shared.evaluate(el => { el.scrollTop = el.querySelector('[data-workspace-id="garden-4"]').offsetTop -
+          el.querySelector('[data-workspace-id="garden-3"]').offsetTop - 135; });
+        await top();
+        await frames(page);
+        assert.ok(await shared.evaluate(el => el.scrollTop > 0 && el.scrollHeight > 2 * el.clientHeight));
+        assert.equal(await outer.evaluate(el => el.scrollTop), 0);
+        assert.equal(await strip.locator('[aria-pressed=true]').evaluateAll(tiles =>
+          tiles.every(el => getComputedStyle(el.firstChild).boxShadow.endsWith(' 2px'))), true);
+        await capture(suffix);
+      };
+      await third.click({ modifiers: ['Meta'] });
+      await verify('garden-3');
+      await fourth.click({ modifiers: ['Meta'] });
+      await stack(2, 'two');
+      await fifth.press('Meta+Enter');
+      await stack(3, 'three');
+      await fifth.press('Space');
+      await verify('garden-3', 'garden-4');
+      await fifth.press('Meta+Space');
+      await verify('garden-3', 'garden-4', 'garden-5');
+      await third.click();
+      await page.locator(tile('garden-7')).click({ modifiers: ['Shift'] });
+      await stack(5, 'range');
+      await leave(() => page.reload());
+      await ready();
+      await verify('garden-3', 'garden-4', 'garden-5', 'garden-6', 'garden-7');
+      // The visible page need not belong to the saved set.
+      await fourth.click();
+      await fifth.click({ modifiers: ['Meta'] });
+      await leave(() => page.reload());
+      await ready();
+      await verify('garden-4', 'garden-5');
+      await third.click();
+      if (phone) {
+        // Exercise the pointer timer and the synthesized click after release.
+        // Playwright has tap but no cross-engine hold primitive.
+        const finger = { pointerId: 12, pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 180 };
+        await fourth.dispatchEvent('pointerdown', finger);
+        await page.locator(tile('garden-4') + '[aria-pressed=true]').waitFor();
+        await fourth.dispatchEvent('pointerup', finger);
+        await fourth.dispatchEvent('click', { detail: 1 });
+        await verify('garden-3', 'garden-4');
+        await third.tap();
+        await verify('garden-3');
+        await fourth.dispatchEvent('pointerdown', finger);
+        await fourth.dispatchEvent('pointermove', { ...finger, clientY: 215 });
+        await page.waitForTimeout(550);
+        await fourth.dispatchEvent('pointercancel', finger);
+        await verify('garden-3');
+      }
+      result.stacked = [2, 3, 5];
+    }
+    if (size === 20) {
       const last = strip.locator('button').last();
-      await last.focus();
+      // Drive the actual arrow sequence, including rows outside the strip.
+      await page.locator(tile('garden-3')).focus();
+      await top();
+      for (let step = 3; step < size; step++) await page.keyboard.press('ArrowDown');
+      assert.ok(await last.evaluate(el => el.matches(':focus')));
       await page.keyboard.press('Enter');
-      assert.equal(await last.getAttribute('aria-current'), 'true');
+      assert.equal(await last.getAttribute('aria-pressed'), 'true');
       assert.ok(await strip.evaluate(el => el.scrollTop > 0));
       assert.equal(await outer.evaluate(el => el.scrollTop), 0);
       await capture('last');
@@ -277,7 +353,7 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
     assert.equal(await page.locator('.ol-strip-tip').textContent(), long);
     await capture('long');
     await page.keyboard.press('Space');
-    await verify('garden-8');
+    await verify('garden-2', 'garden-8');
     await page.locator(tile('garden-3')).click();
     await verify('garden-3');
     await leave(() => page.reload());

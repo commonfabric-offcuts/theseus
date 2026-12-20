@@ -16,15 +16,15 @@ export function monograms(items) {
   }
   // Prefer a third word, then the first differing letter. Even identical
   // names without a colour get distinct, stable marks in outcome order.
+  const used = new Set(groups.keys());
   for (const [initials, group] of groups) {
     if (group.length === 1) continue;
     const first = group[0].rest;
     const index = first.findIndex((ch, i) => group.some(other => other.rest[i] !== ch));
-    const used = new Set();
     for (const { id, rest } of group) {
       let ch = rest[index];
-      for (let code = 65; !ch || used.has(ch); code++) ch = String.fromCodePoint(code);
-      used.add(ch);
+      for (let code = 65; !ch || used.has(initials + ch); code++) ch = String.fromCodePoint(code);
+      used.add(initials + ch);
       result.set(id, initials + ch);
     }
   }
@@ -43,11 +43,18 @@ export class SoftMonograms {
     const { doc, host, list } = outline;
     this.rail = host.closest('.rail');
     this.tiles = new Map();
+    this.chosen = new Set();
+    const { instance_id, actor } = outline.bootstrap ?? {};
+    this.key = 'aim-next.monograms.' + JSON.stringify([instance_id, actor]);
+    try {
+      const saved = JSON.parse(outline.storage?.getItem(this.key) ?? 'null');
+      if (Array.isArray(saved)) this.chosen = new Set(saved.filter(id => typeof id === 'string'));
+    } catch { /* Device preferences are optional. */ }
     this.scrolls = new Map();
     this.strip = doc.createElement('div');
     this.strip.className = 'ol-strip';
     this.strip.setAttribute('role', 'group');
-    this.strip.setAttribute('aria-label', 'Switch outcome');
+    this.strip.setAttribute('aria-label', 'Show outcomes');
     this.tip = doc.createElement('div');
     this.tip.className = 'ol-strip-tip';
     this.tip.hidden = true;
@@ -62,12 +69,15 @@ export class SoftMonograms {
       event.preventDefault();
       event.stopPropagation();
       const next = event.key === 'ArrowDown' ? event.target.nextElementSibling : event.target.previousElementSibling;
-      next?.focus();
+      if (next) {
+        if (this.strip.clientHeight) reveal(this.strip, next);
+        next.focus({ preventScroll: true });
+      }
     };
     this.reposition = () => { if (this.tipped) this.showTip(this.tipped); };
     this.strip.onscroll = this.reposition;
     this.fade = ({ target }) => {
-      if (!target.classList?.contains('ol-topics') || !target.clientHeight) return;
+      if (this.open.size > 1 || !target.classList?.contains('ol-topics') || !target.clientHeight) return;
       target.toggleAttribute('data-scrolled', target.scrollTop > 0);
       // A phone can close the drawer before the next page arrives. At
       // that point the hidden tree no longer has measurable geometry.
@@ -79,10 +89,15 @@ export class SoftMonograms {
     // to the current top block each time the shell hands over a new page.
     this.sizes = new doc.defaultView.ResizeObserver(() => this.fit());
     this.arrive();
+    // A reload keeps the exact choice, even if the reader is looking
+    // at a different tree from the topic in the main pane.
+    if (this.chosen.size && doc.defaultView.performance?.getEntriesByType('navigation')[0]?.type === 'reload')
+      this.destination = null;
   }
   arrive() {
     const { here, host, list } = this.outline;
     this.destination = here;
+    this.cancelHold();
     this.hideTip();
     this.sizes.disconnect();
     this.sizes.observe(this.rail);
@@ -94,6 +109,8 @@ export class SoftMonograms {
     this.revealTile = true;
   }
   dispose() {
+    this.cancelHold();
+    this.outline.list.removeAttribute('data-stacked');
     this.sizes.disconnect();
     this.rail.removeEventListener('scroll', this.reposition);
     this.outline.list.removeEventListener('scroll', this.fade, true);
@@ -114,37 +131,116 @@ export class SoftMonograms {
   }
   restore() {
     if (!this.restoreTree && !this.revealTile) return;
-    const tile = this.tiles.get(this.id), tree = this.outline.outcomes.get(this.id)?.topics;
-    if (!tile || !tree?.clientHeight) return;
+    const tile = this.tiles.get(this.id), outcome = this.outline.outcomes.get(this.id);
+    const stacked = this.open.size > 1, port = stacked ? this.outline.list : outcome?.topics;
+    if (!tile || !port?.clientHeight) return;
     if (this.revealTile) {
       reveal(this.strip, tile);
       this.revealTile = false;
     }
     if (!this.restoreTree) return;
-    if (this.id !== this.outline.here && !this.scrolls.has(this.id)) {
-      this.restoreTree = false;
-      return;
-    }
-    if (this.scrolls.has(this.id)) tree.scrollTop = this.scrolls.get(this.id);
-    else {
-      const current = tree.querySelector('a[aria-current=page], .ol-folder-name[data-current-topic]');
+    if (!stacked && this.scrolls.has(this.id)) port.scrollTop = this.scrolls.get(this.id);
+    else if (this.id === this.outline.here && this.outline.handles?.route?.kind === 'topic') {
+      const current = outcome.topics.querySelector('a[aria-current=page], .ol-folder-name[data-current-topic]');
       if (!current?.getClientRects().length) return;
-      reveal(tree, current);
-    }
+      reveal(port, current);
+    } else if (stacked) reveal(port, outcome.name);
     this.restoreTree = false;
   }
+  save() {
+    try { this.outline.storage?.setItem(this.key, JSON.stringify([...this.chosen])); }
+    catch { /* Keep the choice in this page if device storage is blocked. */ }
+  }
   prepare(items) {
-    // A restored snapshot can predate the outcome in the URL. Keep the
-    // destination until the live workspace list confirms it.
-    if (items.some(item => item.id === this.destination)) this.id = this.destination;
-    if (!this.outline.restored || this.outline.listRead || this.id === this.destination) this.destination = null;
-    if (!items.some(item => item.id === this.id)) this.id = items[0]?.id;
-    if (this.previous !== this.id) {
+    // The filtered list or a restored snapshot can omit an open outcome.
+    // Only intersect for display. Never replace the saved set with a filter.
+    this.order = items.map(item => item.id);
+    const arrived = this.order.includes(this.destination);
+    if (arrived) {
+      this.id = this.destination;
+      if (!this.chosen.has(this.id)) {
+        this.chosen.add(this.id);
+        this.save();
+      }
+    }
+    if (arrived || !this.outline.restored || this.outline.listRead) this.destination = null;
+    const next = new Set(this.order.filter(id => this.chosen.has(id)));
+    if (!next.size) next.add(this.order[0]);
+    if (!next.has(this.id)) this.id = next.values().next().value;
+    if (this.id !== this.previous || this.open?.size !== next.size || arrived) {
       const old = this.outline.outcomes.get(this.previous)?.topics;
-      if (old?.clientHeight) this.scrolls.set(this.previous, old.scrollTop);
+      if (this.open?.size === 1 && old?.clientHeight) this.scrolls.set(this.previous, old.scrollTop);
       this.previous = this.id;
       this.revealTile = this.restoreTree = true;
     }
+    this.open = next;
+    this.outline.list.toggleAttribute('data-stacked', next.size > 1);
+  }
+  select(id, mode) {
+    if (!this.order.includes(id)) return;
+    this.destination = null;
+    // Keep the last press as the range anchor even when it closed a tree.
+    const from = this.order.indexOf(this.anchor ?? this.id), to = this.order.indexOf(id);
+    this.anchor = id;
+    if (mode === 'only') this.chosen.clear();
+    else for (const visible of this.open) this.chosen.add(visible);
+    if (mode === 'toggle' && this.open.has(id)) {
+      if (this.open.size === 1) return;
+      this.chosen.delete(id);
+      this.save();
+      return;
+    } else if (mode === 'range' && from >= 0) {
+      for (const other of this.order.slice(Math.min(from, to), Math.max(from, to) + 1)) this.chosen.add(other);
+    }
+    this.chosen.add(id);
+    this.id = id;
+    this.save();
+  }
+  cancelHold() {
+    clearTimeout(this.hold);
+    this.hold = null;
+  }
+  bind(button, id) {
+    const { doc, outcomes } = this.outline;
+    const press = mode => {
+      if (!this.outline.handles || !outcomes.has(id) || this.tiles.get(id) !== button) return;
+      if (doc.activeElement !== button) button.focus({ preventScroll: true });
+      this.outline.pressMonogram(id, mode);
+    };
+    let held = false;
+    button.onpointerdown = event => {
+      held = false;
+      this.cancelHold();
+      if (event.pointerType !== 'touch' || !event.isPrimary) return;
+      const { clientX, clientY } = event;
+      button.onpointermove = move => {
+        if (Math.hypot(move.clientX - clientX, move.clientY - clientY) > 10) this.cancelHold();
+      };
+      this.hold = setTimeout(() => {
+        held = true;
+        press('toggle');
+        this.hideTip();
+      }, 500);
+    };
+    button.onpointerup = button.onpointercancel = () => this.cancelHold();
+    button.oncontextmenu = event => { if (held || this.hold) event.preventDefault(); };
+    button.onclick = event => {
+      if (held && event?.detail) { held = false; return; }
+      press(event?.metaKey ? 'toggle' : event?.shiftKey ? 'range' : 'only');
+      if (event?.detail && !doc.defaultView.matchMedia('(hover: hover)').matches) this.hideTip();
+    };
+    button.onkeydown = event => {
+      if (event.altKey || event.ctrlKey || event.shiftKey ||
+          !(event.key === ' ' || event.metaKey && event.key === 'Enter')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) press('toggle');
+    };
+    button.onmouseenter = () => {
+      if (doc.defaultView.matchMedia('(hover: hover)').matches) this.showTip(button);
+    };
+    button.onfocus = () => this.showTip(button);
+    button.onmouseleave = button.onblur = () => { if (this.tipped === button) this.hideTip(); };
   }
   paint(items) {
     const { doc, outcomes } = this.outline;
@@ -166,26 +262,18 @@ export class SoftMonograms {
         const face = doc.createElement('span');
         face.setAttribute('aria-hidden', 'true');
         button.append(face);
-        button.onclick = event => {
-          if (!this.outline.handles || !outcomes.has(id)) return;
-          if (doc.activeElement !== button) button.focus({ preventScroll: true });
-          if (event?.detail && !doc.defaultView.matchMedia('(hover: hover)').matches) this.hideTip();
-          this.outline.setOpen(outcomes.get(id), true);
-        };
-        button.onmouseenter = () => {
-          if (doc.defaultView.matchMedia('(hover: hover)').matches) this.showTip(button);
-        };
-        button.onfocus = () => this.showTip(button);
-        button.onmouseleave = button.onblur = () => { if (this.tipped === button) this.hideTip(); };
+        this.bind(button, id);
         this.tiles.set(id, button);
       }
       const text = labels.get(id);
-      if (button.firstChild.textContent !== text) button.firstChild.textContent = text;
+      if (button.firstChild.textContent !== text) {
+        button.firstChild.textContent = text;
+        button.toggleAttribute('data-three', letters(text).length > 2);
+      }
       const color = outcome.li.dataset.color;
       if (color) button.dataset.color = color;
       else delete button.dataset.color;
-      if (id === this.id) button.setAttribute('aria-current', 'true');
-      else button.removeAttribute('aria-current');
+      button.setAttribute('aria-pressed', String(this.open.has(id)));
       return button;
     });
     for (const [id, button] of this.tiles) if (!labels.has(id)) {
@@ -203,7 +291,7 @@ export class SoftMonograms {
       button.setAttribute('aria-label', label);
       if (this.tipped === button) this.showTip(button);
     }
-    if (item.id !== this.id && (fresh || waiting)) button.dataset.dot = waiting ? 'waiting' : 'new';
+    if (!this.open.has(item.id) && (fresh || waiting)) button.dataset.dot = waiting ? 'waiting' : 'new';
     else delete button.dataset.dot;
   }
   hideTip() {

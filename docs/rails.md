@@ -58,18 +58,21 @@ on you in that outcome when the number is positive. On a phone it has a 44 px
 target and stays beside the shortened name.
 
 With **One outcome at a time** on in Prefs, a reader with multiple outcomes
-can switch trees using the initials beside the open tree. A ring marks the
-open outcome. A dot marks new activity elsewhere and turns amber for a wait.
-Hover or focus for the full name and counts. ↑ and ↓ move focus, and Return
-or Space switches trees without leaving the page. Opening a topic from
-anywhere picks its outcome. The strip and tree scroll separately, and each
-tree keeps its place until the page reloads. Scroll the rail past the tree
-for Keys, the account line and Prefs.
+can press initials to show just that tree. ⌘-click or a long touch toggles
+one tree. ⇧-click adds the range from the last press. At least one stays
+open. ↑ and ↓ move focus between initials. Return shows just that tree,
+and ⌘-Return or Space toggles it. Each open outcome has an ink ring.
+A dot on a closed outcome shows new activity and turns amber for a wait.
+Hover or focus for the full name and counts.
 
-The switch defaults to Off on this device (`theseus-one-outcome`). Switching
-trees leaves each outcome's saved disclosure alone. While the strip is
-visible, the open tree stays open, including during fold-all and open-all.
-Turning the switch off restores the usual disclosures.
+Selected trees share one scroll in outcome order. The strip scrolls
+separately. Each tree keeps its own place when shown alone until reload.
+Scroll the rail past the trees for Keys, the account line and Prefs.
+Opening a topic elsewhere adds its outcome to the selection.
+
+The switch defaults to Off on this device (`theseus-one-outcome`). The
+device remembers the selected outcomes separately for each person and
+instance. Turning the switch off restores the usual disclosures.
 
 Outcome and folder rows reveal New folder and New topic on hover or keyboard
 focus. On a phone both controls show on an open outcome. Right from an open
