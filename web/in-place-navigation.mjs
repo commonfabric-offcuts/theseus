@@ -349,12 +349,16 @@ export class Shell {
     const own = job => this.inTurn(() => { if (!current()) throw new Superseded(); return job(); });
     const view = (name, args, readClass, wanted, openingTrigger, signal) => {
       const active = () => current() && !signal?.aborted && (!wanted || wanted());
-      return repeatBusyRead(() => own(() => {
+      const turn = job => own(() => {
         if (!active()) throw new Superseded();
-        // Keep unscoped menu reads shareable. A scoped read also needs
-        // its owner inside the API's admission and reconnect waits.
-        return handles.view(name, args, readClass, wanted ? active : undefined, openingTrigger, signal);
-      }), active, () => new Superseded());
+        return job();
+      });
+      // The right rail can retry for the lifetime of its load. Queue each
+      // attempt separately so a menu can open while the rail backs off.
+      const read = wanted && signal
+        ? () => handles.view(name, args, readClass, active, openingTrigger, signal, turn)
+        : () => turn(() => handles.view(name, args, readClass, wanted ? active : undefined, openingTrigger, signal));
+      return repeatBusyRead(read, active, () => new Superseded());
     };
     Object.assign(mine, handles, { route, current, inTurn: own, view });
     this.handles = mine; this.read = handles.view;

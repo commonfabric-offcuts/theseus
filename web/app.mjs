@@ -12715,8 +12715,8 @@ function readyRails(workspaceId, handles = {}, options = {}) {
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
-    view: async (name, args, readClass = 'background', whileBusy, openingTrigger, signal) =>
-      checkedView(await api.view(name, args, { readClass, whileBusy, openingTrigger, signal }), bootstrap.instance_id),
+    view: async (name, args, readClass = 'background', whileBusy, openingTrigger, signal, readTurn) =>
+      checkedView(await api.view(name, args, { readClass, whileBusy, openingTrigger, signal, readTurn }), bootstrap.instance_id),
     open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
     dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
     closeTopic: (current, envelope) => topicClosing.send(current, envelope),

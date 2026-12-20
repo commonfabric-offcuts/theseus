@@ -245,3 +245,60 @@ for (const name of ['outcome_light', 'workspace_topics']) {
     assert.deepEqual(order, [name, 'conversation', name]);
   });
 }
+
+for (const readClass of ['background', 'foreground']) {
+  test('1486 a busy ' + readClass + ' pipeline yields to a healthy foreground menu between attempts', async () => {
+    const first = Promise.withResolvers(), resume = Promise.withResolvers();
+    const order = [], pauses = [], scope = new AbortController();
+    const api = new Api('test', async (url, init) => {
+      const { name } = JSON.parse(init.body);
+      order.push(name);
+      if (name === 'pipeline' && pauses.length < 6) {
+        if (!pauses.length) await first.promise;
+        return Response.json({ recorded: false, error: { code: 'SERVER_BUSY' } }, { status: 503 });
+      }
+      return Response.json({ instance_id: 'i', name });
+    }, async (ms, signal) => {
+      pauses.push(signal);
+      await resume.promise;
+    });
+    const turns = [];
+    const shell = Object.assign(Object.create(Shell.prototype), {
+      page: {}, route: () => null, listeners: [], inTurn: oneAtATime(busy => turns.push(busy)),
+    });
+    shell.ready({ view: readyView(api, { instance_id: 'i' }, checkedView) }, { deferNavigation: true });
+    const pipeline = shell.handles.view('pipeline', { section: 'now' }, readClass, () => true, 'recorded', scope.signal);
+    await turn();
+    let answered = false;
+    const menu = shell.handles.view('unfollow_preview', { workspace_id: 'w' }, 'foreground')
+      .then(answer => { answered = answer.name === 'unfollow_preview'; });
+    await turn();
+    const activeOrder = order.slice();
+    first.resolve();
+    await turn();
+    const duringPause = { answered, order: order.slice(), pauses: pauses.length };
+    resume.resolve();
+    await Promise.all([pipeline, menu]);
+    assert.deepEqual(activeOrder, ['pipeline'], 'actual attempts still serialize across rails');
+    assert.deepEqual(duringPause, { answered: true, order: ['pipeline', 'unfollow_preview'], pauses: 1 });
+    assert.deepEqual(pauses, Array(6).fill(scope.signal));
+    assert.deepEqual(order.slice(2), Array(6).fill('pipeline'));
+    assert.equal(turns.at(-1), false);
+  });
+}
+
+test('1486 retiring a scoped rail while queued drops the attempt before transport', async () => {
+  const held = Promise.withResolvers(), scope = new AbortController();
+  const api = new Api('test', async () => assert.fail('retired pipeline reached transport'));
+  const shell = Object.assign(Object.create(Shell.prototype), {
+    page: {}, route: () => null, listeners: [], inTurn: oneAtATime(),
+  });
+  shell.ready({ view: readyView(api, { instance_id: 'i' }, checkedView) }, { deferNavigation: true });
+  const blocker = shell.inTurn(() => held.promise);
+  const queued = shell.handles.view('pipeline', {}, 'background', () => true, 'recorded', scope.signal);
+  await turn();
+  scope.abort();
+  held.resolve();
+  await blocker;
+  await assert.rejects(queued, { name: 'Superseded' });
+});
