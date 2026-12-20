@@ -32,8 +32,8 @@ export function heartbeatControl(node, doc, top, heartbeat, context) {
   const setSaving = saving => {
     chip.setAttribute('aria-disabled', String(saving));
     chip.setAttribute('aria-busy', String(saving));
-    chip.title = saving ? 'Saving Wheelhouse schedule…' : 'Wheelhouse updates · ' + label;
-    chip.setAttribute('aria-label', chip.title);
+    const description = saving ? 'Saving Wheelhouse schedule…' : 'Wheelhouse updates · ' + label;
+    chip.setAttribute('aria-label', description);
   };
   setSaving(context.savingCadence);
   chip.append(glyph('heartbeat', doc, 15), node('span', 'wh-heartbeat-label', label));

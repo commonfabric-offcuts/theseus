@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
+import { checkWheelhouseLabels } from './wheelhouse_labels.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
@@ -153,6 +154,7 @@ try {
       await press(request);
       await dots.waitFor();
       await shot('empty-waiting');
+      await checkWheelhouseLabels(card);
       assert.equal((await api.view('topic_pulse', { topic_id: topic })).refresh.pending, true);
       const headline = 'The footbridge is open again and two trail decisions are ready for you.';
       await update(headline);
@@ -269,6 +271,7 @@ try {
       assert.equal(await card.locator('.wh-step-wait').count(), 3);
       const north = card.locator('button[data-option="North"]');
       await north.waitFor();
+      await checkWheelhouseLabels(card);
       assert.equal((await north.boundingBox()).height, 30);
       const log = await card.locator('.wh-move-words').evaluateAll(rows => rows.map(row => ({
         text: row.textContent, fits: row.scrollWidth <= row.clientWidth + 1 && row.scrollHeight <= row.clientHeight + 1,
@@ -297,6 +300,7 @@ try {
         assert.doesNotMatch(await menu.textContent(), /pulse|· change/i);
         assert.equal(await chip.locator('svg').getAttribute('width'), '15');
         await fits();
+        await checkWheelhouseLabels(card);
         await shot('schedule');
         if (!phone) {
           await page.keyboard.press('Escape');
@@ -311,6 +315,7 @@ try {
         try {
           await press(choice('Every morning'));
           await card.getByRole('button', { name: 'Saving Wheelhouse schedule…' }).waitFor();
+          await checkWheelhouseLabels(card);
           assert.equal(await chip.getAttribute('aria-disabled'), 'true');
           assert.ok(await chip.evaluate(el => Number(getComputedStyle(el).opacity) < 1));
           assert.deepEqual(await sizeOfChip(), beforeSave);
@@ -328,6 +333,7 @@ try {
           saveGate = null;
         }
         await card.getByText('Next update at 7 AM Pacific if anything moved').waitFor();
+        await checkWheelhouseLabels(card);
         await press(chip);
         await press(choice('By hand'));
         await card.locator('.wh-next').filter({ hasText: 'Updates by hand' }).waitFor();
@@ -391,6 +397,7 @@ try {
       await press(card.locator('.cover-answer[data-answer="yes"]'));
       await card.locator('.cover-answer-status[data-answer-status=saved]').waitFor({ state: 'attached' });
       await card.locator('.wh-wait').waitFor({ state: 'detached' });
+      await checkWheelhouseLabels(card);
       const latest = await api.view('topic_pulse', { topic_id: topic });
       assert.deepEqual(latest.asks, []);
       assert.deepEqual(await card.locator('.wh-step-wait').allTextContents(), ['Overnight stop · waits on Cynthia: Which campsite should we use?']);

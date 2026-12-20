@@ -126,6 +126,7 @@ test('1409 untimed messages keep the count without inventing a time, and recent 
   update(rows.slice(0, 3));
   const entries = section.children[1].children;
   assert.deepEqual(entries.map(el => el.children.at(-1).textContent), ['1', '1 · now', '1 · 2 d']);
-  assert.doesNotMatch(entries[0].title, /Last activity/);
-  assert.match(entries[1].title, /1 reply · Last activity just now/);
+  assert.ok(entries.every(entry => !('title' in entry)));
+  assert.doesNotMatch(entries[0]['aria-label'], /Last activity/);
+  assert.match(entries[1]['aria-label'], /1 reply · Last activity just now/);
 });

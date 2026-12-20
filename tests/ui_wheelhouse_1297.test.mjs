@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+import { heartbeatControl } from '../web/wheelhouse-heartbeat.mjs';
 import { activityPlot } from '../web/wheelhouse-activity.mjs';
 import { goAheadFor, readWheelhouse, TopicWheelhouse, workers } from '../web/wheelhouse.mjs';
 
@@ -303,4 +305,17 @@ test('1300 stale visits, concurrent choices and readers without permission canno
     result: { topic_id: 'trail', cadence: 'morning', revision: 4 } });
   await again;
   assert.deepEqual(states, [true, false, true, false]);
+});
+
+test('Wheelhouse schedule names survive saving and restoring without native tooltips', () => {
+  const doc = miniDocument(), top = doc.createElement('div');
+  const node = (tag, className, textContent) => Object.assign(doc.createElement(tag), { className, textContent });
+  const menu = heartbeatControl(node, doc, top, { cadence: 'after_activity' }, {});
+  const chip = top.querySelector('.wh-heartbeat');
+  for (const saving of [false, true, false]) {
+    menu.setSaving(saving);
+    assert.equal(chip.getAttribute('aria-label'), saving ? 'Saving Wheelhouse schedule…' : 'Wheelhouse updates · After activity · hourly');
+    assert.equal(chip.title, '');
+    assert.equal(chip.getAttribute('title'), null);
+  }
 });

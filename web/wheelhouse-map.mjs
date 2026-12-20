@@ -110,11 +110,11 @@ export function dossierMap(section, { node, link, current, openDock, openCount, 
       const age = detail && activityAge(detail.last_ms, asOf);
       const unreadText = unread > 0 ? unread + ' unread' : '';
       const meta = detail ? String(detail.replies) + (age ? ' · ' + age : '') : unreadText;
-      entry.title = [title, stage, now, waiting && waiting + ' waiting on you', unreadText,
+      const summary = [title, stage, now, waiting && waiting + ' waiting on you', unreadText,
         detail && detail.replies + (topics ? (detail.replies === 1 ? ' message' : ' messages') :
           (detail.replies === 1 ? ' reply' : ' replies')),
         age && 'Last activity ' + (age === 'now' ? 'just now' : age + ' ago')].filter(Boolean).join(' · ');
-      entry.setAttribute('aria-label', entry.title);
+      entry.setAttribute('aria-label', summary);
       const top = node('span', 'wh-tile-top');
       top.append(node('span', 'wh-tile-name', title));
       if (waiting) {
