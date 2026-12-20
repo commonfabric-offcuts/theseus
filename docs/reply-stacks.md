@@ -514,14 +514,17 @@ list. Press Delete on a focused row or use its × button to remove a pin.
 
 The browser remembers which inline panels are open on this device, separately
 for each instance, reader, topic, pin kind and pinned message. A title press
-saves that choice immediately. Hiding overflow rows leaves it intact. Only
+saves that choice immediately. Unpinning clears it on this device.
+Hiding overflow rows leaves it intact. Only
 visible rows restore their panels, after the summary arrives. If local storage
 is unavailable the toggles still work for the current visit.
 
 An inline panel reads its content through `topic_messages` with read marks.
 A cover pin requests just the current root and uses the feed’s cover, including
 its Ask field, quote, footer and refresh request. The cover alone never marks
-the opening message read. A whole dossier still previews its cover above the
+the opening message read. Opening the reply composer brings the original
+dossier into view. Applying the Example tag works from the pin even when
+that dossier is outside the loaded messages. A whole dossier still previews its cover above the
 messages. A message pin
 requests only the pinned ID. Its **Open in topic** link shows the live reply
 count from the summary and takes the reader to the message in the feed.

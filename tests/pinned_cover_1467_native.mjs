@@ -9,8 +9,9 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine, ...flags] = process.argv.slice(2);
 const before = flags.includes('--before');
+const outside = flags.includes('--outside'), privateReply = flags.includes('--private');
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['topic-pins.mjs', 'dossier-cover.mjs', 'stack-look.css']);
+const build = pencilBuild(['topic-pins.mjs', 'card-replies.mjs', 'dossier-cover.mjs', 'stack-look.css']);
 const results = [];
 await mkdir(out, { recursive: true });
 
@@ -29,19 +30,28 @@ async function exercise(page, sample, control, phone) {
   const post = (sender, body, extra) => commit(control({ method: 'agent_message', operation_id: crypto.randomUUID(),
     topic_id, source: 'topic', sender, body, ...extra }));
   await control({ method: 'navigation_topics', topics: [{ id: 'pins-away', title: 'Field notes' }] });
-  const { message_id: root } = await post(actor, 'Reopen the waterfront trail', { divergence_reason: 'Isolated trail fixture.' });
+  if (privateReply) await post(agent, 'Welcome to the park.', { join: true, divergence_reason: 'Welcome note.' });
+  const { message_id: root } = await post(actor, 'Reopen the waterfront trail', privateReply ?
+    { whisper: true, addressees: [agent], divergence_reason: 'Private trail fixture.' } : { divergence_reason: 'Isolated trail fixture.' });
   const reply = { reply_to: root, reply_without_quote: 'A route update for the walk.' };
-  const { message_id: answer } = await post(agent, 'The west gate opens at nine.', { ...reply, join: true });
+  const { message_id: answer } = await post(agent, 'The west gate opens at nine.', privateReply ?
+    { ...reply, whisper: true, addressees: [actor] } : { ...reply, join: true });
   const act = (kind, args) => commit(control({ method: 'stack_act', kind: 'stack.' + kind,
     operation_id: crypto.randomUUID(), sender: agent, message_id: root, args }));
   let stands = 'The west gate is ready. The footbridge still needs a safety check.';
-  await act('birth', { nature: 'Build', reply_id: answer, stands, done_when: 'The trail is open to walkers.' });
+  if (privateReply) await act('cover', { stands, nature: 'Build' });
+  else await act('birth', { nature: 'Build', reply_id: answer, stands, done_when: 'The trail is open to walkers.' });
   await act('cover', { sections: { why: 'Walkers need a safe way to the shore.',
     how: '| Step | State |\n| --- | --- |\n| Mark the trail | Done |\n| Check the bridge | Now |\n| Open the gate | Next |' } });
   for (const [kind, message_id] of [['cover', root], ['message', answer]]) {
     await commit(api.command({ v: 1, instance_id, operation_id: crypto.randomUUID(),
       kind: 'topic_pin.set', target: { topic_id, message_id }, args: { kind, pinned: true },
       expected: { authority: { authority_id, authority_epoch } } }));
+  }
+  // Move the pin outside the initial message window. Read the newer
+  // dossiers too, so the next-unread preload won't bring the root back.
+  if (outside) {
+    for (let n = 0; n < 42; n++) await post(actor, 'Another trail ' + n, { whole_topic: true, read: true });
   }
   const reads = [], inFlight = new Set();
   let lastResponse = 0;
@@ -72,7 +82,7 @@ async function exercise(page, sample, control, phone) {
   // opening that isn't the selected dossier.
   let otherDossier;
   if (sample.look === 'paper') {
-    const { message_id: other } = await post(actor, 'Order new signs', { divergence_reason: 'Another dossier.' });
+    const { message_id: other } = await post(actor, 'Order new signs', { divergence_reason: 'Another dossier.', read: outside });
     otherDossier = other;
     await commit(api.command({ v: 1, instance_id, operation_id: crypto.randomUUID(),
       kind: 'dossier_order.set', target: {}, args: { enabled: true },
@@ -122,6 +132,26 @@ async function exercise(page, sample, control, phone) {
   };
   await ready();
   sample.served = await verifyPencilBuild(page, build);
+  const sourceStack = page.locator('#messages .reply-stack[data-dossier="' + root + '"]');
+  const openReply = async () => {
+    const text = 'Which trail is open?';
+    if (privateReply) {
+      assert.equal(await ask.count(), 0);
+      await press(sheet.getByRole('button', { name: 'Reply privately' }));
+    } else {
+      await ask.fill(text);
+      await press(sheet.locator('.cover-ask-composer'));
+    }
+    const editor = page.locator('textarea:visible:focus, [contenteditable=true]:visible:focus');
+    await editor.waitFor();
+    if (otherDossier) await page.locator('#messages [data-center-dossier][data-dossier="' + root + '"]').waitFor();
+    const body = await editor.evaluate(node => node.value ?? node.textContent);
+    assert.ok(body.includes(stands), body);
+    if (!privateReply) assert.ok(body.includes(text), body);
+    await sourceStack.waitFor();
+    sample.reply = { root, privateReply, body };
+    await frame('reply');
+  };
   await state(false, false);
   await frame('folded');
   const start = reads.length;
@@ -132,6 +162,26 @@ async function exercise(page, sample, control, phone) {
   assert.deepEqual(sample.openReads.filter(args => args.message_ids?.includes(root)).map(args => args.message_ids), [[root]]);
   assert.ok(!sample.openReads.some(args => args.dossier_id || args.dossier_branch));
   assert.equal(await cover.locator('[data-pin-message]').count(), 0);
+  if (outside || privateReply || flags.includes('--transfer')) {
+    await quiet();
+    sample.windows = reads.filter(r => r.name === 'topic_messages').map(r => r.args);
+    sample.resident = await sourceStack.count();
+    sample.sourceVisible = await sourceStack.isVisible();
+    if (outside) assert.equal(sample.resident, 0);
+    if (otherDossier) assert.equal(sample.sourceVisible, false);
+    if (outside && !privateReply) {
+      await press(dive);
+      await press(footer.locator('.cover-example-button'));
+      await quiet();
+      sample.tag = await footer.locator('.cover-example [role=status]').innerText();
+      assert.equal(sample.tag, 'Example tag applied.');
+      const tags = await view('dossier_tag_names', { workspace_id: 'w1', message_id: root, prefix: 'Example' });
+      assert.equal(tags.exact.applied, true);
+      assert.equal(await sourceStack.count(), 0);
+    }
+    await openReply();
+    return;
+  }
   if (before) {
     await frame('open');
     assert.equal(await ask.count(), 0);
@@ -212,7 +262,6 @@ async function exercise(page, sample, control, phone) {
       await center.waitFor();
     }
   }
-  const sourceStack = page.locator('#messages .reply-stack[data-dossier="' + root + '"]');
   if (otherDossier) await sourceStack.waitFor({ state: 'hidden' });
   sample.sourceVisible = await sourceStack.isVisible();
   assert.equal(sample.sourceVisible, !otherDossier);
@@ -248,11 +297,13 @@ async function exercise(page, sample, control, phone) {
     assert.equal(source.quotes[0].excerpt, stands);
     sample.sent.push({ id: sent[0].id, parent: sent[0].reply_to, quote: source.quotes[0] });
   }
+  await openReply();
 }
 
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 try {
   for (const width of [390, 1280]) for (const look of ['black', 'paper']) {
+    if ((outside || privateReply || flags.includes('--transfer')) && look !== 'paper') continue;
     if (flags.includes('--quick') && (width !== 390 || look !== 'black')) continue;
     if (flags.includes('--paper') && (width !== 1280 || look !== 'paper')) continue;
     const sample = { label: [engine, width, look].join('-'), version: browser.version(), look,

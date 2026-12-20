@@ -339,10 +339,16 @@ test('a cover pin uses the feed footer and Ask context of the current public or 
   assert.match(open.panel.text, /How this card works/);
   assert.match(open.panel.text, /Use as example/);
   assert.ok(open.panel.querySelector('.cover-ask-field'));
+  const example = open.panel.querySelector('.cover-example-button');
+  assert.equal(f.pins.coverFor('public', example).cover.owner, 'reader');
+  assert.equal(f.pins.coverFor('old', example), null);
+  assert.equal(f.pins.coverFor('public', whisper.button), null);
   assert.deepEqual(targets.map(({ id, topicId, keeper, quote }) => [id, topicId, keeper, quote.source]),
     [['public', topic, 'writer', { kind: 'cover', id: 'public', revision: 4, part: 'stands' }]]);
   await whisper.button.onclick();
   assert.match(whisper.panel.text, /Reply privately/);
+  await open.button.onclick();
+  assert.equal(f.pins.coverFor('public', example), null);
   assert.equal(targets.length, 1);
 });
 
@@ -406,6 +412,22 @@ test('showing fewer or leaving a topic preserves a hidden pin without requesting
   await other.more.onclick();
   await other.more.onclick();
   assert.equal(last.button.getAttribute('aria-expanded'), 'true');
+});
+
+test('only a committed unpin clears the saved choice for that pin', async t => {
+  const store = pinStore();
+  const { pins } = withPreferences(t, store, [source('one'), source('two')]);
+  await pins.start();
+  const [one, two] = pins.rows.values();
+  await one.button.onclick();
+  await two.button.onclick();
+  const send = pins.send;
+  pins.send = async () => ({ status: 'rejected' });
+  await assert.rejects(pins.unpin(one));
+  assert.equal(store.saved.size, 2);
+  pins.send = send;
+  await pins.unpin(one);
+  assert.deepEqual([...store.saved.keys()], [two.foldKey]);
 });
 
 test('denied storage leaves native pin toggles usable in memory', async t => {
