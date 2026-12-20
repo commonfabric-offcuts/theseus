@@ -284,17 +284,17 @@ try {
     const second = await focus(page, 'First file', 'Second file');
     await second.evaluate(node => { window.previousLink = node; });
     await page.evaluate(() => fixture.refreshHeader());
-    assert.equal(await page.evaluate(() => window.previousLink.isConnected), false,
-      'Changing the member state re-creates its card');
+    assert.equal(await page.evaluate(() => window.previousLink.isConnected), true,
+      'Changing member state keeps the output link mounted');
     assert.ok(await isFocused(page.getByRole('link', { name: 'Second file' })),
-      'The replacement card restores focus by the output identity');
+      'The retained card keeps focus on the same output');
   });
 
   await check('card-arrival-focus', async page => {
     const card = page.locator('.team-agent-card');
     await card.evaluate(node => { node.tabIndex = -1; node.focus(); window.previousCard = node; });
     await page.evaluate(() => fixture.refreshHeader());
-    assert.equal(await page.evaluate(() => window.previousCard.isConnected), false);
+    assert.equal(await page.evaluate(() => window.previousCard.isConnected), true);
     assert.ok(await isFocused(card), 'A focused deep-linked card keeps focus when the member state changes');
     await page.keyboard.press('Tab');
     assert.ok(await isFocused(page.getByRole('button', { name: 'Setup for Builder', exact: true })));

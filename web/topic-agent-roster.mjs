@@ -226,14 +226,17 @@ export class TopicAgentRoster {
     }
     const family = this.page.color(id);
     if (entry.family && entry.family !== family) entry.card.classList.remove(`agent-${entry.family}`);
-    if (family) entry.card.classList.add(`agent-${family}`);
+    if (family && !entry.card.classList.contains(`agent-${family}`)) entry.card.classList.add(`agent-${family}`);
     entry.family = family;
     paintActorChoice(entry.name, id, actorName(row));
-    entry.membership.textContent = `In this topic only · not on ${this.page.answer.title}'s team`;
+    const membership = `In this topic only · not on ${this.page.answer.title}'s team`;
+    if (entry.membership.textContent !== membership) entry.membership.textContent = membership;
     const wait = this.page.topicAgents.waiting?.(id);
     const first = wait?.first_message_id ?? wait?.first;
-    entry.waiting.hidden = !wait?.count || !first;
-    entry.waiting.textContent = `${wait?.count ?? 0} waiting on you here ›`;
+    const hidden = !wait?.count || !first;
+    if (entry.waiting.hidden !== hidden) entry.waiting.hidden = hidden;
+    const words = `${wait?.count ?? 0} waiting on you here ›`;
+    if (entry.waiting.textContent !== words) entry.waiting.textContent = words;
     entry.waiting.onclick = () => this.openWait(wait);
     this.page.buttons.set(id, new Map([['topic-waiting', entry.waiting]]));
     return entry.card;

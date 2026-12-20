@@ -1,3 +1,4 @@
+import { cardText } from './team-card-fields.js';
 import { arrangeCardFocusRows, cardFocusRow } from './team-card-focus.js';
 import { paintFileTile } from './file-tile.mjs';
 import { cardDisclosure } from './team-agent-disclosure.js';
@@ -188,7 +189,7 @@ export class TeamCardOutputs {
     const section = node(doc, 'section', 'agent-card-outputs');
     const heading = node(doc, 'h3', 'agent-card-label', compact ? 'Outputs' : 'Recent outputs');
     const all = page.button(row, 'card-outputs', 'All ›',
-      event => void this.openHistory(row.actor_id, name, event.currentTarget), 'agent-card-all');
+      event => void this.openHistory(row.actor_id, view.name, event.currentTarget), 'agent-card-all');
     const body = node(doc, 'div', 'agent-output-body');
     const tiles = node(doc, 'div', 'agent-output-grid');
     const empty = node(doc, 'p', 'agent-output-empty agent-card-empty', 'Nothing made in the last two weeks');
@@ -202,7 +203,7 @@ export class TeamCardOutputs {
     this.views.get(row.actor_id)?.photos.clear?.();
     const summary = fold ? cardDisclosure(section, 'outputs', 'Outputs', heading) : null;
     const photos = compact ? outputThumbnails(this.readImage) : {};
-    const view = {body, tiles, empty, releases, all, notice, compact, limit, summary, photos};
+    const view = {body, tiles, empty, releases, all, notice, compact, limit, summary, photos, name};
     this.views.set(row.actor_id, view);
     this.paint(view, this.cache.get(row.actor_id));
     return section;
@@ -220,8 +221,8 @@ export class TeamCardOutputs {
         label.length < 4 ? label : label[0] + label.slice(1).toLowerCase()));
       if (otherReleases.length) kinds.add('Release');
       const count = allOutputs.length + otherReleases.length;
-      view.summary.textContent = count ? `${count} · ${[...kinds].join(', ')}`
-        : data ? 'Nothing made in the last two weeks' : 'Reading outputs…';
+      cardText(view.summary, count ? `${count} · ${[...kinds].join(', ')}`
+        : data ? 'Nothing made in the last two weeks' : 'Reading outputs…');
     }
     const releaseKey = JSON.stringify(releaseRows);
     if (view.releaseKey !== releaseKey) {

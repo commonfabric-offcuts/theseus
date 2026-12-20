@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cardActivity, cardDuration, TeamCardViews } from '../web/team-agent-cards.js';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+import { AgentCardWaits, cardActivity, cardDuration, TeamCardViews } from '../web/team-agent-cards.js';
 
 test('Team cards use turn times, seat-state words and a local duration', () => {
   const turn = { state: 'working', since_ms: 100 };
@@ -55,4 +56,71 @@ test('Team card reads batch visible agents and retry no sooner than a minute', a
   await views.readVisible();
   assert.equal(requests.length, 2);
   assert.deepEqual(outputReads, [['one', 'two'], ['one', 'two']]);
+});
+
+test('a changed card retains its controls and reads current hold details when pressed', () => {
+  const doc = miniDocument();
+  const create = doc.createElement;
+  doc.createElement = tag => {
+    const node = create(tag);
+    node.after = function (item) { this.parent.insertBefore(item, this.parent.children[this.parent.children.indexOf(this) + 1]); };
+    return node;
+  };
+  const cards = Object.assign(Object.create(TeamCardViews.prototype), {
+    doc, mounts: new Map(), retiring: new Map(), openSetups: new Set(), waits: { paint() {} },
+  });
+  const reads = [];
+  const page = {
+    workspace: 'one', answer: {}, buttons: new Map(), canEdit: () => false,
+    color: () => 'blue', identityName: row => row.name,
+    button(row, key, words, click) {
+      const button = create('button');
+      button.textContent = words;
+      button.addEventListener('click', click);
+      this.buttons.get(row.actor_id).set(key, button);
+      return button;
+    },
+    openList(row, category) { reads.push(row.holds[category].args); },
+  };
+  const row = { actor_id: 'member', kind: 'person', name: 'Ada', holds: { asks: { count: 1, args: 'old' } } };
+  const card = cards.render(page, row);
+  const button = page.buttons.get('member').get('asks');
+  const updated = { ...row, name: 'Ada Lovelace', holds: { asks: { count: 2, args: 'new' } } };
+  // Agent day registers a separate sheet opener on this same page.
+  const dayOpener = create('button');
+  page.buttons.get('member').set('asks', dayOpener);
+  page.buttons.clear();
+  assert.equal(cards.render(page, updated) === card, true);
+  assert.equal(page.buttons.get('member').get('asks') === button, true);
+  assert.equal(button.textContent, '2 asks');
+  assert.equal(card.contains(dayOpener), false);
+  assert.equal(card.querySelector('.agent-card-name').textContent, 'Ada Lovelace');
+  cards.render(page, { ...updated, holds: { asks: { count: 2, args: 'latest' } } });
+  button.listeners.click();
+  assert.deepEqual(reads, ['latest']);
+  cards.render(page, { ...updated, holds: {} });
+  assert.equal(page.buttons.get('member').has('asks'), false);
+  assert.equal(card.contains(button), false);
+  page.workspace = 'two';
+  assert.equal(cards.render(page, row) === card, false);
+});
+
+test('the window card wait link follows the latest member on a count-only refresh', () => {
+  const doc = miniDocument();
+  const entry = { waitHost: doc.createElement('section'), waitFallback: doc.createElement('button') };
+  const waits = new AgentCardWaits(doc, 'reader', () => entry);
+  const first = { kind: 'preview', text: 'Review this', root_id: 'root', message_id: 'message' };
+  const summary = { count: 1, first };
+  const opened = [];
+  const page = { waitSummary: () => summary, topicAgents: {
+    openAgent: (row, options) => opened.push([row.name, options.waiting]),
+  } };
+  waits.paint(page, { actor_id: 'agent', name: 'Old' }, entry);
+  const link = entry.waitLink;
+  summary.count = 2;
+  waits.paint(page, { actor_id: 'agent', name: 'Current' }, entry);
+  assert.equal(link === entry.waitLink, true);
+  assert.equal(link.textContent, 'All 2 ›');
+  link.onclick();
+  assert.deepEqual(opened, [['Current', 'root']]);
 });

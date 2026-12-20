@@ -789,7 +789,10 @@ export class TeamPage {
       const target = focused.agentCardFocus && focusedCard
         ? this.cards?.focusTarget(focusedCard.dataset.teamActor, active)
         : actions?.get(focused.teamAction) ?? (focused.teamAction === 'for-you' ? actions?.get('agent') : null);
-      target?.focus({ preventScroll: true });
+      // A queue entry can disappear or an active seat can become an
+      // ended card with only setup controls. Stay on the same member.
+      const fallback = focusedCard && this.buttons.get(focusedCard.dataset.teamActor);
+      (target ?? fallback?.get('agent') ?? fallback?.get('more'))?.focus({ preventScroll: true });
     }
   }
 
