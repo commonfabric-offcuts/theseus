@@ -25,7 +25,6 @@ from contextlib import closing
 
 from .choice_context import choice_context
 from .contract import READABLE, Refusal, _identifier
-from .operation_records import NOT_RUN_NOTICE
 from .health import HEALTH_ACTOR
 from .message_edit import edited, revision, withheld
 from .outside_agents import PREFIX as OUTSIDE_PREFIX
@@ -320,8 +319,7 @@ def owners_word(db, owner, message_id, done_by):
     whisper they wrote: a person's whisper counts as their Tell), or None. What it says is never read."""
     if done_by is None:
         return None
-    return db.execute("SELECT id,seq,sent_ms FROM messages m WHERE id=? AND reply_to=? AND author_id=? AND "
-                      + NOT_RUN_NOTICE.format(m="m"), (done_by, message_id, owner)).fetchone()
+    return db.execute("SELECT id,seq,sent_ms FROM messages WHERE id=? AND reply_to=? AND author_id=?", (done_by, message_id, owner)).fetchone()
 
 
 def done_of(db, owner, message_id, done_by=None):

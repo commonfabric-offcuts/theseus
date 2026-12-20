@@ -481,8 +481,8 @@ def awaiting_fields(db, actor, topic, items):
             "WHERE d.message_id IN (%s) AND d.revision=1 AND a.kind='agent'" % marks, ids)}
         answered = {row[0] for row in db.execute(
             "SELECT DISTINCT m.reply_to FROM messages m INDEXED BY message_reply_links WHERE m.reply_to IN (%s) "
-            "AND m.author_id<>:actor AND %s AND %s" % (",".join(":m%d" % n for n in range(len(ids))),
-                                                        VISIBLE, NOT_RUN_NOTICE.format(m="m")),
+            "AND m.author_id<>:actor AND %s" % (",".join(":m%d" % n for n in range(len(ids))), VISIBLE)
+            + " AND " + NOT_RUN_NOTICE.format(m="m"),
             dict({"actor": actor}, **{"m%d" % n: mid for n, mid in enumerate(ids)}))}
         answered |= {row[0] for row in db.execute(
             "SELECT DISTINCT r.message_id FROM message_reactions r JOIN actors a ON a.id=r.actor_id "

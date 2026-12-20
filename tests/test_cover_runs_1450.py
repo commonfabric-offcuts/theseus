@@ -266,3 +266,10 @@ class CoverRuns(CoverCase):
                                    expected={"message_revision": 1}), "UPDATE_AUTHOR_REQUIRED")
         self.assertEqual(self.sql("SELECT count(*) FROM message_acts WHERE message_id=? AND kind='message_refresh'",
                                   (run,)), [(0,)])
+
+    def test_generated_press_cannot_be_named_as_the_owners_acceptance(self):
+        run = self.committed(self.press())["run_message_id"]
+        self.rejected(self.cover(self.root, {"payload": self.payload(self.root, done_by=run)}, 2), "DONE_BY_OWNER")
+        answer = self.post("Approved", reply_to=self.root)
+        self.committed(self.cover(self.root, {"payload": self.payload(self.root, done_by=answer)}, 2))
+        self.assertEqual(self.view()["cover"]["payload"]["done"]["message_id"], answer)

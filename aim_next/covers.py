@@ -33,6 +33,7 @@ from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
 from .for_you_checks import pending_checks
 from .message_edit import revision, withheld
+from .operation_records import NOT_RUN_NOTICE
 from .prediction_miss import remember_cover
 from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, dossier_unread_by_author, first_public_agent_reply
 from .standing_conversation import is_conversation
@@ -692,7 +693,8 @@ class Covers(VisualParts, CoverRuns):
         if payload["done_by"] is None:
             return
         word = owners_word(db, owner, payload["message_id"], payload["done_by"])
-        seen = word is not None and db.execute("SELECT 1 FROM messages m WHERE m.id=:id AND " + VISIBLE,
+        seen = word is not None and db.execute("SELECT 1 FROM messages m WHERE m.id=:id AND " + VISIBLE
+                                               + " AND " + NOT_RUN_NOTICE.format(m="m"),
                                                {"id": word["id"], "actor": actor}).fetchone()
         if not seen:
             raise Refusal("DONE_BY_OWNER", DONE_REFUSED)
