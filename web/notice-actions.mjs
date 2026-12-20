@@ -20,8 +20,20 @@ export function noticeTools(doc, page, root, group) {
       button.dataset.noticeAction = name.toLowerCase();
       group.append(button);
     }
+    const more = doc.createElement('button');
+    more.type = 'button';
+    more.textContent = '⋯';
+    more.dataset.tool = 'menu';
+    more.setAttribute('aria-label', 'More for this message');
+    more.setAttribute('aria-haspopup', 'menu');
+    more.setAttribute('aria-expanded', 'false');
+    group.append(more);
   }
   for (const button of group.children) {
+    if (button.dataset.tool === 'menu') {
+      button.onclick = () => page.more(root, button);
+      continue;
+    }
     const archive = button.dataset.noticeAction === 'archive';
     button.disabled = noticeDisabled(page, archive, root);
     button.onclick = () => page.putAway(archive, root);
@@ -32,7 +44,8 @@ export function noticeTools(doc, page, root, group) {
 export function updateNoticeControls(page, list) {
   for (const [index, button] of page.controls.entries())
     button.disabled = noticeDisabled(page, Boolean(index), null);
-  const buttons = list.querySelectorAll('[data-notice-card] .notice-actions button');
+  // An enabled message menu cannot retry a pending placement.
+  const buttons = list.querySelectorAll('[data-notice-card] .notice-actions [data-notice-action]');
   for (const button of buttons)
     button.disabled = noticeDisabled(page, button.dataset.noticeAction === 'archive',
       button.closest('[data-notice-card]').dataset.dossier);
