@@ -673,13 +673,12 @@
 .wiki-pinned-row, .wiki-field-row {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  align-items: baseline;
+  /* Keep wrapped values within their row, including WebKit's multiline buttons. */
+  align-items: start;
   gap: .3rem .9rem;
   border-block-start: 1px solid var(--knowledge-line);
   padding-block: .4rem;
 }
-/* Keep wrapped values within their row, including WebKit's multiline buttons. */
-.wiki-field-row { align-items: start; }
 .wiki-field-row:first-child { border-block-start: 0; }
 .wiki-pinned-row dt, .wiki-field-row dt { color: var(--knowledge-muted); overflow-wrap: anywhere; }
 .wiki-pinned-row dd, .wiki-field-row dd { min-width: 0; margin: 0; }
