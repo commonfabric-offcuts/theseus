@@ -1847,7 +1847,7 @@ textarea.message-edit-field:focus-visible{outline:none}
   position:relative;flex:1;min-width:0;height:min(100%,44px)
 }
 .message-edit-in-card .message-edit-link-field input{
-  width:100%;height:100%;padding-inline:.35rem;font-size:max(16px,1em);
+  display:block;width:100%;height:100%;padding-inline:.35rem;font-size:max(16px,1em);
   background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:.4rem
 }
 .message-edit-in-card .message-edit-link-field input[aria-invalid=true]{
