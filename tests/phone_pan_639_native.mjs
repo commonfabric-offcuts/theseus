@@ -128,11 +128,35 @@ async function checkStickyHeader(dialog) {
   });
 }
 
-async function checkKeyboardArrival(page) {
+// A saved draft can still have background reads in flight. Watch from navigation
+// so even a slow opening read finishes before the fixture reloads the document.
+function watchComposerReads(page) {
+  const pending = new Set();
+  let lastFinish = 0;
+  page.on('request', request => {
+    if (request.url().endsWith('/api/view')) pending.add(request);
+  });
+  const finish = request => {
+    if (pending.delete(request)) lastFinish = performance.now();
+  };
+  page.on('requestfinished', finish);
+  page.on('requestfailed', finish);
+  return async () => {
+    // Include follow-up reads queued by the save, even if the page was idle earlier.
+    const start = performance.now();
+    while (pending.size || performance.now() - Math.max(start, lastFinish) < 450) {
+      assert.ok(performance.now() - start < 7000, 'composer reads did not settle before reload');
+      await page.waitForTimeout(50);
+    }
+  };
+}
+
+async function checkKeyboardArrival(page, waitForReads) {
   const field = page.locator('#new-message-sheet:not([open]) #inline-writing-body');
   const draft = 'The first line is saved.\nKeep the caret on this line.';
   await field.fill(draft);
   await page.locator('#inline-save-state[data-save="saved"]').waitFor();
+  await waitForReads();
   await page.reload();
   await page.locator('body[data-ready=true]').waitFor();
   await page.waitForFunction(words => document.querySelector('#inline-writing-body')?.value === words, draft);
@@ -268,6 +292,7 @@ try {
     for (const [name, url, visible, action] of surfaces.filter(([name]) => !selection || selection.test(name))) {
       const page = await context.newPage();
       page.setDefaultTimeout(7000);
+      const waitForReads = action === checkKeyboardArrival ? watchComposerReads(page) : null;
       const row = { name, errors: [] };
       results.push(row);
       page.on('pageerror', error => row.errors.push(error.message));
@@ -275,7 +300,7 @@ try {
         await page.goto(origin + (typeof url === 'function' ? await url() : url));
         await page.locator('body[data-ready=true]').waitFor();
         await page.locator(visible).first().waitFor();
-        row.keyboardArrival = await action?.(page);
+        row.keyboardArrival = await action?.(page, waitForReads);
         await tick(page);
         row.normal = await page.evaluate(geometry, { width: dimensions.width, guard });
         await page.evaluate(name => document.documentElement.removeAttribute(name), guard);
