@@ -302,6 +302,15 @@
 .team-heading { margin: 0; color: var(--ink); font-size: 1.08rem; line-height: 1.35; }
 .team-explanation { margin: .25rem 0 0; color: var(--muted); font-size: .88rem; line-height: 1.45; }
 .team-explanation:empty { display: none; }
+.team-coordinator-empty {
+  margin: 0 0 .85rem;
+  padding: .55rem .75rem;
+  border-radius: .5rem;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: .88rem;
+  line-height: 1.45;
+}
 .team-seat-count { align-self: center; margin-inline-start: auto; color: var(--muted); font-size: .8rem; }
 .team-retirement-toast { flex-basis: 100%; }
 .team-retirement-toast > p { margin: 0; padding: .55rem .75rem; border: 1px solid var(--line); border-radius: .5rem; }

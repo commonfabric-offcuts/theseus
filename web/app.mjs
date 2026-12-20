@@ -109,7 +109,7 @@ import { SingleDossierView } from './single-dossier.mjs';
 import { outcomeColors } from './outcome-colors.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, timeNode, watchDays } from './times.mjs';
-import { followTopicLabel, followTopicDescription, PeoplePanel, CoordinatorChoice, fillNames, readDirectory, readMembers } from './people.mjs';
+import { followTopicLabel, followTopicDescription, PeoplePanel, fillNames, readDirectory, readMembers } from './people.mjs';
 import { markMentionSeat } from './mention-pick.mjs';
 import { rememberActorHistory, rememberActorStatus, retiredName } from './retired-actors.mjs';
 import { NotebookCreate } from './notebook-create.mjs';
@@ -13953,7 +13953,7 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
     readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
-  const page = new TeamPage({ personChoice, host, workspace: route.id, member: route.member, cards, current, backHost: $('workspace-name'), color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
+  const page = new TeamPage({ bootstrap, personChoice, host, workspace: route.id, member: route.member, cards, current, backHost: $('workspace-name'), color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
     changeAgentTopic: setAgentTopicPresence,
     shell, reloadAfterUpdate: () => reloadAgents(routeKey(route), { creation: true, outside: page.outside }),
     openAgentDay: (row, { waiting, opener }) => {
@@ -14842,7 +14842,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     const action = showing.action = Symbol();
     return () => current() && showing.action === action;
   };
-  const page = showing.page = new TeamPage({ personChoice, host: list, workspace, member, cards, current, undoCurrent, color: colorShown, agentColors: colors,
+  const page = showing.page = new TeamPage({ bootstrap, personChoice, host: list, workspace, member, cards, current, undoCurrent, color: colorShown, agentColors: colors,
     changeAgentTopic: async (actor, entry, present, removed) => {
       const panel = entry.topic_id === topicId ? participantsPanel : null;
       const existing = panel?.presentPeople().find(person => person.actor_id === actor);
@@ -16240,7 +16240,7 @@ function outcomePages(workspace,recorded) {
 }
 // An outcome's team, which its owner and its coordinator may change. The owner
 // cannot be removed, so the owner's chip is fixed.
-let teamPanel=null,purposeLine=null,teamInvite=null,headlessSeats=null,headlessGuardPage=null,coordinatorChoice=null,teamReadSerial=0;
+let teamPanel=null,purposeLine=null,teamInvite=null,headlessSeats=null,headlessGuardPage=null,teamReadSerial=0;
 async function paintTeam(workspace,refresh,loaded=()=>{}) {
   const serial=++teamReadSerial;
   const send=(id,present)=>setPresence('workspace.member_set',{workspace_id:workspace.id},'workspace_revision',workspace.version,{actor_id:id,present})
@@ -16250,14 +16250,6 @@ async function paintTeam(workspace,refresh,loaded=()=>{}) {
       read:()=>readMembers(api,bootstrap.instance_id,workspace.id),candidates:()=>directoryPeople,opened:()=>refreshDirectory()});
   }
   Object.assign(teamPanel,{owner:workspace.owner_id,add:id=>send(id,true),remove:id=>send(id,false)});
-  if(!coordinatorChoice){
-    const page=shell.page;
-    coordinatorChoice=new CoordinatorChoice({panel:teamPanel,instanceId:bootstrap.instance_id,
-      binding:()=>JSON.stringify([bootstrap.instance_id,bootstrap.actor,bootstrap.authority]),
-      current:()=>!retired&&shell.page===page,
-      failed:words=>{if($('outcome-team').hidden)status(words);},
-      send:(current,id,operation)=>pipelineSend('workspace.coordinator_set',{workspace_id:current.id},{actor_id:id},{workspace_revision:current.version},operation)});
-  }
   let members,failed=null;
   const wakes = wakeLights.load();
   try { members=await readMembers(api,bootstrap.instance_id,workspace.id); }
@@ -16265,8 +16257,6 @@ async function paintTeam(workspace,refresh,loaded=()=>{}) {
   await wakes;
   if(serial!==teamReadSerial||retired)return;
   if(failed)teamPanel.error=`The team could not be read: ${failed.message}`;
-  coordinatorChoice.refresh=refresh;
-  coordinatorChoice.paint(workspace,members,!failed&&members.some(person=>person.actor_id===bootstrap.actor));
   teamPanel.paint(members,organises(workspace,bootstrap.actor));teamPanel.error='';
   if(teamInvite?.outcome!==workspace.id){
     headlessSeats?.dispose();
@@ -16278,9 +16268,8 @@ async function paintTeam(workspace,refresh,loaded=()=>{}) {
     $('team-invite').replaceChildren();
     $('team-invite').hidden=true;
     (teamPanel.extraChoices??=[]).push(opener);
-    const closed=teamPanel.closed;teamPanel.closed=()=>{closed?.();coordinatorChoice.toggle(false,false);};
     headlessSeats=new HeadlessSeatControl({panel:teamPanel,api,bootstrap,workspace:{id:workspace.id,version:workspace.version},
-      existingOnly:true,closeOthers:()=>coordinatorChoice?.toggle(false,false)});
+      existingOnly:true});
   }
   const teamPage=shell.page;
   headlessSeats.current=()=>!retired&&shell.page===teamPage;

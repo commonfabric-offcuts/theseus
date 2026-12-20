@@ -273,12 +273,152 @@ function holdTeamGrid(grid, event) {
     win.addEventListener(name, release, { capture: name !== 'blur', signal: controller.signal });
 }
 
+// The team snapshot supplies both eligibility and the write fence. A topic
+// may also display a visitor who has never joined this outcome.
+class TeamCoordinator {
+  constructor(page, bootstrap) {
+    this.page = page;
+    this.bootstrap = bootstrap;
+    this.empty = el(page.doc, 'p', 'team-coordinator-empty',
+      "Nobody answers the conversation yet. Pick a coordinator on an agent's card.");
+    this.notice = el(page.doc, 'p', 'team-note team-coordinator-notice');
+    this.notice.setAttribute('role', 'status');
+    this.update(null);
+  }
+
+  binding() {
+    const { instance_id, actor, authority } = this.bootstrap;
+    return JSON.stringify([instance_id, actor, authority]);
+  }
+
+  update(answer) {
+    const binding = this.binding();
+    if (binding !== this.bound) {
+      this.bound = binding;
+      this.pending = this.saving = null;
+      this.say('');
+    }
+    // A later switch back to this agent is a new choice, even if the
+    // original write was confirmed only by the roster after a lost reply.
+    if (this.pending && answer && (answer.coordinator_id === this.pending.id ||
+        answer.workspace_revision > this.pending.revision)) this.pending = null;
+    this.answer = answer;
+    this.eligible = new Map();
+    for (const row of answer?.items ?? []) {
+      if (topicAgent(row) && row.enabled === true) this.eligible.set(row.actor_id, actorChoice(row, answer.items));
+    }
+    this.empty.hidden = Boolean(this.page.topicRoster) || answer?.coordinator_id !== null;
+  }
+
+  say(words) {
+    this.notice.textContent = words;
+    this.notice.hidden = !words;
+  }
+
+  paint(entry) {
+    const { row, status, buttons } = entry, id = row.actor_id;
+    const name = this.eligible.get(id);
+    const role = !name ? null : this.answer.coordinator_id === id ? 'current' : 'choice';
+    // Don't mutate retained controls for unrelated roster updates.
+    if (entry.coordination === role && entry.coordinatorName === name &&
+        (role !== 'choice' || buttons.get('coordinator').getAttribute('aria-disabled') === String(Boolean(this.saving)))) return;
+    entry.coordinatorName = name;
+    if (entry.coordination !== role) {
+      entry.mark?.remove();
+      entry.description?.remove();
+      buttons.get('coordinator')?.remove();
+      buttons.delete('coordinator');
+      entry.coordination = role;
+      if (role === 'current') {
+        entry.mark = el(this.page.doc, 'span', 'agent-card-coordinator', 'Coordinator');
+        entry.description = el(this.page.doc, 'span', 'agent-card-duty', "Answers the conversation · picks up what isn't named");
+        status.prepend(entry.mark);
+        status.append(entry.description);
+      } else if (role === 'choice') {
+        const button = el(this.page.doc, 'button', 'agent-card-coordinate', 'Make coordinator');
+        button.type = 'button';
+        button.dataset.teamMember = id;
+        button.dataset.teamAction = 'coordinator';
+        button.onclick = () => this.choose(id, button);
+        buttons.set('coordinator', button);
+        status.append(button);
+      }
+    }
+    const button = buttons.get('coordinator');
+    if (role === 'current') entry.mark.setAttribute('aria-label', `Coordinator · ${name}`);
+    if (button) {
+      button.setAttribute('aria-label', `Make coordinator · ${name}`);
+      button.setAttribute('aria-disabled', String(Boolean(this.saving)));
+    }
+  }
+
+  busy(request) {
+    this.saving = request;
+    // Keep keyboard focus while blocking concurrent clicks across the grid.
+    for (const entry of this.page.cards.mounts.values())
+      entry.buttons.get('coordinator')?.setAttribute('aria-disabled', String(Boolean(request)));
+  }
+
+  result(request, receipt) {
+    const exact = receipt?.instance_id === this.bootstrap.instance_id && receipt.operation_id === request.operation &&
+      receipt.kind === 'workspace.coordinator_set' && receipt.recorded === true;
+    const saved = exact && receipt.status === 'committed' && receipt.result?.workspace_id === this.page.workspace &&
+      receipt.result.coordinator_id === request.id && Number.isSafeInteger(receipt.result.version);
+    const refused = exact && receipt.status === 'rejected';
+    if (saved || refused) this.pending = null;
+    if (saved) return '';
+    if (refused && receipt.error?.code === 'REVISION_CONFLICT') return 'Someone else changed this at the same moment. Try again.';
+    return refused && receipt.error?.message || 'The coordinator change was not confirmed. Choose again to retry.';
+  }
+
+  async choose(id, button) {
+    const { page, answer } = this;
+    if (this.saving || !page.current() || this.binding() !== this.bound || !this.eligible.has(id) ||
+        answer.coordinator_id === id || !Number.isSafeInteger(answer.workspace_revision)) return;
+    if (this.pending?.id !== id) this.pending = { id, revision: answer.workspace_revision, operation: crypto.randomUUID() };
+    const request = this.pending;
+    const current = () => page.current() && this.saving === request && this.bound === this.binding();
+    const held = page.doc.activeElement === button;
+    this.busy(request);
+    this.say('Changing coordinator…');
+    try {
+      let words;
+      try {
+        const receipt = await page.send('workspace.coordinator_set', { workspace_id: page.workspace }, { actor_id: id },
+          { workspace_revision: request.revision }, request.operation);
+        if (!current()) return;
+        words = this.result(request, receipt);
+      } catch (error) {
+        if (!current()) return;
+        words = `The coordinator change was not confirmed: ${error.message}`;
+      }
+      // Only the roster decides which card wears the mark.
+      try {
+        if (await page.reload() === false) words += ' The current coordinator could not be read.';
+      } catch (error) { words += ` The current coordinator could not be read: ${error.message}`; }
+      if (!current()) return;
+      this.say(words.trim());
+      if (held && page.doc.activeElement === page.doc.body) {
+        const controls = page.buttons.get(id);
+        (controls?.get('coordinator') ?? controls?.get('agent'))?.focus({ preventScroll: true });
+      }
+    } finally {
+      // A temporary identity check can suspend this same page during either
+      // await. Release only our own controls, even if a result was discarded.
+      if (this.saving === request) {
+        if (!current()) this.say('');
+        this.busy(null);
+      }
+    }
+  }
+}
+
 export class TeamPage {
   identityName(row) {
     return opaquePersonId(row.actor_id) ? this.personChoice(row, this.answer?.items ?? []) : actorName(row);
   }
 
-  constructor({ host, workspace, member, read, reload, add, send, cards, current = () => true, doc = host.ownerDocument,
+  constructor({ host, workspace, member, read, reload, add, send, cards, bootstrap, current = () => true, doc = host.ownerDocument,
     backHost = host, color = defaultColor, agentColors = null, topicAgents = null, undoCurrent = current, createAgent = null,
     shell = null, reloadAfterUpdate = null, personChoice = actorChoice, openAgentDay = null, changeAgentTopic = null }) {
     Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors,
@@ -376,7 +516,12 @@ export class TeamPage {
       this.topicRoster.host.hidden = true;
       host.append(this.topicRoster.host);
     }
-    host.append(this.filterBar, this.note, this.creationFailure, this.grid, this.moreRetired);
+    host.append(this.filterBar, this.note, this.creationFailure);
+    if (bootstrap && cards && send) {
+      this.coordinator = new TeamCoordinator(this, bootstrap);
+      host.append(this.coordinator.notice, this.coordinator.empty);
+    }
+    host.append(this.grid, this.moreRetired);
     if (!this.topicRoster) this.additions = new TeamAdditions({ host, workspace, read, reload, add, current,
       focusMember: id => this.buttons.get(id)?.get('more'),
       exclude: id => this.arrival?.agent.id === id || this.draft?.confirmed?.agent.id === id });
@@ -532,6 +677,7 @@ export class TeamPage {
         throw Error('Team could not be confirmed.');
       }
       this.answer = answer;
+      this.coordinator?.update(answer);
       this.management?.paint(answer);
       if (this.management && !this.createAgent) this.management.add.hidden = true;
       void this.draft?.observe(answer);
@@ -590,6 +736,10 @@ export class TeamPage {
       return true;
     } catch (error) {
       if (!this.current()) return false;
+      this.coordinator?.update(null);
+      if (this.coordinator) {
+        for (const entry of this.cards.mounts.values()) this.coordinator.paint(entry);
+      }
       const code = error?.details?.error?.code ?? error?.code;
       if (!['FORBIDDEN', 'NOT_FOUND', 'INVALID_ACTOR'].includes(code)) {
         if (this.cards?.reportRetirementReadFailure?.() || this.topicAgents?.reportRetirementReadFailure?.()) return false;

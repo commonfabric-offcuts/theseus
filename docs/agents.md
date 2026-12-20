@@ -393,8 +393,9 @@ signs in).
   full team still gives it back.
 - It registers the agent (kind `agent`, enabled) and adds it to the team in
   the same transaction, as `workspace.member_set` would: the outcome's
-  version advances and its change keys are written, and the agent is not one
-  of the conversation's people unless it is made coordinator. The result is
+  version advances and its change keys are written. When nobody coordinates,
+  the new agent becomes coordinator and joins the Conversation. Otherwise
+  the current coordinator and Conversation participants stay in place. The result is
   `{workspace_id, title, version, harness, agent: {id, name, kind}}`, so the
   recorded receipt keeps which program it runs in.
 
@@ -522,8 +523,12 @@ team in `items`, ordered by actor ID. The existing outcome access rule and
 or open Team in Health and choose an active outcome you can
 read. Both links and `?team=WORKSPACE_ID` open the Agents tab of the
 outcome’s Conversation. The tab shows the entire team, identifies the
-coordinator who answers there, and explains how to name an agent when
-there is no coordinator. Conversation membership follows the outcome, so
+coordinator who answers there, and shows a reminder above the team when
+nobody coordinates. Any reader can press **Make coordinator** on another
+enabled team agent's card. The card changes after the team refreshes.
+People, ended seats and agents outside the team have no such control.
+Use `coordinator OUTCOME ACTOR` to choose a person or `coordinator OUTCOME
+--none` to clear the choice. Conversation membership follows the outcome, so
 there is no topic add line. A member link focuses that card. The new-agent
 link opens team creation. An outcome without a Conversation keeps a
 standalone Team view. Both views read the roster only while open.

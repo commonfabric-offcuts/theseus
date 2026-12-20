@@ -42,7 +42,11 @@ The coordinator is `workspaces.coordinator_id`, chosen at creation with
 `{workspace_id}`, expected `{workspace_revision}`, args `{actor_id: ID | null}`;
 the chosen actor must be enabled and on the team). Any reader of the outcome
 may choose its coordinator, under their own identity, regardless of role
-([agent-settings.md](agent-settings.md)). The conversation's participants are always the
+([agent-settings.md](agent-settings.md)). If nobody coordinates, the next
+enabled agent added to the team becomes coordinator in that same act,
+including an agent added by invitation or hosted seat setup. Removing the
+coordinator leaves the role vacant. Adding a person or repeating an existing
+membership leaves the choice alone. The conversation's participants are always the
 team's people plus the coordinator, kept so by `workspace.create`,
 `workspace.coordinator_set` and `workspace.member_set` in the same act. So the
 coordinator is woken by every message there, every person reads it, and any

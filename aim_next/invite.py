@@ -196,12 +196,9 @@ class Invites:
         if members + self._retirement_reservations(db, workspace['id'], team=True) >= LIMITS["workspace_members"]:
             raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "This outcome's team is full: it has %d members, its owner included." % LIMITS["workspace_members"])
         db.execute("INSERT INTO actors(id,kind,name) VALUES (?,?,?)", (agent, "agent", name))
-        db.execute("INSERT INTO workspace_members VALUES (?,?)", (workspace["id"], agent))
+        self._add_workspace_member(db, workspace, agent)
         db.execute("INSERT INTO agent_invitations VALUES (?,?,?)", (agent, workspace["id"], actor))
         version = workspace["version"] + 1
-        db.execute("UPDATE workspaces SET version=? WHERE id=?", (version, workspace["id"]))
-        # The conversation's people follow the team (standing_conversation.py).
-        self._sync_participants(db, workspace["id"])
         self._outcome_change(db, workspace["id"], version)
         self._change(db, "actor", agent, "workspace", workspace["id"], version)
         return {"workspace_id": workspace["id"], "title": workspace["title"], "version": version, "harness": args["harness"],
