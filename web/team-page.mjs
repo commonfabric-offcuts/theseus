@@ -4,7 +4,7 @@ import { spokenTime } from './times.mjs';
 import { AGENT_PALETTE, defaultColor } from './author-colors.mjs';
 import { TeamAdditions } from './team-additions.mjs';
 import { retiredName } from './retired-actors.mjs';
-import { TopicAgentRoster, lightRosterTarget } from './topic-agent-roster.mjs';
+import { TopicAgentRoster, lightRosterTarget, topicWorker } from './topic-agent-roster.mjs';
 import { TeamManagement } from './team-management.mjs';
 import { TeamAgentEditor } from './team-agent-editor.mjs';
 import { finishPaint, finishUnpainted } from './action-timing.mjs';
@@ -376,6 +376,7 @@ export class TeamPage {
       this.topicRoster.host.hidden = true;
       host.append(this.topicRoster.host);
     }
+    if (this.cards?.wheelhouse) host.append(this.cards.wheelhouse.root);
     host.append(this.filterBar, this.note, this.creationFailure, this.grid, this.moreRetired);
     if (!this.topicRoster) this.additions = new TeamAdditions({ host, workspace, read, reload, add, current,
       focusMember: id => this.buttons.get(id)?.get('more'),
@@ -519,6 +520,13 @@ export class TeamPage {
     return true;
   }
 
+  revealWheelhouseAgent(member) {
+    if (this.focusAgent(member) || this.filter === filters[0]) return;
+    this.filter = filters[0];
+    this.paint();
+    this.focusAgent(member);
+  }
+
   async load(timing) {
     try {
       if (!this.current()) return false;
@@ -609,6 +617,7 @@ export class TeamPage {
       this.buttons.clear();
       this.grid.replaceChildren();
       this.cards?.observe(this.grid);
+      if (this.cards?.wheelhouse) this.cards.setWheelhouse([], null, this);
       this.additions?.paint(null);
       this.topicRoster?.paint(null);
       this.moreRetired.hidden = true;
@@ -752,6 +761,10 @@ export class TeamPage {
     if (this.cards) arrange(this.grid, cards, focusedCard);
     else this.grid.replaceChildren(...cards);
     this.cards?.observe(this.grid);
+    if (this.cards?.wheelhouse) {
+      const members = all.filter(row => !row.topicOnly && topicWorker(row));
+      this.cards.setWheelhouse(teamOrder(members, this.answer?.owner_id), this.answer?.waiting_on_you, this);
+    }
     this.topicRoster?.painted(rows, cards);
     this.paintCreationArrival();
     this.note.textContent = this.topicRoster ? (rows.length || this.draft ? '' : 'No agents in this topic yet.')
@@ -795,6 +808,7 @@ export class TeamPage {
         this.color(id, dot.dataset.teamIdentityKind ?? 'agent');
       for (const name of AGENT_PALETTE) dot.classList.toggle(`agent-${name}`, name === color);
     }
+    this.cards?.wheelhouse?.paint();
   }
 
   button(row, action, words, onClick, cls = 'team-link') {

@@ -1,3 +1,4 @@
+import { wikiFactParts } from './wiki-fact-words.mjs';
 import { createTable } from './wiki-table-view.mjs';
 
 const tabs = ['What it is', 'Evidence', 'Sources', 'Notes'];
@@ -91,7 +92,9 @@ function appendEvidence(frame, view, items) {
     claim.append(frame.factWords(claimFact, 'wiki-table-fact'));
     const [words, tone] = strengthOf(fact);
     const status = frame.node('td');
-    status.append(frame.node('span', 'wiki-concept-strength', words));
+    const strength = frame.node('span', 'wiki-concept-strength');
+    strength.append(...wikiFactParts(frame.doc, words));
+    status.append(strength);
     status.firstElementChild.dataset.tone = tone;
     const source = frame.node('td', 'wiki-concept-source');
     if (fact.source) frame.card.addSources(source, [fact.source], false, fact.topic_id);

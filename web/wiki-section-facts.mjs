@@ -1,3 +1,5 @@
+import { factLabel, wikiFactControl, wikiFactParts } from './wiki-fact-words.mjs';
+
 const pinReads = new WeakMap();
 // A linked answer can change while the question and its discussion stay in place.
 const factKey = ({ thread_count, message_count, unread_count, answer, answer_options, ...fact }) => JSON.stringify(fact);
@@ -25,58 +27,40 @@ function wikiNameControl(frame, name, text) {
 function factNameParts(frame, fact) {
   const names = (fact.names ?? []).filter(name => name.page_id || frame.writing)
     .sort((a, b) => b.name.length - a.name.length);
-  if (!names.length) return null;
+  const tokens = wikiFactParts(frame.doc, fact.words, names.length > 0);
+  const text = factLabel(tokens);
+  let linked = tokens.some(part => part.tagName === 'A');
+  if (!names.length) return { parts: tokens, text, linked };
   const pattern = names.map(({ name }) => '(' + name.trim().split(/\s+/u).map(escapePattern).join('\\s+') + ')').join('|');
-  const matches = [...fact.words.matchAll(new RegExp('(?<![\\p{L}\\p{M}\\p{N}])(?:' + pattern +
-    ')(?![\\p{L}\\p{M}\\p{N}])', 'giu'))];
-  if (!matches.length) return null;
-  const parts = [], controls = [];
-  let start = 0;
-  let linked = false;
-  for (const match of matches) {
-    parts.push(fact.words.slice(start, match.index));
-    const name = names[match.slice(1).findIndex(part => part !== undefined)];
-    linked ||= Boolean(name.page_id);
-    const control = wikiNameControl(frame, name, match[0]);
-    controls.push(control);
-    parts.push(control);
-    start = match.index + match[0].length;
-  }
-  parts.push(fact.words.slice(start));
-  return { parts, controls, linked };
+  const namePattern = new RegExp('(?<![\\p{L}\\p{M}\\p{N}])(?:' + pattern + ')(?![\\p{L}\\p{M}\\p{N}])', 'giu');
+  const parts = tokens.flatMap(token => {
+    if (token.nodeType === 3) return token.textContent;
+    if (typeof token !== 'string') return token;
+    const pieces = [];
+    let start = 0;
+    for (const match of token.matchAll(namePattern)) {
+      pieces.push(token.slice(start, match.index));
+      const name = names[match.slice(1).findIndex(part => part !== undefined)];
+      linked ||= Boolean(name.page_id);
+      pieces.push(wikiNameControl(frame, name, match[0]));
+      start = match.index + match[0].length;
+    }
+    pieces.push(token.slice(start));
+    return pieces;
+  });
+  return { parts, text, linked };
 }
 
 export function wikiFactNames(frame, fact, opener, { className, end, prose }) {
-  let words = opener;
-  const marked = factNameParts(frame, fact);
-  if (marked) {
-    const { parts, controls, linked } = marked;
-    const line = frame.node('span', 'wiki-fact-words ' + className);
-    const actions = new Set([opener, ...controls]);
-    const firstWords = parts.findIndex(part => typeof part === 'string' && /[\p{L}\p{N}]/u.test(part));
-    opener.setAttribute('aria-label', prose && !linked ? fact.words : 'View fact: ' + fact.words);
-    if (firstWords < 0) {
-      opener.textContent = 'View fact';
-      parts.push(' ', opener);
-    } else {
-      opener.textContent = parts[firstWords].trim();
-      parts[firstWords] = [parts[firstWords].match(/^\s*/u)[0], opener, parts[firstWords].match(/\s*$/u)[0]];
-    }
-    line.append(...parts.flat());
-    line.onclick = event => {
-      // The offer action may remove its popup before this handler sees the click.
-      if (!event.composedPath().some(element => actions.has(element)) &&
-          frame.doc.getSelection()?.isCollapsed !== false) opener.click();
-    };
-    words = line;
-  }
-  if (end) words.append(frame.node('span', 'wiki-fact-period'));
+  const { parts, text, linked } = factNameParts(frame, fact);
+  const words = wikiFactControl(frame.doc, opener, parts, className, prose && !linked ? text : 'View fact: ' + text);
+  if (end && hasOpenEnd(text)) words.append(frame.node('span', 'wiki-fact-period'));
   const status = fact.validation_status;
   const label = status === 'disputed' ? 'Disputed' : status === 'unchecked' ? fact.unchecked?.trim() : '';
   if (label) {
     words.dataset.wikiValidation = status;
     opener.setAttribute('aria-description', label);
-    if (words === opener) opener.setAttribute('aria-label', fact.words);
+    if (words === opener) opener.setAttribute('aria-label', text);
     words.append(' ', frame.node('small', 'wiki-fact-status', label));
   }
   return words;
@@ -150,7 +134,7 @@ export function appendWikiSentences(frame, prose, facts,
         prose.insertBefore(paragraph, held);
       }
       words = frame.factWords(fact, 'wiki-prose-sentence',
-        () => pressableWords(frame, fact, 'wiki-prose-sentence'), hasOpenEnd(fact.words));
+        () => pressableWords(frame, fact, 'wiki-prose-sentence'), true);
       paragraph.append(words, ' ');
     }
     if (!inlineDiscussions || !frame.discussions) continue;
@@ -351,8 +335,8 @@ export function updateWikiFieldRows(frame, table, facts, { append, prepend, curs
 
 function figureButton(frame, fact, label, words) {
   const shown = { ...fact, words };
-  const marked = factNameParts(frame, shown);
-  const button = frame.card.factButton(shown);
+  const { parts, text } = factNameParts(frame, shown);
+  const button = frame.card.factOpener(shown);
   const value = frame.node('span', 'wiki-figure-value');
   const source = fact.source;
   const sourceName = source?.label?.trim() || (source && (sourceNames[source.kind] ?? source.ref));
@@ -362,11 +346,11 @@ function figureButton(frame, fact, label, words) {
   const from = frame.node('span', 'wiki-figure-source', review || sourceName || 'No source shown');
   from.id = 'wiki-figure-source-' + fact.fact_id;
   from.toggleAttribute('data-review', Boolean(review));
-  button.setAttribute('aria-label', label + ' ' + words);
+  button.setAttribute('aria-label', label + ' ' + text);
   button.setAttribute('aria-describedby', from.id);
   // The row uses display: contents. Picture pins land on the visible fact control.
   button.dataset.wikiPictureRow = fact.subject;
-  if (!marked) {
+  if (parts.every(part => typeof part === 'string')) {
     const name = frame.node('span', 'knowledge-small-caps wiki-figure-label', label);
     value.textContent = words;
     button.classList.add('wiki-figure-button');
@@ -379,7 +363,7 @@ function figureButton(frame, fact, label, words) {
   const figure = frame.node('div', 'wiki-figure-with-name');
   button.classList.add('knowledge-small-caps', 'wiki-figure-label', 'wiki-figure-name-fact');
   button.textContent = label;
-  value.append(...marked.parts);
+  value.append(...parts);
   figure.append(button, value, from);
   figure.addEventListener('click', event => {
     if (!event.target.closest('button, a, .wiki-fact-name-popover')) button.click();

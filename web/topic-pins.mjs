@@ -5,6 +5,7 @@ import { messageLink, pageLink, placeLink } from './links.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { formatWords } from './message-format.mjs';
 import { shownTime } from './times.mjs';
+import { pinTile } from './pin-tile.mjs';
 import { glyph } from './glyphs.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { paintByline } from './message-attribution.mjs';
@@ -255,11 +256,12 @@ export class TopicPins {
         item.removal || item.withdrawal || item.withheld || item.acts?.trashed) return [];
     const root = item.stack_position?.root_id ?? item.dossier?.root_id;
     if (!root) return [];
-    const choices = root === item.id ? [['dossier', 'Whole dossier'], ['cover', 'Cover card']] : [['message', 'Pin to top']];
+    if (root !== item.id) return this.directItems({ kind: 'message', id: item.id });
+    const choices = [['dossier', 'Whole dossier'], ['cover', 'Cover card'], ['message', 'This card']];
     return choices.map(([kind, title]) => {
       const pinned = this.rows.has(keyFor(item.id, kind));
-      const label = !pinned ? title : kind === 'message' ? 'Unpin' : 'Unpin ' + title.toLowerCase();
-      return { key: 'pin-' + kind, label, glyph: pinned ? 'unpin' : 'pin',
+      const label = pinned ? 'Unpin ' + title.toLowerCase() : title;
+      return { key: 'pin-' + kind, openingPin: true, label, glyph: pinned ? 'unpin' : 'pin',
         act: () => this.run(() => this.set({ id: item.id, kind }, !pinned)) };
     });
   }
@@ -295,10 +297,10 @@ export class TopicPins {
       if (pin.kind === 'page' && !pinned) this.workspacePages.delete(pin.id);
       const confirmed = await (this.started ? this.refresh() : this.start());
       if (!pinned && changed && this.current()) {
-        // Moved sources and split/joined messages can remain in a reader's
-        // list, but Core no longer admits a new pin of the original kind.
+        // A message can be pinned before or after a split. Only dossier
+        // and cover pins require the original card to still be a root.
         const eligible = !original.moved && (original.kind === 'picture' || original.kind === 'page' ||
-          (original.kind === 'message') === (original.id !== original.root_id));
+          original.kind === 'message' || original.id === original.root_id);
         const undo = eligible ? () => this.run(() => this.set(pin, true)) : null;
         showDossierUndo(this.doc, 'Unpinned.', undo, undefined, 'Undo');
       }
@@ -323,9 +325,8 @@ export class TopicPins {
     host.dataset.kind = pin.kind;
     const line = this.node('div', 'topic-pin-line');
     const open = row.button = this.button('', () => this.toggle(row));
-    open.className = 'topic-pin-open';
-    const icon = this.node('span', 'topic-pin-icon');
-    icon.setAttribute('aria-hidden', 'true');
+    const { icon, title } = pinTile(this.doc, open);
+    row.title = title;
     const symbol = { picture: 'image', message: 'conversation', page: 'draft' }[pin.kind] ?? 'dossier-closed';
     if (pin.kind === 'picture') {
       row.thumb = this.node('span', 'topic-pin-thumbnail');
@@ -339,10 +340,6 @@ export class TopicPins {
     } else icon.append(glyph(symbol, this.doc));
     row.unread = this.node('span', 'topic-pin-unread');
     icon.append(row.unread);
-    row.title = this.node('span', 'topic-pin-title');
-    const name = this.node('span', 'topic-pin-name');
-    name.append(row.title);
-    open.append(icon, name);
     open.onkeydown = event => {
       if (event.key !== 'Delete' || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
