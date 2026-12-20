@@ -1,6 +1,6 @@
 // A grid is part of the one Markdown field. The mapped cells still own their
 // inline content. Only a structural edit serializes the table as a whole.
-import { caretRangeOf, inheritSourceSpan, markSourceDecoration, parseBlocks, sourceSpan } from './message-format.mjs';
+import { caretRangeOf, inheritSourceSpan, markSourceDecoration, paintEdges, parseBlocks, sourceSpan } from './message-format.mjs';
 import { insertColumn, insertRow, parseTable, serializeTable, setCell } from './pipe-table.mjs';
 
 function rewrite(body, span, table, row, col) {
@@ -67,8 +67,12 @@ export function renderedTables(field, locked, signal) {
     next.node.setAttribute('data-editing', '');
     const { port } = next.grid;
     const bounds = port.getBoundingClientRect(), box = next.node.getBoundingClientRect();
-    if (box.left < bounds.left) port.scrollLeft -= bounds.left - box.left + 24;
-    else if (box.right > bounds.right) port.scrollLeft += box.right - bounds.right + 24;
+    // Leave room for the fade without scrolling either edge of a wide
+    // cell out of view. The browser's scroll event can follow the key paint.
+    const inset = Math.max(0, Math.min(56, (bounds.width - box.width) / 2));
+    if (box.left < bounds.left + inset) port.scrollLeft -= bounds.left + inset - box.left;
+    else if (box.right > bounds.right - inset) port.scrollLeft += box.right - bounds.right + inset;
+    paintEdges(port);
   }
 
   function locate({ start, end, implicit }) {

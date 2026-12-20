@@ -869,7 +869,7 @@ function el(doc, tag, className, children = [], span = null) {
 // phone, which hides scrollbars, shows that a table goes on. It is repainted
 // when the box scrolls and when it or what it holds changes size.
 let sizes = null;
-function paintEdges(box) {
+export function paintEdges(box) {
   const more = box.scrollWidth - box.clientWidth;
   box.classList.toggle('md-more-left', more > 1 && box.scrollLeft > 1);
   box.classList.toggle('md-more-right', more > 1 && box.scrollLeft < more - 1);

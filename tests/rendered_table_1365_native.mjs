@@ -113,6 +113,56 @@ try {
       await active(1, 0);
       await field.evaluate(el => el.scrollIntoView({block: 'center', inline: 'nearest'}));
       await page.screenshot({ path: join(output, key + '-wrap.png'), animations: 'disabled' });
+      // Check the flags during the native key event itself. Waiting for the
+      // resulting scroll event misses a stale mask on the first paint.
+      const checkEdges = async (left, right) => {
+        const state = await port.evaluate(el => {
+          const css = getComputedStyle(el);
+          return [el.classList.contains('md-more-left'), el.classList.contains('md-more-right'),
+            (css.maskImage || css.webkitMaskImage).includes('linear-gradient')];
+        });
+        assert.deepEqual(state, [left, right, left || right]);
+      };
+      await checkEdges(false, true);
+      await field.evaluate(el => {
+        const samples = [];
+        el.addEventListener('keydown', function observeTab(event) {
+          if (event.key !== 'Tab') return;
+          const wrap = el.querySelector('.md-table-wrap');
+          const x = wrap.scrollLeft, max = wrap.scrollWidth - wrap.clientWidth;
+          samples.push([x > 1, x < max - 1, wrap.classList.contains('md-more-left'),
+            wrap.classList.contains('md-more-right')]);
+          if (samples.length === 14) el.removeEventListener('keydown', observeTab);
+        });
+        el.edgeSamples = samples;
+      });
+      for (let col = 1; col < 8; col++) {
+        await keys.press('Tab');
+        await active(1, col);
+      }
+      await checkEdges(true, false);
+      for (let col = 6; col >= 3; col--) await keys.press('Shift+Tab');
+      await active(1, 3);
+      // Scroll independently of selection, including back from the right
+      // end. Both edges must fade when the viewport is between columns.
+      const scrollTo = fraction => port.evaluate(async (el, fraction) => {
+        el.scrollLeft = fraction * (el.scrollWidth - el.clientWidth);
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      }, fraction);
+      await scrollTo(1);
+      await checkEdges(true, false);
+      await scrollTo(0.5);
+      await checkEdges(true, true);
+      await field.evaluate(el => el.scrollIntoView({block: 'center', inline: 'nearest'}));
+      await page.screenshot({ path: join(output, key + '-middle.png'), animations: 'disabled' });
+      await scrollTo(0);
+      await checkEdges(false, true);
+      for (let col = 2; col >= 0; col--) await keys.press('Shift+Tab');
+      await active(1, 0);
+      const samples = await field.evaluate(el => el.edgeSamples);
+      assert.equal(samples.length, 14);
+      for (const [left, right, fadedLeft, fadedRight] of samples)
+        assert.deepEqual([fadedLeft, fadedRight], [left, right], 'painted edges must match scroll position on Tab');
       await keys.press('Tab');
       await active(1, 1);
       await keys.press('Shift+Tab');
@@ -160,6 +210,7 @@ try {
       assert.equal((await table()).rows[3][8], 'Map | compass');
       await record();
       assert.ok(await port.evaluate(el => el.scrollLeft > 0));
+      await checkEdges(true, false);
       await page.screenshot({ path: join(output, key + '-scrolled.png'), animations: 'disabled' });
       await press(button('Add row'));
       await active(4, 0);
@@ -214,6 +265,8 @@ try {
         const blank = heading + '\n| --- | --- |';
         await keys.insertText(blank);
         await select(blank.length);
+        assert.ok(await port.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        await checkEdges(false, false);
         await keys.type('!');
         assert.deepEqual(parseTable(await value()).rows,
           heading.includes('Name') ? [['Name', 'Miles!']] : [['!', '']]);
