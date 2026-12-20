@@ -457,15 +457,15 @@ export class EditorRegistry {
     let row = await this.journal.own(key);
     if (!row && context.kind === 'reply' && this.journal.resumeInterruptedSend)
       row = await this.journal.resumeInterruptedSend(key);
-    if (!row && this.journal.resumeUnsaved) row = await this.journal.resumeUnsaved(key);
-    if (row && (row.scope !== JSON.stringify([context.instanceId, context.actor]) || row.editorKey !== key ||
-        row.snapshot?.context?.instanceId !== context.instanceId || row.snapshot.context.actor !== context.actor ||
-        editorKey(row.snapshot.context) !== key || row.snapshot.key !== key)) throw Error('Recovery identity does not match this actor and source.');
     const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0,
       ...(context.kind === 'reply' ? { generation: crypto.randomUUID() } : {}) }) };
     const through = this.pages.get(key)?.reply_through;
     if (this.bootstrap.actor_kind === 'human' && context.kind === 'reply' && ['message', 'topic'].includes(context.sourceRef.kind) &&
         Number.isSafeInteger(through)) initial.reply_through = through;
+    if (!row && this.journal.resumeUnsaved) row = await this.journal.resumeUnsaved(key, initial);
+    if (row && (row.scope !== JSON.stringify([context.instanceId, context.actor]) || row.editorKey !== key ||
+        row.snapshot?.context?.instanceId !== context.instanceId || row.snapshot.context.actor !== context.actor ||
+        editorKey(row.snapshot.context) !== key || row.snapshot.key !== key)) throw Error('Recovery identity does not match this actor and source.');
     const editor = row ? restoreEditor(context, initial, row.snapshot) : new Editor(context, initial);
     editor.observedReplyCommit = this.observedReplyCommit;
     let dossierWasPending = editor.dossierSendPending, savingRetry;

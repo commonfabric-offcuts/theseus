@@ -660,3 +660,38 @@ test('219 Notebook Reader follows the first saved reply and note from a second t
   assert.equal((await f.a.registry.refreshSharedReply(ref.id, f.reader)).updated, true);
   assert.equal(a.reply.draft.body, 'Later Notebook words');
 });
+
+test('219 upgrade moves a refused first save into the shared draft without replaying the refusal', async t => {
+  const { journalEnvironment } = await import('./fixtures/item_721_idb.mjs');
+  const { openJournal } = await import('../web/journal.mjs');
+  const f = await fixture(t), ref = { kind: 'topic', id: 't1' };
+  const a = await f.tab('first', ref), b = await f.tab('offline', ref);
+  a.editor.edit({ body: 'Friday at noon' });
+  assert.equal((await a.session.save()).status, 'committed');
+  b.editor.edit({ body: 'Friday at two' });
+  const { instanceId, actor } = b.editor.context;
+  const { rows, win } = journalEnvironment(t);
+  const previous = await openJournal({ instanceId, actor, win: { ...win, sessionStorage } });
+  const ticket = b.editor.saveTicket(crypto.randomUUID()), envelope = b.session.saveEnvelope(ticket);
+  const error = { code: 'REVISION_CONFLICT' };
+  const receipt = { recorded: true, kind: 'draft.save', instance_id: instanceId,
+    operation_id: ticket.operationId, status: 'rejected', error };
+  const older = previous.row({ ...b.session.snapshot(), conflict: { error, attempted: ticket.draft },
+    attempts: [{ ticket, envelope, receipt, dispatched: true }] });
+  rows.set(older.id, older);
+  previous.close();
+  await new Promise(resolve => setImmediate(resolve));
+  const journal = await openJournal({ instanceId, actor,
+    win: { ...win, sessionStorage, performance: { getEntriesByType: () => [{ type: 'reload' }] } } });
+  const registry = new EditorRegistry({ api: f.api, bootstrap: f.bootstrap, journal, saveDelayMs: 30000, maxSaveDelayMs: 60000 });
+  t.after(() => { registry.dispose(); journal.close(); });
+  const editor = (await registry.initializeInline({ id: 't1' })).editors.reply;
+  assert.equal(editor.draft.body, 'Friday at two');
+  assert.equal(editor.conflict, null);
+  const saved = await registry.sessionFor(editor).save();
+  assert.equal(saved.status, 'committed');
+  assert.notEqual(saved.operation_id, ticket.operationId);
+  assert.equal(editor.draft.id, a.editor.draft.id);
+  assert.equal((await f.state(ref)).draft.body, 'Friday at two');
+  assert.equal(f.writes.includes('message.send'), false);
+});

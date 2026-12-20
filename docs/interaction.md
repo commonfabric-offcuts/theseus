@@ -696,15 +696,14 @@ rule above. (`web/arrow-reach.mjs`)
   leaves the message where it was read to. The arrows reach such a control
   from the box: the box scrolls, and → goes to the link once it shows. A box
   that takes no focus is no such way in, so what it has scrolled out of sight
-  lies where it is drawn, and is scrolled toward: in a reply's review, with
-  versions taller than its box, ↓ from Keep both for now below scrolls the
-  versions toward the acknowledgement and Prepare this reply again, and ↑
-  then reaches them. From a control
+  lies where it is drawn. In a tall Check recovery dialog, ↓ from Close
+  scrolls toward the acknowledgement and Prepare this reply again. Then ↑
+  reaches them. From a control
   in a box that scrolls, the box scrolls toward the next one out of sight in
   it, and the focus scrolled out of the box meanwhile is where it went out, on
   the box's edge, never over what lies past it.
 - **A control pressed, not typed in.** A checkbox ("Mark it reached anyway"
-  in the reach box, the acknowledgement in a reply's review) holds no arrow,
+  in the reach box, the acknowledgement in Check recovery) holds no arrow,
   as a button holds none: each goes on to the control that way. A select (the
   agent a card's ask goes to) keeps ↑ and ↓, which choose among its options;
   ← and → go on along its line. A radio group and a slider keep their own.

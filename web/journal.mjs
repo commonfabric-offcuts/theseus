@@ -382,7 +382,7 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
       if (!box) return;
       const pending = otherWriters(box, writerId);
       if (pending.length === box.pending.length) return;
-      if (pending.length) store.put({ id, pending });
+      if (pending.length || box.retiredStamps?.length) store.put({ ...box, pending });
       else store.delete(id);
     });
   };
@@ -402,7 +402,7 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
           const id = boxId(row.editorKey);
           get(id, box => {
             if (!guard()) throw Error('The editor changed while keeping this text.');
-            const saved = store.put({ id, pending: [row, ...otherWriters(box, writerId)] });
+            const saved = store.put({ ...box, id, pending: [row, ...otherWriters(box, writerId)] });
             if (saved && putDone) saved.onsuccess = () => putDone();
             if (existing) store.delete(row.id);
           });
@@ -688,32 +688,99 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
   journal.previousWriter = previousWriter;
   const reloadWriter = win.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload' &&
     previousWriter !== writerId && /^[0-9a-f-]{36}$/.test(previousWriter ?? '') ? previousWriter : null;
-  // Never race an active tab or take a pending publication. On upgrade,
-  // this tab's previous writer may still hold its unsaved text at the old
-  // per-writer address. Only that same tab can move it on reload.
-  journal.resumeUnsaved = key => journal.enqueue(scopedKey(key), async () => {
-    const id = boxId(key);
-    const read = (get, done) => get(id, box => {
-      const pending = box?.pending ?? [];
-      const own = pending.find(row => row.writerId === reloadWriter);
-      if (own || !reloadWriter) return done(own ?? pending[0], box);
-      get(JSON.stringify([key, reloadWriter]), row => {
-        if (valid(row, key) && row.active === 1 && !row.superseded_by && plain(row.snapshot) &&
-            row.snapshot.localVersion > row.snapshot.ackVersion) return done(row, box, true);
-        done(pending[0], box);
-      });
+  // Older clients kept even ordinary autosaves under the writer's ID.
+  // A recorded private-save refusal settles only its own ticket. It says
+  // nothing about a later edit or a request still awaiting its receipt.
+  const unsaved = (row, key, initial) => {
+    if (!valid(row, key) || row.writerId === writerId || row.active !== 1 || row.superseded_by ||
+        !Number.isSafeInteger(row.saved_ms)) return null;
+    const s = row.snapshot, draft = s.draft;
+    if (!(s.localVersion > s.ackVersion) || typeof draft?.body !== 'string' || draft.attachments?.length ||
+        !Array.isArray(s.attempts)) return null;
+    if (initial && s.context.kind === 'reply') {
+      if (Number.isSafeInteger(draft.reply_through) && Number.isSafeInteger(initial.reply_through) &&
+          draft.reply_through !== initial.reply_through) return null;
+      if (draft.revision > 0 && (draft.id !== initial.id || draft.generation !== initial.generation)) return null;
+    }
+    const kind = s.context.kind === 'note' ? 'note.save' : 'draft.save';
+    const attempts = s.attempts.filter(entry => {
+      const { ticket, envelope, receipt } = entry ?? {};
+      return !(ticket?.key === key && !entry.detached && envelope?.kind === kind &&
+        typeof ticket.operationId === 'string' && ticket.operationId === envelope.operation_id &&
+        receipt?.recorded === true && receipt.instance_id === instanceId && receipt.kind === kind &&
+        receipt.operation_id === ticket.operationId && receipt.status === 'rejected' &&
+        receipt.error?.code === 'REVISION_CONFLICT');
     });
-    const saved = await transact('readonly', (_store, finish, get) => read(get, row => finish(row)));
-    if (!valid(saved, key) || saved.active !== 1 || saved.superseded_by || !plain(saved.snapshot) ||
-        !(saved.snapshot.localVersion > saved.snapshot.ackVersion) || saved.writerId === writerId) return null;
+    const conflict = s.conflict;
+    if (conflict) {
+      const refused = attempts.length < s.attempts.length;
+      if (conflict.error && conflict.error.code !== 'REVISION_CONFLICT') return null;
+      if (!refused && !conflict.remote) return null;
+    }
+    const snapshot = { ...s, attempts, conflict: null };
+    if (!plain(snapshot)) return null;
+    return { ...snapshot, attempts: attempts.filter(entry => !entry.receipt), submissions: [] };
+  };
+  journal.resumeUnsaved = (key, initial) => journal.enqueue(scopedKey(key), async () => {
+    const id = boxId(key);
+    // Look up just this editor's writer IDs. File bytes use three-part
+    // keys and must never be loaded here. The separate, deferred recovery
+    // catalogue can still be slow or unavailable without blocking typing.
+    const candidates = await transact('readonly', (store, finish, get) => {
+      const rows = [];
+      const add = (row, legacy) => {
+        if (!unsaved(row, key, initial)) return;
+        const { id, writerId, stamp, saved_ms } = row;
+        rows.push({ id, writerId, stamp, saved_ms, legacy });
+      };
+      get(id, box => {
+        for (const row of box?.pending ?? []) add(row, false);
+        store.index('editorKey').getAllKeys(key).onsuccess = event => {
+          for (const address of event.target.result) {
+            let parts;
+            try { parts = JSON.parse(address); } catch { continue; }
+            if (!Array.isArray(parts) || parts.length !== 2 || parts[0] !== key) continue;
+            get(address, row => {
+              if (!box?.retiredStamps?.includes(row?.stamp)) add(row, true);
+            });
+          }
+        };
+      });
+      finish(rows);
+    });
+    // Prefer this tab on reload. On fresh navigation take the newest
+    // available writing. Recheck both ownership and stamp at transfer.
+    const available = [];
+    for (const candidate of candidates) if (await free(candidate.writerId)) available.push(candidate);
+    available.sort((a, b) => b.saved_ms - a.saved_ms);
+    const saved = available.find(row => row.writerId === reloadWriter) ?? available[0];
+    if (!saved) return null;
+    const { legacy } = saved;
     return borrow(saved.writerId, granted => {
       if (!granted || !held.has(writerId)) return null;
-      return transact('readwrite', (store, finish, get) => read(get, (current, box, legacy) => {
-        if (current?.stamp !== saved.stamp || current.id !== saved.id) return;
-        const resumed = { ...saved, id: journal.id(key), writerId, stamp: crypto.randomUUID() };
-        store.put({ id, pending: [resumed, ...otherWriters(box, saved.writerId)] });
-        if (legacy) store.delete(saved.id);
-        finish(resumed);
+      return transact('readwrite', (store, finish, get) => get(id, currentBox => {
+        if (currentBox?.pending.some(row => row.writerId === writerId)) return;
+        const take = current => {
+          if (current?.stamp !== saved.stamp || current.id !== saved.id ||
+              legacy && currentBox?.retiredStamps?.includes(current.stamp)) return;
+          const snapshot = unsaved(current, key, initial);
+          if (!snapshot) return;
+          const resumed = { ...current, snapshot, id: journal.id(key), writerId, stamp: crypto.randomUUID() };
+          const next = { ...currentBox, id, pending: [resumed, ...otherWriters(currentBox, saved.writerId)] };
+          // Keep older, unowned copies from resurfacing on the next open.
+          // Only these exact stamps lose priority. An active tab or a
+          // subsequent edit by an older client remains independent.
+          const older = available.filter(row => row !== saved && row.legacy && row.saved_ms <= saved.saved_ms);
+          if (older.length) next.retiredStamps = [...(currentBox?.retiredStamps ?? []), ...older.map(row => row.stamp)];
+          store.put(next);
+          if (legacy) store.delete(saved.id);
+          finish(resumed);
+        };
+        get(journal.id(key), own => {
+          if (own) return;
+          if (legacy) get(saved.id, take);
+          else take(currentBox?.pending.find(row => row.id === saved.id));
+        });
       }));
     });
   });

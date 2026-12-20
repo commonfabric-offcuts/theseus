@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { journalEnvironment } from './fixtures/item_721_idb.mjs';
 import assert from 'node:assert/strict';
 
 // Item 67: another tab asks whether a saved copy's writer is still open by
@@ -146,10 +147,7 @@ test('the signed-out writer can reopen its journal only in the same confirmed ac
 });
 
 test('1402 a reload can resume only its own interrupted send, without taking an open tab or a plain draft', async t => {
-  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), rows = new Map(), hints = new Map();
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: fakeLocks() } });
-  globalThis.indexedDB = rowDatabase(rows);
-  t.after(() => { Object.defineProperty(globalThis, 'navigator', saved); delete globalThis.indexedDB; });
+  const { rows } = journalEnvironment(t), hints = new Map();
   const { openJournal } = await import('../web/journal.mjs'), { editorKey } = await import('../web/editor.mjs');
   const tab = async (storage, type) => {
     const win = { ...fakeWindow(), performance: { getEntriesByType: () => [{ type }] },
@@ -298,10 +296,7 @@ for (const [cut, picture] of [['prepared', false], ['prepared', true], ['busy', 
 }
 
 test('219 one unsaved box survives reload, late saves, and actor switches without taking an active writer', async t => {
-  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), rows = new Map();
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: fakeLocks() } });
-  globalThis.indexedDB = rowDatabase(rows);
-  t.after(() => { Object.defineProperty(globalThis, 'navigator', saved); delete globalThis.indexedDB; });
+  const { rows } = journalEnvironment(t);
   const { openJournal } = await import('../web/journal.mjs'), { Editor } = await import('../web/editor.mjs');
   const scope = { instanceId: 'i1', actor: 'person' };
   const tab = async (actor = scope.actor) => {
@@ -346,4 +341,93 @@ test('219 one unsaved box survives reload, late saves, and actor switches withou
     await reload.save({ ...restored.snapshot, ackVersion: restored.snapshot.localVersion });
   }
   assert.equal([...rows.values()].filter(row => row.pending).length, 0);
+});
+
+for (const kind of ['reply', 'note']) {
+  test('219 upgrade reloads a refused ' + kind + ' as local writing, keeping only unresolved save IDs', async t => {
+    const { rows } = journalEnvironment(t);
+    const { openJournal } = await import('../web/journal.mjs'), { Editor, restoreEditor } = await import('../web/editor.mjs');
+    const scope = { instanceId: 'i1', actor: 'person' };
+    const context = { ...scope, kind, sourceRef: { kind: 'message', id: 'm1' }, topicId: 't1' };
+    const tab = async type => {
+      const win = { ...fakeWindow(), sessionStorage, performance: { getEntriesByType: () => [{ type }] } };
+      const journal = await openJournal({ ...scope, win });
+      t.after(() => journal.close());
+      return journal;
+    };
+    const first = await tab('navigate');
+    const initial = { id: 'shared', revision: 1, generation: 'g', body: 'Friday at noon', reply_through: 7 };
+    const editor = new Editor(context, { id: 'provisional', generation: 'local', revision: 0, reply_through: 7 });
+    if (kind === 'reply') editor.uploadState = { format: 2, client_cycle_id: editor.clientCycleId,
+      entries: [], revision: 0, submission_links: {} };
+    editor.edit({ body: 'Friday at two' });
+    const attempt = operation_id => ({ ticket: editor.saveTicket(operation_id), dispatched: true,
+      envelope: { kind: kind === 'note' ? 'note.save' : 'draft.save', operation_id } });
+    const refused = attempt('refused'), pending = attempt('unresolved');
+    const error = { code: 'REVISION_CONFLICT' };
+    refused.receipt = { ...refused.envelope, instance_id: scope.instanceId, recorded: true, status: 'rejected', error };
+    const old = first.row({ ...editor.snapshot(), activeAuthority: { authority_id: 'a', authority_epoch: 'e' },
+      attempts: [refused, pending], conflict: { error, attempted: refused.ticket.draft } });
+    rows.set(old.id, old);
+    first.close();
+    await new Promise(resolve => setImmediate(resolve));
+    const reload = await tab('reload');
+    assert.equal(reload.previousWriter, first.writerId);
+    assert.equal(await reload.resumeInterruptedSend(editor.key), null);
+    const restored = await reload.resumeUnsaved(editor.key, initial);
+    assert.equal(rows.has(old.id), false);
+    assert.deepEqual(restored.snapshot.attempts, [pending]);
+    const current = restoreEditor(context, initial, restored.snapshot);
+    assert.equal(current.draft.body, 'Friday at two');
+    assert.equal(current.conflict, null);
+    assert.ok(current.dirty);
+  });
+}
+
+test('219 fresh open takes only the latest available legacy text in the same reply cycle', async t => {
+  const { rows } = journalEnvironment(t);
+  const { openJournal } = await import('../web/journal.mjs'), { Editor } = await import('../web/editor.mjs');
+  const scope = { instanceId: 'i1', actor: 'person' };
+  const context = { ...scope, kind: 'reply', sourceRef: { kind: 'message', id: 'm1' }, topicId: 't1' };
+  const initial = { id: 'draft', revision: 2, generation: 'g', reply_through: 7 };
+  const editor = new Editor(context, { ...initial, revision: 1 });
+  const tab = async () => {
+    const journal = await openJournal({ ...scope, win: fakeWindow() });
+    t.after(() => journal.close());
+    return journal;
+  };
+  let ms = 0;
+  const legacy = async (body, change = () => {}, active = false) => {
+    const previous = await tab();
+    editor.edit({ body });
+    const row = previous.row({ ...editor.snapshot(), activeAuthority: { authority_id: 'a', authority_epoch: 'e' }, attempts: [] });
+    row.saved_ms = ++ms;
+    change(row.snapshot);
+    rows.set(row.id, row);
+    if (!active) previous.close();
+    return row;
+  };
+  const older = await legacy('Older offline writing');
+  const latest = await legacy('Flight moved to Tuesday', s => s.attempts.push({
+    ticket: editor.saveTicket('offline'), envelope: { kind: 'draft.save', operation_id: 'offline' }, dispatched: true }));
+  await legacy('Still open', undefined, true);
+  await legacy('New send', s => s.submissions.push({ status: 'prepared' }));
+  await legacy('File', s => s.draft.attachments = [{ id: 'photo' }]);
+  await legacy('Other cycle', s => s.draft.reply_through--);
+  await legacy('Old generation', s => s.draft.generation = 'previous');
+  await legacy('Other actor', s => s.context.actor = 'other');
+  await legacy('Different refusal', s => s.conflict = { error: { code: 'OTHER_ERROR' } });
+  await legacy('Already saved', s => s.ackVersion = s.localVersion);
+  await new Promise(resolve => setImmediate(resolve));
+  const fresh = await tab();
+  assert.equal(fresh.previousWriter, null);
+  const restored = await fresh.resumeUnsaved(editor.key, initial);
+  assert.equal(restored.snapshot.draft.body, 'Flight moved to Tuesday');
+  assert.deepEqual(restored.snapshot.attempts, latest.snapshot.attempts);
+  assert.equal(rows.has(latest.id), false);
+  assert.equal(rows.has(older.id), true);
+  await fresh.save({ ...restored.snapshot, attempts: [], ackVersion: restored.snapshot.localVersion });
+  fresh.close();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(await (await tab()).resumeUnsaved(editor.key, initial), null, 'older text cannot replace the accepted save');
 });
