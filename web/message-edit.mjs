@@ -111,6 +111,8 @@ export class MessageEdit {
       };
       const mac = onMac();
       this.marks = markTools({field, tools: this.tools, node, control, mac});
+      this.toolbar = node('div', 'message-edit-toolbar');
+      this.toolbar.append(this.tools, this.marks.form);
       this.undo = historyTool('undo', 'Undo', mac ? '⌘Z' : 'Ctrl+Z');
       this.redo = historyTool('redo', 'Redo', mac ? '⇧⌘Z' : 'Ctrl+Shift+Z');
       const input = new WritingInput({ field });
@@ -194,6 +196,7 @@ export class MessageEdit {
     if (cardMembers) this.save.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
     this.save.onclick = () => { beforeSave(this.field); return writing.save(); };
     const feedback = node('div', 'message-edit-feedback');
+    if (this.marks) feedback.append(this.marks.error);
     feedback.append(this.status, this.here, this.retry);
     const actions = node('div', 'message-edit-actions');
     if (cardMembers) {
@@ -209,7 +212,7 @@ export class MessageEdit {
       this.field.addEventListener('paste', event => pasteImages(event, files => writing.images.add(files)), true);
       listenForFileDrop(this.field, () => writing.images.current, files => writing.images.add(files));
     }
-    host.replaceChildren(...(this.tools ? [this.tools, this.marks.form, this.body] : [this.field]),
+    host.replaceChildren(...(this.tools ? [this.toolbar, this.body] : [this.field]),
       ...(this.chips ? [this.chips] : []), this.askLine, this.conflictBox, this.bar);
     this.ended = false;
     writing.changed = () => this.paint();
@@ -217,6 +220,7 @@ export class MessageEdit {
   }
   dispose() {
     this.cancelReveal?.();
+    this.marks?.dispose();
     this.mentions?.dispose();
     this.field.dispose?.();
   }

@@ -1,3 +1,4 @@
+import { rangeOf } from './message-format.mjs';
 import { glyph } from './glyphs.mjs';
 import { commandLetter } from './writing-input.mjs';
 import { markSelection, toggleMark } from './inline-marks.mjs';
@@ -25,17 +26,30 @@ export function markTools({field, tools, node, control, mac}) {
   apply.type = 'submit';
   const cancel = control('Cancel', 'cancel-link');
   cancel.setAttribute('aria-label', 'Cancel link');
-  const error = node('span');
+  const error = node('span', 'message-edit-link-error');
+  error.id = 'card-link-error';
+  address.setAttribute('aria-describedby', error.id);
   error.setAttribute('role', 'alert');
   // WebKit can blur to the card before dispatching a button's click.
   apply.onmousedown = cancel.onmousedown = event => event.preventDefault();
-  form.append(address, apply, cancel, error);
+  form.append(address, apply, cancel);
+  function clearError() {
+    error.textContent = '';
+    address.removeAttribute('aria-invalid');
+  }
+  address.oninput = clearError;
 
   // The browser selection leaves the drawing while entering the URL.
   // Retain only the original source selection, and abandon it on a new draft.
+  const view = field.ownerDocument.defaultView;
+  const highlights = view?.CSS?.highlights;
+  const label = 'edit-link-label';
   let pending;
   function close(refocus) {
+    if (!pending) return;
+    if (pending.highlight && highlights.get(label) === pending.highlight) highlights.delete(label);
     pending = null;
+    clearError();
     buttons.get('link').setAttribute('aria-expanded', 'false');
     form.hidden = true;
     if (refocus) field.focus({preventScroll: true});
@@ -43,20 +57,32 @@ export function markTools({field, tools, node, control, mac}) {
   cancel.onclick = () => close(true);
   form.onkeydown = event => {
     if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' || commandLetter(event, 'k', mac)) {
       event.preventDefault();
       close(true);
     }
     event.stopPropagation();
   };
   form.addEventListener('focusout', event => {
-    if (!form.contains(event.relatedTarget)) close(false);
+    if (!pending || form.contains(event.relatedTarget)) return;
+    close(false);
+    // A press on the card background can focus the card itself. Wait for
+    // that focus change to finish and leave other controls alone.
+    const doc = field.ownerDocument, card = field.closest('.message-card');
+    if (!event.relatedTarget || event.relatedTarget === card) {
+      view.requestAnimationFrame(() => {
+        if (field.isConnected && !locked() && (doc.activeElement === card || doc.activeElement === doc.body)) {
+          field.focus({preventScroll: true});
+        }
+      });
+    }
   });
   form.onsubmit = event => {
     event.preventDefault();
     if (!pending || locked() || field.value !== pending.body) return close(false);
     const edit = toggleMark(pending.body, pending.range, 'link', address.value);
     if (!edit) {
+      address.setAttribute('aria-invalid', 'true');
       error.textContent = 'Enter a valid link address.';
       address.focus();
       return;
@@ -72,7 +98,16 @@ export function markTools({field, tools, node, control, mac}) {
     if (!range.can(kind)) return;
     if (kind === 'link' && !range.active.has('link')) {
       pending = {body: field.value, range};
-      address.value = error.textContent = '';
+      // Keep the selected words visible when focus leaves the drawing.
+      // A CSS highlight leaves the renderer's mapped text nodes intact.
+      if (highlights) {
+        const words = rangeOf(field, range.start, range.end, {includeDelimiters: false});
+        if (words) {
+          pending.highlight = new view.Highlight(words);
+          highlights.set(label, pending.highlight);
+        }
+      }
+      address.value = '';
       buttons.get('link').setAttribute('aria-expanded', 'true');
       form.hidden = false;
       address.focus();
@@ -128,5 +163,5 @@ export function markTools({field, tools, node, control, mac}) {
     if (command) run(command);
   });
   for (const type of ['select', 'compositionstart', 'compositionend']) field.addEventListener(type, paint);
-  return {form, paint};
+  return {form, error, paint, dispose: () => close(false)};
 }

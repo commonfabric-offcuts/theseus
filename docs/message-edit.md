@@ -771,8 +771,10 @@ replaces more than the selected text.
 
 In a card, select words and press Bold, Italic, Link or Inline code
 (Cmd-B, Cmd-I, Cmd-K or Cmd-E, with Ctrl on other platforms). Enter a
-link address and press Return to apply it. Escape, a second press on
-Link or clicking away dismisses the form without changing the words.
+link address in place of the toolbar and press Return to apply it.
+The selected label stays shaded. An invalid address shows a warning in
+the status line until the address changes. Escape, Cancel, a second
+Cmd-K or clicking away dismisses the form without changing the words.
 Press a named link to select it as a unit. Arrows step over it.
 Choose Link again to keep the label and remove its address.
 

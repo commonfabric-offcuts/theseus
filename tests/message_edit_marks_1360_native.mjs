@@ -76,7 +76,7 @@ try {
       };
       const command = key => page.keyboard.press('Meta+' + key);
       const bold = button('Bold'), italic = button('Italic'), code = button('Inline code');
-      const link = card.locator('.message-edit-tools').getByRole('button', {name: 'Link', exact: true});
+      const link = card.locator('.message-edit-tools [data-act=link]');
       const active = async (tool, on) => assert.equal(await tool.getAttribute('aria-pressed'), String(on));
       await select(5, 10);
       if (before) {
@@ -201,26 +201,61 @@ try {
         assert.ok(await undo.isDisabled());
       }
       const address = card.getByRole('textbox', {name: 'Link address'});
-      for (const outside of [link, card.locator('.message-edit-status')]) {
-        await press(link);
+      const status = card.locator('.message-edit-status');
+      const warning = card.getByText('Enter a valid link address.');
+      const highlight = () => field.evaluate(() => {
+        const label = CSS.highlights.get('edit-link-label');
+        return label ? [...label][0].toString() : null;
+      });
+      const position = () => field.evaluate(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el.querySelector('.md-block'));
+        const {x, y, width, height} = range.getBoundingClientRect();
+        return {x, y, width, height};
+      });
+      const wordsBefore = await position(), toolsBefore = await card.locator('.message-edit-tools').boundingBox();
+      async function linkRow(stage) {
+        assert.deepEqual(await position(), wordsBefore);
+        assert.equal(await highlight(), 'lunch');
+        assert.ok(await link.isHidden());
         assert.equal(await link.getAttribute('aria-expanded'), 'true');
+        assert.ok(await address.evaluate(el => el === document.activeElement));
+        const row = await card.locator('.message-edit-link').boundingBox();
+        assert.equal(row.y, toolsBefore.y);
+        assert.equal(row.height, toolsBefore.height);
+        const boxes = await Promise.all([address, button('Apply'), button('Cancel link')].map(el => el.boundingBox()));
+        assert.ok(boxes.every((box, i) => box && box.x >= row.x && box.x + box.width <= row.x + row.width &&
+          box.y >= row.y && box.y + box.height <= row.y + row.height &&
+          (!i || box.x >= boxes[i-1].x + boxes[i-1].width) &&
+          (!phone || (box.height >= 44 && box.width >= 44))), JSON.stringify(boxes));
+        console.log(key, stage, JSON.stringify({wordsBefore, row, boxes}));
+        await shot(stage);
+      }
+      for (const dismiss of [() => command('k'), () => press(button('Cancel link')),
+        () => press(status), () => address.press('Escape')]) {
+        await press(link);
         await address.fill('https://example.org/partial');
-        await press(outside);
+        await dismiss();
         await address.waitFor({state: 'hidden'});
         assert.equal(await link.getAttribute('aria-expanded'), 'false');
-        assert.ok(await undo.isDisabled());
+        assert.equal(await highlight(), null);
+        assert.ok(await link.isVisible() && await undo.isDisabled());
         await check(original, 5, 10);
+        assert.deepEqual(await position(), wordsBefore);
+        await field.and(page.locator(':focus')).waitFor();
+        assert.equal(await page.evaluate(() => getSelection().toString()), 'lunch');
       }
-      await press(link);
-      await address.fill('https://example.org/schedule');
-      await address.press('Escape');
-      await check(original, 5, 10);
-      assert.ok(await undo.isDisabled());
+      await shot('form-before');
       await command('k');
+      await linkRow('form-open');
       await address.fill('invalid');
       await address.press('Enter');
-      await card.getByText('Enter a valid link address.').waitFor();
+      await warning.waitFor();
+      assert.ok(await status.isHidden());
+      await linkRow('form-error');
       await check(original, 5, 10);
+      await address.press('x');
+      assert.ok(await warning.isHidden() && await status.isVisible());
       await address.fill('https://example.org/schedule');
       await press(button('Apply'));
       const unit = '[lunch](https://example.org/schedule)', linked = original.replace('lunch', unit);
