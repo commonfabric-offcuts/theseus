@@ -259,8 +259,14 @@ its pencil and its topics, and then the next outcome, for the pointer and the
 keys alike. The outcome's Notebook pages and their pencil are on the outcome's
 own page.
 
-On a phone the outline is a drawer behind "☰ Outcomes". The button shows a
-count in the chosen Highlight colour when something waits on you, or a grey
+On a phone the outline is a drawer behind "☰ Outcomes". At 760 px or less it
+fills the screen. Close stays in the upper right as the list scrolls.
+Pressing it or Escape returns focus to the opener. Wider touch screens keep
+a narrow drawer with a backdrop that closes it when tapped. The drawer is
+opaque in both looks. Following a link closes the drawer at either width.
+
+The "☰ Outcomes" button shows a count in the chosen Highlight colour
+when something waits on you, or a grey
 dot when there is only New. The accessible name and drawer give both counts
 when present. The drawer opens on the row the keys or a tap chose last
 there. After a move begun elsewhere (back, forward, a link in the page, the

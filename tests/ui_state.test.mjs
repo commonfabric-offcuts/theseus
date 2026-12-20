@@ -304,9 +304,10 @@ test('Return never sends, including after deleting all quotes or opening a topic
   assert.equal(keyAction({ key: 'Enter', metaKey: true }, { context: 'note' }), 'save-note');
   assert.equal(keyAction({ key: 'Enter', metaKey: true, isComposing: true }, { context: 'reply' }), 'native');
   assert.equal(keyAction({ key: 'Enter' }, { context: 'reply', menuActive: true, quoteArmed: true }), 'native');
-  // Tony clarified that an inserted composer caret owns Return, even when
-  // the pointer happens to be over source text.
-  assert.equal(keyAction({ key: 'Enter' }, { context: 'reply', quoteArmed: true }), 'newline');
+  assert.equal(keyAction({ key: 'Enter' }, { context: 'reply', quoteArmed: true }), 'quote');
+  assert.equal(keyAction({ key: 'Enter', shiftKey: true }, { context: 'reply', quoteArmed: true }), 'newline');
+  assert.equal(keyAction({ key: 'Enter', ctrlKey: true }, { context: 'reply', quoteArmed: true }), 'newline');
+  assert.equal(keyAction({ key: 'Enter', altKey: true }, { context: 'reply', quoteArmed: true }), 'send-stay');
   assert.equal(keyAction({ key: 'Enter' }, { context: 'reader', quoteArmed: true }), 'quote');
 });
 

@@ -223,8 +223,11 @@ export class CardReplies {
         if (other !== row && other.clickOpened && !other.keepOpen && !other.p.hidden && !keepsReply(editor))
           await this.close(otherId, { focus: false });
       }
-      row.coverOnly = false;
-    } else if (coverOnly && row.p.hidden) row.coverOnly = true;
+    }
+    // Centering a dossier can reuse an editor prepared by a cover transfer.
+    // Expose that editor even when its host mounts without taking focus.
+    if (focus || keepOpen) row.coverOnly = false;
+    else if (coverOnly && row.p.hidden) row.coverOnly = true;
     if (this.closed.has(id)) return row.p;
     this.mount(() => { row.p.hidden = false; this.paint(); });
     if (recipientScope) {

@@ -416,6 +416,8 @@ class ImageWindow {
       act: () => control.click(),
     });
     this.menu = openMessageMenu({ anchor, label: 'Image', selectRow: false, items: [
+      ...(this.media ? this.owner.handles.picturePinItems?.({ attachment: this.media.attachment,
+        source_ref: this.media.source.source_ref, topic_id: this.media.source.topic_id }) ?? [] : []),
       ...(!this.ask.hidden ? [item(this.ask, this.ask.getAttribute('aria-label'), 'refresh')] : []),
       ...[this.copyImage, this.copyLink, this.download].map(action => ({ ...action, disabled: this.copy.disabled })),
       ...(!this.star.hidden ? [{ label: this.star.title, glyph: 'star', act: this.star.onclick }] : []),

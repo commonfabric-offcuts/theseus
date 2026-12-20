@@ -475,6 +475,11 @@ words opens Edit with the caret at the end, as do the pencil and More → Edit.
 More also offers Reply and Open in Reader on your own editable card.
 Other authors’ cards and cards you can no longer edit keep their body gestures.
 
+While editing, click or tap the byline or empty padding to resume typing at
+the end of the message. This also works in the Reader. Press in the text to
+place the caret there, or drag to select. Controls and images keep their own
+actions. The card cannot move the caret while the edit is saving.
+
 Edit is in the ⋯ menu of a message the person wrote themselves, on a feed card,
 a row of a reply stack (dossier) and in the Reader. Only people see it, and not
 when the topic can no longer be read or its outcome is reached (the outcome's
