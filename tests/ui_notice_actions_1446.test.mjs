@@ -76,7 +76,8 @@ test('the lit notice keeps its own menu and no floating bar until it leaves Noti
   section.append(card, group);
   let tools = 0;
   const menu = Object.assign(Object.create(MessageMenu.prototype), {
-    lit: card, item: () => ({ id: 'a' }), buttons: { more: doc.createElement('button') },
+    lit: card, item: () => ({ id: 'a' }),
+    buttons: { more: doc.createElement('button'), pin: doc.createElement('button') },
     bar: { hidden: false, style: {} }, paintCardTools() { tools++; }, cardToolState() {},
   });
   assert.equal(menu.bylineTools(card), group);
