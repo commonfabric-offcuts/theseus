@@ -252,8 +252,9 @@ export class TopicPins {
     this.pending.add(key);
     try {
       await writePin(this.send, this.topicId, pin, pinned);
-      const row = this.rows.get(key);
-      if (!pinned && row?.foldKey) this.remember(row, false);
+      // Menu actions can target overflow pins that were never drawn. The
+      // row can also disappear before the write is confirmed.
+      if (!pinned && !direct(pin)) this.remember(pin, false);
       if (!this.current()) return;
       await this.loading;
       if (pin.kind === 'page' && !pinned) this.workspacePages.delete(pin.id);
@@ -355,24 +356,28 @@ export class TopicPins {
     }
   }
 
+  foldKey({ kind, id }) {
+    const { instance_id, actor } = this.bootstrap;
+    return 'aim-next-pin-open:' + JSON.stringify([instance_id, actor, this.topicId, kind, id]);
+  }
+
   // Showing fewer rows hides their panels without changing the saved choice.
   // Read one key when the panel first becomes available, never on arrivals.
   restore(row) {
-    if (!row.foldKey) {
-      const { instance_id, actor } = this.bootstrap;
-      row.foldKey = 'aim-next-pin-open:' + JSON.stringify([instance_id, actor, this.topicId, row.pin.kind, row.pin.id]);
-      try { row.wantsOpen = this.doc.defaultView?.localStorage?.getItem(row.foldKey) === 'open'; }
+    if (row.wantsOpen === undefined) {
+      try { row.wantsOpen = this.doc.defaultView?.localStorage?.getItem(this.foldKey(row.pin)) === 'open'; }
       catch { row.wantsOpen = false; }
     }
     if (row.wantsOpen) void this.openPanel(row, 'background');
   }
 
-  remember(row, open) {
-    row.wantsOpen = open;
+  remember(pin, open) {
+    const row = this.rows.get(pinKey(pin));
+    if (row) row.wantsOpen = open;
     try {
       const storage = this.doc.defaultView?.localStorage;
-      if (open) storage?.setItem(row.foldKey, 'open');
-      else storage?.removeItem(row.foldKey);
+      if (open) storage?.setItem(this.foldKey(pin), 'open');
+      else storage?.removeItem(this.foldKey(pin));
     } catch { /* A denied or full store still allows in-page toggles. */ }
   }
 
@@ -410,12 +415,12 @@ export class TopicPins {
       if (pin.destination) await this.openTopic(pin.destination, pin.id, row.button);
       return;
     }
-    if (row.open) { this.remember(row, false); this.close(row); return; }
+    if (row.open) { this.remember(pin, false); this.close(row); return; }
     if (pin.kind === 'dossier' && this.center) {
       const centered = await this.center(pin.root_id, still);
       if (centered || !still() || row.open || row.pin.moved) return;
     }
-    this.remember(row, true);
+    this.remember(pin, true);
     await this.openPanel(row, 'foreground');
   }
 

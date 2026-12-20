@@ -421,13 +421,62 @@ test('only a committed unpin clears the saved choice for that pin', async t => {
   const [one, two] = pins.rows.values();
   await one.button.onclick();
   await two.button.onclick();
+  const otherKey = [...store.saved.keys()].at(-1);
   const send = pins.send;
   pins.send = async () => ({ status: 'rejected' });
   await assert.rejects(pins.unpin(one));
   assert.equal(store.saved.size, 2);
   pins.send = send;
   await pins.unpin(one);
-  assert.deepEqual([...store.saved.keys()], [two.foldKey]);
+  assert.deepEqual([...store.saved.keys()], [otherKey]);
+});
+
+test('unpinning an overflow cover from its dossier menu clears its choice before repinning', async t => {
+  const store = pinStore(), cover = source('six', { kind: 'cover' });
+  const records = [...Array.from({ length: 5 }, (_, i) => source(String(i))), cover];
+  const first = withPreferences(t, store, records).pins;
+  await first.start();
+  await first.more.onclick();
+  await [...first.rows.values()].at(-1).button.onclick();
+  await first.more.onclick();
+  assert.equal(store.saved.size, 1);
+  first.dispose();
+
+  const { pins, items } = withPreferences(t, store, records);
+  const menu = () => pins.menuItems({ id: cover.id, topic_id: topic, stack_position: { root_id: cover.id } })
+    .find(item => item.key === 'pin-cover');
+  const send = pins.send;
+  pins.send = (target, args) => {
+    if (args.pinned) items.set(cover.id, cover);
+    return send(target, args);
+  };
+  store.reads.length = 0;
+  await pins.start();
+  assert.equal(store.reads.length, 5);
+  assert.equal(menu().label, 'Unpin cover card');
+  await menu().act();
+  assert.equal(store.saved.size, 0);
+  assert.equal(menu().label, 'Cover card');
+  await menu().act();
+  assert.equal(store.reads.length, 5, 'the menu never reads a hidden preference');
+  await pins.more.onclick();
+  assert.equal([...pins.rows.values()].at(-1).button.getAttribute('aria-expanded'), 'false');
+});
+
+test('a confirmed unpin still clears its choice when the row disappeared before the receipt', async t => {
+  const store = pinStore(), { pins } = withPreferences(t, store, [source('gone')]);
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  let finish;
+  pins.send = () => new Promise(resolve => { finish = resolve; });
+  const pending = pins.unpin(row);
+  pins.current = () => false;
+  pins.dispose();
+  assert.equal(store.saved.size, 1);
+  finish({ status: 'committed' });
+  await pending;
+  assert.equal(store.saved.size, 0);
 });
 
 test('denied storage leaves native pin toggles usable in memory', async t => {
