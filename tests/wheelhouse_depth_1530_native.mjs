@@ -93,18 +93,19 @@ async function scene(width, look) {
       assert.equal(answer.status, 'committed', JSON.stringify(answer));
       return answer.result;
     };
-    const post = (topic_id, body, post_args = {}) => commit({ method: 'agent_message', sender: agent, topic_id, body,
+    const worker = 'fixture-planning-agent';
+    const post = (topic_id, body, post_args = {}, sender = agent) => commit({ method: 'agent_message', sender, member: sender === worker, topic_id, body,
       whole_topic: true, read: true, post_args: { divergence_reason: 'Separate trail report.', ...post_args } });
-    const ask = async (id, text) => (await post(id, text, { intent: 'ask', addressees: [actor],
+    const ask = async (id, text, sender) => (await post(id, text, { intent: 'ask', addressees: [actor],
       ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: actor, text, options: ['North', 'South'],
-        default: 'North', reason: null }] } })).message_id;
+        default: 'North', reason: null }] } }, sender)).message_id;
     const { message_id } = await post(topic, 'The bridge is open again.');
     const act = (kind, args) => commit({ method: 'stack_act', sender: agent, message_id, kind, args });
     await act('stack.name', { name: 'Footbridge' });
     await act('stack.cover', { nature: 'Build', sections: {
       how: '| Slot | Work |\n| --- | --- |\n| Now | Inspect the bridge. |\n| Next | Print the new map. |' } });
     const topicAsk = await ask(topic, 'Which trail should we mark first?');
-    const outcomeAsk = await ask('storm', 'Which lookout should get a weather station?');
+    const outcomeAsk = await ask('storm', 'Which lookout should get a weather station?', worker);
     const moves = [{ root_id: message_id, words: 'Rangers reopened the bridge.' }];
     await commit({ method: 'agent_pulse', sender: agent, topic_id: topic, args: { headline: 'The ridge is open.', moves } });
     await commit({ method: 'agent_outcome_pulse', sender: agent, args: { headline: 'The parks team has reopened the ridge.', moves } });
@@ -118,8 +119,10 @@ async function scene(width, look) {
         return animation;
       };
     }, look);
+    let team;
     await page.route('**/api/view*', async route => {
       const { name } = route.request().postDataJSON();
+      if (name === 'workspace_members' && team) await team;
       if (!['topic_pulse', 'outcome_pulse'].includes(name)) return route.continue();
       const response = await route.fetch(), body = await response.json();
       if (body.pulse) body.pulse.headline = 'The ridge is open. Rangers cleared the west approach, checked the new trail signs and inspected the north footbridge. ' +
@@ -206,6 +209,10 @@ async function scene(width, look) {
     };
     for (const [scope, id, askId] of [['topic', topic, topicAsk], ['outcome', conversation.topic_id, outcomeAsk]]) {
       const outcome = scope === 'outcome';
+      // The worker belongs to another topic. Deliver the team after the
+      // first card so its participant badges cannot rely on a lucky race.
+      let release;
+      if (!before && outcome) team = new Promise(resolve => { release = resolve; });
       await visit(id);
       if (before) {
         if (!outcome) await card.locator('.wh-summary').waitFor();
@@ -217,6 +224,15 @@ async function scene(width, look) {
         continue;
       }
       const waiting = card.locator('[data-ask="' + askId + '"]');
+      if (outcome) {
+        await waiting.waitFor();
+        const person = card.locator('.wh-person').filter({ hasText: worker });
+        assert.equal(await person.count(), 0);
+        release();
+        await person.locator('.wh-face.agent-pill').waitFor();
+        await waiting.locator('.wh-face.agent-pill').waitFor();
+        log.lateWorker = worker;
+      }
       await check(scope + '-default', outcome);
       await waiting.waitFor();
       if (outcome) assert.ok((await card.locator('.wh-tile').count()) > 0);

@@ -104,6 +104,28 @@ test('empty topic can expand before its first summary and can return to All clea
   assert.match(host.text, /All clear/);
 });
 
+test('a folded outcome with no headline names the Start action', async t => {
+  environment(t);
+  const { host, toggle } = await mounted({ outcome: true, empty: true });
+  await toggle();
+  const update = host.querySelector('.wh-update');
+  assert.match(update.text, /Start/);
+  assert.equal(update.getAttribute('aria-label'), 'Start summary');
+});
+
+test('a rich topic can wait for its dossier count without losing the card', async t => {
+  environment(t);
+  const { host, summary, toggle } = await mounted();
+  summary.options.feedRows = async () => null;
+  await toggle();
+  const count = host.querySelector('.wh-open-count');
+  assert.ok(count, host.text);
+  assert.equal(count.text, '');
+  summary.updateMap({ total: 2, more: 1 });
+  summary.updateMap(null);
+  assert.equal(count.text, ' · 3 open dossiers');
+});
+
 test('a superseded expansion cannot repaint the old host or remember an unseen card', async t => {
   const values = environment(t);
   let finish;

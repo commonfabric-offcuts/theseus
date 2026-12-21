@@ -154,7 +154,7 @@ function updateButton(doc, node, data, context) {
   button.type = 'button';
   button.dataset.whFocus = 'update';
   const pending = data.refresh?.pending;
-  const first = !context.workspaceId && !data.pulse;
+  const first = !context.rich && !data.pulse;
   const waiting = context.workspaceId ? 'Waiting for a Wheelhouse update' : 'Waiting for a topic summary';
   const label = pending ? waiting : first ? 'Start summary' : 'Update now';
   button.setAttribute('aria-label', label);
@@ -444,6 +444,7 @@ function cardFor(doc, data, context) {
   } else {
     updateMap = list => {
       // A bounded Moving page counts the quiet dossiers separately.
+      if (!list) return;
       const total = Array.isArray(list) ? dossierTiles(list).total : list.total + list.more;
       openCount.textContent = ' · ' + total + ' open dossier' + (total === 1 ? '' : 's');
     };

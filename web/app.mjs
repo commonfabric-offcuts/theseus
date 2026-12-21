@@ -4798,6 +4798,8 @@ function registerOneDossierWorkflow(view) {
   const topicSummary = new TopicWheelhouse(wheelOptions);
   const feedSummary = here.conversation ? new TopicWheelhouse({
     ...wheelOptions, topicId: undefined, workspaceId: topic.workspace_id, openDestination,
+    pill: id => participantPill(outcomeMembers?.find(person => person.actor_id === id)
+      ?? views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
     openDock: () => {
       if (panes.outline?.phone) shell.drawer?.open();
       panes.outline?.focus({ reading: true });
@@ -12262,7 +12264,7 @@ async function initialize() {
     shown: () => registry.current?.source?.source_ref?.kind === 'memory',
     hasConversation: () => here?.view !== null || here?.conversation === true,
     owners: { sections: (dirty, openingTrigger) => {
-      if (here.conversation && singleDossier?.wheelhouse?.visit?.feed) singleDossier.wheelhouse.refresh();
+      if (topic.kind === 'conversation' && singleDossier?.wheelhouse?.visit?.feed) singleDossier.wheelhouse.refresh();
       return outcomeScope.load(dirty, openingTrigger);
     }, conversation: loadConversation, marks: loadMarks,
       unread: loadUnread, read: loadReadState, shown: loadShownPage, wakes: () => wakeLights.load(),
@@ -12932,6 +12934,10 @@ function refreshMembers(memberApi = api, current = null) {
       }
       outcomeMembers = members;
       if (views?.participants) paintParticipants(topic, views.participants);
+      // An outcome worker may not be a Conversation participant. A pending
+      // pulse already reads the latest roster immediately before paint.
+      const wheel = topic.kind === 'conversation' && singleDossier?.wheelhouse;
+      if (wheel?.visit?.feed && !wheel.visit.pending) wheel.refresh();
       return true;
     })
     .finally(() => { membersRead = null; });
