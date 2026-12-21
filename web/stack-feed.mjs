@@ -2169,8 +2169,9 @@ export class StackFeed {
     if (!cover) return null;
     const rootId = positionOf(stack)?.root_id ?? stack.head.id;
     const result = { cover, topicId: stack.head.topic_id, rootId };
-    const namer = stackName(stack)?.by;
-    if (namer) result.namer = namer;
+    const naming = stackName(stack);
+    if (naming?.by) result.namer = naming.by;
+    if (naming?.text) result.dossierName = naming.text;
     if (stack.head.id === rootId && stack.head.whisper === true) result.privateRoot = true;
     return result;
   }

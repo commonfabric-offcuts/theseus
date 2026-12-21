@@ -2364,7 +2364,9 @@ function paintStack(section, stack, byId, context) {
   if (separate) unhead(head);
   const cover = state.apart.has(stack.id) ? null : dossierCover;
   const rootId = dossierOf(stack);
-  const coverContext = { viewer: state.viewer, nameOf, topicId: stack.head.topic_id, rootId, namer: cover && stackName(stack)?.by,
+  const naming = cover && stackName(stack);
+  const coverContext = { viewer: state.viewer, nameOf, topicId: stack.head.topic_id, rootId,
+    namer: naming?.by, dossierName: naming?.text,
     privateRoot: stack.head.id === rootId && stack.head.whisper === true };
   const key = coverKey(cover, coverContext);
   const coverRecord = hasDossierRecord(state, stack, cover);

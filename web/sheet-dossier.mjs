@@ -551,7 +551,7 @@ export class SheetDossier {
     const context = { viewer, topicId: item.topic_id, rootId, readOnly: true, nameOf: this.actorName ?? nameForId };
     const cover = item.id === rootId ? coverOf(item) : null;
     if (cover) card.append(coverSheet(doc, cover, {
-      ...context, waitActions: wait => this.coverWaitActions(wait, rootId),
+      ...context, dossierName: item.acts?.name?.text, waitActions: wait => this.coverWaitActions(wait, rootId),
     }));
     if (item.intent !== 'ask' || item.withdrawal) return;
 
