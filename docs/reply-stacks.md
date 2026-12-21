@@ -733,29 +733,31 @@ their acts.
   - Open (↓): the first message and the replies kept in view, with closed
     runs of read replies in between (Open dossier layout, below).
 
-  A stack whose replies are all read shows its latest reply and the reader's
-  starred replies when folded. A quiet agent dossier (below, 359) still begins as its header
-  alone. If it has new replies, those replies show whole with the latest
-  reply, and the chevron stays closed. Its first step opens it to latest
-  plus unread, and only ⌘Z right after takes it back there. A stack left at its header that is no longer
-  agents' alone (a reply to the person arrived, say) shows latest plus
-  unread (`levelOf`).
+  Under a closed chevron, every new reply and every Ask still waiting on
+  this reader shows whole, oldest first. This also applies under a cover,
+  under a quiet agent header and in the center dossier. A personal fold
+  stays saved and applies again when the reply no longer needs to show whole.
+  A read Ask stops qualifying when this reader answers or the sender withdraws
+  it, even if another reader still needs to answer.
 
-  New replies show whole under a folded dossier’s header. Reading them
-  clears their New and the header count. Replies that were unread or starred
-  when drawn stay in view while being
-  read or unstarred, so reading them or taking a star off them, here or on
-  another device, does not make them vanish under the reader: the keys and
-  the light stay on such a reply. Explicitly changing state, or coming back
-  to the page with a stack off screen, lets go of that snapshot.
+  Reading a new reply clears New and the header count. For a reply without a
+  pending Ask for this reader, the view holds its place for the visit. The
+  same holds for a star taken off here or on another device. The keys and
+  the light stay on the reply. Changing the stack's state explicitly or
+  returning to the page with the stack off screen releases those holds.
+
+  In the feed without a cover, the latest reply stays at the bottom. A quiet
+  dossier starts at its header alone and shows the latest reply alongside
+  any new or waiting replies. The chevron stays closed. With a cover, the
+  closed Record sits below the whole replies and previews the newest entry
+  still hidden. When all entries show, only the Record label is needed.
   A newer reply replaces the previous latest if that previous reply was
   already read and not starred. The reader's starred replies remain visible
   in their chronological places in latest plus unread, including after a
   reload; once the star is off, an older read reply hides again at the next
   change of the stack's state, on coming back, or after a reload.
-  This uses that reader's existing acts, never another reader's stars. Read asks do not
-  add an exception. An agent-only dossier's explicit header-only state is
-  unchanged; opening it to latest plus unread applies the same star rule.
+  This uses that reader's existing acts, never another reader's stars.
+  Opening an agent-only dossier to latest plus unread applies the same star rule.
   Coming back also returns off-screen fully open stacks to the partial view.
 
   During the fold-after-send trial, a confirmed reply from an open dossier
@@ -1160,10 +1162,10 @@ words gives its left edge at least 12 pixels of clearance. The page checks
 that clearance again when the byline changes or the header resizes.
 
 On the topic page, the first and latest cards shown whole in a dossier have
-no reading height cap. A long end card reads its full source when it comes
-into view. This includes the newest reply if it stays visible in a folded
-dossier. When a new reply takes the latest slot, the former latest card
-returns to its usual reading height.
+no reading height cap. The same applies to new and waiting replies kept whole
+under a closed chevron. A long card reads its full source when it comes into
+view. A former latest card returns to its usual reading height unless it
+still qualifies for the full view.
 
 The bar over a lit message shows Reply as its glyph, named Reply (Return).
 The bottom reaction row has Show all when the card cuts the message off,

@@ -19,6 +19,7 @@ Object.defineProperties(Element.prototype, {
   parentElement: { get() { return this.parent; } },
   style: { get() { return { setProperty() {}, removeProperty() {} }; } },
 });
+Element.prototype.hasAttribute = function(name) { return this.getAttribute(name) !== null; };
 Element.prototype.contains = function(node) { return node === this || [...this.descendants()].includes(node); };
 
 
@@ -220,12 +221,16 @@ test('468 an arrival updates the closed Record preview in place and opening land
  f.messages.set('m4',{...items[3],seq:6,sent_ms:1796400000006,body:'A new field note'});
  f.draw();
  assert.equal(section.querySelector('.stack-record-preview'),preview);
- assert.equal(preview.querySelector('.folded-words').textContent,'A new field note');
- assert.equal(preview.querySelector('.stack-record-time').dataset.ms,'1796400000006');
- assert.equal(preview.dataset.unread,'true');
+ assert.equal(f.cards.get('m4').hidden,false);
+ assert.equal(preview.querySelector('.folded-words').textContent,'Message 5');
+ assert.equal(preview.querySelector('.stack-record-time').dataset.ms,'1796400000005');
+ assert.equal(preview.dataset.unread,'false');
+ f.messages.set('m2',{...items[1],seq:7,sent_ms:1796400000007,body:'Latest read note'});
+ f.draw();
+ assert.equal(preview.querySelector('.folded-words').textContent,'Latest read note');
  assert.equal(focused.length,0,'an arrival does not navigate');
  button.onclick();
- assert.deepEqual(focused,['m4']);
+ assert.deepEqual(focused,['m2']);
  assert.equal(preview.hidden,true);
  assert.equal(drawn(f.list,'m4'),true);
 });
@@ -284,12 +289,16 @@ test('429 audit a first cover holds the older unread reply in view with the newe
  assert.equal(record.getAttribute('aria-expanded'), 'false');
  assert.equal(reading.hidden, false, 'the reader keeps the older visible reply');
  assert.notEqual(reading.dataset.folded, 'true');
- assert.equal(f.cards.get('m4').hidden, true, 'a whole reply below the viewport gets no hold');
+ assert.equal(f.cards.get('m4').hidden, false, 'even an offscreen unread reply stays whole under a first cover');
  assert.equal(f.cards.get('m5').hidden, true);
  record.onclick();
  assert.notEqual(reading.dataset.folded, 'true');
  record.onclick();
- assert.equal(reading.hidden, true, 'an explicit Record close releases the hold');
+ assert.equal(reading.hidden, false, 'an explicit Record close still shows unread replies');
+ f.read();
+ setLevel(f.state, f.state.stacks[0], 'folded');
+ f.draw();
+ assert.equal(reading.hidden, true, 'a fresh fold releases the read reply');
 });
 
 test('429 a first-cover repaint anchors a surviving reply when the old one is withdrawn', () => {
@@ -394,4 +403,153 @@ test('716 landing on a loaded reply opens its Record and leaves cover history av
   history.onclick();
   assert.deepEqual(reads, [{ message_id: 'm1' }]);
   await Promise.resolve();
+});
+
+const waiting = (...readers) => ({ state: 'waiting', waiting_on: readers });
+
+for (const mode of ['feed', 'quiet', 'center']) for (const covered of [false, true]) {
+  test(`1541 ${mode} folded replies, cover=${covered}, keep unread and waiting rows in order`, () => {
+    const items = Array.from({ length: 10 }, (_, i) => message(i + 1, i ? 'm1' : null));
+    if (covered) items[0].acts.cover = { stands: 'Ready to inspect.' };
+    items[1].acts.folded = true;
+    Object.assign(items[2], { intent: 'ask', question: waiting('else', 'reader'), acts: { folded: true } });
+    items[3].question = waiting('else');
+    items[4].question = waiting('reader');
+    items[5].question = waiting('reader');
+    items[5].withdrawal = { at_ms: 12 };
+    items[6].question = waiting('reader');
+    items[6].removal = { kind: 'retracted' };
+    items[7].dossier_layout_extra = true;
+    items[7].question = waiting('reader');
+    items[8].dossier_layout_extra = true;
+    const fresh = new Set(['m2', 'm5', 'm10']);
+    const f = fixture(items, [], {}, { headerUnread: item => fresh.has(item.id),
+      quiet: () => mode === 'quiet', singleDossierRoot: mode === 'center' ? 'm1' : undefined });
+    f.state.showCoordination = true;
+    if (mode === 'feed') f.state.levels.set('m1', 'folded');
+    if (mode === 'center') f.state.centerFolds.add('m1');
+    f.draw();
+    const section = f.state.sections.get('m1');
+    function check(ids) {
+      const rows = section.querySelector('.stack-replies').children.filter(node => node.dataset.id && !node.hidden);
+      assert.deepEqual(rows.map(node => node.dataset.id), ids);
+      for (const card of rows) assert.notEqual(card.dataset.folded, 'true', card.dataset.id);
+      for (const item of items.slice(1)) assert.equal(drawn(f.list, item.id), ids.includes(item.id), item.id);
+      assert.equal(section.querySelector('.stack-toggle').getAttribute('aria-expanded'), 'false');
+    }
+    check(['m2', 'm3', 'm5', 'm8', 'm10']);
+    if (covered && mode !== 'center') {
+      const record = section.querySelector('.stack-record-toggle');
+      assert.ok(section.children.indexOf(record) > section.children.indexOf(section.querySelector('.stack-replies')));
+      assert.equal(record.querySelector('.stack-record-preview').dataset.messageId, 'm9');
+    }
+    fresh.clear();
+    f.draw();
+    check(['m2', 'm3', 'm5', 'm8', 'm10']);
+    items[2].question = waiting('else');
+    items[4].question = { state: 'answered', waiting_on: [] };
+    items[7].withdrawal = { at_ms: 14 };
+    f.draw();
+    check(['m2', 'm10']);
+    setLevel(f.state, f.state.stacks[0], mode === 'quiet' ? 'head' : 'folded');
+    f.draw();
+    check(mode === 'feed' && !covered ? ['m10'] : []);
+    assert.equal(items[1].acts.folded, true, 'personal folds stay saved');
+  });
+}
+
+test('1541 an unread answer appears once and a fully visible Record keeps its disclosure', () => {
+  const items = [message(1, null, { author_id: 'reader', acts: { cover: { stands: 'Review.' } }, yours: { note: true } }),
+    message(2, 'm1', { author_kind: 'agent', reply_to_author: 'reader' })];
+  const f = fixture(items, [], {}, { headerUnread: item => item.id === 'm2' });
+  f.state.levels.set('m1', 'folded');
+  f.draw();
+  const section = f.state.sections.get('m1'), button = section.querySelector('.stack-record-toggle');
+  assert.equal(f.cards.get('m2').hidden, false);
+  assert.equal(section.querySelector('.stack-answer-pair'), null);
+  assert.equal(button.querySelector('.stack-record-preview').hidden, true);
+  assert.equal(button.querySelector('.stack-record-label').hidden, false);
+  for (let i = 0; i < 2; ++i) {
+    button.onclick();
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    button.onclick();
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    assert.equal(f.cards.get('m2').hidden, false);
+  }
+});
+
+test('1541 an arrival cannot archive a read ask waiting on this reader', () => {
+  const items = sample();
+  items[1].question = waiting('reader');
+  items[1].acts.folded = true;
+  items[3].author_id = 'reader';
+  const arrivals = new Set(['m5']);
+  const f = fixture(items, [], {}, { headerUnread: item => item.id === 'm2' && arrivals.size > 0, arrivals });
+  f.state.levels.set('m1', 'folded');
+  f.draw();
+  assert.equal(f.cards.get('m2').hidden, false);
+  assert.notEqual(f.cards.get('m2').dataset.folded, 'true');
+  assert.equal(drawn(f.list, 'm2'), true);
+  assert.equal(f.cards.get('m3').hidden, true);
+  assert.equal(drawn(f.list, 'm3'), false);
+  assert.equal(f.state.arrivalFolds.get('m1').ids.has('m2'), false, 'no duplicate fold animation');
+  arrivals.clear();
+  f.draw();
+  assert.equal(drawn(f.list, 'm2'), true, 'read, still waiting');
+  items[1].question = { state: 'answered', waiting_on: [] };
+  setLevel(f.state, f.state.stacks[0], 'folded');
+  f.draw();
+  assert.equal(f.cards.get('m2').hidden, true);
+  assert.equal(drawn(f.list, 'm2'), false);
+  assert.equal(f.state.arrivalFolds.get('m1').ids.has('m2'), true);
+});
+
+test('1541 an unread Ask leaves the same author’s latest read row in view on arrival', () => {
+  const items = sample();
+  items[3].question = waiting('reader');
+  items[4].author_id = 'another';
+  const f = fixture(items, [], {}, { headerUnread: item => item.id === 'm4', arrivals: new Set(['m5']) });
+  f.state.levels.set('m1', 'folded');
+  f.draw();
+  assert.equal(drawn(f.list, 'm3'), true);
+  assert.equal(drawn(f.list, 'm4'), true);
+  assert.equal(f.state.arrivalFolds.get('m1').ids.has('m4'), false);
+});
+
+test('1541 explicitly folding after More restores active older replies to time order', () => {
+  const items = sample();
+  items[1].question = waiting('reader');
+  items[2].reply_to = 'm1';
+  const f = fixture(items, ['m3', 'm5']);
+  f.state.filled = new Set(['m2', 'm3']);
+  f.state.revealedFilled = new Set(f.state.filled);
+  f.draw();
+  setLevel(f.state, f.state.stacks[0], 'folded');
+  f.draw();
+  const rows = f.state.sections.get('m1').querySelector('.stack-replies').children;
+  assert.deepEqual(rows.filter(row => row.dataset.id && !row.hidden).map(row => row.dataset.id), ['m2', 'm3', 'm5']);
+});
+
+for (const quiet of [false, true]) test(`1541 drawn checks a long folded dossier once, quiet=${quiet}`, () => {
+  const items = Array.from({ length: 401 }, (_, i) => message(i + 1, i ? 'm1' : null));
+  items[0].acts.cover = { stands: 'Review.' };
+  const visible = new Set();
+  for (const item of items.slice(1)) {
+    if (item.seq % 5 === 0) item.question = waiting('reader');
+    if (item.seq % 5 === 0 || item.seq % 7 === 0) visible.add(item.id);
+  }
+  const f = fixture(items, [], {}, { headerUnread: item => item.seq % 7 === 0, quiet: () => quiet });
+  if (quiet) f.state.coordinationHere.add('m401');
+  else f.state.levels.set('m1', 'folded');
+  f.draw();
+  const rows = f.state.sections.get('m1').querySelector('.stack-replies').children;
+  assert.deepEqual(rows.filter(row => row.dataset.id && !row.hidden).map(row => row.dataset.id), [...visible]);
+  const stack = f.state.stacks[0];
+  let scans = 0;
+  stack.replies = new Proxy(stack.replies, { get(rows, key) {
+    if (key === Symbol.iterator || key === 'length') scans++;
+    return rows[key];
+  } });
+  for (const item of items.slice(1)) assert.equal(drawn(f.list, item.id), visible.has(item.id), item.id);
+  assert.equal(scans, 0);
 });
