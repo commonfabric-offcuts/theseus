@@ -146,6 +146,10 @@ export async function readTopicSummary(options) {
   return { ...data, messages, asks };
 }
 
+function noWriter({ refresh, heartbeat }) {
+  return !refresh?.pending && heartbeat && !heartbeat.writer_id;
+}
+
 function updateButton(doc, node, data, context) {
   const button = node('button', 'wh-update');
   button.type = 'button';
@@ -155,7 +159,11 @@ function updateButton(doc, node, data, context) {
   const waiting = context.workspaceId ? 'Waiting for a Wheelhouse update' : 'Waiting for a topic summary';
   const label = pending ? waiting : first ? 'Start summary' : 'Update now';
   button.setAttribute('aria-label', label);
-  button.setAttribute('aria-disabled', String(Boolean(pending || context.sending)));
+  if (noWriter(data)) {
+    button.disabled = true;
+    button.title = 'No writer available';
+  }
+  button.setAttribute('aria-disabled', String(Boolean(button.disabled || pending || context.sending)));
   button.append(pending ? waitingDots(doc, label) : glyph('refresh', doc, 15));
   button.onclick = () => {
     if (button.getAttribute('aria-disabled') === 'false' && button.isConnected && context.current()) context.update(button);
@@ -169,15 +177,21 @@ function topicHeader(doc, node, card, data, context) {
   if (pulse) line.append(context.nameOf(pulse.writer_id), ' · ', timeNode(pulse.written_ms, doc));
   else line.append(node('span', '', firstSummaryWords(data, true)));
   if (!context.readOnly) {
-    const update = updateButton(doc, node, data, context);
-    if (!pulse) {
-      if (!data.refresh?.pending) update.append('Start');
-      line.append(' · ');
+    // Keep the separator with its control when the first line wraps.
+    const firstControl = () => {
+      const group = node('span', 'wh-first-control', ' · ');
+      line.append(group);
+      return group;
+    };
+    if (pulse || !noWriter(data)) {
+      const update = updateButton(doc, node, data, context);
+      if (!pulse && !data.refresh?.pending) update.append('Start');
+      const parent = pulse ? line : firstControl();
+      parent.append(update);
     }
-    line.append(update);
     if (heartbeat) {
-      line.append(' · ');
-      context.menu = heartbeatControl(node, doc, line, heartbeat, context);
+      if (pulse) line.append(' · ');
+      context.menu = heartbeatControl(node, doc, pulse ? line : firstControl(), heartbeat, context);
     }
   }
   if (!pulse) {
@@ -191,8 +205,9 @@ function topicHeader(doc, node, card, data, context) {
   card.append(summary);
 }
 
-function firstSummaryWords({ refresh, heartbeat }, topic = false) {
-  if (!refresh?.pending && heartbeat && !heartbeat.writer_id) return "No writer available, so there's no summary yet.";
+function firstSummaryWords(data, topic = false) {
+  const { refresh, heartbeat } = data;
+  if (noWriter(data)) return "No writer available, so there's no summary yet.";
   if (topic) return 'No summary of this topic yet';
   if (refresh?.pending) return 'Writing the first summary…';
   if (heartbeat?.cadence === 'hand') return 'Press ↻ for a first summary.';
