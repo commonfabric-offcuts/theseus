@@ -779,7 +779,9 @@ class Conversation:
         if snapshot.get("go_ahead") and (intent != "ask" or private is not None):
             raise Refusal("INVALID_ARGUMENT", GO_AHEAD_NEEDS_ASK)
         linked = self._check_ask_wait(db, actor, topic, snapshot, intent, private) if cover_check is None else None
-        snapshot["attachments"] = self._attachment_refs(db, writer, snapshot["attachments"], ready=True, mail=mail)
+        snapshot["attachments"] = self._attachment_refs(
+            db, writer, snapshot["attachments"], ready=True, mail=mail,
+            workspace_id=None if mail else topic["workspace_id"])
         if not snapshot["body"].strip() and not snapshot["attachments"]:
             raise Refusal("EMPTY_MESSAGE", "A message needs writing or a ready attachment")
         if snapshot.get("exchange_id"):
