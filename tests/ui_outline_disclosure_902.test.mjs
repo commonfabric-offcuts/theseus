@@ -909,6 +909,167 @@ test('1005 topic pages and outcome homes consume one persistent rail; clearing c
  await f.arrive('w2');assert.equal(f.outcome('w1').rail,rail);assert.deepEqual(outcome.parts.host.children,nodes);
 });
 
+test('1538 plain monogram presses use the name destination, even from a topic in the selected outcome', async t => {
+  const f = await fixture(t, { phone: true, monograms: { on: true },
+    outcomes: [item('w1', { conversation_id: 'home' }), item('w2')] });
+  const { outline, moves } = f;
+  const first = outline.single.tiles.get('w1'), legacy = outline.single.tiles.get('w2');
+  await f.arrive('w1', 'topic');
+  for (const detail of [1, 0]) {
+    f.click(first, { detail });
+    await Promise.resolve();
+    assert.deepEqual(moves.pop(), [{ kind: 'topic', id: 'home' }, 'Outcome w1']);
+  }
+  outline.handles.route.id = 'home';
+  f.click(legacy, { metaKey: true });
+  assert.deepEqual([...outline.single.open], ['w1', 'w2']);
+  f.click(first);
+  assert.deepEqual([...outline.single.open], ['w1']);
+  f.click(legacy, { shiftKey: true });
+  f.key(legacy, ' ');
+  assert.deepEqual(moves, [], 'already there, range and toggle only affect the list');
+  f.click(legacy);
+  await Promise.resolve();
+  assert.deepEqual(moves, [[{ kind: 'workspace', id: 'w2' }, 'Outcome w2']]);
+  assert.deepEqual([...outline.single.open], ['w2']);
+});
+
+test('1538 choosing the current monogram cancels an earlier unread badge lookup', async t => {
+  const topics = Promise.withResolvers();
+  const f = await fixture(t, { monograms: { on: false }, topicRows: { w2: [] },
+    beforeTopics: ({ workspace_id }) => workspace_id === 'w2' ? topics.promise : undefined });
+  const second = f.outcome('w2');
+  const badge = second.unreadMark.querySelector('.unread-count');
+  assert.ok(badge);
+  f.click(badge);
+  f.doc.documentElement.dataset.oneOutcome = 'on';
+  f.outline.paint();
+  f.click(f.outline.single.tiles.get('w1'));
+  topics.resolve();
+  await second.rail.loading;
+  assert.deepEqual([...f.outline.single.open], ['w1']);
+  assert.deepEqual(f.moves, [], 'the delayed lookup must not take over the current outcome');
+});
+
+test('1538 a refused or superseded move never replaces the remembered monogram selection', async t => {
+  const { outline, storage } = await fixture(t, { monograms: { on: true }, phone: true });
+  const strip = outline.single;
+  const saved = storage.getItem(strip.key);
+  outline.open = async () => false;
+  await outline.pressMonogram('w2', 'only');
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+  const pending = Promise.withResolvers();
+  outline.open = () => pending.promise;
+  const move = outline.pressMonogram('w2', 'only');
+  await outline.pressMonogram('w3', 'toggle');
+  pending.resolve(true);
+  await move;
+  assert.deepEqual([...strip.open], ['w1', 'w3']);
+});
+
+test('1543 a late refusal restores the previous stack, saved choice and range anchor only for that press', async t => {
+  const { outline, flush, storage } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single;
+  const refusals = [];
+  outline.open = (target, title, restore) => { refusals.push(restore); return true; };
+  await outline.pressMonogram('w3', 'toggle');
+  const saved = storage.getItem(strip.key);
+  outline.setFilter('waiting');
+  await outline.pressMonogram('w2', 'only');
+  assert.deepEqual([...strip.open], ['w2']);
+  assert.equal(outline.filter, null);
+  assert.equal(refusals.shift()(), true);
+  assert.deepEqual([...strip.open], ['w1', 'w3']);
+  assert.equal(strip.id, 'w3');
+  assert.equal(strip.anchor, 'w3');
+  assert.equal(outline.filter, 'waiting');
+  assert.equal(storage.getItem(strip.key), saved);
+
+  await outline.pressMonogram('w2', 'only');
+  await outline.pressMonogram('w3', 'toggle');
+  assert.equal(refusals.shift()(), false, 'a newer rail gesture wins');
+  assert.deepEqual([...strip.open], ['w2', 'w3']);
+  assert.deepEqual(JSON.parse(storage.getItem(strip.key)), ['w2', 'w3']);
+  await flush();
+});
+
+test('1543 overlapping plain presses restore the original choice if neither move lands', async t => {
+  const { outline, flush, storage, arrive } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  const refusals = [];
+  outline.open = (target, title, restore) => { refusals.push(restore); return true; };
+  for (const next of ['w2', 'w3']) {
+    await outline.pressMonogram('w2', 'only');
+    const queued = outline.pressMonogram(next, 'only');
+    assert.equal(refusals.shift()(), false, 'the older press cannot restore over the queue');
+    await queued;
+    assert.deepEqual([...strip.open], [next]);
+    await flush();
+    assert.equal(refusals.shift()(), true);
+    assert.deepEqual([...strip.open], ['w1']);
+    assert.equal(storage.getItem(strip.key), saved);
+  }
+
+  await outline.pressMonogram('w2', 'only');
+  await arrive('w2');
+  assert.equal(refusals.shift()(), false, 'arrival commits the selection even if the strip survives');
+  await outline.pressMonogram('w3', 'only');
+  await flush();
+  assert.equal(refusals.shift()(), true);
+  assert.deepEqual([...strip.open], ['w2']);
+  assert.deepEqual(JSON.parse(storage.getItem(strip.key)), ['w2']);
+});
+
+test('1543 a rejected toggle of the sole pending choice leaves recovery intact', async t => {
+  const { outline, flush, storage, click } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  let refuse;
+  outline.open = (target, title, restore) => { refuse = restore; return true; };
+  await outline.pressMonogram('w2', 'only');
+  click(strip.tiles.get('w2'), { metaKey: true });
+  assert.deepEqual([...strip.open], ['w2']);
+  await flush();
+  assert.equal(refuse(), true);
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+});
+
+test('1543 a queued press rejected by the first guard also rolls back the unsettled move', async t => {
+  const { outline, flush, storage } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  outline.open = () => true;
+  await outline.pressMonogram('w2', 'only');
+  await flush();
+  outline.open = () => false;
+  await outline.pressMonogram('w3', 'only');
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+});
+
+test('1543 a refusal before the opener resolves prevents a later optimistic selection', async t => {
+  const { outline, storage } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  outline.open = (target, title, restore) => { restore(); return true; };
+  await outline.pressMonogram('w2', 'only');
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+});
+
+test('1538 single and stacked trees hide outcome disclosures until the strip is turned off', async t => {
+  const f = await fixture(t, { monograms: { on: true } });
+  assert.equal(f.outcome('w1').disclosure.hidden, true);
+  f.outline.pressMonogram('w2', 'toggle');
+  assert.equal(f.outline.list.hasAttribute('data-stacked'), true);
+  for (const id of ['w1', 'w2']) assert.equal(f.outcome(id).disclosure.hidden, true);
+  f.doc.documentElement.dataset.oneOutcome = '';
+  f.outline.paint();
+  for (const id of ['w1', 'w2']) {
+    assert.equal(f.outcome(id).disclosure.hidden, false);
+    assert.equal(f.outcome(id).disclosure.disabled, false);
+  }
+});
+
 test('1505 clearing an empty New filter keeps the selected tree, scroll memory and range anchor', async t => {
   const f = await fixture(t, { outcomes: ['w1', 'w2', 'w3'].map(id => item(id, { unread: 0 })) });
   const { doc, outline, storage } = f;

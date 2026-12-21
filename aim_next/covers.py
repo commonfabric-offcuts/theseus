@@ -625,7 +625,7 @@ class Covers(VisualParts, CoverRuns):
                     return found
         return found
 
-    def _topic_agent_attention(self, db, actor, topic_id):
+    def _topic_agent_attention(self, db, actor, topic_id, *, unread_rows=None, preview_waits=None):
         by_author, first_seqs = {}, {}
         counts = {"questions": 0, "to_accept": 0}
         roots = {}
@@ -633,6 +633,10 @@ class Covers(VisualParts, CoverRuns):
         for row, authors, kind in self._counted_waiting_dossiers(db, actor, topic_id=topic_id):
             counts[kind] += 1
             entries = [entry for sources in authors.values() for entry in sources.values()]
+            if preview_waits is not None and row["message_id"] in preview_waits:
+                preview_waits[row["message_id"]] = [
+                    (source["seq"], source["id"]) for source, wait, _ in entries if wait.get("ask_id")
+                ]
             answers = None
             if kind == "questions" and all(wait.get("ask_id") or payload is not None for _, wait, payload in entries):
                 answers = {"asks": [[source["id"], source["revision"]]
@@ -661,7 +665,7 @@ class Covers(VisualParts, CoverRuns):
                 "SELECT r.value AS root_id, coalesce((SELECT max(revision) FROM message_acts "
                 "WHERE message_id=r.value AND kind='cover' AND owner=''), 0) AS cover_revision "
                 "FROM json_each(?) r ORDER BY r.key", (json.dumps(list(roots)),))]
-        return {"unread_by_author": dossier_unread_by_author(db, actor, topic_id),
+        return {"unread_by_author": dossier_unread_by_author(db, actor, topic_id, eligible=unread_rows),
                 "waiting_by_author": by_author, "wait_counts": counts,
                 "waiting_roots": waiting_roots,
                 "first_ask_id": first_ask["id"] if first_ask is not None else None}
