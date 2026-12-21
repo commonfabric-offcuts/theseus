@@ -24,13 +24,22 @@ function createTable(body, range, rows, width, header) {
     ? newline.repeat(/^\r?\n/.test(after) ? 1 : 2) : '';
   const table = { rows, aligns: Array(width).fill(''), header };
   const edit = rewrite(body, range, table, 0, 0, newline);
-  const text = before + left + edit.text + right + after;
-  const blockStart = start + left.length;
-  // An insertion within fenced code can stay literal. Leave that input to
-  // the ordinary editor if Markdown cannot draw the new block at this spot.
-  if (!parseBlocks(text).some(block => block.kind === 'table' &&
-    block.start === blockStart && block.end === blockStart + edit.text.length)) return null;
-  const at = edit.caret + left.length;
+  const tail = edit.text + right + after;
+  let text = before + left + tail;
+  let blockStart = start + left.length;
+  const blockAt = () => parseBlocks(text).find(block => block.start <= blockStart && blockStart < block.end);
+  let block = blockAt();
+  // Equal-width loose rows bridge one blank line. Give the heading one
+  // more blank line only when the preceding loose table absorbed it.
+  if (block?.kind === 'table' && !block.aligns.length && block.start < blockStart) {
+    blockStart += newline.length;
+    text = before + left + newline + tail;
+    block = blockAt();
+  }
+  // Inside fenced code, the ordinary edit keeps the input literal.
+  if (block?.kind !== 'table' || !block.aligns.length ||
+    block.start !== blockStart || block.end !== blockStart + edit.text.length) return null;
+  const at = blockStart + (edit.caret - start);
   return { body: text, caret: { start: at, end: at } };
 }
 

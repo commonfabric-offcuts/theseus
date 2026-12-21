@@ -53,3 +53,64 @@ test('ordinary plain text and a pasted TSV within a code block keep the original
   assert.equal(pasteTable('', caret(0), 'First line\n\tIndented line'), null);
   assert.equal(pasteTable('\u0060\u0060\u0060\ncode\n\u0060\u0060\u0060', caret(5), 'A\tB'), null);
 });
+
+
+const pipeProse = 'Plan | Owner | ETA';
+const pastedRows = 'Name\tTeam\tDue\nAna\tBlue\tTue';
+
+test('the toolbar keeps preceding pipe prose separate and focuses the new first cell', () => {
+  const edit = insertEmptyTable(pipeProse, caret(pipeProse.length));
+  assert.ok(edit, 'toolbar insertion should produce an edit');
+  const [prose, block] = parseBlocks(edit.body);
+  assert.deepEqual([prose.kind, prose.words.text, block.kind], ['paragraph', pipeProse, 'table']);
+  assert.equal(edit.body.slice(0, block.start), pipeProse + '\n\n\n');
+  const model = parseTable(edit.body, block);
+  assert.equal(model.aligns.length, 3);
+  assert.equal(model.rows.length, 3);
+  assert.deepEqual(edit.caret, caret(block.rows[0].cells[0].end()));
+});
+
+test('Return separates the bordered header from preceding pipe prose and keeps a CRLF caret', () => {
+  const body = pipeProse + '\r\n\r\n| Name | Team | Due |';
+  const edit = convertPipeHeader(body, caret(body.length));
+  assert.ok(edit, 'header conversion should produce an edit');
+  const [prose, block] = parseBlocks(edit.body);
+  assert.deepEqual([prose.kind, prose.words.text, block.kind], ['paragraph', pipeProse, 'table']);
+  assert.equal(edit.body.slice(0, block.start), pipeProse + '\r\n\r\n\r\n');
+  assert.equal(edit.body.replaceAll('\r\n', '').includes('\n'), false);
+  assert.deepEqual(parseTable(edit.body, block).rows, [['Name', 'Team', 'Due']]);
+  assert.deepEqual(edit.caret, caret(block.head.cells[0].end()));
+});
+
+test('TSV paste keeps preceding pipe prose and following writing intact and focuses the first cell', () => {
+  const before = pipeProse + '\n\n';
+  const body = before + 'Replace this\n\nLater | on | Friday';
+  const edit = pasteTable(body, { start: before.length, end: before.length + 'Replace this'.length }, pastedRows);
+  assert.ok(edit, 'TSV paste should produce an edit');
+  const [prose, block, rest] = parseBlocks(edit.body);
+  assert.deepEqual([prose.kind, prose.words.text, rest.kind, rest.words.text],
+    ['paragraph', pipeProse, 'paragraph', 'Later | on | Friday']);
+  assert.equal(edit.body.slice(0, block.start), pipeProse + '\n\n\n');
+  assert.deepEqual(parseTable(edit.body, block).rows, [['Name', 'Team', 'Due'], ['Ana', 'Blue', 'Tue']]);
+  assert.deepEqual(edit.caret, caret(block.head.cells[0].end()));
+});
+
+test('table insertion keeps the ordinary separator and leaves fenced pipe prose literal', () => {
+  const ordinary = 'Plan for Friday';
+  const edit = pasteTable(ordinary, caret(ordinary.length), pastedRows);
+  assert.equal(edit.body.slice(0, tables(edit.body)[0].start), ordinary + '\n\n');
+  const fenced = '\u0060\u0060\u0060\n' + pipeProse + '\n\u0060\u0060\u0060';
+  const inside = caret(fenced.lastIndexOf('\n'));
+  assert.equal(insertEmptyTable(fenced, inside), null);
+  assert.equal(pasteTable(fenced, inside, pastedRows), null);
+});
+
+test('a new editable grid after a loose table preserves the original table block', () => {
+  const before = pipeProse + '\nPrep | Nori | Friday';
+  const edit = insertEmptyTable(before, caret(before.length));
+  const [loose, grid] = tables(edit.body);
+  assert.deepEqual(loose.aligns, []);
+  assert.equal(edit.body.slice(loose.start, loose.end), before);
+  assert.equal(edit.body.slice(loose.end, grid.start), '\n\n\n');
+  assert.deepEqual(edit.caret, caret(grid.rows[0].cells[0].end()));
+});

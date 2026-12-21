@@ -16,11 +16,15 @@ const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
+const toolbarProse = 'Plan | Owner | ETA';
+const headerProse = 'Review | Person | Date';
+const clipboardProse = 'Handoff | Team | Time';
 const notes = [
-  'Toolbar goes here.', 'Header goes here.', 'Clipboard goes here.',
+  toolbarProse, 'Start of the notes.', headerProse, 'Header goes here.',
+  clipboardProse, 'Clipboard goes here.',
   '- Parent item\n- Continue this list', 'Plain paste goes here.', 'Keep these final words.',
 ].join('\n\n');
-const header = '| State | ETA |';
+const header = '| State | ETA | Lead |';
 const clip = 'Name\tGroup\tTime\r\nA|B\tBlue\tNine\r\nC\tRed\t\r\n';
 let browser;
 try {
@@ -107,7 +111,9 @@ try {
           return !el.dispatchEvent(event);
         }, text);
         const grids = field.locator('.edit-grid');
-        const models = body => parseBlocks(body).filter(block => block.kind === 'table').map(block => parseTable(body, block));
+        const models = body => parseBlocks(body)
+          .filter(block => block.kind === 'table' && block.aligns.length)
+          .map(block => parseTable(body, block));
         const active = async (index, row = 0, column = 0) => {
           const grid = grids.nth(index), cell = grid.locator('tr').nth(row).locator('td,th').nth(column);
           await page.waitForFunction(el => el.hasAttribute('data-editing') &&
@@ -164,22 +170,32 @@ try {
           assert.equal(await grids.count(), 0);
           console.log(key, 'control preserves list Return and plain paste, and has no creation paths');
         } else {
-          await select(surface === 'card' ? 'Shipping notes' : 'Toolbar goes here.');
+          if (surface === 'card') {
+            await select('Shipping notes');
+            await press(button('Table'));
+            await active(0);
+            assert.ok((await value()).startsWith('Shipping notes\n\n|'));
+            await undo();
+            assert.equal(await value(), typed);
+          }
+          await select(toolbarProse);
           await twice(0, () => press(button('Table')), body => {
             const [table] = models(body);
-            if (surface === 'card') assert.ok(body.startsWith('Shipping notes\n\n|'));
+            assert.ok(body.includes(toolbarProse + '\n\n\n|'));
             assert.equal(table.header, false);
             assert.equal(table.aligns.length, 3);
             assert.deepEqual(table.rows, Array.from({ length: 3 }, () => ['', '', '']));
           }, 'toolbar');
           await select(header);
           await twice(1, () => keys.press('Enter'), body => {
-            assert.deepEqual(models(body)[1].rows, [['State', 'ETA']]);
+            assert.ok(body.includes(headerProse + '\n\n\n' + header));
+            assert.deepEqual(models(body)[1].rows, [['State', 'ETA', 'Lead']]);
           }, 'return');
           await select('Clipboard goes here.', true);
           await twice(2, async () => assert.ok(await paste(clip)), body => {
             assert.deepEqual(models(body)[2].rows,
               [['Name', 'Group', 'Time'], ['A|B', 'Blue', 'Nine'], ['C', 'Red', '']]);
+            assert.ok(body.includes(clipboardProse + '\n\n\n| Name | Group | Time |'));
             assert.ok(body.includes('A\\|B'));
             assert.ok(!body.includes('Ignored HTML'));
           }, 'paste');
@@ -215,6 +231,7 @@ try {
           assert.deepEqual(problems, []);
           console.log(key, 'all three creation paths, focus, Undo, and Core readback passed');
           console.log(key, 'both table-edge Tab directions and list indentation passed');
+          console.log(key, 'all three pipe-prose boundaries and first-cell focus passed');
         }
       } catch (error) {
         await page.screenshot({ path: join(output, key + '-failure.png') });
