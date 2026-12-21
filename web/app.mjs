@@ -949,11 +949,11 @@ const dossierSends = new WeakMap();
 
 // Keep a new post tied to the selection at Send. Ordinary input and a
 // repaint of this topic do not choose a different dossier.
-function captureCenterPost(topicId) {
+function captureCenterPost(topicId, current = () => true) {
   const workflow = stackFeed?.singleDossierWorkflow;
   if (!workflow?.view.enabled || workflow.topic !== topicId) return;
   const post = workflow.capturePostSelection(), access = listAccessEpoch, generation = registry.generation;
-  const still = () => workflow === stackFeed?.singleDossierWorkflow && workflow.view.enabled &&
+  const still = () => current() && workflow === stackFeed?.singleDossierWorkflow && workflow.view.enabled &&
     access === listAccessEpoch && generation === registry.generation && canReadOpenDossiers();
   return async id => {
     if (!id || !post.current() || !still()) return false;
@@ -14431,6 +14431,16 @@ function knowledgeControls(current) {
   };
 }
 
+async function openKnowledgePost(id, current) {
+  if (!id || !current() || !openFeedTab(true)) return;
+  const openCenter = captureCenterPost(topic.id, current);
+  if (!openCenter) return landOnMessage(id, { exact: true, highlight: true, current });
+  if (await openCenter(id) && current()) {
+    const card = cardIn(messageEntries.get(id));
+    if (card?.getClientRects().length) lightWaitingCard(card);
+  }
+}
+
 function showTopicKnowledge(restoreScroll = false) {
   if (topicKnowledgeOpening) return topicKnowledgeOpening;
   if (topicKnowledge || !topic || retired || topicUnavailable || shell.peopleFenced || api.signedOut ||
@@ -14462,10 +14472,12 @@ function showTopicKnowledge(restoreScroll = false) {
     let keeper, researcher;
     const shown = new TopicKnowledge({
       host, topic, ...controls, discussion: wikiDiscussionControls(current),
-      discussResource: !outcome && !topic.archived && !topic.replaced_by && !outcomeReached ? resource => {
+      discussResource: !outcome && !topic.archived && !topic.replaced_by && !outcomeReached ? (resource, opener) => {
         if (!current() || outcomeReached || topic.archived || topic.replaced_by || !inline?.admits() ||
-            inline.editor.context.topicId !== topicId || !openFeedTab(true)) return;
-        inline.popResource(resource, $('new-message'));
+            inline.editor.context.topicId !== topicId) return;
+        inline.popResource(resource, opener, (id, writingCurrent) => {
+          if (current()) return openKnowledgePost(id, () => placeCurrent() && writingCurrent());
+        });
       } : null,
       outcome: outcome ? {
         makePage: notebookCreator,
