@@ -1463,10 +1463,6 @@ class Conversation:
         ]
         answer = self._view_topic_messages(db, actor, {"topic_id": topic["id"]}, dossier_preview_ids=expanded_ids,
                                            dossier_context=context, dossier_layouts=layouts, opening_budget=opening_budget)
-        if attention_ids:
-            # Final handover adds removal annotations. Include them in the
-            # optional rows' serialized sizes before using those sizes as budgets.
-            media_removal.project(db, answer["items"])
         handed = {item["id"]: item for item in answer["items"]}
         complete_extras, partial = set(), set()
         for extras, _ in layouts.values():
@@ -1802,6 +1798,10 @@ class Conversation:
         # private-writing and act fields added afterward. Bound the final plain
         # envelope too, dropping only the far end of this traversal. Markers
         # from dropped rows never reach the shared exposure boundary.
+        if dossier_preview_ids is not None:
+            # Final handover annotates removals too. Include those fields when
+            # sizing both the feed page and the sparse replies it carries.
+            media_removal.project(db, items)
         total_budget = min(LIMITS["summary_utf8_bytes"], opening_budget) if opening_budget is not None else LIMITS["summary_utf8_bytes"]
         byte_limit = total_budget - (4096 if dossier_preview_ids is not None else 0)
         return _bounded_topic_messages(answer, args, byte_limit, named=args.get("message_ids") is not None,
