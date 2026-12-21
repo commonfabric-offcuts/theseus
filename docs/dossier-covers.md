@@ -539,8 +539,11 @@ when its head's message is closed.
 A closed dossier with a cover and its first message shows that cover above
 **Record** (item 429). Record starts folded. Under the cover, unread replies
 and Asks still waiting on this reader appear whole, oldest first. The Record
-line follows them and previews the newest entry still hidden. When all entries
-are visible, the Record label alone still opens the history. Opening Record
+line follows them and previews the newest entry still hidden. If the cover
+lists unanswered Asks for this reader outside the loaded page, **N more
+waiting ›** sits above that line. It loads those messages by ID, opens the
+dossier and focuses the first one that still needs an answer. The history
+cursor stays in place. When all entries are visible, the Record label alone still opens the history. Opening Record
 shows the first message and loaded replies in order, with a time, author and hue dot, and
 first words on each folded row. A press opens a row in place for this visit.
 An open row stays whole when a reply arrives below it. An on-screen reply

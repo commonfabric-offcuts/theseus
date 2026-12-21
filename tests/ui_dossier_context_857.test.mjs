@@ -553,3 +553,105 @@ for (const quiet of [false, true]) test(`1541 drawn checks a long folded dossier
   for (const item of items.slice(1)) assert.equal(drawn(f.list, item.id), visible.has(item.id), item.id);
   assert.equal(scans, 0);
 });
+
+for (const center of [false, true]) test(`1541 waiting beyond the preview reads only missing IDs on demand, center=${center}`, async () => {
+  const items = sample();
+  const wait = (ask_id, actor_id = 'reader') => ({ ask_id, actor_id, text: 'Reserve the room?', options: [] });
+  items[0].acts.cover = { stands: 'Studio plans.', waiting: [
+    wait('m1'), wait('m2'), wait('m3'), wait('m3'), wait('m6'), wait('m7', 'other'), { ...wait('m8'), met: true },
+  ] };
+  items[1].question = waiting('reader');
+  const captures = [], focused = [];
+  const earlier = { cursor: 2, loadWaiting: async (ids, current) => {
+    assert.equal(current(), true);
+    captures.push(ids);
+    for (const seq of [6, 3]) {
+      const item = message(seq, 'm1', { question: waiting('reader') });
+      f.messages.set(item.id, item);
+      const card = f.doc.createElement('button');
+      card.className = 'message-card';
+      Object.assign(card.dataset, { id: item.id, seq: String(item.seq) });
+      f.list.append(card);
+    }
+    f.draw();
+    return true;
+  } };
+  const f = fixture(items.filter(item => item.id !== 'm3'), ['m5'], {
+    earlierReplies: () => earlier, landReply: id => focused.push(id),
+  }, { singleDossierRoot: center ? 'm1' : undefined, headerUnread: item => item.id === 'm5' });
+  if (center) f.state.centerFolds.add('m1');
+  else f.state.levels.set('m1', 'folded');
+  f.draw();
+  const section = f.state.sections.get('m1'), more = section.querySelector('.stack-more-waiting');
+  assert.equal(more.textContent, '2 more waiting ›');
+  assert.equal(more.nextElementSibling, center ? f.cards.get('m5') : section.querySelector('.stack-record-toggle'));
+  assert.deepEqual(captures, []);
+  await Promise.all([more.onclick(), more.onclick()]);
+  assert.deepEqual(captures, [['m3', 'm6']]);
+  assert.deepEqual(focused, ['m3']);
+  assert.equal(levelOf(f.state, 'm1'), 'open');
+  assert.equal(section.querySelector('.stack-more-waiting'), null);
+  assert.equal(earlier.cursor, 2);
+  for (const id of ['m3', 'm6']) assert.equal(drawn(f.list, id), true);
+});
+
+test('1541 closing or leaving the view during a waiting read cancels its landing', async () => {
+  const items = sample();
+  items[0].acts.cover = { stands: 'Studio plans.', waiting: [
+    { ask_id: 'm6', actor_id: 'reader', text: 'Reserve the room?', options: [] },
+  ] };
+  let attempts = 0;
+  const f = fixture(items, [], {
+    earlierReplies: () => ({ loadWaiting: async (ids, current) => {
+      if (++attempts === 1) return false;
+      f.state.singleDossierRoot = 'other';
+      assert.equal(current(), false);
+      return true;
+    } }),
+    landReply: () => assert.fail('stale request moved focus'),
+  });
+  f.state.levels.set('m1', 'folded');
+  f.draw();
+  const button = f.state.sections.get('m1').querySelector('.stack-more-waiting');
+  await button.onclick();
+  assert.equal(button.hasAttribute('aria-busy'), false);
+  await button.onclick();
+  assert.equal(attempts, 2);
+  assert.equal(levelOf(f.state, 'm1'), 'folded');
+});
+
+test('1541 a folded center with only its root still offers waiting replies beyond the cursor', () => {
+  const root = message(1);
+  root.acts.cover = { stands: 'Studio plans.', waiting: [
+    { ask_id: 'm6', actor_id: 'reader', text: 'Reserve the room?', options: [] },
+  ] };
+  const f = fixture([root], [], { earlierReplies: () => ({ cursor: 8, loadWaiting: async () => false }) },
+    { singleDossierRoot: 'm1' });
+  f.state.centerFolds.add('m1');
+  f.draw();
+  const section = f.state.sections.get('m1');
+  assert.equal(section.querySelector('.stack-more-waiting').textContent, '1 more waiting ›');
+});
+
+test('1541 opening Record cancels an outstanding jump to waiting replies', async () => {
+  const items = sample();
+  items[0].acts.cover = { stands: 'Studio plans.', waiting: [
+    { ask_id: 'm6', actor_id: 'reader', text: 'Reserve the room?', options: [] },
+  ] };
+  let finish;
+  const f = fixture(items, [], {
+    earlierReplies: () => ({ loadWaiting: (ids, current) => new Promise(resolve => {
+      finish = () => { assert.equal(current(), false); resolve(false); };
+    }) }),
+    landReply: () => assert.fail('the user moved on'),
+  });
+  f.state.levels.set('m1', 'folded');
+  f.draw();
+  const section = f.state.sections.get('m1'), pending = section.querySelector('.stack-more-waiting').onclick();
+  const record = section.querySelector('.stack-record-toggle');
+  record.onclick();
+  finish();
+  await pending;
+  assert.equal(record.getAttribute('aria-expanded'), 'true');
+  assert.equal(levelOf(f.state, 'm1'), 'folded');
+});

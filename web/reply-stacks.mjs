@@ -2320,6 +2320,46 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   return { ...fold, items };
 }
 
+// A cover can name questions beyond the first page. Read just those
+// messages on demand, without advancing the ordinary history cursor.
+function moreWaitingLine(section, stack, cover, earlier, { state, doc, messages }) {
+  if (!earlier?.loadWaiting || !cover?.waiting?.length) return null;
+  const missing = new Set();
+  for (const wait of cover.waiting) {
+    if (!wait.met && wait.actor_id === state.viewer && wait.ask_id && wait.ask_id !== stack.dossier &&
+        !messages.has(wait.ask_id)) missing.add(wait.ask_id);
+  }
+  if (!missing.size) return null;
+  const button = line(section, 'more-waiting', () => {
+    const node = element(doc, 'button', 'stack-earlier stack-more-waiting');
+    node.type = 'button';
+    return node;
+  });
+  button.textContent = `${missing.size} more waiting ›`;
+  button.onclick = async () => {
+    if (button.getAttribute('aria-busy') === 'true') return;
+    const center = state.singleDossierRoot;
+    const current = () => section.isConnected && state.sections.get(stack.id) === section &&
+      !state.only && !state.recordOpen.has(stack.id) && state.singleDossierRoot === center &&
+      levelOf(state, stack.id) !== 'open';
+    button.setAttribute('aria-busy', 'true');
+    try {
+      if (!await earlier.loadWaiting([...missing], current) || !current()) return;
+      const updated = drawnIndexes.get(state).get(stack.id)?.stack;
+      const targets = updated?.replies.filter(item => missing.has(item.id) &&
+        !item.removal && !item.withdrawal && waitingForReader(item, state.viewer));
+      if (!targets?.length) return;
+      setLevel(state, updated, 'open');
+      for (const item of targets) state.peeked.add(item.id);
+      state.again();
+      state.on?.landReply?.(targets[0].id, { highlight: true });
+    } finally {
+      button.removeAttribute('aria-busy');
+    }
+  };
+  return button;
+}
+
 function paintStack(section, stack, byId, context) {
   const { state, keep, unread, nameOf, colorOf, doc, moved, prepareCenter } = context;
   const p = parts.get(section), head = exchangeEntryOf(byId, stack.head, true, context), single = !stack.replies.length;
@@ -2652,6 +2692,12 @@ function paintStack(section, stack, byId, context) {
       const entry = visible ? exchangeEntryOf(byId, item, true, context) : byId.get(item.id);
       entry.hidden = !state.only?.(item); desired.push(entry); }
   }
+  const moreWaiting = !state.only && level !== 'open' && !record &&
+    moreWaitingLine(section, stack, cover, earlierReplies, context);
+  if (moreWaiting && record === null) {
+    const latest = desired.findLastIndex(node => node.dataset.id && !node.hidden);
+    desired.splice(latest < 0 ? desired.length : latest, 0, moreWaiting);
+  }
   const openDecisions = new Set((cover?.waiting ?? [])
     .filter(wait => !wait.met && (wait.go_ahead || wait.options?.length)).map(wait => wait.ask_id));
   let newestRecord = arrival && record === false && level !== 'open'
@@ -2763,7 +2809,7 @@ function paintStack(section, stack, byId, context) {
     recordToggle.setAttribute('aria-controls', `${controls} ${recordEdits.rows.id}`);
   }
   const used = new Set([...withEchoes, ...coverRows, ...openedQuestions, headEcho, headRevision, answerRevision,
-    recordToggle, recordEdits?.rows, ...(recordEdits?.jumps ?? []), coverDisclosure, answerPair, pendingPair]);
+    recordToggle, moreWaiting, recordEdits?.rows, ...(recordEdits?.jumps ?? []), coverDisclosure, answerPair, pendingPair]);
   for (const [key, node] of p.lines) if (!used.has(node)) { node.remove(); p.lines.delete(key); }
   if (p.coverChanges) reconcile(p.coverChanges, coverRows, moved);
   reconcile(p.replies, withEchoes, moved);
@@ -2843,7 +2889,7 @@ function paintStack(section, stack, byId, context) {
   p.requestLine = !p.cover && firstTarget ? refreshLine(doc, firstTarget, coverContext) : null;
   const requestRows = [p.requestError, p.requestLine].filter(Boolean);
   paintFolderColor(section, stack, colorOf);
-  const trailingRecord = record === false && folded?.whole.size;
+  const trailingRecord = record === false && (folded?.whole.size || moreWaiting);
   reconcile(section, [...(separate ? [p.header] : []), ...(coverSlot ? [coverSlot] : []), ...(recordToggle && !trailingRecord ? [recordToggle] : []),
     ...(coverDisclosure ? [coverDisclosure] : []), ...(coverRows.length ? [p.coverChanges] : []),
     ...(recordEdits ? [recordEdits.rows] : []), ...(compact ? [] : requestRows),
@@ -2852,7 +2898,8 @@ function paintStack(section, stack, byId, context) {
     ...(pendingPeek === head ? [pendingPair] : []),
     ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []), ...(answerRevision ? [answerRevision] : []),
     ...(rename ? [rename] : [...(showToggle ? [p.toggle] : []), p.noticeTools ?? p.tools]), ...(hint ? [hint] : []), p.replies,
-    ...openedQuestions, ...(pendingPair && !pendingPeek ? [pendingPair] : []), ...(trailingRecord ? [recordToggle] : []),
+    ...openedQuestions, ...(pendingPair && !pendingPeek ? [pendingPair] : []),
+    ...(moreWaiting && record === false ? [moreWaiting] : []), ...(trailingRecord ? [recordToggle] : []),
     ...(stack.placed !== null ? [p.placed] : [])], moved);
   if (restoreCoverUpdateFocus && !active.isConnected && doc.activeElement === doc.body)
     (p.cover?.querySelector(coverUpdateControl) ?? p.tools.querySelector('[data-tool=menu]'))?.focus({ preventScroll: true });

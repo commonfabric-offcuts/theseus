@@ -585,7 +585,7 @@
   margin:0 0 var(--stack-sheet-gap);padding:5px 10px;border:1px dashed var(--line);border-radius:6px;
   -webkit-tap-highlight-color:transparent
 }
-.stack-run::before{content:none}
+.stack-run::before,.stack-more-waiting::before{content:none}
 .stack-run-count{color:var(--stack-cover-accent);font-weight:650;white-space:nowrap}
 .stack-run-detail{min-width:0;overflow:hidden;color:var(--stack-meta-ink);white-space:nowrap;text-overflow:ellipsis;font-weight:400}
 .stack-run-detail time{font-family:ui-monospace,monospace}
