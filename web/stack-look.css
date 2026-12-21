@@ -3299,6 +3299,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   display: none;
 }
 .topic-pins-lead { position: absolute; top: 2.35rem; display: flex; color: var(--muted); }
+/* When the last tile opens, give the pin glyph its own line above the panels. */
+.topic-pins:not(:has(.topic-pin:not([hidden]) > .topic-pin-line:not([hidden]))) .topic-pins-lead { position: static; }
 .topic-pins-lead > .glyph { width: 13px; height: 13px; }
 /* Keep each panel with its own button in keyboard order, below all the icons visually. */
 .topic-pins-list {
@@ -3454,6 +3456,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 .topic-pin-head-icon { display: grid; place-items: center; flex: none; color: var(--muted); }
 .topic-pin-head-icon > img.image-thumb { width: 1.1rem; height: 1.1rem; object-fit: cover; border-radius: 3px; }
 .topic-pin-heading { flex: 1; min-width: 0; max-height: 12rem; overflow: auto; overflow-wrap: anywhere; font-weight: 600; }
+.topic-pin-head > .topic-pin-fold:only-child { margin-inline-start: auto; }
 .topic-pin-head button {
   display: grid;
   place-items: center;
