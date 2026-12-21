@@ -136,8 +136,8 @@ shows is one pure function of what it has (`standing` in
 - During an update or reconnect on an open page, Health keeps its last
   text and colour. The page’s update toast owns the connection status.
   Health paints from its newest answer when the connection returns. The
-  update toast's What changed link opens Releases until a Live release
-  observation names the offered browser build and its dossier.
+  update toast says “Theseus is updated.” (“Updated.” on phones) and
+  offers Reload and Dismiss. It does not link to the Releases topic.
 - Outside that window, while the live feed is down it says "Health · couldn't check", in the alert
   colour, since something may be red that it cannot see. When the feed comes
   back, its first number is the floor: an answer from before it is not shown

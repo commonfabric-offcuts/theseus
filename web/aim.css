@@ -819,10 +819,19 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 /* How a topic reads (docs/topic-reading.md). A card the person has read sits back on a quieter fill; talk between agents is dimmed until the pointer or focus is on it; a reply arrow says the person replied; replies gather in stacks; words show their Markdown. No coloured edge anywhere. */
 :root{--read-card:#eeefec;--read-hover:#e6e8e5;--read-tint:25%;--tip-bg:#222a30;--tip-ink:#fff}
 @media(prefers-color-scheme:dark){:root{--read-card:#12181a;--read-hover:#1f282b;--read-tint:30%;--tip-bg:#e0e8e5;--tip-ink:#151c1f}}
-.message-card[data-read]:not(.own-message):not(.agent-card,.person-card){--muted:#56616a;--message-card-surface:var(--read-card)}
-.message-card[data-read]:not(.own-message):not(.agent-card,.person-card):hover{--message-card-surface:var(--read-hover)}
-.message-card.agent-card[data-read],.message-card.person-card[data-read]{--message-card-surface:color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))}
-.message-card.agent-card[data-read]:hover,.message-card.person-card[data-read]:hover{--message-card-surface:var(--agent-hover)}
+/* Open windows and expanded pins keep the card's normal fill and hover.
+   The read state still drives the feed when the card returns to it. */
+.message-card[data-read]:not(:where(.message-window,.floating-window,.topic-pin-panel) *) {
+  &:not(.own-message):not(.agent-card,.person-card) {
+    --message-card-surface:var(--read-card);
+    &:hover { --message-card-surface:var(--read-hover); }
+  }
+  &:is(.agent-card,.person-card) {
+    --message-card-surface:color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card));
+    &:hover { --message-card-surface:var(--agent-hover); }
+  }
+}
+.message-card[data-read]:not(.own-message):not(.agent-card,.person-card){--muted:#56616a}
 @media(prefers-color-scheme:dark){.message-card[data-read]:not(.own-message):not(.agent-card,.person-card){--muted:#9aaba8}}
 .message-fold[data-talk=agents]>.fold-line,.message-card[data-talk=agents]{opacity:.62;transition:opacity .15s ease}
 .message-fold[data-talk=agents] .fold-author{font-weight:500}
@@ -2500,12 +2509,11 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .toast-tray > .connection-toast-fade { opacity:0; transition:opacity 180ms ease-out; pointer-events:none; }
 .connection-toast small { color:var(--muted); font-size:inherit; }
 .connection-toast button:last-child[aria-label="Dismiss update notice"] { border-color:transparent; }
-.connection-phone-copy, .connection-link-prefix { display:none; }
+.connection-phone-copy { display:none; }
 .toast-tray:has(> [data-reload]) { height:max-content; align-content:start; max-width:min(30rem,calc(100vw - 2rem)); }
 .toast-tray > [data-reload] { flex-wrap:nowrap; white-space:nowrap; }
 .toast-tray > [data-reload] > .connection-copy { flex:none; white-space:nowrap; }
-.toast-tray > [data-reload] > :is(button,a) { min-height:44px; min-width:44px; }
-.toast-tray > [data-reload] > a { display:inline-flex; align-items:center; }
+.toast-tray > [data-reload] > button { min-height:44px; min-width:44px; }
 @media (max-width:760px) {
   #messages > #new-message-sheet:not([open]):has(> #inline-composer:not([hidden])) {
     margin-top:calc(max(2rem,var(--phone-notice-room,0px)) + var(--arrival-room,0px));
@@ -2543,10 +2551,9 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   .connection-phone-copy { display:inline; }
   .toast-tray > [data-reload] { gap:.4rem; padding-inline:.55rem; }
   .toast-tray > [data-reload] > button { padding-inline:.4rem; }
+  .toast-tray > [data-reload] > button + button { margin-left:0; }
 }
 @media (width < 420px) {
-  .toast-tray > [data-reload] > .connection-copy { display:none; }
-  .connection-link-prefix { display:inline; white-space:pre; }
   .toast-tray > [data-reload] { gap:.25rem; padding-inline:.375rem; font-size:clamp(.8125rem,4vw,.9375rem); }
 }
 @media (prefers-reduced-motion:reduce) {
