@@ -2218,6 +2218,7 @@ export class StackFeed {
       } });
       return false; // Trash announces the reversal on confirmation.
     }, { kind: undoKind, ready: () => Boolean(saved) }) : null;
+    const undoEntry = settle && this.undos.at(-1);
     this.act('stack.trash', item, { trashed, ...(through !== undefined && { through }) }, [], {
       quiet: true, projected,
       recorded: undo ? result => {
@@ -2242,7 +2243,13 @@ export class StackFeed {
         this.press.after('stacks', () => this.arrange());
         this.say(trashed ? 'Moved to Trash' : 'Moved out of Trash');
         if (result.changed) {
-          if (saved) dismiss = this.showDossierUndo(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, undo, title, item.id);
+          if (saved) {
+            const show = () => {
+              if (this.gone || undoEntry && !this.undos.includes(undoEntry)) return;
+              dismiss = this.showDossierUndo(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, undo, title, item.id);
+            };
+            if (!settle || !this.singleDossierWorkflow?.defer('trash-notice:' + item.id, show)) show();
+          }
           restored?.(result);
         }
       },
@@ -2468,7 +2475,7 @@ export class StackFeed {
     return this.setAside(stack, true, { ...options, done: true, returnFocus: !position.below || focusNode ? returnFocus : null });
   }
 
-  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, noticeWhenKept = false, restoreCenter, departure } = {}) {
+  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, noticeWhenKept = false, restoreCenter, departure, archiveChoice } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
@@ -2495,7 +2502,8 @@ export class StackFeed {
     let railArrival = null, displaced = null;
     // Below More through the newest message of the dossier the page has seen.
     const through = restoreThrough !== undefined ? restoreThrough : !below ? null
-      : done && position.below ? position.through : this.observedThrough(root, Math.max(position.at.messages, observedSeq));
+      : done && position.below ? position.through
+      : archiveChoice?.through ?? this.observedThrough(root, Math.max(position.at.messages, observedSeq));
     // The person's own move here ends what a link drew where it sits at once,
     // before Core answers, and also when Core finds the place unchanged (the
     // same through keeps its revision, so drawnBelow's place would hold).
@@ -2506,10 +2514,13 @@ export class StackFeed {
     for (const each of messages.values()) if (each.stack_position?.root_id === root) { this.state.peeked.delete(each.id); this.state.here.delete(each.id); }
     // Capture the dossier at release, before the optimistic redraw moves it.
     const section = this.state.sections?.get(stack.id);
-    const dockFlight = dock ? this.archiveShelf()?.departing(section, { dock: true }) : null;
+    // Archived stars keep their Dock row. A One Dossier drag already
+    // captured a clipped copy with the translation applied exactly once.
+    const swipeDock = dock && departure?.swipe && this.singleDossierWorkflow;
+    const dockFlight = dock && !swipeDock && !departure?.flown ? this.archiveShelf()?.departing(section, { dock: true }) : null;
     const archiving = below && !position.below && !done && !keep && undoable;
     const toShelf = archiving && !kept;
-    const flight = toShelf && !phoneSwipe ? departure ?? this.departSingleDossier(section)
+    const flight = departure?.flown ? null : toShelf && !phoneSwipe ? departure ?? this.departSingleDossier(section)
       : below && (!kept || railRow) ? this.archiveShelf()?.departing(section) ?? null : null;
     const fold = toShelf ? this.foldArchive?.(root) : null;
     const swipeFlight = phoneSwipe?.release(dockFlight ?? flight);
@@ -2584,7 +2595,7 @@ export class StackFeed {
     // A second Archive can be queued behind the first. Keep the revision
     // chosen at the press even if a newer placement arrives in the meantime.
     // rootOf also knows about a recorded Undo while its position read is in flight.
-    const asideFence = undoRevision ?? (archiving ? item.acts?.aside_revision ?? position.aside_revision
+    const asideFence = undoRevision ?? archiveChoice?.revision ?? (archiving ? item.acts?.aside_revision ?? position.aside_revision
       : phoneSwipe || done ? position.aside_revision : undefined);
     const envelope = asideFence === undefined ? null : stackActEnvelope({
       instanceId: this.instanceId, authority: this.authority(), kind: 'stack.aside',
@@ -2624,7 +2635,7 @@ export class StackFeed {
               if (this.gone || !this.undos.includes(undoEntry)) return;
               dismiss = this.showDossierUndo(`${done ? 'Marked done' : keep ? 'Closed' : 'Archived'} “${title}”`, undo, title, root, done, result.wiki_offer);
             };
-            if (!toShelf || !this.singleDossierWorkflow?.defer('archive-notice:' + root, show)) show();
+            if (!(toShelf || swipeDock) || !this.singleDossierWorkflow?.defer('archive-notice:' + root, show)) show();
           } else if (!below) {
             this.dossierNotices?.get(root)?.();
           }
@@ -2670,7 +2681,8 @@ export class StackFeed {
       // The swipe already has a flying copy. Suppress the separate fade
       // for a dossier closed by a quiet placement update.
       closeUp(this.list, () => this.arrange(undefined, false));
-      if (dock && this.shelf) queueMicrotask(() => {
+      if (swipeDock) swipeDock.holdFlight(swipeDock.leaving(root, departure));
+      else if (dock && this.shelf && !departure?.flown) queueMicrotask(() => {
         // The containing card action restores the feed's anchor before
         // choosing a visible target, especially the non-sticky phone button.
         const closed = () => !this.gone && this.list.isConnected && !this.list.hidden &&
@@ -2691,7 +2703,7 @@ export class StackFeed {
       displaced = this.doc.activeElement;
     } else if (focus && !keepFocus) {
       // Workspaces without Open dossiers still return focus to their local archive view.
-      const shelved = below ? this.shelf?.replicas.get(stack.id) : null;
+      const shelved = below ? (this.shelf?.panel?.hidden ? this.shelf.toggle : this.shelf?.replicas.get(stack.id)) : null;
       if (moveFocus) { moveFocus(); displaced = this.doc.activeElement; }
       else if (shelved?.isConnected && shelved.getClientRects().length) shelved.focus({ preventScroll: true });
       else if (below && this.state.more?.isConnected && !shownView(this.state).only) this.state.more.focus({ preventScroll: true });
@@ -2958,25 +2970,55 @@ export class StackFeed {
     if (position?.root_id !== root || position.trashed || stack.archivedProjection) return null;
     const item = this.trashChoice(stack, position);
     const through = this.observedThrough(root, position.at.messages);
-    return () => {
+    return center => {
       const latest = this.stackFor(root);
       const now = latest && positionOf(latest);
       if (now?.root_id !== root || now.trashed || latest.archivedProjection ||
           now.trash_revision !== item.acts.trash_revision) return false;
       // A busy or interrupted attempt can still commit on replay. Wait
       // for the final callback that also owns the Undo notice.
-      return new Promise(settle => {
-        if (!this.setTrash(item, true, { through, settle })) settle(false);
-      });
+      let settle;
+      const saving = new Promise(resolve => { settle = resolve; });
+      return this.setTrash(item, true, { through, center, settle }) && saving;
     };
   }
 
-  archiveSingleDossier(root, restoreCenter, departure) {
+  prepareSingleDossierArchive(root) {
+    const target = () => {
+      const stack = this.stackFor(root);
+      if (this.gone || !stack || stack.archivedProjection) return null;
+      const found = this.rootOf(stack);
+      return found?.position.root_id === root && !found.position.trashed ? found : null;
+    };
+    const found = target();
+    if (!found) return null;
+    const revisionOf = ({ item, position }) => item.acts?.aside_revision ?? position.aside_revision;
+    const revision = revisionOf(found);
+    const through = this.observedThrough(root, found.position.at.messages);
+    const choice = {
+      through, revision,
+      save: (departure, restore) => {
+        const latest = target();
+        if (!latest || revisionOf(latest) !== revision) {
+          choice.stale = true;
+          return false;
+        }
+        return this.archiveSingleDossier(root, restore, departure, choice);
+      },
+    };
+    return choice;
+  }
+
+  archiveSingleDossier(root, restoreCenter, departure, archiveChoice) {
     const stack = this.stackFor(root);
     if (!stack) return false;
     return new Promise((resolve, reject) => {
       if (!this.setAside(stack, true, { focus: false, noticeWhenKept: true, restoreCenter,
-        departure, committed: resolve, refused: reject }))
+        departure, archiveChoice, committed: resolve, refused: error => {
+          // A join may reach Core before the updated stack reaches this page.
+          if (archiveChoice && error?.receipt?.error?.code === 'STACK_CHANGED') archiveChoice.stale = true;
+          reject(error);
+        } }))
         resolve(false);
     });
   }

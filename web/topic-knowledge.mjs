@@ -674,6 +674,8 @@ export class TopicKnowledge {
     }
   }
 
+  get atOverview() { return !this.wikiFrame && !this.linkNotice && !this.fileDiscussions && !this.factsOpen; }
+
   get activeDiscussions() { return this.fileDiscussions ?? this.wikiFrame?.discussions; }
 
   canLeave() { return this.activeDiscussions?.canLeave() !== false; }

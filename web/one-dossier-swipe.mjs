@@ -88,7 +88,7 @@ export function oneDossierSwipe(section, { current, capture, putAway, desktop, p
   const act = () => {
     if (!current()) { clear(); return; }
     const { action } = choice;
-    const departure = action === 'Dock' ? capture(section) : null;
+    const departure = capture(section);
     // Hand the shifted section to the flight before releasing the pull.
     try {
       const trash = action === 'Trash' ? prepareTrash() : null;
