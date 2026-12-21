@@ -221,10 +221,26 @@ export class CardTextProjection {
     return {...state,selection:[...state.selection]};
   }
   edit(value,change={}){
+    const text=cardTextValue(value);
     if(change?.inputType==='historyUndo'||change?.inputType==='historyRedo'){
-      this.undo(change.inputType==='historyUndo'?-1:1);return this.body;
+      const direction=change.inputType==='historyUndo'?-1:1;
+      // Rendered typing groups a word into one step. Follow its target
+      // through the raw snapshots so hidden card identities follow it too.
+      if (!change.rendered) { this.undo(direction); return this.body; }
+      for (let i=this.position; ; i+=direction) {
+        const entry=this.history[direction<0?i-1:i];
+        if (!entry) break;
+        const target=direction<0?entry.before:entry.after;
+        if (cardTextValue(stripDetails(target.body))===text) {
+          this.position=i;
+          this.undo(direction);
+          return this.body;
+        }
+      }
+      // An inserted image can replace the projection outside history.
+      // Apply the visible difference if the old checkpoint is unavailable.
     }
-    const text=cardTextValue(value);if(text===this.text)return this.body;
+    if(text===this.text)return this.body;
     const range=changedRange(this.text,text,change),selection=[change?.start??range.start,change?.end??range.end];
     if(change?.inputType==='deleteByCut'&&
         (!this.cut||this.cut.body!==this.body||this.cut.start!==range.start||this.cut.end!==range.end))
