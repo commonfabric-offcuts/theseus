@@ -1456,13 +1456,13 @@ export class Reader {
     const waiting = waitingImageSend(this);
     const uploading = this.mode === 'reply' && this.callbacks.uploads?.(editor)?.selectionWork?.();
     const state = writingState(editor, { active: this.admits(editor), writable: this.writes(editor), note: this.mode === 'note',
-      imageWork: Boolean(uploading), status: this.callbacks.status, sign: this.callbacks.sign });
+      imageWork: Boolean(uploading), status: this.callbacks.status, sign: uploading || waiting ? null : this.callbacks.sign });
     const barrier = this.mode === 'note' || uploading || waiting ? null : imageBarrier(editor), send = this.$('send-reply');
     this.$('save-state').textContent = waiting ? 'Sending…' : uploading ? 'Uploading images…' : barrier ? shortBarrier(barrier) : state.message;
-    this.$('save-state').dataset.save = uploading || waiting ? '' : state.sign;
+    this.$('save-state').dataset.save = state.sign;
     this.$('save-state').dataset.retrySend = editor.retryNotice && !barrier ? 'yes' : '';
     if (barrier) this.$('save-state').dataset.blocked = ''; else delete this.$('save-state').dataset.blocked;
-    if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.$('save-state').dataset.save ? this.callbacks.savedAt(editor) : null);
+    if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), state.sign ? this.callbacks.savedAt(editor) : null);
     // A blocked image dims Send rather than disabling it: a press says why
     // and opens that image's choices (send).
     send.disabled = waiting || editor.peopleSignedOut === true || state.sendDisabled && !barrier;
