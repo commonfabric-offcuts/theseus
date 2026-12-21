@@ -9,7 +9,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine, ...flags] = process.argv.slice(2);
 const before = flags.includes('--before'), only = flags.find(value => !value.startsWith('--'));
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['aim.css', 'rails.css', 'look.css', 'topic-header.mjs', 'topic-navigation.mjs']);
+const build = pencilBuild(['aim.css', 'rails.css', 'look.css', 'topic-header.mjs', 'topic-navigation.mjs', 'pane-keys.mjs']);
 const frames = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 await mkdir(out, { recursive: true });
 const browser = await launcher.launch({ executablePath: engine === 'chromium' ? process.env.AIM_CHROME : process.env.AIM_WEBKIT });
