@@ -141,6 +141,8 @@ class OutcomePulseCase(ReaderCase):
             self.assertTrue(self.store.view("owner", "topic_pulse", target)["refresh"]["pending"])
 
     def legacy_request(self, target, *, save_mark=True):
+        # Keep the unrelated fixture opening out of these two-scope wake counts.
+        self.committed(self.command("topic.pulse_cadence", {"cadence": "hand"}, TOPIC, {"cadence_revision": 0}))
         # Release 1011 wrote the topic ID verbatim, even for custom IDs
         # beginning with "outcome:". Seed a real private message and delivery.
         connection, _ = _connect(self.path, write=True)

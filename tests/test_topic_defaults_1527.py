@@ -167,8 +167,9 @@ class PieceDefaultCase(stages.PipelineCase):
         with clock(START + HOUR):
             self.committed(self.command("message.post", {"body": "Progress"}, {"topic_id": "t1"}))
         self.renew(START + HOUR)
-        saved = self.sql("SELECT value FROM metadata WHERE key='pulse-cadence:t1'")[0][0]
-        self.assertEqual(json.loads(saved)["cadence"], "hand")
+        saved = self.sql("SELECT value FROM metadata WHERE key='pulse-cadence:t1'")
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(json.loads(saved[0][0])["cadence"], "hand")
         revision = self.sql("SELECT version FROM pipeline_pieces WHERE id=?", (piece,))[0][0]
         self.committed(self.command("pipeline.piece_move", {"topic_id": "second"}, {"piece_id": piece},
                                     {"piece_revision": revision}))
