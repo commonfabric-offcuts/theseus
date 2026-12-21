@@ -16,15 +16,16 @@ let browser;
 try {
   const facts = await control({method: 'ready'});
   browser = await browserType.launch(engine === 'chromium' ? {executablePath: process.env.AIM_CHROME} : {});
-  for (const width of [1440, 390]) for (const look of ['black', 'paper']) for (const kind of ['page', 'note']) {
-    const key = [engine, width, look, kind].join('-');
+  for (const width of [1440, 390]) for (const look of ['black', 'paper']) for (const kind of ['page', 'note']) for (const shape of ['leaf', 'parent']) {
+    const key = [engine, width, look, kind, shape].join('-');
     if (!filter.test(key)) continue;
     let context, rest, edit;
     try {
       const item = 'editor-title-' + key;
       const title = width === 390 ? 'Morning walk along the waterfront before breakfast' : 'Morning walk';
       const words = 'Bring **water** and comfortable shoes.';
-      const original = '## ' + title + '\n\n' + words + '\n\n## Meeting point\n\nWait by the *east* gate.';
+      const child = shape === 'parent' ? '\n\n### Lunch\n\nBring lunch.' : '';
+      const original = '## ' + title + '\n\n' + words + child + '\n\n## Meeting point\n\nWait by the *east* gate.';
       const created = await control({...(kind === 'page' ? {method: 'outcome_reference'} : {method: 'agent_page', topic_id: 't1'}),
         item_id: item, operation_id: item, title: kind === 'page' ? 'Harbor walk' : 'Tide notes', body: original});
       assert.equal(created.status, 'committed', JSON.stringify(created));

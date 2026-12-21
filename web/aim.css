@@ -1634,7 +1634,7 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .deck-page{max-width:46rem;display:grid;grid-template-columns:minmax(0,1fr);gap:.6rem}.deck-status{min-height:1.5rem;flex-wrap:wrap;margin:0}.deck-status .deck-again{min-height:2rem;font-size:.78rem;padding:.1rem .6rem}
 .deck-opening{color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
 .deck-cards{list-style:none;margin:0;padding:0;display:grid;gap:.45rem}
-.deck-card{--deck-body-gap:.3rem;min-width:0;padding:.75rem .95rem;border:1px solid var(--deck-edge,var(--line));border-bottom-color:var(--deck-bottom,var(--deck-edge,var(--line)));border-radius:var(--deck-radius,.6rem);background:var(--deck-fill,var(--panel));overflow-wrap:anywhere}
+.deck-card{--deck-body-gap:.3rem;--deck-fold-size:1.4rem;min-width:0;padding:.75rem .95rem;border:1px solid var(--deck-edge,var(--line));border-bottom-color:var(--deck-bottom,var(--deck-edge,var(--line)));border-radius:var(--deck-radius,.6rem);background:var(--deck-fill,var(--panel));overflow-wrap:anywhere}
 :where(.deck-pointing) .deck-card:not(.deck-tinted,.deck-selected,[aria-current=true]):hover{background:var(--row-hover);border-color:var(--muted);border-radius:var(--deck-active-radius,var(--deck-radius,.6rem))}
 .deck-card[aria-current=true]{border-color:transparent;box-shadow:0 0 0 2px var(--focus);background:var(--deck-current,var(--deck-fill,var(--panel)));border-radius:var(--deck-active-radius,var(--deck-radius,.6rem))}
 .deck-card.deck-selected{background:var(--select-fill);border-color:var(--select-edge);border-radius:var(--deck-active-radius,var(--deck-radius,.6rem))}
@@ -1650,7 +1650,8 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .deck-read-only .deck-bar button,.deck-read-only .deck-keys{display:none}
 .deck-card{position:relative;margin-left:calc(var(--depth,0) * 1.6rem)}.deck-card[hidden]{display:none}.deck-card>.deck-title{padding-right:7.3rem}
 .deck-under{display:none}.deck-under::before{content:'↳ '}
-.deck-fold{display:inline-flex;align-items:center;justify-content:center;width:1.4rem;height:1.4rem;margin:-.2rem .2rem -.2rem -.3rem;padding:0;border:0;border-radius:.35rem;background:none;color:var(--muted);vertical-align:middle;cursor:pointer}.deck-fold svg{width:1.05rem;height:1.05rem;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.deck-fold[aria-expanded=true] svg{transform:rotate(90deg)}:where(.deck-pointing) .deck-fold:hover{color:var(--ink);background:var(--soft)}.deck-fold:focus-visible{outline:2px solid var(--focus);outline-offset:2px}.deck-bubbles{position:absolute;top:.45rem;right:.5rem;display:flex;gap:.3rem}
+.deck-fold,.deck-parent>.notebook-rendered>.deck-editor-title::before{width:var(--deck-fold-size);height:var(--deck-fold-size);margin:-.2rem .2rem -.2rem -.3rem;vertical-align:middle}
+.deck-fold{display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:.35rem;background:none;color:var(--muted);cursor:pointer}.deck-fold svg{width:1.05rem;height:1.05rem;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.deck-fold[aria-expanded=true] svg{transform:rotate(90deg)}:where(.deck-pointing) .deck-fold:hover{color:var(--ink);background:var(--soft)}.deck-fold:focus-visible{outline:2px solid var(--focus);outline-offset:2px}.deck-bubbles{position:absolute;top:.45rem;right:.5rem;display:flex;gap:.3rem}
 .deck-bubble{display:inline-flex;align-items:center;gap:.3rem;min-width:44px;min-height:32px;justify-content:center;padding:0 .5rem;border:1px solid transparent;border-radius:999px;background:none;color:var(--muted);font:inherit;font-size:.8rem;text-decoration:none;cursor:pointer}
 .deck-bubble svg{flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round}
 :where(.deck-pointing) .deck-bubble:hover{border-color:var(--line);color:var(--ink)}.deck-bubble:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
@@ -1678,7 +1679,7 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .page-image-name{font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}.page-image[data-state=missing]>.page-image-name{padding:.4rem .6rem;border:1px dashed var(--line);border-radius:.5rem}
 .deck-asking{border-color:var(--accent)}.deck-ask-form{display:grid;gap:.45rem;margin-top:.7rem}.deck-ask-field{min-height:5rem;overflow:hidden}
 .deck-ask-line{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}.deck-ask-to{min-height:2.2rem}
-@media(pointer:coarse),(max-width:760px){.deck-fold{width:2.75rem;height:2.75rem;min-height:2.75rem}.deck-status .deck-again{min-height:2.75rem}.deck-bubble{min-height:2.75rem}.deck-parent>.deck-editor{text-indent:2.75rem}}
+@media(pointer:coarse),(max-width:760px){.deck-card{--deck-fold-size:2.75rem}.deck-fold{min-height:var(--deck-fold-size)}.deck-status .deck-again{min-height:2.75rem}.deck-bubble{min-height:2.75rem}.deck-parent>.deck-editor{text-indent:2.75rem}}
 @media(max-width:760px){.deck-page{max-width:none}.deck-keys{display:none}.deck-ask{opacity:1}.deck-menu{opacity:1;pointer-events:auto}.deck-count{flex-basis:100%;text-align:center}.deck-bar button{flex:1}}
 
 .page-here-cards{display:inline-flex;align-items:center;min-height:44px;margin-right:.8rem}
@@ -1708,6 +1709,9 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .deck-writing>.deck-editor.notebook-rendered:has(>.deck-editor-title){margin-block:0;padding-block-start:0}
 .deck-editor-title{min-block-size:var(--deck-title-row,0px)}
 .deck-editor-title+.md-block{margin-block-start:var(--deck-body-gap,.3rem)}
+/* The editing chevron sits outside the field. Reserve the same first-line room as at rest. */
+.deck-parent>.notebook-rendered>.deck-editor-title{text-indent:0}
+.deck-parent>.notebook-rendered>.deck-editor-title::before{content:"";display:inline-block}
 .notebook-text.notebook-rendered{
   border:1px solid var(--line);border-radius:.6rem;padding:1rem;background:var(--panel);
   min-height:clamp(11rem,30dvh,21rem);max-height:60dvh;overflow:auto;scrollbar-gutter:stable;resize:none
