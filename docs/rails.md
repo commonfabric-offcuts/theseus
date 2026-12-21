@@ -360,28 +360,18 @@ existing editor and recovery controls (`web/command-checks.mjs`,
 
 ### The rail's foot
 
-The side rail ends with its foot (item 628): who you are on which instance,
-the guide's "? Pointer, keys and taps" under it, and Health, below the rail's
-last section (the outline on a topic and a Conversation, Skills and tools on a
-page whose rail lists the outcome's sections), with the looks they had at its
-top: one under the other on a laptop, and on a phone the name on its own line
-with the guide's ? and Health side by side under it; the name and the guide's ? in
-the quiet colour, Health in its own, lit in the alert colour while something
-needs attention, and opening Health. The logo block, the wordmark with its
-presence dot and Turn on notifications, stays at the top, and no section
-moves. In the phone's drawer the foot ends the drawer; on a page with no rail
-(the Outcomes home, an outcome's own page, Health) it ends the page. The keys
-reach it last in the rail: Tab after the outline's Keys, and ↓ below Keys
-(docs/interaction.md). `index.html` draws it last in the rail; the shell puts
-the outline above it (`in-place-navigation.mjs`), and `placeBrand`
-(`outcome-scope.mjs`) moves it to the end of the main column where the page
-has no rail. Checks: `outcome_rail_native.mjs` (`native-rail`,
-`native-webkit-rail`), "rail the rail's foot: who you are on which instance,
-the guide's ? and Health sit below the side rail's last section …", at 320,
-375, 390 and a laptop, light and dark, on a topic, a tool's page, an
-outcome's page, the Outcomes home and a Notebook page's cards, where ↓ below
-the last card goes on to the guide's ?; `health_native.mjs` (`native-health`,
-`native-webkit-health`), "health lit at the foot of the side rail …".
+The foot shows the current person and instance, the guide and **Settings**.
+It sits below the last section in the rail and at the end of the phone
+drawer. On pages without a rail, such as Outcomes, it sits at the end of
+the main column. The shell keeps one copy as the reader moves between
+pages (`in-place-navigation.mjs` and `placeBrand` in `outcome-scope.mjs`).
+
+The Settings button and the Health entry inside it share the same alert
+dot. [Health](health.md#where-it-is) opens inside Settings. Operators can
+also open [People](passkeys.md) there. On a phone, **‹ Settings** returns
+to the section list. The Health browser check covers the alert and the
+position of the foot at 320, 375 and 390 pixels and on a laptop, in light
+and dark looks (`health_native.mjs`, “health lit at the foot of the side rail …”).
 Every page's run moves the foot to the end of the rail again, so a drawn page
 never shows where the shell put the outline; what that placement holds is the
 move in place itself, where the rail is put back in the order the shell first
