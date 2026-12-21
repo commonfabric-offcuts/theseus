@@ -10,11 +10,86 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [output, engine = 'chromium'] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const { [engine]: type } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['outline-rail.mjs', 'soft-monograms.mjs', 'rails.css', 'rail-dense.css']);
+const build = pencilBuild(['outline-rail.mjs', 'soft-monograms.mjs', 'rails.css', 'rail-dense.css', 'in-place-navigation.mjs', 'cover-ask.mjs']);
 const frames = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 await mkdir(output, { recursive: true });
 const browser = await type.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 const report = { engine, version: browser.version(), before, cases: [] };
+
+// A clean inline editor can pass its own save check while a separate cover
+// Ask has failed to reach the local journal. Use a fresh tab and real guard.
+async function failedAsk(origin, options, key, log) {
+  const page = await browser.newPage(options);
+  page.setDefaultTimeout(7000);
+  page.on('pageerror', error => log.errors.push(error.message));
+  const url = origin + '/?topic=wide-topic';
+  const words = 'Keep this Ask with the original outcome';
+  try {
+    await page.addInitScript(look => {
+      localStorage.setItem('theseus-look', look);
+      localStorage.setItem('theseus-one-outcome', 'on');
+    }, options.colorScheme === 'dark' ? 'black' : 'paper');
+    await page.goto(url);
+    await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
+    await verifyPencilBuild(page, build);
+    const ask = page.locator('.cover-ask-field:enabled').first();
+    await ask.waitFor();
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (row, ...rest) {
+        const result = put.call(this, row, ...rest);
+        if (row?.snapshot?.context?.sourceRef?.kind === 'cover') {
+          IDBObjectStore.prototype.put = put;
+          this.transaction.abort();
+        }
+        return result;
+      };
+    });
+    await ask.fill(words);
+    const failure = page.getByText('Could not keep this Ask on this device.', { exact: false }).first();
+    await failure.waitFor();
+    assert.equal(await page.locator('#inline-writing-body').inputValue(), '');
+    await page.locator('#rail-open').tap();
+    const drawer = page.locator('#rail.open');
+    const tile = drawer.locator('.ol-tile[data-workspace-id="short"]');
+    await tile.waitFor();
+    const state = () => page.evaluate(() => {
+      const key = Object.keys(localStorage).find(k => k.startsWith('aim-next.monograms.'));
+      return {
+        url: location.href, open: Boolean(document.querySelector('#rail.open')),
+        ready: document.body.dataset.ready, saved: JSON.parse(localStorage.getItem(key)),
+        selected: [...document.querySelectorAll('.ol-tile[aria-pressed=true]')].map(n => n.dataset.workspaceId),
+      };
+    });
+    const initial = { url, open: true, ready: 'true', saved: ['wide'], selected: ['wide'] };
+    assert.deepEqual(await state(), initial);
+    await tile.tap();
+    await page.locator('#topic-navigation-status').filter({ hasText: 'Keep this page open' }).waitFor({ state: 'attached' });
+    log.ask = await state();
+    assert.deepEqual(log.ask, initial);
+    assert.equal(await ask.inputValue(), words);
+    assert.ok(await drawer.locator('#topic-navigation-status').isVisible());
+    await page.screenshot({ path: join(output, key + '-ask.png') });
+    log.steps.push('failed cover Ask');
+
+    // Editing retries the journal save. The same tap must now work.
+    await page.locator('#rail-close').tap();
+    await ask.fill(words + ' again');
+    await failure.waitFor({ state: 'hidden' });
+    await page.locator('#rail-open').tap();
+    await tile.tap();
+    await page.waitForURL(next => next.href !== url);
+    await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
+    const moved = await state();
+    assert.equal(moved.open, false);
+    assert.deepEqual(moved.saved, ['short']);
+    assert.deepEqual(moved.selected, ['short']);
+    log.steps.push('saved cover Ask retry');
+  } catch (error) {
+    await page.screenshot({ path: join(output, key + '-ask-failure.png') }).catch(() => {});
+    throw error;
+  } finally { await page.close(); }
+}
 
 async function run(width, look) {
   const phone = width === 390, key = width + '-' + look;
@@ -22,8 +97,9 @@ async function run(width, look) {
   report.cases.push(log);
   const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/outcome_balloon_1239.py']);
   const { control, exit, errors } = fixtureControl(child);
-  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, isMobile: phone, hasTouch: phone,
-    colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
+  const options = { viewport: { width, height: phone ? 844 : 900 }, isMobile: phone, hasTouch: phone,
+    colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' };
+  const page = await browser.newPage(options);
   page.setDefaultTimeout(7000);
   const tile = id => page.locator('.ol-tile[data-workspace-id="' + id + '"]');
   const row = id => page.locator('.ol-outcome[data-workspace-id="' + id + '"]');
@@ -251,6 +327,7 @@ async function run(width, look) {
     }
     await unchanged(start, 'unconfirmed writing');
     assert.equal(await body.inputValue(), words);
+    if (phone && !before) await failedAsk(origin, options, key, log);
     assert.deepEqual(log.errors, []);
     console.log(key, log.steps.join(', '));
   } catch (error) {
