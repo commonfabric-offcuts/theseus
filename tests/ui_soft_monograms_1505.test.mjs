@@ -109,6 +109,33 @@ test('live counts, labels, colour and ordering update in place and do not move t
   assert.equal(strip.id, 'c');
 });
 
+test('the phone drawer takes only the part of a tile reveal the strip cannot scroll', () => {
+  const { strip, outline } = fixture();
+  outline.forYou = {};
+  const rail = strip.rail, tile = strip.tiles.get(strip.id);
+  rail.classList.add('open');
+  rail.querySelector = selector => {
+    assert.equal(selector, '.rail-foot');
+    return { getBoundingClientRect: () => ({ top: 691 }) };
+  };
+  strip.strip.getBoundingClientRect = () => ({ top: 223, bottom: 833 });
+  tile.getBoundingClientRect = () => {
+    const top = 726 - strip.strip.scrollTop - rail.scrollTop;
+    return { top, bottom: top + 44 };
+  };
+  for (const capacity of [0, 36, 120]) {
+    let offset = 0;
+    Object.defineProperty(strip.strip, 'scrollTop', {
+      configurable: true, get: () => offset, set: value => { offset = Math.min(capacity, value); },
+    });
+    rail.scrollTop = 0;
+    strip.showTile(tile);
+    strip.showTile(tile);
+    assert.equal(offset, Math.min(capacity, 79));
+    assert.equal(rail.scrollTop, 79 - offset);
+  }
+});
+
 test('returning to a tree restores its own scroll position, including zero', async () => {
   const { outline, outcomes, strip } = fixture();
   const a = outcomes.get('a').topics, b = outcomes.get('b').topics;

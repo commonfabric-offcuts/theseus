@@ -51,7 +51,7 @@ import { Superseded } from './in-place-navigation.mjs';
 import { readFailure } from './freshness.mjs';
 import { refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { KeyTree } from './key-tree.mjs';
-import { KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS, keyAction } from './pane-keys.mjs';
+import { keyAction } from './pane-keys.mjs';
 import { arrangeItems, book, entriesOf, levelArgs, moved, movedWords, orderOf, rowKey, scopeOf, toSave } from './outline-order.mjs';
 import { panes } from './panes.mjs';
 import { presses, questionTarget } from './waiting-questions.mjs';
@@ -301,10 +301,10 @@ export class OutlineRail {
     this.notebookStars = new OutlineDossiers(this,{pages:true});
     this.imageStars = new OutlineDossiers(this, { pictures: true });
     // ↑ above its first row (New outcome, the heading's pencil) and ↓ below its last go on in the side rail: up to the
-    // chips and the logo block, down to Keys (arrow-reach.mjs).
+    // chips and the logo block, down to the account tile (arrow-reach.mjs).
     this.tree = new KeyTree({ root: this.list, doc: this.doc, column: this.host.closest('.rail') ?? this.host, rows: () => this.treeRows(), act: (action, row, rows) => this.act(action, row, rows), selectOnPress: true, also: [this.newOutcome] });
     // ⇧⌘→ and ⇧⌘← open and fold every outcome from anywhere in the outline:
-    // its rows (the tree hears those), its chips, New outcome or its Keys.
+    // its rows (the tree hears those), its chips or New outcome.
     this.host.addEventListener('keydown', event => {
       const action = keyAction(event);
       if (action !== 'open-all' && action !== 'fold-all') return;
@@ -344,16 +344,7 @@ export class OutlineRail {
     this.more.onclick = () => this.loadMore();
     const key = element(doc, 'p', { className: 'topics-key muted ol-key' }, element(doc, 'span', { className: 'topic-work' }), ' Posted in or worked on in the last hour, or waiting on an answer');
     key.setAttribute('aria-hidden', 'true');
-    // The keys, in plain words, under the outline (pane-keys.mjs).
-    const keys = element(doc, 'details', { className: 'ol-keys muted', id: 'outline-keys' }, element(doc, 'summary', { textContent: 'Keys' }),
-      ...[[null, KEY_WORDS], ['In the messages', MESSAGE_KEY_WORDS], ['In Dossiers', DOSSIER_RAIL_KEY_WORDS]]
-        .flatMap(([title, rows]) => [
-          ...(title ? [element(doc, 'p', { className: 'ol-keys-part', textContent: title })] : []),
-          element(doc, 'dl', {}, ...rows.flatMap(([keys, words]) => [
-            element(doc, 'dt', { textContent: keys }), element(doc, 'dd', { textContent: words }),
-          ])),
-        ]));
-    this.host.replaceChildren(sums, heading, this.list, this.empty, this.message, this.retry, this.more, key, keys);
+    this.host.replaceChildren(sums, heading, this.list, this.empty, this.message, this.retry, this.more, key);
     this.host.hidden = true;
   }
   // A run of the page starts (in-place-navigation.mjs): the outline shows on
