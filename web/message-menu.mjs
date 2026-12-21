@@ -7,7 +7,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 //
 // The message under the pointer lights, as a passage lights in the Reader,
 // and an unfolded card gets buttons over its top corner: ✅ and 🚫 for a
-// go-ahead, Ask for update, Pin, ⋯, and Close for a dossier opening.
+// go-ahead, Ask for update, Show full message, Pin, ⋯, and Close for a dossier opening.
 // Reply, Edit and 👍 keep their card controls and shortcuts.
 // Right-clicking the message opens its menu at the pointer (docs/links.md).
 // Under the pointer a passage
@@ -49,7 +49,7 @@ import { phoneRailSelection } from './dossier-selection.mjs';
 
 const BAR_MARGIN = 8;
 const BAR_COMPACT_WIDTH = 360;
-const BAR_OPTIONAL_ACTIONS = ['update', 'keep', 'pin'];
+const BAR_OPTIONAL_ACTIONS = ['update', 'keep', 'full', 'pin'];
 const WINDOW_BAR_INSET = 12;
 
 // How the page's last press was made, kept for the whole page past its moves
@@ -412,15 +412,19 @@ export class MessageMenu {
       toolEntries.clear();
       resizeTools = false;
       const tools = [];
+      let clippingChanged = false;
       for (const entry of changed) {
         if (!entry.isConnected || entry.dataset.windowReference) continue;
         const item = this.item(entry.dataset.id);
         if (!item) continue;
         const card = cardIn(entry);
-        tools.push([card, this.cardToolState(card, item)]);
+        const state = this.cardToolState(card, item);
+        if (entry === this.lit && state.full !== this.barActions?.full) clippingChanged = true;
+        tools.push([card, state]);
       }
       for (const [card, state] of tools) this.paintCardTools(card, state);
-      this.place();
+      if (clippingChanged) this.paintBar();
+      else this.place();
     };
     const refreshTools = entry => {
       if (entry) toolEntries.add(entry);
@@ -475,12 +479,14 @@ export class MessageMenu {
       yes: make('yes', '✅', 'Go ahead'),
       no: make('no', '🚫', "Don't"),
       update: make('update', '', 'Ask for update'),
+      full: make('full', '', 'Show full message'),
       pin: make('pin', '', 'Pin to top'),
       more: make('more', '⋯', 'More for this message'),
       keep: make('keep', '', CLOSE_IN_DOCK),
     };
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
     showGlyph(this.buttons.keep, 'close', doc);
+    showGlyph(this.buttons.full, 'full', doc);
     showGlyph(this.buttons.pin, 'pin', doc);
     bar.append(...Object.values(this.buttons));
     doc.body.append(bar);
@@ -610,6 +616,7 @@ export class MessageMenu {
         if (item.preview && !card.hidden) this.expand(card, item);
         this.paintCardTools(card, this.cardToolState(card, item));
       }
+      if (this.lit && this.doc.activeElement === this.buttons.full) this.claim(this.lit);
       this.bar.hidden = true;
       // A fold from another client can remove the button its menu opened on.
       if (open?.anchor === this.buttons.more || open?.anchor === this.buttons.pin) {
@@ -631,9 +638,10 @@ export class MessageMenu {
       return;
     }
     if (item.preview && !card.hidden) this.expand(card, item);
-    this.paintCardTools(card, this.cardToolState(card, item));
+    const tools = this.cardToolState(card, item);
+    this.paintCardTools(card, tools);
     if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, Boolean(this.editChoice?.(item, card)));
-    const { yes, no, update, pin } = this.buttons;
+    const { yes, no, update, full, pin } = this.buttons;
     const pins = this.pinChoices?.(item, card) ?? [];
     const canPin = pins.length > 0, picker = pins.length > 1;
     const pinned = pins.some(choice => choice.glyph === 'unpin');
@@ -641,7 +649,8 @@ export class MessageMenu {
     // stays still. Never leave an old set of choices on a reused button.
     const pinState = pins.map(choice => choice.key + choice.glyph).join();
     if (open?.anchor === pin && this.pinState !== pinState) open.close(true);
-    if (!canPin && this.doc.activeElement === pin) this.buttons.more.focus({ preventScroll: true });
+    if ((!canPin && this.doc.activeElement === pin) || (!tools.full && this.doc.activeElement === full))
+      this.buttons.more.focus({ preventScroll: true });
     this.pinState = pinState;
     pin.setAttribute('aria-pressed', String(pinned));
     pin.setAttribute('aria-label', pinned ? 'Unpin' : 'Pin to top');
@@ -660,10 +669,12 @@ export class MessageMenu {
       this.buttons.keep.removeAttribute('title');
     }
     const canUpdate = Boolean(choice);
-    if (this.barActions?.update !== canUpdate || this.barActions.keep !== keep || this.barActions.pin !== canPin) {
-      this.barActions = { update: canUpdate, keep, pin: canPin };
+    if (this.barActions?.update !== canUpdate || this.barActions.full !== tools.full ||
+        this.barActions.keep !== keep || this.barActions.pin !== canPin) {
+      this.barActions = { update: canUpdate, full: tools.full, keep, pin: canPin };
       this.barFit = null;
     }
+    full.hidden = !tools.full || Boolean(this.barFit?.overflow.includes('full'));
     pin.hidden = !canPin || Boolean(this.barFit?.overflow.includes('pin'));
     update.hidden = !canUpdate || Boolean(this.barFit?.overflow.includes('update'));
     this.buttons.keep.hidden = !keep || Boolean(this.barFit?.overflow.includes('keep'));
@@ -729,7 +740,7 @@ export class MessageMenu {
     const view = this.doc.documentElement.clientWidth;
     const window = body?.closest('.message-window');
     const panel = window?.getBoundingClientRect();
-    const limit = panel ? panel.width - 2 * WINDOW_BAR_INSET : undefined;
+    const limit = Math.min(view - 2 * BAR_MARGIN, panel ? panel.width - 2 * WINDOW_BAR_INSET : box.width);
     const width = this.fitBar(view, limit), height = this.bar.offsetHeight;
     const card = cardIn(this.lit);
     if (panel) {
@@ -764,7 +775,11 @@ export class MessageMenu {
       if (mark?.width && mark.right > left && mark.left < left + width && mark.bottom > top && mark.top < top + height) {
         const above = mark.top - height - 2;
         if (above >= topEdge) top = above;
-        else if (allowBelow) top = floor > 4 ? Math.max(dockTop, box.bottom + 2) : mark.bottom + 2;
+        else if (allowBelow) {
+          // A tall excerpt may end less than one toolbar from the screen edge.
+          const below = floor > 4 ? box.bottom + 2 : mark.bottom + 2;
+          top = Math.max(topEdge, Math.min(below, this.doc.documentElement.clientHeight - height - 4));
+        }
       }
     };
     for (const kept of [card.querySelector(':scope > .message-author .replied-mark'), card.querySelector(':scope > .message-folded > .folded-thumb')]) {
@@ -783,12 +798,13 @@ export class MessageMenu {
     let width = measure();
     if (!this.barActions || this.barFit && this.barFit.view === view && this.barFit.limit === limit &&
         this.barFit.width === width) return width;
+    const active = this.doc.activeElement;
     const offered = BAR_OPTIONAL_ACTIONS.filter(name => this.barActions[name]);
     const overflow = [];
     for (const name of offered) this.buttons[name].hidden = false;
     width = measure();
     for (const name of offered) {
-      if ((view >= BAR_COMPACT_WIDTH || name === 'pin') && width <= limit) break;
+      if ((view >= BAR_COMPACT_WIDTH || name === 'full' || name === 'pin') && width <= limit) break;
       this.buttons[name].hidden = true;
       overflow.push(name);
       width = measure();
@@ -798,7 +814,7 @@ export class MessageMenu {
       open.close(false);
       this.buttons.more.focus({ preventScroll: true });
     }
-    if (overflow.some(name => this.buttons[name] === this.doc.activeElement))
+    if (overflow.some(name => this.buttons[name] === active))
       this.buttons.more.focus({ preventScroll: true });
     return width;
   }
