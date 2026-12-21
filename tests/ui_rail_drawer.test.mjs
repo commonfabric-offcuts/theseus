@@ -74,6 +74,16 @@ function page({ current = 't2', place = null } = {}) {
 }
 const OPEN = { open: true, backdrop: true, inert: true, expanded: 'true' }, SHUT = { open: false, backdrop: false, inert: false, expanded: 'false' };
 
+test('1543 restoring a phone drawer cannot cover the page after a resize to desktop', () => {
+  const p = page();
+  p.drawer.open(true);
+  assert.deepEqual(p.state(), OPEN);
+  p.drawer.close();
+  p.phone.matches = false;
+  p.drawer.open(true);
+  assert.deepEqual(p.state(), SHUT);
+});
+
 test('the drawer starts closed, and "☰ Topics" opens it over the topic, on the open topic in its middle', () => {
   const p = page();
   assert.deepEqual(p.state(), SHUT, 'closed as the page starts');
