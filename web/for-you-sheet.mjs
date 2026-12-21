@@ -62,6 +62,14 @@ export function resizeForYouSheet(sheet, header, handle, close, motion, signal) 
     drag = { id: event.pointerId, y: event.clientY, samples: [event] };
   }
 
+  // Trim on release too. A sample can expire after the final move.
+  // With no recent movement the release itself gives a zero-length interval.
+  function recordSample(samples, event) {
+    samples.push(event);
+    while (samples[0].timeStamp < event.timeStamp - 100) samples.shift();
+    return samples[0];
+  }
+
   function move(event) {
     if (!drag || event.pointerId !== drag.id) return;
     const dy = event.clientY - drag.y;
@@ -73,19 +81,18 @@ export function resizeForYouSheet(sheet, header, handle, close, motion, signal) 
       header.setPointerCapture(drag.id);
     }
     size(drag.from - (empty ? Math.max(0, dy) : dy));
-    drag.samples.push(event);
-    while (drag.samples[0].timeStamp < event.timeStamp - 100) drag.samples.shift();
+    recordSample(drag.samples, event);
   }
 
   function end(event) {
     if (!drag || event.pointerId !== drag.id) return;
     const press = release();
     if (!press.moving) return;
-    const sample = press.samples[0];
+    const sample = recordSample(press.samples, event);
     const elapsed = event.timeStamp - sample.timeStamp;
     const distance = event.clientY - sample.clientY;
     // A short, fast throw can dismiss, but a held pull cannot coast.
-    const flick = elapsed > 0 && elapsed <= 100 && distance >= 24 && distance / elapsed >= .7;
+    const flick = elapsed > 0 && distance >= 24 && distance / elapsed >= .7;
     const at = height();
     if (!expanded && (at < press.from * .75 || flick)) {
       // A refused close must leave the draft in an open, usable sheet.

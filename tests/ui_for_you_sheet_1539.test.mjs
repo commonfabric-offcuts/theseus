@@ -56,6 +56,17 @@ test('a held pull closes only beyond one quarter of the actual opening height', 
   assert.equal(s.expanded(), 'false');
 });
 
+test('a flick uses the last 100 ms at release even when the initial press just expired', () => {
+  for (const [time, closes] of [[100, 1], [105, 1], [116, 1], [160, 0], [197, 0]]) {
+    const s = setup();
+    s.down();
+    for (let t = 16; t <= 96; t += 16) s.move(t, t);
+    s.up(96, time);
+    assert.equal(s.closes(), closes, `release at ${time} ms`);
+    assert.equal(s.height(), 480);
+  }
+});
+
 test('a downward flick dismisses from the lower stop, a drag from tall returns to it', () => {
   const s = setup();
   s.click(0);
