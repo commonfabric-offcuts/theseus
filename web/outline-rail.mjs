@@ -1145,11 +1145,23 @@ export class OutlineRail {
       this.reload(Object.assign(new Set(['topics']), { topicWorkspaces: this.following.ids, sidebar: true }));
     }
   }
-  pressMonogram(id, mode) {
-    const previous = this.single.open;
-    if (!this.single.select(id, mode)) return;
+  async pressMonogram(id, mode) {
+    const strip = this.single, choice = this.monogramChoice = {};
+    if (mode === 'only') {
+      ++this.badgeChoice;
+      const outcome = this.outcomes.get(id);
+      if (!outcome || !strip.order.includes(id)) return;
+      if (!this.onOutcomePage(outcome)) {
+        // Keep the previous selection until the page accepts the move.
+        // The shell closes the drawer only once navigation begins.
+        const moved = await this.open(this.conversationTarget(outcome), outcome.item.title);
+        if (!moved || this.monogramChoice !== choice || this.single !== strip) return;
+      }
+    }
+    const previous = strip.open;
+    if (!strip.select(id, mode)) return;
     this.setFilter(null);
-    for (const shown of this.single.open) {
+    for (const shown of strip.open) {
       if (!previous.has(shown)) this.loadOpened(this.outcomes.get(shown));
     }
   }
@@ -2263,8 +2275,8 @@ export class OutlineRail {
       outcome.li.toggleAttribute('data-waiting', showActivity ? waitingIn(item) > 0 : unfollowed && count(item.uncovered_waiting) > 0);
       if (outcome.topics.hidden !== !open) outcome.topics.hidden = !open;
       outcome.disclosure.setAttribute('aria-expanded', String(open));
-      outcome.disclosure.disabled = Boolean(this.single);
-      outcome.disclosure.setAttribute('aria-label', this.single ? `Topics in ${item.title}` : `${open ? 'Fold' : 'Open'} topics in ${item.title}`);
+      outcome.disclosure.hidden = Boolean(this.single);
+      outcome.disclosure.setAttribute('aria-label', `${open ? 'Fold' : 'Open'} topics in ${item.title}`);
       // The same outline owner keeps these rows between topic and outcome pages.
       if (outcome.own.hidden) outcome.own.hidden = false;
       const topicLabel = `Topics in ${item.title}`;
