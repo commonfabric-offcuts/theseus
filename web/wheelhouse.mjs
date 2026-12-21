@@ -165,27 +165,28 @@ function updateButton(doc, node, data, context) {
 
 function topicHeader(doc, node, card, data, context) {
   const { pulse, heartbeat } = data;
-  if (!pulse) {
-    const first = node('div', 'wh-first');
-    first.append(node('span', '', 'No summary of this topic yet'));
-    if (!context.readOnly) {
-      const start = updateButton(doc, node, data, context);
-      if (!data.refresh?.pending) start.append('Start');
-      first.append(' · ', start);
-      if (heartbeat) {
-        first.append(' · ');
-        context.menu = heartbeatControl(node, doc, first, heartbeat, context);
-      }
+  const line = node('div', pulse ? 'wh-byline' : 'wh-first');
+  if (pulse) line.append(context.nameOf(pulse.writer_id), ' · ', timeNode(pulse.written_ms, doc));
+  else line.append(node('span', '', 'No summary of this topic yet'));
+  if (!context.readOnly) {
+    const update = updateButton(doc, node, data, context);
+    if (!pulse) {
+      if (!data.refresh?.pending) update.append('Start');
+      line.append(' · ');
     }
-    card.append(first);
+    line.append(update);
+    if (heartbeat) {
+      line.append(' · ');
+      context.menu = heartbeatControl(node, doc, line, heartbeat, context);
+    }
+  }
+  if (!pulse) {
+    card.append(line);
     return;
   }
   const summary = node('header', 'wh-summary');
   const text = node('div', 'wh-summary-text');
-  const byline = node('div', 'wh-byline');
-  byline.append(context.nameOf(pulse.writer_id), ' · ', timeNode(pulse.written_ms, doc));
-  if (!context.readOnly) byline.append(updateButton(doc, node, data, context));
-  text.append(node('h3', 'wh-headline', pulse.headline), byline);
+  text.append(node('h3', 'wh-headline', pulse.headline), line);
   summary.append(text, activityChart(doc, activityPlot(data.activity, data.asks, null, null), 0, true));
   card.append(summary);
 }

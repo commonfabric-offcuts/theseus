@@ -6,6 +6,7 @@
 // Where the page lays a node out, or null for one it does not draw (or a page that does not lay out: no motion there).
 const box = node => node?.isConnected && typeof node.getClientRects === 'function' && node.getClientRects().length ? node.getBoundingClientRect() : null;
 const FOLD = 260, UNFOLD = 300, EASE = 'cubic-bezier(.3,.7,.2,1)';
+export const unfoldMotion = { duration: UNFOLD, easing: EASE };
 const foldTranslations = new WeakSet();
 
 // A second fold takes over the visible position of its entry. Under the

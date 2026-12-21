@@ -1,0 +1,167 @@
+import { rangeOf } from './message-format.mjs';
+import { glyph } from './glyphs.mjs';
+import { commandLetter } from './writing-input.mjs';
+import { markSelection, toggleMark } from './inline-marks.mjs';
+
+const commands = [
+  {kind: 'strong', name: 'Bold', label: 'B', key: 'b', type: 'formatBold'},
+  {kind: 'em', name: 'Italic', label: 'I', key: 'i', type: 'formatItalic'},
+  {kind: 'link', name: 'Link', label: '', key: 'k', type: 'createLink'},
+  {kind: 'code', name: 'Inline code', label: '</>', key: 'e', type: 'formatCode'},
+];
+
+export function markTools({field, tools, node, control, mac}) {
+  const selection = () => markSelection(field.value, field.inlineRuns, field.selectionStart, field.selectionEnd);
+  const locked = () => field.readOnly || field.composing;
+  const buttons = new Map();
+  const form = node('form', 'message-edit-link');
+  form.hidden = true;
+  const address = node('input');
+  address.setAttribute('aria-label', 'Link address');
+  address.placeholder = 'https://…';
+  address.inputMode = 'url';
+  address.autocomplete = 'off';
+  address.spellcheck = false;
+  const apply = control('Apply', 'apply-link');
+  apply.type = 'submit';
+  const cancel = control('Cancel', 'cancel-link');
+  cancel.setAttribute('aria-label', 'Cancel link');
+  const error = node('span', 'message-edit-link-error');
+  error.id = 'card-link-error';
+  address.setAttribute('aria-describedby', error.id);
+  error.setAttribute('role', 'alert');
+  // WebKit can blur to the card before dispatching a button's click.
+  apply.onmousedown = cancel.onmousedown = event => event.preventDefault();
+  form.append(address, apply, cancel);
+  function clearError() {
+    error.textContent = '';
+    address.removeAttribute('aria-invalid');
+  }
+  address.oninput = clearError;
+
+  // The browser selection leaves the drawing while entering the URL.
+  // Retain only the original source selection, and abandon it on a new draft.
+  const view = field.ownerDocument.defaultView;
+  const highlights = view?.CSS?.highlights;
+  const label = 'edit-link-label';
+  let pending;
+  function close(refocus) {
+    if (!pending) return;
+    if (pending.highlight && highlights.get(label) === pending.highlight) highlights.delete(label);
+    pending = null;
+    clearError();
+    buttons.get('link').setAttribute('aria-expanded', 'false');
+    form.hidden = true;
+    if (refocus) field.focus({preventScroll: true});
+  }
+  cancel.onclick = () => close(true);
+  form.onkeydown = event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape' || commandLetter(event, 'k', mac)) {
+      event.preventDefault();
+      close(true);
+    }
+    event.stopPropagation();
+  };
+  form.addEventListener('focusout', event => {
+    if (!pending || form.contains(event.relatedTarget)) return;
+    close(false);
+    // A press on the card background can focus the card itself. Wait for
+    // that focus change to finish and leave other controls alone.
+    const doc = field.ownerDocument, card = field.closest('.message-card');
+    if (!event.relatedTarget || event.relatedTarget === card) {
+      view.requestAnimationFrame(() => {
+        if (field.isConnected && !locked() && (doc.activeElement === card || doc.activeElement === doc.body)) {
+          field.focus({preventScroll: true});
+        }
+      });
+    }
+  });
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (!pending || locked() || field.value !== pending.body) return close(false);
+    const edit = toggleMark(pending.body, pending.range, 'link', address.value);
+    if (!edit) {
+      address.setAttribute('aria-invalid', 'true');
+      error.textContent = 'Enter a valid link address.';
+      address.focus();
+      return;
+    }
+    close(true);
+    field.applySourceEdit(edit, 'createLink');
+  };
+
+  function run({kind, type}) {
+    if (locked()) return;
+    if (kind === 'link' && pending) return close(true);
+    const range = selection();
+    if (!range.can(kind)) return;
+    if (kind === 'link' && !range.active.has('link')) {
+      pending = {body: field.value, range};
+      // Keep the selected words visible when focus leaves the drawing.
+      // A CSS highlight leaves the renderer's mapped text nodes intact.
+      if (highlights) {
+        const words = rangeOf(field, range.start, range.end, {includeDelimiters: false});
+        if (words) {
+          pending.highlight = new view.Highlight(words);
+          highlights.set(label, pending.highlight);
+        }
+      }
+      address.value = '';
+      buttons.get('link').setAttribute('aria-expanded', 'true');
+      form.hidden = false;
+      address.focus();
+      return;
+    }
+    const edit = toggleMark(field.value, range, kind);
+    field.focus({preventScroll: true});
+    if (edit) field.applySourceEdit(edit, type);
+  }
+  for (const command of commands) {
+    const {kind, name, label, key} = command;
+    const button = control(label, kind, 'stack-tool');
+    if (kind === 'link') {
+      button.append(glyph('link', field.ownerDocument));
+      button.setAttribute('aria-expanded', 'false');
+    }
+    button.setAttribute('aria-label', name);
+    button.setAttribute('aria-keyshortcuts', (mac ? 'Meta+' : 'Control+') + key.toUpperCase());
+    button.onmousedown = event => event.preventDefault();
+    button.onclick = () => run(command);
+    tools.append(button);
+    buttons.set(kind, button);
+  }
+  let selectedLink;
+  function paint() {
+    if (pending && (locked() || pending.body !== field.value)) close(false);
+    const range = selection();
+    // WebKit can shade the preceding text instead of a noneditable label.
+    // Paint the unit itself without changing line breaks or caret positions.
+    const link = range.active.get('link')?.node;
+    if (selectedLink !== link) {
+      selectedLink?.classList.remove('edit-link-selected');
+      link?.classList.add('edit-link-selected');
+      selectedLink = link;
+    }
+    for (const {kind, name, key} of commands) {
+      const button = buttons.get(kind);
+      button.setAttribute('aria-pressed', String(range.active.has(kind)));
+      button.disabled = locked() || !range.can(kind);
+      button.title = button.disabled ? 'Select words first' : name + (mac ? ' ⌘' : ' Ctrl+') + key.toUpperCase();
+    }
+  }
+  field.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || locked()) return;
+    const command = commands.find(({key}) => commandLetter(event, key, mac));
+    if (!command) return;
+    event.preventDefault();
+    run(command);
+  });
+  field.addEventListener('beforeinput', event => {
+    if (event.isComposing || !event.cancelable || locked()) return;
+    const command = commands.find(({type}) => type === event.inputType);
+    if (command) run(command);
+  });
+  for (const type of ['select', 'compositionstart', 'compositionend']) field.addEventListener(type, paint);
+  return {form, error, paint, dispose: () => close(false)};
+}

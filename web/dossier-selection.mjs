@@ -314,7 +314,8 @@ export class DossierSelection {
       const selected = String(this.ids.has(itemFor(el).id));
       if (el.getAttribute('aria-selected') !== selected) el.setAttribute('aria-selected', selected);
     }
-    const counter = this.host.querySelector(COUNTERS[this.section]);
+    const counter = this.host.querySelector(COUNTERS[this.section]) ??
+      this.host.closest?.('.knowledge-materials')?.querySelector('.knowledge-resource-count');
     if (this.counter !== counter) {
       this.counter?.removeAttribute('data-dossier-selection-count');
       this.counter = counter;
