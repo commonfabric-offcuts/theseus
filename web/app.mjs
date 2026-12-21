@@ -12469,7 +12469,7 @@ async function initialize() {
   if (!linkedWriting) await initialWriting;
   if (retired) return;
   document.body.dataset.ready = 'true';
-  if (topic.kind === 'topic' && bootstrap.actor_kind === 'human') {
+  if (bootstrap.actor_kind === 'human' && (topic.kind === 'topic' || topic.kind === 'conversation')) {
     const readerTopic = topic.id, pinEpoch = listAccessEpoch;
     const current = () => !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending() &&
       !registry.disposed && topic?.id === readerTopic && listAccessEpoch === pinEpoch;
@@ -12525,7 +12525,7 @@ async function initialize() {
       if (current()) afterPaint(window, () => () => {
         if (!current()) return;
         void pins.start();
-        if (view?.wheelhouse) {
+        if (topic.kind === 'topic' && view?.wheelhouse) {
           view.feedHost = $('feed-wheelhouse');
           if (!view.enabled && !stackFeed.noticePage) view.wheelhouse.showFeed(view.feedHost);
         }
