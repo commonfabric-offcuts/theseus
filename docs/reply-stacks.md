@@ -470,7 +470,7 @@ and reopens. Fold all and Open all change the visit alone.
 ## Personal pins in a topic or Conversation
 
 A signed-in person can pin a dossier, its cover, an opening card or reply,
-a picture, or a Notebook page to the top of a topic or an outcome’s
+a picture, a Notebook page or a wiki page to the top of a topic or an outcome’s
 Conversation. Each reader has a separate list for each feed. Pinning and
 unpinning leave stars, feed order, unread counts and other readers’ pins
 alone. They never answer a Conversation item or change who can answer it,
@@ -488,6 +488,7 @@ access to the source topic, even when the target is gone.
 | `message` | `{topic_id, message_id}` | Opening card or reply |
 | `picture` | `{topic_id, message_id, attachment_id}` | Available inline picture on the opening or a reply |
 | `page` | `{topic_id, item_id}` | Readable page in this topic’s Notebook or its outcome’s Notebook |
+| `wiki_page` | `{topic_id, page_id}` | Current wiki page in the feed’s outcome |
 
 Core keeps the ordered list in metadata under `topic_pins.v1:` followed by
 the JSON pair of reader and topic IDs. All kinds share 50 slots. Before
@@ -495,9 +496,10 @@ returning `PIN_LIMIT`, Core reclaims slots for lost targets. Trash hides a
 pin and keeps its slot until restore. Inaccessible whispers disappear.
 
 `topic_pins {topic_id}` returns `topic_id`, `pins` in insertion order and
-`has_trashed_pins`. Each pin has `kind`, `id` and `pinned_ms`. A page’s
-`id` is the Notebook item ID. Other pins use the message ID. A picture
-also keeps `attachment_id` so two pictures on one message pin independently.
+`has_trashed_pins`. Each pin has `kind`, `id` and `pinned_ms`. A Notebook pin
+uses the item ID and a wiki pin uses the wiki page ID (`kp-…`). All other
+pins use the message ID. A picture also keeps `attachment_id` so two pictures
+on one message pin independently.
 
 Unnamed dossiers and covers use the first readable line of the opening card
 as their title. A table line uses the words from its cells.
@@ -514,12 +516,19 @@ as their title. A table line uses the words from its cells.
 - Moved messages give `moved` and a `destination` with id, workspace_id
   and title when readable, otherwise null. Moved pictures appear only
   for a readable destination and carry no picture content.
-- Pages give the current Notebook title preview in `title` (up to 512 characters,
-  with `title_cut` for longer titles),
+- Notebook pages give the current title preview in `title` (up to 512
+  characters, with `title_cut` for longer titles),
   the first 160 characters in `excerpt`, the revision’s `edited_ms`, `revision`,
   `scope_kind` (`topic` or `workspace`) and `scope_id`. A move within the
   two eligible scopes follows the page. Deleted pages, pages moved out
   of scope and pages the reader cannot read disappear.
+- Wiki pages give the current name in `title` (up to 512 characters), `title_cut`,
+  the kind label in `page_kind`, `photo_ref` and the page’s original topic in
+  `page_topic_id`. The summary omits the excerpt. The panel reads the page
+  when opened. The outcome owner and members can pin a page from any wiki
+  in that outcome. Topic-only guests cannot pin or see wiki pages. Retired,
+  missing and unreadable pages disappear and their slots can be reclaimed.
+  A Notebook page linked to a wiki still uses the `page` kind.
 
 The page requests one summary after the reply box is ready. **Pin to top**
 and **Unpin** lead the picture and Notebook page menus in a topic.

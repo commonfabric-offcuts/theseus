@@ -16,7 +16,7 @@ from .whispers import VISIBLE
 
 MAX_PINS = 50
 MESSAGE_KINDS = {"dossier", "cover", "message"}
-KINDS = MESSAGE_KINDS | {"picture", "page"}
+KINDS = MESSAGE_KINDS | {"picture", "page", "wiki_page"}
 # Even 50 pairs of 200 four-byte characters plus their fields fit.
 MAX_BYTES = 96_000
 PREFIX = "topic_pins.v1:"
@@ -156,19 +156,34 @@ class TopicPins:
             raise Refusal("INVALID_ARGUMENT", "Pin from a topic or Conversation feed")
         return topic
 
+    def _pin_workspace(self, db, actor, topic):
+        # A topic-only guest can still read that topic's Notebook.
+        try:
+            return self._workspace(db, actor, topic["workspace_id"])["id"]
+        except Refusal as error:
+            if error.code != "FORBIDDEN":
+                raise
+            return None
+
+    def _pin_wiki_pages(self, db, actor, topic, pins):
+        ids = [p["id"] for p in pins if p["kind"] == "wiki_page"]
+        if not ids:
+            return {}
+        workspace = self._pin_workspace(db, actor, topic)
+        if workspace is None:
+            return {}
+        # Wiki pages are shared across the outcome, including other topics' wikis.
+        return {row["id"]: row for row in db.execute(
+            "SELECT p.id,substr(p.name,1,513) AS title,p.kind AS page_kind,p.photo_ref,p.topic_id AS page_topic_id "
+            "FROM json_each(:ids) wanted CROSS JOIN knowledge_pages p ON p.id=wanted.value "
+            "WHERE p.workspace_id=:workspace AND p.state='current'",
+            {"ids": _json(ids), "workspace": workspace})}
+
     def _pin_pages(self, db, actor, topic, pins):
         ids = [p["id"] for p in pins if p["kind"] == "page"]
         if not ids:
             return {}
-        # The two possible Notebook scopes require independent admission.
-        # _pin_topic already admitted this topic, including topic-only guests.
-        workspace = topic["workspace_id"]
-        try:
-            self._workspace(db, actor, workspace)
-        except Refusal as error:
-            if error.code != "FORBIDDEN":
-                raise
-            workspace = None
+        workspace = self._pin_workspace(db, actor, topic)
         return {row["id"]: row for row in db.execute(
             "SELECT i.id,i.scope_kind,i.scope_id,i.current_revision,substr(r.title,1,513) AS title,"
             "substr(r.body,1,160) AS excerpt,o.recorded_ms AS edited_ms "
@@ -181,6 +196,10 @@ class TopicPins:
 
     def _check_new_pin(self, db, actor, topic, pin):
         kind = pin["kind"]
+        if kind == "wiki_page":
+            if pin["id"] not in self._pin_wiki_pages(db, actor, topic, [pin]):
+                raise Refusal("FORBIDDEN", "No readable current wiki page in this outcome")
+            return
         if kind == "page":
             if pin["id"] not in self._pin_pages(db, actor, topic, [pin]):
                 raise Refusal("FORBIDDEN", "No readable Notebook page in this topic or outcome")
@@ -202,9 +221,11 @@ class TopicPins:
         messages = _kept_ids(db, actor, {p["id"] for p in pins if p["kind"] in MESSAGE_KINDS})
         pictures = _pictures(db, actor, pins, keep_held=True)
         pages = self._pin_pages(db, actor, topic, pins)
+        wiki_pages = self._pin_wiki_pages(db, actor, topic, pins)
         return [p for p in pins if (p["kind"] in MESSAGE_KINDS and p["id"] in messages)
                 or (p["kind"] == "picture" and (p["id"], p["attachment_id"]) in pictures)
-                or (p["kind"] == "page" and p["id"] in pages)]
+                or (p["kind"] == "page" and p["id"] in pages)
+                or (p["kind"] == "wiki_page" and p["id"] in wiki_pages)]
 
     def _command_topic_pin_set(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
@@ -212,7 +233,7 @@ class TopicPins:
         if (set(args) != {"kind", "pinned"} or not isinstance(kind, str) or kind not in KINDS
                 or type(pinned) is not bool):
             raise Refusal("INVALID_ARGUMENT", "Choose a pin kind and whether it is pinned")
-        field = "item_id" if kind == "page" else "message_id"
+        field = {"page": "item_id", "wiki_page": "page_id"}.get(kind, "message_id")
         fields = {"topic_id", field}
         if kind == "picture":
             fields.add("attachment_id")
@@ -256,6 +277,7 @@ class TopicPins:
         if not pins:
             return answer
         pages = self._pin_pages(db, actor, scope, pins)
+        wiki_pages = self._pin_wiki_pages(db, actor, scope, pins)
         pictures = _pictures(db, actor, pins)
         picture_ids = {mid for mid, _ in pictures}
         messages = {p["id"] for p in pins if p["kind"] in MESSAGE_KINDS}
@@ -277,6 +299,13 @@ class TopicPins:
 
         for pin in pins:
             mid, kind = pin["id"], pin["kind"]
+            if kind == "wiki_page":
+                page = wiki_pages.get(mid)
+                if page is not None:
+                    answer["pins"].append(dict(pin, title=page["title"][:512], title_cut=len(page["title"]) > 512,
+                                               page_kind=page["page_kind"], photo_ref=page["photo_ref"],
+                                               page_topic_id=page["page_topic_id"]))
+                continue
             if kind == "page":
                 page = pages.get(mid)
                 if page is not None:
