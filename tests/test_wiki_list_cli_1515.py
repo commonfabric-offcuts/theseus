@@ -71,7 +71,9 @@ class OutcomeWikiListCase(AgentVerbCase):
         self.participation("outsider", True)
         for actor, args, reason in (("outsider", ["w1"], "FORBIDDEN"), ("agent-b", ["unknown"], "FORBIDDEN"),
                                     ("agent-b", [""], "INVALID_ARGUMENT"),
-                                    ("agent-b", ["w1", "--cursor", "[]"], "INVALID_ARGUMENT")):
+                                    ("agent-b", ["w1", "--cursor", "[]"], "INVALID_ARGUMENT"),
+                                    ("agent-b", ["w1", "--cursor", "null"], "INVALID_ARGUMENT"),
+                                    ("agent-b", ["w1", "--limit", "1", "--cursor", "null"], "INVALID_ARGUMENT")):
             with self.subTest(actor=actor, args=args):
                 code, text, error = self.run_cli("--json", "wiki", "list", *args, actor=actor)
                 self.assertEqual(code, 2)

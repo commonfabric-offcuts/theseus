@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from argparse import SUPPRESS
 from bisect import bisect_right
 from datetime import datetime, timezone
 from itertools import accumulate
@@ -106,6 +107,10 @@ def register(verb):
             command.add_argument("--finish-setup", action="store_true")
     listing = wiki.add_parser("list", help="List current Wikis across the outcome's topics")
     listing.add_argument("workspace_id", metavar="OUTCOME")
+    # Omitted flags mean walk every page. Forward an explicit JSON null
+    # to Core for cursor validation instead of restarting at the first page.
+    listing.add_argument("--cursor", type=json.loads, default=SUPPRESS)
+    listing.add_argument("--limit", type=int, default=SUPPRESS)
     mine = wiki.add_parser("mine")
     mine.add_argument("--section", choices=("wikis", "topics"))
     contents = wiki.add_parser("contents")
@@ -113,7 +118,7 @@ def register(verb):
     proposed = wiki.add_parser("proposed")
     proposed.add_argument("wiki_id")
     proposed.add_argument("--set-aside", action="store_true")
-    for parser in (listing, mine, contents, proposed):
+    for parser in (mine, contents, proposed):
         parser.add_argument("--cursor", type=json.loads)
         parser.add_argument("--limit", type=int)
 
@@ -228,11 +233,11 @@ class KnowledgeVerbs:
             result = self.command("wiki.create", {"topic_id": options.topic_id}, args, operation=self.operation_of())
             self.out.plain(f"Created Wiki {result['wiki_id']}")
             return
-        if options.wiki_action in ("list", "mine", "contents", "proposed"):
-            args = {key: getattr(options, key) for key in ("limit", "cursor") if getattr(options, key) is not None}
-            if options.wiki_action == "list":
-                return self._list_outcome_wikis(options.workspace_id, args)
-            return self._read_keeper_wiki(args)
+        if options.wiki_action == "list":
+            paging = {key: getattr(options, key) for key in ("limit", "cursor") if hasattr(options, key)}
+            return self._list_outcome_wikis(options.workspace_id, paging)
+        if options.wiki_action in ("mine", "contents", "proposed"):
+            return self._read_keeper_wiki()
         target = {"wiki_id": self.options.wiki_id}
         if self.options.wiki_action == "show":
             wiki = self.view("knowledge_wiki", target)["wiki"]
@@ -354,8 +359,9 @@ class KnowledgeVerbs:
                 return self._wiki_more(cursor)
             args["cursor"] = cursor
 
-    def _read_keeper_wiki(self, args):
+    def _read_keeper_wiki(self):
         options = self.options
+        args = {key: getattr(options, key) for key in ("limit", "cursor") if getattr(options, key) is not None}
         action = options.wiki_action
         if action == "mine":
             if options.section is not None:
