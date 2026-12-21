@@ -754,7 +754,7 @@ export class ThingsRail {
   leave() { this.close(false); }
   control() { return this.doc.getElementById('things-open'); }
   knowledgeResourceExpansion() { return this.knowledgeShelf?.expanded; }
-  mountKnowledgeResources(knowledge, expanded = false) {
+  mountKnowledgeResources(knowledge, expanded = false, accessChanged) {
     const { resources: host, resourceStatus: status } = knowledge;
     // A late Links update can repaint the last rail snapshot. The shelves
     // need their own read before they can show a whole Notebook count.
@@ -764,6 +764,7 @@ export class ThingsRail {
     // from the other scope in either direction.
     if (this.handles?.pickedTag?.()) this.links.resetScope();
     this.knowledgeResources = host;
+    this.knowledgeAccessChanged = accessChanged;
     this.knowledgeResourceKeys = new AbortController();
     const signal = this.knowledgeResourceKeys.signal;
     this.dossierSelection.moveTo(host);
@@ -795,6 +796,7 @@ export class ThingsRail {
     this.selectionBarOrigin.append(this.selectionBar);
     this.selectionBarOrigin = null;
     this.knowledgeResources = null;
+    this.knowledgeAccessChanged = null;
     this.imageMenus.reset();
     this.notebookMenus.reset();
     if (this.handles?.pickedTag?.()) this.links.resetScope();
@@ -972,6 +974,7 @@ export class ThingsRail {
     this.files?.paint();
     for (const part of this.sections.values()) { part.drawn = null; part.details.hidden = true; part.body.replaceChildren(); part.sum.textContent = ''; }
     for (const creator of this.creators.values()) creator.setAvailable(false);
+    this.knowledgeAccessChanged?.();
     this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
     this.lastFound = null;
     this.keptKnowledgeFiles = null;
@@ -1390,6 +1393,7 @@ export class ThingsRail {
       const focus = this.links.focusKey();
       const links = this.links.section(previews, found.links);
       this.knowledgeShelf.update(found, links?.rows ?? []);
+      this.knowledgeAccessChanged?.();
       this.links.restoreFocus(focus);
       return;
     }
