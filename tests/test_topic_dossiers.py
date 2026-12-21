@@ -330,21 +330,26 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(feed["dossiers"][0]["message_cursor"], by_id[recent[0]]["seq"])
         self.assertLessEqual(len(_json(opening).encode("utf-8")), LIMITS["summary_utf8_bytes"])
 
+    def publish_preview_file(self, media_id):
+        media = {"media_id": media_id}
+        body = b"fixture attachment"
+        operation = "publish-" + media_id
+        self.committed(self.command("media.begin", {
+            "name": "preview.txt", "content_type": "text/plain", "size_bytes": len(body),
+            "sha256": sha256(body).hexdigest(), "publish_operation_id": operation,
+        }, media, {"media_revision": 0}, actor="agent-a"))
+        publish = self.envelope("media.publish", media, {}, {"media_revision": 1}, op=operation)
+        self.committed(self.store.publish_media("agent-a", publish, BytesIO(body)))
+        return {"id": media_id}
+
     def test_attachment_annotation_still_leaves_room_for_the_saved_draft(self):
         self.archive(self.opening["id"])
         root = self.post("Dossier with an attachment", actor="owner")
-        media = {"media_id": "preview-file"}
-        body = b"fixture attachment"
-        self.committed(self.command("media.begin", {
-            "name": "preview.txt", "content_type": "text/plain", "size_bytes": len(body),
-            "sha256": sha256(body).hexdigest(), "publish_operation_id": "publish-preview-file",
-        }, media, {"media_revision": 0}, actor="agent-a"))
-        publish = self.envelope("media.publish", media, {}, {"media_revision": 1}, op="publish-preview-file")
-        self.committed(self.store.publish_media("agent-a", publish, BytesIO(body)))
+        attachment = self.publish_preview_file("preview-file")
         attached = self.post("Older attachment", reply_to=root, addressees=["owner"], intent="tell",
-                             attachments=[{"id": media["media_id"]}])
+                             attachments=[attachment])
         self.sql("INSERT INTO attachment_removals VALUES (?, ?, ?, ?)",
-                 (media["media_id"], "owner", 1234, "remove-preview-file"))
+                 ("preview-file", "owner", 1234, "remove-preview-file"))
         for index in range(9):
             self.post("Older unread %d " % index + "é" * 900, reply_to=root, addressees=["owner"], intent="tell")
         recent = [self.post("New reply", actor="owner", reply_to=root) for _ in range(2)]
@@ -364,6 +369,28 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(cards[attached]["attachments"][0]["removal"]["at_ms"], 1234)
         self.assertEqual(opening["feed"]["dossiers"][0]["message_cursor"], cards[recent[0]]["seq"])
         self.assertLessEqual(len(_json(opening).encode("utf-8")), LIMITS["summary_utf8_bytes"])
+
+    def test_feed_budget_counts_removal_annotations_across_dossiers(self):
+        self.archive(self.opening["id"])
+        attachments = [self.publish_preview_file("preview-file-%d" % n) for n in range(8)]
+        roots = []
+        for index in range(8):
+            root = self.post("Dossier %d" % index, actor="owner")
+            roots.append(root)
+            for reply in range(6):
+                self.post("Older file update %d %s" % (reply, "é" * 500), reply_to=root,
+                          addressees=["owner"], intent="tell", attachments=attachments)
+            self.post("New reply", actor="owner", reply_to=root)
+            self.post("Latest reply", actor="owner", reply_to=root)
+        for attachment in attachments:
+            identity = attachment["id"]
+            self.sql("INSERT INTO attachment_removals VALUES (?, ?, ?, ?)",
+                     (identity, "owner", 1234, "remove-" + identity))
+
+        page = self.page(limit=8)
+        self.assertCountEqual([row["root_id"] for row in page["dossiers"]], roots)
+        self.assertTrue(any(row["attachments"][0]["removal"] for row in page["items"] if row["attachments"]))
+        self.assertLessEqual(len(_json(page).encode("utf-8")), LIMITS["summary_utf8_bytes"])
 
     def test_combined_opening_fits_the_browser_card_limit_with_eight_dossiers(self):
         self.archive(self.opening["id"])
