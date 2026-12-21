@@ -996,6 +996,8 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   background: var(--row-hover);
   color: var(--knowledge-ink);
 }
+/* The animated shelf height must leave each group at its measured position. */
+.topic-agent-roster .knowledge-grid { align-content: start; }
 .topic-agent-roster .knowledge-resource-group[hidden],
 .topic-agent-roster :is(.topic-roster-action, .topic-roster-state)[hidden] { display: none; }
 .topic-roster-team > h3 { min-inline-size: 0; overflow-wrap: anywhere; }
