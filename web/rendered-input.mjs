@@ -4,7 +4,9 @@ import {
   atomicLinkSpan, caretPosition, caretRangeOf, drawnText, formatWords, literalTextAt,
   markSourceDecoration, sourceSpan,
 } from './message-format.mjs';
+import { continueList, indentList, toggleBlock, toggleTask } from './rendered-blocks.mjs';
 import { afterMarks, inlineRuns, insertAfterMarks } from './inline-marks.mjs';
+import { convertPipeHeader, insertEmptyTable, pasteTable, renderedTables } from './rendered-table.mjs';
 import { RenderedHistory } from './rendered-history.mjs';
 import { commandLetter, onMac, selectAllKey } from './writing-input.mjs';
 
@@ -116,6 +118,22 @@ function draw(field, value) {
     from = end + (value.startsWith('\r\n', end) ? 2 : 1);
   }
   blanks(value.length + 1, null);
+  for (const words of field.querySelectorAll('.md-item-words:empty, .md-quote:empty')) {
+    words.append(markSourceDecoration(doc.createElement('br'), sourceSpan(words).end));
+  }
+  for (const marker of field.querySelectorAll('.md-task > .md-marker')) {
+    const button = doc.createElement('button');
+    const checked = marker.parentElement.classList.contains('md-done');
+    button.type = 'button';
+    button.className = 'md-marker md-task-toggle';
+    button.contentEditable = 'false';
+    button.setAttribute('role', 'checkbox');
+    button.setAttribute('aria-label', 'Complete checklist item');
+    button.setAttribute('aria-checked', String(checked));
+    button.textContent = marker.textContent;
+    button.disabled = Boolean(field.readOnly);
+    marker.replaceWith(markSourceDecoration(button, sourceSpan(marker).start));
+  }
   for (const link of field.querySelectorAll('.words-link')) {
     link.removeAttribute('href');
     link.draggable = false;
@@ -174,7 +192,7 @@ function inlineEdit(field, {start, end}, text, continuing) {
 const sameRange = (a, b) => a && b && a.startContainer === b.startContainer &&
   a.startOffset === b.startOffset && a.endContainer === b.endContainer && a.endOffset === b.endOffset;
 
-export function renderedInput(field, {body = '', caret} = {}) {
+export function renderedInput(field, {body = '', caret, normalizePaste, cardTitle = false} = {}) {
   const doc = field.ownerDocument, view = doc.defaultView;
   const controller = new view.AbortController(), signal = controller.signal;
   field.contentEditable = 'true';
@@ -189,6 +207,13 @@ export function renderedInput(field, {body = '', caret} = {}) {
   let saved = bounds(body, units, caret?.start ?? body.length, caret?.end ?? body.length);
   let restored = null;
   let composing = null, pending = null;
+  const tables = renderedTables(field, () => locked() || pending || composing, signal);
+
+  function redraw(body) {
+    const offsets = tables.offsets();
+    ({runs, units} = draw(field, body));
+    tables.draw(offsets);
+  }
 
   function selection() {
     // The live DOM can contain unmapped text until the keyboard finishes.
@@ -207,21 +232,23 @@ export function renderedInput(field, {body = '', caret} = {}) {
     if (!field.contains(a) || !field.contains(b)) return null;
     const start = caretPosition(a, i);
     const end = a === b && i === j ? start : caretPosition(b, j, true);
-    return start === null || end === null ? null : bounds(field.value, units, start, end);
+    return start === null || end === null ? null : tables.caret(bounds(field.value, units, start, end));
   }
 
   function restore() {
     if (composing || pending || doc.activeElement !== field) return;
+    saved = tables.caret(saved);
     const {start, end} = saved;
-    const range = caretRangeOf(field, start);
+    const range = tables.range(start, saved.implicit) ?? caretRangeOf(field, start);
     if (start !== end) {
-      const last = caretRangeOf(field, end);
+      const last = tables.range(end) ?? caretRangeOf(field, end);
       range.setEnd(last.startContainer, last.startOffset);
     }
     const selection = doc.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
     restored = new view.StaticRange(range);
+    tables.select(saved);
   }
 
   // Continuing a replacement at the inside edge is independent of Undo's
@@ -243,8 +270,9 @@ export function renderedInput(field, {body = '', caret} = {}) {
 
   function paint({body, caret}) {
     editing = null;
-    ({runs, units} = draw(field, body));
+    redraw(body);
     saved = bounds(body, units, caret.start, caret.end);
+    if (caret.implicit) saved.implicit = true;
     restore();
   }
 
@@ -279,24 +307,40 @@ export function renderedInput(field, {body = '', caret} = {}) {
     paint({body, caret: {start: at, end: at}});
   }
 
-  function editRange(text, range) {
+  function editRange(text, range, current) {
     const {start, end} = bounds(field.value, units, range.start, range.end);
     const edge = start === end && start === editing?.at && !/[\r\n]/.test(text) ? editing.edge : null;
     // Markdown cannot close emphasis on whitespace. Keep spaces outside
     // until the next word, so the intermediate draft and Undo both render.
     const space = edge !== null && /^\s+$/.test(text);
+    let edit;
     if (edge !== null && edge < start && text && !space) {
       const outside = afterMarks(runs, edge);
       const words = field.value.slice(outside, start) + text;
-      replace(words + field.value.slice(edge, outside), edge, start, edge + words.length);
+      edit = {text: words + field.value.slice(edge, outside), start: edge, end: start, caret: edge + words.length};
     } else {
-      const edit = inlineEdit(field, {start, end}, text, edge !== null && !space);
-      replace(edit.text, edit.start, edit.end, edit.caret);
+      edit = inlineEdit(field, {start, end}, text, edge !== null && !space);
     }
+    const change = tables.edit(current, { ...edit, insertedLength: text.length });
+    if (!change) return false;
+    replace(change.text, change.start, change.end, change.caret);
     if (space) editing = {edge, at: saved.end};
     else if ((start !== end || edge !== null) && afterMarks(runs, saved.end) !== saved.end) {
       editing = {edge: saved.end, at: saved.end};
     }
+    return true;
+  }
+
+  // Notebook Cards stores the first line as its heading. The toolbar can
+  // insert just below it. A typed or pasted heading keeps its own editing path.
+  function tableRange(range, toolbar = false) {
+    if (!tables.canCreate(range)) return null;
+    if (!cardTitle) return range;
+    const newline = field.value.indexOf('\n');
+    const end = newline < 0 ? field.value.length : newline;
+    if (range.start > end) return range;
+    if (toolbar && range.end <= end && field.value.slice(0, end).trim()) return {start: end, end};
+    return null;
   }
 
   Object.defineProperties(field, {
@@ -315,11 +359,25 @@ export function renderedInput(field, {body = '', caret} = {}) {
     setSelectionRange: {value: setSelectionRange},
     setReadOnlyCheck: {value: check => { surfaceReadOnly = check; }},
     composing: {get: () => Boolean(composing)},
+    inTableCell: {get: () => tables.containsCell(read() ?? saved)},
+    clearHistory: {value: () => history.clear()},
     canUndo: {get: () => history.position > 0},
     canRedo: {get: () => history.position < history.entries.length},
     undo: {value: () => replay('historyUndo')},
     redo: {value: () => replay('historyRedo')},
     applySourceEdit: {value: applySourceEdit},
+    insertTable: {value: () => {
+      if (locked() || composing || pending) return;
+      const range = tableRange(read() ?? saved, true);
+      if (!range) return;
+      const edit = insertEmptyTable(field.value, range);
+      if (edit) applySourceEdit(edit);
+    }},
+    toggleBlock: {value: kind => {
+      if (locked() || composing) return;
+      const edit = toggleBlock(field.value, read() ?? saved, kind);
+      if (edit) applySourceEdit(edit);
+    }},
     // The range a command replaces need not be the user's selection.
     applyRangeEdit: {value: (text, start, end) => {
       if (!composing && (text || start !== end)) apply('insertReplacementText', text, {start, end});
@@ -327,17 +385,28 @@ export function renderedInput(field, {body = '', caret} = {}) {
     // WritingInput dispatches its own input after setRangeText.
     setRangeText: {value: (text, start, end) => {
       const before = snapshot();
-      if (text && start !== end) replace(text, start, end);
-      else editRange(text, {start, end});
+      if (text && start !== end && !tables.touches({start, end})) replace(text, start, end);
+      else editRange(text, {start, end}, before.caret);
       history.record(before, {body: field.value, caret: saved});
     }},
     dispose: {value: () => { history.clear(); controller.abort(); }},
   });
 
+  tables.draw([]);
+
   function apply(type, text, range) {
     if (!range || locked()) return;
+    // Apply the field's newline convention before recording the undo step.
+    if (type === 'insertFromPaste' && normalizePaste) text = normalizePaste(text);
+    if (type === 'insertFromPaste' && text.includes('\t') && tableRange(range)) {
+      const edit = pasteTable(field.value, range, text);
+      if (edit) {
+        applySourceEdit(edit, type);
+        return;
+      }
+    }
     const before = snapshot();
-    editRange(text, range);
+    if (!editRange(text, range, before.caret)) return;
     history.record(before, {body: field.value, caret: saved}, type, text);
     notify(type, text || null);
   }
@@ -356,6 +425,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   }
 
   field.addEventListener('beforeinput', event => {
+    if (event.defaultPrevented) return;
     if (composing) {
       // A menu Undo must not touch the browser's provisional text either.
       if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
@@ -390,6 +460,12 @@ export function renderedInput(field, {body = '', caret} = {}) {
     const current = read();
     if (!current) return;
     const collapsed = current.start === current.end;
+    // A space just typed at the edge of a cell is trimmed from the
+    // drawing. Backspace removes that space before the preceding word.
+    if (collapsed && type === 'deleteContentBackward' && tables.inPadding(current)) {
+      apply(type, '', {start: current.start - 1, end: current.start});
+      return;
+    }
     // Chromium sends a collapsed delete target at the edge of the
     // drawing. There is no character there, even if Markdown marks remain.
     if (collapsed && target?.collapsed && type.startsWith('delete')) return;
@@ -404,7 +480,12 @@ export function renderedInput(field, {body = '', caret} = {}) {
         pending = {type, range, text};
       } else if (text) apply(type, text, range);
     } else if (type === 'insertParagraph' || type === 'insertLineBreak') {
-      apply(type, '\n', range);
+      if (!tables.move(current, 'Enter')) {
+        const edit = type === 'insertParagraph' && (continueList(field.value, range) ??
+          (tableRange(range) ? convertPipeHeader(field.value, range) : null));
+        if (edit) applySourceEdit(edit, type);
+        else apply(type, '\n', range);
+      }
     } else if (type.startsWith('delete')) {
       if (range.start !== range.end) {
         // Some keyboards target only the combining accent in a grapheme.
@@ -425,7 +506,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   // one edit. An empty compositionend cancels even after a nonempty preview.
   function finishNative(edit, text) {
     composing = pending = null;
-    ({runs, units} = draw(field, field.value));
+    redraw(field.value);
     restore();
     if (edit && text) apply(edit.type, text, edit.range);
   }
@@ -468,11 +549,42 @@ export function renderedInput(field, {body = '', caret} = {}) {
       event.stopPropagation();
     }
   }
+  const taskButton = event => event.target.closest('button.md-task-toggle');
+  field.addEventListener('mousedown', event => {
+    if (event.button === 0 && taskButton(event)) event.preventDefault();
+  }, {signal});
+  field.addEventListener('click', event => {
+    const button = taskButton(event);
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (locked() || composing) return;
+    const row = sourceSpan(button.parentElement);
+    const edit = row && toggleTask(field.value, read() ?? saved, row.start);
+    if (!edit) return;
+    field.focus({preventScroll: true});
+    applySourceEdit(edit);
+  }, {signal});
   field.addEventListener('mousedown', placeLink, {capture: true, signal});
   field.addEventListener('click', placeLink, {capture: true, signal});
   field.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || composing) return;
     const {key, code, ctrlKey, metaKey, altKey, shiftKey} = event;
+    if (event.target === field && !ctrlKey && !metaKey && !altKey && (key === 'Tab' || key === 'Enter') &&
+        tables.move(read() ?? saved, key, shiftKey)) {
+      event.preventDefault();
+      return;
+    }
+    // A list claims Tab only with an item edit. Table cell keys and normal
+    // focus navigation can use the events left outside list context.
+    if (key === 'Tab' && !ctrlKey && !metaKey && !altKey && !locked() && event.target === field) {
+      const edit = indentList(field.value, read() ?? saved, shiftKey);
+      if (!edit) return;
+      event.preventDefault();
+      event.stopPropagation();
+      applySourceEdit(edit);
+      return;
+    }
     if (/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(key)) breakTyping();
     // Match either command modifier. Shift changes the direction for Z.
     const z = commandLetter({key, code, ctrlKey, metaKey, altKey}, 'z', metaKey);
@@ -495,6 +607,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
     if (!next) return;
     if (next.start !== saved.start || next.end !== saved.end) breakTyping();
     saved = next;
+    if (doc.activeElement === field) tables.select(saved);
     restored = null;
     if ([range.startContainer, range.endContainer].some(node =>
       (node.nodeType === 3 ? node.parentElement : node).closest('[contenteditable=false]'))) restore();

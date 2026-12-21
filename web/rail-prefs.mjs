@@ -1,9 +1,9 @@
 import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { closeOnOutsideClick } from './dismiss.mjs';
 import { newPersonLook } from './new-person-appearance.mjs';
 
-const openKey = 'theseus-prefs-open';
 const defaults = {
-  density: newPersonLook['theseus-rail-spacing'], dim: '0',
+  density: newPersonLook['theseus-rail-spacing'], oneOutcome: '', dim: '0',
   look: newPersonLook['theseus-look'], bench: '', agentColors: newPersonLook['theseus-agent-colors'],
   agentPills: '', agentCards: '', highlight: '2', type: newPersonLook['theseus-type'],
   paragraphs: 'on', pointerLight: '', lightColour: '', foldOnSwipe: '',
@@ -39,44 +39,212 @@ export function resetPrefs(panel) {
   };
 }
 
-// The navigation shell can replace the foot with a listener-free copy.
-export function railPrefs(doc) {
-  const panel = doc.querySelector('.rail-prefs');
-  if (!panel) return;
-  // Only an active outline can bind a Dim selector on this page.
-  const dim = panel.querySelector('.rail-dim');
-  if (dim && !dim.querySelector('[data-dim-set]')?.onclick) dim.remove();
-  if (!panel.dataset.initialized) {
-    try { panel.open = doc.defaultView.localStorage.getItem(openKey) === '1'; } catch { /* Page only. */ }
-    panel.dataset.initialized = 'true';
+const sectionKey = 'theseus-settings-section';
+
+export function settingsShortcut(event, mac) {
+  return event.key === ',' && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+    && !event.altKey && !event.shiftKey && !event.isComposing && !event.defaultPrevented
+    && !event.target.isContentEditable && !event.target.closest?.('input,textarea,select,[role=textbox],[role=dialog]');
+}
+
+export function notificationState(permission) {
+  switch (permission) {
+    case 'default': return ['Off', 'Turn on notifications to hear when a message is sent to you.'];
+    case 'granted': return ['On', 'To turn notifications off, change this site’s notification permission in your browser’s site settings.'];
+    case 'denied': return ['Blocked', 'To turn notifications on, allow notifications for this site in your browser’s site settings.'];
+    default: return ['Off', 'Notifications are unavailable in this browser.'];
   }
-  // Native toggle is queued and can arrive after an immediate navigation.
-  new doc.defaultView.MutationObserver(() => {
-    if (!panel.isConnected) return;
-    try { doc.defaultView.localStorage.setItem(openKey, panel.open ? '1' : '0'); } catch { /* Page only. */ }
-    if (panel.open) panel.querySelector('.prefs-group')?.scrollIntoView({ block: 'nearest' });
-  }).observe(panel, { attributes: true, attributeFilter: ['open'] });
-  const summary = panel.querySelector('.prefs-summary');
-  const describe = () => {
-    const choices = ['look', 'density', 'type'].map(name =>
-      panel.querySelector(`[data-pref="${name}"] ${selected}`)?.textContent);
-    const words = choices.filter(Boolean).join(' · ');
-    if (words !== summary.textContent) summary.textContent = words;
+}
+
+// Read the labels from the live rows so the search and the controls agree,
+// including conditional choices such as Middle colour and Dim view.
+function searchResults(doc, groups, query, jump) {
+  const results = doc.createDocumentFragment();
+  for (const group of groups) {
+    const list = doc.createElement('div');
+    list.className = 'prefs-group';
+    const name = group.getAttribute('aria-label');
+    for (const row of group.querySelectorAll('.pref-row')) {
+      if (!row.querySelector('[role=group]:not([hidden]), .notification-choice')) continue;
+      const title = row.querySelector('strong'), help = row.querySelector('[id]');
+      if (![title, help].some(node => node.textContent.toLowerCase().includes(query.toLowerCase()))) continue;
+      const hit = doc.createElement('button');
+      hit.type = 'button';
+      const description = doc.createElement('span');
+      description.textContent = help.textContent;
+      hit.append(title.cloneNode(true), description);
+      hit.onclick = () => jump(name, row);
+      list.append(hit);
+    }
+    if (list.childElementCount) {
+      const heading = doc.createElement('h3');
+      heading.textContent = name;
+      results.append(heading, list);
+    }
+  }
+  if (!results.childElementCount) results.append('No settings match');
+  return results;
+}
+
+export function railPrefs(doc) {
+  const win = doc.defaultView, panel = doc.getElementById('settings-dialog');
+  const start = doc.getElementById('settings-open');
+  const mac = /Mac|iPhone|iPad/.test(win.navigator.platform);
+  start.querySelector('kbd').textContent = mac ? '⌘,' : 'Ctrl+,';
+  start.setAttribute('aria-keyshortcuts', mac ? 'Meta+,' : 'Control+,');
+  const search = panel.querySelector('input');
+  const heading = panel.querySelector('.settings-pane h2');
+  const groups = [...panel.querySelectorAll('section.prefs-group')];
+  const sections = [...panel.querySelectorAll('[data-section]')];
+  const results = panel.querySelector('.settings-results');
+  const scroll = panel.querySelector('.settings-scroll');
+  const phone = win.matchMedia('(max-width: 760px)');
+  let section = sections[0].dataset.section, opener, flash, timer;
+  try {
+    const last = win.localStorage.getItem(sectionKey);
+    if (sections.some(button => button.dataset.section === last)) section = last;
+  } catch { /* Page only. */ }
+
+  // Keep the Health anchor usable during startup. Once its own sidebar
+  // row is mounted, keep the live status alongside the visible name.
+  const health = panel.querySelector('#health-link');
+  const detail = doc.createElement('span');
+  detail.className = 'health-detail sr-only';
+  detail.textContent = health.textContent.slice('Health'.length);
+  const name = doc.createElement('span');
+  name.className = 'health-name';
+  name.textContent = 'Health';
+  health.replaceChildren(name, detail);
+
+  const notify = panel.querySelector('#notify');
+  notify.setAttribute('aria-label', notify.textContent);
+  notify.textContent = 'Turn on';
+  let permission = () => undefined;
+  function showPermission() {
+    const value = permission();
+    const [label, help] = notificationState(value);
+    notify.hidden = value !== 'default';
+    const status = notify.previousElementSibling, description = panel.querySelector('#pref-notifications');
+    if (status.textContent !== label) status.textContent = label;
+    if (description.textContent !== help) {
+      description.textContent = help;
+      if (search.value.trim()) render();
+    }
+  }
+
+  function render() {
+    const query = search.value.trim();
+    heading.textContent = query ? 'Search: ' + query : section;
+    panel.toggleAttribute('data-searching', Boolean(query));
+    for (const button of sections) {
+      if (!query && button.dataset.section === section) button.setAttribute('aria-current', 'true');
+      else button.removeAttribute('aria-current');
+    }
+    for (const group of groups) group.hidden = Boolean(query) || group.getAttribute('aria-label') !== section;
+    results.hidden = !query;
+    results.replaceChildren();
+    if (query) results.append(searchResults(doc, groups, query, choose));
+    scroll.scrollTop = 0;
+  }
+
+  function choose(name, row) {
+    section = name;
+    try { win.localStorage.setItem(sectionKey, section); } catch { /* Page only. */ }
+    search.value = '';
+    panel.toggleAttribute('data-drilled', phone.matches);
+    render();
+    heading.focus({ preventScroll: true });
+    flash?.classList.remove('settings-match');
+    win.clearTimeout(timer);
+    if (row) {
+      flash = row;
+      row.scrollIntoView({ block: 'nearest' });
+      row.classList.add('settings-match');
+      timer = win.setTimeout(() => row.classList.remove('settings-match'), 1350);
+    }
+  }
+
+  for (const button of sections) button.onclick = () => choose(button.dataset.section);
+  closeOnOutsideClick(panel, () => panel.close(), win);
+  for (const close of panel.querySelectorAll('.settings-close')) close.onclick = () => panel.close();
+  panel.querySelector('.settings-back').onclick = () => {
+    panel.removeAttribute('data-drilled');
+    panel.querySelector('[aria-current=true]').focus();
   };
-  describe();
-  new doc.defaultView.MutationObserver(describe).observe(panel, {
-    subtree: true, childList: true, attributes: true, attributeFilter: ['aria-pressed'],
+  search.oninput = render;
+  const open = (from, event) => {
+    if (panel.open || doc.querySelector('dialog:modal, [aria-modal=true]:not([hidden])')) return;
+    event?.preventDefault();
+    opener = from;
+    search.value = '';
+    panel.removeAttribute('data-drilled');
+    showPermission();
+    render();
+    panel.showModal();
+    // Don't raise a phone keyboard before the person taps Search.
+    (phone.matches ? panel.querySelector('.settings-close') : search).focus();
+  };
+  start.onclick = () => open(start);
+  panel.onclose = () => {
+    flash?.classList.remove('settings-match');
+    if (!panel.open) opener?.focus({ preventScroll: true });
+  };
+  doc.addEventListener('keydown', event => {
+    if (settingsShortcut(event, mac)) open(doc.activeElement, event);
   });
+  panel.addEventListener('keydown', event => {
+    if (event.defaultPrevented) return;
+    event.stopPropagation();
+    if (event.key === 'Escape' && !event.isComposing) {
+      event.preventDefault();
+      if (search.value.trim()) {
+        search.value = '';
+        render();
+        search.focus();
+      } else panel.close();
+    } else if (event.key === 'Tab') {
+      // WebKit may skip buttons during native Tab navigation. Use DOM
+      // order, including the section heading only as a starting point.
+      const stops = [...panel.querySelectorAll('input,button:enabled,a[href],h2[tabindex]')]
+        .filter(el => (el.tabIndex >= 0 || el === doc.activeElement) && el.getClientRects().length);
+      const index = stops.indexOf(doc.activeElement);
+      const next = event.shiftKey ? stops[index - 1] ?? stops.at(-1) : stops[index + 1] ?? stops[0];
+      event.preventDefault();
+      next.focus();
+    }
+  });
+  phone.addEventListener('change', () => {
+    panel.removeAttribute('data-drilled');
+    if (panel.open) (phone.matches ? panel.querySelector('.settings-close') : search).focus();
+  });
+  const refresh = () => { if (panel.open) showPermission(); };
+  win.addEventListener('focus', refresh);
+  doc.addEventListener('visibilitychange', refresh);
+
   let dismiss;
   const reset = panel.querySelector('.prefs-footer button');
   reset.onclick = () => {
     const undo = resetPrefs(panel);
-    // A second press with nothing left to reset must keep the first Undo.
+    if (search.value.trim()) render();
     if (!undo && dismiss) return;
     dismiss?.();
     dismiss = showDossierUndo(doc, undo ? 'Preferences reset' : 'Already at defaults', undo && (() => {
       undo();
+      if (search.value.trim()) render();
       if (panel.open) reset.focus({ preventScroll: true });
     }), undefined, 'Undo', { removed: () => { dismiss = undefined; } });
+  };
+
+  return {
+    connect({ people, permission: read, request }) {
+      const link = panel.querySelector('#settings-people');
+      if (people) { link.href = people; link.hidden = false; }
+      permission = read;
+      notify.onclick = async () => {
+        if (permission() === 'default') await request();
+        showPermission();
+      };
+      showPermission();
+    },
   };
 }

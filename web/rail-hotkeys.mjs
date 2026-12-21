@@ -82,9 +82,13 @@ export class RailHotkeys {
     this.choices.refresh(); this.paint();
   }
   ready(handles) { this.handles=handles; this.bind(handles.bootstrap); }
-  rows() { return [...this.root.querySelectorAll('a[href]')]; }
+  rows() {
+    const rows = [...this.root.querySelectorAll('a[href]')];
+    if (this.health) rows.push(this.health);
+    return rows;
+  }
   describe(row) {
-    if (!row || !this.root.contains(row)) return null;
+    if (!row || (row !== this.health && !this.root.contains(row))) return null;
     try {
       const url = new URL(row.href,this.doc.defaultView.location.href);
       if (url.origin !== this.doc.defaultView.location.origin || url.pathname !== '/') return null;
@@ -104,7 +108,7 @@ export class RailHotkeys {
     this.choices.assign(item.target,digit,item.label); this.paint();
   }
   keydown(event) {
-    if (event.defaultPrevented || event.isComposing || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || !this.bound || !this.current() || this.handles?.readable?.()===false || this.root.closest('[inert]')) return false;
+    if (event.target?.closest?.('#settings-dialog') || event.defaultPrevented || event.isComposing || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || !this.bound || !this.current() || this.handles?.readable?.()===false || this.root.closest('[inert]')) return false;
     const digit = /^Digit([0-9])$/.exec(event.code ?? '')?.[1];
     const item = this.choices.values.find(item=>item.digit===digit);
     if (!item) return false;
