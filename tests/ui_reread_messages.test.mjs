@@ -37,12 +37,15 @@ test('only the approved cover rewrite strings may say refresh; other pages rerea
   // the header and menu. The user-facing action is Ask for update.
   const imageActions = ['image-update.mjs: ./cover-refresh.mjs', 'image-windows.mjs: refresh', 'image-windows.mjs: refresh'];
   assert.deepEqual(said.filter(words => imageActions.includes(words)), imageActions);
+  // Item 1528 uses the same request owner in the open pin panel.
+  const pinImport = 'topic-pins.mjs: ./cover-refresh.mjs';
+  assert.deepEqual(said.filter(words => words === pinImport), [pinImport]);
   // Item 1299 uses the same glyph once. Its button says Update now.
   const wheelhouseGlyph = 'wheelhouse.mjs: refresh';
   assert.deepEqual(said.filter(words => words === wheelhouseGlyph), [wheelhouseGlyph]);
   // Item 738 explicitly adds a cover rewrite act. No module-wide exemption:
   // every permitted instruction, import, selector and storage identifier is exact.
-  assert.deepEqual(said.filter(words => words !== failedView && words !== wheelhouseGlyph &&
+  assert.deepEqual(said.filter(words => words !== failedView && words !== wheelhouseGlyph && words !== pinImport &&
     !imageActions.includes(words) && !coverHelp.includes(words) && !healthReport.includes(words)), [
     "app.mjs: ./cover-refresh.mjs",
     "cover-refresh.mjs: aim-next-cover-refresh:${JSON.stringify([binding.instance_id, binding.actor, root])}",

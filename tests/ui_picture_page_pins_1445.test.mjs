@@ -362,3 +362,36 @@ test('agent eligibility comes from the current author of the pinned content', as
     assert.ok(!labels.includes('Ask for update'));
   }
 });
+
+test('the open picture menu mutes an in-flight update and rechecks the outcome on activation', async t => {
+  const message = { id: 'plan', author_id: 'guide', author_kind: 'agent', revision: 1 };
+  const f = await fixture(t, [{ ...picture(), update_message: message }]);
+  const [row] = f.rows();
+  let choices, finish, open = true;
+  const sent = [];
+  f.pins.nameOf = id => id;
+  f.pins.canUpdate = () => open;
+  f.pins.openMenu = ({ items }) => { choices = items; };
+  f.doc.defaultView.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  f.doc.querySelectorAll = selector => row.panel.querySelectorAll(selector);
+  configureCoverRefresh(() => ({ bootstrap: { actor: 'reader', instance_id: 'pin-1528', authority: {} },
+    api: { command: envelope => new Promise(resolve => { sent.push(envelope); finish = resolve; }) }, changed() {} }));
+  t.after(() => configureCoverRefresh(null));
+  await row.button.onclick();
+  const ask = () => {
+    row.panel.querySelector('.topic-pin-menu').onclick();
+    return choices.find(item => item.label === 'Ask for update');
+  };
+  const stale = ask();
+  open = false;
+  assert.equal(ask(), undefined);
+  await stale.act();
+  assert.equal(sent.length, 0);
+  open = true;
+  const sending = ask().act();
+  assert.equal(sent.length, 1);
+  assert.equal(ask().awaiting, true);
+  finish({ ...sent[0], status: 'rejected', recorded: true, error: { message: 'The outcome is closed.' } });
+  await sending;
+  assert.equal(ask().awaiting, false);
+});

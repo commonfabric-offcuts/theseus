@@ -65,9 +65,10 @@ const panelChanges = new Set([...lostContent, ...topicChanges, 'edit']);
 
 export class TopicPins {
   constructor({ host, topicId, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview = openMessage,
-    openPicture, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, hold = paint => paint() }) {
+    openPicture, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed,
+    canUpdate = () => true, hold = paint => paint() }) {
     Object.assign(this, { host, topicId, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview,
-      openPicture, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, hold });
+      openPicture, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, canUpdate, hold });
     this.doc = host.ownerDocument;
     this.rows = new Map();
     this.pending = new Set();
@@ -528,7 +529,7 @@ export class TopicPins {
 
   updateTarget(row) {
     const { pin, items } = row;
-    if (pin.moved || !row.open) return null;
+    if (pin.moved || !row.open || !this.canUpdate(pin.kind)) return null;
     if (pin.kind === 'picture') return mayAskForUpdate(pin.update_message, this.bootstrap.actor) ? pin.update_message : null;
     if (pin.kind !== 'message' && pin.kind !== 'cover') return null;
     const item = items.get(pin.kind === 'cover' ? pin.root_id : pin.id);
@@ -565,7 +566,10 @@ export class TopicPins {
       if (target) {
         const update = pin.kind === 'cover' ? coverUpdateMenuItem(this.doc, target)
           : updateMenuItem(this.doc, target, this.updateContext());
-        if (update) items.push({ ...update, act: () => current() && update.act() });
+        if (update) {
+          const { pending, busy } = update.state();
+          items.push({ ...update, awaiting: pending || busy, act: () => current() && update.act() });
+        }
       }
       items.push(action('Copy link', 'link', copy));
     }

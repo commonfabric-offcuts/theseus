@@ -113,7 +113,16 @@ async function exercise(page, sample, control, phone) {
       sample.refresh.push({ label, kind, revision });
       await panel.locator('[data-pending=true]').first().waitFor({ state: 'attached' });
       await panel.locator('.refresh-request-line').filter({ hasText: 'asked' }).first().waitFor();
-      if (pass === 1) await frame(label + '-waiting');
+      if (pass === 1) {
+        await frame(label + '-waiting');
+        await press(panel.locator('.topic-pin-menu'));
+        await ask.waitFor();
+        assert.equal(await ask.getAttribute('aria-disabled'), 'true');
+        await ask.focus();
+        await page.keyboard.press('Enter');
+        assert.ok(await ask.isVisible(), 'the muted item keeps the menu open');
+        await page.keyboard.press('Escape');
+      }
       if (isCover) {
         const stands = pass === 1 ? 'The footbridge passed inspection.' : 'The west gate is open.';
         await act('cover', { stands });
@@ -135,6 +144,37 @@ async function exercise(page, sample, control, phone) {
     await press(panel.locator('.topic-pin-fold'));
     await panel.waitFor({ state: 'hidden' });
   }
+  if (before) return;
+
+  const checkReadOnly = async (indexes, closed) => {
+    const view = await page.context().newPage();
+    view.setDefaultTimeout(10000);
+    view.on('pageerror', error => sample.errors.push(error.stack));
+    try {
+      await view.goto(origin + '/?topic=t1');
+      await view.locator('body[data-ready=true]').waitFor();
+      if (closed) await view.locator('#outcome-kept:not([hidden])').waitFor({ state: 'attached' });
+      for (const index of indexes) {
+        const row = view.locator('#topic-pins .topic-pin').nth(index);
+        await press(row.locator('.topic-pin-open'));
+        const panel = row.locator('.topic-pin-panel');
+        await panel.locator(['[data-pin-message]', '.dossier-cover', '.topic-pin-picture img'][index]).first().waitFor();
+        await press(panel.locator('.topic-pin-menu'));
+        await view.getByRole('menuitem', { name: 'Copy link', exact: true }).waitFor();
+        assert.equal(await view.getByRole('menuitem', { name: 'Ask for update', exact: true }).count(), 0);
+        await view.keyboard.press('Escape');
+        await press(panel.locator('.topic-pin-fold'));
+      }
+      await view.waitForLoadState('networkidle');
+    } finally { await view.close(); }
+  };
+  const archive = archived => commit(control({ method: 'topic_state', topic_id, operation_id: crypto.randomUUID(), args: { archived } }));
+  await archive(true);
+  await checkReadOnly([1], false);
+  await archive(false);
+  await commit(control({ method: 'item_738_end', state: 'archived', operation_id: crypto.randomUUID() }));
+  await checkReadOnly([0, 1, 2], true);
+  sample.readOnly = ['archived topic cover', 'closed outcome card, cover and picture'];
 }
 
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -148,8 +188,9 @@ try {
     const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--agent-colors']);
     const { control, exit, errors } = fixtureControl(child);
     const phone = width === 390;
-    const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1000 },
+    const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 1000 },
       isMobile: phone, hasTouch: phone, colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
+    const page = await context.newPage();
     page.setDefaultTimeout(10000);
     page.on('pageerror', error => sample.errors.push(error.stack));
     try {
@@ -161,7 +202,7 @@ try {
       await page.screenshot({ path: join(out, sample.label + '-failure.png') });
       throw error;
     } finally {
-      await page.close();
+      await context.close();
       child.stdin.end();
       assert.equal((await exit).code, 0, errors());
     }
