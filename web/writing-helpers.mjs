@@ -1,5 +1,5 @@
-import { currentImages, imageBarrier, imageTypes } from './upload-state.mjs';
-import { addressingChoice, holdsWriting, written, WRITING_FIELDS } from './editor.mjs';
+import { currentImages, imageBarrier, imageTypes, rejectedPaste } from './upload-state.mjs';
+import { offeredAddressing, holdsWriting, written, WRITING_FIELDS } from './editor.mjs';
 import { timeNode } from './times.mjs';
 
 // Shared descriptions and admission decisions only. Each surface keeps its
@@ -16,12 +16,11 @@ export async function imagesReadyForSend(editor, work) {
   // On an empty reply, Editor.edit takes the displayed offer when the first
   // attachment arrives. Compare against that recipient and intent at Send.
   const { draft, offeredAddressees, addressingOffer } = editor;
-  const before = writing(offeredAddressees.length ? { ...draft, addressees: offeredAddressees,
-    ...(addressingOffer && draft.intent == null && draft.whisper == null ? addressingChoice(addressingOffer.intent) : {}),
-  } : draft);
+  const before = writing(offeredAddressees.length
+    ? { ...draft, ...offeredAddressing(draft, offeredAddressees, addressingOffer) } : draft);
   const results = await Promise.allSettled(work.tasks);
   const selections = currentImages(editor);
-  return results.every(result => result.status === 'fulfilled') && !imageBarrier(editor) &&
+  return results.every(result => result.status === 'fulfilled') && work.unchanged?.() !== false && !imageBarrier(editor) &&
     editor.clientCycleId === cycle && writing(editor.draft) === before &&
     selections.length === work.selections.length && selections.every((entry, index) => entry === work.selections[index]);
 }
@@ -92,7 +91,7 @@ export function namedPastedImage(file) {
 }
 
 export function imageChoices(uploads, active = true) {
-  return uploads.current().map(e => {
+  const choices = uploads.current().map(e => {
     const a = e.attempts[e.choice], running = uploads.running.has(e.selection_id) || uploads.adding?.has(e.selection_id) === true;
     const state = uploads.status(e.selection_id);
     const actions = [];
@@ -113,4 +112,9 @@ export function imageChoices(uploads, active = true) {
       rememberPictureSize: (width, height) => uploads.rememberPictureSize?.(e, width, height),
       view: JSON.stringify([state, e.version, a?.phase, a?.retry_allowed, running, active]), actions };
   });
+  const failed = rejectedPaste(uploads.editor);
+  if (failed) choices.push({ id: failed.id, text: 'Paste failed · ' + failed.message,
+    rejected: true, needsAttention: true, view: JSON.stringify([failed.id, active]),
+    actions: [{ label: 'Remove', method: 'remove' }] });
+  return choices;
 }
