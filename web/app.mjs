@@ -230,7 +230,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose(); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose(); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.outline?.topicRename?.hasWriting || panes.things?.links?.hasUnprotectedWriting);
@@ -257,7 +257,7 @@ let here = null;
 let readerCoordinatorPainted = null;
 let availabilitySerial = 0;
 let inlineAvailabilitySerial = 0;
-let topicUnavailable = false, listAccessEpoch = 0;
+let topicUnavailable = false, listAccessEpoch = 0, conversationMenu = null;
 let topicSharedLinks = null;
 let desktopTopicBar = null, singleDossier = null, singleDossierStarted = false;
 let settings = null, topicTools = null, topicRail, topicNavigation, outcomeRail, outcomeReferences, outcomeScope = null, inlineDiscovery = null, readerShowings = 0, participantsPanel = null, outcomeMembers = null, colors = null;
@@ -4164,6 +4164,7 @@ function paintViews(kind, reactionId = null) {
       topicUnavailable = false;
       desktopTopicBar?.setAvailable(true);
       topic = views.topic;
+      topicKnowledge?.paste?.refresh();
       paintCurrentTarget();
       // Restore the reader's pick before the rail reads again.
       if (bootstrap.actor_kind === 'human') {
@@ -6068,6 +6069,7 @@ function paintHeader(current) {
         phoneTopicWaits = waiting;
         paintPhoneForYou();
       } });
+  $('outcome-menu').hidden = current.kind !== 'conversation' || topicUnavailable;
   const menu = $('topic-menu');
   menu.hidden = current.kind === 'conversation' || topicUnavailable; menu.dataset.topicId = current.id;
   menu.onclick = () => {
@@ -7910,6 +7912,45 @@ function messageContextMenu(event) {
   if (floatingCover) return openWindowMenu(item, anchor, at);
   return openMessageMore(item, menu?.moreFor(entry) ?? null, anchor, at);
 }
+function makeOutcomeTitle(options) {
+  return new OutcomeTitle({ host: $('topic-title-edit'), title: $('topic-title'), ...options,
+    save: (title, workspace) => pipelineSend('workspace.update', { workspace_id: workspace.id }, { title }, { workspace_revision: workspace.version }) });
+}
+
+// The two page headers share the rail's choices, without installing its row shortcuts.
+function outcomeHeaderChoices(workspace, { conversation = false, onboarding, end, current = () => !retired }) {
+  const outline = panes.outline;
+  return outcomeMenuItems(workspace, {
+    following: outline?.following, actor: bootstrap.actor, dimmed: outline?.dimming?.dimmedOutcome(workspace?.id), reorder: !conversation,
+    act: (key, revision) => {
+      if (!current()) return;
+      if (key === 'rename') {
+        if (shell.drawer?.isOpen()) shell.drawer.close();
+        return outcomeTitle.edit();
+      }
+      if (key === 'new-topic' && !conversation) return $('new-topic').click();
+      if (key === 'new-topic' || key === 'new-folder') {
+        if (outline?.phone) shell.drawer?.open();
+        if (conversation) {
+          const row = outline?.outcomes.get(workspace.id);
+          if (!row?.li.isConnected) return status('This outcome is still loading. Try again in a moment.');
+          // New and One outcome at a time can hide the page's own row.
+          outline.setOpen(row, true);
+          if (key === 'new-topic') return row.newTopic.click();
+        }
+        return outline?.createFolder(workspace.id);
+      }
+      if (key === 'dim') return outline?.dimming?.toggleOutcome(workspace.id);
+      if (key === 'follow') return run(() => outline.setUnfollowed(workspace.id, false, revision));
+      if (key === 'unfollow' || key === 'stand-in') return run(() => outline.chooseStandIn(workspace, key === 'stand-in'));
+      if (key === 'copy') return run(() => copyOutcomeLink(workspace.id));
+      if (key === 'up' || key === 'down') return outline?.moveOutcome(workspace.id, key === 'up' ? -1 : 1);
+      if (key === 'onboarding') return onboarding();
+      return run(() => end(key));
+    },
+  });
+}
+
 async function copyOutcomeLink(id) {
   const link = new URL(routeHref({ kind: 'workspace', id }), location.href).href;
   await copyLinkOnPage(link);
@@ -10209,7 +10250,9 @@ async function checkAvailability(read, current, topicDenied = true) {
     clearPendingSends($('messages')); dropCardDocuments(); dropCardImages($('messages'));
     $('topic-title').textContent = 'Topic unavailable'; $('topic-description').textContent = '';
     // No settings for a topic the reader cannot see.
-    $('topic-menu').hidden = true; settings?.close(false);
+    $('topic-menu').hidden = $('outcome-menu').hidden = true; settings?.close(false);
+    conversationMenu?.close(false);
+    outcomeTitle?.paint(null, false);
     paintMarks();
     // The rails hide what they show of it too.
     shell.topicChanged();
@@ -11451,21 +11494,29 @@ async function initialize() {
   }
   openTiming?.burstAnswered();
   const teamLink = $('topic-team-link');
+  let keptRead = 0;
   const paintWorkspace = workspace => {
+    if (workspace && outcomeTitle?.workspace?.version > workspace.version) return;
     const eyebrow = $('workspace-name');
     eyebrow.hidden = here.conversation;
     eyebrow.textContent = workspace?.title ?? here.title;
     if (!workspace) return;
     enableNewTopic(workspace.id);
     here.title = workspace.title;
+    // When an outcome ends it leaves the active list. Its provisional row
+    // gets the name from this page, including any rename since arrival.
+    if (here.conversation && shell.handles && shell.handles.workspaceId === workspace.id) shell.handles.workspaceTitle = workspace.title;
     // A reached, archived or completed outcome's messages are kept to read: none offers Edit. Read in the background; Core
     // refuses an edit there anyway. Archived or completed (item 404), the header says so, with Bring back for its owner.
-    const readKept = () => api.view('outcome_light', { workspace_id: workspace.id }, { readClass: 'background' }).then(answer => {
-      if (retired) return;
+    const readKept = async () => {
+      const serial = ++keptRead, access = listAccessEpoch;
+      const answer = await api.view('outcome_light', { workspace_id: workspace.id }, { readClass: 'background' });
+      if (retired || topicUnavailable || access !== listAccessEpoch || serial !== keptRead) return;
       const light = checkedView(answer, bootstrap.instance_id);
       const reached = keptToRead(light);
       if (outcomeReached !== reached) {
         outcomeReached = reached;
+        topicKnowledge?.paste?.refresh();
         singleDossier?.wheelhouse?.refresh();
         paintPhoneForYou();
         for (const [id, entry] of messageEntries) {
@@ -11480,7 +11531,7 @@ async function initialize() {
         freshness?.request();
         $('inline-writing-body').focus();
       } : null);
-    });
+    };
     readKept().catch(() => {});
   };
   paintWorkspace(workspace);
@@ -11584,7 +11635,7 @@ async function initialize() {
   // The topic as the topic view gives it, read once after a change that was not confirmed.
   const readTopic = async () => validate(await registry.cleanup.list(options => api.view('topic', { topic_id: topicId }, options)));
   topicState = new TopicStatePanel({ host: $('topic-state'), reader: bootstrap.actor, nameOf: displayActor, refresh: () => freshness?.request(), painted: paintHeader, read: readTopic,
-    titleSurface: { host: $('topic-title-edit'), title: $('topic-title'), pencil: $('topic-title-rename') },
+    titleSurface: here.conversation ? null : { host: $('topic-title-edit'), title: $('topic-title'), pencil: $('topic-title-rename') },
     // Words not saved are shown, in Topic settings, even when leaving it was what saved them.
     attention: () => { if (!$('topic-settings').open) settings.open(); },
     // Each save names its operation: sent again, it is the same command, and Core answers what it holds for it.
@@ -11594,7 +11645,66 @@ async function initialize() {
       return api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id, kind: 'responsibility.set',
         target: { topic_id: current.id }, expected: { responsibility_revision: revision, authority: { authority_id, authority_epoch } }, args: { note } });
     } });
-  shell.guardBackgroundReload(() => topicState.hasUnprotectedWriting);
+  if (here.conversation) {
+    const button = $('outcome-menu'), id = topic.workspace_id;
+    const current = () => !retired && shell.page === thisRun && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending();
+    const readOutcome = async () => {
+      const { workspace } = await pipelineView('workspace', { workspace_id: id });
+      if (workspace?.id !== id || !Number.isInteger(workspace.version)) throw Error('The outcome could not be confirmed.');
+      return workspace;
+    };
+    const syncOutcome = async (workspace, force = false) => {
+      if (outcomeTitle.workspace?.version > workspace.version) return;
+      const renamed = topic.outcome_title !== workspace.title || here.title !== workspace.title;
+      outcomeTitle.paint(workspace, organises(workspace, bootstrap.actor));
+      if (!force && !renamed) return;
+      // Header repaints read the topic projection as well as the editor.
+      topic.outcome_title = workspace.title;
+      paintWorkspace(workspace);
+      await panes.outline?.reload();
+    };
+    const changed = async () => {
+      if (!current()) return;
+      const access = listAccessEpoch;
+      freshness?.invalidate('topic', 0, true);
+      freshness?.request({ refresh: true });
+      const workspace = await readOutcome();
+      if (!current() || access !== listAccessEpoch) return;
+      await syncOutcome(workspace, true);
+    };
+    outcomeTitle = makeOutcomeTitle({ menuButton: button, current, changed: () => run(changed) });
+    // Opening the Conversation needn't wait for a workspace read. Check its
+    // revision and permissions at the point of use, even on a warm page.
+    button.onclick = () => run(async () => {
+      if (!current()) return;
+      if (conversationMenu?.root.isConnected) { conversationMenu.close(true); return; }
+      const access = listAccessEpoch, handles = shell.handles;
+      const valid = () => current() && access === listAccessEpoch && handles === shell.handles;
+      const pending = new AbortController();
+      const cancel = () => pending.abort();
+      const options = { capture: true, signal: pending.signal };
+      document.addEventListener('pointerdown', cancel, options);
+      document.addEventListener('keydown', cancel, options);
+      try {
+        const workspace = await readOutcome();
+        if (pending.signal.aborted || !valid()) return;
+        await syncOutcome(workspace);
+        if (pending.signal.aborted || !valid() || outcomeTitle.workspace.version > workspace.version) return;
+        const items = outcomeHeaderChoices(workspace, {
+          conversation: true, current: valid,
+          onboarding: () => openDestination({ kind: 'workspace', id, act: 'onboarding' }, workspace.title),
+          end: async key => {
+            const commands = panes.outline?.menus?.commands;
+            if (!commands || !handles) return status('Outcome actions are still loading. Try again in a moment.');
+            await commands.end(handles, workspace, key);
+            if (valid()) await changed();
+          },
+        });
+        conversationMenu = openMessageMenu({ anchor: button, label: 'This outcome', sheet: true, items });
+      } finally { cancel(); }
+    });
+  }
+  shell.guardBackgroundReload(() => topicState.hasUnprotectedWriting || outcomeTitle?.hasUnprotectedWriting);
   topicState.paint(topic, result.participants);
   // The outcome's target, one closed line above the conversation (D10).
   views.outcomeTarget = result.outcome_target ?? null;
@@ -12345,7 +12455,7 @@ async function initialize() {
     !document.querySelector('dialog[open]:not(.notebook-docked)') && !document.querySelector('[role=menu]'),
     load: dossierPaging ? loadEarlierDossiers : loadOlderMessages, failed });
   window.addEventListener('beforeunload', () => marks.leave());
-  shell.guard(() => registry.hasUnprotectedWriting || coverAsks.unprotected ||
+  shell.guard(() => registry.hasUnprotectedWriting || outcomeTitle?.hasUnprotectedWriting || coverAsks.unprotected ||
     topicKnowledge?.activeDiscussions?.unprotected || retiringWikiWriters.size > 0);
   shell.guard(() => topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
@@ -13584,9 +13694,7 @@ async function initializeOutcomePage(route) {
     $('outcome-page').prepend(wheelHost);
     configureOutcomeAnswers(current, () => outcomeWheelhouse?.refresh());
     outcomeColorPicker = new OutcomeColorPicker({ title: $('topic-title'), anchor: pencil, api, bootstrap, workspaceId: route.id, current });
-    outcomeTitle = new OutcomeTitle({ host: $('topic-title-edit'), title: $('topic-title'), pencil, current,
-      save: (title, workspace) => pipelineSend('workspace.update', { workspace_id: workspace.id }, { title }, { workspace_revision: workspace.version }),
-      changed: () => run(reload) });
+    outcomeTitle = makeOutcomeTitle({ pencil, current, changed: () => run(reload) });
     const cardsHost=document.createElement('div');cardsHost.className='outcome-topic-cards';
     // Keep the shared New topic heading, but let the outline own all lists.
     for(const child of [...$('topic-navigation').children])if(!child.classList.contains('rail-heading'))child.hidden=true;
@@ -13628,26 +13736,9 @@ async function initializeOutcomePage(route) {
     initializeOutcomeNavigation(route.id,paintOutcomes);
     $('outcomes-status').hidden = true; $('retry-workspaces').hidden = true;
     // Where it stands, read with the page and again on every commit.
-    const outcomeChoices = workspace => outcomeMenuItems(workspace, {
-      following: panes.outline?.following,
-      actor: bootstrap.actor, dimmed: panes.outline?.dimming?.dimmedOutcome(workspace?.id), act: (key, revision) => {
-      if (key === 'rename') {
-        if (shell.drawer?.isOpen()) shell.drawer.close();
-        return outcomeTitle.edit();
-      }
-      if (key === 'new-topic') return $('new-topic').click();
-      if (key === 'new-folder') {
-        if (panes.outline?.phone) shell.drawer?.open();
-        return panes.outline?.createFolder(workspace.id);
-      }
-      if (key === 'dim') return panes.outline?.dimming?.toggleOutcome(workspace.id);
-      if (key === 'follow') return run(() => panes.outline.setUnfollowed(workspace.id, false, revision));
-      if (key === 'unfollow' || key === 'stand-in') return run(() => panes.outline.chooseStandIn(workspace, key === 'stand-in'));
-      if (key === 'copy') return run(() => copyOutcomeLink(workspace.id));
-      if (key === 'up' || key === 'down') return panes.outline?.moveOutcome(workspace.id, key === 'up' ? -1 : 1);
-      if (key === 'onboarding') return onboarding.open();
-      return run(() => targets.endAs(key));
-    } });
+    const outcomeChoices = workspace => outcomeHeaderChoices(workspace, {
+      onboarding: () => onboarding.open(), end: key => targets.endAs(key),
+    });
     const onboarding=new OnboardingPrompt({button:$('outcome-menu'),reader:bootstrap.actor,read:pipelineView,menuItems:outcomeChoices});
     let standingSerial=0;
     const stands=async workspace=>{
@@ -14341,7 +14432,7 @@ function showTopicKnowledge(restoreScroll = false) {
   const placeCurrent = () => topic?.id === topicId && listAccessEpoch === access &&
     !retired && !topicUnavailable && !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
   const stillOpening = () => topicKnowledgeOpening === opening && landingSerial === landing && placeCurrent();
-  const opening = import('./topic-knowledge.mjs').then(({ TopicKnowledge }) => {
+  const opening = import('./topic-knowledge.mjs').then(({ TopicKnowledge, KnowledgePaste }) => {
     if (!stillOpening()) return;
     const current = () => topicKnowledge === shown && placeCurrent();
     const controls = knowledgeControls(current);
@@ -14377,7 +14468,15 @@ function showTopicKnowledge(restoreScroll = false) {
     });
     topicKnowledge = shown;
     const sections = shown.outcomeSections;
-    const resources = panes.things?.mountKnowledgeResources(shown, topicTabScroll.expandedResources);
+    if (!outcome && panes.things && bootstrap.actor_kind === 'human') {
+      shown.paste = new KnowledgePaste(shown, panes.things, {
+        writable: () => !topic.archived && !topic.replaced_by && !outcomeReached && !registry.disposed,
+        openPage: id => openNotebook(id, { opener: shown.homeSearch.root }),
+        openedPage: openedNotebook,
+      });
+    }
+    const resources = panes.things?.mountKnowledgeResources(shown, topicTabScroll.expandedResources,
+      () => shown.paste?.refresh());
     if (sections) {
       const changes = new OutcomeChanges({ api, bootstrap, workspaceId: topic.workspace_id, current });
       const baseline = changes.baseline().catch(() => false);
