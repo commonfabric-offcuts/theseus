@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { applyAct, cardText, deckBody, parseDeck } from '../web/deck.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 
 const engine = process.env.AIM_BROWSER ?? 'chromium';
@@ -226,7 +227,44 @@ try {
     await page.waitForFunction(body => document.querySelector('#deck-page .notebook-text')?.value === body, expected);
     assert.equal((await current()).body, expected);
     await drain();
-    results.push({key, revision, recovered, useSaved});
+    // Another writer assigns a first link and tint after autosave. The
+    // field stays open until the browser has read the newer body from Core.
+    const updateDetails = async (raw, at, color) => {
+      const deck = parseDeck(raw);
+      const act = {kind: 'details', near: 0, text: cardText(deck.cards[0]), id: 'c-' + '1'.repeat(32), color};
+      const changed = deckBody(applyAct(deck, act).deck);
+      const refreshed = page.waitForResponse(async response => {
+        if (!response.request().postData()?.includes('memory_current')) return false;
+        const data = await response.text();
+        return data.includes(act.id) && data.includes(color);
+      });
+      const receipt = await control({method: 'memory_revise', operation_id: item + '-' + color,
+        item_id: item, title, body: changed, expected_revision: at});
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await refreshed;
+      await drain();
+      return changed;
+    };
+    await press(text);
+    await select(text, 'water');
+    await page.keyboard.type('tea');
+    const withTea = expected.replace('water', 'tea');
+    const editedAt = await saved(withTea);
+    const first = await updateDetails(withTea, editedAt, 'blue');
+    await page.keyboard.press('Meta+z');
+    const undone = first.replace('tea', 'water');
+    const undoneAt = await saved(undone);
+    assert.equal(undoneAt, editedAt + 2);
+    const second = await updateDetails(undone, undoneAt, 'rose');
+    await page.keyboard.press('Meta+Shift+z');
+    assert.equal(await saved(second.replace('water', 'tea')), undoneAt + 2);
+    await page.keyboard.press('Escape');
+    const cancelledAt = await saved(second);
+    assert.equal(cancelledAt, undoneAt + 3);
+    assert.equal(await value(text), expected);
+    await drain();
+    results.push({key, revision, recovered, useSaved, editedAt, undoneAt, cancelledAt});
     await context.close();
   }
   assert.deepEqual(pageErrors, []);

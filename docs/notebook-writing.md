@@ -26,7 +26,10 @@ selection in the current card. Switching views keeps the words.
 Escape or Cancel restores the body from the start of this edit. If an
 autosave has already landed, restoring it creates a revision with the same
 revision checks. An unresolved conflict keeps both versions for an explicit
-choice. Closing the sheet or switching views keeps unfinished writing.
+choice. If another writer links or colors a card while Text is open,
+Undo, Redo and Cancel keep those newer details. If the card cannot be
+matched safely, both versions stay available for review.
+Closing the sheet or switching views keeps unfinished writing.
 
 Both views save while writing, including an unfinished card. Each confirmed
 save is a normal `memory.revise` revision, immediately readable by agents.

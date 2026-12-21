@@ -194,14 +194,62 @@ function replaceBody(body,value,change,transfer=null,selection=[]) {
   })};
 }
 
+// A refresh can change a link, aliases or tint without changing the field.
+// Replay the checkpoint's words on the newer card, never the stale marker.
+// A changed structure or ambiguous first identity needs a writer conflict.
+function carryDetails(snapshot, before, latest) {
+  if (snapshot===before) return latest;
+  const old=parseDeck(before), saved=parseDeck(latest), target=parseDeck(snapshot);
+  if (old.opening!==saved.opening || old.cards.length!==saved.cards.length ||
+      old.cards.length!==target.cards.length) return null;
+  const lines=raw=>detailLines(raw).map(row=>row.line).join('\n');
+  const unique=(deck,title)=>deck.cards.filter(c=>c.title===title).length===1;
+  for (let i=0;i<old.cards.length;i++) {
+    const a=old.cards[i], b=saved.cards[i], t=target.cards[i];
+    if (lines(a.raw)!==lines(t.raw)) return null;
+    if (a.raw===b.raw) continue;
+    if (stripDetails(a.raw)!==stripDetails(b.raw)) return null;
+    // No stable ID yet. A position or a repeated title alone is not an owner.
+    if (!cardDetails(a.words).id && (a.title!==t.title || a.depth!==t.depth ||
+        !unique(old,a.title) || !unique(target,t.title))) return null;
+    const text=cardTextValue(stripDetails(t.raw));
+    const raw=replaceBody(b.raw,text).body;
+    if (lines(raw)!==lines(b.raw) || cardTextValue(stripDetails(raw))!==text) return null;
+    t.raw=raw;
+  }
+  return target.opening+target.cards.map(card=>card.raw).join('');
+}
+
 // History is raw snapshots for this opening, not a catalog of former headings.
 export class CardTextProjection {
-  constructor(){this.history=[];this.position=0;this.cut=null;}
+  constructor(){this.close();}
   confirm(body){this.base={body,text:cardTextValue(stripDetails(body))};}
   show(body,confirmed=body){
     this.confirm(confirmed);this.body=body;this.text=cardTextValue(stripDetails(body));return this.text;
   }
-  close(){this.history=[];this.position=0;this.cut=null;}
+  sync(body,confirmed){
+    // Only a writer refresh advances history. Displaying a raw snapshot
+    // alone must leave Undo and Redo exact.
+    const before=this.body, previous=this.text;
+    const text=this.show(body,confirmed);
+    if (this.history.length && before!==body && previous===text) {
+      // Replay the transition on demand instead of rewriting every keystroke.
+      this.updates.push({before,latest:body});
+      this.cut=null;
+    }
+    return text;
+  }
+  close(){this.history=[];this.position=0;this.cut=null;this.updates=[];this.conflicted=false;}
+  restore(body,version=0){
+    this.conflicted=false;
+    for(let i=version;i<this.updates.length;i++){
+      const {before,latest}=this.updates[i];
+      const restored=carryDetails(body,before,latest);
+      if(restored===null){this.conflicted=true;break;}
+      body=restored;
+    }
+    return body;
+  }
   rememberCut(start,end){
     const map=bodyMap(this.body),visible=map.text.slice(start,end);
     if(start===end)return '';
@@ -217,8 +265,8 @@ export class CardTextProjection {
     if(!entry)return null;
     const state=direction<0?entry.before:entry.after;this.position+=direction;
     if(this.cut&&direction<0&&this.position<=this.cut.position)this.cut=null;
-    this.body=state.body;this.text=cardTextValue(stripDetails(this.body));
-    return {...state,selection:[...state.selection]};
+    this.body=this.restore(state.body,entry.version);this.text=cardTextValue(stripDetails(this.body));
+    return {...state,body:this.body,selection:[...state.selection]};
   }
   edit(value,change={}){
     const text=cardTextValue(value);
@@ -253,7 +301,7 @@ export class CardTextProjection {
     if(transfer)this.cut=null;
     this.history.length=this.position;
     this.selection=result.selection;
-    this.history.push({before,after:{body,selection:this.selection}});this.position++;
+    this.history.push({before,after:{body,selection:this.selection},version:this.updates.length});this.position++;
     this.body=body;this.text=cardTextValue(stripDetails(body));return body;
   }
 }

@@ -111,7 +111,6 @@ export class NotebookPage extends DeckPage {
       this.textChange={start:this.text.selectionStart,end:this.text.selectionEnd,inputType:event.inputType};
     }, {capture:true});
     this.text.addEventListener('input',event=>{
-      if (this.textTools && this.textSeen) this.textOriginal ??= this.textSeen.content.body;
       this.textChange={...this.textChange,inputType:event.inputType,rendered:Boolean(this.textTools),
         selection:[this.text.selectionStart,this.text.selectionEnd]};
       this.textEdited();
@@ -551,7 +550,7 @@ export class NotebookPage extends DeckPage {
       if(focused)this.text.setSelectionRange(...selection.map(at=>Math.min(at,this.text.value.length)));
     }
     if(!w.conflict || drawKept) {
-      (this.textProjection??=new CardTextProjection()).show(w.value.body,w.base.content.body);
+      (this.textProjection??=new CardTextProjection()).sync(w.value.body,w.base.content.body);
       this.textSeen={revision:w.base.revision,content:structuredClone(w.value)};
       this.cardsSeen={revision:w.base.revision,content:{...structuredClone(w.value),body:this.previewBody()}};
     }
@@ -583,9 +582,7 @@ export class NotebookPage extends DeckPage {
       this.text.value=projection.text;
       this.text.setSelectionRange(...projection.selection);
     }
-    this.textSeen={revision:seen.revision,content:{...seen.content,body}};
-    const edited=this.writing.edit({body},seen,'text');
-    if(edited)this.keepNamed(body);
+    this.applyTextBody(body,seen);
   }
   endTextSession() {
     this.textActive = false;
@@ -601,10 +598,9 @@ export class NotebookPage extends DeckPage {
     // An autosave may already have landed. Restore only the body against
     // the version actually shown, through the same revision-fenced writer.
     if (discard && this.textOriginal != null) {
-      const body = this.textOriginal, seen = this.textSeen;
-      this.textSeen = {...seen, content: {...seen.content, body}};
+      const body = this.textProjection.restore(this.textOriginal);
       this.text.value = this.textProjection.show(body, this.writing.base.content.body);
-      if (this.writing.edit({body}, seen, 'text')) this.keepNamed(body);
+      this.applyTextBody(body,this.textSeen);
     }
     this.textImages?.close();
     this.endTextSession();
@@ -618,9 +614,13 @@ export class NotebookPage extends DeckPage {
     if(!state)return;
     this.text.value=this.textProjection.text;
     this.text.setSelectionRange(...state.selection);
-    const seen=this.textSeen,body=state.body;
+    this.applyTextBody(state.body,this.textSeen);
+  }
+  applyTextBody(body,seen) {
+    if(this.textTools && body!==seen.content.body)this.textOriginal ??= seen.content.body;
     this.textSeen={revision:seen.revision,content:{...seen.content,body}};
-    const edited=this.writing.edit({body},seen,'text');
+    const mode=this.textProjection.conflicted?'text-conflict':'text';
+    const edited=this.writing.edit({body},seen,mode);
     if(edited)this.keepNamed(body);
   }
   save() {
