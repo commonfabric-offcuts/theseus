@@ -68,12 +68,12 @@ export class PeopleAdminPage {
     host.append(this.summary, this.feedback, this.retry, this.list);
     add.disabled = true;
     add.onclick = () => this.openAdd();
-    host.closest('main').addEventListener('keydown', event => {
+    host.onkeydown = event => {
       if (event.key === 'Escape' && this.open && !this.busy && !event.isComposing) {
         event.preventDefault();
         this.close(true);
       }
-    });
+    };
   }
 
   async rows(name, args = {}) {
@@ -105,9 +105,11 @@ export class PeopleAdminPage {
     let fresh = false;
     try {
       const people = await this.rows('people_admin');
+      if (!this.current() || epoch !== this.epoch) return;
       for (const person of people) {
         const { id: person_id } = person;
         const sessions = await this.rows('people_sessions', { person_id });
+        if (!this.current() || epoch !== this.epoch) return;
         person.keys = (await this.rows('people_passkeys', { person_id }))
           .filter(key => key.revoked_ms === null).sort((a, b) => a.added_ms - b.added_ms);
         const activeKeys = new Set(person.keys.filter(key => key.suspended_ms === null).map(key => key.credential_id));

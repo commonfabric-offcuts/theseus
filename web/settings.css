@@ -41,7 +41,7 @@
 #settings-dialog::backdrop { background: rgb(0 0 0 / .67); backdrop-filter: blur(1px); }
 #settings-dialog[open] { display: grid; grid-template-columns: 214px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 #settings-dialog [hidden] { display: none; }
-#settings-dialog :where(.settings-sidebar, .settings-pane) :is(button, a) {
+#settings-dialog :where(.settings-sidebar, .settings-pane > .settings-heading, .prefs-group) :is(button, a) {
   padding: 0;
   min-height: 1.75rem;
   border: none;
@@ -52,7 +52,7 @@
   font: inherit;
   text-decoration: none;
 }
-#settings-dialog :where(.settings-sidebar, .settings-pane) :is(button,a):hover { background: var(--soft); color: var(--ink); }
+#settings-dialog :where(.settings-sidebar, .settings-pane > .settings-heading, .prefs-group) :is(button,a):hover { background: var(--soft); color: var(--ink); }
 #settings-dialog :focus-visible { outline-offset: -2px; }
 .settings-sidebar, .settings-pane { display: flex; flex-direction: column; min-height: 0; }
 .settings-sidebar { background: var(--settings-side); border-right: 1px solid var(--line); overflow-y: auto; }
@@ -87,7 +87,7 @@
   transform: rotate(45deg);
 }
 .settings-sidebar nav { padding: 0 .4rem .8rem; }
-#settings-dialog h3 { margin: .8rem .5rem .25rem; font-size: .66rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+#settings-dialog :is(nav, .settings-results) h3 { margin: .8rem .5rem .25rem; font-size: .66rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 #settings-dialog nav :is(button, a) {
   display: flex;
   width: 100%;
@@ -112,8 +112,19 @@
 .settings-heading { display: flex; align-items: center; gap: .75rem; padding: .55rem 1rem; border-bottom: 1px solid var(--line); }
 .settings-heading h2 { font-size: .98rem; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; outline: none; }
 #settings-dialog .settings-close { min-width: 2rem; text-align: center; margin-left: auto; font-size: 1.4rem; line-height: 1.4; color: var(--muted); }
+.settings-pane, .settings-page { min-width: 0; }
 .settings-scroll { padding: .85rem 1rem; overflow-y: auto; }
 .settings-scroll, .settings-sidebar { overscroll-behavior: contain; }
+.settings-page .health-top { margin: .45rem 0 1rem; }
+.settings-page .health-top p { margin: 0; }
+.settings-page .health-line { width: 100%; padding-inline: .55rem; }
+.settings-page .health-heading { margin: 1rem 0 .35rem; }
+.settings-page .health-line + .health-line { box-shadow: inset 0 1px var(--line); }
+.settings-page .health-ways { align-items: center; }
+.settings-page .team-summary { margin-top: .65rem; color: var(--muted); }
+.settings-page .team-card { background: var(--settings-card); }
+.settings-page .people-passkeys { scroll-margin: .75rem; }
+.settings-page .settings-match { outline: 2px solid var(--highlight); outline-offset: -2px; }
 .prefs-group { background: var(--settings-card); border: 1px solid var(--line); border-radius: .6rem; overflow: hidden; }
 #settings-dialog .pref-row, #settings-dialog .settings-results button {
   display: flex;
@@ -164,8 +175,8 @@
 #settings-dialog #notify { background: var(--ink); color: var(--paper); border-radius: .4rem; margin-left: .75rem; }
 
 @media (pointer: coarse), (max-width: 760px) {
-  #settings-open, #settings-dialog :where(.settings-sidebar, .settings-pane) :is(button,a), #settings-dialog nav :is(button,a),
-  #settings-dialog .pref-row button, #settings-dialog .prefs-footer button { min-height: 44px; min-width: 44px; }
+  #settings-open, #settings-dialog :where(.settings-sidebar, .settings-pane > .settings-heading, .prefs-group) :is(button,a), #settings-dialog nav :is(button,a),
+  #settings-dialog .settings-page :is(button, a), #settings-dialog .pref-row button, #settings-dialog .prefs-footer button { min-height: 44px; min-width: 44px; }
   #settings-dialog .pref-row button:is(.look-swatch,.highlight-swatch) { width: 44px; }
   #settings-dialog :is(.look-swatch, .highlight-swatch)::before { width: 1.8rem; height: 1.8rem; }
 }

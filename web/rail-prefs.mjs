@@ -1,5 +1,6 @@
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
+import { healthTitles } from './health.mjs';
 import { newPersonLook } from './new-person-appearance.mjs';
 
 const defaults = {
@@ -56,26 +57,58 @@ export function notificationState(permission) {
   }
 }
 
-// Read the labels from the live rows so the search and the controls agree,
-// including conditional choices such as Middle colour and Dim view.
+// Only title text goes into the index for these pages. Never fetch a directory,
+// inspect passkey details or read Health on a keystroke. Resolve a hit again
+// after the view loads because a refresh replaces the actual row elements.
+export function settingsPageRows(name, group) {
+  if (name === 'Health') {
+    const rendered = [...group.querySelectorAll('.health-line')];
+    const rows = rendered.length ? rendered.map(row => [row.dataset.key, row.dataset.rowTitle]) : Object.entries(healthTitles);
+    return Array.from(rows, ([key, title]) => ({ title, find: () =>
+      Array.from(group.querySelectorAll('.health-line')).find(row => row.dataset.key === key) }));
+  }
+  if (name === 'People') {
+    if (group.querySelector('#settings-directory')?.hidden) return [];
+    const rows = [
+      { title: 'Add a person', find: () => group.querySelector('#settings-add-person') },
+      { title: 'Passkeys', find: () => group.querySelector('.people-passkeys') },
+    ];
+    for (const card of group.querySelectorAll('.people-card')) {
+      const id = card.dataset.person;
+      rows.push({ title: card.querySelector('.team-card-name').textContent,
+        find: () => Array.from(group.querySelectorAll('.people-card')).find(row => row.dataset.person === id) });
+    }
+    return rows;
+  }
+  return [];
+}
+
 function searchResults(doc, groups, query, jump) {
   const results = doc.createDocumentFragment();
   for (const group of groups) {
     const list = doc.createElement('div');
     list.className = 'prefs-group';
     const name = group.getAttribute('aria-label');
-    for (const row of group.querySelectorAll('.pref-row')) {
-      if (!row.querySelector('[role=group]:not([hidden]), .notification-choice')) continue;
-      const title = row.querySelector('strong'), help = row.querySelector('[id]');
-      if (![title, help].some(node => node.textContent.toLowerCase().includes(query.toLowerCase()))) continue;
+    const match = (title, find, help = '') => {
+      if (![title, help].some(text => text.toLowerCase().includes(query.toLowerCase()))) return;
       const hit = doc.createElement('button');
       hit.type = 'button';
-      const description = doc.createElement('span');
-      description.textContent = help.textContent;
-      hit.append(title.cloneNode(true), description);
-      hit.onclick = () => jump(name, row);
+      const label = doc.createElement('strong');
+      label.textContent = title;
+      hit.append(label);
+      if (help) {
+        const description = doc.createElement('span');
+        description.textContent = help;
+        hit.append(description);
+      }
+      hit.onclick = () => jump(name, find);
       list.append(hit);
+    };
+    for (const row of group.querySelectorAll('.pref-row')) {
+      if (!row.querySelector('[role=group]:not([hidden]), .notification-choice')) continue;
+      match(row.querySelector('strong').textContent, () => row, row.querySelector('[id]').textContent);
     }
+    for (const { title, find } of settingsPageRows(name, group)) match(title, find);
     if (list.childElementCount) {
       const heading = doc.createElement('h3');
       heading.textContent = name;
@@ -93,21 +126,24 @@ export function railPrefs(doc) {
   start.querySelector('kbd').textContent = mac ? '⌘,' : 'Ctrl+,';
   start.setAttribute('aria-keyshortcuts', mac ? 'Meta+,' : 'Control+,');
   const search = panel.querySelector('input');
-  const heading = panel.querySelector('.settings-pane h2');
-  const groups = [...panel.querySelectorAll('section.prefs-group')];
+  const heading = panel.querySelector('.settings-pane > .settings-heading h2');
+  const groups = [...panel.querySelectorAll('section.prefs-group, .settings-page')];
+  const health = panel.querySelector('#health-link');
+  health.dataset.section = 'Health';
   const sections = [...panel.querySelectorAll('[data-section]')];
   const results = panel.querySelector('.settings-results');
   const scroll = panel.querySelector('.settings-scroll');
   const phone = win.matchMedia('(max-width: 760px)');
-  let section = sections[0].dataset.section, opener, flash, timer;
+  const available = name => sections.some(button => !button.hidden && button.dataset.section === name);
+  let section = sections[0].dataset.section, opener, flash, timer, pages, active, landing;
+  let generation = 0;
   try {
     const last = win.localStorage.getItem(sectionKey);
-    if (sections.some(button => button.dataset.section === last)) section = last;
+    if (available(last)) section = last;
   } catch { /* Page only. */ }
 
   // Keep the Health anchor usable during startup. Once its own sidebar
   // row is mounted, keep the live status alongside the visible name.
-  const health = panel.querySelector('#health-link');
   const detail = doc.createElement('span');
   detail.className = 'health-detail sr-only';
   detail.textContent = health.textContent.slice('Health'.length);
@@ -132,7 +168,12 @@ export function railPrefs(doc) {
     }
   }
 
-  function render() {
+  function visiblePage() {
+    if (!panel.open || search.value.trim() || (phone.matches && !panel.hasAttribute('data-drilled'))) return;
+    return section === 'Health' || section === 'People' ? section : undefined;
+  }
+
+  function render(person) {
     const query = search.value.trim();
     heading.textContent = query ? 'Search: ' + query : section;
     panel.toggleAttribute('data-searching', Boolean(query));
@@ -143,51 +184,83 @@ export function railPrefs(doc) {
     for (const group of groups) group.hidden = Boolean(query) || group.getAttribute('aria-label') !== section;
     results.hidden = !query;
     results.replaceChildren();
-    if (query) results.append(searchResults(doc, groups, query, choose));
+    if (query) results.append(searchResults(doc, groups.filter(group => available(group.getAttribute('aria-label'))), query, choose));
     scroll.scrollTop = 0;
+    const next = visiblePage();
+    if (pages && active !== next) {
+      active = next;
+      if (next) return pages.show(next, person);
+    }
   }
 
-  function choose(name, row) {
+  async function choose(name, find, person) {
+    if (!available(name)) return;
+    const selected = ++generation;
     section = name;
     try { win.localStorage.setItem(sectionKey, section); } catch { /* Page only. */ }
     search.value = '';
     panel.toggleAttribute('data-drilled', phone.matches);
-    render();
+    const ready = render(person);
+    landing?.(name, person);
     heading.focus({ preventScroll: true });
     flash?.classList.remove('settings-match');
     win.clearTimeout(timer);
-    if (row) {
+    await ready;
+    if (!find || selected !== generation || !panel.open || search.value.trim()) return;
+    const row = find();
+    if (row && row.getClientRects().length) {
       flash = row;
       row.scrollIntoView({ block: 'nearest' });
+      const focus = row.querySelector('summary, .people-section-title, .team-card-name') ?? row;
+      if (heading === doc.activeElement && !row.classList.contains('pref-row')) {
+        if (focus.tabIndex < 0) focus.tabIndex = -1;
+        focus.focus({ preventScroll: true });
+      }
       row.classList.add('settings-match');
       timer = win.setTimeout(() => row.classList.remove('settings-match'), 1350);
     }
   }
 
-  for (const button of sections) button.onclick = () => choose(button.dataset.section);
+  for (const button of sections) button.onclick = event => {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (!panel.open) return open(start, null, button.dataset.section);
+    return choose(button.dataset.section);
+  };
   closeOnOutsideClick(panel, () => panel.close(), win);
   for (const close of panel.querySelectorAll('.settings-close')) close.onclick = () => panel.close();
   panel.querySelector('.settings-back').onclick = () => {
     panel.removeAttribute('data-drilled');
-    panel.querySelector('[aria-current=true]').focus();
+    active = undefined;
+    ++generation;
+    landing?.();
+    panel.querySelector('nav [aria-current=true]').focus();
   };
-  search.oninput = render;
-  const open = (from, event) => {
+  search.oninput = () => { ++generation; render(); };
+  const open = (from, event, target, person) => {
     if (panel.open || doc.querySelector('dialog:modal, [aria-modal=true]:not([hidden])')) return;
     event?.preventDefault();
     opener = from;
     search.value = '';
     panel.removeAttribute('data-drilled');
     showPermission();
-    render();
     panel.showModal();
+    if (target) return choose(target, null, person);
+    render();
     // Don't raise a phone keyboard before the person taps Search.
     (phone.matches ? panel.querySelector('.settings-close') : search).focus();
   };
   start.onclick = () => open(start);
   panel.onclose = () => {
     flash?.classList.remove('settings-match');
-    if (!panel.open) opener?.focus({ preventScroll: true });
+    if (panel.open) return;
+    ++generation;
+    active = undefined;
+    pages?.close();
+    landing?.();
+    landing = null;
+    results.replaceChildren();
+    opener?.focus({ preventScroll: true });
   };
   doc.addEventListener('keydown', event => {
     if (settingsShortcut(event, mac)) open(doc.activeElement, event);
@@ -205,7 +278,7 @@ export function railPrefs(doc) {
     } else if (event.key === 'Tab') {
       // WebKit may skip buttons during native Tab navigation. Use DOM
       // order, including the section heading only as a starting point.
-      const stops = [...panel.querySelectorAll('input,button:enabled,a[href],h2[tabindex]')]
+      const stops = [...panel.querySelectorAll('input:enabled,button:enabled,a[href],summary,[tabindex]')]
         .filter(el => (el.tabIndex >= 0 || el === doc.activeElement) && el.getClientRects().length);
       const index = stops.indexOf(doc.activeElement);
       const next = event.shiftKey ? stops[index - 1] ?? stops.at(-1) : stops[index + 1] ?? stops[0];
@@ -215,7 +288,10 @@ export function railPrefs(doc) {
   });
   phone.addEventListener('change', () => {
     panel.removeAttribute('data-drilled');
-    if (panel.open) (phone.matches ? panel.querySelector('.settings-close') : search).focus();
+    if (panel.open) {
+      render();
+      (phone.matches ? panel.querySelector('.settings-close') : search).focus();
+    }
   });
   const refresh = () => { if (panel.open) showPermission(); };
   win.addEventListener('focus', refresh);
@@ -236,15 +312,36 @@ export function railPrefs(doc) {
   };
 
   return {
-    connect({ people, permission: read, request }) {
+    showing: name => visiblePage() === name,
+    refreshSearch() { if (panel.open && search.value.trim()) render(); },
+    signedOut() {
       const link = panel.querySelector('#settings-people');
-      if (people) { link.href = people; link.hidden = false; }
+      link.hidden = true;
+      link.removeAttribute('href');
+      panel.querySelector('.health-ways a[href="?people"]')?.remove();
+      if (section === 'People') section = sections[0].dataset.section;
+      if (panel.open) panel.close();
+      results.replaceChildren();
+    },
+    openPage(name, person, rename) {
+      landing = rename;
+      return open(start, null, available(name) ? name : 'Health', person);
+    },
+    connect({ people, permission: read, request, views }) {
+      pages = views;
+      const link = panel.querySelector('#settings-people');
+      if (people) {
+        link.href = people;
+        link.hidden = false;
+        try { if (win.localStorage.getItem(sectionKey) === 'People') section = 'People'; } catch { /* Page only. */ }
+      }
       permission = read;
       notify.onclick = async () => {
         if (permission() === 'default') await request();
         showPermission();
       };
       showPermission();
+      if (panel.open) render();
     },
   };
 }

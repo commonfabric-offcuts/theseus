@@ -300,14 +300,14 @@ export async function healthChecks({ check, page, until, control, view, facts, s
           await until(() => quiet(p, "document.getElementById('settings-dialog').open"), 'Settings opens');
           await p.evaluate("document.getElementById('health-link').scrollIntoView({block:'center'})");
           await press('#health-link');
-          await until(() => quiet(p, `location.search === '?health' && document.body.dataset.ready === 'true' && document.getElementById('health-link').getAttribute('aria-current') === 'page'`),
-            `${where}: a press opens Health, which marks its link as the page`);
+          await until(() => quiet(p, `location.search === '?topic=t1' && document.getElementById('health-link').getAttribute('aria-current') === 'true'
+            && document.querySelector('#settings-dialog[open] #health-page .health-top')?.getClientRects().length`),
+            `${where}: Health opens in Settings over the same topic`);
           const there = await until(async () => { const l = await readLink(p); return l.red && l; }, `${where}: lit on Health too`);
-          // Health itself, a page with no rail: the foot at its end.
-          await p.evaluate('scrollTo(0, document.documentElement.scrollHeight)');
           await shot(p, `health-page-${width}-${theme}`);
-          const end = await p.evaluate(`(()=>{const foot=document.getElementById('settings-open').parentElement,main=document.querySelector('main'),shown=e=>e.getClientRects().length>0;
-            return {inMain:foot.parentElement===main,last:[...main.children].filter(shown).at(-1)===foot}})()`);
+          await press('.settings-pane .settings-close');
+          await until(() => quiet(p, "!document.getElementById('settings-dialog').open"), 'Settings closes');
+          const end = await placed(p);
           seen.push({ where, lit, at, there, end, errors: p.errors });
           await p.close();
         }
@@ -320,7 +320,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
         assert.deepEqual([at.inRail, at.last, at.afterName, at.below], [true, true, true, true],
           `${where}: the last line of the rail's foot, under the workspace name, below the rail's last section: ${at.order.join(' ')}`);
         assert.equal(there.color, there.alert, `${where}: in the alert colour on Health`);
-        assert.deepEqual([end.inMain, end.last], [true, true], `${where}: on Health, a page with no rail, the foot ends the page`);
+        assert.deepEqual([end.inRail, end.last], [true, true], `${where}: closing Health keeps the rail foot in place`);
         assert.deepEqual(errors, [], where);
       }
     } finally {
@@ -379,16 +379,16 @@ export async function healthChecks({ check, page, until, control, view, facts, s
           if (metrics.mobile) assert.ok(item.height >= 44, `${where}: every line is a touch target (${item.height}px)`);
         }
         const press = pressAt(p, metrics, where);
-        await press('#settings-open');
-        await until(() => quiet(p, "document.getElementById('settings-dialog').open"), `${where}: Settings opens`);
+        assert.ok(await quiet(p, "document.getElementById('settings-dialog').open"), `${where}: the Health link opened Settings`);
+        if (metrics.mobile) await press('.settings-back');
         await p.evaluate("document.getElementById('health-link').scrollIntoView({block:'center'})");
         const link = await readLink(p);
         assert.equal(link.visible, true, `${where}: Health is visible in Settings`);
         assert.equal(link.color, link.alert, `${where}: the lit link in the theme's alert colour`);
         if (metrics.mobile) assert.ok(link.height >= 24, `${where}: the link can be tapped (${link.height}px)`);
         await shot(p, `health-settings-${width}-${theme}`);
-        await press(metrics.mobile ? '.settings-sidebar .settings-close' : '.settings-pane .settings-close');
-        await until(() => quiet(p, "!document.getElementById('settings-dialog').open"), `${where}: Settings closes`);
+        if (metrics.mobile) await press('#health-link');
+        await until(() => quiet(p, "document.querySelector('#health-page .health-top')?.getClientRects().length"), `${where}: Health is visible`);
         // Open the agent's line: by touch on the phone, by click on the laptop.
         const selector = `details[data-key="agent:${agent}"] summary`;
         await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);

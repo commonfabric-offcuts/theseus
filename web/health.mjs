@@ -267,6 +267,13 @@ function agentLines(agent, now, sending) {
     agent: agent.actor_id, roles: agent.roles, execution: agent.execution, bad: Boolean(agent.failing || agent.not_answering) };
 }
 
+// Settings can find the standard rows before the first Health read. Conditional
+// lines (for example a signal recipient) come from the last rendered answer.
+export const healthTitles = Object.freeze({
+  runner: 'Agent runner', server: 'Server', machine: 'This Mac', disk: 'Disk',
+  power: 'Power', release: 'Latest release', speed: 'Speed', 'action-timing': 'Your tab actions',
+});
+
 // The page's lines, from one health answer: [{group, key, label, summary, details, bad}].
 export function healthLines(answer, { now, feed } = {}) {
   const lines = [];
@@ -277,7 +284,7 @@ export function healthLines(answer, { now, feed } = {}) {
   if (!runner.live && runner.prior) runnerDetails.push(`Before that it had come back ${priorPhrase(runner.prior, now)}.`);
   if (runner.live && !runner.prior) runnerDetails.push('Core has no record of how its previous run ended.');
   if (!runner.live) runnerDetails.push('Wakes go out again once a runner takes the role; the supervisor brings it back on its own only after a crash it recorded.');
-  lines.push({ group: 'Theseus', key: 'runner', label: 'Agent runner', summary: runnerPhrase(runner, now).replace(/^./, c => c.toUpperCase()), details: runnerDetails, bad: (answer.red ?? []).includes('runner') });
+  lines.push({ group: 'Theseus', key: 'runner', label: healthTitles['runner'], summary: runnerPhrase(runner, now).replace(/^./, c => c.toUpperCase()), details: runnerDetails, bad: (answer.red ?? []).includes('runner') });
   if (typeof answer.queue_audit === 'string' && answer.queue_audit) {
     lines.push({ group: 'Theseus', key: 'queue-audit', label: 'Audit', summary: answer.queue_audit, details: [], bad: false });
   }
@@ -327,7 +334,7 @@ export function healthLines(answer, { now, feed } = {}) {
     }
     if (!server.read_contention && Number.isInteger(server.database_busy_last_minute)) details.push(`${server.database_busy_last_minute} database-busy replies in the last minute. This count resets when the server restarts.`);
     if (!server.live_feed) details.push('Without live updates, this page and the Health link read again when opened or shown, and a runner that stops answering is told to the team by the next act, not at the moment.');
-    lines.push({ group: 'Theseus', key: 'server', label: 'Server', summary: `Answering since ${at(server.started_ms, now)} · ${live}`, details, bad: feedLost(feed) });
+    lines.push({ group: 'Theseus', key: 'server', label: healthTitles['server'], summary: `Answering since ${at(server.started_ms, now)} · ${live}`, details, bad: feedLost(feed) });
     const waits = server.read_contention;
     if (waits && Number.isInteger(server.database_busy_last_minute)) {
       const busy = server.database_busy_last_minute;
@@ -362,17 +369,17 @@ export function healthLines(answer, { now, feed } = {}) {
       summary: quotaSummary(quota, now ?? answer.read_ms), details, bad: quotaWarning(quota) });
   }
 
-  for (const agent of answer.agents ?? []) lines.push({ group: 'Agents', key: `agent:${agent.actor_id}`, label: null, ...agentLines(agent, now, runner.live) });
+  for (const agent of answer.agents ?? []) lines.push({ group: 'Agents', key: `agent:${agent.actor_id}`, label: null, title: actorName(agent), ...agentLines(agent, now, runner.live) });
   // The Mac's load and core count are each said, or said to be unreadable; never left out.
   const machine = answer.machine ?? { load: null, cpus: null };
   const cores = machine.cpus ? `${machine.cpus} cores` : 'a core count that could not be read';
   if (machine.load) {
     const [one, five, fifteen] = machine.load, busy = machine.cpus ? one / machine.cpus : null;
     const word = busy === null ? 'how busy is not known' : busy > 1 ? 'overloaded' : busy > 0.7 ? 'busy' : 'light';
-    lines.push({ group: 'This Mac and releases', key: 'machine', label: 'This Mac', summary: `Load ${one} on ${cores} · ${word}`,
+    lines.push({ group: 'This Mac and releases', key: 'machine', label: healthTitles['machine'], summary: `Load ${one} on ${cores} · ${word}`,
       details: [`${one} over the last minute, ${five} over 5 minutes, ${fifteen} over 15. Read at ${at(answer.read_ms, now)}, when this page last read Health.`], bad: overloaded(machine) });
   } else {
-    lines.push({ group: 'This Mac and releases', key: 'machine', label: 'This Mac', summary: `Its load could not be read · ${cores}`,
+    lines.push({ group: 'This Mac and releases', key: 'machine', label: healthTitles['machine'], summary: `Its load could not be read · ${cores}`,
       details: [`The Mac did not give its load when this page last read Health, at ${at(answer.read_ms, now)}; it is read again with the next change.`], bad: false });
   }
   const free = Number.isFinite(machine.disk_free_bytes) ? `${freeGB(machine.disk_free_bytes)} GB free` : 'Free space unavailable';
@@ -382,12 +389,12 @@ export function healthLines(answer, { now, feed } = {}) {
     ? [`${machine.sample_stale ? 'Last sampled' : 'Sampled'} at ${at(machine.sample_ms, now)}.`]
     : ['Waiting for a runner sample.'];
   const stale = machine.sample_stale ? ' · stale' : '';
-  lines.push({ group: 'This Mac and releases', key: 'disk', label: 'Disk',
+  lines.push({ group: 'This Mac and releases', key: 'disk', label: healthTitles['disk'],
     summary: `${free} · ${floor}${drop}${stale}`, details: sampled, bad: diskBelowFloor(machine),
     diskHistory: machine.disk_history, diskFloor: machine.disk_floor_bytes });
   const source = { ac: machine.charging ? 'Charging' : 'Plugged in', battery: 'On battery' }[machine.power_source] ?? 'Source unavailable';
   const battery = Number.isFinite(machine.battery_percent) ? ` · ${machine.battery_percent}%` : '';
-  lines.push({ group: 'This Mac and releases', key: 'power', label: 'Power',
+  lines.push({ group: 'This Mac and releases', key: 'power', label: healthTitles['power'],
     summary: `${source}${battery}${stale}`, details: sampled, bad: batteryLow(machine) });
   const release = answer.release;
   if (release) {
@@ -413,13 +420,13 @@ export function healthLines(answer, { now, feed } = {}) {
     }
     if (release.items.length) details.push(`It shipped pipeline ${release.items.length === 1 ? 'item' : 'items'} ${list(release.items.map(String))}.`);
     const age = Number.isInteger(release.minutes_since) ? ` · ${count(release.minutes_since)} min ago` : '';
-    lines.push({ group: 'This Mac and releases', key: 'release', label: 'Latest release', summary: `Release ${release.release} went live at ${at(release.deployed_ms, now)}${age}`, details, bad: Boolean(answer.release_gap) });
+    lines.push({ group: 'This Mac and releases', key: 'release', label: healthTitles['release'], summary: `Release ${release.release} went live at ${at(release.deployed_ms, now)}${age}`, details, bad: Boolean(answer.release_gap) });
   } else {
-    lines.push({ group: 'This Mac and releases', key: 'release', label: 'Latest release', summary: 'No release is recorded yet', details: [], bad: false });
+    lines.push({ group: 'This Mac and releases', key: 'release', label: healthTitles['release'], summary: 'No release is recorded yet', details: [], bad: false });
   }
   if (answer.speed) {
     const speed = answer.speed;
-    lines.push({ group: 'Theseus', key: 'speed', label: 'Speed', summary: speed.text,
+    lines.push({ group: 'Theseus', key: 'speed', label: healthTitles['speed'], summary: speed.text,
       details: [], measures: speed.measures, bad: speed.alert });
   }
   const timing = answer.tab_performance;
@@ -432,7 +439,7 @@ export function healthLines(answer, { now, feed } = {}) {
     ...timing.unfinished.map(row => `Unfinished ${row.kind}: ${row.outcome}${row.failure ? ' (' + row.failure + ')' : ''}; last observed ${ms(row.elapsed_ms)}.`),
     'Browser and server durations use separate clocks. Frame callbacks do not prove pixels; long tasks and idle gaps do not measure renderer CPU.'
   ] : ['No timing observations are available.'];
-  lines.push({ group: 'Theseus', key: 'action-timing', label: 'Your tab actions', summary: timing ? `${timing.retained} recorded observations` : 'Unavailable', details, bad: false });
+  lines.push({ group: 'Theseus', key: 'action-timing', label: healthTitles['action-timing'], summary: timing ? `${timing.retained} recorded observations` : 'Unavailable', details, bad: false });
   return lines;
 }
 
@@ -522,6 +529,7 @@ export class HealthPage {
       if (line.group !== group) { group = line.group; lines.append(this.el('h2', group, 'health-heading')); }
       const details = this.el('details', undefined, line.bad ? 'health-line bad' : 'health-line');
       details.dataset.key = line.key;
+      details.dataset.rowTitle = line.label ?? line.title;
       details.open = this.open.has(line.key);
       const summary = this.el('summary');
       if (line.label) summary.append(this.el('span', `${line.label}: `, 'health-label'));

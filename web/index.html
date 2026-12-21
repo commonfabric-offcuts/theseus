@@ -111,7 +111,6 @@
       <section id="problems-panel" class="problems-panel" aria-label="Problems found before a check" hidden></section>
       <section id="pipeline-page" class="pipeline-page" aria-label="Pipeline" hidden></section>
       <section id="work-through-page" class="work-through-page" aria-labelledby="topic-title" hidden></section>
-      <section id="health-page" class="health-page" aria-label="Health" hidden></section>
       <section id="team-page" class="team-page" aria-labelledby="topic-title" hidden></section>
       <section id="topic-knowledge" class="topic-knowledge" role="tabpanel" aria-label="Knowledge" hidden></section>
       <section id="measurements-page" class="measurements-page" aria-label="Measurements" hidden></section>
@@ -355,7 +354,7 @@
         <button type="button" data-section="Gestures"><span aria-hidden="true">↔</span>Gestures</button>
         <button type="button" data-section="Notifications"><span aria-hidden="true">◔</span>Notifications</button>
         <h3>This Theseus</h3>
-        <a id="settings-people" hidden><span aria-hidden="true">☺</span>People</a>
+        <a id="settings-people" data-section="People" hidden><span aria-hidden="true">☺</span>People</a>
         <a id="health-link" class="health-link" href="?health">Health · checking</a>
       </nav>
       <div class="prefs-footer">Kept on this device: Appearance, Reading, Side rail, Gestures.
@@ -438,6 +437,16 @@
               <button id="notify" type="button" hidden>Turn on notifications</button>
             </span>
           </div>
+        </section>
+        <section class="settings-page" aria-label="Health" hidden>
+          <div class="health-ways">
+            <a class="work-through-link" href="?work-through">Work through Theseus</a>
+          </div>
+          <div id="health-page" class="health-page"></div>
+        </section>
+        <section class="settings-page" aria-label="People" data-people-page hidden>
+          <button id="settings-add-person" type="button" class="primary" aria-expanded="false" disabled>+ Add a person</button>
+          <div id="settings-directory"></div>
         </section>
         <div class="settings-results" aria-live="polite" hidden></div>
       </div>
