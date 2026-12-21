@@ -22,19 +22,27 @@ async function checkPolling(tab, url, control, row) {
       constructor(...args) {
         if (window.liveDown) throw Error('Live is offline');
         super(...args);
-        this.addEventListener('message', () => { window.liveSocket = this; }, { once: true });
+        // Observe events without asking WebKit to evaluate a polling expression under CSP.
+        this.addEventListener('message', () => {
+          window.liveSocket = this;
+          document.documentElement.dataset.fixtureLive = 'up';
+        }, { once: true });
+        this.addEventListener('close', () => {
+          if (window.liveSocket === this) document.documentElement.dataset.fixtureLive = 'down';
+        }, { once: true });
       }
     };
   });
   await tab.goto(url);
   const name = tab.locator('#workspace-name'), link = name.locator('a.workspace-eyebrow-link');
   await link.waitFor();
-  await tab.waitForFunction(() => window.liveSocket?.readyState === WebSocket.OPEN);
+  await tab.locator('html[data-fixture-live="up"]').waitFor({ state: 'attached' });
+  assert.ok(await tab.evaluate(() => window.liveSocket.readyState === WebSocket.OPEN));
   await tab.evaluate(() => {
     window.liveDown = true;
     window.liveSocket.close();
   });
-  await tab.waitForFunction(() => window.liveSocket.readyState === WebSocket.CLOSED);
+  await tab.locator('html[data-fixture-live="down"]').waitFor({ state: 'attached' });
   row.polling = [];
   for (const resync of [false, true]) {
     let gap = false;
