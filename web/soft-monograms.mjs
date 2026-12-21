@@ -31,10 +31,11 @@ export function monograms(items) {
   return result;
 }
 
-function reveal(port, row) {
+function reveal(port, row, limit = Infinity) {
   const box = port.getBoundingClientRect(), target = row.getBoundingClientRect();
+  const bottom = Math.min(box.bottom, limit);
   if (target.top < box.top) port.scrollTop += target.top - box.top;
-  else if (target.bottom > box.bottom) port.scrollTop += target.bottom - box.bottom;
+  else if (target.bottom > bottom) port.scrollTop += target.bottom - bottom;
 }
 
 export class SoftMonograms {
@@ -68,7 +69,7 @@ export class SoftMonograms {
       event.stopPropagation();
       const next = event.key === 'ArrowDown' ? event.target.nextElementSibling : event.target.previousElementSibling;
       if (next && (next !== this.plus || next.getClientRects().length)) {
-        if (this.strip.clientHeight) reveal(this.strip, next);
+        if (this.strip.clientHeight) this.showTile(next);
         // Before the row sticks, the strip may extend below the drawer.
         if (outline.forYou && this.rail.classList.contains('open')) next.scrollIntoView({ block: 'nearest' });
         next.focus({ preventScroll: true });
@@ -140,13 +141,24 @@ export class SoftMonograms {
     this.restore();
     this.reposition();
   }
+  showTile(tile) {
+    // Before For you sticks, part of the scrollport can be behind the footer.
+    const foot = this.outline.forYou && this.rail.classList.contains('open') && this.rail.querySelector('.rail-foot');
+    if (!foot) return reveal(this.strip, tile);
+    const limit = foot.getBoundingClientRect().top;
+    reveal(this.strip, tile, limit);
+    // The strip can reach its end, or fit without scrolling at all.
+    // Leave the topic in place unless the drawer still needs to move.
+    const overlap = Math.round(tile.getBoundingClientRect().bottom - limit);
+    if (overlap > 0) this.rail.scrollTop += overlap;
+  }
   restore() {
     if (!this.restoreTree && !this.revealTile) return;
     const tile = this.tiles.get(this.id), outcome = this.outline.outcomes.get(this.id);
     const stacked = this.open.size > 1, port = stacked ? this.outline.list : outcome?.topics;
     if (!tile || !port?.clientHeight) return;
     if (this.revealTile) {
-      reveal(this.strip, tile);
+      this.showTile(tile);
       this.revealTile = false;
     }
     if (!this.restoreTree) return;
@@ -193,6 +205,14 @@ export class SoftMonograms {
     this.strip.hidden = !next.size;
     this.outline.host.toggleAttribute('data-single', next.size > 0);
     this.outline.list.toggleAttribute('data-stacked', next.size > 1);
+  }
+  rememberSelection() {
+    // The saved set can include outcomes hidden by the current filter.
+    const { id, anchor, destination } = this, chosen = new Set(this.chosen);
+    return () => {
+      Object.assign(this, { id, anchor, destination, chosen });
+      this.save();
+    };
   }
   select(id, mode) {
     if (!this.order.includes(id)) return false;

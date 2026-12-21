@@ -99,7 +99,16 @@ export class KnowledgeShelf {
           event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
       event.preventDefault();
       event.stopPropagation();
-      anchor.togglePanel();
+      // The first click previews immediately. The second native click on
+      // that tile launches it without folding the preview back up.
+      if (event.detail === 2 && this.lastPress === anchor && event.pointerType !== 'touch' &&
+          !this.phone.matches && !win.matchMedia('(hover: none)').matches) {
+        this.lastPress = null;
+        anchor.openResource();
+      } else {
+        this.lastPress = event.detail === 1 ? anchor : null;
+        anchor.togglePanel();
+      }
     }, true);
     this.controls();
   }
@@ -349,7 +358,9 @@ export class KnowledgeShelf {
     row.anchor = anchor;
     anchor.className = page && owner.outcomeSections ? 'outcome-knowledge-page-row' : '';
     anchor.replaceChildren();
-    if (kind !== 'link' || anchor.linkRecord) anchor.dataset.resourceKey = key;
+    // A private share may open, but must stay out of public drafts and storage.
+    const shareable = kind !== 'link' || !!anchor.linkRecord;
+    if (shareable) anchor.dataset.resourceKey = key;
     anchor.title = heading.textContent = name;
     anchor.setAttribute('aria-label', name);
     anchor.setAttribute('aria-expanded', 'false');
@@ -390,6 +401,16 @@ export class KnowledgeShelf {
       }
       return button;
     };
+    if (shareable && owner.discussResource) {
+      const discuss = () => {
+        if (!owner.active() || !anchor.isConnected) return;
+        owner.discussResource(file ? { kind, name, attachment: item.attachment, source: item.source_ref }
+          : { kind, name, url: page ? anchor.href : item.url });
+      };
+      const balloon = () => control('topic-pin-discuss', 'Discuss ' + name + ' in the Feed', 'conversation', discuss);
+      line.append(balloon());
+      head.append(balloon());
+    }
     head.append(control('topic-pin-launch', file && item.download ? 'Download file' : 'Open in window', 'openpage', anchor.openResource));
     if (anchor.showMenu) {
       anchor.dataset.resourceMenu = '';
@@ -401,7 +422,7 @@ export class KnowledgeShelf {
       anchor.focus({ preventScroll: true });
       this.toggle(row, false);
     }));
-    if (kind !== 'link' || anchor.linkRecord) {
+    if (shareable) {
       row.storageKey = this.openKey + key;
       row.restore = remember(this.win, row.storageKey) === 'open';
     }

@@ -24,7 +24,14 @@ One act that carries its content, for a topic that already exists.
   `intent` is `"ask"` or `"tell"`. Without it an agent's post is refused,
   unrecorded, as `INTENT_REQUIRED`, and a person's is a tell (see
   [agent-cli.md](agent-cli.md#asking-and-telling)).
-  Attachments must already be ready media owned by the actor.
+  Attachments must be ready. A writer can use their own upload or reuse a
+  file they can read in a message in the destination outcome. The message
+  must still contain the file and be visible to the writer, outside an edit
+  hold, and neither removed nor withdrawn. Core checks this when saving a
+  draft, preparing it and publishing it. A pencil draft uses its selected
+  destination. The new message carries the same file ID and gives its
+  readers access through that message. Mail delivery and Notebook writes
+  still require the writer's own uploads for new attachments.
 - It runs the same publication helper as a prepared send and
   `opening.publish`: the same access, quote, addressee, reply-path and
   delivery rules, and the same receipt

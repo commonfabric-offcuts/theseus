@@ -404,6 +404,49 @@ test('1538 the shell checks an unsaved cover Ask before departure and again afte
   assert.throws(() => shell.mayLeave(way), /safely saved/);
 });
 
+test('1543 a late guard refusal restores only the requesting rail move and its initially open drawer', async () => {
+  for (const [initial, served, accepts, expected] of [
+    [true, 'A', true, ['restore', 'open']], [false, 'A', true, ['restore']],
+    [true, 'B', true, ['restore', 'open']], [true, 'A', false, ['restore']],
+  ]) {
+    const read = answerable(), { shell, moves, h } = shellAt('?topic=t1', { build: 'A', served: read.served });
+    const events = [];
+    let open = initial, blocked = false;
+    shell.drawer = { isOpen: () => open, close() { open = false; }, open() { events.push('open'); open = true; } };
+    shell.guard(() => blocked);
+    shell.page.open = (target, title, options) => shell.go(target, undefined, title, undefined, options);
+    assert.equal(await shell.open({ kind: 'workspace', id: 'w2' }, 'Two', () => {
+      events.push('restore');
+      return accepts;
+    }), true);
+    assert.equal(open, false);
+    blocked = true;
+    await read.answer(served);
+    assert.deepEqual(events, expected);
+    assert.deepEqual([moves, h.entries], [[], []]);
+  }
+});
+
+test('1543 a queued press keeps its own drawer and pointer state through a deferred guard', async () => {
+  const read = answerable(), { shell } = shellAt('?topic=t1', { build: 'A', served: read.served });
+  let open = true, pointer, blocked = false;
+  shell.drawer = { isOpen: () => open, close() { open = false; }, open(byTap) { pointer = byTap; open = true; } };
+  shell.page.open = (target, title, options) => shell.go(target, undefined, title, undefined, options);
+  shell.guard(() => blocked);
+  shell.by = 'pointer';
+  shell.deferredNavigation = true;
+  const moved = shell.open({ kind: 'topic', id: 't2' }, 'Two', () => true);
+  shell.by = 'keys';
+  shell.deferredNavigation = false;
+  shell.settleOwed();
+  assert.equal(await moved, true);
+  assert.equal(open, false);
+  blocked = true;
+  await read.answer('A');
+  assert.equal(open, true);
+  assert.equal(pointer, true);
+});
+
 test('270 an unreachable build retains the page and defers the move, then checks the writing guard again', async () => {
   const read = answerable(), tab = shellAt('?topic=t1', { build: 'A', served: read.served });
   const notice = { hidden: true };
