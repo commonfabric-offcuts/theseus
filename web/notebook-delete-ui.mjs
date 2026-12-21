@@ -1,4 +1,5 @@
 import { NotebookWriting, notebookStore, notebookDeleted } from './notebook-writing.mjs';
+import { showDossierUndo } from './dossier-undo-notice.mjs';
 // Document ownership outlives in-place page runs; the journal outlives documents.
 const documents=new WeakMap(),nativeAdd=globalThis.EventTarget?.prototype?.addEventListener;
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -16,8 +17,14 @@ export async function notebookDeleteUI({doc,shell,api,bootstrap,open,current}) {
       if(nativeAdd)nativeAdd.call(target,type,fn,options);else target.addEventListener(type,fn,options);
       ui.listeners.push([target,type,fn,options]);
     };
-    ui.dispose=()=>{if(ui.timer!==undefined)clearTimeout(ui.timer);for(const [t,k,f,o]of ui.listeners)t.removeEventListener?.(k,f,o);};
-    ui.observe=w=>{if(w.journalPending||w.journalError)return;if(w.deleteUndo)ui.rows.set(w.item,{binding:w.binding,undo:structuredClone(w.deleteUndo),error:w.actionError});else ui.rows.delete(w.item);ui.render();};
+    ui.dispose=()=>{ui.prompt?.dismiss();if(ui.timer!==undefined)clearTimeout(ui.timer);for(const [t,k,f,o]of ui.listeners)t.removeEventListener?.(k,f,o);};
+    ui.observe=w=>{
+      if(w.journalPending||w.journalError)return;
+      if(w.deleteUndo)ui.rows.set(w.item,{binding:w.binding,undo:structuredClone(w.deleteUndo),error:w.actionError});
+      else ui.rows.delete(w.item);
+      if(ui.prompt&&!ui.prompt.valid())ui.prompt.dismiss();
+      ui.render();
+    };
     ui.available=row=>!row.undo.undoRequested&&['pending','committed'].includes(row.undo.phase)&&
       (row.undo.phase!=='committed'||Date.now()<row.undo.expires)&&same(row.undo.authority,{authority_id:ui.owner.bootstrap.authority.authority_id,authority_epoch:ui.owner.bootstrap.authority.authority_epoch});
     ui.render=()=>{
@@ -101,6 +108,23 @@ export async function notebookDeleteUI({doc,shell,api,bootstrap,open,current}) {
     retains(w){return ui.retained.has(w);},
     release(page){if(!ui.retained.has(page.writing)&&ui.pages.get(page.item)===page)ui.pages.delete(page.item);},
     remove(page,close){return this.transfer(page,'memory.delete',{deleted:true},close);},
+    // The Knowledge shelf needs a touch target after the writer closes.
+    // Reuse the journal's exact deletion and keyboard Undo, even after a reopen.
+    offerUndo(writer) {
+      const id=writer.item, undo=writer.deleteUndo;
+      if(undo?.kind!=='memory.delete'||undo.phase!=='committed')return;
+      const valid=()=>{
+        const row=ui.rows.get(id);
+        return documents.get(doc)===ui&&current()&&row?.undo.operation===undo.operation&&
+          row.undo.phase==='committed'&&ui.available(row);
+      };
+      if(!valid())return;
+      ui.prompt?.dismiss();
+      const prompt=ui.prompt={valid};
+      prompt.dismiss=showDossierUndo(doc,`Deleted “${undo.title}”`,()=>{
+        if(valid())ui.drive(id,true).catch(e=>{ui.error=e.message;ui.render();});
+      },undo.title,'Undo',{removed:()=>{if(ui.prompt===prompt)ui.prompt=null;}});
+    },
     transfer(page,kind,args,close){
       if(ui.departures.has(page.item))return ui.departures.get(page.item);
       const run=(async()=>{const w=page.writing;if(!w||page.unavailable)return;

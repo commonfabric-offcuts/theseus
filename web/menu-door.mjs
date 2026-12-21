@@ -8,6 +8,7 @@ export function followsRailMenuPress(row, event) {
 // moving, scrolling or lifting before the threshold leaves navigation alone.
 export function menuDoor(root, locate, open, {
   doc = root.ownerDocument, clock = globalThis, context = true, keyboard = true, touchHold = true, clearSecondarySelection = false,
+  guardSheetRelease = false,
 } = {}) {
   let hold = null, timer = null, suppress = null, secondary = null;
   const cancel = () => { if (timer !== null) clock.clearTimeout(timer); timer = null; hold = null; };
@@ -75,6 +76,12 @@ export function menuDoor(root, locate, open, {
   });
   root.addEventListener('pointermove', event => { if (hold && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 8) cancel(); });
   root.addEventListener('pointerup', cancel, true);
+  // A sheet can now cover the original finger position. Cancel the held
+  // touch's compatibility click before it can land on a newly shown action
+  // outside the root. Ordinary taps and scrolls have no suppressed row.
+  if (guardSheetRelease) root.addEventListener('touchend', event => {
+    if (suppress?.contains(event.target)) event.preventDefault();
+  }, { capture: true, passive: false });
   for (const kind of ['pointercancel', 'scroll']) root.addEventListener(kind, () => { cancel(); secondary = null; }, true);
   root.addEventListener('mousedown', event => {
     // The compatibility mouse press after a hold must leave focus in the menu.
