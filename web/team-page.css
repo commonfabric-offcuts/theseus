@@ -1091,13 +1091,24 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   -webkit-line-clamp: 2;
   max-inline-size: calc(100% - 5.25rem);
   overflow: clip;
-  vertical-align: baseline;
+  vertical-align: bottom;
 }
 .topic-header[data-topic-header-layout] .topic-title-area:has(> #topic-title:not([hidden]) + .open-dossiers-count:not([hidden])) {
   display: grid;
   grid-template-columns: minmax(0, max-content) max-content max-content;
   align-items: last baseline;
-  > #topic-title { min-inline-size: 0; max-inline-size: 100%; }
+  /* WebKit exposes the last hidden line as the grid baseline. Align the
+     clamped box to the count instead. The pencil still shares its baseline. */
+  > #topic-title { min-inline-size: 0; max-inline-size: 100%; align-self: end; }
+  @media (max-width: 760px), (pointer: coarse) {
+    /* Leave room below the text for the 44px count without enlarging the
+       title's focus ring. A one-line touch title also has a 44px minimum. */
+    > #topic-title {
+      margin-block-end: 12px;
+      -webkit-box-pack: end;
+      align-content: end;
+    }
+  }
   > .operator-writing-button { grid-column: 1 / -1; justify-self: start; margin-block-start: max(.45rem, 16px); }
 }
 .topic-header[data-topic-header-layout="phone"] .topic-title-area:has(> #topic-title:not([hidden]) + .open-dossiers-count:not([hidden])) {
@@ -1439,7 +1450,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
     --topic-title-pencil-space: 1.25rem;
   }
 }
-.topic-header[data-topic-header-layout="phone"] .title-row > #topic-menu {
+.topic-header[data-topic-header-layout="phone"] .title-row > :is(#topic-menu, #outcome-menu) {
   flex: none;
   min-inline-size: 44px;
   min-block-size: 44px;
@@ -1994,6 +2005,18 @@ dialog.wiki-filing {
 }
 .topic-knowledge :is(.knowledge-card, .knowledge-more, .knowledge-outline)[hidden] { display: none; }
 
+.knowledge-paste-hint { margin: -.4rem 0 .8rem; color: var(--knowledge-muted); font-size: .8125rem; line-height: 1.4; }
+/* Keep the docked controls in place when a click ends renaming. The field
+   gets the full row below them, without competing with the save time. */
+body[data-topic-knowledge] dialog.notebook-docked .notebook-sheet-heading:has(.notebook-rename:not([hidden])) {
+  display: contents;
+}
+body[data-topic-knowledge] dialog.notebook-docked .notebook-sheet-head:has(.notebook-rename:not([hidden])) .notebook-sheet-saved { margin-left: auto; }
+body[data-topic-knowledge] dialog.notebook-docked .notebook-sheet-head:has(.notebook-rename:not([hidden])) .notebook-sheet-actions { margin-left: 0; }
+body[data-topic-knowledge] dialog.notebook-docked .notebook-sheet-title:has(.notebook-rename:not([hidden])) {
+  flex: 1 0 100%; order: 1; margin-bottom: .4rem;
+}
+body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%; font-size: .9375rem; font-weight: 600; }
 .knowledge-home-head {
   display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem;
   min-block-size: 1.5rem; margin-block: .1rem .6rem; color: var(--knowledge-muted);
