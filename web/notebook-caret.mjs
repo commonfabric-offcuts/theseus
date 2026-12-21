@@ -14,6 +14,14 @@ export function caretRevealBy(caret, area, top, maximum) {
 // independently checks the result against actual painted textarea carets.
 export function caretRect(field, width) {
   const doc = field.ownerDocument, view = doc.defaultView, style = view.getComputedStyle(field);
+  if (field.isContentEditable) {
+    const selection = doc.getSelection();
+    if (!selection?.rangeCount || !field.contains(selection.focusNode)) return null;
+    const range = doc.createRange();
+    range.setStart(selection.focusNode, selection.focusOffset);
+    const rect = range.getBoundingClientRect();
+    return rect.height ? rect : null;
+  }
   const mirror = doc.createElement('div'), suffix = doc.createElement('span');
   mirror.setAttribute('aria-hidden', 'true'); mirror.inert = true;
   mirror.style.cssText = 'all:initial;position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:break-word';
@@ -111,6 +119,7 @@ export function watchNotebookCaret(field, host) {
         const tolerance = phoneSheet && at === host ? 1 : 0;
         if (Math.abs(at.scrollTop - top) > tolerance) at.scrollTop = top;
       }
+      if (field.isContentEditable) revealFieldCaret(field);
       reveal(field, host);
     });
   }, options);

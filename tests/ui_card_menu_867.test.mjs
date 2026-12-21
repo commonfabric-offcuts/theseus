@@ -484,11 +484,8 @@ test('867 R3 downward merge allocates lazily on the lower survivor before split 
 });
 
 for(const placement of ['end','under-title'])test('867 R3 Reader Quote and lit Copy omit metadata with exact source substrings: '+placement,async t=>{
- const copied=clipboard(t),oldWindow=globalThis.window;t.after(()=>{globalThis.window=oldWindow;});globalThis.window={getSelection:()=>({isCollapsed:true,rangeCount:0,removeAllRanges(){}})};
  const raw=placement==='end'?card():`## First\n\n${hidden(details())}\n\nwords\n`;
- const editor={draft:{body:'',quotes:[]},edit(patch){Object.assign(this.draft,patch);}},field={value:'',focus(){},setSelectionRange(){}};
- const p=Object.assign(Object.create(Reader.prototype),{source:{source_ref:{kind:'memory',id:'page',revision:1},body:raw},hover:{start:0,end:raw.length},field,mode:'reply',mac:true,
-  sessions:{reply:editor},writes:()=>true,narrow:{matches:true},notice(){},quotedPlace:()=>null,insertText(text){field.value+=text;},disarm(){},keepAbove(){}});
+ const {p,copied,editor,field}=reader867(t,raw,'memory',0,raw.length);
  p.quote();assert.doesNotMatch(field.value,/theseus-card|aliases/);assert.ok(editor.draft.quotes.length>0);for(const q of editor.draft.quotes){assert.ok(raw.includes(q.excerpt));assert.doesNotMatch(q.excerpt,/theseus-card|aliases/);}
  const target={closest:()=>null};p.key({key:'c',code:'KeyC',metaKey:true,target,preventDefault(){}});await Promise.resolve();assert.equal(copied.length,1);assert.doesNotMatch(copied[0],/theseus-card|aliases/);
 });
@@ -606,8 +603,11 @@ for(const action of ['Copy link','Set color'])test('867 R4 '+action+' awaits its
 });
 function reader867(t,raw,kind,start,end){
  const copied=clipboard(t),old=globalThis.window;globalThis.window={getSelection:()=>({isCollapsed:true,rangeCount:0,removeAllRanges(){}})};t.after(()=>{globalThis.window=old;});
+ const doc=documentPort(),sourceBody=doc.createElement('div');
+ sourceBody.ownerDocument=doc;
+ drawPassages(sourceBody,raw,doc,{notebook:kind==='memory'});
  const editor={draft:{body:'',quotes:[]},edit(patch){Object.assign(this.draft,patch);}},field={value:'',focus(){},setSelectionRange(){}};
- const p=Object.assign(Object.create(Reader.prototype),{source:{source_ref:{kind,id:'source',revision:1},body:raw},hover:{start,end},field,mode:'reply',mac:true,sessions:{reply:editor},writes:()=>true,narrow:{matches:true},notice(){},quotedPlace:()=>null,insertText(text){field.value+=text;},disarm(){},keepAbove(){}});
+ const p=Object.assign(Object.create(Reader.prototype),{source:{source_ref:{kind,id:'source',revision:1},body:raw},sourceBody,hover:{start,end},field,mode:'reply',mac:true,sessions:{reply:editor},writes:()=>true,narrow:{matches:true},notice(){},quotedPlace:()=>null,insertText(text){field.value+=text;},disarm(){},keepAbove(){}});
  return {p,copied,editor,field};
 }
 for(const kind of ['memory','message'])test('867 R4 Reader quote and lit Copy use whole-source fence state for '+kind,async t=>{
@@ -627,7 +627,7 @@ test('867 R4 Reader whole message Copy retains marker-shaped writing',async t=>{
  const raw='Literal\n\n'+line(),{p,copied}=reader867(t,raw,'message',0,raw.length);p.hover=null;
  p.key({key:'C',code:'KeyC',metaKey:true,shiftKey:true,target:{closest:()=>null},preventDefault(){}});await Promise.resolve();assert.deepEqual(copied,[raw]);
 });
-import { formatWords } from '../web/message-format.mjs';
+import { drawPassages, formatWords } from '../web/message-format.mjs';
 test('867 R4 Reader selected message Copy retains marker-shaped writing with display rules',t=>{
  const raw='Literal\n\n'+line(),{p}=reader867(t,raw,'message',0,raw.length),doc=documentPort(),old=globalThis.document;
  globalThis.document=doc;t.after(()=>{globalThis.document=old;});p.dialog={open:true};p.sourceBody=doc.createElement('div');formatWords(p.sourceBody,raw,{doc,displayRules:['break-out-paragraphs']});

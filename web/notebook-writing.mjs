@@ -127,7 +127,10 @@ export class NotebookWriting {
     const next = { ...seen.content, ...copy(patch) };
     if (sameContent(next, seen.content)) return false;
     let merged;
-    if(sameContent(seen.content,this.value)) merged=next;
+    // A Text restore may predate a hidden card change even when the visible
+    // field has already synced. Keep both versions if the owner was ambiguous.
+    if(mode==='text-conflict') merged=null;
+    else if(sameContent(seen.content,this.value)) merged=next;
     else if(mode==='cards' && acts.length && applyCardActs(seen.content.body,acts)===next.body) {
       // Structural gestures retain their card identity across a delayed redraw.
       const body=rebaseCardActs(seen.content.body,this.value.body,acts);

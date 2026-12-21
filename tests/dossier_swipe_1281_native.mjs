@@ -96,7 +96,8 @@ try {
       const prefer = async (name, before) => {
         step = 'preference ' + name;
         if (phone) await press(page.locator('#rail-open'));
-        if (!await pref.isVisible()) await press(page.locator('#rail .rail-prefs summary'));
+        await press(page.locator('#settings-open'));
+        await press(page.locator('#settings-dialog [data-section=Gestures]'));
         await pref.scrollIntoViewIfNeeded();
         assert.equal(await choice(before).getAttribute('aria-pressed'), 'true');
         assert.equal(await pref.locator('[title]').count(), 0);
@@ -107,6 +108,7 @@ try {
         assert.equal(a.y, b.y);
         if (phone) assert.ok([a, b].every(box => box.height >= 44 && box.width >= 44));
         await shot('pref-' + name);
+        await press(page.locator('#settings-dialog .settings-close:visible'));
         if (phone) await page.keyboard.press('Escape');
         await frames();
       };
