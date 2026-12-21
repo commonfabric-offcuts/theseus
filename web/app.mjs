@@ -13234,12 +13234,20 @@ function navigateDestination(target, still, title, started, opening, depart) {
 }
 function openConversationDossier(target, direct) {
   if (api.signedOut || shell.peopleFenced) return;
-  const visit = () => shell.open(target, 'Conversation', { conversationPost: true });
-  if (direct && !retired && shell.page === thisRun && !shell.between) return visit();
-  // A late receipt follows the active document. Open uses that page’s
-  // navigation guard and Back history, never the retired page’s registry.
-  showDossierUndo(document, 'Sent to Conversation · ', visit,
-    undefined, 'Open ›', { tone: 'note', duration: 10_000 });
+  const account = bindingOf(bootstrap);
+  const current = () => {
+    const active = bindingOf(shell.handles?.bootstrap);
+    return !api.signedOut && !shell.peopleFenced && !shell.handles?.api?.signedOut &&
+      Object.entries(account).every(([key, value]) => active[key] === value);
+  };
+  const visit = () => current() && shell.open(target, 'Conversation', { conversationPost: true });
+  if (direct && !retired && shell.page === thisRun && !shell.between && !shell.popping) return visit();
+  // Wait for the active page before starting the notice’s lifetime. Open
+  // uses that page’s navigation guard and history, even if this run retired.
+  shell.afterNavigation(() => {
+    if (current()) showDossierUndo(document, 'Sent to Conversation · ', visit,
+      undefined, 'Open ›', { tone: 'note', duration: 10_000 });
+  });
 }
 
 // from: the link pressed, which takes the focus back when the Reader closes.
@@ -13386,6 +13394,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   if (!topicNavigation) { shell.leave(routeHref(target)); return; }
   const notice=$('topic-navigation-status');showLine(notice,'');
   const pending = topicNavigation.openTarget(target, title, target.kind === 'topic' ? noteOpening : null);
+  shell.trackNavigation?.(pending);
   const serial = topicNavigation.serial;
   // A press on a rail row whose move went nowhere (the place being read, or a
   // move the guard refused) lands as a move does (in-place-navigation.mjs).

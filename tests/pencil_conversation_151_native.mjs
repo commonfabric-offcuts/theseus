@@ -180,7 +180,8 @@ async function verify(context, facts, run) {
 }
 
 async function landing(facts, width, source, gesture, away) {
-  const earlyBack = away === 'back';
+  const duringBack = away === 'during-back';
+  const earlyBack = away === 'back' || duringBack;
   const nextTopic = away === 'destination' ? facts.topic : 'ferry-schedule';
   const phone = width === 390;
   const run = { width, source, gesture, away, earlyBack, errors: [] };
@@ -198,6 +199,7 @@ async function landing(facts, width, source, gesture, away) {
   const ready = () => page.locator('body[data-ready=true]').waitFor();
   const start = source === 'topic' ? '?topic=t1' : '?workspace=w1';
   const answer = Promise.withResolvers(), release = Promise.withResolvers();
+  const resumeBack = Promise.withResolvers();
   let posts = 0;
   try {
     await page.route('**/api/command', async route => {
@@ -237,14 +239,38 @@ async function landing(facts, width, source, gesture, away) {
       await press(page.locator(link).first());
       await page.waitForURL(url => url.searchParams.get('topic') === nextTopic);
       await ready();
+      const toast = page.locator('.release-toast').filter({ hasText: 'Sent to Conversation' });
+      if (duringBack) {
+        // Let the committed receipt and cleanup finish on the outgoing page,
+        // after Back has started but before its build check can swap the body.
+        await page.route('**/api/build', async route => {
+          const response = await route.fetch();
+          await resumeBack.promise;
+          await route.fulfill({ response });
+        });
+        const checking = page.waitForRequest('**/api/build');
+        await page.evaluate(() => history.back());
+        await checking;
+        const saved = page.waitForResponse(response => {
+          if (new URL(response.url()).pathname !== '/api/command') return false;
+          const data = response.request().postDataJSON();
+          return data.kind === 'draft.save' && data.args.body === '';
+        });
+        const key = await page.evaluate(() => Object.keys(sessionStorage).find(k => k.startsWith('["pencil-conversation",')));
+        assert.ok(key);
+        release.resolve();
+        assert.equal((await (await saved).json()).status, 'committed');
+        await page.waitForFunction(k => sessionStorage.getItem(k) === null, key);
+        assert.equal(await toast.count(), 0, 'defer confirmation until Back settles');
+        resumeBack.resolve();
+      } else if (earlyBack) await page.goBack();
       if (earlyBack) {
-        await page.goBack();
         await page.waitForURL(url => url.search === start);
         await page.locator('#messages .message-card').first().waitFor();
       }
       release.resolve();
-      const toast = page.locator('.release-toast').filter({ hasText: 'Sent to Conversation' });
       await toast.waitFor();
+      assert.equal(await toast.count(), 1);
       assert.equal(await toast.textContent(), 'Sent to Conversation · Open ›');
       assert.equal(new URL(page.url()).searchParams.get('topic'), earlyBack ? 't1' : nextTopic);
       await capture('notice');
@@ -287,6 +313,7 @@ async function landing(facts, width, source, gesture, away) {
     throw error;
   } finally {
     release.resolve();
+    resumeBack.resolve();
     await context.close();
   }
 }
@@ -359,6 +386,7 @@ try {
     await landing(facts, width, source, source === 'topic' ? 'keyboard' : 'send', 'late');
   }
   await landing(facts, 1280, 'topic', 'send', 'back');
+  for (const width of [1280, 390]) await landing(facts, width, 'topic', 'send', 'during-back');
   await landing(facts, 1280, 'topic', 'send', 'destination');
   for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
     const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 },

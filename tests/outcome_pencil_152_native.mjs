@@ -67,7 +67,7 @@ async function verify(context, facts, run) {
   assert.equal(await tab('Search').getAttribute('aria-selected'), 'true');
   await sheet.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: 'Isolated wiring' }).click();
   await query.fill('copper');
-  await sheet.getByRole('option').filter({ hasText: 'Copper trail report' }).first().waitFor();
+  await sheet.getByRole('option').locator('strong').filter({ hasText: /^Copper trail report$/ }).waitFor();
   assert.equal(requests.some(request => request.name === 'editor_state'), false);
   const search = requests.filter(request => request.name === 'search');
   assert.equal(search.at(-1).args.workspace_id, 'w1');
@@ -136,7 +136,7 @@ async function missingConversation(facts) {
     assert.equal(await sheet.getByRole('button', { name: 'Send', exact: true }).isDisabled(), true);
     await sheet.getByRole('tab', { name: 'Search', exact: true }).click();
     await sheet.getByRole('combobox').fill('copper');
-    await sheet.getByRole('option').filter({ hasText: 'Copper trail report' }).first().waitFor();
+    await sheet.getByRole('option').locator('strong').filter({ hasText: /^Copper trail report$/ }).waitFor();
     assert.equal(reads.includes('editor_state'), false);
   } finally { await context.close(); }
 }
