@@ -1145,18 +1145,25 @@ export class OutlineRail {
       this.reload(Object.assign(new Set(['topics']), { topicWorkspaces: this.following.ids, sidebar: true }));
     }
   }
-  pressMonogram(id, mode) {
-    const previous = this.single.open;
-    if (!this.single.select(id, mode)) return;
+  async pressMonogram(id, mode) {
+    const strip = this.single, choice = this.monogramChoice = {};
+    if (mode === 'only') {
+      ++this.badgeChoice;
+      const outcome = this.outcomes.get(id);
+      if (!outcome || !strip.order.includes(id)) return;
+      if (!this.onOutcomePage(outcome)) {
+        // Keep the previous selection until the page accepts the move.
+        // The shell closes the drawer only once navigation begins.
+        const moved = await this.open(this.conversationTarget(outcome), outcome.item.title);
+        if (!moved || this.monogramChoice !== choice || this.single !== strip) return;
+      }
+    }
+    const previous = strip.open;
+    if (!strip.select(id, mode)) return;
     this.setFilter(null);
-    for (const shown of this.single.open) {
+    for (const shown of strip.open) {
       if (!previous.has(shown)) this.loadOpened(this.outcomes.get(shown));
     }
-    if (mode !== 'only') return;
-    ++this.badgeChoice;
-    const outcome = this.outcomes.get(id);
-    // The shell closes the drawer only when the writing guard allows the move.
-    if (!this.onOutcomePage(outcome)) return this.open(this.conversationTarget(outcome), outcome.item.title);
   }
   // Opens or folds one outcome, from its disclosure or the existing keys.
   setOpen(outcome, open, { load = true } = {}) {

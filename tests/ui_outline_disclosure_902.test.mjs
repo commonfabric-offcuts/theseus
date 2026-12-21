@@ -917,6 +917,7 @@ test('1538 plain monogram presses use the name destination, even from a topic in
   await f.arrive('w1', 'topic');
   for (const detail of [1, 0]) {
     f.click(first, { detail });
+    await Promise.resolve();
     assert.deepEqual(moves.pop(), [{ kind: 'topic', id: 'home' }, 'Outcome w1']);
   }
   outline.handles.route.id = 'home';
@@ -928,8 +929,43 @@ test('1538 plain monogram presses use the name destination, even from a topic in
   f.key(legacy, ' ');
   assert.deepEqual(moves, [], 'already there, range and toggle only affect the list');
   f.click(legacy);
+  await Promise.resolve();
   assert.deepEqual(moves, [[{ kind: 'workspace', id: 'w2' }, 'Outcome w2']]);
   assert.deepEqual([...outline.single.open], ['w2']);
+});
+
+test('1538 choosing the current monogram cancels an earlier unread badge lookup', async t => {
+  const topics = Promise.withResolvers();
+  const f = await fixture(t, { monograms: { on: false }, topicRows: { w2: [] },
+    beforeTopics: ({ workspace_id }) => workspace_id === 'w2' ? topics.promise : undefined });
+  const second = f.outcome('w2');
+  const badge = second.unreadMark.querySelector('.unread-count');
+  assert.ok(badge);
+  f.click(badge);
+  f.doc.documentElement.dataset.oneOutcome = 'on';
+  f.outline.paint();
+  f.click(f.outline.single.tiles.get('w1'));
+  topics.resolve();
+  await second.rail.loading;
+  assert.deepEqual([...f.outline.single.open], ['w1']);
+  assert.deepEqual(f.moves, [], 'the delayed lookup must not take over the current outcome');
+});
+
+test('1538 a refused or superseded move never replaces the remembered monogram selection', async t => {
+  const { outline, storage } = await fixture(t, { monograms: { on: true }, phone: true });
+  const strip = outline.single;
+  const saved = storage.getItem(strip.key);
+  outline.open = async () => false;
+  await outline.pressMonogram('w2', 'only');
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+  const pending = Promise.withResolvers();
+  outline.open = () => pending.promise;
+  const move = outline.pressMonogram('w2', 'only');
+  await outline.pressMonogram('w3', 'toggle');
+  pending.resolve(true);
+  await move;
+  assert.deepEqual([...strip.open], ['w1', 'w3']);
 });
 
 test('1538 single and stacked trees hide outcome disclosures until the strip is turned off', async t => {

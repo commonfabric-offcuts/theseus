@@ -998,6 +998,10 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
    line in column two and bring the topic tree in by the same amount. */
 #outline[data-single] .ol-outcome[data-open]>.ol-row{grid-template-columns:0 minmax(0,max-content) auto minmax(0,1fr) auto auto}
 #outline[data-single] .ol-outcome[data-open]>.ol-topics{margin-left:0}
+/* Keep the guide inside the tree's scrollport, clear of the strip. */
+#outline[data-single] .ol-outcome[data-open]>.ol-topics::before{left:0}
+#outline[data-single] .ol-outcome>.rail-line{margin-left:.35rem}
+#outline[data-single] .ol-row>.ol-waiting{min-height:44px}
 #outline[data-single]>.ol-strip{
   grid-column:1;width:var(--ol-strip-width);height:var(--ol-screen);margin-left:-.2rem;
   display:flex;flex-direction:column;align-items:center;gap:.7rem;padding:.45rem 0;
