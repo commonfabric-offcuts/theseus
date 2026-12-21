@@ -24,7 +24,7 @@ try {
     kind: 'dossier_order.set', target: {}, args: { enabled: true },
     expected: { order_revision: steady_dossier_order.revision, authority: { authority_id, authority_epoch } } });
   assert.equal(setting.status, 'committed');
-  browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  browser = await driver.launch({ executablePath: engine === 'chromium' ? process.env.AIM_CHROME : process.env.AIM_WEBKIT });
   for (const width of [1280, 390, 1440]) for (const look of ['black', 'paper']) {
     const key = width + '-' + look, phone = width === 390, reduced = look === 'paper';
     if (!key.match(only)) continue;
@@ -70,6 +70,7 @@ try {
       replyField = page.locator('#inline-center-dossier-reply textarea[id$="-writing-body"]:visible');
       await page.goto(origin + '/?topic=' + address);
       await page.locator('body[data-ready=true]').waitFor();
+      assert.equal(await page.locator('html').getAttribute('data-look'), look);
       return verifyPencilBuild(page, build);
     }
     const press = locator => phone ? locator.tap() : locator.click();
@@ -78,6 +79,34 @@ try {
       if (!phone) await center.hover();
       else if (!await pill.isVisible()) await center.tap({ position: { x: 8, y: 21 } });
       await pill.waitFor();
+    };
+    const pills = [];
+    const measurePill = async action => {
+      if (!phone) await center.hover({ position: { x: 8, y: 21 } });
+      await pill.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      for (const hover of phone ? [false] : [false, true]) {
+        if (hover) await pill.hover();
+        const metrics = await pill.evaluate(button => {
+          const label = button.querySelector('.message-reply-label');
+          const after = getComputedStyle(label, '::after');
+          const icon = button.querySelector('[data-glyph]').getBoundingClientRect();
+          const box = button.getBoundingClientRect(), text = label.getBoundingClientRect();
+          const shortcut = button.querySelector('kbd').getBoundingClientRect();
+          return {
+            x: box.x, y: box.y, width: box.width, height: box.height,
+            hovered: button.matches(':hover'),
+            caret: after.content !== 'none' && after.display !== 'none',
+            gap: (text.left - icon.right) / parseFloat(getComputedStyle(document.documentElement).fontSize),
+            offset: (icon.top + icon.bottom - box.top - box.bottom) / 2,
+            center: (icon.left + (shortcut.width ? shortcut.right : text.right) - box.left - box.right) / 2,
+          };
+        });
+        const name = action + (phone ? '-touch' : hover ? '-hover' : '-rest');
+        await shot(name);
+        pills.push({ action, hover, ...metrics });
+        if (!phone) assert.equal(metrics.hovered, hover);
+        assert.ok(Math.abs(metrics.center) < .1 && Math.abs(metrics.gap - .38) < .01, name);
+      }
     };
     const checkReply = async (id, expected) => {
       await page.locator('#inline-center-dossier-reply textarea[id="reply-' + id + '-writing-body"]:focus').waitFor();
@@ -122,7 +151,7 @@ try {
         }
         await press(pill);
         await editor.waitFor();
-        assert.equal(await editor.inputValue(), words);
+        assert.equal(await editor.evaluate(n => n.value), words);
         assert.equal(await editor.evaluate(n => n === document.activeElement), true);
         if (i) await shot('editing');
         else {
@@ -138,6 +167,7 @@ try {
       assert.equal(await pill.locator('[data-glyph=pencil]').count(), 1);
       assert.equal(await pill.locator('kbd').isVisible(), false);
       assert.equal(await pill.getAttribute('aria-keyshortcuts'), null);
+      await measurePill('edit');
       const editWidth = await pill.evaluate(node => node.offsetWidth);
       await center.focus();
       await page.keyboard.press('r');
@@ -153,6 +183,7 @@ try {
       assert.equal(await pill.getAttribute('aria-keyshortcuts'), 'R');
       assert.equal(await pill.locator('kbd').isVisible(), !phone);
       assert.equal(await pill.evaluate(node => node.offsetWidth), editWidth);
+      await measurePill('reply');
       await shot('reply');
       // Start on the Dossier tab to exercise the hidden-to-visible path.
       await press(page.locator('#inline-kind-message'));
@@ -173,8 +204,8 @@ try {
       const second = await checkReply(theirs, 2);
       assert.equal(await replyField.inputValue(), draft);
       assert.deepEqual(errors, []);
-      results.push({ key, engine, version: browser.version(), editWidth, own, first, clipped, second, served });
-      console.log('PASS', engine, key, editWidth);
+      results.push({ key, engine, version: browser.version(), editWidth, pills, own, first, clipped, second, served });
+      console.log('Captured', engine, key, editWidth);
     } catch (error) {
       await shot('error');
       console.error(engine, key, errors);
@@ -182,6 +213,13 @@ try {
     } finally { await page.close(); }
   }
   assert.ok(results.length);
+  // Collect the full set of before/after frames even when the control lacks the Edit fix.
+  for (const { key, pills } of results) for (const { action, hover, caret, offset } of pills) {
+    const edit = action === 'edit';
+    assert.equal(caret, hover && !edit, key + ' ' + action + ' caret');
+    assert.ok(Math.abs(offset - (edit ? -1 : 0)) < .1, key + ' ' + action + ' glyph offset ' + offset);
+  }
+  console.log('PASS', engine, results.length, 'Edit and Reply cases');
 } finally {
   await browser?.close();
   fixture.stdin.end();

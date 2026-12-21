@@ -88,7 +88,8 @@ class PicturePagePinsCase(ReaderCase):
         conversation = self.sql("SELECT id FROM topics WHERE workspace_id='w1' AND kind='conversation'")[0][0]
         for kind, target in [("picture", dict(message_id=self.root, attachment_id="photo")), ("page", dict(item_id="p"))]:
             args = dict(kind=kind, pinned=True)
-            self.rejected(self.command("topic_pin.set", args, dict(target, topic_id=conversation)), "INVALID_ARGUMENT")
+            # These targets belong to t1, outside the Conversation's pin scope.
+            self.rejected(self.command("topic_pin.set", args, dict(target, topic_id=conversation)), "FORBIDDEN")
             target["topic_id"] = "t1"
             self.rejected(self.command("topic_pin.set", args, target, actor="agent-a"), "FORBIDDEN")
             self.rejected(self.command("topic_pin.set", args, dict(target, extra=True)), "INVALID_ARGUMENT")

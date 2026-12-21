@@ -248,12 +248,14 @@ async function check(width, look, label) {
       await notice.waitFor({ state: 'hidden' });
       assert.deepEqual(await geometry(), initial);
       await visit(topicURL);
+      // Returning from the standalone viewer restores the open picture.
+      await press(strip.locator('.topic-pin[data-kind=picture] .topic-pin-fold'));
     } else {
       await viewer.locator('.floating-window-body img').waitFor();
       const more = button(viewer, 'More image actions');
       await press(more);
       await choose('Unpin', 'window-unpin');
-      await picture.waitFor({ state: 'detached' });
+      await strip.locator('.topic-pin[data-kind=picture]').waitFor({ state: 'detached' });
       await press(more);
       await choose('Pin to top', 'window-pin');
       await picture.waitFor();

@@ -240,6 +240,7 @@ try {
   const beforeHealth = page.url();
   let last;
   try {
+    await page.locator('#settings-open').click();
     await page.locator('#health-link').click({ noWaitAfter: true });
     last = await Promise.race([held.promise, page.waitForURL(url => url.searchParams.has('health'))]);
     assert.ok(last, 'the name save starts before leaving the document');
@@ -272,6 +273,7 @@ try {
   try {
     await page.getByRole('group', { name: 'Topic selection' }).getByRole('button', { name: 'New folder', exact: true }).click();
     await folderRequested;
+    await page.locator('#settings-open').click();
     await page.locator('#health-link').click({ noWaitAfter: true });
     assert.equal(page.url(), beforeDeparture);
   } finally {
@@ -318,6 +320,7 @@ try {
   try {
     await page.getByRole('group', { name: 'Topic selection' }).getByRole('button', { name: 'New folder', exact: true }).click();
     await unconfirmed;
+    await page.locator('#settings-open').click();
     await page.locator('#health-link').click({ noWaitAfter: true });
   } finally {
     releaseUnconfirmed.resolve();

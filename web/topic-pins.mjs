@@ -155,10 +155,16 @@ export class TopicPins {
       row.refreshPanel = true;
       if (!item || lostContent.has(item.resource_kind)) {
         row.read++;
-        if (row.panel.contains(this.doc.activeElement)) row.button.focus({ preventScroll: true });
         row.items.clear();
         row.nodes.clear();
-        this.hold(() => row.panel.replaceChildren());
+        // Even if the summary read fails, Fold must remain available while
+        // the tile is hidden. Remove all unverified content and actions.
+        this.hold(() => {
+          const focused = row.panel.contains(this.doc.activeElement);
+          for (const part of row.details) part.remove();
+          this.panelBody(row);
+          if (focused) this.focusPin(row);
+        });
       }
     }
     // A page can return from Trash or the last picture from an edit hold.
@@ -191,12 +197,13 @@ export class TopicPins {
       if (focused >= 0 && (!before[focused].host.isConnected || before[focused].host.hidden)) {
         const shown = [...next.values()].filter(row => !row.host.hidden);
         const neighbor = shown[Math.min(focused, shown.length - 1)];
-        if (neighbor) neighbor.button.focus({ preventScroll: true });
+        if (neighbor) this.focusPin(neighbor);
         else this.focusFeed?.();
       } else if (focused >= 0 && this.doc.activeElement !== focus) {
-        (focus.isConnected ? focus : before[focused].button).focus({ preventScroll: true });
+        if (focus.isConnected) focus.focus({ preventScroll: true });
+        else this.focusPin(before[focused]);
       } else if (focus === this.more && this.more.hidden) {
-        if (next.size) [...next.values()].at(-1).button.focus({ preventScroll: true });
+        if (next.size) this.focusPin([...next.values()].at(-1));
         else this.focusFeed?.();
       }
       this.pinsChanged?.();
@@ -322,7 +329,7 @@ export class TopicPins {
     const row = { pin, items: new Map(), nodes: new Map(), seen: new Set(), pages: 0, read: 0 };
     const host = row.host = this.node('div', 'topic-pin');
     host.dataset.kind = pin.kind;
-    const line = this.node('div', 'topic-pin-line');
+    const line = row.line = this.node('div', 'topic-pin-line');
     const open = row.button = this.button('', () => this.toggle(row));
     const { icon, title } = pinTile(this.doc, open);
     row.title = title;
@@ -356,11 +363,9 @@ export class TopicPins {
     const launch = this.control('topic-pin-launch', 'Open in window', 'copy', anchor => this.launch(row, anchor));
     const more = this.control('topic-pin-menu', 'Pin actions', null, menu);
     more.setAttribute('aria-haspopup', 'menu');
-    const fold = this.control('topic-pin-fold', 'Fold', 'chevdown', () => {
-      open.focus({ preventScroll: true });
-      return this.toggle(row);
-    });
-    row.head.append(launch, more, fold);
+    row.fold = this.control('topic-pin-fold', 'Fold', 'chevdown', () => this.toggle(row));
+    row.details = [row.headIcon, row.heading, launch, more];
+    row.head.append(launch, more, row.fold);
     host.append(line, panel);
     return row;
   }
@@ -466,7 +471,13 @@ export class TopicPins {
     return this.set(row.pin, false);
   }
 
+  focusPin(row) {
+    (row.open ? row.fold : row.button).focus({ preventScroll: true });
+  }
+
   close(row) {
+    row.open?.fade?.cancel();
+    row.line.hidden = row.line.inert = false;
     row.open = null;
     row.refreshPanel = false;
     row.cover = row.more = row.footer = null;
@@ -554,7 +565,10 @@ export class TopicPins {
     const { pin } = row;
     if (pin.moved) return this.launch(row, row.button);
     this.remember(pin, !row.open);
-    if (row.open) return this.hold(() => this.close(row));
+    if (row.open) return this.hold(() => {
+      this.close(row);
+      this.focusPin(row);
+    });
     // The placeholder changes the height before the first read completes.
     await this.hold(() => this.openPanel(row, 'foreground'));
   }
@@ -573,11 +587,28 @@ export class TopicPins {
     row.panel.hidden = false;
     row.button.setAttribute('aria-expanded', 'true');
     if (row.pin.kind !== 'picture') this.panelBody(row, this.node('p', 'muted', 'Opening…'));
+    else row.panel.append(row.head);
+    const foreground = readClass === 'foreground';
+    if (foreground && row.line.contains(this.doc.activeElement)) this.focusPin(row);
+    // Keep the tile in its original slot until it finishes fading. Fold can
+    // cancel this opening, even while the panel content is still loading.
+    row.line.inert = true;
+    if (foreground && row.line.animate && !this.doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      request.fade = row.line.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' });
+      request.fade.onfinish = () => {
+        if (!current()) return;
+        this.hold(() => { row.line.hidden = true; });
+        request.fade.cancel();
+      };
+    } else row.line.hidden = true;
     await this.load(row, null, current, 1, readClass);
   }
 
   async load(row, cursor, still, pageCount = 1, readClass = 'foreground') {
     const { pin } = row;
+    if (!row.head.contains(row.heading)) {
+      for (const part of row.details) row.head.insertBefore(part, row.fold);
+    }
     const request = ++row.read;
     const current = () => still() && row.read === request;
     try {
@@ -708,7 +739,8 @@ export class TopicPins {
       const card = row.cover ??= this.node('article', 'message-card topic-pin-cover');
       const sheet = coverSheet(this.doc, cover, {
         viewer: this.bootstrap.actor, topicId: this.topicId, rootId: root.id, nameOf: this.nameOf,
-        namer: root.acts?.name?.by, privateRoot: root.whisper === true,
+        namer: root.acts?.name?.by, dossierName: root.acts?.name?.text || row.fullTitle || pin.title,
+        privateRoot: root.whisper === true,
         readOnly: pin.kind !== 'cover', current,
       }, card.firstElementChild);
       if (sheet !== card.firstElementChild) card.replaceChildren(sheet);
@@ -753,7 +785,7 @@ export class TopicPins {
     for (const [index, node] of nodes.entries()) {
       if (row.panel.children[index] !== node) row.panel.insertBefore(node, row.panel.children[index] ?? null);
     }
-    if (restoreFocus && !row.panel.contains(this.doc.activeElement)) row.button.focus({ preventScroll: true });
+    if (restoreFocus && !row.panel.contains(this.doc.activeElement)) this.focusPin(row);
   }
 
   readShown() {

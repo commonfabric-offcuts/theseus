@@ -724,6 +724,15 @@ export class TopicRail {
     this.paint(true);
   }
 
+  // A return can overtake the departure read. Retire that read before
+  // revealing cached rows. A reload supplies missing rows.
+  restorePlacements(ids) {
+    if (!ids.length) return;
+    this.invalidate();
+    for (const list of this.lists) for (const id of ids) list.moved?.delete(id);
+    this.paint(true);
+  }
+
   row(item, labelsOnly = false) {
     // Pointer hold freezes placement only. A stale read must not repaint
     // the old name while the pointer remains in the list.
