@@ -241,7 +241,8 @@ async function quietViews(page) {
   });
 }
 
-async function openingSample(browser, server, { windowIds = [], outcome = false } = {}) {
+async function openingSample(browser, server, { windowIds = [], gridPath = null } = {}) {
+  const outcome = gridPath !== null;
   const { instance, actor, target_topic: topic } = server;
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
   try {
@@ -249,7 +250,7 @@ async function openingSample(browser, server, { windowIds = [], outcome = false 
     await context.addInitScript(measureOpening, { instance, actor, topic, windowIds, outcome });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
-    await page.goto(server.origin + (outcome ? '/?workspace=w' : '/?topic=' + topic));
+    await page.goto(server.origin + (gridPath ?? '/?topic=' + topic));
     try {
       await page.waitForFunction(outcome => {
         const marks = window.speedOpening;
@@ -305,7 +306,13 @@ async function openingSample(browser, server, { windowIds = [], outcome = false 
     await quietViews(page);
     reading.commit = update.revision;
     reading.views = await page.evaluate(before => window.speedTrace.reads.slice(before), before);
-    return reading;
+    // Ask this tree's already loaded router after the window readings. The
+    // grid gets one cold navigation in a new context, even if it fails.
+    const conversationLinks = await page.evaluate(async () => {
+      const { isBareOutcome } = await import('/topic-navigation.mjs');
+      return isBareOutcome?.({ kind: 'workspace', id: 'w' }) ?? false;
+    });
+    return { withWindows: reading, conversationLinks };
   } finally {
     await context.close();
   }
@@ -314,7 +321,8 @@ async function openingSample(browser, server, { windowIds = [], outcome = false 
 export async function sampleWindowSpeed(browser, server) {
   assert.equal(new Set(server.window_roots).size, 3, 'three distinct same-topic window roots');
   const noWindows = await openingSample(browser, server);
-  const withWindows = await openingSample(browser, server, { windowIds: server.window_roots });
-  const outcome = await openingSample(browser, server, { outcome: true });
-  return { noWindows, withWindows, outcome };
+  const { withWindows, conversationLinks } = await openingSample(browser, server, { windowIds: server.window_roots });
+  const gridPath = conversationLinks ? '/?workspace=w&legacy=1' : '/?workspace=w';
+  const outcome = await openingSample(browser, server, { gridPath });
+  return { noWindows, withWindows, outcome: { gridPath, ...outcome } };
 }
