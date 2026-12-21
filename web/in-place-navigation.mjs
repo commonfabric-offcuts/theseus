@@ -905,7 +905,8 @@ export class Shell {
     if (this.page && this.handles && !this.moving && !this.restoringHistory && !this.deferredNavigation)
       return Promise.resolve(this.page.open(target, title, options));
     if (!this.between) { this.leave(routeHref(target)); return Promise.resolve(false); }
-    return new Promise(resolve => this.owe({ open: target, title, options, resolve }));
+    if (options) return new Promise(resolve => this.owe({ open: target, title, options, resolve }));
+    return new Promise(resolve => this.owe({ open: target, title, resolve }));
   }
   // The run's guard on leaving: while holds() is true (writing not yet
   // safe), the browser asks the person before the page goes (beforeunload).
