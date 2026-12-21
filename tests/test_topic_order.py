@@ -226,8 +226,10 @@ class TopicOrderCase(fixtures.ReaderCase):
         with mock.patch("aim_next.store._connect", connect):
             for args in ({}, {"done": True}, {"archived": True}, {"archived": True, "cursor": "0:1:t1"}):
                 self.page(**args)
-        listing = [statement for statement in statements if "FROM topics" in statement and "workspace_id=" in statement]
-        self.assertGreaterEqual(len(listing), 9, statements)
+        # Match the list and count queries, not the separate waiting lookup
+        # by topic id, whose membership subquery also mentions workspace_id.
+        listing = [statement for statement in statements if "FROM topics" in statement and "WHERE t.workspace_id=" in statement]
+        self.assertEqual(len(listing), 14, listing)  # Six page queries and eight counts.
         db, _ = real(self.path)
         try:
             for statement in listing:

@@ -537,7 +537,7 @@ test('focus going from one row to another moves nothing until it lands, then the
 });
 
 test('opening a line under the pointer shows its rows at once, whether it was read before or opens while another read runs', async t => {
-  const f = fixture(t, { folds: true }), done = (...ids) => ({ instance_id: 'i1', items: ids.map(id => as(f, id, { state: 'done' })), next_cursor: null, groups: { done: ids.length, archived: 0 } });
+  const f = fixture(t, { folds: true }), done = (...ids) => ({ instance_id: 'i1', items: ids.map((id, i) => as(f, id, { state: 'done', state_ms: ids.length - i })), next_cursor: null, groups: { done: ids.length, archived: 0 } });
   f.done.details.open = true;
   f.queue.push(listed(f, ['a'], { done: 1, archived: 0 }), done('c')); await f.rail.load();
   assert.deepEqual(shown(f.done.host), ['c']);
