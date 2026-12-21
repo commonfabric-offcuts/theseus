@@ -103,7 +103,7 @@ try {
         assert.equal(await panel.locator('.wiki-photo').count(), 4);
         const gridFits = await panel.locator('.wiki-photo-grid').evaluate(grid => {
           const bounds = grid.getBoundingClientRect();
-          const tiles = [...grid.children];
+          const tiles = [...grid.querySelectorAll('.wiki-photo')];
           const boxes = tiles.map(tile => tile.getBoundingClientRect());
           const caption = grid.querySelector('[data-media-id="photos-files-media-5"] .wiki-photo-caption');
           return {
@@ -146,7 +146,10 @@ try {
         await openPage(frame, 'Mira Wang', width);
         await mediaVisible(page, '.wiki-page-avatar img');
         assert.equal(await banner.isVisible(), false);
-        assert.equal(await photos.count(), 0);
+        await photos.waitFor();
+        await photos.click();
+        await frame.getByRole('button', { name: 'Add photo', exact: true }).waitFor();
+        assert.equal(await frame.locator('.wiki-photo').count(), 0);
         const portrait = frame.getByRole('button', { name: 'Open photo of Mira Wang', exact: true });
         const portraitBox = await portrait.boundingBox();
         assert.equal(portraitBox.width, portraitBox.height);
@@ -188,9 +191,10 @@ try {
   assert.equal((await banner.boundingBox()).height, 150);
   assert.equal(await headingOffset(frame), offset);
   assert.equal((await control({ method: 'wiki_photos', action: 'retire_citation', ...seed })).status, 'committed');
-  await frame.getByRole('tab', { name: 'Photos' }).waitFor({ state: 'detached' });
-  assert.equal(await frame.getByRole('tab', { name: 'Notes' }).getAttribute('aria-selected'), 'true');
-  report.verified.push('Live Notes removal restores initials, a held photo opens its fact, and retiring the last citation removes the tab');
+  await frame.locator('.wiki-photo').first().waitFor({ state: 'detached' });
+  assert.equal(await frame.getByRole('tab', { name: 'Photos' }).getAttribute('aria-selected'), 'true');
+  await frame.getByRole('button', { name: 'Add photo', exact: true }).waitFor();
+  report.verified.push('Live Notes removal restores initials, a held photo opens its fact, and editors can add the next photo after the last citation retires');
 
   report.phase = 'leave-photos-during-initial-read';
   let paused = false, requestPaused, allowPhotos;

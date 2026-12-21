@@ -49,6 +49,11 @@ export class WikiPageDocuments {
     }, 'knowledge-link wiki-documents-more');
     this.more.hidden = true;
     this.root.append(frame.node('h3', 'knowledge-small-caps', 'Documents'), this.cards, this.more, this.status);
+    frame.attachments?.mount('file', this.root, this.root);
+  }
+
+  sync() {
+    this.root.hidden = !this.visible() || (!this.entries.size && !this.frame.attachments?.enabled);
   }
 
   visible() {
@@ -58,7 +63,7 @@ export class WikiPageDocuments {
 
   async read(read = null) {
     const visible = this.visible();
-    this.root.hidden = !visible || !this.entries.size;
+    this.sync();
     if (!visible) return;
     const request = this.request = Symbol();
     const current = () => this.visible() && this.request === request;
@@ -80,7 +85,7 @@ export class WikiPageDocuments {
       }
       if (!current() || !await frame.canPaintWikiList(this.root, current)) return;
       if (!await this.paint(items, current) || !current()) return;
-      this.root.hidden = items.length === 0;
+      this.sync();
       this.more.hidden = !cursor;
       putText(this.more, this.expanded ? 'More documents' : 'All ' + result.document_count.toLocaleString() + ' documents ›');
       putText(this.status, '');
@@ -177,6 +182,7 @@ export class WikiPageDocuments {
     if (count > 1) entry.open.setAttribute('aria-expanded', String(!entry.files.hidden));
     else entry.open.removeAttribute('aria-expanded');
     putText(entry.size, notebook ? 'Notebook page' : count > 1 ? count.toLocaleString() + ' files' : fileSize(file.size_bytes));
+    entry.facts.hidden = !source.count;
     putText(entry.facts, factsLabel(source.count));
     if (entry.filesSignature === signature) return;
     entry.filesSignature = signature;

@@ -7,6 +7,7 @@ from reader_fixture import ReaderCase
 class WikiAttachmentsCase(ReaderCase):
     fixture = test_wiki_photos_1116.WikiPhotosCase
     create, ready, photos, cite = fixture.create, fixture.ready, fixture.photos, fixture.cite
+
     def setUp(self):
         super().setUp()
         self.wiki = self.committed(self.command("wiki.create", {"name": "Harbor", "purpose": "keeps"},
@@ -104,12 +105,14 @@ class WikiAttachmentsCase(ReaderCase):
         self.assertEqual(self.store.view("owner", "memory_current", {"item_id": note})["body"], "Newer writing")
         self.assertEqual(self.photos()["items"][0]["source_ref"], self.memory_ref(note, 3))
 
-    def test_moved_notes_are_not_published_back_to_the_wiki(self):
+    def test_notes_stay_with_the_page_and_deleted_notes_are_hidden(self):
         self.ready("slip", "one.png")
         self.revise(1, "slip")
         self.committed(self.command("workspace.create", {"id": "elsewhere", "title": "Harbor office", "team": []}))
-        self.committed(self.command("memory.move", {"owner_scope": {"kind": "workspace", "id": "elsewhere"}},
-                                    {"item_id": self.page["notes_page_id"]}, {"item_revision": 2}))
+        target = {"item_id": self.page["notes_page_id"]}
+        self.rejected(self.command("memory.move", {"owner_scope": {"kind": "workspace", "id": "elsewhere"}},
+                                   target, {"item_revision": 2}), "INVALID_ARGUMENT")
+        self.committed(self.command("memory.delete", {"deleted": True}, target, {"item_revision": 2}))
         for actor in ("owner", "agent-b"):
             self.assertFalse(self.frame(actor)["can_attach"])
             self.assertFalse(self.photos(actor, overview=True)["has_photos"])

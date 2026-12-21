@@ -1,0 +1,217 @@
+// From either checkout: node .../wiki_page_attachments_1511_native.mjs OUT [control|smoke]
+// AIM_PLAYWRIGHT_CORE is the Playwright ESM entry. AIM_CHROME is Chrome for Testing.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Api } from '../web/api.mjs';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, mode] = process.argv.slice(2);
+const engine = process.env.AIM_ENGINE ?? 'chromium';
+const { [engine]: driver } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const baseline = mode === 'control';
+const build = pencilBuild(['wiki-page-frame.css', 'wiki-page-photos.mjs', 'wiki-page-documents.mjs',
+  'wiki-page-frame.mjs', ...(baseline ? [] : ['wiki-page-attachments.mjs'])]);
+const picture = await readFile('tests/fixtures/media/screen.png');
+const photo = name => ({ name, mimeType: 'image/png', buffer: picture });
+const report = { engine, build, cases: [], errors: [] };
+await mkdir(out, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+let page, browser;
+try {
+  const { origin, token } = await control({ method: 'ready' });
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  const seed = await control({ method: 'wiki_photos', action: 'setup' });
+  const note = () => api.view('memory_current', { item_id: seed.note });
+  const initial = await note();
+  browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const cases = mode === 'smoke' ? [[1440, 'paper']] : [1440, 390].flatMap(w => ['black', 'paper'].map(t => [w, t]));
+  for (const [width, look] of cases) {
+    const phone = width < 760;
+    const key = look + '-' + width;
+    const checked = { key };
+    report.cases.push(checked);
+    page = await browser.newPage({ viewport: { width, height: phone ? 844 : 960 },
+      isMobile: phone, hasTouch: phone, colorScheme: look === 'black' ? 'dark' : 'light' });
+    page.setDefaultTimeout(12000);
+    page.on('pageerror', error => report.errors.push(error.message));
+    const press = locator => phone ? locator.tap() : locator.click();
+    const frame = page.locator('.wiki-page-frame');
+    const tab = name => frame.getByRole('tab', { name, exact: true });
+    const button = name => frame.getByRole('button', { name, exact: true });
+    const grid = frame.locator('.wiki-photo-grid');
+    const capture = async label => {
+      await page.screenshot({ path: join(out, key + '-' + label + '.png') });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    };
+    const openPage = async name => {
+      if (phone) await press(frame.getByRole('button', { name: /Contents/ }));
+      await press(frame.locator('.wiki-contents-row').filter({ has: frame.getByText(name, { exact: true }) }));
+      await frame.getByRole('heading', { name, exact: true }).waitFor();
+    };
+    const select = async (kind, files) => {
+      const picker = page.waitForEvent('filechooser');
+      await press(button('Add ' + kind));
+      const chooser = await picker;
+      assert.ok(chooser.isMultiple());
+      await chooser.setFiles(files);
+    };
+    const undo = async () => {
+      await press(frame.locator('.wiki-attachment-notice:visible').getByRole('button', { name: 'Undo' }));
+      await frame.getByText('Addition undone.', { exact: true }).waitFor();
+    };
+    const photos = async count => {
+      await page.waitForFunction(n => document.querySelectorAll('.wiki-photo-grid .wiki-photo').length === n, count);
+      await grid.locator('button:last-child').scrollIntoViewIfNeeded();
+      const bounds = await grid.evaluate(host => Array.from(host.children).map(node => {
+        const box = node.getBoundingClientRect();
+        return [box.width, box.height, box.right <= host.getBoundingClientRect().right + 1];
+      }));
+      assert.ok(bounds.every(([w, h, fits]) => w >= 44 && h >= 44 && fits), JSON.stringify(bounds));
+      assert.equal(bounds.length, count + (baseline ? 0 : 1));
+    };
+    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    if (!report.served) report.served = await verifyPencilBuild(page, build);
+    await press(page.getByRole('tab', { name: /^Knowledge/ }));
+    await press(page.getByRole('button', { name: 'Photo Field Guide', exact: true }));
+    await frame.getByRole('button', { name: /New page/ }).waitFor();
+    await openPage('West Pier');
+    const docs = frame.locator('.wiki-page-documents');
+    await docs.locator('.wiki-document-card').first().waitFor();
+    await docs.scrollIntoViewIfNeeded();
+    await capture('documents');
+    if (!baseline) {
+      const file = { name: 'Pier report.txt', mimeType: 'text/plain', buffer: Buffer.from('Morning inspection') };
+      await select('file', [file]);
+      await button(file.name).waitFor();
+      await button(file.name).scrollIntoViewIfNeeded();
+      await capture('file');
+      assert.equal((await note()).attachments.at(-1).name, file.name);
+      await undo();
+      await button(file.name).waitFor({ state: 'detached' });
+      assert.deepEqual((await note()).attachments, initial.attachments);
+    }
+    await press(tab('Photos'));
+    await photos(4);
+    await capture('four');
+    if (!baseline) {
+      const requests = [];
+      const intercept = async route => {
+        requests.push(JSON.parse(route.request().headers()['x-aim-command']).operation_id);
+        if (requests.length === 1) await route.fulfill({ status: 503, json: { error: { message: 'Upload interrupted.' } } });
+        else await route.continue();
+      };
+      await page.route('**/api/media/upload', intercept);
+      await select('photo', [photo('Boats.png')]);
+      const notice = frame.locator('.wiki-page-photos .wiki-attachment-notice');
+      const retry = notice.getByRole('button', { name: 'Retry' });
+      await retry.waitFor();
+      await retry.scrollIntoViewIfNeeded();
+      await capture('retry');
+      assert.deepEqual((await note()).attachments, initial.attachments);
+      if (!phone && look === 'paper') {
+        await openPage('Mira Wang');
+        await openPage('West Pier');
+        await press(tab('Photos'));
+        await retry.waitFor();
+        checked.recoveredAfterNavigation = true;
+      }
+      await press(retry);
+      await photos(5);
+      await grid.getByText('from you · just now', { exact: true }).waitFor();
+      await page.unroute('**/api/media/upload', intercept);
+      assert.equal(requests.length, 2);
+      assert.equal(requests[0], requests[1]);
+      await capture('five');
+      await undo();
+      await photos(4);
+      const restored = await note();
+      for (const field of ['title', 'body', 'references', 'draft', 'attachments'])
+        assert.deepEqual(restored[field], initial[field]);
+      checked.retriedSameUpload = true;
+      checked.undone = true;
+    }
+    await openPage('Mira Wang');
+    await frame.locator('.wiki-page-avatar img[src]').waitFor();
+    await capture('empty');
+    if (!baseline) {
+      await press(tab('Photos'));
+      await photos(0);
+      await select('photo', [photo('First visit.png')]);
+      await photos(1);
+      await page.waitForFunction(() => document.querySelector('.wiki-photo img')?.naturalWidth > 0);
+      await capture('one');
+      await press(button('Fields'));
+      await button('Add photo').waitFor({ state: 'detached' });
+      assert.equal(await button('Add file').count(), 0);
+      await press(button('Read'));
+      await undo();
+      await photos(0);
+      for (const action of ['drop', 'paste']) {
+        // DataTransfer injection checks the same handlers where the OS has no fixture clipboard.
+        await grid.evaluate((node, [action, bytes]) => {
+          const transfer = new DataTransfer();
+          transfer.items.add(new File([new Uint8Array(bytes)], action + '.png', { type: 'image/png' }));
+          const event = new Event(action, { bubbles: true, cancelable: true });
+          Object.defineProperty(event, action === 'paste' ? 'clipboardData' : 'dataTransfer', { value: transfer });
+          if (node.dispatchEvent(event)) throw Error('Input was not consumed.');
+        }, [action, [...picture]]);
+        await photos(1);
+        await grid.getByText(action + '.png').waitFor();
+        await undo();
+        await photos(0);
+      }
+      checked.pasteAndDrop = true;
+    }
+    if (!baseline && report.cases.length === cases.length) {
+      await openPage('West Pier');
+      await press(tab('Photos'));
+      await select('photo', [photo('New survey.png')]);
+      await photos(5);
+      const latest = await note();
+      const changed = await control({ method: 'wiki_photos', action: 'restore_hero', note: seed.note, revision: latest.version });
+      assert.equal(changed.status, 'committed');
+      await press(frame.locator('.wiki-attachment-notice:visible').getByRole('button', { name: 'Undo' }));
+      await frame.getByText(/Notes changed/).waitFor();
+      assert.equal((await note()).version, latest.version + 1);
+      checked.protectedLaterEdit = true;
+      const result = await control({ method: 'item_738_end', state: 'completed', operation_id: crypto.randomUUID() });
+      assert.equal(result.status, 'committed');
+      await page.reload();
+      await page.locator('body[data-ready=true]').waitFor();
+      if (!await frame.isVisible()) await press(page.getByRole('tab', { name: /^Knowledge/ }));
+      if (!await frame.isVisible()) await press(page.getByRole('button', { name: 'Photo Field Guide', exact: true }));
+      await openPage('West Pier');
+      await press(tab('Photos'));
+      await photosForReader(frame);
+      await capture('reader');
+      checked.reader = true;
+    }
+    console.log(JSON.stringify(checked));
+    await page.close();
+  }
+  assert.deepEqual(report.errors, []);
+} catch (error) {
+  report.failure = error.stack;
+  if (page && !page.isClosed()) {
+    console.error((await page.locator('.wiki-page-frame').allTextContents()).join(' ').slice(-600), report.errors);
+    await page.screenshot({ path: join(out, 'failure.png') }).catch(() => {});
+  }
+  throw error;
+} finally {
+  await browser?.close();
+  fixture.kill();
+  await exit;
+  await writeFile(join(out, 'report.json'), JSON.stringify({ ...report, fixture: errors() }, null, 2));
+}
+
+async function photosForReader(frame) {
+  await frame.locator('.wiki-photo').first().waitFor();
+  assert.equal(await frame.locator('.wiki-add-photo, .wiki-add-file').count(), 0);
+}
