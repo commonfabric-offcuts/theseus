@@ -231,7 +231,8 @@ export class TopicAgentRoster {
   }
 
   firstAddressees() {
-    return this.page.answer ? this.state().people.filter(topicWorker) : [];
+    return this.page.answer
+      ? this.state().people.filter(person => topicWorker(person) && person.receiving !== false) : [];
   }
 
   paintFirst() {
@@ -269,6 +270,7 @@ export class TopicAgentRoster {
     }
     const { line, button, name, state, picture, plus, talk, remove } = tile;
     const person = participant(row, id), self = id === this.reader;
+    const canRemove = here && !self && manage && (person.outside !== true || person.invited_by === this.reader);
     const label = this.page.personChoice(row, this.page.answer.items);
     const wait = here && isAgent ? this.page.waitSummary(id) : null;
     const activity = isAgent && !outside ? this.activity(member ?? row) : null;
@@ -306,12 +308,12 @@ export class TopicAgentRoster {
     talk.title = `Write to ${label}…`;
     talk.setAttribute('aria-label', talk.title);
     talk.onclick = () => this.address(person);
-    remove.hidden = !here || self || !manage;
+    remove.hidden = !canRemove;
     remove.title = 'Remove from topic';
     remove.setAttribute('aria-label', `Remove ${label} from topic`);
     remove.setAttribute('aria-disabled', String(Boolean(busy)));
     remove.onclick = () => {
-      if (!busy && this.page.current()) return this.change(person, false, {
+      if (canRemove && !busy && this.page.current()) return this.change(person, false, {
         undo: { duration: 6000, words: `Removed ${label} from this topic` },
       });
     };
