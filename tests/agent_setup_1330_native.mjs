@@ -255,7 +255,7 @@ test('retry after reload uses the same seat and keeps the card in place on a pho
 
 test('creating under a different filter and losing the retry response keeps an actionable card', async () => {
   await withTeam(async ({ page, grid, create, requests }) => {
-    await page.getByRole('button', { name: /^On Tony's Mac ·/ }).click();
+    await page.locator('.team-filter').filter({ hasText: /^On Tony's Mac/ }).click();
     const { card, transition } = await create('Zinnia Filter');
     await card.locator('.agent-card-header').waitFor();
     await transition('refused');

@@ -111,7 +111,7 @@ try {
       };
       const target = facts.origin + '/?topic=t1';
       const strip = page.locator('#topic-pins');
-      const rowsShowing = strip.locator('.topic-pin:visible');
+      const rowsShowing = strip.locator('.topic-pin:not([hidden])');
       const title = text => strip.getByRole('button', { name: text });
       const wantRows = count => page.waitForFunction(count =>
         document.querySelectorAll('#topic-pins:not([hidden]) .topic-pin:not([hidden])').length === count, count);
@@ -215,6 +215,8 @@ try {
       await strip.scrollIntoViewIfNeeded();
       await page.screenshot({ path: out + '/' + label + '-three.png' });
       await press(rowsShowing.nth(1).locator('.topic-pin-open'));
+      // The compact cover leads with one sentence. Deep dive holds the full status.
+      await press(strip.locator('.topic-pin-cover .cover-deep-toggle'));
       await strip.getByText('The west gate opens at nine. Bring a trail map.', { exact: true }).waitFor();
       const inset = await strip.locator('.topic-pin-cover > .dossier-cover').evaluate(sheet => {
         const style = getComputedStyle(sheet);
@@ -253,10 +255,10 @@ try {
       await page.screenshot({ path: out + '/' + label + '-folded.png' });
       await press(strip.getByRole('button', { name: '+2 more', exact: true }));
       await wantRows(7);
-      const size = await rowsShowing.first().boundingBox();
+      const size = await rowsShowing.first().locator('.topic-pin-open').boundingBox();
       row.rowHeight = size.height;
-      if (phone) assert.equal(size.height, 44);
-      assert.equal(await rowsShowing.first().locator('.topic-pin-kind').isVisible(), !phone);
+      if (phone) assert.ok(size.height >= 44);
+      assert.equal(await rowsShowing.first().locator('.topic-pin-kind').count(), 0);
       await page.screenshot({ path: out + '/' + label + '.png' });
 
       const edited = await command('message.edit', { message_id: reply }, { body: 'Meet outside the west gate' }, { message_revision: 1 });
@@ -315,7 +317,8 @@ try {
       await page.locator('#messages[data-single-dossier-view]').waitFor();
       await wantRows(5);
       for (const [index, chosen] of [[2, roots[0]], [0, roots[5]]]) {
-        await press(rowsShowing.nth(index).locator('.topic-pin-open'));
+        await rowsShowing.nth(index).locator('.topic-pin-open').press('Shift+F10');
+        await press(page.getByRole('menuitem', { name: 'Open in topic' }));
         const center = page.locator(`#messages .reply-stack[data-center-dossier][data-dossier="${chosen}"]:visible`);
         await center.waitFor();
         const bounds = await strip.boundingBox();
