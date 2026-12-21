@@ -31,7 +31,9 @@ export function readableUploads(snapshot) {
     known(s, ['format','revision','client_cycle_id','entries','submission_links']) &&
     Number.isInteger(s.revision) && Array.isArray(s.entries) && s.submission_links && typeof s.submission_links === 'object' &&
     s.entries.every(e => typeof e.selection_id === 'string' && ['file', 'retained-ref'].includes(e.origin) &&
-      known(e, ['selection_id','origin','binding','owner','version','selected','file','bytes_ref','bytes_state','choice','attempts','ready_descriptor','association','local_error','retained_ref','discarded','moved_to','remove_requested']) &&
+      known(e, ['selection_id','origin','binding','owner','version','selected','file','bytes_ref','bytes_state','choice','attempts','ready_descriptor','association','local_error','retained_ref','carrier','discarded','moved_to','remove_requested']) &&
+      (!Object.hasOwn(e, 'carrier') || e.origin === 'retained-ref' && known(e.carrier, ['kind', 'id']) &&
+        e.carrier.kind === 'message' && typeof e.carrier.id === 'string' && e.carrier.id.length > 0) &&
       known(e.binding, ['instance_id','actor_id','editor_key','source_ref','topic_id','captured_cycle_id','authority','draft_at_selection']) &&
       known(e.owner, ['kind','id']) && (!e.file || known(e.file, ['name','size','type','last_modified','sha256'])) &&
       ['cycle', 'submission'].includes(e.owner?.kind) && typeof e.owner.id === 'string' && typeof e.selected === 'boolean' &&

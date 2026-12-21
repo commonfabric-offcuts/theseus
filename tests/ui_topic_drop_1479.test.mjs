@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FolderDrag } from '../web/folder-drag.mjs';
+import { OutlineRail } from '../web/outline-rail.mjs';
 import { FolderSelection } from '../web/folder-selection.mjs';
 import { miniDocument, matches } from './fixtures/mini_dom.mjs';
 
@@ -141,4 +142,36 @@ test('folder drags do not pick up the new topic targets', () => {
   drag.held.folder = home;
   assert.equal(over(top), null);
   assert.equal(over(across), null);
+});
+
+test('Done blocks keyboard moves and insertion edges while preserving folder and root moves', () => {
+  const { drag, home, sibling, root, other, over } = rail();
+  home.children.dataset.topicGroup = 'done';
+  const announcements = [];
+  OutlineRail.prototype.reorder.call({ tree: { say: words => announcements.push(words) } }, { el: sibling }, -1);
+  assert.deepEqual(announcements, ['Done topics are sorted by completion time.']);
+  for (const level of [drag.outline.orderGroup(), null]) {
+    drag.outline.orderGroup = () => level;
+    assert.equal(over(sibling, false, 1), null);
+    assert.equal(over(sibling, false, 23), null);
+    assert.equal(over(home.children, false, 23), null);
+    assert.equal(over(other.button)?.mode, 'move');
+    assert.equal(over(other.button, true)?.mode, 'alias');
+    assert.equal(over(root)?.mode, 'move');
+  }
+});
+
+test('a flat keyboard move does not save the displayed Done order as personal ranks', () => {
+  const { drag, home, top, nested, sibling } = rail();
+  home.children.dataset.topicGroup = 'done';
+  const active = { children: [top, nested] };
+  const links = [top, nested, sibling, drag.held.source];
+  const el = { dataset: top.dataset, parentElement: active, cloneNode: () => ({ querySelectorAll: () => [], textContent: 'Root' }) };
+  const outcome = { id: 'work', own: { querySelectorAll: () => links } };
+  const saved = [];
+  OutlineRail.prototype.reorder.call({
+    tree: { say() {} }, orderGroup: () => null,
+    save: (_scope, ids) => saved.push(ids),
+  }, { level: 2, el, outcome }, 1);
+  assert.deepEqual(saved, [['parent', 'root']]);
 });

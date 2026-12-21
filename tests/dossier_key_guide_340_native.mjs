@@ -48,9 +48,9 @@ try {
     await guide.waitFor({ state: 'hidden' });
 
     if (phone) await page.locator('#rail-open').tap();
-    const legend = page.locator('#outline-keys');
-    if (phone) await legend.locator('summary').tap();
-    else await legend.locator('summary').click();
+    const legend = page.locator('#keyboard-shortcuts');
+    await page.locator('#settings-open').click();
+    await page.locator('[data-section="Keyboard shortcuts"]').click();
     const feed = legend.getByText('In the messages', { exact: true }).locator('xpath=following-sibling::dl[1]');
     const rail = legend.getByText('In Dossiers', { exact: true }).locator('xpath=following-sibling::dl[1]');
     assert.match(await feed.innerText(), /⌘⌫.*move a dossier to Trash/s);
@@ -58,6 +58,8 @@ try {
     assert.match(await rail.innerText(), /⌘↑ ⌘↓.*move the dossier up or down, as in the feed/s);
     assert.match(await rail.innerText(), /⌘Z.*undo the last action, including Archive, Trash or a move/s);
 
+    await page.keyboard.press('Escape');
+    await legend.waitFor({ state: 'hidden' });
     await page.context().setOffline(true);
     await page.keyboard.press('?');
     await guide.waitFor();

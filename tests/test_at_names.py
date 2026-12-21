@@ -61,6 +61,17 @@ class AtNamesCase(test_conversation.ConversationCase):
         self.assertEqual(self.addressed_deliveries(reply), ["agent-a", "agent-b"])
         self.committed(self.post("It is running now.", actor="agent-b", reply_to=reply, addressees=["owner"], intent="tell"))
 
+    def test_knowledge_url_preserves_recipients_and_cannot_broadcast(self):
+        from aim_next import addressing
+        words = "Look here\n\n[\\@agent-b](https://example.org/#\\@agent-b)\n[Pier](https://example.org/#\\@everyone)"
+        reply = self.page_reply(None, words, addressees=["agent-a"])
+        self.assertEqual(self.recorded(reply), (words, ["agent-a"], "tell"))
+        self.assertEqual(self.addressed_deliveries(reply), ["agent-a"])
+        self.assertFalse(addressing.broadcasts(words))
+        self.assertTrue(addressing.broadcasts("@everyone\n" + words))
+        unfinished = "Check `line @agent-b\n\n[Use \\`x\\`](https://example.org/)"
+        self.assertEqual(addressing.prose_names(unfinished, [("agent-b", "Finn")]), ["agent-b"])
+
     def test_prose_names_keep_named_people_and_ignore_nonmembers(self):
         self.sql_write("UPDATE actors SET name='Builder' WHERE id='agent-b'")
         for words in ("  @AGENT-B, @agent-a: both of you, please", "@builder. Over to you",

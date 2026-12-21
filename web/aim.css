@@ -28,7 +28,7 @@
 *{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit;color:inherit}button,select{min-height:2.75rem}button{border:1px solid var(--line);border-radius:.5rem;padding:.4rem .8rem;background:var(--panel);cursor:pointer;white-space:nowrap}button:hover{background:var(--soft)}button:disabled,button[aria-disabled=true]{opacity:.5;cursor:default}button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button.primary:hover{filter:brightness(1.08)}button.quiet{border-color:transparent;background:transparent}/* The page itself takes focus only when what held it is gone: no ring around the whole page; nor around its heading, where a move in place puts the focus as a load leaves it on the page. */
 main:focus,main h1:focus{outline:none}
 button:focus-visible,.message-card:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,article:focus-visible,[role=separator]:focus-visible{outline:2px solid var(--focus);outline-offset:3px}/* The Reader puts focus on the message itself, so the message wears no ring for that; a keyboard user who Tabs onto it sees the ring, as on any other stop. */#source-body:focus-visible:not([data-tabbed]){outline:none}a{color:var(--accent);text-underline-offset:3px}h1,h2,h3,p{margin:0}h1{font-size:1.5rem;font-weight:650;letter-spacing:-.025em}h2{font-size:1.05rem}h3{font-size:1rem}button[hidden],[hidden]{display:none!important}.muted{color:var(--muted);font-size:.85rem}.eyebrow{color:var(--muted);font-size:.8rem;margin-bottom:.3rem}.sr-only,.notebook-sheet-status:has(.deck-status:empty){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.brand{display:flex;flex-direction:column;align-items:flex-start;gap:.35rem;margin-bottom:1.1rem;min-width:0}/* The rail's foot (item 628): who you are on which instance, the guide's ? and Health at the end of the rail, or of the page with no rail; one under the other, as the logo block drew them (a phone's row is below). */.rail-foot{display:flex;flex-direction:column;align-items:flex-start;gap:.35rem;margin-top:1.1rem;min-width:0}.rail-foot #instance-label{overflow-wrap:anywhere;max-width:100%}.wordmark{display:flex;align-items:center;gap:.5rem;color:var(--ink);font-size:1.3rem;font-weight:750;text-decoration:none;letter-spacing:-.06em}.presence-dot{width:.5rem;height:.5rem;border-radius:100%;background:var(--accent)}#instance-label{font-size:.85rem;color:var(--muted)}.workspace-layout{display:grid;grid-template-columns:17rem minmax(0,1fr);min-height:100dvh}.rail{border-right:1px solid var(--line);padding:1.3rem 1rem}.rail-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:.7rem;gap:.6rem}.rail-heading h1,.rail-heading h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}.rail-heading:not(:first-child){margin-top:2rem}.rail button{font-size:.85rem}/* A row holds what it places, such as its words for screen readers, inside the rail that scrolls it. */.nav-item{position:relative;display:block;width:100%;text-align:left;margin:.3rem 0;border-color:transparent;white-space:normal}.nav-item[aria-current=true]{background:var(--soft);color:var(--accent);font-weight:600}main{--main-inline-padding:clamp(1rem,4vw,4rem);padding:2rem var(--main-inline-padding);max-width:75rem;width:100%}.topic-header{margin-bottom:1rem}.participants{display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:1.5rem}.chip{display:inline-flex;align-items:center;gap:.3rem;border:1px solid var(--line);border-radius:1.2rem;padding:.18rem .6rem;font-size:.8rem;background:var(--panel)}.chip button{min-height:2rem;border:0;padding:0 .35rem;background:transparent}.message-card{--message-card-surface:var(--panel);display:block;border:1px solid var(--line);background:var(--message-card-surface);min-height:2.75rem;cursor:pointer;text-align:left;width:100%;white-space:normal;padding:1rem 1.15rem;margin-bottom:.75rem;border-radius:.75rem}.message-card .message-author{display:block;font-size:.8rem;font-weight:650;margin-bottom:.4rem}.message-preview{white-space:pre-wrap;font-weight:400;overflow-wrap:anywhere}.section-heading{display:flex;justify-content:space-between;align-items:center;margin:2rem 0 .8rem}#memory-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:.7rem}.memory-card{display:flex;flex-direction:column;justify-content:flex-start;padding:1rem;text-align:left;white-space:normal}.memory-card strong{display:block;margin-bottom:.4rem}.notice{padding:.6rem .8rem;background:var(--warn-bg);color:var(--warn);border:1px solid color-mix(in srgb,var(--warn) 25%,transparent);border-radius:.5rem;font-size:.88rem;overflow-wrap:anywhere}#app-status,#wakes-status{margin:1rem 1.5rem}/* The page's notices, one group that only the rail pins (rails.css); elsewhere it draws no box of its own. */.page-notices{display:contents}.empty{color:var(--muted);font-size:.9rem;padding:1rem 0}
+.brand{display:flex;flex-direction:column;align-items:flex-start;gap:.35rem;margin-bottom:1.1rem;min-width:0}.wordmark{display:flex;align-items:center;gap:.5rem;color:var(--ink);font-size:1.3rem;font-weight:750;text-decoration:none;letter-spacing:-.06em}.presence-dot{width:.5rem;height:.5rem;border-radius:100%;background:var(--accent)}.workspace-layout{display:grid;grid-template-columns:17rem minmax(0,1fr);min-height:100dvh}.rail{border-right:1px solid var(--line);padding:1.3rem 1rem}.rail-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:.7rem;gap:.6rem}.rail-heading h1,.rail-heading h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}.rail-heading:not(:first-child){margin-top:2rem}.rail button{font-size:.85rem}/* A row holds what it places, such as its words for screen readers, inside the rail that scrolls it. */.nav-item{position:relative;display:block;width:100%;text-align:left;margin:.3rem 0;border-color:transparent;white-space:normal}.nav-item[aria-current=true]{background:var(--soft);color:var(--accent);font-weight:600}main{--main-inline-padding:clamp(1rem,4vw,4rem);padding:2rem var(--main-inline-padding);max-width:75rem;width:100%}.topic-header{margin-bottom:1rem}.participants{display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:1.5rem}.chip{display:inline-flex;align-items:center;gap:.3rem;border:1px solid var(--line);border-radius:1.2rem;padding:.18rem .6rem;font-size:.8rem;background:var(--panel)}.chip button{min-height:2rem;border:0;padding:0 .35rem;background:transparent}.message-card{--message-card-surface:var(--panel);display:block;border:1px solid var(--line);background:var(--message-card-surface);min-height:2.75rem;cursor:pointer;text-align:left;width:100%;white-space:normal;padding:1rem 1.15rem;margin-bottom:.75rem;border-radius:.75rem}.message-card .message-author{display:block;font-size:.8rem;font-weight:650;margin-bottom:.4rem}.message-preview{white-space:pre-wrap;font-weight:400;overflow-wrap:anywhere}.section-heading{display:flex;justify-content:space-between;align-items:center;margin:2rem 0 .8rem}#memory-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:.7rem}.memory-card{display:flex;flex-direction:column;justify-content:flex-start;padding:1rem;text-align:left;white-space:normal}.memory-card strong{display:block;margin-bottom:.4rem}.notice{padding:.6rem .8rem;background:var(--warn-bg);color:var(--warn);border:1px solid color-mix(in srgb,var(--warn) 25%,transparent);border-radius:.5rem;font-size:.88rem;overflow-wrap:anywhere}#app-status,#wakes-status{margin:1rem 1.5rem}/* The page's notices, one group that only the rail pins (rails.css); elsewhere it draws no box of its own. */.page-notices{display:contents}.empty{color:var(--muted);font-size:.9rem;padding:1rem 0}
 /* The Reader, and the New message sheet below, are as tall as the window and grow with its width up to --widest, further side by side (item 400, docs/reader.md "Size"). */
 dialog{--reading-share:52fr;--writing-share:48fr;--widest:72rem;width:min(var(--widest),calc(100vw - 3rem));height:calc(100dvh - 3rem);max-height:calc(100dvh - 3rem);padding:0;border:1px solid var(--line);border-radius:1rem;background:var(--panel);color:var(--ink);box-shadow:0 24px 80px #10202030;overflow:hidden}
 dialog[data-layout=wide]{--widest:100rem}
@@ -437,7 +437,7 @@ main>.brand{margin-bottom:.6rem}
 main>.rail-foot{margin-top:2rem}
 main>#outcomes-home{margin-bottom:.4rem}
 /* On a phone the rail's foot keeps the row the logo block gave it: who you are on its own line, then the guide's ? and Health side by side. */
-@media(max-width:760px){.brand{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem;row-gap:.3rem;margin-bottom:.6rem}.brand #notify{grid-column:1/-1;justify-self:start}.rail-foot{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem;row-gap:.3rem}.rail-foot #instance-label{grid-column:1/-1;min-width:0}}
+@media(max-width:760px){.brand{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem;row-gap:.3rem;margin-bottom:.6rem}.brand #notify{grid-column:1/-1;justify-self:start}}
 /* "← Outcomes" inside an outcome: the lit light, and its words, when another outcome waits on the reader. */
 #outcomes-home .outcome-light{margin-left:.45rem;vertical-align:.02rem}
 #outcomes-home .outcome-light[hidden],#outcomes-home .elsewhere-words[hidden]{display:none}
@@ -764,6 +764,8 @@ textarea.pl-words-box{flex:1 1 30rem;width:100%;max-width:40rem;min-width:0;min-
 .message-bar button:hover,.message-bar button[aria-pressed=true]{background:var(--soft)}
 .message-bar button[aria-pressed=true]{font-weight:700}
 .message-bar button[aria-pressed=true],#thumb-source[aria-pressed=true]{box-shadow:var(--stack-cover-inset)}
+.message-bar button[data-act=pin][aria-pressed=true]{color:var(--highlight-text);background:var(--highlight-soft);box-shadow:none}
+.message-bar button[data-act=pin][aria-pressed=true] .glyph path{fill:var(--highlight)}
 .message-reactions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .45rem;margin-top:.55rem;font-size:.8rem}
 .reaction-count,.reaction-choice,.reaction-first{display:inline-flex;align-items:center;justify-content:center;gap:.25rem;padding:0 .55rem;border:1px solid color-mix(in srgb,currentColor 30%,transparent);border-radius:1rem;line-height:1.7rem;background:transparent;color:inherit;cursor:pointer;white-space:nowrap}
 .reaction-count:not(button):not([role=button]){cursor:default}
@@ -800,7 +802,6 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 #thumb-source{flex-shrink:0;min-width:2.75rem}
 .reader-reactions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .45rem;margin:0;padding:.3rem .2rem 0;color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
 #thumb-source[aria-pressed=true]{background:var(--soft);font-weight:700}
-.guide-open{min-height:1.6rem;padding:0 .55rem;border-radius:.45rem;color:var(--muted);font-size:.8rem}
 dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;max-height:calc(100dvh - 2rem);padding:1rem 1.25rem 1.25rem;overflow:auto}
 .interaction-guide header{display:flex;align-items:center;justify-content:space-between;gap:1rem}
 .interaction-guide h2{margin:0;font-size:1.05rem}
@@ -811,7 +812,7 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 /* A finger can hold the thumbs-up count for names. The message controls
    keep a 44px target, and a cut-off card scrolls under the finger. */
 .reaction-who{display:none}
-@media(pointer:coarse){.message-bar button{min-width:2.75rem;min-height:2.75rem}.reaction-count,.reaction-choice{min-height:2.75rem}.guide-open{min-height:2.75rem}.message-card:not([data-dossier-end]):has(>.message-preview-cue)>.message-preview:not(.scroll-in-place){display:block;max-height:60dvh;overflow:hidden}}
+@media(pointer:coarse){.message-bar button{min-width:2.75rem;min-height:2.75rem}.reaction-count,.reaction-choice{min-height:2.75rem}.message-card:not([data-dossier-end]):has(>.message-preview-cue)>.message-preview:not(.scroll-in-place){display:block;max-height:60dvh;overflow:hidden}}
 /* CardScroll retains the same touch cap when a new reply demotes an endpoint. */
 @media(pointer:coarse){.message-card{--card-excerpt-height:60dvh}}
 @media(pointer:coarse){button:is(.reaction-count:not(.reaction-stale),.reaction-first){min-width:2.75rem;min-height:2.75rem}}
@@ -819,10 +820,19 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 /* How a topic reads (docs/topic-reading.md). A card the person has read sits back on a quieter fill; talk between agents is dimmed until the pointer or focus is on it; a reply arrow says the person replied; replies gather in stacks; words show their Markdown. No coloured edge anywhere. */
 :root{--read-card:#eeefec;--read-hover:#e6e8e5;--read-tint:25%;--tip-bg:#222a30;--tip-ink:#fff}
 @media(prefers-color-scheme:dark){:root{--read-card:#12181a;--read-hover:#1f282b;--read-tint:30%;--tip-bg:#e0e8e5;--tip-ink:#151c1f}}
-.message-card[data-read]:not(.own-message):not(.agent-card,.person-card){--muted:#56616a;--message-card-surface:var(--read-card)}
-.message-card[data-read]:not(.own-message):not(.agent-card,.person-card):hover{--message-card-surface:var(--read-hover)}
-.message-card.agent-card[data-read],.message-card.person-card[data-read]{--message-card-surface:color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))}
-.message-card.agent-card[data-read]:hover,.message-card.person-card[data-read]:hover{--message-card-surface:var(--agent-hover)}
+/* Open windows and expanded pins keep the card's normal fill and hover.
+   The read state still drives the feed when the card returns to it. */
+.message-card[data-read]:not(:where(.message-window,.floating-window,.topic-pin-panel) *) {
+  &:not(.own-message):not(.agent-card,.person-card) {
+    --message-card-surface:var(--read-card);
+    &:hover { --message-card-surface:var(--read-hover); }
+  }
+  &:is(.agent-card,.person-card) {
+    --message-card-surface:color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card));
+    &:hover { --message-card-surface:var(--agent-hover); }
+  }
+}
+.message-card[data-read]:not(.own-message):not(.agent-card,.person-card){--muted:#56616a}
 @media(prefers-color-scheme:dark){.message-card[data-read]:not(.own-message):not(.agent-card,.person-card){--muted:#9aaba8}}
 .message-fold[data-talk=agents]>.fold-line,.message-card[data-talk=agents]{opacity:.62;transition:opacity .15s ease}
 .message-fold[data-talk=agents] .fold-author{font-weight:500}
@@ -1441,6 +1451,8 @@ button.sent-file-tile:hover{border-color:var(--muted)}
 .image-strip:empty{display:none}
 .image-choice{position:relative;display:flex;align-items:center;gap:.3rem;font-size:.8rem;overflow-wrap:anywhere}
 .image-choice .image-thumb{width:2.75rem;height:2.75rem;object-fit:cover;border-radius:.4rem;order:-1;align-self:center}
+.image-choice .knowledge-chip-link{display:grid;place-items:center;background:var(--row-hover);color:var(--ink);font-size:1.25rem;font-weight:600}
+.image-choice .knowledge-chip-page{padding:.32rem;overflow:hidden;background:white;color:#222;border:1px solid var(--line);font-size:.44rem;font-weight:600}
 /* In a strip, as in a wide row, a thumbnail holds its place while it loads, so its loading moves nothing; one with nothing to show gives its place to the image's name. */
 .image-strip>.image-choice>.image-thumb[hidden]:not([data-none]){display:block!important}
 .image-open{position:absolute;left:0;top:0;width:2.75rem;height:2.75rem;min-height:0;padding:0;border:0;border-radius:.4rem;background:transparent}
@@ -1708,6 +1720,14 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
   -webkit-user-select:text;user-select:text;caret-color:var(--accent)
 }
 .notebook-rendered[contenteditable=true]{cursor:text}
+.notebook-text ::highlight(notebook-citation),.notebook-text::highlight(notebook-citation){
+  background-color:var(--highlight);color:var(--highlight-ink)
+}
+@media (prefers-reduced-motion: reduce){
+  .notebook-text ::highlight(notebook-citation),.notebook-text::highlight(notebook-citation){
+    background-color:var(--highlight-soft);color:var(--highlight-text);text-decoration:underline
+  }
+}
 .notebook-rendered>.md-block~.md-block{text-indent:0}
 .notebook-text.notebook-rendered{
   border:1px solid var(--line);border-radius:.6rem;padding:1rem;background:var(--panel);
@@ -1721,7 +1741,6 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 }
 .notebook-editor-bar .message-edit-toolbar{max-width:100%}
 .notebook-editor-actions{display:flex;align-items:center;gap:.55rem;margin-inline-start:auto}
-.notebook-editor-bar .message-edit-link-error{width:100%}
 .notebook-editor-actions button{min-height:1.9rem;padding:0 .75rem;font-size:.8rem;font-weight:600;border-radius:.45rem}
 .notebook-editor-actions [data-act=done]{background:var(--accent);color:var(--on-accent);border-color:transparent}
 @media(max-width:760px),(pointer:coarse){
@@ -1906,18 +1925,21 @@ textarea.message-edit-field:focus-visible{outline:none}
   color:var(--on-accent);background:var(--accent)
 }
 .message-edit-link:not([hidden]){position:absolute;inset:0;display:flex;align-items:center;gap:.35rem}
-.message-edit-in-card .message-edit-link :is(input,button){
+.message-edit-in-card .message-edit-link :is(input,button),
+.notebook-editor-bar .message-edit-link input{
   box-sizing:border-box;height:min(100%,44px);min-height:0;padding-block:0
 }
 .message-edit-link-field{
   --link-alert:color-mix(in srgb,var(--alert) 60%,var(--ink));
   position:relative;flex:1;min-width:0;height:min(100%,44px)
 }
-.message-edit-in-card .message-edit-link-field input{
+.notebook-editor-bar .message-edit-link-field{display:flex}
+.notebook-editor-bar .message-edit-link-field input{flex:1 1 0;min-width:0}
+:is(.message-edit-in-card,.notebook-editor-bar) .message-edit-link-field input{
   display:block;width:100%;height:100%;padding-inline:.35rem;font-size:max(16px,1em);
   background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:.4rem
 }
-.message-edit-in-card .message-edit-link-field input[aria-invalid=true]{
+:is(.message-edit-in-card,.notebook-editor-bar) .message-edit-link-field input[aria-invalid=true]{
   padding-block-end:1.05rem;border-color:var(--link-alert);outline:1px solid var(--link-alert)
 }
 .message-edit-link-error:empty,
@@ -2863,3 +2885,14 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 .outside-invite-muted, .outside-invite small { color: var(--muted); }
 .outside-invite p:empty { display: none; }
 .outside-invite-key { user-select: all; overflow-wrap: anywhere; padding: .65rem; background: var(--paper); }
+
+/* The profile groups account and guide in the phone row. In the
+   monogram stack each control occupies a separate line. */
+.rail-foot{display:flex}
+.rail-profile{display:contents}
+#outline[data-single]:not([hidden])~.rail-foot{display:flex;flex-direction:column;}
+@media(max-width:760px),(pointer:coarse){
+  #rail:not(:has(>#outline[data-single]:not([hidden])))>.rail-foot{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem;row-gap:.3rem}.rail-foot #instance-label{grid-column:1/-1;min-width:0}
+  .rail-foot>.rail-profile{display:grid;grid-template-columns:auto;grid-auto-flow:column;gap:.8rem}
+  #outline[data-single]:not([hidden])~.rail-foot>.rail-profile{display:contents}
+}

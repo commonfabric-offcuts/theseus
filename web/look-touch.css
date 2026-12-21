@@ -3,8 +3,4 @@
 /* On a phone Paper's rails float over the page. */
 @media (max-width:760px){
   :root[data-look=paper] :is(.rail,#things):is(.rail,#things){background:var(--look-deep)}
-  .rail .rail-foot { grid-template-columns: repeat(2, minmax(0, 1fr)); max-inline-size: 100%; }
-  .rail .rail-foot .guide-open { white-space: normal; }
-  #main>.rail-foot{display:flex;flex-flow:row wrap}
-  #main>.rail-foot>#instance-label{flex-basis:100%}
 }
