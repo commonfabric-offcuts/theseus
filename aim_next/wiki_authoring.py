@@ -8,23 +8,55 @@ EPOCH = date(1970, 1, 1)
 DAY_MS = 86_400_000
 
 
-GUIDE = """Make a Wiki from the person's request
+GUIDE = """File durable information in an outcome Wiki
+
+For a course date, tool setting, decision or other fact worth finding later,
+run wiki list OUTCOME first. Check across topics even if wiki mine is empty.
+It only shows your keeper assignments. Never leave durable information
+only in a loose Notebook note.
+
+One clear fit, even in another topic? Use it without a routing question.
+Check wiki show WIKI and wiki contents WIKI. For direct recording, add and
+place the sourced fact as below. For Ask before recording, use the original
+message's topic in this command.
+know propose WIKI TOPIC --message MESSAGE --subject SUBJECT --words WORDS --page PAGE --section SECTION --field FIELD --why REASON
+Replace --page PAGE with --new-page NAME --page-kind KIND if needed.
+Verify with wiki proposed WIKI.
+
+No fit? Name a Keeps Wiki for the subject. Cite the person's message in
+its original topic.
+wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE
+Verify creation and file the facts. On WIKI_NOT_ASKED, send a human topic manager
+one Ask there with "Start a wiki: <NAME>" and "Keep as a note" (default).
+If they choose to start it, use their public answer message for --asked-in,
+then file the facts citing the original message.
+
+Two equally good fits? Ask once. Quote the one or two sentences you would file
+above "Add to <Wiki A>", "Add to <Wiki B>" and "Keep as a note" (default).
+On a Wiki choice, file there and edit your reply with the result. Respect a
+note choice. Silence never authorizes a write.
+
+After checking, reply in one line with "Added to <Wiki> › <Page>" or
+"Offered to <Wiki> › <Page>". Link [Page](?topic=TOPIC&wiki=WIKI&page=PAGE)
+using the Wiki's owning topic. For a proposed new page without an ID, link
+[Wiki](?topic=TOPIC&wiki=WIKI) and point to Proposed until the person records it.
+
+Make a Wiki from the person's request
 
 Run wiki show WIKI before recording. If it says Ask before recording,
-use know propose WIKI TOPIC with a source and a reason. The person records
-the offer. Use --new-page for a new Wiki page, --question for an open
+offer the change as above. The person records the offer. Use --question for an open
 question, --answers QUESTION for an answer, or --task for a task. Ask the
 person to rename or remove an existing page or fact. The direct recording
 steps below apply to Wikis that allow it.
 
-1. Use the request's topic. Reuse the intended Wiki if one exists.
+1. Check wiki list OUTCOME for an existing fit. Create in the request's topic.
    When a person who manages the topic asks you to make a Wiki, use:
    wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE
    Name their actual request. If they only reacted, ask for a short written
    reply. Use learns for ongoing research. Set --keeper AGENT and
    --approve-first at creation when requested. A manager creating a Wiki
    directly can omit --asked-in. Verify creation before recording any
-   facts. If Core refuses, ask the topic manager for a request there.
+   facts. On WIKI_NOT_ASKED, use the manager Ask above.
    For a Learns Wiki that allows direct recording, save the starting questions:
    know questions WIKI --question QUESTION
    If it asks first, ask the person to save the starting questions. Core
@@ -41,7 +73,8 @@ steps below apply to Wikis that allow it.
    the section About.
    know add TOPIC --subject SUBJECT --sources '[{"kind":"message","ref":"MESSAGE"}]' WORDS
    fact place FACT --page PAGE --section About --field Year --value '1990?' --expected REVISION
-   Cite the request in the first facts it supplied. Keep guesses attributed
+   Use the Wiki's owning topic for know add. Cite the original message in
+   the facts it supplied. Keep guesses attributed
    and use --unchecked "Owner's estimate" or another reason. Use --date
    YYYY-MM-DD for a known date. Offer what nobody knows yet as an open
    question with know propose --question.
