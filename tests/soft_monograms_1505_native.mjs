@@ -111,10 +111,11 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
   const saved = () => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('aim-next.outline-open.'))
     .map(k => [k, localStorage.getItem(k)]));
   const toggle = async value => {
-    if (!await page.locator('.rail-prefs[open]').count()) await page.locator('.rail-prefs summary').click();
+    await page.locator('#settings-open').click();
+    await page.locator('[data-section="Side rail"]').click();
     await page.locator(pref + ' button[data-value="' + value + '"]').click();
     assert.equal(await page.evaluate(k => localStorage.getItem(k) || '', key), value);
-    await page.locator('.rail-prefs summary').click();
+    await page.locator('#settings-dialog .settings-close:visible').click();
     await top();
     await frames(page);
   };
@@ -221,7 +222,7 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
     result.metrics = await page.evaluate(() => {
       const rect = s => document.querySelector(s).getBoundingClientRect();
       return { strip: rect('.ol-strip'), tile: rect('.ol-tile'), face: rect('.ol-tile span'),
-        tree: rect('.ol-outcome[data-open]>.ol-topics'), keys: rect('.ol-keys'), foot: rect('.rail-foot'),
+        tree: rect('.ol-outcome[data-open]>.ol-topics'), foot: rect('.rail-foot'),
         letters: [...document.querySelectorAll('.ol-tile')].map(e => e.textContent),
         dots: [...document.querySelectorAll('.ol-tile[data-dot]')].map(e => [e.dataset.dot, e.getAttribute('aria-label')]) };
     });
@@ -231,7 +232,8 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
     assert.equal(result.metrics.face.width, 28);
     if (phone) assert.equal(await tree.evaluate(el => getComputedStyle(el).overflowY), 'visible');
     else assert.ok(Math.abs(result.metrics.tree.bottom - 900) < 2);
-    assert.ok(result.metrics.keys.top >= result.metrics.tree.bottom);
+    assert.ok(Math.abs(result.metrics.foot.bottom - (phone ? 844 : 900)) < 2);
+    if (!phone) assert.ok(result.metrics.strip.bottom <= result.metrics.foot.top + 1);
     assert.notEqual(await page.locator(tile('garden-1')).textContent(), await page.locator(tile('garden-6')).textContent());
     assert.equal(await page.locator(tile('garden-1')).getAttribute('data-color'), 'green');
     assert.equal(await page.locator(tile('garden-2')).getAttribute('data-color'), 'blue');
@@ -390,7 +392,7 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
     }
     await outer.evaluate(el => { el.scrollTop = el.scrollHeight; });
     await frames(page);
-    assert.ok(await page.locator('.rail-prefs summary').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight + 1));
+    assert.ok(await page.locator('#settings-open').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight + 1));
     await capture('foot');
     await top();
     const harbor = page.locator(tile('garden-2'));

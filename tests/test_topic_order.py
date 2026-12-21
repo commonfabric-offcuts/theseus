@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """An outcome's topics keep stable creation positions, the done ones apart (docs/topic-list.md)."""
 
+import sqlite3
 import unittest
 from unittest import mock
 
@@ -107,6 +108,53 @@ class TopicOrderCase(fixtures.ReaderCase):
             act()
             self.assertEqual(self.page()["items"][0]["activity_ms"], high)
 
+    def test_done_order_uses_the_receipt_across_flat_root_folder_and_trimmed_pages(self):
+        for topic in ("t2", "t3", "t4", "t5", "t6"):
+            self.open_topic(topic, topic)
+        folder = self.committed(self.command("folder.create", {"name": "Filed", "topic_ids": ["t2", "t4", "t6"]},
+                                             target={"workspace_id": "w1"}))["folder"]
+        times = {}
+        for topic in ("t5", "t6", "t3", "t4", "t1", "t2"):
+            times[topic] = self.update(topic, {"state": "done"})["state_ms"]
+        for scope, expected in (({}, ["t2", "t1", "t4", "t3", "t6", "t5"]),
+                                ({"scope": "root"}, ["t1", "t3", "t5"]),
+                                ({"folder_id": folder["id"]}, ["t2", "t4", "t6"])):
+            with self.subTest(scope=scope):
+                ids, cursors = self.walk(1, done=True, **scope)
+                self.assertEqual(ids, expected)
+                self.assertEqual(cursors, [f"1:{times[t]}:{t}" for t in expected[:-1]])
+                page = self.page(done=True, **scope)
+                self.assertEqual([row["state_ms"] for row in page["items"]], [times[t] for t in expected])
+                # Fit one fewer row even though the original page was the tail.
+                before = len(store_module._json(store_module.message_edit.plain(page)).encode("utf-8"))
+                self.store._fit_topic_page(page, before - 1)
+                last = expected[-2]
+                self.assertEqual(page["next_cursor"], f"1:{times[last]}:{last}")
+                self.assertEqual(self.order(done=True, cursor=page["next_cursor"], **scope), expected[-1:])
+
+    def test_done_time_ties_missing_times_reopen_and_archived_done(self):
+        for topic in ("t2", "t3", "t4"):
+            self.open_topic(topic, topic)
+        for topic in ("t1", "t2", "t3", "t4"):
+            self.update(topic, {"state": "done"})
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE topics SET state_ms=CASE WHEN id IN ('t1','t2') THEN 1750000000000 END WHERE workspace_id='w1'")
+        self.assertEqual(self.walk(1, done=True), (["t2", "t1", "t4", "t3"],
+                                                   ["1:1750000000000:t2", "1:1750000000000:t1", "1:0:t4"]))
+        self.now = 1750000000000
+        active = self.update("t1", {"state": "active"})
+        self.assertNotEqual(active["state_ms"], 1750000000000)
+        self.assertEqual(self.order(done=True), ["t2", "t4", "t3"])
+        self.assertEqual(self.order(), ["t1"])
+        latest = self.update("t1", {"state": "done"})
+        self.assertEqual(self.page(done=True, limit=1)["next_cursor"], f"1:{latest['state_ms']}:t1")
+        self.update("t3", {"state": "active"})
+        for topic in ("t1", "t2", "t3", "t4"):
+            self.update(topic, {"archived": True})
+        archived = self.page(archived=True)["items"]
+        self.assertEqual(self.walk(1, archived=True), (["t3", "t4", "t2", "t1"],
+            ["%d:%d:%s" % (row["state"] == "done", row["list_position"], row["id"]) for row in archived[:-1]]))
+
     def test_done_topics_are_listed_apart_and_counted_and_archived_ones_are_listed_alone(self):
         for topic in ("t2", "t3", "t4"):
             self.open_topic(topic, topic)
@@ -166,7 +214,7 @@ class TopicOrderCase(fixtures.ReaderCase):
         # An empty cursor is the start, as for the other lists.
         self.assertEqual(self.order(cursor=""), self.order())
 
-    def test_each_list_reads_its_page_and_counts_from_the_position_index_without_sorting(self):
+    def test_position_index_scopes_all_pages_and_only_done_sorts_its_keys(self):
         statements = []
         real = store_module._connect
 
@@ -178,14 +226,25 @@ class TopicOrderCase(fixtures.ReaderCase):
         with mock.patch("aim_next.store._connect", connect):
             for args in ({}, {"done": True}, {"archived": True}, {"archived": True, "cursor": "0:1:t1"}):
                 self.page(**args)
-        listing = [statement for statement in statements if "FROM topics" in statement and "workspace_id=" in statement]
-        self.assertGreaterEqual(len(listing), 9, statements)
+        # Match the list and count queries, not the separate waiting lookup
+        # by topic id, whose membership subquery also mentions workspace_id.
+        listing = [statement for statement in statements if "FROM topics" in statement and "WHERE t.workspace_id=" in statement]
+        self.assertEqual(len(listing), 14, listing)  # Six page queries and eight counts.
         db, _ = real(self.path)
         try:
             for statement in listing:
                 plan = [row[-1] for row in db.execute("EXPLAIN QUERY PLAN " + statement)]
                 self.assertTrue(any("workspace_topic_order" in line for line in plan), (statement, plan))
-                self.assertFalse(any("TEMP B-TREE" in line or line.startswith("SCAN") for line in plan), (statement, plan))
+                if "ORDER BY coalesce(t.state_ms,0)" in statement:
+                    # The sort is confined to Done keys in this workspace.
+                    # Only the limited page joins the topic and message summaries.
+                    self.assertIn("(t.state='done')=1", statement)
+                    self.assertIn("t.archived=0", statement)
+                    self.assertLess(statement.index(" LIMIT "), statement.index("JOIN topic_summaries"))
+                    self.assertFalse(any(line.startswith("SCAN") and not line.startswith("SCAN page")
+                                         for line in plan), (statement, plan))
+                else:
+                    self.assertFalse(any("TEMP B-TREE" in line or line.startswith("SCAN") for line in plan), (statement, plan))
                 # A count reads index entries alone, one per done or archived topic, never the topics' rows
                 # (docs/topic-list.md): it grows with how many there are, not with what they hold.
                 if "count(" in statement:
