@@ -67,6 +67,31 @@ async function exercise(origin, width, look, colorScheme) {
     });
     assert.ok(Math.abs(result.position.offset) <= 1, JSON.stringify(result.position));
     assert.ok(result.position.overflow <= 0);
+    if (phone) assert.equal(await here.evaluate(group => getComputedStyle(group).gridTemplateColumns.split(' ').length), 4);
+    result.contrast = await roster.evaluate(el => {
+      const bench = getComputedStyle(el.querySelector('.knowledge-shelf')).backgroundColor;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const pixel = canvas.getContext('2d', { willReadFrequently: true });
+      const brightness = (...layers) => {
+        pixel.clearRect(0, 0, 1, 1);
+        for (const layer of layers) {
+          pixel.fillStyle = layer;
+          pixel.fillRect(0, 0, 1, 1);
+        }
+        const linear = value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
+        const [r, g, b] = [...pixel.getImageData(0, 0, 1, 1).data].map(value => linear(value / 255));
+        return .2126 * r + .7152 * g + .0722 * b;
+      };
+      const contrast = (ground, ink) => {
+        const a = brightness(ground), b = brightness(ground, ink);
+        return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+      };
+      const state = getComputedStyle(el.querySelector('[data-roster-actor=agent-a] .topic-roster-state'));
+      const plus = getComputedStyle(el.querySelector('[data-roster-actor=relay] .topic-roster-plus'));
+      return { state: contrast(bench, state.color), plus: contrast(plus.backgroundColor, plus.color) };
+    });
+    assert.ok(Object.values(result.contrast).every(value => value >= 4.5), JSON.stringify(result.contrast));
     const person = tile('visitor-person'), talk = person.locator('.topic-roster-talk');
     if (!phone) {
       assert.equal(await talk.evaluate(el => getComputedStyle(el).opacity), '0');
@@ -168,7 +193,10 @@ async function exercise(origin, width, look, colorScheme) {
       await team.getByText('Everyone on the team is here').waitFor();
       await frame('everyone');
 
-      if (phone) await press(page.locator('#rail-open'));
+      if (phone) {
+        await press(page.locator('#rail-open'));
+        await press(page.getByRole('button', { name: 'Open topics in One-person team' }));
+      }
       await press(page.locator('#ol-pencil-tiles-one'));
       const openTopic = page.locator('#ol-new-topic-tiles-one');
       await openTopic.fill('My first note in this outcome');

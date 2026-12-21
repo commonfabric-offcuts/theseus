@@ -1187,6 +1187,8 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
     inline-size: 2.1rem;
     block-size: 2.1rem;
     min-block-size: 0;
+    padding: .25rem;
+    background-clip: content-box;
     opacity: 1;
     pointer-events: auto;
   }
