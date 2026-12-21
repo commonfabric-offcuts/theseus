@@ -496,9 +496,12 @@ pin and keeps its slot until restore. Inaccessible whispers disappear.
 `id` is the Notebook item ID. Other pins use the message ID. A picture
 also keeps `attachment_id` so two pictures on one message pin independently.
 
+Unnamed dossiers and covers use the first readable line of the opening card
+as their title. A table line uses the words from its cells.
+
 - Local dossier, cover and message rows include `root_id`, `title`, `dimmed`
   and `unread`. An opening card, its dossier and its cover can be pinned
-  independently on the same ID. Message rows use the card’s own excerpt as
+  independently on the same ID. Message rows use the card’s first readable line as
   the title and give `author_id`, `author_name` and `replies`. Their reply
   and unread counts include only visible descendants.
 - Local pictures give `root_id`, filename as `title`, `mime_type` and the

@@ -59,6 +59,31 @@ class TopicPinsCase(reader_fixture.ReaderCase):
             self.assertEqual([p["kind"] for p in self.pins()], remaining)
             self.committed(self.set_pin(root, remove))
 
+    def test_pins_use_the_first_readable_line_before_a_table(self):
+        root = self.post("> Old words\n\n![Picture](https://example.invalid/tide.png)\n"
+                         "**Check the harbor schedule.**\n\n| Tide | Time |\n| --- | --- |\n| High | Nine |")
+        for kind in ("message", "dossier", "cover"):
+            self.committed(self.set_pin(root, kind))
+        for _ in range(2):
+            self.assertEqual([(pin["kind"], pin["title"]) for pin in self.pins()],
+                             [(kind, "Check the harbor schedule.") for kind in ("message", "dossier", "cover")])
+
+    def test_table_first_pins_use_plain_cells_and_named_dossiers_keep_their_name(self):
+        root = self.post("| **Tide** | [Time](https://example.invalid/tide) |\n"
+                         "| :--- | ---: |\n| High | Nine |")
+        for kind in ("message", "dossier", "cover"):
+            self.committed(self.set_pin(root, kind))
+        self.assertEqual([pin["title"] for pin in self.pins()], ["Tide Time"] * 3)
+        self.committed(self.command("stack.name", {"name": "Harbor plan"}, target={"message_id": root},
+                                    expected={"name_revision": 0}))
+        self.assertEqual([pin["title"] for pin in self.pins()], ["Tide Time", "Harbor plan", "Harbor plan"])
+
+    def test_nonprose_pin_titles_use_the_existing_fallbacks(self):
+        root = self.post("> Quoted words\n\n![Picture](https://example.invalid/tide.png)")
+        for kind in ("message", "dossier", "cover"):
+            self.committed(self.set_pin(root, kind))
+        self.assertEqual([pin["title"] for pin in self.pins()], ["Message", "Untitled dossier", "Untitled dossier"])
+
     def test_opening_card_reply_counts_preserve_aside_and_reopening(self):
         root = self.post("Departure time")
         self.committed(self.set_pin(root, "message"))

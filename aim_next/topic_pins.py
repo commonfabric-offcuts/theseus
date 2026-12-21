@@ -320,7 +320,8 @@ class TopicPins:
             elif kind != "message" and source["name"]:
                 title = source["name"]
             else:
-                title = opening(source["excerpt"] or "")[0] or ("Message" if kind == "message" else "Untitled dossier")
+                title = opening(source["excerpt"] or "", first_line=True)[0]
+                title = title or ("Message" if kind == "message" else "Untitled dossier")
             summary = dict(pin, root_id=root, title=title,
                            dimmed=root_row["through_seq"] is not None and not counts[root]["reopened"],
                            unread=counts[mid]["unread"] if kind == "message" else unread[root]["unread"])
