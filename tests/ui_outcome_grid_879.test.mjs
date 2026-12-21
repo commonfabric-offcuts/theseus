@@ -253,7 +253,7 @@ test('879 width rules require the visible cards host created only by the outcome
   assert.equal(index.includes('outcome-topic-cards'), false, 'no static cards host on other routes');
   const creator = "cardsHost.className='outcome-topic-cards'";
   assert.equal(app.split(creator).length - 1, 1, 'one real cards-host creation site');
-  const start = app.indexOf('async function initializeOutcomePage(route) {');
+  const start = app.indexOf('async function initializeOutcomePage(');
   const end = app.indexOf('\nfunction pipelineSend(', start);
   assert.ok(start >= 0 && end > start);
   const page = app.slice(start, end);

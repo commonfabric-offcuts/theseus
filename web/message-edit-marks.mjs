@@ -1,6 +1,6 @@
 import { rangeOf } from './message-format.mjs';
 import { glyph } from './glyphs.mjs';
-import { commandLetter } from './writing-input.mjs';
+import { commandLetter, onMac } from './writing-input.mjs';
 import { markSelection, toggleMark } from './inline-marks.mjs';
 
 const commands = [
@@ -10,7 +10,7 @@ const commands = [
   {kind: 'code', name: 'Inline code', label: '</>', key: 'e', type: 'formatCode'},
 ];
 
-export function markTools({field, tools, node, control, mac}) {
+export function markTools({field, tools, node, control, mac, errorId = 'card-link-error', titles = true}) {
   const selection = () => markSelection(field.value, field.inlineRuns, field.selectionStart, field.selectionEnd);
   const locked = () => field.readOnly || field.composing;
   const buttons = new Map();
@@ -27,7 +27,7 @@ export function markTools({field, tools, node, control, mac}) {
   const cancel = control('Cancel', 'cancel-link');
   cancel.setAttribute('aria-label', 'Cancel link');
   const error = node('span', 'message-edit-link-error');
-  error.id = 'card-link-error';
+  error.id = errorId;
   address.setAttribute('aria-describedby', error.id);
   error.setAttribute('role', 'alert');
   // WebKit can blur to the card before dispatching a button's click.
@@ -147,7 +147,7 @@ export function markTools({field, tools, node, control, mac}) {
       const button = buttons.get(kind);
       button.setAttribute('aria-pressed', String(range.active.has(kind)));
       button.disabled = locked() || !range.can(kind);
-      button.title = button.disabled ? 'Select words first' : name + (mac ? ' ⌘' : ' Ctrl+') + key.toUpperCase();
+      if (titles) button.title = button.disabled ? 'Select words first' : name + (mac ? ' ⌘' : ' Ctrl+') + key.toUpperCase();
     }
   }
   field.addEventListener('keydown', event => {
@@ -164,4 +164,54 @@ export function markTools({field, tools, node, control, mac}) {
   });
   for (const type of ['select', 'compositionstart', 'compositionend']) field.addEventListener(type, paint);
   return {form, error, paint, dispose: () => close(false)};
+}
+
+// The card and Notebook use the same commands and selection semantics.
+// Saving and cancelling belong to the surface that owns the writing.
+export class RenderedTools {
+  constructor({field, node, control, doc, errorId, titles = true}) {
+    this.tools = node('div', 'message-edit-tools');
+    this.tools.setAttribute('role', 'group');
+    this.tools.setAttribute('aria-label', 'Edit tools');
+    const tool = (group, act, name, icon, action, shortcut = '') => {
+      const button = control('', act, 'stack-tool');
+      button.append(icon);
+      if (titles) button.title = shortcut ? name + ' ' + shortcut : name;
+      button.setAttribute('aria-label', name);
+      button.onmousedown = event => event.preventDefault();
+      button.onclick = () => {
+        field.focus({ preventScroll: true });
+        action();
+      };
+      group.append(button);
+      return button;
+    };
+    const mac = onMac();
+    const textTools = node('div', 'message-edit-text-tools');
+    const marks = node('div', 'message-edit-tool-group');
+    const history = node('div', 'message-edit-tool-group');
+    const blocks = node('div', 'message-edit-tool-group');
+    textTools.append(marks, history);
+    this.tools.append(textTools, blocks);
+    this.marks = markTools({field, tools: marks, node, control, mac, errorId, titles});
+    this.toolbar = node('div', 'message-edit-toolbar');
+    this.toolbar.append(this.tools, this.marks.form);
+    this.undo = tool(history, 'undo', 'Undo', glyph('undo', doc), field.undo, mac ? '⌘Z' : 'Ctrl+Z');
+    this.redo = tool(history, 'redo', 'Redo', glyph('undo', doc), field.redo, mac ? '⇧⌘Z' : 'Ctrl+Shift+Z');
+    this.blockTools = [
+      ['bullet', 'Bulleted list', '•'], ['numbered', 'Numbered list', '1.'],
+      ['checklist', 'Checklist', '☐'], ['quote', 'Quote', '❝'],
+    ].map(([act, name, mark]) => tool(blocks, act, name, node('span', 'message-edit-block-mark', mark),
+      () => field.toggleBlock(act)));
+  }
+}
+
+export function paintRenderedTools(field, tools) {
+  const editable = String(!field.readOnly);
+  if (field.contentEditable !== editable) field.contentEditable = editable;
+  for (const button of tools.blockTools) button.disabled = field.readOnly;
+  for (const button of field.querySelectorAll('.md-task-toggle')) button.disabled = field.readOnly;
+  tools.marks.paint();
+  tools.undo.disabled = field.readOnly || !field.canUndo;
+  tools.redo.disabled = field.readOnly || !field.canRedo;
 }
