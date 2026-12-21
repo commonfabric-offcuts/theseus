@@ -484,7 +484,8 @@ function recordOf(state, stack, level) {
     ? state.recordOpen.has(stack.id) : null;
 }
 
-const waitingForReader = (item, viewer) => item.question?.state === 'waiting' && item.question.waiting_on?.includes(viewer);
+const waitingForReader = (item, viewer) => item.question?.state === 'waiting' &&
+  item.question.waiting_on?.includes(viewer) && !item.withdrawal && !item.removal && !item.withheld;
 
 // A wait is a live fact, not a visit hold. A read ask stops forcing a
 // whole card as soon as this reader's part of the question is settled.
@@ -2286,9 +2287,9 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
       item.id === state.heldReply || state.writing.has(item.id) || state.on?.writingSource?.(item.id) || entry?.dataset.windowReference !== undefined ||
       item.yours?.note === true || item.acts?.starred === true;
   };
-  // Keep the archive decision independent of temporary waits. Otherwise
-  // answering an Ask would leave it in the live rows for the entire visit.
-  const waiting = item => folded?.whole.has(item.id) && waitingForReader(item, state.viewer);
+  // An Ask can be on the cover or arrive while the dossier is open.
+  // Its wait is temporary in either case, independent of the folded rows.
+  const waiting = item => item !== stack.head && waitingForReader(item, state.viewer);
   const ids = arrivals && foldReadOnArrival(stack, arrivals, {
     viewer: state.viewer, waiting, unread: item => state.headerUnread(item) ||
       arrivals.has(item.id) && !item.addressees?.length,
@@ -2345,8 +2346,7 @@ function moreWaitingLine(section, stack, covered, earlier, { state, doc, message
     try {
       if (!await earlier.loadWaiting([...missing], current) || !current()) return;
       const updated = drawnIndexes.get(state).get(stack.id)?.stack;
-      const targets = updated?.replies.filter(item => missing.has(item.id) &&
-        !item.removal && !item.withdrawal && waitingForReader(item, state.viewer));
+      const targets = updated?.replies.filter(item => missing.has(item.id) && waitingForReader(item, state.viewer));
       if (!targets?.length) return;
       setLevel(state, updated, 'open');
       for (const item of targets) state.peeked.add(item.id);

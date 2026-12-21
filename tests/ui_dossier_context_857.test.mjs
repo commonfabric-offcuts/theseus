@@ -504,6 +504,48 @@ test('1541 an arrival cannot archive a read ask waiting on this reader', () => {
   assert.equal(f.state.arrivalFolds.get('m1').ids.has('m2'), true);
 });
 
+for (const level of ['folded', 'open']) for (const outcome of ['answered', 'withdrawn']) {
+  test(`1541 an unread Ask ${outcome} after an arrival while ${level} returns to Record`, () => {
+    const covered = level === 'folded';
+    const wait = { ask_id: 'm2', actor_id: 'reader', text: 'Reserve the room?', options: [] };
+    const cover = { stands: 'Studio plans.', waiting: covered ? [wait] : [] };
+    const ask = message(2, 'm1', { intent: 'ask', question: waiting('reader') });
+    const next = message(5, 'm1', { author_id: 'another' });
+    const items = [message(1, null, { acts: { cover } }), ask, message(3, 'm1'), message(4, 'm1'), next];
+    const arrivals = new Set(), fresh = new Set(['m2']);
+    const f = fixture(items, ['m2'], {}, { headerUnread: item => fresh.has(item.id), arrivals });
+    f.messages.delete(next.id);
+    f.cards.get(next.id).remove();
+    f.state.levels.set('m1', level);
+    f.draw();
+    f.messages.set(next.id, next);
+    f.list.append(f.cards.get(next.id));
+    arrivals.add(next.id);
+    f.draw();
+    arrivals.clear();
+    fresh.clear();
+    f.read();
+    f.draw();
+    const check = visible => {
+      assert.equal(!f.cards.get(ask.id).hidden, visible, 'painted card');
+      assert.equal(drawn(f.list, ask.id), visible, 'keyboard visibility');
+      assert.equal(drawn(f.list, 'm4'), true, 'latest read reply by this author');
+    };
+    check(!covered);
+    if (covered) assert.equal(f.list.querySelectorAll('[data-question-source="m2"]').length, 1);
+    if (outcome === 'withdrawn') ask.withdrawal = { at_ms: 14 };
+    else ask.question = { state: 'answered', waiting_on: [] };
+    cover.waiting = [];
+    f.draw();
+    check(false);
+    for (const nextLevel of ['folded', 'open', 'folded']) {
+      setLevel(f.state, f.state.stacks[0], nextLevel);
+      f.draw();
+      check(false);
+    }
+  });
+}
+
 test('1541 an unread Ask leaves the same author’s latest read row in view on arrival', () => {
   const items = sample();
   items[3].question = waiting('reader');
