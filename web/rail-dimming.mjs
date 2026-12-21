@@ -40,9 +40,9 @@ export class RailDimming {
     this.paint();
   }
   target(target) {
-    const row = target?.closest?.(`a.ol-name[data-workspace-id], a.nav-item[data-topic-id], ${folderRow}`);
+    const row = target?.closest?.(`a.ol-name[data-workspace-id], button.ol-tile[data-workspace-id], a.nav-item[data-topic-id], ${folderRow}`);
     if (!row || !this.host.contains(row) || row.closest('[inert]')) return null;
-    const workspace = row.closest('.ol-outcome')?.dataset.workspaceId;
+    const workspace = row.classList.contains('ol-tile') ? row.dataset.workspaceId : row.closest('.ol-outcome')?.dataset.workspaceId;
     if (!valid(workspace)) return null;
     const folder = row.classList?.contains('ol-folder-name') ? folderId(row) : null;
     if (folder !== null && !valid(folder)) return null;
@@ -52,6 +52,9 @@ export class RailDimming {
     const target = this.target(event.target);
     if (!target || !this.enabled() || !this.choices.key) return;
     event.preventDefault(); event.stopPropagation();
+    // A tile drag captures its pointer. Pressing Option mid-drag must not
+    // turn the browser's trailing click into a second action.
+    if (target.row.classList.contains('ol-tile') && this.press?.row !== target.row) return;
     if (this.press?.row === target.row && this.press.done) return;
     if (this.press?.row === target.row) this.press.done = true;
     this.toggle(target.row,event.shiftKey);
@@ -81,9 +84,13 @@ export class RailDimming {
   paintRows() {
     if (!this.enabled() || !this.choices.key) return;
     const waiting = this.host.dataset.only === 'waiting';
+    const tiles = new Map();
+    for (const tile of this.host.querySelectorAll('button.ol-tile[data-workspace-id]')) tiles.set(tile.dataset.workspaceId, tile);
     for (const li of this.host.querySelectorAll('.ol-outcome')) {
       const workspace = li.dataset.workspaceId;
       li.dataset.dimmed = String(this.choices.dimmed(workspace) || waiting && !li.hasAttribute('data-waiting'));
+      const tile = tiles.get(workspace);
+      if (tile) tile.dataset.dimmed = li.dataset.dimmed;
       for (const row of li.querySelectorAll(`a.nav-item[data-topic-id], ${folderRow}`)) {
         if (row.classList?.contains('ol-folder-name')) {
           // The rollup exposes waits on closed folders. Waking one leaves the saved choice intact.
