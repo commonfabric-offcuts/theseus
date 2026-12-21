@@ -185,3 +185,36 @@ test('1562 a citation spanning multiple lines requires the entire rendered seque
   assert.equal(landing('Gate 3\nOn time today', passage), null);
   assert.equal(landing('Gate 3\nOn time\n\nGate **3**\nOn time', passage), null);
 });
+
+const flights = 'Departures\n\n| Gate | Seats |\n| --- | --- |\n| Gate 3 | 10 |';
+const rowCitation = body => passages.notebookCitation({ ...source, line_start: 5, line_end: 5 }, saved(body), unused);
+
+test('1562 a moved row keeps inline emphasis together but a digit moved between cells changes the row', async () => {
+  const row = await rowCitation(flights);
+  const moved = 'Today\n\n' + flights.replace('Gate 3', 'Gate **3**');
+  assert.equal(landing(moved, row, 4, true), moved.indexOf('| Gate **3**'));
+  assert.equal(landing(moved + '\n| Gate 3 | 10 |', row), null);
+  assert.equal(landing(flights.replace('Gate 3 | 10', 'Gate 31 | 0'), row), null);
+});
+
+test('1562 empty table cells keep their place in the cited row', async () => {
+  const body = 'Departures\n\n| Gate | Seats | Notes |\n| --- | --- | --- |\n| A | | B |';
+  const row = await rowCitation(body);
+  assert.equal(landing(body.replace('A | | B', 'B | | A'), row), null);
+  assert.equal(landing(body.replace('A | | B', 'A | B |'), row), null);
+});
+
+test('1562 a plain line and a row with the same joined text are different passages', async () => {
+  const row = await rowCitation(flights);
+  assert.equal(landing('Gate 310', row), null);
+  assert.equal(landing('["Gate 3","10"]', row), null);
+  const plain = await passages.notebookCitation({ ...source, line_end: 3 }, saved('Notes\n\nGate 310'), unused);
+  assert.equal(landing(flights, plain), null);
+});
+
+test('1562 list markers stay separate from the text of the cited item', async () => {
+  const line = await passages.notebookCitation({ ...source, line_end: 3 }, saved('Plan\n\n1. 23 tickets'), unused);
+  assert.equal(landing('Tomorrow\n\n1. **23** tickets', line), '1. **23** tickets');
+  assert.equal(landing('1.23 tickets', line), null);
+  assert.equal(landing('2. 23 tickets', line), null);
+});

@@ -4,7 +4,7 @@ import { cardTextValue } from './notebook-card-text.mjs';
 import { detailRanges } from './card-details.mjs';
 import { FeedPassages } from './feed-passages.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
-import { drawnText, drawnRevision, formatNodes, rangeOf, sourcePosition } from './message-format.mjs';
+import { drawnText, drawnRevision, formatNodes, rangeOf, sourcePosition, sourceSpan } from './message-format.mjs';
 import { copyText } from './message-menu.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 
@@ -99,8 +99,6 @@ export async function notebookCitation(anchor, current, read) {
 function renderedLines(doc, text) {
   // Use the same formatter on both revisions. The live editor substitutes
   // checkbox buttons for task marks and adds caret stops on blank lines.
-  const host = doc.createElement('div');
-  for (const node of formatNodes(text, { doc })) host.append(node);
   const lines = [];
   let start = 0;
   for (const br of text.matchAll(lineBreak)) {
@@ -108,21 +106,37 @@ function renderedLines(doc, text) {
     start = br.index + br[0].length;
   }
   lines.push({ start, end: text.length, words: '' });
-  const walker = doc.createTreeWalker(host, 4);
   let line = 0;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+  function lineAt(at) {
+    while (line + 1 < lines.length && at >= lines[line + 1].start) line++;
+    return lines[line];
+  }
+  function visit(node) {
+    if (node.tagName === 'TR') {
+      // Inline marks can split a cell's words. Only the cell boundaries matter,
+      // including cells with no text nodes at all.
+      lineAt(sourceSpan(node).start).cells = Array.from(node.childNodes, cell => cell.textContent);
+      return;
+    }
+    if (node.classList?.contains('md-marker')) {
+      // In a numbered list, "1. 23" must not match a plain "1.23".
+      lineAt(sourceSpan(node).start).marker = node.textContent;
+      return;
+    }
+    if (node.nodeType !== 3) {
+      for (const child of node.childNodes) visit(child);
+      return;
+    }
     let offset = 0;
     for (const part of node.data.split(lineBreak)) {
       if (part) {
         const at = sourcePosition(node, offset, false, false);
-        if (at !== null) {
-          while (line + 1 < lines.length && at >= lines[line + 1].start) line++;
-          lines[line].words += part;
-        }
+        if (at !== null) lineAt(at).words += part;
       }
       offset += part.length + 1; // The Text editor has normalized CRLF to LF.
     }
   }
+  for (const node of formatNodes(text, { doc })) visit(node);
   return lines;
 }
 
@@ -137,9 +151,12 @@ export function citationRange(field, passage, revision) {
   // meaning. After edits a raw match and a formatted copy count as two.
   const doc = field.ownerDocument, from = passage.page === undefined ? 0 : start;
   const cited = renderedLines(doc, page).filter(line => line.start >= from && line.end <= from + text.length);
-  const join = lines => lines.map(line => line.words).join('\n');
+  if (!cited.some(line => line.cells ? line.cells.some(cell => cell.trim()) : line.words.trim())) return null;
+  // Keep rows, list items and plain lines distinct even when the line itself
+  // contains JSON. Only the separators are unescaped newlines.
+  const join = lines => lines.map(({ cells, marker, words }) =>
+    JSON.stringify(cells ?? (marker ? { marker, words } : words))).join('\n');
   const words = join(cited);
-  if (!words.trim()) return null;
   const current = renderedLines(doc, field.value);
   const shown = '\n' + join(current) + '\n', needle = '\n' + words + '\n';
   const at = shown.indexOf(needle);

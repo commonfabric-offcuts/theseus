@@ -29,9 +29,9 @@ async function editorMatches(page, served) {
   const result = await page.evaluate(async paths => {
     const { renderedInput } = await import(paths['rendered-input.mjs'].url);
     const { citationRange, notebookCitation } = await import(paths['notebook-passages.mjs'].url);
-    const match = async (old, current, count = 1) => {
+    const match = async (old, current, count = 1, first = 1) => {
       const ref = 'pier', revision = 1;
-      const passage = await notebookCitation({ ref, revision, line_start: 1, line_end: count },
+      const passage = await notebookCitation({ ref, revision, line_start: first, line_end: first + count - 1 },
         { source_ref: { kind: 'memory', id: ref, revision }, body: old });
       const field = renderedInput(document.createElement('div'), { body: 'New plans\n\n' + current });
       try {
@@ -41,17 +41,24 @@ async function editorMatches(page, served) {
     };
     const task = '- [ ] Check the west pier.', done = '- [x] Check the west pier.';
     const lines = 'First line\n   \nFinal line';
+    const table = 'Departures\n\n| Gate | Seats |\n| --- | --- |\n| Gate 3 | 10 |';
     return {
       moved: await match(task, task),
       bold: await match(done, '- [x] Check the **west** pier.'),
       changed: await match(task, done),
       spaced: await match(lines, lines, 3),
+      movedRow: await match(table, table.replace('Gate 3', 'Gate **3**'), 1, 5),
+      changedRow: await match(table, table.replace('Gate 3 | 10', 'Gate 31 | 0'), 1, 5),
+      plain: await match(table, 'Gate 310', 1, 5),
     };
   }, served);
   assert.deepEqual(result.moved, { text: 'Check the west pier.', checked: 'false' });
   assert.deepEqual(result.bold, { text: 'Check the west pier.', checked: 'true' });
   assert.deepEqual(result.changed, { text: null, checked: 'true' });
   assert.match(result.spaced.text, /^First line\s+Final line$/);
+  assert.equal(result.movedRow.text, 'Gate 310');
+  assert.equal(result.changedRow.text, null);
+  assert.equal(result.plain.text, null);
   return result;
 }
 
