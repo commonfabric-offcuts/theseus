@@ -56,6 +56,7 @@ async function check({ origin, topic, session }, width, look) {
       legend: group.querySelector('.rail-hotkey-guide')?.textContent,
     }));
     assert.deepEqual(data.lists, [KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS]);
+    assert.ok(await dialog.locator('#keyboard-shortcuts > .rail-hotkey-guide:last-child').count());
     assert.match(data.legend, /Option \+ number/);
     assert.ok(data.overflow <= 1);
   }
@@ -132,7 +133,7 @@ async function check({ origin, topic, session }, width, look) {
       await close();
       return;
     }
-    assert.equal(await rail.locator('#instance-label, #outline-keys, .ol-keys').count(), 0);
+    assert.equal(await rail.locator('span#instance-label, #outline-keys, .ol-keys').count(), 0);
     result.stack = await position(true);
     const chosen = await strip.locator('.ol-tile[aria-pressed=true] > span').boundingBox();
     assert.ok(chosen.y + chosen.height + 2 <= result.stack.rect.top, JSON.stringify(chosen));
@@ -148,6 +149,7 @@ async function check({ origin, topic, session }, width, look) {
       await verifyLists();
       if (!i) await shot('shortcuts');
       await close();
+      await page.waitForFunction(() => document.activeElement.matches('.guide-open'));
     }
     if (!phone) {
       for (const tile of [account, guide, settings]) {

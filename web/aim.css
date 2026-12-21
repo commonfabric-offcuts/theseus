@@ -2865,3 +2865,13 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 .outside-invite-muted, .outside-invite small { color: var(--muted); }
 .outside-invite p:empty { display: none; }
 .outside-invite-key { user-select: all; overflow-wrap: anywhere; padding: .65rem; background: var(--paper); }
+
+/* The profile groups account and guide in the phone row. In the
+   monogram stack each control occupies a separate line. */
+.rail-foot{display:flex}
+.rail-profile{display:contents}
+#outline[data-single]:not([hidden])~.rail-foot{display:flex;flex-direction:column;}
+@media(max-width:760px),(pointer:coarse){
+  #rail:not(:has(>#outline[data-single]:not([hidden])))>.rail-foot{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem;row-gap:.3rem}.rail-foot>.rail-profile{display:flex;gap:.8rem}
+  #outline[data-single]:not([hidden])~.rail-foot>.rail-profile{display:contents}
+}

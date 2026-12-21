@@ -25,6 +25,7 @@ export function showAccountName(host, name) {
 }
 
 export function personAccount(host, person, viewer, signOut, grants) {
+  host.ontoggle = null;
   host.open = false;
   host.hidden = false;
   host.innerHTML = `<summary class="rail-tile"><span class="person-initial" aria-hidden="true"></span></summary>

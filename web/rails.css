@@ -712,7 +712,7 @@ html body .message-menu-list.dock-join-menu{z-index:96}
    can overhang the strip without being clipped by its scrollport. */
 .rail-foot {
   --tile-size:28px;
-  display:flex;align-items:center;gap:.6rem;
+  align-items:center;gap:.6rem;
   min-width:0;padding:.55rem .45rem calc(.7rem + env(safe-area-inset-bottom));
   box-shadow:0 -1px color-mix(in srgb,var(--ink) 12%,transparent)
 }
@@ -750,7 +750,7 @@ html body .message-menu-list.dock-join-menu{z-index:96}
    second column full height. For a short tree auto margin fills the gap. */
 #rail>#outline[data-single]:not([hidden]) { margin-bottom:calc(-1 * var(--tile-stack)) }
 #rail>#outline[data-single]:not([hidden])~.rail-foot {
-  width:var(--ol-strip-width);margin-left:-.2rem;flex-direction:column;
+  width:var(--ol-strip-width);margin-left:-.2rem;
   gap:var(--tile-gap);padding:.6rem 0 var(--tile-pad)
 }
 .rail-foot .rail-tile {

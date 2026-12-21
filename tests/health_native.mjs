@@ -268,7 +268,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
       ['390', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }], ['laptop', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }]];
     // Read the Settings tile's order and its position at the visible edge of the rail.
     const placed = p => p.evaluate(`(()=>{const a=document.getElementById('settings-open'),foot=a.parentElement,rail=document.getElementById('rail'),shown=e=>e.getClientRects().length>0;
-      return {inRail:foot.parentElement===rail,last:foot.lastElementChild===a,afterGuide:Boolean(foot.querySelector('#person-account + .guide-open + #settings-open')),
+      return {inRail:foot.parentElement===rail,last:foot.lastElementChild===a,afterGuide:Boolean(foot.querySelector('.rail-profile > .person-account + .guide-open') && a.previousElementSibling.matches('.rail-profile')),
         anchored:Math.abs(foot.getBoundingClientRect().bottom-rail.getBoundingClientRect().bottom)<2,order:[...rail.children].filter(shown).map(e=>e.id||e.classList[0])}})()`);
     await control({ method: 'health', action: 'fail', count: 3, reason: 'deadline' });
     const seen = [];

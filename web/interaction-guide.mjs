@@ -44,21 +44,27 @@ export class InteractionGuide {
       const dt = doc.createElement('dt'), dd = doc.createElement('dd');
       dt.textContent = term; dd.textContent = words; list.append(dt, dd);
     }
-    const link = doc.createElement('button');
-    link.type = 'button';
-    link.className = 'guide-shortcuts';
-    link.textContent = 'Keyboard shortcuts';
-    link.setAttribute('aria-haspopup', 'dialog');
-    link.setAttribute('aria-controls', 'settings-dialog');
-    link.onclick = () => { dialog.close(); this.shortcuts(); };
-    dialog.append(header, link, list);
+    dialog.append(header);
+    if (this.shortcuts) {
+      const link = doc.createElement('button');
+      link.type = 'button';
+      link.className = 'guide-shortcuts';
+      link.textContent = 'Keyboard shortcuts';
+      link.setAttribute('aria-haspopup', 'dialog');
+      link.setAttribute('aria-controls', 'settings-dialog');
+      link.onclick = () => { dialog.close(); this.shortcuts(this.opener); };
+      dialog.append(link);
+    }
+    dialog.append(list);
     closeOnOutsideClick(dialog, () => dialog.close(), doc.defaultView);
     doc.body.append(dialog);
     return dialog;
   }
-  open() {
+  open(from = this.doc.activeElement) {
     this.dialog ??= this.build();
-    if (!this.dialog.open) this.dialog.showModal();
+    if (this.dialog.open) return;
+    this.opener = from && from !== this.doc.body ? from : this.button;
+    this.dialog.showModal();
   }
   // Keep the guide between the account and Settings across in-place moves.
   // One the page before drew, put back with the rail's foot by a move in place
@@ -74,7 +80,7 @@ export class InteractionGuide {
     face.textContent = '?';
     button.append(face);
     button.setAttribute('aria-label', 'How Theseus answers the pointer, keys and taps');
-    button.onclick = () => this.open();
+    button.onclick = () => this.open(button);
     if (there) there.replaceWith(button); else label.after(button);
   }
 }

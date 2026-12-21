@@ -28,6 +28,8 @@ test('the live Option-number legend follows assignments into Settings and surviv
   assert.ok(legend().includes('3 — ' + hotkeys.choices.values[0].label));
   group = doc.createElement('section');
   hotkeys.paint();
+  showShortcuts(doc, group);
+  assert.equal(group.children.at(-1), group.querySelector('.rail-hotkey-guide'));
   assert.match(legend(), /3 — /);
   hotkeys.assign(rows[0], null);
   assert.doesNotMatch(legend(), /3 — /);

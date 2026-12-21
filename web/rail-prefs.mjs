@@ -122,12 +122,14 @@ function searchResults(doc, groups, query, jump) {
 }
 
 export function showShortcuts(doc, group) {
+  // The retained rail can paint its assignments before the new dialog mounts.
+  const legend = group.querySelector('.rail-hotkey-guide');
   const lists = [[null, KEY_WORDS], ['In the messages', MESSAGE_KEY_WORDS], ['In Dossiers', DOSSIER_RAIL_KEY_WORDS]];
   for (const [title, rows] of lists) {
     if (title) {
       const heading = doc.createElement('h3');
       heading.textContent = title;
-      group.append(heading);
+      group.insertBefore(heading, legend);
     }
     const list = doc.createElement('dl');
     for (const [keys, words] of rows) {
@@ -136,7 +138,7 @@ export function showShortcuts(doc, group) {
       description.textContent = words;
       list.append(term, description);
     }
-    group.append(list);
+    group.insertBefore(list, legend);
   }
 }
 
@@ -346,7 +348,7 @@ export function railPrefs(doc) {
 
   return {
     showing: name => visiblePage() === name,
-    openShortcuts: () => open(doc.activeElement, null, 'Keyboard shortcuts'),
+    openShortcuts: from => open(from ?? start, null, 'Keyboard shortcuts'),
     refreshSearch() { if (panel.open && search.value.trim()) render(); },
     signedOut() {
       const link = panel.querySelector('#settings-people');
