@@ -227,6 +227,14 @@ function creationButton(doc, { id, className, label }, glyph) {
   button.append(glyph);
   return button;
 }
+// Saving a move in a flat list must not copy completion order into saved
+// ranks. toSave retains previously placed Done topics as it does unloaded rows.
+function placedTopics(box) {
+  const links = [...box.querySelectorAll('a[data-topic-id]')];
+  return [...new Set(links.filter(link => link.parentElement?.dataset?.topicGroup !== 'done')
+    .map(link => link.dataset.topicId))];
+}
+
 // A topic row's title, without its count and the words read out for it.
 function rowTitle(link) {
   const copy = link.cloneNode(true);
@@ -365,6 +373,7 @@ export class OutlineRail {
     this.handover = null;
     this.folderDrag?.clear();
     this.single?.cancelGestures();
+    this.monogramChoice = null;
     this.folderSelection?.begin();
     this.host.hidden = !feed || !this.started;
     this.dossiers.begin();
@@ -1145,11 +1154,40 @@ export class OutlineRail {
       this.reload(Object.assign(new Set(['topics']), { topicWorkspaces: this.following.ids, sidebar: true }));
     }
   }
-  pressMonogram(id, mode) {
-    const previous = this.single.open;
-    if (!this.single.select(id, mode)) return;
+  async pressMonogram(id, mode) {
+    const strip = this.single;
+    let move = null;
+    if (mode === 'only') {
+      ++this.badgeChoice;
+      const outcome = this.outcomes.get(id);
+      if (!outcome || !strip.order.includes(id)) return;
+      if (!this.onOutcomePage(outcome)) {
+        // Another plain press may queue while the first move is waiting for
+        // its final guard. The selection it sees is still provisional. Only
+        // the newest move can restore the choice from before the first one.
+        const prior = this.monogramChoice;
+        move = this.monogramChoice = { strip, undo: prior?.strip === strip ? prior.undo : null };
+        const restore = () => {
+          if (this.monogramChoice !== move || this.single !== strip || this.sessionFenced()) return false;
+          this.monogramChoice = null;
+          move.undo?.();
+          return true;
+        };
+        const moved = await this.open(this.conversationTarget(outcome), outcome.item.title, restore);
+        if (!moved) { restore(); return; }
+        if (this.monogramChoice !== move || this.single !== strip) return;
+        if (!move.undo) {
+          const selection = strip.rememberSelection(), filter = this.filter;
+          move.undo = () => { selection(); this.setFilter(filter); };
+        }
+      }
+    }
+    const previous = strip.open;
+    if (!strip.select(id, mode)) return;
+    // A rail-only choice takes precedence only when the strip accepted it.
+    if (!move) this.monogramChoice = null;
     this.setFilter(null);
-    for (const shown of this.single.open) {
+    for (const shown of strip.open) {
       if (!previous.has(shown)) this.loadOpened(this.outcomes.get(shown));
     }
   }
@@ -1354,8 +1392,8 @@ export class OutlineRail {
     const id = this.conversationTopicId(row.outcome);
     if (id) panes.write?.({kind:'topic', id}, row.outcome.item.title);
   }
-  // The active list holds both kinds of row. Closed topic groups have their
-  // own visible siblings, but use the order for the same Core level.
+  // The active list holds both kinds of row. Archived topics use the same
+  // saved order among their visible siblings. Done follows completion time.
   orderGroup(outcome, el) {
     const node = el.matches('.ol-folder-name') ? el.closest('.ol-folder') : el;
     const host = node.parentElement, parent = host?.closest('.ol-folder')?.dataset.folderId;
@@ -1416,6 +1454,10 @@ export class OutlineRail {
   // holds it in its outcome. The row keeps the focus; a screen reader hears
   // where it went.
   reorder(row, delta) {
+    if (row.el.parentElement?.dataset?.topicGroup === 'done') {
+      this.tree.say('Done topics are sorted by completion time.');
+      return;
+    }
     if (row.folder && this.folderMoves.waitingForProjection(row.outcome)) {
       this.tree.say('Wait for the folder move to finish.');
       return;
@@ -1450,9 +1492,7 @@ export class OutlineRail {
       }
       scope = scopeOf(row.outcome.id);
       // The list the row is drawn in: the page's own under the outcome being read, else the outline's.
-      const box = row.outcome.own;
-      const links = [...box.querySelectorAll('a[data-topic-id]')];
-      shown = [...new Set(links.map(link => link.dataset.topicId))];
+      shown = placedTopics(row.outcome.own);
       visible = new Set([...row.el.parentElement.children].filter(link => link.dataset.topicId && link.getClientRects().length).map(link => link.dataset.topicId));
       title = rowTitle(row.el) || 'The topic';
       id = row.el.dataset.topicId;
@@ -1496,7 +1536,7 @@ export class OutlineRail {
     rest.splice(at + Number(!beforeAnchor), 0, ...kept);
     if (rest.every((id, index) => id === group[index])) return;
     const loaded = root ? this.placeableOutcomes().map(li => li.dataset.workspaceId) : level ? [...level.rows.keys()] :
-      [...new Set([...outcome.own.querySelectorAll('a[data-topic-id]')].map(link => link.dataset.topicId))];
+      placedTopics(outcome.own);
     const groupIds = new Set(group);
     if (root) {
       const current = loaded.filter(id => groupIds.has(id));
@@ -2263,8 +2303,8 @@ export class OutlineRail {
       outcome.li.toggleAttribute('data-waiting', showActivity ? waitingIn(item) > 0 : unfollowed && count(item.uncovered_waiting) > 0);
       if (outcome.topics.hidden !== !open) outcome.topics.hidden = !open;
       outcome.disclosure.setAttribute('aria-expanded', String(open));
-      outcome.disclosure.disabled = Boolean(this.single);
-      outcome.disclosure.setAttribute('aria-label', this.single ? `Topics in ${item.title}` : `${open ? 'Fold' : 'Open'} topics in ${item.title}`);
+      outcome.disclosure.hidden = Boolean(this.single);
+      outcome.disclosure.setAttribute('aria-label', `${open ? 'Fold' : 'Open'} topics in ${item.title}`);
       // The same outline owner keeps these rows between topic and outcome pages.
       if (outcome.own.hidden) outcome.own.hidden = false;
       const topicLabel = `Topics in ${item.title}`;

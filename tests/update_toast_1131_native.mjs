@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
 import { performance } from 'node:perf_hooks';
 import { fixtureControl } from './fixture_control.mjs';
-import { RELEASES_TOPIC } from '../web/release-toasts.mjs';
 
 const [output, engine, widthText = '1280', look = 'black', only] = process.argv.slice(2);
 const width = Number(widthText), phone = width <= 760;
@@ -235,14 +234,11 @@ try {
       } else assert.equal(await writing.inputValue(), words);
       if (seconds === 70) {
         const copy = notice.locator('.connection-copy');
-        assert.equal(await copy.isVisible(), width >= 420);
-        if (width >= 420) assert.equal((await copy.innerText()).trim(), phone ? 'Updated.' : 'Theseus is updated.');
+        assert.ok(await copy.isVisible());
+        assert.equal((await copy.innerText()).trim(), phone ? 'Updated.' : 'Theseus is updated.');
         assert.equal(await page.locator('#updates-status').isVisible(), false, 'the update message is the only one');
-        const changedLink = notice.getByRole('link', { name: width < 420 ? 'Updated. What changed' : 'What changed', exact: true });
-        assert.ok(await changedLink.isVisible());
-        const changed = new URL(await changedLink.getAttribute('href'), origin);
-        assert.equal(changed.searchParams.get('topic'), RELEASES_TOPIC);
-        assert.equal(changed.searchParams.has('message'), false, 'this fixture has no verified release receipt for the new build');
+        assert.equal(await notice.locator('a').count(), 0);
+        assert.ok(await notice.getByRole('button', { name: 'Dismiss update notice' }).isVisible());
         const reload = notice.getByRole('button', { name: 'Reload', exact: true });
         assert.ok(await reload.isVisible());
         await page.screenshot({ path: join(output, name + '-updated.png') });

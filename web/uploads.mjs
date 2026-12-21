@@ -1,4 +1,5 @@
 import { waitForRead } from './api.mjs';
+import { rememberCarrier, mediaCarrier } from './knowledge-draft.mjs';
 import { pngPicture, shownSize } from './card-picture-layout.mjs';
 import { currentImages, fileAttachmentType, imageBarrier, imageTypes, pair, samePin, readableUploads } from './upload-state.mjs';
 const copy = structuredClone;
@@ -108,13 +109,40 @@ export class Uploads {
     const l = this.registry.bootstrap.limits;
     if (!file.name || new TextEncoder().encode(file.name).length > l.media_name_utf8_bytes) throw Error('The image name is too long or empty.');
     if (file.size > (imageTypes.has(file.type) ? l.image_bytes : l.media_file_bytes)) throw Error('This file exceeds the attachment size limit.');
-    const selected = this.current();
-    const size = e => e.file?.size ?? e.ready_descriptor?.size_bytes;
-    if (selected.some(e => !Number.isInteger(size(e)))) throw Error('Check or remove the retained attachment before adding an image.');
-    if (selected.length >= l.attachment_count || selected.reduce((n, e) => n + size(e), file.size) > l.attachment_bytes) throw Error('The selected attachments exceed the count or combined size limit.');
+    this.checkCapacity(file.size);
     const retained = (this.editor.uploadState?.entries ?? []).filter(e => e.bytes_ref || ['memory-only', 'capturing'].includes(e.bytes_state));
     if (retained.length >= l.attachment_count || retained.reduce((n, e) => n + (e.file?.size ?? 0), file.size) > l.attachment_bytes) throw Error('Local image storage is full for this reply. Open Check recovery to inspect or discard retained files.');
     if (!samePin(this.session.authority, this.registry.runtime.current) || this.editor.authorityRecovery) throw Error('Review the runtime change before adding an image.');
+  }
+  checkCapacity(bytes) {
+    const selected = this.current(), l = this.registry.bootstrap.limits;
+    const size = e => e.file?.size ?? e.ready_descriptor?.size_bytes;
+    if (selected.some(e => !Number.isInteger(size(e)))) throw Error('Check or remove the retained attachment before adding an image.');
+    if (selected.length >= l.attachment_count || selected.reduce((n, e) => n + size(e), bytes) > l.attachment_bytes) throw Error('The selected attachments exceed the count or combined size limit.');
+  }
+  async reuse(presentation, id, source, current) {
+    const editor = this.editor;
+    if (editor.draft.attachments.some(ref => ref.id === id)) return;
+    // Check the original message, including when someone else posted it.
+    // Reserve this cycle until the read settles so Send cannot race it.
+    const token = this.reserve(presentation);
+    let descriptor;
+    try {
+      descriptor = await this.readRetained({ id }, { readClass: 'foreground' }, source);
+    } catch (error) {
+      this.cancel(token);
+      throw error;
+    }
+    this.takeReservation(token, 'Choose the file again in the current draft.');
+    if (!current() || imageBarrier(editor) || !samePin(this.session.authority, this.registry.runtime.current))
+      throw Error('Review the current draft before adding this file.');
+    if (!descriptor) throw Error('This file is unavailable.');
+    this.checkCapacity(descriptor.size_bytes);
+    editor.edit({ attachments: [...editor.draft.attachments, { id }] });
+    rememberCarrier(editor, id, source);
+    this.useVerifiedRetained(new Map([[id, descriptor]]));
+    editor.passiveImages = false;
+    editor.uploadState.revision++;
   }
   async add(file, { start = true, fromFilePicker = false } = {}) {
     this.admit(file);
@@ -190,7 +218,8 @@ export class Uploads {
     if (held) return held;
     if (e.bytes_ref && e.bytes_state === 'durable') return (await this.bytes(e)).blob;
     if (!d) return null;
-    const media = await this.api.media(this.editor.context.instanceId, { id: d.media_id, name: d.name, content_type: d.content_type, size_bytes: d.size_bytes, sha256: d.sha256, inline: d.inline });
+    const media = await this.api.media(this.editor.context.instanceId, { id: d.media_id, name: d.name, content_type: d.content_type, size_bytes: d.size_bytes, sha256: d.sha256, inline: d.inline },
+      e.carrier);
     return media.inline ? media.blob : null;
   }
   // A submitted A owns its frozen links even after the editor starts B.
@@ -459,13 +488,19 @@ export class Uploads {
       e.bytes_ref = null; e.bytes_state = 'released'; e.discarded = true; e.version++; this.editor.uploadState.revision++; this.notify();
     });
   }
-  importRetained() {
+  importRetained(restored = null) {
     if (this.editor.uploadOpaque || !this.editor.draft.attachments.length) return;
     if (!this.editor.uploadState) this.editor.passiveImages = true;
     const state = this.initialize();
     for (const ref of this.editor.draft.attachments) {
       if (this.current().some(e => e.association?.media_id === ref.id || e.retained_ref?.id === ref.id)) continue;
+      // Keep the readable message on this selection. A submission can be
+      // previewed or retried long after its draft slot has been reused.
+      const original = restored && this.submissionEntry(restored, ref);
+      if (original?.carrier) rememberCarrier(this.editor, ref.id, original.carrier);
+      const carrier = mediaCarrier(this.editor, ref.id);
       state.entries.push({ selection_id: crypto.randomUUID(), origin: 'retained-ref', retained_ref: copy(ref),
+        ...(carrier ? { carrier } : {}),
         binding: { instance_id: this.editor.context.instanceId, actor_id: this.editor.context.actor, editor_key: this.editor.key,
           source_ref: copy(this.editor.sourceRef), topic_id: this.editor.context.topicId, captured_cycle_id: this.editor.clientCycleId, authority: pair(this.session.authority) },
         owner: { kind: 'cycle', id: this.editor.clientCycleId }, selected: true, version: 1, bytes_ref: null, bytes_state: 'released', attempts: [],
@@ -477,8 +512,8 @@ export class Uploads {
     this.importRetained();
     for (const e of this.current().filter(e => e.origin === 'retained-ref' && !e.ready_descriptor && !e.local_error)) await this.checkRetained(e, { passive: true, readOptions });
   }
-  async readRetained(ref, readOptions) {
-    const result = await this.api.view('media', { media_id: ref.id }, readOptions);
+  async readRetained(ref, readOptions, source = mediaCarrier(this.editor, ref.id)) {
+    const result = await this.api.view('media', { media_id: ref.id, ...(source ? { source_ref: source } : {}) }, readOptions);
     if (result?.instance_id !== this.editor.context.instanceId || result.media_id !== ref.id ||
         result.state !== 'ready' || result.media_revision !== 2 || typeof result.name !== 'string' ||
         typeof result.content_type !== 'string' || !Number.isInteger(result.size_bytes) || result.size_bytes < 1 ||
@@ -502,7 +537,7 @@ export class Uploads {
   async checkRetained(e, { passive = false, readOptions } = {}) {
     const version = e.version;
     let result;
-    try { result = await this.readRetained(e.retained_ref, readOptions); }
+    try { result = await this.readRetained(e.retained_ref, readOptions, e.carrier); }
     catch (error) { if (!passive) throw error; }
     const accept = () => {
       if (this.selected(e) && e.version === version) this.acceptRetained(e, result);
@@ -513,9 +548,10 @@ export class Uploads {
   }
   async validateCorrection(item) {
     for (const ref of item.snapshot.attachments) {
-      const result = await this.api.view('media', { media_id: ref.id });
-      const retained = this.editor.uploadState?.entries.find(e => e.ready_descriptor?.media_id === ref.id)?.ready_descriptor;
-      const expected = retained ?? ref;
+      const entry = this.submissionEntry(item, ref) ??
+        this.editor.uploadState?.entries.find(e => e.ready_descriptor?.media_id === ref.id);
+      const result = await this.api.view('media', { media_id: ref.id, ...(entry?.carrier ? { source_ref: entry.carrier } : {}) });
+      const expected = entry?.ready_descriptor ?? ref;
       if (result?.instance_id !== this.editor.context.instanceId || result.media_id !== ref.id || result.state !== 'ready' || result.media_revision !== 2 ||
           Object.entries(expected).some(([k, v]) => k !== 'id' && result[k] !== v)) throw Error('An image in the earlier reply is unavailable or changed. It has not been omitted.');
     }
