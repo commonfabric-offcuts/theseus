@@ -31,7 +31,8 @@ function measure() {
   const title = document.querySelector('#topic-title'), count = document.querySelector('#open-dossiers-count');
   return {
     title: rect(title), count: rect(count), pencil: rect(document.querySelector('#topic-title-rename')),
-    titleLines: lines(title), countLines: lines(count), row: rect(title.closest('.title-row')),
+    titleLines: lines(title), countLines: rect(count) ? lines(count) : [], row: rect(title.closest('.title-row')),
+    lineHeight: parseFloat(getComputedStyle(title).lineHeight),
     clamp: getComputedStyle(title).webkitLineClamp, overflow: document.documentElement.scrollWidth - innerWidth,
   };
 }
@@ -41,6 +42,15 @@ function check(layout, long, key) {
   assert.equal(layout.overflow, 0, key);
   assert.equal(layout.clamp, '2', key);
   assert.equal(titleLines.length, long ? 2 : 1, key);
+  if (!before) {
+    assert.ok(title.height <= Math.max(44, titleLines.length * layout.lineHeight) + 1, key + ' title bounds');
+    assert.ok(row.height <= Math.max(title.height, 44) + 28, key + ' extra height below title');
+    if (pencil) {
+      assert.ok(pencil.left >= (count || title).right && pencil.left - (count || title).right < 16, key);
+      assert.ok(Math.abs((pencil.top + pencil.bottom) / 2 - titleLines.at(-1)) < 12, key + ' pencil alignment');
+    }
+  }
+  if (!count) return;
   assert.equal(countLines.length, 1, key);
   assert.ok(count.left >= title.right && count.left - title.right <= 12, key);
   const offset = Math.abs(countLines[0] - titleLines.at(-1));
@@ -49,11 +59,6 @@ function check(layout, long, key) {
     return;
   }
   assert.ok(offset < 8, key + ' count must align with the last visible line, offset ' + offset);
-  assert.ok(row.height <= Math.max(title.height, count.height) + 28, key + ' extra height below title');
-  if (pencil) {
-    assert.ok(pencil.left >= count.right && pencil.left - count.right < 16, key);
-    assert.ok(pencil.top <= title.bottom && pencil.bottom >= title.top, key);
-  }
 }
 
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -74,7 +79,7 @@ try {
       target: {}, args: { id, title: words, team: [agent], coordinator: agent },
       expected: { authority: { authority_id, authority_epoch } } });
     assert.equal(result.status, 'committed');
-    for (const width of [390, 1440]) for (const look of ['black', 'paper']) for (const surface of ['topic', 'conversation']) {
+    for (const width of [390, 600, 1440]) for (const look of ['black', 'paper']) for (const surface of ['topic', 'conversation']) {
       const phone = width === 390, topic = surface === 'topic';
       const key = [engine, width, look, surface, id].join('-');
       const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 920 },
@@ -93,6 +98,7 @@ try {
           await page.evaluate(() => window.scrollTo(0, 0));
           assert.equal(await title.textContent(), words);
           const layout = await page.evaluate(measure);
+          if (phone && topic) assert.ok(layout.title.height >= 44, 'preserve the title touch target');
           await page.screenshot({ path: join(output, key + '-' + state + '.png') });
           cases.push({ key, state, layout });
           check(layout, long, key);
@@ -100,13 +106,30 @@ try {
         };
         if (!phone && topic) await title.hover();
         const initial = await sample('reading');
+        assert.ok(initial.count, key);
+        // A count of zero still renders (0). Exercise the separate state used
+        // while the count is pending, and restore the live button for input.
+        await count.evaluate(node => { node.hidden = true; });
+        const hidden = await sample('pending');
+        assert.equal(hidden.count, null, key);
+        await count.evaluate(node => { node.hidden = false; });
+        if (topic && width === 600) {
+          await title.focus();
+          await page.keyboard.press('Tab');
+          await page.keyboard.press('Shift+Tab');
+          assert.ok(await title.evaluate(node => node.matches(':focus-visible')), key);
+          await sample('focus');
+        }
         const menu = page.locator('#outcome-menu');
         if (topic || await menu.isVisible()) {
           if (!topic) {
             await menu.click();
             await page.locator('[role=menu] [data-menu-key=rename]').click();
           } else if (phone) await title.tap();
-          else await page.locator('#topic-title-rename').click();
+          else {
+            await title.hover();
+            await page.locator('#topic-title-rename').click();
+          }
           const field = page.locator('#topic-title-edit input');
           assert.equal(await field.inputValue(), words);
           await field.press('Escape');

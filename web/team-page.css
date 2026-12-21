@@ -1091,7 +1091,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   -webkit-line-clamp: 2;
   max-inline-size: calc(100% - 5.25rem);
   overflow: clip;
-  vertical-align: baseline;
+  vertical-align: bottom;
 }
 .topic-header[data-topic-header-layout] .topic-title-area:has(> #topic-title:not([hidden]) + .open-dossiers-count:not([hidden])) {
   display: grid;
@@ -1101,9 +1101,13 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
      clamped box to the count instead. The pencil still shares its baseline. */
   > #topic-title { min-inline-size: 0; max-inline-size: 100%; align-self: end; }
   @media (max-width: 760px), (pointer: coarse) {
-    /* Match the 44px count target to the final 30px line. Borders keep the
-       target tappable without exposing another line inside the clamp. */
-    > #topic-title { border-block: solid transparent; border-block-width: 2px 12px; }
+    /* Leave room below the text for the 44px count without enlarging the
+       title's focus ring. A one-line touch title also has a 44px minimum. */
+    > #topic-title {
+      margin-block-end: 12px;
+      -webkit-box-pack: end;
+      align-content: end;
+    }
   }
   > .operator-writing-button { grid-column: 1 / -1; justify-self: start; margin-block-start: max(.45rem, 16px); }
 }
