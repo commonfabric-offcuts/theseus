@@ -79,7 +79,7 @@ import { captureArchivedNew } from './archive-new.mjs';
 import { resolveTopicLink, topicLinkNeedsLookup } from './topic-link-route.mjs';
 import { answerDismissalArgs, openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { readBuildUnread } from './things-rail.mjs';
-import { readTopicList, readOutcomeUnread, pencilTarget, TopicPages, WorkspacePages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, topicAgentsTarget, topicWikiTarget, isKnowledgeRoute, followPlainLink, paintChanged, changedSince, writingImagesAttached, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
+import { readTopicList, readOutcomeUnread, pencilTarget, TopicPages, WorkspacePages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, isBareOutcome, outcomeConversationId, topicTarget, topicAgentsTarget, topicWikiTarget, isKnowledgeRoute, followPlainLink, paintChanged, changedSince, writingImagesAttached, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
 import { ImagePage } from './image-page.mjs';
 import { OnboardingPrompt } from './onboarding.mjs';
 import { OutcomeRail } from './outcomes.mjs';
@@ -6045,8 +6045,12 @@ function paintHeader(current) {
         phoneTopicWaits = waiting;
         paintPhoneForYou();
       } });
-  const menu = $('topic-menu');
-  menu.hidden = current.kind === 'conversation' || topicUnavailable; menu.dataset.topicId = current.id;
+  const conversation = current.kind === 'conversation';
+  $('topic-menu').hidden = conversation || topicUnavailable;
+  $('outcome-menu').hidden = !conversation || topicUnavailable;
+  const menu = $(conversation ? 'outcome-menu' : 'topic-menu');
+  if (conversation) menu.dataset.workspaceId = current.workspace_id;
+  else menu.dataset.topicId = current.id;
   menu.onclick = () => {
     if (!retired && !topicUnavailable && shell.handles?.route?.kind === 'topic' && shell.handles.route.id === current.id) panes.outline?.menus.open(menu);
   };
@@ -10182,7 +10186,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     clearPendingSends($('messages')); dropCardDocuments(); dropCardImages($('messages'));
     $('topic-title').textContent = 'Topic unavailable'; $('topic-description').textContent = '';
     // No settings for a topic the reader cannot see.
-    $('topic-menu').hidden = true; settings?.close(false);
+    $('topic-menu').hidden = $('outcome-menu').hidden = true; settings?.close(false);
     paintMarks();
     // The rails hide what they show of it too.
     shell.topicChanged();
@@ -11057,9 +11061,21 @@ async function initialize() {
       shell.rename(route, location.hash);
     }
   }
+  // Only a bare outcome link needs the end state. Its workspace view also
+  // contains the standing topic, so the active case still takes one lookup.
+  let outcomeTopicId = null, firstWorkspace = null;
+  if (isBareOutcome(route)) {
+    firstWorkspace = { seq: live?.seq, read: api.view('workspace', { workspace_id: route.id }, { readClass: 'foreground' }) };
+    // Leave any refusal with the outcome page's usual error and recovery UI.
+    const answer = await firstWorkspace.read.catch(() => null);
+    if (retired) return;
+    if (answer?.workspace && !answer.error)
+      outcomeTopicId = outcomeConversationId(validate(answer).workspace, route.id);
+    if (outcomeTopicId) route = { kind: 'conversation', id: route.id };
+  }
   if (!['topic', 'conversation'].includes(route.kind)) {
     void refreshDirectory();
-    await initializeOutcomePage(route);
+    await initializeOutcomePage(route, firstWorkspace);
     if(['root','workspace'].includes(route.kind))run(()=>initializeUnfinished(route));
     return;
   }
@@ -11130,7 +11146,7 @@ async function initialize() {
     if (!menuArrival && !openingPeopleLink) shell.rename(route, location.hash);
   }
   if (route.kind === 'conversation') {
-    const found = validate(await api.view('conversation', { workspace_id: route.id })).conversation;
+    const found = outcomeTopicId ?? validate(await api.view('conversation', { workspace_id: route.id })).conversation?.topic_id;
     if (retired) return;
     if (!found) {
       route = { kind: 'workspace', id: route.id };
@@ -11141,7 +11157,7 @@ async function initialize() {
       run(() => initializeUnfinished(route));
       return;
     }
-    topicId = found.topic_id;
+    topicId = found;
     route = { kind: 'topic', id: topicId };
     if (!teamAgentArrival) shell.rename(route, location.hash);
   }
@@ -12744,6 +12760,7 @@ function composeFromTopic(target, opener) {
 
 function readyRails(workspaceId, handles = {}, options = {}) {
   shell.ready({ api, bootstrap, live, beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
+    openRailDrawer: () => shell.drawer?.open(),
     followingChanged: () => { attention?.refresh(); forYouWindow?.refresh(0); },
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
@@ -13456,7 +13473,7 @@ function initializeOutcomeNavigation(current=null,painted=()=>{},homeRows=false)
     // The home's "Archived (N)" rows: their owner brings one back from its row (item 404).
     reader:bootstrap.actor,bringBack:homeRows?item=>sendEnd(pipelineSend,item.id,'open',item.version):null});
 }
-async function initializeOutcomePage(route) {
+async function initializeOutcomePage(route, firstWorkspace = null) {
   // There is no topic, implicit composer or source in a selection-only view.
   if(route.kind==='create')return initializeCreationPage(route);
   if(route.kind==='opening')return initializeOpeningPage(route);
@@ -13470,10 +13487,10 @@ async function initializeOutcomePage(route) {
   if(route.kind==='cards')return initializeDeckPage(route);
   if(route.kind==='image')return initializeImagePage(route);
   if(!['root','workspace'].includes(route.kind))throw Error('This opening link is not available yet. Open Outcomes to choose a place.');
-  // A Notebook page's link opens the page in place once the outcome's lists are
-  // up; the address then names the outcome alone, as a message's link does.
+  // Consume the Notebook link once. Back must return to its host page,
+  // whereas a bare outcome URL would now open Conversation.
   const shown=route.page?{id:route.page,revision:route.revision??null}:null;
-  if(shown){route={kind:'workspace',id:route.id};shell.rename(route,location.hash);}
+  if(shown){route={kind:'workspace',id:route.id,legacy:'1'};shell.rename(route,location.hash);}
   status('');
   drawFeed(false,'topic-pending','inline-composer');
   $('outcome-page').hidden=false;
@@ -13646,7 +13663,15 @@ async function initializeOutcomePage(route) {
       const rails = changes.notify(dirty, outlineReturn); rails.catch(() => {});
       let workspace = onboarding.workspace;
       try {
-        if (dirty.has('workspace')) workspace = checkedView(await api.view('workspace',{workspace_id:route.id},{readClass:'foreground'}),bootstrap.instance_id).workspace;
+        if (dirty.has('workspace')) {
+          // Do not reuse a routing read across a commit or a scoped baseline
+          // taken after it. All later refreshes must read the current workspace.
+          const initial = firstWorkspace;
+          firstWorkspace = null;
+          const read = initial && !changes.enabled && initial.seq === live?.seq
+            ? initial.read : api.view('workspace', { workspace_id: route.id }, { readClass: 'foreground' });
+          workspace = checkedView(await read, bootstrap.instance_id).workspace;
+        }
       }
       catch(error) {
         if(serial!==refreshSerial||retired)return;

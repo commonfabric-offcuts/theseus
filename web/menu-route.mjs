@@ -40,6 +40,11 @@ export function menuRouteRead(url) {
 export function consumeMenuRoute(route, win = window) {
   const url = new URL(win.location.href), current = menuRouteRead(url);
   if (!route.act || current.act !== route.act || current.choice !== route.choice) return false;
+  if (route.kind === 'workspace') {
+    // Keep the outcome page in history without replaying its menu action.
+    if (url.searchParams.get('workspace') !== route.id || [...url.searchParams].length !== 1) return false;
+    url.searchParams.set('legacy', '1');
+  }
   url.hash = ''; win.history.replaceState(win.history.state, '', url.href);
   return true;
 }

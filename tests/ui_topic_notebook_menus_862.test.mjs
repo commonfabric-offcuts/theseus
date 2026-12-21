@@ -347,12 +347,24 @@ const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 function appFunction(start,end,env,name) { const text=app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));return new Function(...Object.keys(env),text+';return '+name)(...Object.values(env)); }
 test('862 actual topic title click uses the rail owner and refuses stale or unavailable routes', () => {
   const f=fixture('topic'), title=f.doc.createElement('button'), opened=[], shell={handles:{route:{kind:'topic',id:'t'}}};
-  const env={$:()=>title,views:null,forYouWindow:null,bootstrap:f.handles.bootstrap,topicState:{says:true},visibleWaitTotal,paintTopicHeader(){},panes:{outline:{menus:{open:row=>opened.push(row)}}},shell,retired:false,topicUnavailable:false};
+  const outcome = f.doc.createElement('button');
+  const env={$:id=>id==='outcome-menu'?outcome:title,views:null,forYouWindow:null,bootstrap:f.handles.bootstrap,topicState:{says:true},visibleWaitTotal,paintTopicHeader(){},panes:{outline:{menus:{open:row=>opened.push(row)}}},shell,retired:false,topicUnavailable:false};
   const paint=extra=>appFunction('function askRevision(id)', '// Messages sent before times', {displayActor:id=>id,...env,...extra},'paintHeader');
   paint()(f.record.topic);title.onclick();assert.equal(opened.length,1);assert.equal(opened[0],title);assert.equal(title.hidden,false);assert.equal(title.dataset.topicId,'t');
   shell.handles.route.id='other';title.onclick();assert.equal(opened.length,1);
   paint({topicUnavailable:true})(f.record.topic);assert.equal(title.hidden,true);title.onclick();assert.equal(opened.length,1);
-  paint()({...f.record.topic,kind:'conversation'});assert.equal(title.hidden,true);
+  assert.equal(outcome.hidden, true);
+  const conversation = { ...f.record.topic, kind: 'conversation', workspace_id: 'w' };
+  paint()(conversation);
+  assert.equal(title.hidden, true);
+  assert.equal(outcome.hidden, false);
+  assert.equal(outcome.dataset.workspaceId, 'w');
+  outcome.onclick(); assert.equal(opened.length, 1, 'a stale Conversation cannot open a menu');
+  shell.handles.route.id = 't';
+  outcome.onclick(); assert.equal(opened[1], outcome);
+  paint({topicUnavailable: true})(conversation);
+  assert.equal(outcome.hidden, true);
+  outcome.onclick(); assert.equal(opened.length, 2);
 });
 test('862 actual loaded topic menu invokes TopicStatePanel and existing settings, preserving permissions', async () => {
   const f=fixture('topic'), calls=[], panel={topic:f.record.topic,says:true,controls:{managed:{}},tap:(...args)=>calls.push([args[0],args[1](),args[2]]),renaming:value=>calls.push(['rename',value])};

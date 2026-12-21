@@ -1699,6 +1699,31 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .notebook-draft-note{min-height:2.75rem;padding:0 .8rem;border-radius:.5rem}
 .draft-mark{border-radius:999px;margin-left:.4rem;padding:0 .4rem;font-size:.72rem;line-height:1.35;vertical-align:.08em}
 .notebook-text-panel{min-width:0}.notebook-text{width:100%;min-height:55dvh;resize:vertical;font:inherit;line-height:1.6}
+.notebook-rendered{
+  width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere;color:inherit;
+  -webkit-user-select:text;user-select:text;caret-color:var(--accent)
+}
+.notebook-rendered[contenteditable=true]{cursor:text}
+.notebook-rendered>.md-block~.md-block{text-indent:0}
+.notebook-text.notebook-rendered{
+  border:1px solid var(--line);border-radius:.6rem;padding:1rem;background:var(--panel);
+  min-height:clamp(11rem,30dvh,21rem);max-height:60dvh;overflow:auto;scrollbar-gutter:stable;resize:none
+}
+.notebook-text.notebook-rendered:focus{outline:2px solid var(--accent);outline-offset:2px}
+.notebook-text-panel{flex-direction:column}
+.notebook-editor-bar:not([hidden]){
+  grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;
+  padding-block:.6rem .15rem;min-width:0;max-width:100%
+}
+.notebook-editor-bar .message-edit-toolbar{max-width:100%}
+.notebook-editor-actions{display:flex;align-items:center;gap:.55rem;margin-inline-start:auto}
+.notebook-editor-bar .message-edit-link-error{width:100%}
+.notebook-editor-actions button{min-height:1.9rem;padding:0 .75rem;font-size:.8rem;font-weight:600;border-radius:.45rem}
+.notebook-editor-actions [data-act=done]{background:var(--accent);color:var(--on-accent);border-color:transparent}
+@media(max-width:760px),(pointer:coarse){
+  .notebook-editor-actions .message-edit-shortcut{display:none}
+  .notebook-editor-actions button,.notebook-editor-bar .message-edit-link button{min-height:44px}
+}
 .notebook-conflict{padding:1rem;border:1px solid var(--accent);border-radius:.8rem}
 .notebook-conflict h2{font-size:1rem}.notebook-conflict button{margin:.5rem .5rem 0 0}
 .notebook-latest{white-space:pre-wrap;overflow-wrap:anywhere;max-height:18rem;overflow:auto;font:inherit;padding:.75rem;background:var(--soft)}
@@ -1756,7 +1781,7 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
 .notebook-sheet-page>*{flex:none}
 .notebook-sheet-page>.deck-bar{padding:.55rem 0 .35rem}
 .notebook-sheet-page>.notebook-text-panel:not([hidden]){flex:1 1 auto;display:flex;min-height:10rem;padding-top:.75rem}
-.notebook-sheet-page .notebook-text{flex:1;min-height:0;height:auto;resize:none}
+.notebook-sheet-page .notebook-text{flex:1;min-height:0;height:auto;max-height:none;resize:none}
 .notebook-sheet-page>.notebook-images:has(.notebook-image-rows:empty){display:none}
 /* Docked Cards have their own black ground in Bookends. */
 .notebook-docked .notebook-sheet-page:has(>.deck-cards:not([hidden])){--paper:#000;--panel:#111;--ink:#fff;--muted:#b8c4c0;--line:#64756e;--accent:#86d4b7;--soft:#253c33;background:var(--paper);color:var(--ink)}
@@ -1771,7 +1796,7 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
      Only these minima win the cascade; the controls keep their own layout. */
   .notebook-sheet :is(button,input,textarea,select,a[href],summary,[role=button],[role=link],[tabindex]){min-width:2.75rem!important;min-height:2.75rem!important}
   /* Keep the larger minima already owned by writing and image controls. */
-  .notebook-sheet textarea.deck-editor{min-height:max(2.75rem,var(--kept,0px))!important}
+  .notebook-sheet .deck-editor{min-height:max(2.75rem,var(--kept,0px))!important}
   .notebook-sheet textarea.deck-ask-field{min-height:5rem!important}
   .notebook-sheet .deck-image>.image-thumb{min-width:3rem!important;min-height:3rem!important}
   @media(pointer:coarse){.notebook-sheet button.image-option{min-height:3rem!important}}
@@ -1832,14 +1857,14 @@ textarea.message-edit-field:focus-visible{outline:none}
 .message-edit-text-tools{flex-wrap:wrap;max-width:100%}
 .message-edit-tools .stack-tool{color:inherit}
 .message-edit-block-mark{font:650 .95rem/1 ui-sans-serif,system-ui,sans-serif}
-.message-edit-field .md-task-toggle{
+:is(.message-edit-field,.notebook-rendered) .md-task-toggle{
   align-self:start;display:grid;place-items:center;padding:0;border:0;border-radius:.3rem;
   min-block-size:0;block-size:1lh;
   background:transparent;color:inherit;font:inherit;cursor:pointer
 }
-.message-edit-field .md-task-toggle:hover{background:var(--soft)}
-.message-edit-field .md-task-toggle:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
-.message-edit-field .md-task-toggle:disabled{cursor:default}
+:is(.message-edit-field,.notebook-rendered) .md-task-toggle:hover{background:var(--soft)}
+:is(.message-edit-field,.notebook-rendered) .md-task-toggle:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+:is(.message-edit-field,.notebook-rendered) .md-task-toggle:disabled{cursor:default}
 .message-edit-tools [data-act=em]{font-style:italic}
 .message-edit-tools [data-act=code]{font-size:.88rem}
 .message-edit-tools :is([data-act=link],[data-act=undo],[data-act=bullet]){border-inline-start:1px solid var(--line)}
@@ -1909,8 +1934,8 @@ textarea.message-edit-field:focus-visible{outline:none}
 @media(max-width:760px),(pointer:coarse){
   .message-edit-tools .stack-tool,.message-edit-in-card .message-edit-actions button,
   .message-edit-in-card .message-edit-link button,
-  .message-edit-field .md-task-toggle{min-height:44px;min-width:44px}
-  .message-edit-field .md-task:has(>.md-task-toggle)>.md-item-words{padding-block:max(0px,calc((44px - 1lh) / 2))}
+  :is(.message-edit-field,.notebook-rendered) .md-task-toggle{min-height:44px;min-width:44px}
+  :is(.message-edit-field,.notebook-rendered) .md-task:has(>.md-task-toggle)>.md-item-words{padding-block:max(0px,calc((44px - 1lh) / 2))}
 }
 @media(pointer:coarse){
   .message-edit button{min-height:44px}

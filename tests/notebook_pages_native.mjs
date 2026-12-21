@@ -863,7 +863,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     await until(() => p.evaluate("!document.querySelector('#page-here').hidden && Boolean(document.querySelector('#page-here .page-here-body'))"), 'the page opens in place');
     assert.deepEqual(await p.evaluate(`({title:document.querySelector('#page-here h2').textContent,revision:document.querySelector('#page-here .muted').textContent,
       body:document.querySelector('#page-here .page-here-body').textContent,at:location.search,edit:document.querySelector('#page-here .page-here-cards')?.textContent??null})`),
-      { title: 'Linked plan', revision: 'Notebook · revision 1', body: 'Ship on Friday.\nDan reviews the notes.\n', at: '?workspace=w1', edit: 'Edit page' },
+      { title: 'Linked plan', revision: 'Notebook · revision 1', body: 'Ship on Friday.\nDan reviews the notes.\n', at: '?workspace=w1&legacy=1', edit: 'Edit page' },
       'in place, a page its reader may write offers Edit page, and a revision not marked is not named a draft');
     assert.deepEqual(p.errors, []);
     await p.close();

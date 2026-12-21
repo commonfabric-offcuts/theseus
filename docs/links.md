@@ -195,6 +195,21 @@ reader (item 613): a press on a topic row's unread count goes there, in place
 refused as incomplete or ambiguous. A topic with nothing unread opens as it
 always does.
 
+## An outcome's link
+
+`?workspace=W` opens the outcome's Conversation and replaces the address with
+`?topic=T` for its standing topic. An archived or completed outcome opens
+on its old page so its owner can bring it back. An outcome created before
+Conversations existed also opens there until it has a Conversation.
+
+The last choice in the Conversation header's ⋯ menu, **Legacy outcome page ›**,
+opens `?workspace=W&legacy=1` in place. Back returns to the Conversation.
+Links to a person, Notebook page, tool or opening keep their own destination.
+After an outcome rename or onboarding link opens its control, the address
+becomes `?workspace=W&legacy=1`. Back returns to the host page without
+opening the control again. Pressing the outcome name in the rail from a
+person link or the old page opens the active Conversation.
+
 ## A Notebook page's link
 
 A Notebook page has a link of the same family, naming its Notebook's place
@@ -206,8 +221,9 @@ and the page, and, for one revision, that revision:
   P of the outcome's Notebook open in place below its lists, as its row
   opens it there.
 
-Once it is open the address names the topic or the outcome alone, as a
-message's link does. As it stands is read through the `memory_current` view
+Once the page opens, the address becomes `?topic=T` or
+`?workspace=W&legacy=1` so that Back returns to the same host page.
+As it stands is read through the `memory_current` view
 ([notebook-pages.md](notebook-pages.md#core)); a revision that does not exist,
 or a page the reader may not read, is refused and nothing of it is shown. A
 page and a message are never named together, and a revision only with its
