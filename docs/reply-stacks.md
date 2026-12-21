@@ -370,10 +370,12 @@ The window holds the original card, replies to that card, and replies to
 the reader's own messages already in the window. Other replies stay as
 full cards in the dossier. One-line rows open the exact card in its window.
 The message menu, correction editor, reply composer, and read marking use
-their usual owners. The footer holds the message's thumbs-up and its Reply
-button. Reply focuses the inline composer and the two buttons return after
-sending or closing it. Earlier replies remains above them when more can
-load. A folded window counts newly arrived replies without reading them.
+their usual owners. The feed's Reply button stays hidden while the card is
+in a message, dossier or cover window. The footer holds the message's
+thumbs-up and its round Reply arrow. Reply focuses the inline composer
+and the two buttons return after sending or closing it. Earlier replies
+remains above them when more can load.
+A folded window counts newly arrived replies without reading them.
 The popped message shows its full words in the window's scrolling body.
 Bringing back a scroll-in-place card restores its feed height and scroll
 position. A long card can count as seen as it crosses the body's midpoint.
@@ -470,7 +472,7 @@ and reopens. Fold all and Open all change the visit alone.
 ## Personal pins in a topic or Conversation
 
 A signed-in person can pin a dossier, its cover, an opening card or reply,
-a picture, or a Notebook page to the top of a topic or an outcome’s
+a picture, a Notebook page or a wiki page to the top of a topic or an outcome’s
 Conversation. Each reader has a separate list for each feed. Pinning and
 unpinning leave stars, feed order, unread counts and other readers’ pins
 alone. They never answer a Conversation item or change who can answer it,
@@ -488,6 +490,7 @@ access to the source topic, even when the target is gone.
 | `message` | `{topic_id, message_id}` | Opening card or reply |
 | `picture` | `{topic_id, message_id, attachment_id}` | Available inline picture on the opening or a reply |
 | `page` | `{topic_id, item_id}` | Readable page in this topic’s Notebook or its outcome’s Notebook |
+| `wiki_page` | `{topic_id, page_id}` | Current wiki page in the feed’s outcome |
 
 Core keeps the ordered list in metadata under `topic_pins.v1:` followed by
 the JSON pair of reader and topic IDs. All kinds share 50 slots. Before
@@ -495,9 +498,10 @@ returning `PIN_LIMIT`, Core reclaims slots for lost targets. Trash hides a
 pin and keeps its slot until restore. Inaccessible whispers disappear.
 
 `topic_pins {topic_id}` returns `topic_id`, `pins` in insertion order and
-`has_trashed_pins`. Each pin has `kind`, `id` and `pinned_ms`. A page’s
-`id` is the Notebook item ID. Other pins use the message ID. A picture
-also keeps `attachment_id` so two pictures on one message pin independently.
+`has_trashed_pins`. Each pin has `kind`, `id` and `pinned_ms`. A Notebook pin
+uses the item ID and a wiki pin uses the wiki page ID (`kp-…`). All other
+pins use the message ID. A picture also keeps `attachment_id` so two pictures
+on one message pin independently.
 
 Unnamed dossiers and covers use the first readable line of the opening card
 as their title. A table line uses the words from its cells.
@@ -514,12 +518,21 @@ as their title. A table line uses the words from its cells.
 - Moved messages give `moved` and a `destination` with id, workspace_id
   and title when readable, otherwise null. Moved pictures appear only
   for a readable destination and carry no picture content.
-- Pages give the current Notebook title preview in `title` (up to 512 characters,
-  with `title_cut` for longer titles),
+- Notebook pages give the current title preview in `title` (up to 512
+  characters, with `title_cut` for longer titles),
   the first 160 characters in `excerpt`, the revision’s `edited_ms`, `revision`,
   `scope_kind` (`topic` or `workspace`) and `scope_id`. A move within the
   two eligible scopes follows the page. Deleted pages, pages moved out
   of scope and pages the reader cannot read disappear.
+- Wiki pages give the current name in `title` (up to 512 characters), `title_cut`,
+  the kind label in `page_kind` and the page’s original topic in `page_topic_id`.
+  For a readable hero picture, `photo` carries the `attachment` and the
+  `source_ref` of the current Notes revision in this outcome. Otherwise
+  `photo` is null. The summary omits the excerpt. The panel reads the page
+  when opened. The outcome owner and members can pin a page from any wiki
+  in that outcome. Topic-only guests cannot pin or see wiki pages. Retired,
+  missing and unreadable pages disappear and their slots can be reclaimed.
+  A Notebook page linked to a wiki still uses the `page` kind.
 
 The page requests one summary after the reply box is ready. **Pin to top**
 and **Unpin** lead the picture and Notebook page menus in a topic.
@@ -733,29 +746,32 @@ their acts.
   - Open (↓): the first message and the replies kept in view, with closed
     runs of read replies in between (Open dossier layout, below).
 
-  A stack whose replies are all read shows its latest reply and the reader's
-  starred replies when folded. A quiet agent dossier (below, 359) still begins as its header
-  alone. If it has new replies, those replies show whole with the latest
-  reply, and the chevron stays closed. Its first step opens it to latest
-  plus unread, and only ⌘Z right after takes it back there. A stack left at its header that is no longer
-  agents' alone (a reply to the person arrived, say) shows latest plus
-  unread (`levelOf`).
+  Under a closed chevron, every new reply and every Ask still waiting on
+  this reader shows whole, oldest first. A question already shown on the
+  cover stays there, with no duplicate reply. This also applies under a cover,
+  under a quiet agent header and in the center dossier. A personal fold
+  stays saved and applies again when the reply no longer needs to show whole.
+  A read Ask stops qualifying when this reader answers or the sender withdraws
+  it, even if another reader still needs to answer.
 
-  New replies show whole under a folded dossier’s header. Reading them
-  clears their New and the header count. Replies that were unread or starred
-  when drawn stay in view while being
-  read or unstarred, so reading them or taking a star off them, here or on
-  another device, does not make them vanish under the reader: the keys and
-  the light stay on such a reply. Explicitly changing state, or coming back
-  to the page with a stack off screen, lets go of that snapshot.
+  Reading a new reply clears New and the header count. For a reply without a
+  pending Ask for this reader, the view holds its place for the visit. The
+  same holds for a star taken off here or on another device. The keys and
+  the light stay on the reply. Changing the stack's state explicitly or
+  returning to the page with the stack off screen releases those holds.
+
+  In the feed without a cover, the latest reply stays at the bottom. A quiet
+  dossier starts at its header alone and shows the latest reply alongside
+  any new or waiting replies. The chevron stays closed. With a cover, the
+  closed Record sits below the whole replies and previews the newest entry
+  still hidden. When all entries show, only the Record label is needed.
   A newer reply replaces the previous latest if that previous reply was
   already read and not starred. The reader's starred replies remain visible
   in their chronological places in latest plus unread, including after a
   reload; once the star is off, an older read reply hides again at the next
   change of the stack's state, on coming back, or after a reload.
-  This uses that reader's existing acts, never another reader's stars. Read asks do not
-  add an exception. An agent-only dossier's explicit header-only state is
-  unchanged; opening it to latest plus unread applies the same star rule.
+  This uses that reader's existing acts, never another reader's stars.
+  Opening an agent-only dossier to latest plus unread applies the same star rule.
   Coming back also returns off-screen fully open stacks to the partial view.
 
   During the fold-after-send trial, a confirmed reply from an open dossier
@@ -1160,10 +1176,10 @@ words gives its left edge at least 12 pixels of clearance. The page checks
 that clearance again when the byline changes or the header resizes.
 
 On the topic page, the first and latest cards shown whole in a dossier have
-no reading height cap. A long end card reads its full source when it comes
-into view. This includes the newest reply if it stays visible in a folded
-dossier. When a new reply takes the latest slot, the former latest card
-returns to its usual reading height.
+no reading height cap. The same applies to new and waiting replies kept whole
+under a closed chevron. A long card reads its full source when it comes into
+view. A former latest card returns to its usual reading height unless it
+still qualifies for the full view.
 
 The bar over a lit message shows Reply as its glyph, named Reply (Return).
 The bottom reaction row has Show all when the card cuts the message off,

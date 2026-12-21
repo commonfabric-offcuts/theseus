@@ -32,7 +32,8 @@ function lineEndAt(value, at) {
 // surface without an Editor, as the cards page's box is, gives none, and its
 // field alone holds what is written.
 export class WritingInput {
-  constructor({field,editor=null,admits=()=>true,readOnly=()=>false,beforeEdit=()=>{},changed=()=>{},members=null,mentions=()=>true,broadcast=null,mac=onMac()}) {
+  constructor({field,editor=null,admits=()=>true,readOnly=()=>false,beforeEdit=()=>{},changed=()=>{},members=null,mentions=()=>true,broadcast=null,mac=onMac(),
+    fieldWords=current=>current.draft.body, draftBody=(_current,words)=>words}) {
     Object.assign(this,{field,currentEditor:editor??(()=>null),editorless:!editor,admits,surfaceReadOnly:readOnly,beforeEdit,changed,mac});
     field.setReadOnlyCheck?.(() => this.readOnly());
     // Each line move as the field's Undo has it: Undo of a move puts the
@@ -48,8 +49,8 @@ export class WritingInput {
     if(!editor)return;
     field.addEventListener('input',event=>{
       const current=this.currentEditor();
-      if(this.readOnly()) { if(current)field.value=current.draft.body;this.mentions?.close();return; }
-      this.beforeEdit();current.edit({body:field.value,caret:this.caret()});
+      if(this.readOnly()) { if(current)field.value=fieldWords(current);this.mentions?.close();return; }
+      this.beforeEdit();current.edit({body:draftBody(current,field.value),caret:this.caret()});
       if(!event?.isComposing)this.mentions?.update();
       this.changed(current);
     });

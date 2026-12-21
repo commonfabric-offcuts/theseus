@@ -193,7 +193,7 @@ import { parseDeck } from './deck.mjs';
 import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
 import { readerSteps } from './stack-order.mjs';
-import { headerClick, refreshFoldCue, dossierHandle, preparedDossierOf } from './reply-stacks.mjs';
+import { headerClick, refreshFoldCue, dossierHandle, preparedDossierOf, wholeFoldedReplies } from './reply-stacks.mjs';
 import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
@@ -1437,10 +1437,11 @@ function paintDossierEnds(center = null) {
   const messages = feedMessages();
   if (!feed.hidden) for (const section of center ? [center] : state.sections.values()) {
     if (section.hidden || preparedDossierOf(section) || !section.isConnected) continue;
-    for (const id of [section.dataset.fullFirst, section.dataset.fullLatest]) {
+    const replies = wholeFoldedReplies(section);
+    for (const id of [section.dataset.fullFirst, section.dataset.fullLatest, ...(replies ?? [])]) {
       if (!id || messageWindows?.isMoved(id) || state.folded.has(id) || state.earlierRows.has(id) || !drawn(feed, id)) continue;
       const item = messages.get(id), entry = messageEntries.get(id);
-      if (entry && item && !item.acts?.folded) full.set(cardIn(entry), item);
+      if (entry && item && (!item.acts?.folded || replies?.has(id))) full.set(cardIn(entry), item);
     }
   }
   cardScroll.dossierEnds(full);
@@ -5126,7 +5127,11 @@ function feedOf() {
     readCoverRevision: args => readRecordCover('dossier_cover_revision', args),
     earlierReplies: root => {
       const cursor = views?.dossierPaging?.replies.get(root);
-      if (cursor) return { cursor, load: () => run(() => loadDossierMembers(root, cursor)) };
+      if (cursor) return {
+        cursor, waiting: views.dossierPaging.waitingAsks?.get(root),
+        load: () => run(() => loadDossierMembers(root, cursor)),
+        loadWaiting: (ids, current) => run(() => loadDossierMembers(root, null, ids, current)),
+      };
     },
     landArchive: (id, loaded) => {
       panes.things?.leave();
@@ -8687,7 +8692,7 @@ function validDossierCounts(answer, topicId) {
     throw Error('The dossier counts could not be confirmed.');
   return counts;
 }
-function paintDossierCounts(answer, paging, updateAnswers = true) {
+function paintDossierCounts(answer, paging, updateAnswers = true, repaintWaits = false) {
   const counts = validDossierCounts(answer, paging.topicId);
   if (answer.commit_seq < paging.countAt) return;
   paging.countAt = answer.commit_seq;
@@ -8697,12 +8702,12 @@ function paintDossierCounts(answer, paging, updateAnswers = true) {
     paging.answerCount = counts.answer_count ?? 0;
     if (topic && topicAnswerCount !== paging.answerCount) paintHeader(topic);
   }
-  paintAgentAttention(counts, paging, answer.commit_seq);
+  paintAgentAttention(counts, paging, answer.commit_seq, repaintWaits);
   openDossiers?.setCount(counts.open_dossiers ?? counts.open, answer.commit_seq);
   stackFeed?.shelf?.setDossierCount(counts.archived);
   paintWindowGaps();
 }
-function paintAgentAttention(counts, paging, commit) {
+function paintAgentAttention(counts, paging, commit, repaintWaits = true) {
   if (!counts?.unread_by_author || !counts?.waiting_by_author || commit < (paging.agentAttentionAt ?? -1)) return;
   const previous = paging.agentAttention;
   counts = retainWaitingRoots(previous, counts, commit === paging.agentAttentionAt);
@@ -8718,6 +8723,21 @@ function paintAgentAttention(counts, paging, commit) {
   const answerAdvanced = commit > (paging.agentAttentionAt ?? -1) && hasLocalWaitCountFeedback(document);
   paging.agentAttentionAt = commit;
   paging.agentAttention = counts;
+  // The optional count projection also names older Asks with no cover link.
+  // Index it once per response rather than scanning all roots per dossier.
+  if (previous?.waiting_roots !== counts.waiting_roots) {
+    const before = paging.waitingAsks, waiting = new Map();
+    for (const row of counts.waiting_roots ?? []) {
+      if (row.answers?.asks?.length) waiting.set(row.root_id, row.answers.asks);
+    }
+    paging.waitingAsks = waiting;
+    if (repaintWaits && stackFeed) {
+      const changed = root => paging.replies.get(root) &&
+        JSON.stringify(before?.get(root)) !== JSON.stringify(waiting.get(root));
+      if ([...waiting.keys()].some(changed) || before && [...before.keys()].some(changed))
+        stackFeed.arrange();
+    }
+  }
   if (topic && (headingChanged || countChanged || answerAdvanced || (waitsChanged && desktopTopicBar?.active))) paintHeader(topic);
   if (topic && headingChanged) topicRail?.updateCurrent(topicWithWaitCounts(topic));
   for (const name of topicTeamNames.values()) {
@@ -8805,7 +8825,7 @@ function refreshDossierCounts(scopeOnly = false) {
         if (stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
         if (!openDossierPage(paging, access)) return;
         keepListAnchor(() => {
-          paintDossierCounts(answer, paging);
+          paintDossierCounts(answer, paging, true, true);
           if (scope && answer.commit_seq >= paging.countAt && JSON.stringify(dossierWindow(paging)) === paging.countReadingWindow) {
             if (!Array.isArray(answer.gaps) || answer.gaps.some(gap => (gap.after !== null && !scope.root_ids.includes(gap.after)) ||
               !dossierCursor(gap.cursor) || !dossierCursor(gap.through) || gap.through === null ||
@@ -13409,7 +13429,7 @@ function navigateDestination(target, still, title, started, opening, depart) {
   return true;
 }
 // from: the link pressed, which takes the focus back when the Reader closes.
-async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false } = {}) {
+async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false, railMove = null } = {}) {
   const landing = ++landingSerial;
   const wikiRoute = isKnowledgeRoute(target);
   if (target.kind === 'topic' && target.id === topic?.id && views) {
@@ -13549,7 +13569,10 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   // A page whose start failed has no navigation; leave it for the destination.
   if (!topicNavigation) { shell.leave(routeHref(target)); return; }
   const notice=$('topic-navigation-status');showLine(notice,'');
-  const pending = topicNavigation.openTarget(target, title, target.kind === 'topic' ? noteOpening : null);
+  // Rail recovery belongs to this attempt, never to the cloned route. A
+  // monogram may open a Conversation or the legacy outcome home.
+  const opening = railMove ? { railMove } : target.kind === 'topic' ? noteOpening : null;
+  const pending = topicNavigation.openTarget(target, title, opening);
   const serial = topicNavigation.serial;
   // A press on a rail row whose move went nowhere (the place being read, or a
   // move the guard refused) lands as a move does (in-place-navigation.mjs).
@@ -13577,7 +13600,7 @@ function stayedWhy(error, said = () => error) {
   if (near) showLine($(near), said()); else notice.scrollIntoView({ block: 'nearest' });
 }
 function updatedNotice(reload) {
-  if (releaseToasts) return releaseToasts.offerReload(reload, shell.confirmedBuild);
+  if (releaseToasts) return releaseToasts.offerReload(reload);
   stayedWhy(null, () => {
     const again = node('button', 'Reload'); again.type = 'button'; again.className = 'updated-reload';
     again.setAttribute('aria-label', 'Reload Theseus');
@@ -14367,17 +14390,16 @@ function knowledgeControls(current) {
     send: command => api.command(command),
     openSource: (source, opener) => run(async () => {
       const attached = () => current() && opener.isConnected;
-      if (source.kind === 'message' || source.kind === 'page') {
+      if (source.kind === 'page') {
+        if (attached()) await openNotebook(source.ref, { opener });
+        return;
+      }
+      if (source.kind === 'message') {
+        const ref = { kind: 'message', id: source.ref };
         if (topic && views) {
-          const ref = source.kind === 'page' ? await pageSource({ id: source.ref }) : { kind: 'message', id: source.ref };
           if (attached()) await openSource(ref, opener, null, 'reply', null, { still: attached });
           return;
         }
-        if (source.kind === 'page') {
-          if (attached()) await openNotebook(source.ref, { opener });
-          return;
-        }
-        const ref = { kind: 'message', id: source.ref };
         const answer = checkedView(await api.view('source', ref, { readClass: 'foreground', whileBusy: attached }), bootstrap.instance_id);
         if (!attached()) return;
         if (!answer.topic_id || answer.source_ref?.id !== source.ref || answer.withheld || answer.removal || answer.withdrawal) {
@@ -14439,6 +14461,11 @@ function showTopicKnowledge(restoreScroll = false) {
     let keeper, researcher;
     const shown = new TopicKnowledge({
       host, topic, ...controls, discussion: wikiDiscussionControls(current),
+      discussResource: !outcome && !topic.archived && !topic.replaced_by && !outcomeReached ? resource => {
+        if (!current() || outcomeReached || topic.archived || topic.replaced_by || !inline?.admits() ||
+            inline.editor.context.topicId !== topicId || !openFeedTab(true)) return;
+        inline.popResource(resource, $('new-message'));
+      } : null,
       outcome: outcome ? {
         makePage: notebookCreator,
         openPage: (id, opener) => run(() => openNotebook(id, { opener })),

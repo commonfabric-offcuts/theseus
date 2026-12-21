@@ -685,3 +685,58 @@ test('1495 Undo restores the opening message independently and excludes moved or
     }
   }
 });
+
+test('1550 a changed pin offers Undo for the exact target, replacing its earlier notice', async t => {
+  const { pins, items } = setup(t);
+  const doc = pins.doc;
+  doc.body = doc.byId('body');
+  const writes = [];
+  pins.send = async (target, args) => {
+    writes.push([target, args]);
+    if (args.pinned) items.set(target.message_id, source(target.message_id, { kind: args.kind }));
+    else items.delete(target.message_id);
+    return { status: 'committed', result: { changed: true } };
+  };
+  await pins.start();
+  const pin = { id: 'child', kind: 'message' };
+  const notice = words => {
+    const all = doc.body.querySelectorAll('.kept-dossier-toast');
+    assert.equal(all.length, 1);
+    assert.equal(all[0].querySelector('[role=status]').text, words);
+    const undo = all[0].querySelector('button');
+    assert.equal(undo.text, 'Undo');
+    assert.equal(undo.getAttribute('aria-keyshortcuts'), null);
+    return undo;
+  };
+  for (let turn = 0; turn < 2; turn++) {
+    await pins.directItems(pin)[0].act();
+    assert.equal(pins.directItems(pin)[0].glyph, 'unpin');
+    await notice('Pinned to the top of the Feed.').onclick();
+    assert.equal(pins.directItems(pin)[0].glyph, 'pin');
+    notice('Unpinned.');
+  }
+  assert.deepEqual(writes, [true, false, true, false].map(pinned =>
+    [{ topic_id: topic, message_id: 'child' }, { kind: 'message', pinned }]));
+  pins.dispose();
+  assert.equal(doc.body.querySelector('.kept-dossier-toast'), null);
+});
+
+test('1550 failed, unchanged and retired pin writes never announce success', async t => {
+  const { pins } = setup(t);
+  pins.doc.body = pins.doc.byId('body');
+  const pin = { id: 'reply', kind: 'message' };
+  const silent = () => assert.equal(pins.doc.body.querySelector('.kept-dossier-toast'), null);
+  pins.send = async () => ({ status: 'committed', result: { changed: false } });
+  await pins.set(pin, true);
+  silent();
+  pins.send = async () => ({ status: 'rejected', error: { message: 'refused' } });
+  await assert.rejects(pins.set(pin, true), /refused/);
+  silent();
+  const held = Promise.withResolvers();
+  pins.send = () => held.promise;
+  const pending = pins.set(pin, true);
+  pins.dispose();
+  held.resolve({ status: 'committed', result: { changed: true } });
+  await pending;
+  silent();
+});

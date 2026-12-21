@@ -116,6 +116,8 @@ export class FolderDrag {
         return { row: folder.button, folder, style: 'inside', mode: 'move' };
       }
     }
+    // Done can still move to a folder or the root, but has no insertion edges.
+    if (!name && this.held.source.parentElement?.dataset?.topicGroup === 'done') return null;
     const level = this.outline.orderGroup(outcome, this.held.source);
     const ordered = level && (!event.altKey || this.held.folder) ? this.mixedDestination(event, level) : null;
     if (ordered) return ordered;
