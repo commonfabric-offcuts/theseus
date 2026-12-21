@@ -128,10 +128,14 @@ class FileSetAsideCase(ReaderCase):
     def test_fixture_round_trip_preserves_existing_records_and_protects_live_marks(self):
         self.ready("one", "one.png")
         target = self.target(self.carrier(media="one"))
+        schema = "SELECT type,name,sql FROM sqlite_schema ORDER BY name"
+        fresh = self.sql(schema)
         self.assertEqual(migrate(self.path, "test-instance", self.binding, "107")["schema_version"], "107")
+        self.assertEqual(self.sql(schema), [entry for entry in fresh if entry[1] != "file_set_asides"])
         messages = self.sql("SELECT * FROM messages ORDER BY seq")
         carriers = self.sql("SELECT * FROM message_file_carriers")
         self.assertEqual(migrate(self.path, "test-instance", self.binding)["schema_version"], "108")
+        self.assertEqual(self.sql(schema), fresh)
         self.assertEqual(self.sql("SELECT * FROM messages ORDER BY seq"), messages)
         self.assertEqual(self.sql("SELECT * FROM message_file_carriers"), carriers)
         self.assertEqual(self.sql("SELECT * FROM file_set_asides"), [])
