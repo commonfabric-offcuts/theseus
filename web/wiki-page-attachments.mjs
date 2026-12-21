@@ -154,9 +154,15 @@ export class WikiPageAttachments {
     const after = [...before.attachments, ...batch.images.map(({ id }) => ({ id }))];
     const total = attachments.reduce((bytes, item) => bytes + item.size_bytes, 0)
       + batch.images.reduce((bytes, image) => bytes + image.begin.args.size_bytes, 0);
-    if (total > bootstrap.limits.attachment_bytes) throw Error('These files exceed the remaining space in Notes.');
-    if (after.length > bootstrap.limits.attachment_count)
-      throw Error('Notes has room for ' + (bootstrap.limits.attachment_count - attachments.length) + ' more attachments.');
+    // There is no uncertain Notes write to preserve in either case. Let
+    // the editor select a smaller batch without having to cancel a retry.
+    if (total > bootstrap.limits.attachment_bytes)
+      throw Object.assign(Error('These files exceed the remaining space in Notes.'), { tooLarge: true });
+    if (after.length > bootstrap.limits.attachment_count) {
+      const remaining = bootstrap.limits.attachment_count - attachments.length;
+      const room = remaining === 1 ? 'one more attachment' : remaining + ' more attachments';
+      throw Object.assign(Error('Notes has room for ' + room + '.'), { tooLarge: true });
+    }
     const target = { item_id: ref.id };
     batch.save = this.request('memory.revise', target, { ...before, attachments: after }, { item_revision: ref.revision });
     batch.undo = this.request('memory.revise', target, before, { item_revision: ref.revision + 1 });
@@ -235,7 +241,7 @@ export class WikiPageAttachments {
     } catch (error) {
       if (verb === 'recover') return;
       this.words = error.message;
-      if (error.recorded) {
+      if (error.recorded || error.tooLarge) {
         if (error.code === 'REVISION_CONFLICT') this.words = 'Notes changed. Your newer writing was kept.';
         this.persisted = false;
         this.pending = this.undo = null;

@@ -104,6 +104,15 @@ try {
     await capture('documents');
     if (!baseline) {
       const file = { name: 'Pier report.txt', mimeType: 'text/plain', buffer: Buffer.from('Morning inspection') };
+      if (!phone && look === 'paper') {
+        // The hero already occupies one of the eight slots in this fixture.
+        await select('file', Array.from({ length: 8 }, (_, i) => ({ ...file, name: 'Report-' + i + '.txt' })));
+        await docs.getByText('Notes has room for 7 more attachments.', { exact: true }).waitFor();
+        await docs.locator('.wiki-add-file:enabled').waitFor();
+        assert.equal(await docs.getByRole('button', { name: 'Retry' }).count(), 0);
+        assert.deepEqual((await note()).attachments, initial.attachments);
+        checked.capacityReleased = true;
+      }
       await select('file', [file]);
       await button(file.name).waitFor();
       await button(file.name).scrollIntoViewIfNeeded();

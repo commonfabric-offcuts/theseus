@@ -87,6 +87,35 @@ class WikiAttachmentsCase(ReaderCase):
             self.assertCountEqual(ids, ["alpha", "bravo", "charlie"])
             self.assertIsNone(cursor)
 
+    def test_newest_notes_addition_keeps_its_cursor_across_edits_and_removal(self):
+        for key in ("z-new", "a-old", "b-old", "cited"):
+            self.ready(key, "one.png")
+        self.cite({"kind": "file", "ref": "cited"})
+        self.revise(1, "a-old", "b-old")
+        self.revise(2, "a-old", "b-old", "z-new")
+        first = self.photos(limit=1)
+        self.assertEqual(first["items"][0]["attachment"]["id"], "z-new")
+        self.assertEqual(first["next_cursor"], [3, "z-new"])
+        self.revise(3, "a-old", "b-old", "z-new", body="No change to the photos")
+        again = self.photos(limit=1)
+        self.assertEqual(again["next_cursor"], first["next_cursor"])
+        self.assertEqual(again["items"][0]["added_ms"], first["items"][0]["added_ms"])
+        self.revise(4, "a-old", "b-old")
+        rest = self.photos(cursor=first["next_cursor"])
+        self.assertEqual([row["attachment"]["id"] for row in rest["items"]], ["a-old", "b-old", "cited"])
+        cursor = self.photos(limit=1)["next_cursor"]
+        self.revise(5, "b-old")
+        rest = self.photos(cursor=cursor)
+        self.assertEqual([row["attachment"]["id"] for row in rest["items"]], ["b-old", "cited"])
+        self.revise(6, "b-old", "a-old")
+        self.assertEqual(self.photos(limit=1)["next_cursor"], [7, "a-old"])
+
+    def test_photos_reject_malformed_notes_cursors(self):
+        for cursor in ([], [1], [1, "image", 2], [True, "image"], [0, "image"], [-2, "image"],
+                       [2**63, "image"], [1, None], [2, ""]):
+            with self.subTest(cursor=cursor):
+                self.rejected(self.photos(cursor=cursor), "INVALID_ARGUMENT")
+
     def test_first_use_and_stale_undo_leave_the_writers_next_revision_intact(self):
         page = self.committed(self.command("knowledge.page_create", {"name": "Slipway", "kind": "Place"},
                                            {"topic_id": "t1"}))["page_id"]
