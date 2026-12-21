@@ -85,6 +85,7 @@ async function check(phone) {
     await prompt.waitFor();
     assert.equal(await agents.locator('textarea, .first-message-to, #inline-send').count(), 0);
     const hint = prompt.locator('.first-message-hint');
+    await hint.filter({ hasText: /^to Builder, Relay ·/ }).waitFor();
     assert.equal(await hint.textContent(), `to Builder, Relay · starts a dossier in “${title}” · their replies land there`);
     assert.equal(await hint.getAttribute('title'), await hint.textContent());
     assert.equal(await hint.evaluate(node => getComputedStyle(node).textOverflow), 'ellipsis');
