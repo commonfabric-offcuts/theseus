@@ -1994,6 +1994,18 @@ dialog.wiki-filing {
 }
 .topic-knowledge :is(.knowledge-card, .knowledge-more, .knowledge-outline)[hidden] { display: none; }
 
+.knowledge-paste-hint { margin: -.4rem 0 .8rem; color: var(--knowledge-muted); font-size: .8125rem; line-height: 1.4; }
+/* Keep the docked controls in place when a click ends renaming. The field
+   gets the full row below them, without competing with the save time. */
+body[data-topic-knowledge] dialog.notebook-docked .notebook-sheet-heading:has(.notebook-rename:not([hidden])) {
+  display: contents;
+}
+body[data-topic-knowledge] dialog.notebook-docked .notebook-sheet-head:has(.notebook-rename:not([hidden])) .notebook-sheet-saved { margin-left: auto; }
+body[data-topic-knowledge] dialog.notebook-docked .notebook-sheet-head:has(.notebook-rename:not([hidden])) .notebook-sheet-actions { margin-left: 0; }
+body[data-topic-knowledge] dialog.notebook-docked .notebook-sheet-title:has(.notebook-rename:not([hidden])) {
+  flex: 1 0 100%; order: 1; margin-bottom: .4rem;
+}
+body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%; font-size: .9375rem; font-weight: 600; }
 .knowledge-home-head {
   display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem;
   min-block-size: 1.5rem; margin-block: .1rem .6rem; color: var(--knowledge-muted);
