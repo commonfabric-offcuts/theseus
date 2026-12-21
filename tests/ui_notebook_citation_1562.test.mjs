@@ -5,6 +5,8 @@ import * as passages from '../web/notebook-passages.mjs';
 import { detailsLine } from '../web/card-details.mjs';
 import { NotebookPage } from '../web/notebook-page.mjs';
 import { NotebookWindows } from '../web/notebook-windows.mjs';
+import { doc, walk } from './message_changes_fixture_1169.mjs';
+import { formatWords, sourcePosition } from '../web/message-format.mjs';
 
 const source = { kind: 'page', ref: 'pier', revision: 3, line_start: 3, line_end: 4 };
 const saved = body => ({ source_ref: { kind: 'memory', id: 'pier', revision: 3 }, body });
@@ -19,7 +21,7 @@ test('1562 a matching revision uses the exact cited copy and projects Markdown, 
   assert.equal(passage.text, words);
   assert.equal(passage.revision, 3);
   const shown = '## Notes\n' + words + '\n' + words;
-  assert.equal(passages.citationOffset(shown, passage, 3), shown.lastIndexOf(words));
+  assert.equal(landing(shown, passage, 3, true), shown.lastIndexOf(words));
 });
 
 test('1562 an older revision supplies the quote, never the new occupants of those lines', async () => {
@@ -30,11 +32,11 @@ test('1562 an older revision supplies the quote, never the new occupants of thos
     return saved('One\u2028Two\u0085' + words);
   });
   assert.deepEqual(reads, [['source', saved('').source_ref]]);
-  assert.equal(passages.citationOffset(now.body, passage), -1);
-  assert.equal(passages.citationOffset(' '.repeat(passage.start) + words + '\n' + words, passage, 4), -1);
-  assert.equal(passages.citationOffset('Moved\n' + words, passage), 6);
-  assert.equal(passages.citationOffset('Moved\n' + words + '\n' + words, passage), -1);
-  assert.equal(passages.citationOffset('Moved\n' + words, { text: words, revision: 3 }), 6);
+  assert.equal(landing(now.body, passage), null);
+  assert.equal(landing('x'.repeat(passage.start - 1) + '\n' + words + '\n' + words, passage, 4), null);
+  assert.equal(landing('Moved\n' + words, passage), words);
+  assert.equal(landing('Moved\n' + words + '\n' + words, passage), null);
+  assert.equal(landing('Moved\n' + words, { text: words, revision: 3 }), words);
 });
 
 test('1562 missing or withheld revisions, a wrong page, blank lines and malformed coordinates cannot light unrelated text', async () => {
@@ -124,4 +126,62 @@ test('1562 a citation unfolds the same window before focus and waits for its ref
   refreshed();
   await opening;
   assert.equal(calls.at(-1), true);
+});
+
+// The same mapped DOM and Range endpoints as the message formatter.
+doc.createTreeWalker = root => {
+  const nodes = walk(root).filter(node => node.nodeType === 3);
+  let at = 0;
+  return { nextNode: () => nodes[at++] };
+};
+doc.createRange = () => ({
+  setStart(node, offset) { this.start = [node, offset]; },
+  setEnd(node, offset) { this.end = [node, offset]; },
+  get collapsed() { return this.start[0] === this.end[0] && this.start[1] === this.end[1]; },
+});
+
+function landing(body, passage, revision = 4, offsetOnly = false) {
+  const field = doc.createElement('div');
+  field.value = body;
+  formatWords(field, body);
+  field.children = field.childNodes.filter(node => node.nodeType === 1);
+  const range = passages.citationRange(field, passage, revision);
+  if (!range) return null;
+  const [first, start] = range.start, [last, end] = range.end;
+  if (offsetOnly) return sourcePosition(first, start);
+  return body.slice(sourcePosition(first, start), sourcePosition(last, end, true));
+}
+
+const departures = 'Departures\n\nGate 3\n\nArrivals\n\nGate 30';
+const gate = () => passages.notebookCitation({ ...source, line_end: 3 }, saved(departures), unused);
+
+test('1562 a removed line never matches the start, middle or end of a longer line', async () => {
+  const passage = await gate();
+  for (const other of ['Gate 30', 'Next Gate 3', 'Meet at Gate 3 tomorrow']) {
+    assert.equal(landing(departures.replace('Gate 3', 'Gate 8').replace('Gate 30', other), passage), null);
+  }
+});
+
+test('1562 an emphasis edit on the cited line wins over a raw prefix elsewhere', async () => {
+  assert.equal(landing(departures.replace('Gate 3', 'Gate **3**'), await gate()), 'Gate **3**');
+});
+
+test('1562 a complete line inside a paragraph matches across inline marks', async () => {
+  const body = 'Departures\nGate **3**\nBoard at noon.';
+  assert.equal(landing(body, await gate()), 'Gate **3**');
+});
+
+test('1562 equivalent rendered copies are ambiguous after an edit, even with one raw match', async () => {
+  const passage = await gate();
+  assert.equal(landing('Gate **3**\nGate 3', passage), null);
+  assert.equal(landing('Gate 3\nGate **3**', passage), null);
+  const identical = departures.replace('Gate 30', 'Gate 3');
+  assert.equal(landing(identical, passage, 3, true), identical.indexOf('Gate 3'));
+});
+
+test('1562 a citation spanning multiple lines requires the entire rendered sequence', async () => {
+  const passage = await passages.notebookCitation(source, saved('Travel\n\nGate **3**\nOn time'), unused);
+  assert.equal(landing('Gate 3\nOn time today\n\nGate 3\nOn *time*\nBoard', passage), 'Gate 3\nOn *time*');
+  assert.equal(landing('Gate 3\nOn time today', passage), null);
+  assert.equal(landing('Gate 3\nOn time\n\nGate **3**\nOn time', passage), null);
 });

@@ -4,7 +4,7 @@ import { cardTextValue } from './notebook-card-text.mjs';
 import { detailRanges } from './card-details.mjs';
 import { FeedPassages } from './feed-passages.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
-import { drawnText, drawnRevision, formatNodes, rangeOf } from './message-format.mjs';
+import { drawnText, drawnRevision, formatNodes, rangeOf, sourcePosition } from './message-format.mjs';
 import { copyText } from './message-menu.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 
@@ -51,6 +51,8 @@ export function notebookSourceParts(body, shown, excerpt, bounds = { start: 0, e
   return parts;
 }
 
+const lineBreak = /\r\n|[\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/gu;
+
 // Wiki anchors count inclusive lines in the saved revision (Python splitlines).
 // A fact's own words may paraphrase the passage. Never use today's line numbers
 // to supply yesterday's text.
@@ -67,7 +69,7 @@ export async function notebookCitation(anchor, current, read) {
   if (!matches(saved) || saved.withheld || saved.deleted || !saved.body) return null;
   const body = saved.body;
   let line = 1, start = 0, end = body.length;
-  for (const br of body.matchAll(/\r\n|[\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/gu)) {
+  for (const br of body.matchAll(lineBreak)) {
     if (line === last) { end = br.index; break; }
     const next = br.index + br[0].length;
     if (next === body.length) return null; // A terminal break adds no line to splitlines().
@@ -88,32 +90,60 @@ export async function notebookCitation(anchor, current, read) {
     return cardTextValue(text + body.slice(from, to));
   }
   const text = projected(start, end);
-  return text.trim() ? { text, revision, start: projected(0, start).length } : null;
+  return text.trim() ? { text, revision, start: projected(0, start).length, page: projected(0, body.length) } : null;
 }
 
-export function citationOffset(shown, passage, revision) {
-  if (!passage?.text?.trim()) return -1;
-  const { text, start } = passage;
-  if (revision === passage.revision && Number.isInteger(start) && shown.startsWith(text, start)) return start;
-  // After an edit only a unique moved match can identify the original words.
-  const at = shown.indexOf(text);
-  return at >= 0 && shown.indexOf(text, at + 1) === -1 ? at : -1;
+// A paragraph can hold several authored lines, and inline marks can split a
+// line across several text nodes. Group the drawn words by their mapped source
+// line, keeping blank lines between blocks and ignoring visual line wrapping.
+function renderedLines(host, text) {
+  const lines = [];
+  let start = 0;
+  for (const br of text.matchAll(lineBreak)) {
+    lines.push({ start, end: br.index, words: '' });
+    start = br.index + br[0].length;
+  }
+  lines.push({ start, end: text.length, words: '' });
+  const walker = host.ownerDocument.createTreeWalker(host, 4);
+  let line = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    let offset = 0;
+    for (const part of node.data.split(lineBreak)) {
+      if (part) {
+        const at = sourcePosition(node, offset, false, false);
+        if (at !== null) {
+          while (line + 1 < lines.length && at >= lines[line + 1].start) line++;
+          lines[line].words += part;
+        }
+      }
+      offset += part.length + 1; // The Text editor has normalized CRLF to LF.
+    }
+  }
+  return lines;
 }
 
 export function citationRange(field, passage, revision) {
   if (!passage?.text?.trim()) return null;
-  const start = citationOffset(field.value, passage, revision);
-  if (start >= 0) return rangeOf(field, start, start + passage.text.length, { includeDelimiters: false });
-  // A change to emphasis can leave a paragraph's rendered words intact.
-  // Only accept a unique complete block, never a guess between copies.
-  if (field.value.includes(passage.text)) return null;
-  const doc = field.ownerDocument, blocks = formatNodes(passage.text, { doc });
-  if (blocks.length !== 1 || !blocks[0].textContent.trim()) return null;
-  const matches = [...field.children].filter(node => node.textContent === blocks[0].textContent);
-  if (matches.length !== 1) return null;
-  const range = doc.createRange();
-  range.selectNodeContents(matches[0]);
-  return range;
+  const { text, start, page = text } = passage;
+  const range = (from, to) => rangeOf(field, from, to, { includeDelimiters: false });
+  if (revision === passage.revision && Number.isInteger(start) && field.value.startsWith(text, start))
+    return range(start, start + text.length);
+
+  // Render in the saved context so a line inside a fence or list keeps its
+  // meaning. After edits a raw match and a formatted copy count as two.
+  const doc = field.ownerDocument, saved = doc.createElement('div');
+  for (const node of formatNodes(page, { doc })) saved.append(node);
+  const from = passage.page === undefined ? 0 : start;
+  const cited = renderedLines(saved, page).filter(line => line.start >= from && line.end <= from + text.length);
+  const join = lines => lines.map(line => line.words).join('\n');
+  const words = join(cited);
+  if (!words.trim()) return null;
+  const current = renderedLines(field, field.value);
+  const shown = '\n' + join(current) + '\n', needle = '\n' + words + '\n';
+  const at = shown.indexOf(needle);
+  if (at < 0 || shown.indexOf(needle, at + 1) !== -1) return null;
+  const first = shown.slice(0, at).split('\n').length - 1;
+  return range(current[first].start, current[first + cited.length - 1].end);
 }
 
 export class NotebookPassages {

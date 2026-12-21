@@ -21,6 +21,8 @@ const notebook = 'travel-notes', deck = 'harbor-cards', card = 'c-' + 'b'.repeat
 const intro = 'The path from the river station winds past the old lighthouse and the ferry dock. '.repeat(48);
 const end = '\n\n' + 'The return ferry leaves at noon. Keep the ticket for the crossing.\n\n'.repeat(18);
 const quote = 'At first light, meet **at the west pier**.';
+// A raw substring on a longer line must never beat a complete rendered line.
+const lookalike = quote + ' This entry is from another day.';
 let browser, page;
 try {
   const { origin, token, instance_id } = await control({ method: 'ready' });
@@ -58,7 +60,8 @@ try {
       await revise(notebook, 1, 'Travel notes', 'Plans changed.\nNew second line.\n\n' + intro + '\n\n' + quote + end);
     }
     if (step === 'research') {
-      await revise(notebook, 2, 'Travel notes', intro + '\n\nAt **first light**, meet at the west pier.' + end);
+      await revise(notebook, 2, 'Travel notes', lookalike + '\n\n' + intro +
+        '\n\nDepartures\nAt **first light**, meet at the west pier.\nBring a ticket.' + end);
       const { wiki_id } = await commit('wiki.create', 'harbor-wiki', { topic_id: 't1' },
         { name: 'Harbor research', purpose: 'learns', keeper_id: keeper });
       const questions = await commit('knowledge.wiki_questions', 'harbor-question', { wiki_id },
@@ -67,7 +70,7 @@ try {
       await commit('knowledge.link', 'harbor-answer', { fact_id: facts.earlier },
         { rel: 'answers', target_kind: 'fact', target_id: questions.facts[0].fact_id }, { fact_revision: fact.fact_revision });
     }
-    if (step === 'missing') await revise(notebook, 3, 'Travel notes', 'Revised itinerary\nVisit the east pier instead.\n\n' + intro + end);
+    if (step === 'missing') await revise(notebook, 3, 'Travel notes', 'Revised itinerary\nVisit the east pier instead.\n\n' + intro + '\n\n' + lookalike + end);
     if (step === 'removed') await revise(checklist.note, 3, 'Harbor project', intro + end);
     for (const width of step === 'folded' ? [1440] : [1440, 390]) for (const look of ['black', 'paper']) {
       const phone = width === 390, key = [engine, width, look, step].join('-');
@@ -152,6 +155,7 @@ try {
             const area = field.getBoundingClientRect(), rect = range?.getBoundingClientRect();
             const host = field.closest('.notebook-sheet-page').getBoundingClientRect();
             return { top: field.scrollTop, host: field.closest('.notebook-sheet-page').scrollTop,
+              correctLine: range?.startContainer.parentElement.textContent.includes('Departures\nAt first light, meet at the west pier.\nBring a ticket.'),
               text: range?.toString() ?? null, selected: getSelection().toString(),
               folded: field.closest('.notebook-window')?.dataset.folded, fieldTop: area.top,
               pageScroll: scrollY, expanded: field.scrollHeight === field.clientHeight,
@@ -178,6 +182,7 @@ try {
             if (!before && step === 'removed') assert.ok(evidence.fieldTop >= 0 && evidence.fieldTop < 420);
           } else {
             assert.equal(evidence.text, mounted ? 'The lantern is amber.' : task ? 'Check the west pier.' : quote.replaceAll('**', ''));
+            if (research) assert.ok(evidence.correctLine, JSON.stringify(evidence));
             assert.ok(evidence.inView, JSON.stringify(evidence));
             if (step === 'inline') assert.ok(evidence.expanded && evidence.pageScroll > 0);
             else assert.ok(evidence.top > 0);
