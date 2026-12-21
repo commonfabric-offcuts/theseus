@@ -1,0 +1,197 @@
+// Run with OUT chromium|webkit [label regex] [--previous-web=ABSOLUTE_DIR].
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [out, engine, filter = '.'] = process.argv.slice(2);
+const prior = process.argv.find(arg => arg.startsWith('--previous-web='))?.slice(15);
+const launcher = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
+const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py', '--topic-agents-730', '--topic-agent-tiles']);
+const fixture = fixtureControl(child);
+const results = [];
+
+async function exercise(origin, width, look, colorScheme) {
+  const phone = width === 390, label = `${engine}-${width}-${look}-${colorScheme}`;
+  if (!new RegExp(filter).test(label)) return;
+  const context = await browser.newContext({ viewport: { width, height: 920 }, colorScheme,
+    isMobile: phone, hasTouch: phone });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8500);
+  const result = { label, browser: browser.version(), errors: [] };
+  results.push(result);
+  const press = control => phone ? control.tap() : control.click();
+  const frame = view => page.screenshot({ path: join(out, label + '-' + view + '.png'), animations: 'disabled' });
+  const roster = page.locator('.topic-agent-roster');
+  const here = roster.locator('.topic-roster-here');
+  const team = roster.locator('.topic-roster-team');
+  const other = roster.locator('.topic-roster-outside');
+  const tile = id => roster.locator(`[data-roster-actor="${id}"]:not([data-departing])`);
+  const labelOf = id => tile(id).locator('.topic-pin-open');
+  const agents = page.locator('#topic-team-link');
+  const open = async topic => {
+    await page.goto(origin + '/?topic=' + topic);
+    await page.locator('body[data-ready=true]').waitFor();
+    await press(agents);
+    await roster.getByRole('heading', { name: 'Agents and people' }).waitFor();
+  };
+  try {
+    page.on('pageerror', error => result.errors.push(error.message));
+    await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    await open('t1');
+    assert.equal(await page.locator('html').getAttribute('data-look'), look);
+    assert.deepEqual(await here.locator('[data-roster-actor]').evaluateAll(tiles => tiles.map(t => t.hasAttribute('data-person'))),
+      [true, true, false, false]);
+    assert.match(await roster.locator('.knowledge-resource-count').textContent(), /· 4 here ·/);
+    assert.equal(await tile('owner').locator('.topic-roster-state').textContent(), 'you');
+    assert.equal(await tile('owner').locator('.topic-roster-action:visible').count(), 0);
+    assert.equal(await tile('visitor').locator('.topic-roster-state[data-wait]').textContent(), '1 waiting on you');
+    assert.match(await team.locator('h3').textContent(), /Release work team · 9/);
+    const long = labelOf('tile-agent-00');
+    const longText = 'Coordination'.repeat(25);
+    assert.equal(await long.getAttribute('title'), longText);
+    assert.equal(await long.getAttribute('aria-label'), 'Add ' + longText);
+    const clamp = await long.locator('.topic-pin-name').evaluate(el => ({
+      lines: getComputedStyle(el).webkitLineClamp, pixels: el.clientHeight,
+      lineHeight: parseFloat(getComputedStyle(el).lineHeight),
+    }));
+    assert.equal(clamp.lines, '2');
+    assert.ok(clamp.pixels <= 2 * clamp.lineHeight + 3);
+    result.position = await roster.evaluate(el => {
+      const title = document.querySelector('#topic-title');
+      return { offset: el.getBoundingClientRect().left - title.getBoundingClientRect().left,
+        overflow: document.documentElement.scrollWidth - innerWidth };
+    });
+    assert.ok(Math.abs(result.position.offset) <= 1, JSON.stringify(result.position));
+    assert.ok(result.position.overflow <= 0);
+    const person = tile('visitor-person'), talk = person.locator('.topic-roster-talk');
+    if (!phone) {
+      assert.equal(await talk.evaluate(el => getComputedStyle(el).opacity), '0');
+      await person.hover();
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-roster-actor=visitor-person] .topic-roster-talk')).opacity === '1');
+    } else assert.equal(await talk.evaluate(el => getComputedStyle(el).opacity), '1');
+    await frame('here');
+    const disclosure = other.getByRole('button', { name: /^Other agents · 21/ });
+    await disclosure.waitFor();
+    await page.waitForFunction(() => document.querySelector('.topic-roster-preview').textContent.includes('and 17 more'));
+    const create = roster.getByRole('button', { name: 'New agent…' });
+    assert.equal(await team.getByRole('button', { name: 'New agent…' }).count(), 1);
+    assert.equal(await team.locator('.topic-pin-line').last().getByRole('button').getAttribute('class').then(s => s.includes('topic-roster-person-add')), true);
+    await disclosure.evaluate(el => {
+      const create = document.querySelector('.topic-roster-create').closest('.topic-pin-line');
+      window.rosterGlides = [];
+      new MutationObserver(() => {
+        const moves = create.getAnimations().map(a => ({
+          ms: a.effect.getTiming().duration, ease: a.effect.getTiming().easing,
+          first: a.effect.getKeyframes()[0].transform,
+        }));
+        window.rosterGlides.push({ moves, expanded: el.getAttribute('aria-expanded') });
+      }).observe(el, { attributeFilter: ['aria-expanded'] });
+    });
+    await disclosure.press('Enter');
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+    // A second native Return arrives while the first layout animation is live.
+    await disclosure.press('Enter');
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+    result.glides = await page.evaluate(() => window.rosterGlides.filter(row => row.moves.length));
+    assert.ok(result.glides.some(row => row.expanded === 'true' && row.moves.some(m => m.ms === 300 && m.first?.includes('translate'))));
+    assert.ok(result.glides.some(row => row.expanded === 'false' && row.moves.some(m => m.ms === 300 && m.first?.includes('translate'))));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await disclosure.press('Enter');
+    await other.locator('[data-outside]:not([data-departing])').nth(20).waitFor();
+    assert.equal(await other.locator('[data-outside]:not([data-departing])').count(), 21);
+    assert.equal(await other.locator('.topic-pin-line').first().getByRole('button').textContent(), '+New agent…');
+    assert.equal(await create.evaluate(el => el.closest('.topic-pin-line').getAnimations().length), 0);
+    await frame('directory');
+
+    if (look === 'black' && colorScheme === 'dark') {
+      const relay = labelOf('relay');
+      await disclosure.press('Enter');
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await relay.press('Enter');
+      await here.locator('[data-roster-actor=relay]').waitFor();
+      assert.equal(await relay.evaluate(el => el === document.activeElement), true);
+      const undo = page.locator('.topic-participation-undo').getByRole('button', { name: 'Undo' });
+      await press(undo);
+      await team.locator('[data-roster-actor=relay]').waitFor();
+      await labelOf('visitor-person').press('Enter');
+      const menu = page.getByRole('menu', { name: 'People pill actions' });
+      await menu.getByText('Copy @name').waitFor();
+      await page.keyboard.press('Escape');
+      const remove = person.getByRole('button', { name: 'Remove Visiting person from topic' });
+      await remove.press('Enter');
+      await person.waitFor();
+      await team.locator('[data-roster-actor=visitor-person]').waitFor();
+      await page.locator('.topic-participation-undo').getByText('Removed Visiting person from this topic').waitFor();
+      await press(undo);
+      await here.locator('[data-roster-actor=visitor-person]').waitFor();
+      await talk.press('Enter');
+      const pencil = page.locator('#new-message-sheet[open]');
+      await pencil.locator('#inline-who-chip').getByText('Tell Visiting person', { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      await pencil.waitFor({ state: 'detached' });
+      await agents.and(page.locator(':focus')).waitFor();
+      await press(agents);
+      await team.getByRole('button', { name: 'Add person…', exact: true }).waitFor();
+      await press(team.getByRole('button', { name: 'Add person…', exact: true }));
+      await page.locator('#topic-add-people:visible').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('#topic-add-people:visible').waitFor({ state: 'hidden' });
+      await labelOf('agent-a').press('Enter');
+      await page.locator('.team-card-arrival[data-team-actor=agent-a]:focus').waitFor();
+      await tile('agent-a').getByRole('button', { name: 'Write to Builder…' }).press('Enter');
+      await pencil.locator('#inline-who-chip').getByText('Ask Builder', { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      await pencil.waitFor({ state: 'detached' });
+
+      await open('tiles-full');
+      assert.equal(await here.locator('[data-roster-actor]').count(), 12);
+      await team.getByText('Everyone on the team is here').waitFor();
+      await frame('everyone');
+
+      if (phone) await press(page.locator('#rail-open'));
+      await press(page.locator('#ol-pencil-tiles-one'));
+      const openTopic = page.locator('#ol-new-topic-tiles-one');
+      await openTopic.fill('My first note in this outcome');
+      await openTopic.press('Enter');
+      const feed = roster.getByRole('button', { name: 'Go to the feed ›' });
+      await feed.waitFor();
+      assert.equal(await here.locator('[data-roster-actor]').count(), 1);
+      assert.equal(await team.locator('[data-roster-actor]').count(), 0);
+      assert.equal(await roster.locator('.topic-first-message').isVisible(), false);
+      await frame('one-person-team');
+      await press(feed);
+      await roster.waitFor({ state: 'hidden' });
+      await agents.and(page.locator(':focus')).waitFor();
+    }
+    assert.deepEqual(result.errors, []);
+    result.passed = true;
+  } catch (error) {
+    result.failure = error.stack;
+    console.error(label, error.stack);
+    await frame('failure').catch(() => {});
+  } finally {
+    await context.close();
+  }
+}
+
+try {
+  await mkdir(out, { recursive: true });
+  const { origin } = await fixture.control({ method: 'ready' });
+  if (prior) await fixture.control({ method: 'publish-web-build', previous_web: prior });
+  for (const width of [1440, 390]) {
+    for (const look of ['black', 'paper']) {
+      for (const colorScheme of ['dark', 'light']) await exercise(origin, width, look, colorScheme);
+    }
+  }
+} finally {
+  await browser.close();
+  child.stdin.end();
+  await fixture.exit;
+  await writeFile(join(out, 'result.json'), JSON.stringify(results, null, 2));
+}
+assert.ok(results.length);
+assert.deepEqual(results.filter(result => !result.passed).map(result => result.label), []);

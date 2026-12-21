@@ -6,7 +6,7 @@ import { bindImageTile } from './image-window-links.mjs';
 import { wireFileOpen } from './attachment-open.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { openMessageMenu } from './message-menu.mjs';
-import { unfoldMotion } from './fold-motion.mjs';
+import { glideShelf, unfoldMotion } from './fold-motion.mjs';
 
 const kinds = [
   { kind: 'page', label: 'New page', word: 'Page', glyph: 'draft' },
@@ -470,16 +470,9 @@ function glide(shelf, change) {
     tile, rect: tile.getBoundingClientRect(), opacity: Number(win.getComputedStyle(tile).opacity),
   })).filter(entry => entry.opacity > 0);
   for (const motion of shelf.motions ?? []) motion.cancel();
-  const motions = shelf.motions = [];
   change();
   const to = grid.getBoundingClientRect();
-  const moves = [...previous].map(([line, old]) => ({ line, old, rect: line.getBoundingClientRect() }));
-  for (const { line, old, rect } of moves) {
-    const dx = old.left - rect.left, dy = old.top - rect.top;
-    if (dx || dy) motions.push(line.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' },
-      { transform: 'none' }], unfoldMotion));
-  }
-  motions.push(grid.animate([{ height: from.height + 'px' }, { height: to.height + 'px' }], unfoldMotion));
+  const motions = shelf.motions = glideShelf(grid, from, to, previous, previous.keys());
   for (const tile of grid.querySelectorAll('.knowledge-add-tile')) {
     if (Number(win.getComputedStyle(tile).opacity)) motions.push(tile.animate([{ opacity: 0 }, { opacity: 1 }], unfoldMotion));
   }

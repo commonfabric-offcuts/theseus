@@ -7,6 +7,23 @@
 const box = node => node?.isConnected && typeof node.getClientRects === 'function' && node.getClientRects().length ? node.getBoundingClientRect() : null;
 const FOLD = 260, UNFOLD = 300, EASE = 'cubic-bezier(.3,.7,.2,1)';
 export const unfoldMotion = { duration: UNFOLD, easing: EASE };
+// The Knowledge bench and the topic roster both keep their tiles in view
+// while the groups they belong to reflow.
+export function glideShelf(grid, from, to, previous, tiles) {
+  const moves = [];
+  for (const line of tiles) {
+    const old = previous.get(line);
+    if (!old) continue;
+    const rect = line.getBoundingClientRect();
+    const dx = old.left - rect.left, dy = old.top - rect.top;
+    if (dx || dy) moves.push(line.animate([{ transform: `translate(${dx}px,${dy}px)` },
+      { transform: 'none' }], unfoldMotion));
+  }
+  if (from.height !== to.height) moves.push(grid.animate([{ height: `${from.height}px` },
+    { height: `${to.height}px` }], unfoldMotion));
+  return moves;
+}
+
 const foldTranslations = new WeakSet();
 
 // A second fold takes over the visible position of its entry. Under the
