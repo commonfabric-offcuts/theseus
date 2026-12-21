@@ -3,15 +3,15 @@
 The Cards menu has No colour and eight color swatches, Copy link, Copy text, Chat, Add image targeting the chosen card, Start new Topic/Dossier, Delete card and move/merge/edit keys. The menu opens on its first ordinary row. Arrows traverse enabled choices, and Escape or Tab closes it. Phone menus use a bottom sheet with 44px controls.
 
 
-A tool for sorting ideas and capturing notes, usable from any outcome. Any
-Notebook page opens as a deck of cards, sorted as a list, a card's children
+A tool for sorting ideas and capturing notes, usable from any outcome. In Cards, a
+Notebook page shows a deck of cards sorted as a list, with each card's children
 grouped under it. It is deliberately light (pipeline item 278): no Core
 change, and one unit test file for the rules that keep a page's words.
 
-## Default on phones (item 652)
+## Card editor on phones (item 652)
 
-For now, editing cards on a phone uses the same card editor as on a laptop,
-as the default: the vertical list of cards with the writing box in the card's
+Editing cards on a phone uses the same editor as on a laptop: the
+vertical list of cards with the writing box in the card's
 own place, in the composer sheet and on the full page. There is no separate
 phone carousel. Edit, Done, New card and Undo remain available by touch;
 chevrons and speech bubbles have names, tooltips and 44px touch targets.
@@ -19,7 +19,7 @@ Autosaving, exact unfinished writing, permissions and recovery choices use
 the same Notebook writer at every width.
 
 `tests/reader_compose_native.mjs` (`native-compose`), the `item 652` cases in
-`tests/card_editor_652.mjs`, holds this default in Chromium and WebKit at
+`tests/card_editor_652.mjs`, checks this layout in Chromium and WebKit at
 320, 375, 390px and laptop width, light and dark, across the actual editor
 states. Layout bounds use named tolerances; applied source mutants must fail
 those bounds and pass again after restoration.

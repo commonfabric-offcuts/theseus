@@ -1,3 +1,4 @@
+import { wikiFactParts } from './wiki-fact-words.mjs';
 import { PencilResearch } from './pencil-research.mjs';
 import { routeHref } from './topic-navigation.mjs';
 import { WikiProposed, proposalNotebookHref, proposalWords } from './wiki-proposed.mjs';
@@ -165,8 +166,13 @@ function tableOfferPanel({ host, status, list, more, retryRead, retry, limit, ad
         const values = node(doc, 'dl');
         for (const fact of option.facts) {
           const name = node(doc, 'dt', '', fact.field || fact.section || 'Fact');
-          const value = node(doc, 'dd', '', proposalWords(fact, fact.value ?? fact.words));
-          if (fact.answers?.words) value.append(node(doc, 'span', 'wiki-proposal-answer', 'Answers: ' + fact.answers.words));
+          const value = node(doc, 'dd');
+          value.append(...wikiFactParts(doc, proposalWords(fact, fact.value ?? fact.words)));
+          if (fact.answers?.words) {
+            const answer = node(doc, 'span', 'wiki-proposal-answer', 'Answers: ');
+            answer.append(...wikiFactParts(doc, fact.answers.words));
+            value.append(answer);
+          }
           const source = sourceLink(doc, fact, topicId, openSource);
           if (source) value.append(' ', source);
           values.append(name, value);

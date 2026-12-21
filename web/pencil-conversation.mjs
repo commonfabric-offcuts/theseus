@@ -94,10 +94,15 @@ export class PencilConversation {
 
   published(answer, pending, { keepForRecovery = false } = {}) {
     const { id: topicId } = answer.topic, { message_id: rootId } = answer;
-    this.result = { topicId, rootId, ...(pending.target ? { target: pending.target } : {}),
-      href: routeHref({ kind: 'topic', id: topicId, message: rootId, land: 'dossier' }) };
+    const href = routeHref({ kind: 'topic', id: topicId, message: rootId, land: 'dossier' });
+    // A route belongs to one message. Only the Conversation tab hosts
+    // a dossier in place of the editor until the next question.
+    if (pending.target) {
+      if (!keepForRecovery) this.remember(null);
+      return { target: pending.target, href };
+    }
+    this.result = { topicId, rootId, href };
     this.words = 'Sent';
-    if (pending.target && !keepForRecovery) this.remember(null);
   }
 
   async checkSelected(current, settle) {

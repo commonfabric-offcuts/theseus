@@ -81,8 +81,8 @@ test('the page has no header bar and no Refresh button; the logo block tops the 
   assert.doesNotMatch(html, /<header class="app-header"/);
   assert.doesNotMatch(html, /id="refresh"/);
   const rail = html.match(/<nav\b[^>]*\bclass="rail"[^>]*>\s*([\s\S]*?)<\/nav>/)[1];
-  assert.match(rail, /^<div class="brand">\s*<a class="wordmark" href="\/" aria-label="Theseus Outcomes">Theseus<span class="presence-dot" aria-hidden="true"><\/span><\/a>\s*<\/div>/,
-    'only the wordmark with its presence dot tops the rail');
+  assert.match(rail, /^<div class="brand">\s*<a class="wordmark" href="\/" aria-label="Theseus Outcomes">Theseus<span class="presence-dot" aria-hidden="true"><\/span><\/a>\s*<button id="rail-close" type="button" aria-label="Close">✕<\/button>\s*<\/div>/,
+    'the wordmark with its presence dot and phone Close top the rail');
   assert.match(rail, /<section id="skills-navigation"[\s\S]*?<\/section>\s*<div class="rail-foot">\s*<span id="instance-label">[^<]*<\/span>\s*<button [^>]*id="settings-open"[^>]*>[\s\S]*?Settings[\s\S]*?<\/button>\s*<\/div>\s*$/,
     'the workspace name and Settings end the rail after Skills and tools');
   assert.doesNotMatch(rail, /id="notify"|id="health-link"|rail-prefs/);

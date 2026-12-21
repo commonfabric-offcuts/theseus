@@ -3,7 +3,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { newPersonLook } from './new-person-appearance.mjs';
 
 const defaults = {
-  density: newPersonLook['theseus-rail-spacing'], dim: '0',
+  density: newPersonLook['theseus-rail-spacing'], oneOutcome: '', dim: '0',
   look: newPersonLook['theseus-look'], bench: '', agentColors: newPersonLook['theseus-agent-colors'],
   agentPills: '', agentCards: '', highlight: '2', type: newPersonLook['theseus-type'],
   paragraphs: 'on', pointerLight: '', lightColour: '', foldOnSwipe: '',

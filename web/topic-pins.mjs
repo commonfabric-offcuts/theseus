@@ -1,32 +1,91 @@
 import { coverOf, coverSheet } from './dossier-cover.mjs';
 import { checkedView, readFailure } from './freshness.mjs';
+import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { messageLink, pageLink, placeLink } from './links.mjs';
+import { menuDoor } from './menu-door.mjs';
+import { pinPanel, pinPagePreview } from './pin-panel.mjs';
+import { pinTile } from './pin-tile.mjs';
 import { glyph } from './glyphs.mjs';
+import { paintThumb } from './image-pick.mjs';
 import { paintByline } from './message-attribution.mjs';
 import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 
-const keyFor = (id, kind) => JSON.stringify([id, kind]);
+const keyFor = (id, kind, attachmentId) => JSON.stringify([id, kind, attachmentId]);
+const pinKey = pin => keyFor(pin.id, pin.kind, pin.attachment_id);
+const pictureKey = pin => !pin.moved && pin.attachment && JSON.stringify([pin.source_ref, pin.attachment_id, pin.attachment.sha256]);
+
+function pictureSource(pin) {
+  return { source_ref: pin.source_ref, attachment: { id: pin.attachment_id, sha256: pin.attachment.sha256 } };
+}
+
+function pinTarget(topic_id, pin) {
+  if (pin.kind === 'page') return { topic_id, item_id: pin.id };
+  return { topic_id, message_id: pin.id, ...(pin.kind === 'picture' && { attachment_id: pin.attachment_id }) };
+}
+
+function pinChoice(pin, pinned, change) {
+  return { key: 'pin-' + pin.kind, label: pinned ? 'Unpin' : 'Pin to top',
+    glyph: pinned ? 'unpin' : 'pin', act: () => change(pin, !pinned) };
+}
+
+async function writePin(send, topicId, pin, pinned) {
+  const receipt = await send(pinTarget(topicId, pin), { kind: pin.kind, pinned });
+  if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The pin change could not be confirmed.');
+  return receipt.result?.changed;
+}
+
+// A phone's picture page has no topic list. Read just the verified message's
+// bounded Pins summary when opening its menu, including after stepping pictures.
+export async function picturePagePin({ source, attachment }, { view, send }, current) {
+  const topicId = source.topic_id;
+  const pin = { kind: 'picture', id: source.source_ref.id, attachment_id: attachment.id };
+  const answer = await view('topic_pins', { topic_id: topicId });
+  if (!current() || answer.topic_id !== topicId || !Array.isArray(answer.pins)) return null;
+  return pinChoice(pin, answer.pins.some(row => pinKey(row) === pinKey(pin)),
+    (item, pinned) => current() && writePin(send, topicId, item, pinned));
+}
+
 const INITIAL_ROWS = 5;
 const replyCount = count => (count ?? 0) + (count === 1 ? ' reply' : ' replies');
 const footerText = count => (count > 0 ? replyCount(count) + ' · ' : '') + 'Open in topic ›';
 const topicChanges = new Set(['acts', 'topic', 'dossier_move', 'whisper', 'source_cover']);
-const summaryChanges = new Set([...topicChanges, 'delivery', 'mark', 'edit', 'removal', 'withdrawal']);
+const summaryChanges = new Set([...topicChanges, 'delivery', 'mark', 'edit', 'removal', 'withdrawal',
+  'memory', 'workspace', 'file_carriers', 'edit_session']);
 const lostContent = new Set(['whisper', 'removal', 'withdrawal', 'dossier_move']);
 const panelChanges = new Set([...lostContent, ...topicChanges, 'edit']);
 
 export class TopicPins {
   constructor({ host, topicId, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview = openMessage,
-    center, see, onScreen, active, run, focusFeed, hold = paint => paint() }) {
+    openPicture, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, hold = paint => paint() }) {
     Object.assign(this, { host, topicId, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview,
-      center, see, onScreen, active, run, focusFeed, hold });
+      openPicture, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, hold });
     this.doc = host.ownerDocument;
     this.rows = new Map();
     this.pending = new Set();
+    this.workspacePages = new Set();
     this.abort = new AbortController();
-    this.header = this.node('h2', 'topic-pins-heading');
+    const win = this.doc.defaultView;
+    if (win?.IntersectionObserver) {
+      this.visible = new win.IntersectionObserver(entries => {
+        for (const entry of entries) if (entry.isIntersecting) {
+          this.visible.unobserve(entry.target);
+          entry.target.loadThumbnail?.();
+        }
+      });
+    }
+    // A separate picture tab can add the first private pin or remove the last
+    // without emitting a change key. Coalesce tab, window and history returns.
+    const onReturn = () => { if (this.doc.visibilityState === 'visible') this.schedule(true); };
+    const options = { signal: this.abort.signal };
+    win?.addEventListener?.('pageshow', event => { if (event.persisted) onReturn(); }, options);
+    win?.addEventListener?.('focus', onReturn, options);
+    this.doc.addEventListener?.('visibilitychange', onReturn, options);
+    this.header = this.node('span', 'topic-pins-lead');
+    this.header.append(glyph('pin', this.doc, 13));
     this.list = this.node('div', 'topic-pins-list');
-    this.more = this.button('', async () => { this.expanded = !this.expanded; this.paint(); });
+    this.more = this.button('', async () => { this.expanded = !this.expanded; this.hold(() => this.paint()); });
     this.more.className = 'topic-pins-more';
     host.replaceChildren(this.header, this.list, this.more);
   }
@@ -52,26 +111,46 @@ export class TopicPins {
   }
 
   dispose() {
+    this.closeMenu();
     this.abort.abort();
+    this.visible?.disconnect();
     clearTimeout(this.timer);
     this.host.hidden = true;
     this.host.replaceChildren();
     this.rows.clear();
+    this.workspacePages.clear();
+    this.pinsChanged?.();
   }
 
-  schedule() {
-    if (!this.started || (!this.rows.size && !this.hasTrashedPins) || this.timer || this.abort.signal.aborted) return;
+  schedule(force = false) {
+    if (!this.started || (!force && !this.rows.size && !this.hasTrashedPins) || this.timer || this.abort.signal.aborted) return;
     this.timer = setTimeout(() => { this.timer = null; void this.refresh(); }, 160);
+  }
+
+  // Outcome page changes bypass the topic cursor. Delete hides a pin from
+  // the summary, so keep watching for Undo even when the list is empty.
+  workspaceChanged() {
+    if (this.workspacePages.size && this.doc.visibilityState === 'visible') this.schedule(true);
   }
 
   // No item means the changes cursor expired. Recheck every open panel.
   changed(item) {
     if (item && !summaryChanges.has(item.resource_kind)) return;
-    if (item && topicChanges.has(item.resource_kind) && item.resource_id !== this.topicId) return;
+    if (item && topicChanges.has(item.resource_kind) && item.resource_id !== this.topicId) {
+      // A second move names the previous and new topics, not the original one.
+      if (item.resource_kind === 'dossier_move' && [...this.rows.values()].some(({ pin }) =>
+        pin.kind === 'picture' && pin.moved && pin.destination?.id === item.resource_id)) this.schedule();
+      return;
+    }
     for (const row of this.rows.values()) {
+      // A page revision or attachment key in the summary owns its preview.
+      // Message arrivals must not replace a focused control or a decoded image.
+      if (item && (row.pin.kind === 'page' || row.pin.kind === 'picture') &&
+          !(lostContent.has(item.resource_kind) && [row.pin.id, row.pin.root_id, this.topicId].includes(item.resource_id))) continue;
       if (!row.open) continue;
       if (item && (!panelChanges.has(item.resource_kind) ||
-          !(row.items.has(item.resource_id) || (row.pin.kind === 'message' && item.resource_id === row.pin.id) ||
+          !(row.items.has(item.resource_id) ||
+            (['message', 'picture'].includes(row.pin.kind) && item.resource_id === row.pin.id) ||
             item.resource_id === row.pin.root_id || item.resource_id === this.topicId))) continue;
       row.refreshPanel = true;
       if (!item || lostContent.has(item.resource_kind)) {
@@ -79,10 +158,11 @@ export class TopicPins {
         if (row.panel.contains(this.doc.activeElement)) row.button.focus({ preventScroll: true });
         row.items.clear();
         row.nodes.clear();
-        row.panel.replaceChildren();
+        this.hold(() => row.panel.replaceChildren());
       }
     }
-    this.schedule();
+    // A page can return from Trash or the last picture from an edit hold.
+    this.schedule(!item || item.resource_kind === 'memory' || item.resource_kind === 'edit_session');
   }
 
   async view(name, args, readClass, current = this.current) {
@@ -101,17 +181,25 @@ export class TopicPins {
       if (!answer) return false;
       if (!Array.isArray(answer.pins)) throw Error('Pins could not be read.');
       this.hasTrashedPins = answer.has_trashed_pins === true;
+      const focus = this.doc.activeElement;
+      const before = [...this.rows.values()].filter(row => !row.host.hidden);
+      const focused = before.findIndex(row => row.host.contains(focus));
       const next = new Map();
-      for (const pin of answer.pins) {
-        const key = keyFor(pin.id, pin.kind);
-        const row = this.rows.get(key) ?? this.makeRow(pin);
-        if (row.pin.moved !== pin.moved || row.pin.root_id !== pin.root_id) this.close(row);
-        row.pin = pin;
-        next.set(key, row);
+      const paint = () => this.reconcile(answer.pins, next);
+      if (this.rows.size || answer.pins.length) this.hold(paint);
+      else paint();
+      if (focused >= 0 && (!before[focused].host.isConnected || before[focused].host.hidden)) {
+        const shown = [...next.values()].filter(row => !row.host.hidden);
+        const neighbor = shown[Math.min(focused, shown.length - 1)];
+        if (neighbor) neighbor.button.focus({ preventScroll: true });
+        else this.focusFeed?.();
+      } else if (focused >= 0 && this.doc.activeElement !== focus) {
+        (focus.isConnected ? focus : before[focused].button).focus({ preventScroll: true });
+      } else if (focus === this.more && this.more.hidden) {
+        if (next.size) [...next.values()].at(-1).button.focus({ preventScroll: true });
+        else this.focusFeed?.();
       }
-      for (const [key, row] of this.rows) if (!next.has(key)) { this.close(row); row.host.remove(); }
-      this.rows = next;
-      this.paint();
+      this.pinsChanged?.();
       for (const row of next.values()) if (row.open && row.refreshPanel) {
         row.refreshPanel = false;
         const opened = row.open;
@@ -128,68 +216,193 @@ export class TopicPins {
     return this.loading;
   }
 
+  reconcile(pins, next) {
+    for (const pin of pins) {
+      if (pin.kind === 'page') {
+        if (pin.scope_kind === 'workspace') this.workspacePages.add(pin.id);
+        else this.workspacePages.delete(pin.id);
+      }
+      const key = pinKey(pin);
+      const row = this.rows.get(key) ?? this.makeRow(pin);
+      if (row.pin.moved !== pin.moved || row.pin.root_id !== pin.root_id) {
+        // A move or split changes the destination. Keep it closed this visit.
+        this.close(row);
+        row.wantsOpen = false;
+      }
+      const pageChanged = pin.kind === 'page' && (pin.revision !== row.pin.revision ||
+        pin.scope_kind !== row.pin.scope_kind || pin.scope_id !== row.pin.scope_id);
+      if (pageChanged) row.fullTitle = null;
+      if (row.open && (pageChanged || pin.kind === 'picture' && pictureKey(pin) !== row.thumbKey)) {
+        row.read++;
+        row.refreshPanel = true;
+        this.panelBody(row, this.node('p', 'muted', 'Opening…'));
+      }
+      row.pin = pin;
+      next.set(key, row);
+    }
+    for (const [key, row] of this.rows) if (!next.has(key)) {
+      this.closeMenu(row);
+      if (row.thumb) this.visible?.unobserve(row.thumb);
+      this.close(row);
+      row.host.remove();
+    }
+    this.rows = next;
+    this.paint();
+  }
+
   menuItems(item) {
     if (!this.current() || this.abort.signal.aborted || item.topic_id !== this.topicId ||
         item.removal || item.withdrawal || item.withheld || item.acts?.trashed) return [];
     const root = item.stack_position?.root_id ?? item.dossier?.root_id;
     if (!root) return [];
-    const choices = root === item.id ? [['dossier', 'Whole dossier'], ['cover', 'Cover card']] : [['message', 'Pin to top']];
+    if (root !== item.id) return this.directItems({ kind: 'message', id: item.id });
+    const choices = [['dossier', 'Whole dossier'], ['cover', 'Cover card'], ['message', 'This card']];
     return choices.map(([kind, title]) => {
       const pinned = this.rows.has(keyFor(item.id, kind));
-      const label = !pinned ? title : kind === 'message' ? 'Unpin' : 'Unpin ' + title.toLowerCase();
-      return { key: 'pin-' + kind, label, glyph: pinned ? 'unpin' : 'pin',
-        act: () => this.run(() => this.set(item.id, kind, !pinned)) };
+      const label = pinned ? 'Unpin ' + title.toLowerCase() : title;
+      return { key: 'pin-' + kind, openingPin: true, label, glyph: pinned ? 'unpin' : 'pin',
+        act: () => this.run(() => this.set({ id: item.id, kind }, !pinned)) };
     });
   }
 
-  async set(id, kind, pinned) {
-    const key = keyFor(id, kind);
-    if (!this.current() || this.pending.has(key)) return;
+  pictureItems({ source_ref, attachment, topic_id }) {
+    if (topic_id !== this.topicId || source_ref?.kind !== 'message' || !source_ref.id || !attachment?.id || attachment.removal) return [];
+    return this.directItems({ kind: 'picture', id: source_ref.id, attachment_id: attachment.id });
+  }
+
+  pageItems(id, scope, workspace) {
+    if (!id || !(scope?.kind === 'topic' && scope.id === this.topicId ||
+        scope?.kind === 'workspace' && scope.id === workspace)) return [];
+    return this.directItems({ kind: 'page', id });
+  }
+
+  directItems(pin) {
+    if (!this.current() || this.abort.signal.aborted) return [];
+    return [pinChoice(pin, this.rows.has(pinKey(pin)), (item, pinned) => this.run(() => this.set(item, pinned)))];
+  }
+
+  async set(pin, pinned) {
+    const key = pinKey(pin);
+    if (!this.current() || this.abort.signal.aborted || this.pending.has(key)) return;
+    const original = this.rows.get(key)?.pin ?? pin;
     this.pending.add(key);
     try {
-      const receipt = await this.send({ topic_id: this.topicId, message_id: id }, { kind, pinned });
+      const changed = await writePin(this.send, this.topicId, pin, pinned);
+      // Menu actions can target overflow pins that were never drawn. The
+      // row can also disappear before the write is confirmed.
+      if (!pinned) this.remember(pin, false);
       if (!this.current()) return;
-      if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The pin change could not be confirmed.');
       await this.loading;
+      if (pin.kind === 'page' && !pinned) this.workspacePages.delete(pin.id);
       const confirmed = await (this.started ? this.refresh() : this.start());
+      if (!pinned && changed && this.current()) {
+        // A message can be pinned before or after a split. Only dossier
+        // and cover pins require the original card to still be a root.
+        const eligible = !original.moved && (original.kind === 'picture' || original.kind === 'page' ||
+          original.kind === 'message' || original.id === original.root_id);
+        const undo = eligible ? () => this.run(() => this.set(pin, true)) : null;
+        showDossierUndo(this.doc, 'Unpinned.', undo, undefined, 'Undo');
+      }
       if (!confirmed && this.current()) throw Error('The pin change is saved. Reopen the topic to update its Pins.');
     } finally {
       this.pending.delete(key);
     }
   }
 
+  control(className, label, icon, act) {
+    const button = this.button('', () => act(button));
+    button.className = className;
+    button.setAttribute('aria-label', label);
+    if (icon) button.append(glyph(icon, this.doc));
+    else button.textContent = '⋯';
+    return button;
+  }
+
   makeRow(pin) {
     const row = { pin, items: new Map(), nodes: new Map(), seen: new Set(), pages: 0, read: 0 };
     const host = row.host = this.node('div', 'topic-pin');
+    host.dataset.kind = pin.kind;
     const line = this.node('div', 'topic-pin-line');
     const open = row.button = this.button('', () => this.toggle(row));
-    open.className = 'topic-pin-open';
-    row.title = this.node('span', 'topic-pin-title');
+    const { icon, title } = pinTile(this.doc, open);
+    row.title = title;
+    const symbol = { picture: 'image', message: 'conversation', page: 'draft' }[pin.kind] ?? 'dossier-closed';
+    if (pin.kind === 'picture') {
+      row.thumb = this.node('span', 'topic-pin-thumbnail');
+      icon.append(glyph('image', this.doc), row.thumb);
+    } else if (pin.kind === 'page') {
+      row.sheet = this.node('span', 'topic-pin-sheet');
+      row.sheetTitle = this.node('b', '');
+      row.excerpt = this.node('span', '');
+      row.sheet.append(row.sheetTitle, row.excerpt);
+      icon.append(row.sheet);
+    } else icon.append(glyph(symbol, this.doc));
     row.unread = this.node('span', 'topic-pin-unread');
-    row.kind = this.node('span', 'topic-pin-kind');
-    open.append(glyph('pin', this.doc), row.title, row.unread, row.kind);
+    icon.append(row.unread);
     open.onkeydown = event => {
       if (event.key !== 'Delete' || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
       event.stopPropagation();
       this.run(() => this.unpin(row));
     };
-    const remove = this.button('', () => this.unpin(row));
-    remove.className = 'topic-pin-remove';
-    remove.setAttribute('aria-label', 'Unpin');
-    remove.append(glyph('close', this.doc));
-    const panel = row.panel = this.node('div', 'topic-pin-panel');
-    panel.hidden = true;
-    line.append(open, remove);
+    const menu = anchor => this.menu(row, anchor);
+    const remove = this.control('topic-pin-remove', 'Unpin', 'close', () => this.unpin(row));
+    const actions = this.control('topic-pin-actions', 'Pin actions', null, menu);
+    actions.setAttribute('aria-haspopup', 'menu');
+    line.append(open, remove, actions);
+    menuDoor(line, target => open.contains(target) ? open : null, (button, at) => this.menu(row, button, at));
+
+    const { panel } = Object.assign(row, pinPanel(this, symbol));
+    const launch = this.control('topic-pin-launch', 'Open in window', 'copy', anchor => this.launch(row, anchor));
+    const more = this.control('topic-pin-menu', 'Pin actions', null, menu);
+    more.setAttribute('aria-haspopup', 'menu');
+    const fold = this.control('topic-pin-fold', 'Fold', 'chevdown', () => {
+      open.focus({ preventScroll: true });
+      return this.toggle(row);
+    });
+    row.head.append(launch, more, fold);
     host.append(line, panel);
     return row;
+  }
+
+  paintThumbnail(row, show) {
+    const { thumb, pin } = row;
+    const key = pictureKey(pin);
+    if (row.thumbKey !== key) {
+      delete thumb.imageWindowSource;
+      delete row.headIcon.imageWindowSource;
+      row.headIcon.replaceChildren(glyph('image', this.doc));
+      this.visible?.unobserve(thumb);
+      thumb.replaceChildren(glyph('image', this.doc));
+      thumb.hidden = !key;
+      row.thumbKey = key;
+      thumb.loadThumbnail = null;
+    }
+    if (!key || !show || !this.thumbnail || thumb.loadThumbnail) return;
+    thumb.loadThumbnail = () => {
+      if (!this.current() || row.thumbKey !== key || !thumb.isConnected) return;
+      paintThumb(thumb, key, () => this.current() && this.thumbnail(pin), image => {
+        // Keep the fallback visible until this exact copy has decoded.
+        image.onload = async () => {
+          const source = image.src;
+          try {
+            if (typeof image.decode === 'function') await image.decode();
+          } catch { return; }
+          if (image.src === source && image.isConnected) image.dataset.pinPictureReady = '';
+        };
+        image.onerror = () => image.remove();
+        thumb.append(image);
+      }, { decorative: true, imageSource: pictureSource(pin) });
+    };
+    if (this.visible) this.visible.observe(thumb);
+    else thumb.loadThumbnail();
   }
 
   paint() {
     const rows = [...this.rows.values()];
     this.host.hidden = !rows.length;
     if (!rows.length) { this.expanded = false; return; }
-    this.header.textContent = 'Pinned · ' + rows.length + ' · yours, in this topic';
+    this.host.setAttribute('aria-label', 'Pinned · ' + rows.length + ' · yours, in this topic');
     this.more.textContent = this.expanded ? 'Show fewer' : '+' + (rows.length - INITIAL_ROWS) + ' more';
     this.more.hidden = rows.length <= INITIAL_ROWS;
     this.more.setAttribute('aria-expanded', String(Boolean(this.expanded)));
@@ -198,35 +411,59 @@ export class TopicPins {
       const show = Boolean(this.expanded) || index < INITIAL_ROWS;
       if (!show && row.open) this.close(row);
       row.host.hidden = !show;
-      const label = pin.kind === 'dossier' ? 'Dossier' : pin.kind === 'cover' ? 'Cover card' :
-        'Message + ' + replyCount(pin.replies);
+      const label = pin.kind === 'page' ? 'Page' : pin.kind === 'picture' ? 'Picture' :
+        pin.kind === 'dossier' ? 'Dossier' : pin.kind === 'cover' ? 'Cover card' :
+        pin.replies > 0 ? 'Message + ' + replyCount(pin.replies) : 'Message';
       if (row.footer) row.footer.textContent = footerText(pin.replies);
       row.title.textContent = pin.moved ? pin.destination ? 'Moved to ' + pin.destination.title + ' ›' : 'Moved' :
         (pin.kind === 'message' && pin.author_id ? (pin.author_id === this.bootstrap.actor ? 'You' : pin.author_name) + ': ' : '') + pin.title;
+      row.heading.textContent = row.fullTitle || row.title.textContent;
       row.unread.textContent = pin.unread > 0 ? pin.unread + ' new' : '';
       row.unread.hidden = !(pin.unread > 0);
-      row.kind.textContent = pin.moved && !pin.destination ? '' : label;
-      // The phone hides visible kind labels. A dossier and its cover can share a title.
-      row.button.setAttribute('aria-label', [row.title.textContent, row.unread.textContent, row.kind.textContent].filter(Boolean).join(', '));
-      row.host.toggleAttribute('data-dimmed', pin.moved || pin.dimmed);
+      if (this.menuState?.row === row && (!show || !this.menuState.current())) this.closeMenu(row);
+      if (row.sheet) {
+        row.sheetTitle.textContent = pin.title;
+        row.excerpt.textContent = pin.excerpt ?? '';
+      }
+      const kind = pin.moved && !pin.destination ? '' : label;
+      row.button.setAttribute('aria-label', [row.title.textContent, row.unread.textContent, kind].filter(Boolean).join(', '));
+      row.host.toggleAttribute('data-dimmed', Boolean(pin.moved || pin.dimmed));
       row.button.setAttribute('aria-disabled', String(Boolean(pin.moved && !pin.destination)));
       if (pin.moved) row.button.removeAttribute('aria-expanded');
       else row.button.setAttribute('aria-expanded', String(Boolean(row.open)));
       if (this.list.children[index] !== row.host) this.list.insertBefore(row.host, this.list.children[index] ?? null);
+      if (row.thumb) this.paintThumbnail(row, show);
+      if (show && !pin.moved && !row.open) this.restore(row);
     }
   }
 
-  async unpin(row) {
-    const focused = row.host.contains(this.doc.activeElement);
-    const rows = [...this.rows.values()].filter(candidate => !candidate.host.hidden);
-    const index = rows.indexOf(row);
-    await this.set(row.pin.id, row.pin.kind, false);
-    if (focused && !row.host.isConnected) {
-      const next = rows[index + 1]?.button ?? rows[index - 1]?.button;
-      if (next?.isConnected && !next.closest('[hidden]')) next.focus();
-      else if (!this.more.hidden) this.more.focus();
-      else this.focusFeed?.();
+  foldKey({ kind, id, attachment_id }) {
+    const { instance_id, actor } = this.bootstrap;
+    return 'aim-next-pin-open:' + JSON.stringify([instance_id, actor, this.topicId, kind, id, ...(kind === 'picture' ? [attachment_id] : [])]);
+  }
+
+  // Showing fewer rows hides their panels without changing the saved choice.
+  // Read one key when the panel first becomes available, never on arrivals.
+  restore(row) {
+    if (row.wantsOpen === undefined) {
+      try { row.wantsOpen = this.doc.defaultView?.localStorage?.getItem(this.foldKey(row.pin)) === 'open'; }
+      catch { row.wantsOpen = false; }
     }
+    if (row.wantsOpen) void this.openPanel(row, 'background');
+  }
+
+  remember(pin, open) {
+    const row = this.rows.get(pinKey(pin));
+    if (row) row.wantsOpen = open;
+    try {
+      const storage = this.doc.defaultView?.localStorage;
+      if (open) storage?.setItem(this.foldKey(pin), 'open');
+      else storage?.removeItem(this.foldKey(pin));
+    } catch { /* A denied or full store still allows in-page toggles. */ }
+  }
+
+  unpin(row) {
+    return this.set(row.pin, false);
   }
 
   close(row) {
@@ -240,34 +477,112 @@ export class TopicPins {
     row.button.setAttribute('aria-expanded', 'false');
     row.panel.hidden = true;
     row.panel.replaceChildren();
+    if (row.thumb) row.headIcon.replaceChildren(glyph('image', this.doc));
+  }
+
+  available(row) {
+    return this.current() && !this.abort.signal.aborted && this.rows.get(pinKey(row.pin)) === row && !row.host.hidden;
+  }
+
+  launch(row, opener) {
+    if (!this.available(row)) return;
+    const { pin } = row;
+    if (pin.moved && !pin.destination) return;
+    if (pin.kind === 'page') return this.openPage(pin.id, opener);
+    if (pin.kind === 'picture') {
+      // A moved picture carries no old name, thumbnail or attachment metadata.
+      return this.openPicture({ topic_id: pin.moved ? pin.destination.id : this.topicId,
+        source_ref: { kind: 'message', id: pin.id }, attachment: pin.attachment ?? { id: pin.attachment_id },
+        useMessagePictures: true }, opener);
+    }
+    if (pin.moved) return this.openTopic(pin.destination, pin.id, opener);
+    return this.openWindow(pin, opener, () => this.available(row) && !row.pin.moved && row.pin.root_id === pin.root_id);
+  }
+
+  async visit(row, opener) {
+    const { pin } = row;
+    if (pin.moved) return pin.destination && this.openTopic(pin.destination, pin.id, opener);
+    const still = () => this.available(row) && !row.pin.moved && row.pin.root_id === pin.root_id;
+    if ((pin.kind === 'cover' || pin.kind === 'dossier') && await this.center?.(pin.root_id, still)) return;
+    if (still()) return this.openMessage(pin.id, opener, still);
+  }
+
+  closeMenu(row = this.menuState?.row) {
+    if (!row || this.menuState?.row !== row) return;
+    const { menu } = this.menuState;
+    if (menu.root.isConnected) menu.close(false);
+    this.menuState = null;
+  }
+
+  menu(row, anchor, at) {
+    if (!this.available(row)) return;
+    const { pin } = row;
+    const copy = () => this.copyLink(pin.kind === 'page' ? pageLink({ kind: pin.scope_kind, id: pin.scope_id }, pin.id) :
+      pin.kind === 'picture' ? placeLink({ kind: 'image', id: pin.attachment_id, message: pin.id }) :
+        messageLink(pin.destination?.id ?? this.topicId, pin.id));
+    const title = row.title.textContent;
+    const current = () => this.available(row) && row.title.textContent === title &&
+      row.pin.revision === pin.revision && row.pin.destination?.id === pin.destination?.id &&
+      row.pin.moved === pin.moved && row.pin.scope_id === pin.scope_id && row.pin.scope_kind === pin.scope_kind;
+    const action = (label, glyph, run) => ({ label, glyph, act: () => this.run(() => current() && run()) });
+    const items = [];
+    if (!pin.moved || pin.destination) {
+      // A Notebook page has only its reader. A moved message has only its
+      // destination topic, but a moved picture still has a separate viewer.
+      if (!pin.moved || pin.kind === 'picture') {
+        items.push(action('Open in window', 'copy', () => this.launch(row, anchor)));
+      }
+      if (pin.kind !== 'page') items.push(action('Open in topic', 'openpage', () => this.visit(row, anchor)));
+      items.push(action('Copy link', 'link', copy));
+    }
+    items.push(action('Unpin', 'unpin', () => this.unpin(row)));
+    const menu = this.openMenu({ anchor, at, heading: row.fullTitle || title, label: 'Pin actions', items,
+      sheet: true, selectRow: false, markExpanded: anchor !== row.button, requirePress: Boolean(at) });
+    this.menuState = menu ? { menu, row, current } : null;
+    if (menu && pin.title_cut && !row.fullTitle) {
+      // Long names are the only folded page menus that need more than the summary.
+      const live = () => current() && menu.root.isConnected;
+      this.run(async () => {
+        const page = await this.currentPage(pin, live, 'foreground');
+        if (page) menu.root.querySelector('.menu-heading').textContent = row.fullTitle = page.title;
+      });
+    }
   }
 
   async toggle(row) {
-    const pin = row.pin, key = keyFor(pin.id, pin.kind);
-    const still = () => this.current() && this.rows.get(key) === row && !row.host.hidden;
-    if (!still()) return;
-    if (pin.moved) {
-      if (pin.destination) await this.openTopic(pin.destination, pin.id, row.button);
-      return;
-    }
-    if (row.open) { this.close(row); return; }
-    if (pin.kind === 'dossier' && this.center) {
-      const centered = await this.center(pin.root_id, still);
-      if (centered || !still()) return;
-    }
-    const request = row.open = {};
-    const current = () => still() && row.open === request;
-    row.panel.hidden = false;
-    row.button.setAttribute('aria-expanded', 'true');
-    row.panel.replaceChildren(this.node('p', 'muted', 'Opening…'));
-    await this.load(row, null, current);
+    if (!this.available(row)) return;
+    const { pin } = row;
+    if (pin.moved) return this.launch(row, row.button);
+    this.remember(pin, !row.open);
+    if (row.open) return this.hold(() => this.close(row));
+    // The placeholder changes the height before the first read completes.
+    await this.hold(() => this.openPanel(row, 'foreground'));
   }
 
-  async load(row, cursor, still, pageCount = 1) {
+  // Keep the head attached if a reader tabs to a control during a slow read.
+  panelBody(row, ...nodes) {
+    for (const child of [...row.panel.children]) if (child !== row.head) child.remove();
+    if (!row.panel.contains(row.head)) row.panel.append(row.head);
+    row.panel.append(...nodes);
+  }
+
+  // Restoration never takes the reader to another dossier or steals focus.
+  async openPanel(row, readClass) {
+    const request = row.open = {};
+    const current = () => this.current() && row.open === request && !row.host.hidden && row.host.isConnected;
+    row.panel.hidden = false;
+    row.button.setAttribute('aria-expanded', 'true');
+    if (row.pin.kind !== 'picture') this.panelBody(row, this.node('p', 'muted', 'Opening…'));
+    await this.load(row, null, current, 1, readClass);
+  }
+
+  async load(row, cursor, still, pageCount = 1, readClass = 'foreground') {
     const { pin } = row;
     const request = ++row.read;
     const current = () => still() && row.read === request;
     try {
+      if (pin.kind === 'picture') return this.paintPicture(row, current);
+      if (pin.kind === 'page') return await this.loadPage(row, current, readClass);
       const items = cursor === null ? new Map() : new Map(row.items);
       // A message pin still targets just that message if it becomes a dossier root.
       const singleId = pin.kind === 'message' ? pin.id : pin.kind === 'cover' ? pin.root_id : null;
@@ -276,7 +591,7 @@ export class TopicPins {
         const args = singleId ? { message_ids: [singleId] } : {
           dossier_id: pin.root_id, limit: 20, ...(next !== null && { cursor: next }),
         };
-        const page = await this.view('topic_messages', { ...args, window_snapshot: true, read_marks: true }, 'foreground', current);
+        const page = await this.view('topic_messages', { ...args, window_snapshot: true, read_marks: true }, readClass, current);
         if (!page) return;
         for (const item of page.items) if (item.topic_id === this.topicId && item.stack_position?.root_id === pin.root_id &&
             (!singleId || item.id === singleId) && !item.withheld && item.removal?.kind !== 'unsent') items.set(item.id, item);
@@ -289,8 +604,72 @@ export class TopicPins {
       this.hold(() => this.paintPanel(row, next, still));
       this.doc.defaultView?.requestAnimationFrame(() => this.readShown());
     } catch (error) {
-      if (current()) row.panel.replaceChildren(this.node('p', 'muted', error.message || 'This pin could not be opened.'));
+      if (current()) this.hold(() => this.panelBody(row,
+        this.node('p', 'muted', error.message || 'This pin could not be opened.')));
     }
+  }
+
+  paintPicture(row, current) {
+    const { pin } = row;
+    const viewer = this.button('', () => this.launch(row, viewer));
+    viewer.className = 'topic-pin-picture';
+    viewer.setAttribute('aria-label', 'Open ' + pin.title + ' in window');
+    viewer.toggleAttribute('data-loading', true);
+    const loading = this.node('p', 'muted', 'Opening…');
+    this.hold(() => this.panelBody(row, loading, viewer));
+    const unavailable = () => {
+      if (current()) this.hold(() => {
+        viewer.remove();
+        loading.textContent = 'This picture is unavailable.';
+      });
+    };
+    const key = row.thumbKey;
+    if (!this.thumbnail || !key) return unavailable();
+    const load = () => current() && this.thumbnail(pin);
+    const options = { decorative: true, imageSource: pictureSource(pin) };
+    // A display-sized picture needs an actual box for its first measurement.
+    // Keep the viewer clipped until the image is ready to change panel height.
+    paintThumb(viewer, key, load, image => {
+      image.onload = () => {
+        if (!current() || !loading.isConnected) return;
+        this.hold(() => {
+          loading.remove();
+          viewer.removeAttribute('data-loading');
+          // Register the small copy too, so URL cleanup tracks both images.
+          paintThumb(row.headIcon, key, load, icon => row.headIcon.replaceChildren(icon), options);
+        });
+      };
+      image.onerror = unavailable;
+      viewer.append(image);
+    }, { ...options, onUnavailable: unavailable });
+  }
+
+  async currentPage(pin, current, readClass) {
+    const page = checkedView(await this.read('memory_current', { item_id: pin.id }, {
+      readClass, signal: this.abort.signal, whileBusy: current,
+    }), this.bootstrap.instance_id);
+    if (!current()) return;
+    if (page.source_ref?.kind !== 'memory' || page.source_ref.id !== pin.id ||
+        page.owner_scope?.kind !== pin.scope_kind || page.owner_scope.id !== pin.scope_id ||
+        page.source_ref.revision !== pin.revision || page.deleted || page.withheld || typeof page.body !== 'string') {
+      this.schedule();
+      throw Error('This page has changed or is no longer available.');
+    }
+    return page;
+  }
+
+  async loadPage(row, current, readClass) {
+    const { pin } = row;
+    const page = await this.currentPage(pin, current, readClass);
+    if (!page || !current()) return;
+    const { preview, foot, fade } = pinPagePreview(this, page, pin.edited_ms);
+    const link = this.button('Open page ›', () => current() && this.openPage(pin.id, link));
+    foot.append(link);
+    this.hold(() => {
+      row.heading.textContent = row.fullTitle = page.title || pin.title;
+      this.panelBody(row, preview, foot);
+      fade();
+    });
   }
 
   sourceLink(id, words, current, open) {
@@ -304,18 +683,33 @@ export class TopicPins {
     return link;
   }
 
+  // A pin can be the only loaded copy of this cover. Recheck the exact
+  // button's row and its latest root on both sides of the tag-name read.
+  coverFor(id, button) {
+    if (!this.current() || this.abort.signal.aborted) return null;
+    for (const row of this.rows.values()) {
+      if (row.pin.kind !== 'cover' || row.pin.root_id !== id || !row.open || row.host.hidden ||
+          !row.cover?.contains(button) || !row.panel.contains(button)) continue;
+      const root = row.items.get(id);
+      const cover = root && !root.removal && !root.withdrawal && coverOf(root);
+      if (cover) return { topicId: this.topicId, rootId: id, cover };
+    }
+    return null;
+  }
+
   paintPanel(row, cursor, current) {
     const pin = row.pin;
     const root = row.items.get(pin.root_id);
     const cover = pin.kind === 'message' || root?.removal || root?.withdrawal ? null : coverOf(root);
-    const nodes = [], keptCards = new Map();
+    const nodes = [row.head], keptCards = new Map();
     const focused = this.doc.activeElement;
     const restoreFocus = row.panel.contains(focused);
     if (cover) {
       const card = row.cover ??= this.node('article', 'message-card topic-pin-cover');
       const sheet = coverSheet(this.doc, cover, {
         viewer: this.bootstrap.actor, topicId: this.topicId, rootId: root.id, nameOf: this.nameOf,
-        readOnly: true, current,
+        namer: root.acts?.name?.by, privateRoot: root.whisper === true,
+        readOnly: pin.kind !== 'cover', current,
       }, card.firstElementChild);
       if (sheet !== card.firstElementChild) card.replaceChildren(sheet);
       nodes.push(card);

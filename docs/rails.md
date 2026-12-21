@@ -48,7 +48,7 @@ the same type sizes as on desktop with 44 px rows for outcomes, folders,
 topics and stars. The light's halo and the waiting total show when a question
 is waiting. Roomy keeps its second line for status and actions on phones.
 
-Each outcome has a disclosure chevron, its light and name, and a speech balloon
+By default, each outcome has a disclosure chevron, its light and name, and a speech balloon
 beside the name. Pressing the name opens the same page as the balloon and unfolds
 the topics. On that page, pressing the name folds or unfolds the topics in place.
 On a phone, navigation closes the rail and folding leaves it open. The chevron
@@ -56,6 +56,27 @@ always toggles the topics in place. The balloon opens the Conversation, or the
 existing page for a legacy outcome. It carries the number of items waiting
 on you in that outcome when the number is positive. On a phone it has a 44 px
 target and stays beside the shortened name.
+
+With **One outcome at a time** on in Prefs, a reader with multiple outcomes
+can press initials to show just that tree. ⌘-click or a long touch toggles
+one tree. ⇧-click adds the range from the last press. At least one stays
+open. ↑ and ↓ move focus between initials. Return shows just that tree,
+and ⌘-Return or Space toggles it. Each open outcome has an ink ring.
+A dot on a closed outcome shows new activity and turns amber for a wait.
+Hover or focus for the full name and counts.
+
+Each selected list starts unfolded. **Show fewer** folds it to the usual
+short list. **More topics** loads another page. The strip remembers these
+fold choices separately from the ordinary outline.
+
+Selected trees share one scroll in outcome order. The strip scrolls
+separately. Each tree keeps its own place when shown alone until reload.
+Scroll the rail past the trees for Keys, the account line and Prefs.
+Opening a topic elsewhere adds its outcome to the selection.
+
+The switch defaults to Off on this device (`theseus-one-outcome`). The
+device remembers the selected outcomes separately for each person and
+instance. Turning the switch off restores the usual disclosures.
 
 Outcome and folder rows reveal New folder and New topic on hover or keyboard
 focus. On a phone both controls show on an open outcome. Right from an open
@@ -259,8 +280,14 @@ its pencil and its topics, and then the next outcome, for the pointer and the
 keys alike. The outcome's Notebook pages and their pencil are on the outcome's
 own page.
 
-On a phone the outline is a drawer behind "☰ Outcomes". The button shows a
-count in the chosen Highlight colour when something waits on you, or a grey
+On a phone the outline is a drawer behind "☰ Outcomes". At 760 px or less it
+fills the screen. Close stays in the upper right as the list scrolls.
+Pressing it or Escape returns focus to the opener. Wider touch screens keep
+a narrow drawer with a backdrop that closes it when tapped. The drawer is
+opaque in both looks. Following a link closes the drawer at either width.
+
+The "☰ Outcomes" button shows a count in the chosen Highlight colour
+when something waits on you, or a grey
 dot when there is only New. The accessible name and drawer give both counts
 when present. The drawer opens on the row the keys or a tap chose last
 there. After a move begun elsewhere (back, forward, a link in the page, the

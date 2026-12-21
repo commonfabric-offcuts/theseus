@@ -156,11 +156,11 @@ try {
           ].map(selector => getComputedStyle(el.querySelector(selector)).color));
           assert.deepEqual(colors.slice(2), colors.slice(0, 2));
           const order = await panel.evaluate(element => [
-            '.knowledge-home-search', '.topic-wikis', '.knowledge-all-facts', '.knowledge-materials-head',
-            '.knowledge-resources', '#outcome-knowledge-tags',
+            '.knowledge-home-search', '.topic-wikis', '.knowledge-materials-head',
+            '.knowledge-resources', '.knowledge-all-facts', '#outcome-knowledge-tags',
           ].map(selector => element.querySelector(selector).getBoundingClientRect().toJSON()));
           assert.ok(order.every((box, i) => box.width > 0 && (!i || box.top >= order[i - 1].bottom - 1)), JSON.stringify(order));
-          assert.ok(Math.abs(order[5].width - order[4].width) < 2);
+          assert.ok(Math.abs(order[5].width - order[3].width) < 2);
           const cards = await boxes.locator(':scope > .things-sec:visible').evaluateAll(items => items.map(el => ({
             key: el.dataset.key, overflow: el.scrollWidth - el.clientWidth, ...el.getBoundingClientRect().toJSON(),
           })));

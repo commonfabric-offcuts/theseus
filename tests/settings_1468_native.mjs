@@ -209,6 +209,7 @@ async function exercise(page, origin, control, run) {
   assert.equal(await panel.locator('[data-switch=lightColour]').isVisible(), false);
   await choose('Side rail');
   await pick('density', 'compact');
+  await pick('oneOutcome', 'on');
   await pick('dim', '2');
   await choose('Gestures');
   await pick('foldOnSwipe', 'on');
@@ -224,8 +225,9 @@ async function exercise(page, origin, control, run) {
   const selected = await panel.evaluate(p => Object.fromEntries([...p.querySelectorAll('.pref-row [aria-pressed=true]')].map(b =>
     [b.parentElement.dataset.switch ?? b.closest('.pref-row').dataset.pref, b.dataset.value ?? b.dataset.dimSet])));
   assert.deepEqual(selected, { look: 'paper', bench: '', highlight: '2', agentColors: 'vivid', agentPills: '', agentCards: '',
-    type: 'editorial', paragraphs: 'on', pointerLight: '', lightColour: '', density: 'regular', dim: '0', foldOnSwipe: '' });
+    type: 'editorial', paragraphs: 'on', pointerLight: '', lightColour: '', density: 'regular', oneOutcome: '', dim: '0', foldOnSwipe: '' });
   await press(panel.getByRole('button', { name: 'Undo', exact: true }));
+  assert.equal(await page.evaluate(() => localStorage.getItem('theseus-one-outcome')), 'on');
   if (checkResults) assert.equal(await panel.locator('.settings-results').innerText(), 'No settings match');
   await search.fill('   ');
   await page.keyboard.press('Escape');

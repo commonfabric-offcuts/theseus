@@ -1,3 +1,5 @@
+/* Unlike a docked rail, an open drawer covers the page even on wider touch screens. */
+:root[data-look=paper] #rail.open{background:var(--look-deep)}
 /* On a phone Paper's rails float over the page. */
 @media (max-width:760px){
   :root[data-look=paper] :is(.rail,#things):is(.rail,#things){background:var(--look-deep)}

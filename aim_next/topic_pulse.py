@@ -291,6 +291,9 @@ class TopicPulse:
         body = (f"{name} asked for a Wheelhouse update. Read the {scope} and write the new summary with "
                 f"`aim-next {verb} {quote(identity)} --expected {revision} --headline \"Your summary\"`. "
                 "Include the current moves. Only changed words or moves clear the waiting dots.")
+        if not outcome:
+            body += (" Leave counts of open questions and waits out of the headline. "
+                     "The topic status line shows each reader’s current count.")
         # A historical topic notice can outlive its request mark.
         if outcome and db.execute("SELECT 1 FROM messages WHERE author_id=? AND operation_id=?",
                                   (HEALTH_ACTOR, operation)).fetchone():

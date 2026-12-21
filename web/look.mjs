@@ -36,6 +36,8 @@ const SWITCHES = [
     ['', 'Light on', 'Light passages under the pointer'], ['off', 'Light off', 'Keep pointer passage lighting off; keyboard outlines stay on']] },
   { key: 'theseus-light-colour', attr: 'lightColour', label: 'Passage lighting colour', choices: [
     ['lighter', 'lighter', 'A lighter field behind the passage'], ['', 'Middle', 'The existing passage colour'], ['darker', 'darker', 'A darker field behind the passage']] },
+  { key: 'theseus-one-outcome', attr: 'oneOutcome', label: 'One outcome at a time', choices: [
+    ['', 'Off', 'Keep each outcome open or folded as you left it'], ['on', 'On', 'Choose outcome trees with initials']] },
   { key: 'theseus-fold-on-swipe', attr: 'foldOnSwipe', label: 'Fold on swipe', choices: [
     ['', 'Off', 'Swipe anywhere in the dossier to move it'], ['on', 'On', 'Swipe a message to fold it or the dossier name to move the dossier']] },
   { key: 'theseus-bench', attr: 'bench', label: 'Middle colour', swatches: true, choices: [
