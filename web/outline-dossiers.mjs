@@ -190,7 +190,12 @@ export class OutlineDossiers {
     }
   }
   clearRecoveries() {
+    for (const state of this.states.values()) this.clearNotice(state);
     this.recoveries?.clear(); this.unhear?.(); this.unhear = null;
+  }
+  clearNotice(state) {
+    state.notices?.clear(state);
+    state.notices = null;
   }
   cancelRecovery(state) {
     this.recoveries?.delete(state);
@@ -244,6 +249,7 @@ export class OutlineDossiers {
         this.viewport?.unobserve(state.parent);
         this.viewport?.unobserve(state.box);
         state.pendingMore = null;
+        this.clearNotice(state);
         state.box.remove(); state.visible = false;
       }
     }
@@ -270,6 +276,9 @@ export class OutlineDossiers {
         state.parentVisible = state.boxVisible = false;
         state.inViewport = !this.viewport;
         this.viewport?.observe(parent);
+        // A failed continuation waits for contact instead of starting a
+        // fresh first page on reveal. Restore its manual retry as well.
+        if (returned && state.error && this.recoveries?.get(state)?.more) this.paint(state);
       }
       if (saved) this.paint(state);
       if (state.inViewport || state.pendingMore) this.reveal(state);
@@ -554,6 +563,12 @@ export class OutlineDossiers {
     return link;
   }
 
+  retry(state) {
+    const pending = this.recoveries?.get(state);
+    if (pending?.more && state.next === pending.cursor && pending.current())
+      return this.load(state, true, pending.current);
+    return this.load(state);
+  }
   paint(state) {
     const doc = this.outline.doc, nodes = [], alive = new Set();
     const focusedRetry = state.box.querySelector?.('[data-retry]') === doc.activeElement;
@@ -621,23 +636,28 @@ export class OutlineDossiers {
       state.links.delete(id);
     }
     const noun = this.pictureStars ? 'pictures' : this.pageStars ? 'pages' : 'dossiers';
-    if (state.error) {
+    const notices = state.error?.kind === 'retry' && this.outline.handles?.api?.readNotices;
+    if (state.notices && (state.notices !== notices || !state.visible)) this.clearNotice(state);
+    if (notices) {
+      // Group by list type across topics. Keep the exact continuation and
+      // contact recovery with its owner, just as for an inline retry.
+      if (state.visible && !state.notices) {
+        state.notices = notices;
+        notices.offer(state, 'starred ' + noun, () => this.retry(state), () => { state.notices = null; },
+          { message: 'Starred ' + noun + ' could not be read.', label: 'Retry starred ' + noun });
+      }
+    } else if (state.error) {
       const notice = doc.createElement('span'); notice.className='muted'; notice.setAttribute('role','status');
       notice.textContent = state.error.kind === 'forbidden' ? `Starred ${noun} are unavailable.` : `Starred ${noun} could not be read.`;
       const retry = state.box.querySelector?.('[data-retry]') ?? doc.createElement('button'); retry.type='button'; retry.textContent='Retry starred '+noun; retry.dataset.retry=''; retry.tabIndex=-1;
-      retry.onclick = () => {
-        const pending = this.recoveries?.get(state);
-        if (pending?.more && state.next === pending.cursor && pending.current())
-          return this.load(state, true, pending.current);
-        return this.load(state);
-      };
+      retry.onclick = () => this.retry(state);
       nodes.push(notice,retry);
     } else if (state.next !== null) {
       const more = doc.createElement('button'); more.type='button'; more.textContent='More starred '+noun; more.tabIndex=-1;
       more.onclick=()=>this.load(state,true); nodes.push(more);
     }
     // Keep each title's element (and its native focus) while its words change.
-    if (focusedRetry && !state.error) state.parent?.focus();
+    if (focusedRetry && (!state.error || notices)) state.parent?.focus();
     for (let i=0;i<nodes.length;i++) if(state.box.children[i]!==nodes[i]) state.box.insertBefore(nodes[i],state.box.children[i]??null);
     for (const node of [...state.box.children]) if(!nodes.includes(node)) node.remove();
     state.box.dataset.loaded = String(state.loaded);

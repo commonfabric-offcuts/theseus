@@ -114,6 +114,22 @@ check for the same commit runs beside them rather than after them.
 
 ## When updates cannot continue
 
+Press the dot beside **Theseus** to see **Connection**. On a phone, open
+the rail and tap the dot for a bottom sheet. In the Reader, the same button
+moves into the header. Opening the panel makes no request. Each active warning
+keeps its own start time and retry action. A delayed background check appears
+here after 20 seconds. Save, access and unconfirmed send notices stay by the
+action. The initial page keeps its opening notice until the rail is ready.
+
+Green means all good. After three quiet seconds a feed gap highlights the
+dot. It says **Theseus is updating** only with both a stop signal and a
+starting release. After 20 seconds the panel says **Still updating** or
+**Still reconnecting**. Red means requests have been held for 60 seconds,
+even if the feed gap began earlier. **Try now** wakes the feed and tries
+to reconnect. A feed-only gap never turns red. Recovery keeps the last
+interruption time. A confirmed new build adds **What changed** and **Reload**
+without changing the colour.
+
 - **Updates delayed** means a retryable read failed. Background checks back off;
   your writing is kept. **Retry updates** requests another check.
 - **Reconnecting to Theseus** means the server refused the page's session, as
@@ -136,8 +152,8 @@ check for the same commit runs beside them rather than after them.
   live stream, the updates) starts the same renewal at once. A renewed session
   opens the live stream again under it, even one that still reads as up: a
   socket opened under the old session can stay half-open across a restart (a
-  laptop asleep through a deploy) and carry nothing. **Reconnect** does it on
-  demand; while the server is not answering, the page says so. It never
+  laptop asleep through a deploy) and carry nothing. **Retry updates** in the Connection panel does it on
+  demand. While the server is not answering, the dot reports the interruption. It never
   reloads itself or erases its journal.
 - A line whose every failure was about reaching Theseus (a connection line)
   shows only while what it says is true now: the page is not connected (its
@@ -219,8 +235,11 @@ An unexplained read failure stops with a diagnostic rather than silently showing
 an empty, apparently current topic.
 
 After reviewing saved writing following a runtime authority change, use the
-browser's Reload to reconnect. The update controls are outside the modal
-reader; close the reader to inspect them. Further recovery, long-history
+browser's Reload to reconnect. In the Reader, use the connection dot in the
+header to inspect updates and retry. Other dialogs keep their own controls.
+If several topics cannot refresh the same kind of starred list, the panel
+offers one retry for those lists. It keeps each topic’s own read position.
+Access problems remain beside the affected list. Further recovery, long-history
 painting and evidence limits are recorded in
 [review follow-ups](scoped-updates-followups.md).
 
