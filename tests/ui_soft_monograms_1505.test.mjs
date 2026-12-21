@@ -35,14 +35,14 @@ function fixture(storage = null) {
   host.append(list);
   host.style = { removeProperty() {} };
   const items = [{ id: 'a', title: 'School garden' }, { id: 'b', title: 'Blue sky' }, { id: 'c', title: 'Long ' + 'x'.repeat(295) }];
-  const outcomes = new Map(items.map(({ id }) => [id, { id, li: doc.createElement('li'),
-    topics: Object.assign(doc.createElement('div'), { id: 'topics-' + id }) }]));
+  const outcomes = new Map(items.map(item => [item.id, { id: item.id, item, li: doc.createElement('li'),
+    topics: Object.assign(doc.createElement('div'), { id: 'topics-' + item.id }) }]));
   outcomes.get('b').li.dataset.color = 'blue';
   const outline = Object.assign(Object.create(OutlineRail.prototype), {
-    doc, list, host, outcomes, storage, bootstrap: { instance_id: 'i', actor: 'tony' }, handles: { workspaceId: 'a' }, opened: new Opened(), filter: null,
+    doc, list, host, outcomes, storage, bootstrap: { instance_id: 'i', actor: 'tony' }, handles: { workspaceId: 'a', route: { kind: 'workspace', id: 'a' } }, opened: new Opened(), filter: null,
     setFilter(filter) { this.filter = filter; this.paint(); },
     paint() { this.single.prepare(items); this.single.paint(items); },
-    loadTopics() {}, refreshFolders() {},
+    open() { return true; }, loadTopics() {}, refreshFolders() {},
   });
   outline.opened.set('a', true);
   outline.opened.set('c', true);
@@ -62,7 +62,8 @@ test('arrows move focus alone, presses swap the tree and navigation selects the 
   move(b, 'ArrowUp');
   assert.equal(doc.activeElement, a);
   b.onclick();
-  await Promise.resolve();
+  await Promise.resolve(); // the guard accepts the move
+  await Promise.resolve(); // the newly opened tree paints
   assert.equal(b.getAttribute('aria-pressed'), 'true');
   assert.equal(a.getAttribute('aria-pressed'), 'false');
   outline.setAll(true);
@@ -108,13 +109,13 @@ test('live counts, labels, colour and ordering update in place and do not move t
   assert.equal(strip.id, 'c');
 });
 
-test('returning to a tree restores its own scroll position, including zero', () => {
+test('returning to a tree restores its own scroll position, including zero', async () => {
   const { outline, outcomes, strip } = fixture();
   const a = outcomes.get('a').topics, b = outcomes.get('b').topics;
   Object.assign(a, { clientHeight: 300, scrollTop: 125 });
   Object.assign(b, { clientHeight: 300, scrollTop: 0 });
   for (const [id, expected] of [['b', 0], ['a', 125], ['b', 0]]) {
-    outline.pressMonogram(id, 'only');
+    await outline.pressMonogram(id, 'only');
     strip.revealTile = false;
     strip.restore();
     assert.equal(outcomes.get(id).topics.scrollTop, expected);
@@ -360,6 +361,40 @@ test('1534 tiles and headings share Dim views, inverse and temporary waiting fil
   dim.paint();
   matches(b, 'b', true);
   assert.deepEqual([...strip.open], ['a']);
+});
+
+test('1538 Space toggles once and cancels the native button click on release', () => {
+  const { buttons: [, b], outline } = interactive();
+  const modes = [];
+  outline.pressMonogram = (_, mode) => modes.push(mode);
+  for (const handler of [b.onkeydown, b.onkeyup]) {
+    let prevented = false;
+    handler({ key: ' ', preventDefault() { prevented = true; }, stopPropagation() {} });
+    assert.equal(prevented, true);
+  }
+  b.onkeyup({ key: 'Enter', preventDefault() { assert.fail('Return still opens the Conversation'); } });
+  assert.deepEqual(modes, ['toggle']);
+});
+
+test('1538 zero-detail clicks after a hold or drag stay in the strip, and a new Return still works', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const pointerType of ['touch', 'mouse']) for (const next of ['click', 'Enter', 'expiry']) {
+    const { buttons: [, b], outline } = interactive();
+    const modes = [];
+    outline.pressMonogram = (_, mode) => modes.push(mode);
+    outline.reorderDrop = () => {};
+    const down = { pointerType, pointerId: 4, button: 0, isPrimary: true, clientX: 10, clientY: 50 };
+    b.onpointerdown(down);
+    if (pointerType === 'touch') t.mock.timers.tick(500);
+    else b.onpointermove({ ...down, clientY: 7 });
+    b.onpointerup({ ...down, clientY: 7 });
+    if (next === 'Enter') b.onkeydown({ key: 'Enter' });
+    if (next === 'expiry') t.mock.timers.tick(500);
+    b.onclick({ detail: 0 });
+    const expected = pointerType === 'touch' ? ['toggle'] : [];
+    if (next !== 'click') expected.push('only');
+    assert.deepEqual(modes, expected, pointerType + ' ' + next);
+  }
 });
 
 test('1534 dropping uses outcome order, excludes provisional rows and never selects the dragged tile', () => {
