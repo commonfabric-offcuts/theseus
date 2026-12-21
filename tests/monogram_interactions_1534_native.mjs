@@ -66,8 +66,7 @@ async function run(width, look, touch = false) {
     await frames(page);
     return receipt.result;
   };
-  const dim = (el, inverse = false) => command('rail.dimming_set',
-    () => el.click({ modifiers: inverse ? ['Alt', 'Shift'] : ['Alt'] }));
+  const dim = el => command('rail.dimming_set', () => el.click({ modifiers: ['Alt'] }));
   const checkDim = async (id, value) => {
     for (const selector of [row(id), tile(id)])
       await page.locator(selector + '[data-dimmed="' + value + '"]').waitFor({ state: 'attached' });
@@ -196,6 +195,18 @@ async function run(width, look, touch = false) {
     assert.equal(await tip.isVisible(), false);
     const initial = await selected();
     assert.deepEqual(initial, ['park-3']);
+    // An Option press released off the tile has no local pointerup.
+    await harbor.hover();
+    await page.keyboard.down('Alt');
+    await page.mouse.down();
+    await page.mouse.move(width - 4, 4);
+    await page.mouse.up();
+    await page.keyboard.up('Alt');
+    await school.focus();
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await tip.isVisible(), true);
+    assert.equal(await tip.textContent(), 'Harbor cleanup');
+    assert.deepEqual(await selected(), initial);
     await dim(harbor);
     await checkDim('park-2', true);
     assert.deepEqual(await selected(), initial);
@@ -225,7 +236,14 @@ async function run(width, look, touch = false) {
     await checkDim('park-2', true);
     await dim(harbor);
     await checkDim('park-2', false);
-    await dim(harbor, true);
+    await harbor.focus();
+    await harbor.hover();
+    await page.keyboard.down('Alt');
+    await page.mouse.down();
+    await page.keyboard.down('Shift');
+    await command('rail.dimming_set', () => page.mouse.up());
+    await page.keyboard.up('Shift');
+    await page.keyboard.up('Alt');
     await checkDim('park-2', false);
     await checkDim('park-3', true);
     assert.deepEqual(await selected(), initial);
@@ -234,6 +252,8 @@ async function run(width, look, touch = false) {
     const index = log.start.indexOf('park-2'), target = log.start.indexOf('park-3');
     await page.mouse.move(...await center(harbor));
     await page.mouse.down();
+    await page.mouse.move(...await center(school, .2), { steps: 8 });
+    assert.equal(await page.locator('.ol-tile[data-drop]').count(), 0);
     await page.mouse.move(...await center(school, .8), { steps: 8 });
     await page.locator('.ol-tile[data-drop]').waitFor();
     await page.keyboard.press('Escape');

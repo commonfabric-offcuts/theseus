@@ -293,6 +293,39 @@ test('1534 a retired hover never opens after cancellation, removal, navigation o
   }
 });
 
+test('1534 an uncaptured press cannot suppress the next keyboard tip', () => {
+  for (const [modifiers, end] of [
+    [{ button: 2 }, 'oncontextmenu'], [{ altKey: true }, 'onmouseleave'],
+    [{ metaKey: true }, 'onblur'], [{ shiftKey: true }, 'oncontextmenu'],
+  ]) {
+    const { strip, buttons: [, b] } = interactive();
+    b.onpointerdown({ button: 0, pointerType: 'mouse', isPrimary: true, ...modifiers });
+    assert.equal(b.captured, undefined);
+    b[end]({ preventDefault() {} });
+    b.onfocus();
+    assert.equal(strip.tip.hidden, false, end);
+    assert.equal(strip.tip.textContent, 'Blue sky');
+  }
+});
+
+test('1534 changing modifiers during an Option press uses the final Shift state', () => {
+  const { doc, outline: { host }, buttons: [, b] } = interactive();
+  const handlers = new Map();
+  doc.defaultView.MutationObserver = class { observe() {} };
+  doc.defaultView.addEventListener = doc.addEventListener = () => {};
+  host.addEventListener = (name, handler) => handlers.set(name, handler);
+  host.contains = node => node.closest('section') === host;
+  const dim = new RailDimming({ host, doc });
+  dim.paint = () => dim.paintRows();
+  dim.choices.bind('fixture', 'reader');
+  const press = { button: 0, detail: 1, altKey: true, target: b, preventDefault() {}, stopPropagation() {} };
+  handlers.get('pointerdown')(press);
+  for (const key of ['Alt', 'Shift']) handlers.get('keydown')({ key });
+  handlers.get('click')({ ...press, shiftKey: true });
+  assert.equal(dim.choices.dimmed('a'), true);
+  assert.equal(dim.choices.dimmed('b'), false);
+});
+
 test('1534 tiles and headings share Dim views, inverse and temporary waiting filter', () => {
   const { outline, buttons: [a, b], outcomes, strip } = interactive();
   const dim = Object.assign(Object.create(RailDimming.prototype), {
@@ -345,6 +378,22 @@ test('1534 dropping uses outcome order, excludes provisional rows and never sele
   assert.deepEqual([...strip.open], ['a']);
   assert.equal(strip.tiles.get('a').getAttribute('data-drop'), null);
   assert.equal(b.captured, undefined);
+});
+
+test('1534 a drop in the original slot shows no marker and submits no move', () => {
+  for (const y of [24, 85]) {
+    const { buttons: [a, b, c], outline, strip } = interactive();
+    outline.reorderDrop = () => assert.fail('unchanged order');
+    const e = { pointerId: 4, pointerType: 'mouse', clientX: 10, clientY: y, isPrimary: true, button: 0 };
+    b.onpointerdown({ ...e, clientY: 55 });
+    b.onpointermove({ ...e, clientY: 8 });
+    assert.equal(a.getAttribute('data-drop'), 'before');
+    b.onpointermove(e);
+    for (const tile of [a, b, c]) assert.equal(tile.getAttribute('data-drop'), null);
+    b.onpointerup(e);
+    b.onclick({ detail: 1 });
+    assert.deepEqual([...strip.open], ['a']);
+  }
 });
 
 test('1534 leaving the strip, Escape or a changed outline cancels the drop and its trailing click', () => {

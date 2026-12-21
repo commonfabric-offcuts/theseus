@@ -277,6 +277,9 @@ export class SoftMonograms {
       // A drop directly on the center swaps adjacent tiles either way.
       drag.before = Math.abs(offset) < 1 ? clientY < drag.y : offset < 0;
     }
+    // The facing edges of both neighbours point back to the source slot.
+    const from = drag.group.indexOf(drag.id);
+    if (drag.anchor === drag.group[from + (drag.before ? 1 : -1)]) drag.mark = null;
     if (drag.mark) drag.mark.setAttribute('data-drop', drag.before ? 'before' : 'after');
   }
   endDrag(event) {
@@ -304,7 +307,7 @@ export class SoftMonograms {
       held = false;
       this.cancelGestures();
       this.suppress = null;
-      this.pressed = button;
+      if (event.isPrimary && (event.pointerType === 'touch' || event.button === 0)) this.pressed = button;
       if (event.pointerType !== 'touch') return this.startDrag(button, id, event);
       if (!event.isPrimary) return;
       const { clientX, clientY } = event;
@@ -325,7 +328,10 @@ export class SoftMonograms {
       this.endDrag(event);
     };
     button.onpointercancel = button.onlostpointercapture = () => this.cancelGestures();
-    button.oncontextmenu = event => { if (held || this.hold) event.preventDefault(); };
+    button.oncontextmenu = event => {
+      if (this.pressed === button) this.pressed = null;
+      if (held || this.hold) event.preventDefault();
+    };
     button.onclick = event => {
       this.hideTip();
       if ((held || this.suppress === button) && event?.detail) { held = false; this.suppress = null; return; }
@@ -350,6 +356,8 @@ export class SoftMonograms {
     };
     button.onfocus = () => { if (this.pressed !== button && !this.drag) this.showTip(button); };
     button.onmouseleave = button.onblur = () => {
+      // An uncaptured press can finish elsewhere, without a local pointerup.
+      if (this.pressed === button) this.pressed = null;
       if (this.tipped === button || this.hovered === button) this.hideTip();
     };
   }

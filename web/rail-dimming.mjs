@@ -16,7 +16,10 @@ export class RailDimming {
       this.press = row && event.button === 0 && event.altKey && !event.metaKey && !event.ctrlKey ? { ...row, done: false } : null;
     }, true);
     host.addEventListener('pointercancel', () => { this.press = null; }, true);
-    host.addEventListener('keydown', () => { this.press = null; }, true);
+    host.addEventListener('keydown', event => {
+      // Shift may change the inverse choice between Option-down and click.
+      if (event.key !== 'Alt' && event.key !== 'Shift') this.press = null;
+    }, true);
     host.addEventListener('click', event => {
       if (event.button === 0 && event.detail > 0 && event.altKey && !event.metaKey && !event.ctrlKey) this.act(event);
     }, true);
