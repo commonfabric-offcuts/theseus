@@ -140,6 +140,14 @@ async function exercise(page, row, { origin, ids, control, order }, width, look,
       await answer.waitFor();
       state.answeredIn = new URL(await answer.getAttribute('href'), origin).searchParams.get('message');
       assert.equal(state.answeredIn, ids.table);
+      state.answerFits = await answer.evaluate(link => {
+        const card = link.closest('.message-card').getBoundingClientRect();
+        const bounds = link.getBoundingClientRect();
+        const time = link.querySelector('time').getBoundingClientRect();
+        return bounds.left >= card.left && bounds.right <= card.right &&
+          time.right <= bounds.right + 1 && link.scrollWidth <= link.clientWidth + 1;
+      });
+      assert.ok(state.answerFits, 'the answer link and time stay inside the pinned card');
     }
     if (key === 'table') {
       if (candidate) {
