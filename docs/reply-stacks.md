@@ -336,7 +336,13 @@ same treatment under reduced motion. The card's own header moves or folds
 the window. The author and time can shorten to fit beside the star, Ask for
 update (↻) where offered, ⋯, and Close (✕). Close or Escape returns the
 cards to the dossier. A folded window shows the author, first words and
-new-reply count, and offers Ask for update in ⋯.
+new-reply count, and offers Ask for update in ⋯. The window folds down to
+its bottom edge. Drag the folded bar to move it. Opening the bar restores
+the full window above that edge. Moved bars restore with at least 8 px
+above the window. When the contents need more room than fits above the
+bar, the window uses up to its previously visible height. Older saved
+bars keep their location until opened, when the window measures its
+contents and saves the new full-size position.
 
 When the first message lights in a floating window with room above, its hover
 bar aligns with the window's right edge above the window. Otherwise the bar
@@ -375,7 +381,8 @@ If a floating panel or its folded strip covers the middle of a visible
 card, that card stays unread until it is uncovered.
 
 Positions, sizes and folds are local to this device, reader and topic. A
-topic keeps up to six windows, restored after the opening and composer are
+folded window keeps its full-size placement and height. A topic keeps up to
+six windows, restored after the opening and composer are
 ready. Independent dossier reads start together at background priority,
 and windows open in their saved order. Windows from the same dossier share
 the history read or one named batch for cards outside the opening. Earlier
@@ -462,28 +469,85 @@ and reopens. Fold all and Open all change the visit alone.
 
 ## Personal pins in a topic
 
-A signed-in person can pin a whole dossier, its current cover, or a reply
-and its branch to the top of that topic. Each reader has a separate list.
-Changing it leaves stars, feed order and everyone else's list alone.
+A signed-in person can pin a dossier, its cover, an opening card or reply,
+a picture, or a Notebook page to the top of a topic. Each reader has a
+separate list. Changes leave stars, feed order and other readers’ pins alone.
 
-`topic_pin.set` takes `target {topic_id, message_id}`, the current authority,
-and `args {kind, pinned}`. The kind is `dossier` or `cover` for an opening
-message and `message` for a reply. Repeating the same boolean returns
-`changed: false`. The result includes both target IDs, kind and pinned state.
+`topic_pin.set` takes the current authority, `args {kind, pinned}` and a
+target chosen by kind. The result repeats the target, kind and pinned
+state. Repeating a successful set on an available target returns
+`changed: false`. Unpinning needs only the original identifiers and
+access to the source topic, even when the target is gone.
+
+| Kind | Target | What it identifies |
+| --- | --- | --- |
+| `dossier`, `cover` | `{topic_id, message_id}` | Opening message |
+| `message` | `{topic_id, message_id}` | Opening card or reply |
+| `picture` | `{topic_id, message_id, attachment_id}` | Available inline picture on the opening or a reply |
+| `page` | `{topic_id, item_id}` | Readable page in this topic’s Notebook or its outcome’s Notebook |
+
 Core keeps the ordered list in metadata under `topic_pins.v1:` followed by
-the JSON pair of reader and topic IDs. Adding a 51st pin returns `PIN_LIMIT`.
+the JSON pair of reader and topic IDs. All kinds share 50 slots. Before
+returning `PIN_LIMIT`, Core reclaims slots for lost targets. Trash hides a
+pin and keeps its slot until restore. Inaccessible whispers disappear.
 
 `topic_pins {topic_id}` returns `topic_id`, `pins` in insertion order and
-`has_trashed_pins`. Each pin has `kind`, `id` and `pinned_ms`. Local rows
-include `root_id`, `title`, `dimmed` and the feed's `unread` count.
-Message rows also give `author_id`, `author_name` and `replies`, counting
-only visible descendants for both reply counts. Moved rows have `moved`
-and a `destination` with id, workspace_id and title when readable, otherwise
-null. Trash hides a pin until restore. Inaccessible whispers disappear.
+`has_trashed_pins`. Each pin has `kind`, `id` and `pinned_ms`. A page’s
+`id` is the Notebook item ID. Other pins use the message ID. A picture
+also keeps `attachment_id` so two pictures on one message pin independently.
 
-The page requests one summary after the reply box is ready. Opening a row
-reads its content through `topic_messages` with read marks. In one-dossier
-view, selecting a dossier brings it to the center. Changes made on another
+- Local dossier, cover and message rows include `root_id`, `title`, `dimmed`
+  and `unread`. An opening card, its dossier and its cover can be pinned
+  independently on the same ID. Message rows use the card’s own excerpt as
+  the title and give `author_id`, `author_name` and `replies`. Their reply
+  and unread counts include only visible descendants.
+- Local pictures give `root_id`, filename as `title`, `mime_type` and the
+  `source_ref` and `attachment` descriptor used by the picture viewer.
+  Core checks the current message attachment list and skips removed,
+  withdrawn or unavailable pictures.
+- Moved messages give `moved` and a `destination` with id, workspace_id
+  and title when readable, otherwise null. Moved pictures appear only
+  for a readable destination and carry no picture content.
+- Pages give the current Notebook title preview in `title` (up to 512 characters,
+  with `title_cut` for longer titles),
+  the first 160 characters in `excerpt`, the revision’s `edited_ms`, `revision`,
+  `scope_kind` (`topic` or `workspace`) and `scope_id`. A move within the
+  two eligible scopes follows the page. Deleted pages, pages moved out
+  of scope and pages the reader cannot read disappear.
+
+The page requests one summary after the reply box is ready. **Pin to top**
+and **Unpin** lead the picture and Notebook page menus in a topic.
+The strip shows five icons in pin order. **+N more** reveals the rest.
+Press an icon to open its panel under the icons, or press again to fold it.
+Several panels can stay open in pin order. Each panel has controls to open
+a window, show the pin menu and fold. Hover or focus an icon for its menu
+and ×. On touch, hold the icon for the menu. Delete on a focused icon also
+unpins. Undo pins the item again at the end of the list if its kind and
+topic still permit it. A moved item cannot be pinned in its old topic.
+
+Pictures load when visible. The panel shows the whole picture and opens
+the viewer when pressed. After a move the viewer rechecks the source
+message in its new topic. A page panel reads `memory_current` for the
+same page, scope and revision to show the opening lines, length and time
+of the edit. **Open page** goes to the Notebook.
+
+The browser remembers each open panel on this device, separately for
+each instance, reader, topic, pin kind, item and picture attachment.
+Unpinning clears the choice on this device. Hiding overflow icons leaves
+it intact. Only visible pins restore panels after the summary arrives.
+If local storage is unavailable, toggles still work for the current visit.
+
+Message, cover and dossier panels read `topic_messages` with read marks.
+A cover pin requests just the current root and uses the feed’s cover, including
+its Ask field, quote, footer and refresh request. The cover alone never marks
+the opening message read. Opening the reply composer brings the original
+dossier into view. Applying the Example tag works from the pin even when
+that dossier is outside the loaded messages. A whole dossier still previews its cover above the
+messages. A message pin
+requests only the pinned ID. Its **Open in topic** link shows the live reply
+count from the summary and takes the reader to the message in the feed.
+Opening the pin leaves unseen replies unread. In one-dossier
+view, **Open in topic** brings the dossier to the center. Changes made on another
 device appear on the next visit.
 
 ## Personal tag switches
@@ -1070,7 +1134,9 @@ width and focuses the composer beneath the dossier's head. The phone's Reply
 glyph does the same. Where a cover offers an Ask, its field remains reachable
 through the cover and the phone menu.
 Archive is in ⋯ at every width. ⌘→ closes from the feed.
-Close uses the ✕ glyph on both the dossier tools and the card hover bar.
+Close uses the ✕ glyph on the dossier tools and on the opening card’s
+hover bar when the dossier has replies. Standalone cards and replies
+keep Close in ⋯.
 It leaves a starred or unstarred dossier in the Dock as the feed closes
 the gap. Press a kept row or swipe it left to return it to the feed. Close is
 available in topics.

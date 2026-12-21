@@ -124,8 +124,10 @@ export class RailFiles {
 
   paint(words = '') {
     const available = this.available(), batch = available && this.batch(this.rail.handles);
+    const changed = this.add.hidden === available || this.add.disabled !== Boolean(batch);
     this.add.hidden = !available;
     this.add.disabled = Boolean(batch);
+    if (changed) this.rail.knowledgeShelf?.fileControlChanged();
     const text = available && (words || batch?.error || (batch?.running ? 'Adding files…' : ''));
     showLine(this.line, text || '');
     this.status.hidden = !text;

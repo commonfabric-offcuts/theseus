@@ -212,7 +212,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
         resize.setDefaultTimeout(15000);
         await resize.goto(origin + '/?topic=t1');
         const desktop = resize.locator('.for-you-window');
-        await desktop.getByRole('button', { name: 'Close For you' }).click();
+        await desktop.getByRole('button', { name: 'Close window', exact: true }).click();
         await desktop.waitFor({ state: 'hidden' });
         await resize.setViewportSize({ width: 390, height: 880 });
         await resize.locator('.for-you-chip[aria-haspopup=dialog]').click();
@@ -371,10 +371,11 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
 
     const cleared = async (card, button, text) => {
       await card.getByRole('button', { name: button }).click();
-      await card.getByText(text, { exact: true }).waitFor();
+      if (text) await card.getByText(text, { exact: true }).waitFor();
+      else await card.locator('[data-answer-mark=saved]').first().waitFor();
       await card.waitFor({ state: 'detached' });
     };
-    await cleared(row(go), /Go ahead/, '✓ Go ahead');
+    await cleared(row(go), /Go ahead/);
     await count(4);
     const firstReply = panel.getByRole('button', { name: 'Reply…', exact: true }).first();
     await firstReply.waitFor();
@@ -422,7 +423,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     await panel.getByRole('button', { name: 'For you window actions' }).click();
     await page.getByText('Snap back', { exact: true }).click();
     await count(4);
-    await cleared(row(first), /Tonight/, '✓ Tonight');
+    await cleared(row(first), /Tonight/);
     await count(3);
     const payload = await panel.locator('.agent-card-wait-source').filter({ hasText: 'Review the revised mock' })
       .evaluate(node => node.closest('[data-dossier]').dataset.dossier);
@@ -463,14 +464,14 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     await audience.waitFor({ state: 'hidden' });
     assert.ok(await field.evaluate(node => node === document.activeElement), 'Escape returns focus to the reply');
     await editor.locator('button[id$="-send"]').click();
-    await panel.getByText('Nothing needs you', { exact: true }).waitFor();
-    await panel.waitFor({ state: 'hidden' });
+    await panel.getByRole('button', { name: 'Close window', exact: true }).waitFor();
+    assert.match(await title.textContent(), /Nothing needs you/);
     const emptyRefresh = page.waitForResponse(response => response.url().endsWith('/api/view') &&
       response.request().postDataJSON()?.name === 'for_you');
     await fixture.control({ method: 'agent-card-name-wait', root: first, title: 'The timing decision' });
     await emptyRefresh;
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.ok(!await panel.isVisible(), 'an unrelated commit does not bring back the empty window');
+    assert.equal(await panel.getAttribute('data-folded'), 'true', 'an unrelated commit leaves the empty bar folded');
     const fresh = await fixture.control({ method: 'agent-card-waits' });
     await count(4);
     await title.click();
@@ -483,9 +484,9 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     await title.click();
     const shelf = page.locator('#things button[data-open-dossier="' + fresh.go + '"]');
     await shelf.click();
-    await count(3);
-    // A previously queued refresh can show the count before it removes the row.
-    await row(fresh.go).waitFor({ state: 'detached' });
+    // Opening a dossier leaves its unanswered wait in the list.
+    await row(fresh.go).and(page.locator('[data-open-now]')).waitFor({ state: 'attached' });
+    await count(4);
     assert.ok(reads.length && reads.every(value => value === 'true'), JSON.stringify(reads));
     assert.deepEqual(errors, []);
     results.push({ label, initialWaits: 5, settled: 5, openedPreviewReply: true, reads: reads.length, placement, replyReveals });

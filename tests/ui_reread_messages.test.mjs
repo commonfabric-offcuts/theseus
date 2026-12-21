@@ -81,8 +81,8 @@ test('the page has no header bar and no Refresh button; the logo block tops the 
   assert.doesNotMatch(html, /<header class="app-header"/);
   assert.doesNotMatch(html, /id="refresh"/);
   const rail = html.match(/<nav\b[^>]*\bclass="rail"[^>]*>\s*([\s\S]*?)<\/nav>/)[1];
-  assert.match(rail, /^<div class="brand">\s*<a class="wordmark" href="\/" aria-label="Theseus Outcomes">Theseus<span class="presence-dot" aria-hidden="true"><\/span><\/a>\s*<button id="notify"[^>]*>Turn on notifications<\/button>\s*<\/div>/,
-    'the wordmark with its presence dot and Turn on notifications, first in the rail');
+  assert.match(rail, /^<div class="brand">\s*<a class="wordmark" href="\/" aria-label="Theseus Outcomes">Theseus<span class="presence-dot" aria-hidden="true"><\/span><\/a>\s*<button id="rail-close" type="button" aria-label="Close">✕<\/button>\s*<button id="notify"[^>]*>Turn on notifications<\/button>\s*<\/div>/,
+    'the wordmark with its presence dot, phone Close and Turn on notifications, first in the rail');
   // Item 628: who you are on which instance and the Health link (the guide's ? goes between them, interaction-guide.mjs) end the rail, after its last section.
   assert.match(rail, /<section id="skills-navigation"[\s\S]*?<\/section>\s*<div class="rail-foot">\s*<span id="instance-label">[^<]*<\/span>\s*<a id="health-link" class="health-link" href="\?health">Health · checking<\/a>\s*<details class="rail-prefs">[\s\S]*?<\/details>\s*<\/div>\s*$/,
     'the workspace name, Health and Prefs end the rail after Skills and tools');

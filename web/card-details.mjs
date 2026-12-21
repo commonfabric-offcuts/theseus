@@ -78,13 +78,20 @@ export function mergeDetails(target, moved) {
   return {id:target.id, aliases:[...new Set([...target.aliases,...moved.ids])].filter(id=>id!==target.id),color:target.color};
 }
 
-// Keep each visible part an exact source substring for Core quote validation.
-export function detailParts(text, from=0, to=text.length) {
-  const parts=[];let at=from;
-  for(const {start,end} of detailRanges(text)){
-    if(end<=from||start>=to)continue;
-    if(start>at)parts.push(text.slice(at,Math.min(start,to)));at=Math.max(at,Math.min(end,to));
+// By default each visible part is an exact source substring for Core quote
+// validation. Copy may project the visible parts before discarding blanks.
+export function detailParts(text, from = 0, to = text.length, project = (start, end) => text.slice(start, end)) {
+  const parts = [];
+  const keep = (start, end) => {
+    const words = project(start, end);
+    if (/\S/.test(words)) parts.push(words);
+  };
+  let at = from;
+  for (const { start, end } of detailRanges(text)) {
+    if (end <= from || start >= to) continue;
+    if (start > at) keep(at, Math.min(start, to));
+    at = Math.max(at, Math.min(end, to));
   }
-  if(at<to)parts.push(text.slice(at,to));
-  return parts.filter(part=>/\S/.test(part));
+  if (at < to) keep(at, to);
+  return parts;
 }

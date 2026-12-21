@@ -66,7 +66,7 @@ export function editCell(body, block, row, col, edit) {
   return { start: edge ? line.start : start, end, text, caret };
 }
 
-export function renderedTables(field, locked, signal) {
+export function renderedTables(field, locked, signal, enabled = true) {
   const doc = field.ownerDocument;
   let grids = [], active, destination;
 
@@ -143,6 +143,7 @@ export function renderedTables(field, locked, signal) {
   function draw(offsets) {
     grids = [];
     active = null;
+    if (!enabled) return;
     const ports = field.querySelectorAll(':scope > .md-table-wrap');
     if (!ports.length) return;
     const blocks = new Map(parseBlocks(field.value).map(block => [block.start, block]));

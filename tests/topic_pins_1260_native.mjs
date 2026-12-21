@@ -111,7 +111,7 @@ try {
       };
       const target = facts.origin + '/?topic=t1';
       const strip = page.locator('#topic-pins');
-      const rowsShowing = strip.locator('.topic-pin:visible');
+      const rowsShowing = strip.locator('.topic-pin:not([hidden])');
       const title = text => strip.getByRole('button', { name: text });
       const wantRows = count => page.waitForFunction(count =>
         document.querySelectorAll('#topic-pins:not([hidden]) .topic-pin:not([hidden])').length === count, count);
@@ -215,6 +215,8 @@ try {
       await strip.scrollIntoViewIfNeeded();
       await page.screenshot({ path: out + '/' + label + '-three.png' });
       await press(rowsShowing.nth(1).locator('.topic-pin-open'));
+      // The compact cover leads with one sentence. Deep dive holds the full status.
+      await press(strip.locator('.topic-pin-cover .cover-deep-toggle'));
       await strip.getByText('The west gate opens at nine. Bring a trail map.', { exact: true }).waitFor();
       const inset = await strip.locator('.topic-pin-cover > .dossier-cover').evaluate(sheet => {
         const style = getComputedStyle(sheet);
@@ -235,7 +237,9 @@ try {
       await page.screenshot({ path: out + '/' + label + '-whole.png' });
       await press(dossierButton);
       await press(title(/Where should we meet\?/));
-      await strip.getByText('Meet at the west gate.', { exact: true }).waitFor();
+      const footer = strip.getByRole('link', { name: '2 replies · Open in topic ›', exact: true });
+      await footer.waitFor();
+      assert.deepEqual(await strip.locator('[data-pin-message]').evaluateAll(cards => cards.map(c => c.dataset.pinMessage)), [reply]);
       await press(title(/Where should we meet\?/));
       for (const root of roots.slice(0, 4)) await set(root, 'dossier');
       await reload();
@@ -251,18 +255,24 @@ try {
       await page.screenshot({ path: out + '/' + label + '-folded.png' });
       await press(strip.getByRole('button', { name: '+2 more', exact: true }));
       await wantRows(7);
-      const size = await rowsShowing.first().boundingBox();
+      const size = await rowsShowing.first().locator('.topic-pin-open').boundingBox();
       row.rowHeight = size.height;
-      if (phone) assert.equal(size.height, 44);
-      assert.equal(await rowsShowing.first().locator('.topic-pin-kind').isVisible(), !phone);
+      if (phone) assert.ok(size.height >= 44);
+      assert.equal(await rowsShowing.first().locator('.topic-pin-kind').count(), 0);
       await page.screenshot({ path: out + '/' + label + '.png' });
 
       const edited = await command('message.edit', { message_id: reply }, { body: 'Meet outside the west gate' }, { message_revision: 1 });
       assert.equal(edited.result.message_revision ?? edited.result.revision, 2);
       await press(title(/Meet outside the west gate/));
-      await strip.getByText('Meet at the west gate.', { exact: true }).waitFor();
+      await footer.waitFor();
+      await strip.locator(`[data-pin-message="${reply}"]`).getByText('Meet outside the west gate', { exact: true }).waitFor();
+      await press(dossierButton);
+      const dossierChild = dossier.locator(`[data-pin-message="${child}"]`);
+      await dossierChild.getByText('Meet at the west gate.', { exact: true }).waitFor();
       await command('message.retract', { message_id: child }, {});
-      await strip.getByText('Retracted message', { exact: true }).waitFor();
+      await dossierChild.getByText('Retracted message', { exact: true }).waitFor();
+      await press(dossierButton);
+      assert.equal(await strip.locator(`[data-pin-message="${child}"]`).count(), 0);
 
       await command('message.retract', { message_id: reply }, {});
       const retracted = title(/Retracted message/);
@@ -273,7 +283,7 @@ try {
       await retracted.waitFor({ state: 'detached' });
       const pins = await control({ method: 'agent_view', actor: facts.actor, name: 'topic_pins', args: { topic_id: 't1' } });
       assert.equal(pins.pins.length, 6);
-      // A message pinned while joined still opens its own replies after a split.
+      // A split keeps the message pin and its count without expanding into a dossier.
       const joined = roots[4];
       const sign = await post('pins-sign', 'Turn left at the bridge.', joined);
       const join = async into => {
@@ -287,17 +297,19 @@ try {
       await press(strip.getByRole('button', { name: '+2 more', exact: true }));
       const pinned = title(/Signs at each turn/);
       const signReply = strip.locator(`[data-pin-message="${sign}"]`);
+      const signFooter = strip.getByRole('link', { name: '1 reply · Open in topic ›', exact: true });
       await press(pinned);
-      await signReply.waitFor();
+      await signFooter.waitFor();
+      assert.equal(await signReply.count(), 0);
       await join(null);
       await pinned.and(strip.locator('[aria-expanded="false"]')).waitFor();
       for (let i = 0; i < 2; i++) {
         await press(pinned);
-        await signReply.waitFor();
+        await signFooter.waitFor();
         assert.deepEqual(await strip.locator('[data-pin-message]').evaluateAll(cards => cards.map(c => c.dataset.pinMessage)),
-          [joined, sign]);
+          [joined]);
         await press(pinned);
-        await signReply.waitFor({ state: 'detached' });
+        await signFooter.waitFor({ state: 'detached' });
       }
       const preferences = await control({ method: 'agent_view', actor: facts.actor, name: 'capabilities', args: {} });
       await command('dossier_order.set', {}, { enabled: true }, { order_revision: preferences.steady_dossier_order.revision });
@@ -305,7 +317,8 @@ try {
       await page.locator('#messages[data-single-dossier-view]').waitFor();
       await wantRows(5);
       for (const [index, chosen] of [[2, roots[0]], [0, roots[5]]]) {
-        await press(rowsShowing.nth(index).locator('.topic-pin-open'));
+        await rowsShowing.nth(index).locator('.topic-pin-open').press('Shift+F10');
+        await press(page.getByRole('menuitem', { name: 'Open in topic' }));
         const center = page.locator(`#messages .reply-stack[data-center-dossier][data-dossier="${chosen}"]:visible`);
         await center.waitFor();
         const bounds = await strip.boundingBox();

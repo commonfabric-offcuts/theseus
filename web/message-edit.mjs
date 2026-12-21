@@ -18,10 +18,10 @@
 // - empty: Save is off while a message with no images is blank.
 // Saved, Cancel, Use saved and words saved unchanged end it (done).
 import { afterPaint } from './after-paint.mjs';
-import { glyph } from './glyphs.mjs';
 import { revealSelection } from './reveal.mjs';
+import { RenderedTools, paintRenderedTools } from './message-edit-marks.mjs';
 import { renderedInput } from './rendered-input.mjs';
-import { onMac, WritingInput } from './writing-input.mjs';
+import { WritingInput } from './writing-input.mjs';
 import { MentionPick } from './mention-pick.mjs';
 import { ENDED } from './message-edit-writing.mjs';
 import { listenForFileDrop } from './file-picker.mjs';
@@ -47,6 +47,20 @@ export function messageEditPoint(words, x, y) {
   if (![...line.getClientRects()].some(rect => rect.width && x >= rect.left - 1 && x <= rect.right + 1 &&
       y >= rect.top && y <= rect.bottom)) return null;
   return { text: drawnText(words), offset: sourcePosition(node, offset, false, false) };
+}
+
+// Only the active card owns the gesture. The Reader's reply pane and
+// divider are independent of the message being edited.
+export function messageEditSurface(field, target) {
+  if (!field || field.contains(target)) return false;
+  const card = field.closest('.message-card, #reader');
+  if (!card || target.closest('.message-card, #reader') !== card) return false;
+  if (card.id === 'reader' && !target.closest('.reader-header, #message-edit') &&
+      !target.classList.contains('reading-pane')) return false;
+  const control = target.closest('a, button, input, select, textarea, label, summary, img, [contenteditable], [tabindex], ' +
+    '[role=button], [role=link], [role=menu], [role=listbox], .chip, .card-image, .image-choice, .card-reply-composer');
+  // The card itself is a keyboard stop with role=button.
+  return !control || control === card;
 }
 
 export function focusMessageEdit(field, point = null) {
@@ -92,25 +106,7 @@ export class MessageEdit {
       field.id = 'card-edit-field';
       this.body = node('div', 'message-edit-body');
       this.body.append(field);
-      this.tools = node('div', 'message-edit-tools');
-      this.tools.setAttribute('role', 'group');
-      this.tools.setAttribute('aria-label', 'Edit tools');
-      const historyTool = (act, name, shortcut) => {
-        const button = control('', act, 'stack-tool');
-        button.append(glyph('undo', doc));
-        button.title = name + ' ' + shortcut;
-        button.setAttribute('aria-label', name);
-        button.onmousedown = event => event.preventDefault();
-        button.onclick = () => {
-          field.focus({ preventScroll: true });
-          field[act]();
-        };
-        this.tools.append(button);
-        return button;
-      };
-      const mac = onMac();
-      this.undo = historyTool('undo', 'Undo', mac ? '⌘Z' : 'Ctrl+Z');
-      this.redo = historyTool('redo', 'Redo', mac ? '⇧⌘Z' : 'Ctrl+Shift+Z');
+      Object.assign(this, new RenderedTools({field, node, control, doc}));
       const input = new WritingInput({ field });
       this.mentions = new MentionPick({ field, members: cardMembers,
         admits: () => !input.readOnly(), insert: text => input.insertText(text) });
@@ -192,6 +188,7 @@ export class MessageEdit {
     if (cardMembers) this.save.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
     this.save.onclick = () => { beforeSave(this.field); return writing.save(); };
     const feedback = node('div', 'message-edit-feedback');
+    if (this.marks) feedback.append(this.marks.error);
     feedback.append(this.status, this.here, this.retry);
     const actions = node('div', 'message-edit-actions');
     if (cardMembers) {
@@ -207,7 +204,7 @@ export class MessageEdit {
       this.field.addEventListener('paste', event => pasteImages(event, files => writing.images.add(files)), true);
       listenForFileDrop(this.field, () => writing.images.current, files => writing.images.add(files));
     }
-    host.replaceChildren(...(this.tools ? [this.tools, this.body] : [this.field]),
+    host.replaceChildren(...(this.tools ? [this.toolbar, this.body] : [this.field]),
       ...(this.chips ? [this.chips] : []), this.askLine, this.conflictBox, this.bar);
     this.ended = false;
     writing.changed = () => this.paint();
@@ -215,6 +212,7 @@ export class MessageEdit {
   }
   dispose() {
     this.cancelReveal?.();
+    this.marks?.dispose();
     this.mentions?.dispose();
     this.field.dispose?.();
   }
@@ -230,12 +228,8 @@ export class MessageEdit {
     }
     this.field.readOnly = state === 'saving' || w.readOnly || Boolean(w.pending);
     if (this.tools) {
-      const field = this.field;
-      const editable = String(!field.readOnly);
-      if (field.contentEditable !== editable) field.contentEditable = editable;
-      if (field.readOnly) this.mentions.close();
-      this.undo.disabled = field.readOnly || !field.canUndo;
-      this.redo.disabled = field.readOnly || !field.canRedo;
+      if (this.field.readOnly) this.mentions.close();
+      paintRenderedTools(this.field, this);
     }
     this.paintAsks();
     this.conflictBox.hidden = state !== 'conflict';
