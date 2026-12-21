@@ -443,6 +443,8 @@ several members share a display name, choose the person in To. Handles
 and names match without regard to case. An @word can contain letters,
 digits, underscores, periods and hyphens. A final period ends the mention.
 Mentions in inline code, fenced code and quoted lines leave To as it was.
+An HTTP or HTTPS URL on its own line also leaves To unchanged, even if
+the URL contains a name or a broadcast like `@everyone`.
 While the picker offers matches for a leading @word under the caret, the
 composer holds back the unmatched-name warning. If the word is unresolved,
 the warning returns when you leave it, dismiss the picker or press Send.

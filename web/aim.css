@@ -1442,6 +1442,8 @@ button.sent-file-tile:hover{border-color:var(--muted)}
 .image-strip:empty{display:none}
 .image-choice{position:relative;display:flex;align-items:center;gap:.3rem;font-size:.8rem;overflow-wrap:anywhere}
 .image-choice .image-thumb{width:2.75rem;height:2.75rem;object-fit:cover;border-radius:.4rem;order:-1;align-self:center}
+.image-choice .knowledge-chip-link{display:grid;place-items:center;background:var(--row-hover);color:var(--ink);font-size:1.25rem;font-weight:600}
+.image-choice .knowledge-chip-page{padding:.32rem;overflow:hidden;background:white;color:#222;border:1px solid var(--line);font-size:.44rem;font-weight:600}
 /* In a strip, as in a wide row, a thumbnail holds its place while it loads, so its loading moves nothing; one with nothing to show gives its place to the image's name. */
 .image-strip>.image-choice>.image-thumb[hidden]:not([data-none]){display:block!important}
 .image-open{position:absolute;left:0;top:0;width:2.75rem;height:2.75rem;min-height:0;padding:0;border:0;border-radius:.4rem;background:transparent}

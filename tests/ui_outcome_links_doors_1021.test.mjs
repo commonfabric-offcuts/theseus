@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import { WorkspaceLinks } from '../web/workspace-links.mjs';
+import { TopicKnowledge } from '../web/topic-knowledge.mjs';
+import { KnowledgeShelf } from '../web/knowledge-shelf.mjs';
 import { dismissMenuIn } from '../web/message-menu.mjs';
 
 // Actual registered owners on a small DOM; no native input/layout claim.
@@ -179,6 +181,25 @@ test('1510 Knowledge omits read-only Remove and refuses a permission change or r
   await f.press('Remove');
   assert.match(f.links.feedback.textContent, /changed/);
   assert.deepEqual(sent, []);
+});
+
+test('1553 only public Knowledge links offer Discuss on the tile and the preview', t => {
+  const f = fixture();
+  t.after(f.cleanup);
+  f.rail.links = f.links;
+  const owner = Object.assign(Object.create(TopicKnowledge.prototype), {
+    doc: f.doc, topic: { id: 't1' }, discussResource() {},
+  });
+  const shelf = f.rail.knowledgeShelf = Object.assign(Object.create(KnowledgeShelf.prototype), {
+    owner, doc: f.doc, rail: f.rail, win: f.win, node: owner.node.bind(owner), button: owner.button.bind(owner),
+  });
+  for (const field of ['whisper', 'topic_title_whisper', null]) {
+    const item = field ? { ...f.record, revision: 0, shared: { url: f.record.url, [field]: true } } : f.record;
+    const { line, head } = shelf.tile({ key: 'link:' + item.url, kind: 'link', item });
+    for (const parent of [line, head]) {
+      assert.equal(parent.children.some(el => el.className === 'topic-pin-discuss'), !field);
+    }
+  }
 });
 
 test('1510 a private Knowledge share only opens and cannot become a public Link', async t => {

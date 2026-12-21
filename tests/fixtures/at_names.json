@@ -32,6 +32,8 @@
     ["", []]
   ],
   "prose_cases": [
+    ["Look @fable\nhttps://example.org/#@auditor\nhttp://example.org/?name:#@ux", ["fable"]],
+    ["https://example.org/#@auditor\nPlease check @ux", ["ux"]],
     ["@auditor can you reply here?", ["auditor"]],
     ["Hello @Auditor, would @FABLE: read this?", ["auditor", "fable"]],
     ["@nobody @aim-ux. @UX!", ["aim-ux", "ux"]],
