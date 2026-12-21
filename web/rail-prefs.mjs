@@ -265,6 +265,11 @@ export function railPrefs(doc) {
   doc.addEventListener('keydown', event => {
     if (settingsShortcut(event, mac)) open(doc.activeElement, event);
   });
+  // A disabled submit button can lose focus, leaving the browser to send
+  // cancel directly to the modal instead of a keydown inside it.
+  panel.addEventListener('cancel', event => {
+    if (pages?.escape(visiblePage())) event.preventDefault();
+  });
   panel.addEventListener('keydown', event => {
     if (event.defaultPrevented) return;
     event.stopPropagation();
@@ -274,7 +279,7 @@ export function railPrefs(doc) {
         search.value = '';
         render();
         search.focus();
-      } else panel.close();
+      } else if (!pages?.escape(visiblePage())) panel.close();
     } else if (event.key === 'Tab') {
       // WebKit may skip buttons during native Tab navigation. Use DOM
       // order, including the section heading only as a starting point.

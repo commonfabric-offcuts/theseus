@@ -270,7 +270,8 @@ function agentLines(agent, now, sending) {
 // Settings can find the standard rows before the first Health read. Conditional
 // lines (for example a signal recipient) come from the last rendered answer.
 export const healthTitles = Object.freeze({
-  runner: 'Agent runner', server: 'Server', machine: 'This Mac', disk: 'Disk',
+  runner: 'Agent runner', server: 'Server', 'database-contention': 'Database contention',
+  'passkey-helper': 'Passkey helper', machine: 'This Mac', disk: 'Disk',
   power: 'Power', release: 'Latest release', speed: 'Speed', 'action-timing': 'Your tab actions',
 });
 
@@ -345,7 +346,7 @@ export function healthLines(answer, { now, feed } = {}) {
       measurements.push(category && Number.isInteger(writer.hold_ms)
         ? `Longest observed write hold ${lockDuration(writer.hold_ms)} · ${category}.`
         : 'No completed write hold was observed.');
-      lines.push({ group: 'Theseus', key: 'database-contention', label: 'Database contention',
+      lines.push({ group: 'Theseus', key: 'database-contention', label: healthTitles['database-contention'],
         summary: waits.lane_refusals || busy
           ? `${readsTurnedAway(waits.lane_refusals)} · ${plural(busy, 'busy reply', 'busy replies')} in the last minute`
           : 'None in the last minute',
@@ -356,7 +357,7 @@ export function healthLines(answer, { now, feed } = {}) {
   if (helper) {
     const ready = helper.status === 'ready';
     const statusWords = { missing: 'Not installed', 'wrong-version': 'Wrong version installed', 'invalid-pin': 'Wrong version installed' };
-    lines.push({ group: 'Theseus', key: 'passkey-helper', label: 'Passkey helper', bad: !ready,
+    lines.push({ group: 'Theseus', key: 'passkey-helper', label: healthTitles['passkey-helper'], bad: !ready,
       summary: ready ? `Ready · webauthn ${helper.version}` : (statusWords[helper.status] ?? 'Not answering'),
       details: ['It checks each passkey sign-in from a phone or another computer.', 'To fix it, follow docs/passkey-helper.md.'] });
   }

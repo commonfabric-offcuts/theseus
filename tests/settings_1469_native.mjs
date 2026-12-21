@@ -52,7 +52,12 @@ async function exercise(page, origin, run) {
   await dialog.waitFor();
   assert.equal(await dialog.locator('#settings-people').isVisible(), operator);
   const before = run.reads.filter(name => name === 'health').length;
+  const helper = dialog.getByRole('button', { name: 'Passkey helper', exact: true });
+  const contention = dialog.getByRole('button', { name: 'Database contention', exact: true });
+  await search.fill('database');
+  assert.equal(await contention.count(), 1);
   await search.fill('pAsSkEy');
+  assert.equal(await helper.count(), 1);
   const hit = dialog.getByRole('button', { name: 'Passkeys', exact: true });
   assert.equal(await hit.count(), Number(operator));
   assert.deepEqual(peopleReads(), []);
@@ -78,9 +83,22 @@ async function exercise(page, origin, run) {
     assert.equal(new URL(page.url()).search, '?topic=t1');
     assert.equal(await dialog.locator('.people-section-title:focus').count(), 1);
     assert.equal(await dialog.locator('.people-card').count(), 4);
+    assert.match(await dialog.locator('#settings-directory .team-summary').innerText(), /Only you see this section\./);
     await list();
   }
   assert.equal(peopleReads().filter(name => name === 'people_admin').length, 1);
+  // Both titles must work as the first Health visit, before any row exists.
+  const passkey = look === 'black';
+  const key = passkey ? 'passkey-helper' : 'database-contention';
+  await search.fill(passkey ? 'passkey' : 'contention');
+  assert.equal(await dialog.locator('.health-line').count(), 0);
+  assert.equal(run.reads.filter(name => name === 'health').length, before);
+  const result = passkey ? helper : contention;
+  if (phone) await press(result);
+  else { await result.focus(); await page.keyboard.press('Enter'); }
+  await dialog.locator(`[data-key="${key}"].settings-match summary:focus`).waitFor();
+  assert.equal(await heading.innerText(), 'Health');
+  await list();
   await search.fill('agent runner');
   await press(dialog.getByRole('button', { name: 'Agent runner' }));
   const runner = dialog.locator('[data-key=runner] summary');
@@ -90,14 +108,65 @@ async function exercise(page, origin, run) {
   await dialog.locator('[data-key=runner][open]').waitFor();
   await list();
   await press(dialog.locator('#settings-people'));
-  await press(dialog.locator('#settings-add-person'));
+  const add = dialog.locator('#settings-add-person');
+  await press(add);
   await dialog.locator('.people-add input').fill('Fixture draft');
+  if (!phone) {
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await add.evaluate(el => document.activeElement === el));
+  }
   await page.keyboard.press('Escape');
   await dialog.locator('.people-add').waitFor({ state: 'detached' });
   assert.ok(await dialog.isVisible());
+  assert.equal(await add.getAttribute('aria-expanded'), 'false');
+
+  // Hold a fixture confirmation, without changing any account. Escape must
+  // preserve the pending form and its eventual result even after focus moves.
+  if (!phone) {
+    const release = Promise.withResolvers();
+    const pending = async route => {
+      const { instance_id, operation_id, kind, target } = route.request().postDataJSON();
+      if (kind !== 'people.set_enabled') return route.continue();
+      await release.promise;
+      await route.fulfill({ json: { instance_id, operation_id, kind, status: 'committed',
+        recorded: true, result: { person_id: target.person_id, sessions_ended: 0 } } });
+    };
+    await page.route('**/api/command', pending);
+    const visitor = dialog.locator('[data-person=visitor-person]');
+    await press(visitor.getByRole('button', { name: 'Switch off…' }));
+    const submit = visitor.getByRole('button', { name: 'Switch off', exact: true });
+    try {
+      await press(submit);
+      assert.ok(await submit.isDisabled());
+      if (look === 'paper') await add.focus();
+      await page.keyboard.press('Escape');
+      assert.ok(await dialog.isVisible());
+      assert.ok(await submit.isDisabled());
+    } finally { release.resolve(); }
+    await visitor.locator('.people-success').waitFor();
+    await page.unroute('**/api/command', pending);
+  }
+
+  // Model the temporary directory cover during renewal. Closing here must
+  // clear the roster and restore only the standard operator search entries.
+  await dialog.evaluate(panel => {
+    panel.querySelector('#settings-directory').hidden = panel.querySelector('#settings-add-person').hidden = true;
+  });
+  await list();
+  await press(dialog.locator('[data-section=Reading]'));
   await press(dialog.locator('.settings-close:visible'));
   await page.waitForFunction(() => !document.querySelector('.people-card'));
   assert.equal(new URL(page.url()).search, '?topic=t1');
+  if (phone && !await page.locator('#settings-open').isVisible()) await press(page.locator('#rail-open'));
+  await press(page.locator('#settings-open'));
+  const count = peopleReads().length;
+  await search.fill('passkey');
+  assert.equal(await hit.count(), 1);
+  await search.fill('add a person');
+  assert.equal(await dialog.getByRole('button', { name: 'Add a person', exact: true }).count(), 1);
+  assert.equal(peopleReads().length, count);
+  await press(dialog.locator('.settings-close:visible'));
+  await dialog.waitFor({ state: 'hidden' });
 
   // A slow first directory read must not move focus after another selection.
   if (!phone && look === 'black') {

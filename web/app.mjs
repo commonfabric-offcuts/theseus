@@ -10981,6 +10981,7 @@ async function initialize() {
       request: () => run(() => attention.ask()),
       views: {
         show: (name, person) => name === 'Health' ? showSettingsHealth() : showSettingsPeople(person),
+        escape: name => peopleAdminPage?.escape(name === 'People'),
         close: closeSettingsPeople,
       },
     });
@@ -13859,10 +13860,13 @@ function closeSettingsPeople() {
   stopPeopleAdminSessionCheck = null;
   peopleAdminPage.leave();
   peopleAdminPage = null;
-  const host = $('settings-directory');
-  host.onkeydown = null;
+  const host = $('settings-directory'), add = $('settings-add-person');
   host.replaceChildren();
-  $('settings-add-person').onclick = null;
+  // Remove the temporary renewal cover only after clearing private rows.
+  // The next dialog can then search the standard titles before loading People.
+  host.hidden = add.hidden = false;
+  add.onclick = null;
+  add.setAttribute('aria-expanded', 'false');
 }
 
 function showSettingsPeople(person) {

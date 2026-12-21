@@ -25,6 +25,25 @@ test('Health search uses row titles, resolves a fresh row after a repaint and ex
   assert.equal(runner.find().dataset.key, 'runner');
 });
 
+test('the first Health search resolves Passkey helper and Database contention without reading until selection', async () => {
+  const doc = miniDocument(), host = doc.byId('health');
+  let reads = 0;
+  const page = new HealthPage({ doc, host, read: async () => {
+    reads++;
+    return { red: [], runner: { live: true }, agents: [], passkey_helper: { status: 'missing' },
+      server: { read_contention: { lane_refusals: 0 }, database_busy_last_minute: 0 } };
+  } });
+  const rows = settingsPageRows('Health', host);
+  const helper = rows.find(row => row.title === 'Passkey helper');
+  const contention = rows.find(row => row.title === 'Database contention');
+  assert.ok(helper && contention);
+  assert.equal(reads, 0);
+  await page.load();
+  assert.equal(reads, 1);
+  assert.equal(helper.find().dataset.key, 'passkey-helper');
+  assert.equal(contention.find().dataset.key, 'database-contention');
+});
+
 test('Passkeys is searchable before loading People and points to the visible section, never a setup address', () => {
   const doc = miniDocument(), host = doc.byId('people');
   const hit = settingsPageRows('People', host).find(row => row.title === 'Passkeys');

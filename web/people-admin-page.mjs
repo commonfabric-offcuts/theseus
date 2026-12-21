@@ -68,12 +68,15 @@ export class PeopleAdminPage {
     host.append(this.summary, this.feedback, this.retry, this.list);
     add.disabled = true;
     add.onclick = () => this.openAdd();
-    host.onkeydown = event => {
-      if (event.key === 'Escape' && this.open && !this.busy && !event.isComposing) {
-        event.preventDefault();
-        this.close(true);
-      }
-    };
+  }
+
+  // Focus may be on Add outside the directory, or leave a disabled submit
+  // button. Let Settings route Escape here while the receipt is pending.
+  escape(visible) {
+    if (this.busy) return true;
+    if (!visible || !this.open) return false;
+    this.close(true);
+    return true;
   }
 
   async rows(name, args = {}) {
@@ -145,7 +148,7 @@ export class PeopleAdminPage {
     this.add.disabled = !this.loaded || Boolean(this.link);
     const size = people.length === 1 ? '1 person' : `${people.length} people`;
     const off = people.filter(person => !person.enabled).length;
-    this.summary.textContent = !this.loaded && !people.length ? '' : `${size}${off ? `, ${off} switched off` : ''} · ${count(people.reduce((n, p) => n + p.keys.length, 0), 'passkey')} · ${count(people.reduce((n, p) => n + p.sessions.length, 0), 'session')}. Only you see this page.`;
+    this.summary.textContent = !this.loaded && !people.length ? '' : `${size}${off ? `, ${off} switched off` : ''} · ${count(people.reduce((n, p) => n + p.keys.length, 0), 'passkey')} · ${count(people.reduce((n, p) => n + p.sessions.length, 0), 'session')}. Only you see this section.`;
     const order = [...people].sort((a, b) => Number(b.operator) - Number(a.operator) || a.name.localeCompare(b.name));
     if (this.link?.added) {
       const index = order.findIndex(person => person.id === this.link.id);
