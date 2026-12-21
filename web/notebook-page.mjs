@@ -698,10 +698,11 @@ export class NotebookPage extends DeckPage {
     this.cardImages?.close();this.cardImages?.list?.remove();
     // A refusal said for the card before goes as another opens.
     if(this.imageError){this.imageError=null;this.writingChanged();}
-    // Editing drops the reply bubbles. Keep the space the resting controls
-    // used so opening a card does not move its title or the body below it.
+    // Editing drops the reply bubbles. Keep the space of controls beside the
+    // title. A separate action row may span the entire card on a narrow screen.
     const controls = row?.querySelector(':scope > .notebook-card-actions');
-    if (controls) {
+    const style = controls && this.doc.defaultView?.getComputedStyle?.(controls);
+    if (style?.gridRowStart === '1') {
       const {width, height} = controls.getBoundingClientRect();
       if (width > 0 && height > 0) editing = {...editing, restingActions: {width, height}};
     }

@@ -24,11 +24,12 @@ try {
   cases.push(
     {width: 1440, look: 'black', kind: 'page', shape: 'reply'},
     {width: 1024, look: 'black', kind: 'page', shape: 'wide-touch'},
+    {width: 760, look: 'black', kind: 'page', shape: 'resize'},
   );
   for (const {width, look, kind, shape} of cases) {
     const key = [engine, width, look, kind, shape].join('-');
     if (!filter.test(key)) continue;
-    let context, rest, edit;
+    let context, rest, edit, widened;
     try {
       const item = 'editor-title-' + key;
       const title = width === 390 ? 'Morning walk along the waterfront before breakfast' : 'Morning walk';
@@ -126,6 +127,23 @@ try {
       assert.equal(await field.evaluate(el => el.value), title + '\n' + words);
       assert.equal(await field.locator('strong').innerText(), 'water');
 
+      if (shape === 'resize') {
+        const initialWidth = await field.evaluate(el => {
+          el.setSelectionRange(el.value.indexOf('\n'), el.value.indexOf('\n'));
+          return el.getBoundingClientRect().width;
+        });
+        await page.setViewportSize({width: 761, height: 900});
+        widened = await field.evaluate(el => ({
+          width: el.getBoundingClientRect().width,
+          caret: el.selectionStart,
+          desktop: !matchMedia('(max-width: 760px)').matches,
+        }));
+        await shot('after-widening');
+        assert.ok(widened.desktop);
+        assert.ok(widened.width > initialWidth / 2, 'The editor keeps room for text after widening: ' + JSON.stringify({initialWidth, ...widened}));
+        assert.equal(widened.caret, title.length);
+      }
+
       const selectWalk = () => field.evaluate(el => {
         const start = el.value.indexOf('walk');
         el.setSelectionRange(start, start + 4);
@@ -162,10 +180,10 @@ try {
       await saved(edited);
       for (let n = 0; pending.size && n < 60; n++) await delay(50);
       assert.equal(pending.size, 0, 'Notebook requests settled');
-      results.push({key, passed: true, rest, edit});
+      results.push({key, passed: true, rest, edit, widened});
       console.log('PASS', key);
     } catch (error) {
-      results.push({key, error: String(error.stack), passed: false, rest, edit});
+      results.push({key, error: String(error.stack), passed: false, rest, edit, widened});
       console.log('FAIL', key, error.message);
     } finally {
       await context?.close();
