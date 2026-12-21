@@ -2150,6 +2150,10 @@ dialog.wiki-filing {
 .message-menu-list:is([aria-label="This page"],[aria-label="Link"],[aria-label="Image"],[aria-label="File"],[aria-label="PDF"]) > .menu-heading {
   max-height: 28dvh; overflow: auto; overflow-wrap: anywhere; white-space: normal;
 }
+/* A preceding Undo notice must not cover the next shelf menu's last actions. */
+body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"]):has(> .menu-heading) {
+  z-index: 96;
+}
 @media (prefers-reduced-motion: reduce) {
   .knowledge-resource-group .knowledge-add-tile { transition: none; }
 }
