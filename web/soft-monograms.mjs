@@ -144,7 +144,13 @@ export class SoftMonograms {
   showTile(tile) {
     // Before For you sticks, part of the scrollport can be behind the footer.
     const foot = this.outline.forYou && this.rail.classList.contains('open') && this.rail.querySelector('.rail-foot');
-    reveal(this.strip, tile, foot ? foot.getBoundingClientRect().top : undefined);
+    if (!foot) return reveal(this.strip, tile);
+    const limit = foot.getBoundingClientRect().top;
+    reveal(this.strip, tile, limit);
+    // The strip can reach its end, or fit without scrolling at all.
+    // Leave the topic in place unless the drawer still needs to move.
+    const overlap = Math.round(tile.getBoundingClientRect().bottom - limit);
+    if (overlap > 0) this.rail.scrollTop += overlap;
   }
   restore() {
     if (!this.restoreTree && !this.revealTile) return;

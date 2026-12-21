@@ -23,9 +23,9 @@ async function fixture(args, run) {
   finally { child.stdin.end(); assert.equal((await exit).code, 0, errors()); }
 }
 
-async function check({ origin, topic, session }, width, look) {
+async function check({ origin, topic, session, shortTree }, width, look) {
   const phone = width === 390, height = phone ? 844 : 900;
-  const key = [session ? 'people' : 'rail', width, look].join('-');
+  const key = [session ? 'people' : shortTree ? 'short' : 'rail', width, look].join('-');
   const result = { key, errors: [] };
   report.cases.push(result);
   const page = await browser.newPage({ viewport: { width, height }, isMobile: phone, hasTouch: phone,
@@ -91,6 +91,11 @@ async function check({ origin, topic, session }, width, look) {
     }
     return metrics;
   }
+  async function selectedFace(limit) {
+    const face = await strip.locator('.ol-tile[aria-pressed=true] > span').boundingBox();
+    if (!before) assert.ok(face.y + face.height + 2 <= limit, JSON.stringify({ face, limit }));
+    return face;
+  }
   let leaving = false;
   page.on('pageerror', error => {
     if (leaving && engine === 'webkit' && error.stack?.split('\n')[0] === 'Fetch API cannot load ' + origin + '/api/view due to access control checks.')
@@ -123,6 +128,30 @@ async function check({ origin, topic, session }, width, look) {
     await strip.locator('.ol-tile[aria-pressed=true]').waitFor();
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-rails-reading'));
     await shot('stack');
+    if (shortTree) {
+      const outcomes = strip.locator('.ol-tile[aria-controls]');
+      assert.equal(await outcomes.count(), 11);
+      assert.equal(await outcomes.last().getAttribute('aria-pressed'), 'true');
+      const current = rail.locator('.ol-topics a[aria-current=page]');
+      await current.waitFor();
+      for (let i = 0; i < 2; i++) {
+        if (i) {
+          await page.locator('#rail-close').tap();
+          await foot.waitFor({ state: 'hidden' });
+          await page.locator('#rail-open').tap();
+          await shot('reopened');
+        }
+        const row = await current.boundingBox();
+        const header = await rail.locator('.ol-for-you').boundingBox();
+        const limit = before ? (await foot.boundingBox()).y : (await position(true)).rect.top;
+        const chosen = await selectedFace(limit);
+        const scroll = await strip.evaluate(el => ({ drawer: el.closest('.rail').scrollTop, strip: el.scrollTop,
+          capacity: el.scrollHeight - el.clientHeight }));
+        (result.openings ??= []).push({ row, chosen, header, limit, scroll });
+        assert.ok(row.y >= header.y + header.height - 1 && row.y + row.height <= height);
+      }
+      return;
+    }
     if (before) {
       await rail.locator('#outline-keys summary').click();
       assert.equal(await rail.locator('#outline-keys dl').count(), 3);
@@ -135,8 +164,7 @@ async function check({ origin, topic, session }, width, look) {
     }
     assert.equal(await rail.locator('span#instance-label, #outline-keys, .ol-keys').count(), 0);
     result.stack = await position(true);
-    const chosen = await strip.locator('.ol-tile[aria-pressed=true] > span').boundingBox();
-    assert.ok(chosen.y + chosen.height + 2 <= result.stack.rect.top, JSON.stringify(chosen));
+    await selectedFace(result.stack.rect.top);
     for (let i = 0; i < 2; ++i) {
       await press(account);
       await foot.locator('.person-account-label').waitFor();
@@ -221,6 +249,15 @@ async function check({ origin, topic, session }, width, look) {
 }
 
 try {
+  // With eleven outcomes and New outcome, the strip fits its own scrollport
+  // but the last face can be under the fixed tiles before For you sticks.
+  await fixture(['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live'], async ({ origin, agent }, control) => {
+    const workspaces = Array.from({ length: 10 }, (_, i) => ({ id: 'pier-' + i, title: 'Pier ' + i, team: [agent] }));
+    await control({ method: 'navigation_workspaces', workspaces });
+    await control({ method: 'navigation_topics', topics: [{ id: 'boat', title: 'Boat launch', workspace_id: 'pier-9' }] });
+    await control({ method: 'order_as', operation_id: 'order-piers', ids: ['w1', ...workspaces.map(w => w.id)] });
+    await check({ origin, topic: 'boat', shortTree: true }, 390, 'paper');
+  });
   await fixture(['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live'], async ({ origin, agent }, control) => {
     const names = ['Trail crew', 'Harbor cleanup', 'School garden', 'Tomato club', 'Coastal walks', 'Civic grounds',
       'Ferry service', 'Open market', 'Youth sports', 'Isolated wiring', 'Compost', 'Sailing school', 'Art class',
