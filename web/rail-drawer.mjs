@@ -68,6 +68,7 @@ export function railDrawer(doc = document, win = doc.defaultView, listen = (targ
     if (event.key === 'Escape' && isOpen() && !event.defaultPrevented) { event.preventDefault(); set(false, true); }
   });
   listen(phone, 'change', () => { if (!phone.matches) set(false); });
-  return { open: () => set(true), close: () => set(false), isOpen,
+  return { open: (pointer = false) => { if (phone.matches) set(true, false, pointer); },
+    close: () => set(false), isOpen,
     resume: (row, top) => { if (phone.matches && rail.contains(row)) set(true, false, false, { row, top }); } };
 }
