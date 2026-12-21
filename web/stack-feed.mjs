@@ -2697,7 +2697,7 @@ export class StackFeed {
       displaced = this.doc.activeElement;
     } else if (focus && !keepFocus) {
       // Workspaces without Open dossiers still return focus to their local archive view.
-      const shelved = below ? this.shelf?.replicas.get(stack.id) : null;
+      const shelved = below ? (this.shelf?.panel?.hidden ? this.shelf.toggle : this.shelf?.replicas.get(stack.id)) : null;
       if (moveFocus) { moveFocus(); displaced = this.doc.activeElement; }
       else if (shelved?.isConnected && shelved.getClientRects().length) shelved.focus({ preventScroll: true });
       else if (below && this.state.more?.isConnected && !shownView(this.state).only) this.state.more.focus({ preventScroll: true });
