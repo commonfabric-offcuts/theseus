@@ -17,7 +17,8 @@ try {
   for (const width of [390, 1280]) for (const look of ['black', 'paper']) {
     const key = `notices-${width}-${look}`, phone = width === 390;
     if (process.env.AIM_NOTICE_ONLY && process.env.AIM_NOTICE_ONLY !== key) continue;
-    const cell = { key, faults: [] };
+    const touch = process.env.AIM_NOTICE_ALTERNATE ? !phone : phone;
+    const cell = { key, touch, faults: [] };
     results.push(cell);
     const [{ result: { message_id: opening } }] = await control({ method: 'navigation_topics',
       topics: [{ id: key, title: 'Field notes', participants: [agent] }] });
@@ -37,8 +38,12 @@ try {
       assert.equal(saved.status, 'committed');
     };
     const context = await browser.newContext({ viewport: { width, height: 880 }, colorScheme: look === 'black' ? 'dark' : 'light',
-      hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
+      hasTouch: touch, isMobile: phone, reducedMotion: 'reduce' });
     await context.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+    // Capture the real menu's copy target without writing the system clipboard.
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator.clipboard, 'writeText', { value: async text => { window.copied = text; } });
+    });
     const visit = async () => {
       page = await context.newPage();
       page.setDefaultTimeout(8000);
@@ -51,7 +56,7 @@ try {
     const notices = () => dock.locator('button[data-open-notices]');
     const header = page.locator('#messages .notices-page-heading');
     const cards = page.locator('#messages > [data-notice-card]:visible');
-    const press = button => phone ? button.tap() : button.click();
+    const press = button => touch ? button.tap() : button.click();
     const openDock = async () => {
       if (await dock.evaluate(el => el.open)) return;
       await press(phone ? page.locator('.pinned-dock-button:visible, #open-dossiers-count:visible').first()
@@ -68,6 +73,52 @@ try {
     await page.mouse.move(0, 0);
     assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.dataset.dossier)), [second, first]);
     await page.screenshot({ path: join(out, key + '.png') });
+    const toolbar = page.locator('.message-bar:visible');
+    if (mode === 'promote') {
+      const more = cards.first().locator('.notice-actions [data-tool=menu]');
+      const menu = page.getByRole('menu', { name: 'This message', exact: true });
+      await press(more);
+      await menu.waitFor();
+      // A real reply promotes the first notice, leaving too few for the
+      // Notices page. Neither the popup nor its focus may outlive the opener.
+      const reply = await control({ method: 'agent_message', operation_id: 'promote-' + key, sender: agent,
+        source: 'topic', topic_id: key, body: 'The bridge has reopened.', addressees: [actor],
+        reply_to: second, reply_without_quote: 'An update on the entire post.' });
+      assert.equal(reply.status, 'committed');
+      await header.waitFor({ state: 'detached' });
+      await menu.waitFor({ state: 'detached' });
+      await page.locator('#messages :focus').waitFor();
+      assert.deepEqual(cell.faults, []);
+      cell.promoted = true;
+      await context.close();
+      console.log('PASS', key, 'live promotion');
+      continue;
+    }
+    const light = async target => {
+      if (touch) await target.tap({ position: { x: 5, y: 26 } });
+      else await target.locator(':scope > .message-preview').hover();
+      await target.and(page.locator('.lit')).waitFor();
+    };
+    if (mode === 'menu-before' || mode === 'menu') {
+      const before = mode === 'menu-before';
+      cell.lights = [];
+      for (let i = 0; i < 2; i++) {
+        const card = cards.nth(i).locator('.message-card').first();
+        await light(card);
+        await page.screenshot({ path: join(out, key + '-lit-' + (i + 1) + '.png') });
+        cell.lights.push(await toolbar.count());
+        assert.equal(cell.lights[i], before ? 1 : 0);
+      }
+      if (before) {
+        await press(toolbar.locator('[data-act=more]'));
+        const menu = page.getByRole('menu', { name: 'This message', exact: true });
+        await menu.waitFor();
+        cell.menu = await menu.locator('[data-menu-key]').evaluateAll(nodes => nodes.map(n => n.dataset.menuKey));
+        assert.deepEqual(cell.faults, []);
+        await context.close();
+        continue;
+      }
+    }
     await star();
     const starred = page.locator('[data-notice-card][data-dossier="' + second + '"] .card-star[aria-pressed=true]');
     await starred.waitFor();
@@ -76,8 +127,11 @@ try {
       assert.equal(await cards.locator('[data-tool=keep]').count(), 2);
       assert.equal(await cards.locator('.notice-actions').count(), 0);
     } else {
-      const count = n => page.waitForFunction(n =>
-        document.querySelectorAll('#messages > [data-notice-card]:not([hidden])').length === n, n);
+      const count = async n => {
+        await cards.nth(n - 1).waitFor();
+        await cards.nth(n).waitFor({ state: 'hidden' });
+        assert.equal(await cards.count(), n);
+      };
       const action = (id, name) => page.locator('[data-notice-card][data-dossier="' + id + '"] .notice-actions')
         .getByRole('button', { name, exact: true });
       const receipt = async (button, kind) => {
@@ -88,14 +142,12 @@ try {
         return response.request().postDataJSON();
       };
       const group = name => header.getByRole('button', { name, exact: true });
-      const focused = (id, name) => page.waitForFunction(([id, name]) => {
-        const button = document.activeElement;
-        return button.dataset.noticeAction === name && button.closest('[data-notice-card]')?.dataset.dossier === id;
-      }, [id, name]);
+      const focused = (id, name) => page.locator('[data-notice-card][data-dossier="' + id +
+        '"] [data-notice-action="' + name + '"]:focus').waitFor();
       const exited = async (batch = false) => {
         await header.waitFor({ state: 'detached' });
-        await page.waitForFunction(batch => document.activeElement.matches('.things-disclosure,.pinned-dock-button,#open-dossiers-count') ||
-          batch && document.activeElement.matches('[data-open-notices]'), batch);
+        await page.locator(':is(.things-disclosure,.pinned-dock-button,#open-dossiers-count' +
+          (batch ? ',[data-open-notices]' : '') + '):focus').waitFor();
         assert.equal(await page.locator('.notice-actions').count(), 0);
         assert.equal(await page.locator('[data-dossier="' + opening + '"] > .stack-tools [data-tool=keep]').count(), 1);
       };
@@ -124,7 +176,115 @@ try {
         };
       }));
       for (const layout of cell.layout)
-        assert.deepEqual(layout, { words: ['Dossier', 'Archive'], noClose: true, hit: true, clear: true, fits: true });
+        assert.deepEqual(layout, { words: ['Dossier', 'Archive', '⋯'], noClose: true, hit: true, clear: true, fits: true });
+
+      if (mode === 'menu') {
+        const menu = page.getByRole('menu', { name: 'This message', exact: true });
+        const choice = key => menu.locator('[data-menu-key="' + key + '"]');
+        const more = id => action(id, 'More for this message');
+        const card = cards.nth(1).locator('.message-card').first();
+        // Walk the *whole* card, including controls shown only while lit.
+        // Stopping at ⋯ would miss a loop from Reply back to Dossier.
+        const walk = async (key, destination) => {
+          const stops = [];
+          for (let i = 0; i < 16; i++) {
+            await page.keyboard.press(key);
+            const step = await page.evaluate(() => {
+              const at = document.activeElement;
+              const owner = at.closest('[data-notice-card]');
+              return { id: owner?.dataset.dossier, lit: owner?.querySelector('.message-card.lit')?.dataset.id,
+                card: at.matches('.message-card'), name: at.dataset.noticeAction ?? at.dataset.tool ??
+                  at.dataset.react ?? (at.matches('[data-reply-pill]') ? 'reply' : at.classList[0]) };
+            });
+            assert.equal(step.lit, step.id, JSON.stringify(step));
+            if (step.card) {
+              assert.equal(step.id, destination);
+              return stops;
+            }
+            assert.equal(step.id, second);
+            stops.push(step.name);
+          }
+          assert.fail(key + ' repeated controls: ' + stops.join(', '));
+        };
+        await cards.first().locator('.message-card').first().focus();
+        cell.tab = await walk('Tab', first);
+        assert.deepEqual(cell.tab.slice(0, 4), ['card-star', 'dossier', 'archive', 'menu']);
+        assert.ok(cell.tab.includes('thumb') && cell.tab.includes('reply'), JSON.stringify(cell.tab));
+        assert.equal(new Set(cell.tab).size, cell.tab.length);
+        assert.deepEqual(await walk('Shift+Tab', second), [...cell.tab].reverse());
+        const checkMenu = async id => {
+          await menu.waitFor();
+          assert.equal(await more(id).getAttribute('aria-expanded'), 'true');
+          assert.equal(await cards.locator('.message-card.lit').getAttribute('data-id'), id);
+          assert.equal(await toolbar.count(), 0);
+          const keys = await menu.locator('[data-menu-key]').evaluateAll(nodes => nodes.map(n => n.dataset.menuKey));
+          for (const key of ['star', 'Copy Link', 'Ask for update', 'reply', 'open-reader'])
+            assert.ok(keys.includes(key), JSON.stringify(keys));
+          return keys;
+        };
+        await press(more(second));
+        cell.menu = await checkMenu(second);
+        await page.screenshot({ path: join(out, key + '-menu.png') });
+        await press(choice('Copy Link'));
+        await more(second).and(page.locator('.said')).waitFor();
+        assert.ok((await page.evaluate(() => window.copied)).includes(second));
+        assert.ok(await more(second).evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+        await card.focus();
+        await page.keyboard.press('ArrowUp');
+        await cards.first().locator('.message-card.lit').waitFor();
+        assert.equal(await toolbar.count(), 0);
+        await page.keyboard.press('ArrowDown');
+        await card.and(page.locator('.lit')).waitFor();
+        assert.equal(await toolbar.count(), 0);
+        for (let i = 0; i < 5 && !await more(first).evaluate(el => el === document.activeElement); i++)
+          await page.keyboard.press('Tab');
+        assert.ok(await more(first).evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Enter');
+        await checkMenu(first);
+        await page.keyboard.press('Escape');
+        await menu.waitFor({ state: 'hidden' });
+        assert.ok(await more(first).evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Space');
+        await checkMenu(first);
+        for (const on of [true, false]) {
+          if (!on) await press(more(first));
+          const star = await receipt(choice('star'), 'message.star');
+          assert.equal(star.target.message_id, first);
+          assert.equal(star.args.starred, on);
+        }
+        const thumb = card.locator('.message-reactions [data-react=thumb]:visible').first();
+        assert.equal((await receipt(thumb, 'message.thumb')).target.message_id, first);
+        await press(card.locator('[data-reply-pill]'));
+        const field = card.getByRole('textbox', { name: 'Reply', exact: true });
+        await field.waitFor();
+        assert.ok(await field.evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Escape');
+        await field.waitFor({ state: 'hidden' });
+        await press(more(first));
+        assert.equal((await receipt(choice('Ask for update'), 'message.refresh')).target.message_id, first);
+        assert.equal(await toolbar.count(), 0);
+        assert.equal((await receipt(action(second, 'Dossier'), 'stack.aside')).target.message_id, second);
+        await count(1);
+        const archived = await receipt(action(first, 'Archive'), 'stack.batch');
+        assert.deepEqual(archived.args.targets.map(t => t.message_id), [first]);
+        await header.waitFor({ state: 'detached' });
+        // Reopen the very same agent post as a normal dossier. The viewer's
+        // standalone opening has byline tools of its own.
+        await openDock();
+        await press(dock.locator('[data-open-dossier="' + second + '"]'));
+        const ordinary = page.locator('#messages .message-card[data-id="' + second + '"]:visible');
+        await ordinary.waitFor();
+        assert.equal(await ordinary.locator('xpath=ancestor::*[@data-notice-card]').count(), 0);
+        // Opening a dossier selects its header, which deliberately blocks
+        // hover until focus leaves it. Start on the neighbouring message.
+        await page.locator('#messages .message-card[data-id="' + opening + '"]').focus();
+        await light(ordinary);
+        await toolbar.locator('[data-act=more]').waitFor();
+        assert.deepEqual(cell.faults, []);
+        await context.close();
+        console.log('PASS', key, touch ? 'touch' : 'pointer');
+        continue;
+      }
 
       const keyboardUndo = async kind => {
         const [response] = await Promise.all([page.waitForResponse(r =>
@@ -182,7 +342,9 @@ try {
       });
       const pending = receipt(action(second, 'Archive'), 'stack.batch');
       try {
-        await page.waitForFunction(() => document.querySelectorAll('.notice-actions button:disabled,.notices-page-heading button:disabled').length === 6);
+        const disabled = page.locator('.notice-actions button:disabled,.notices-page-heading button:disabled');
+        await disabled.nth(5).waitFor();
+        assert.equal(await disabled.count(), 6);
         // Use real input even when Playwright considers the control disabled.
         await showStar();
         assert.equal(await targetStar.getAttribute('aria-disabled'), 'true');
@@ -196,7 +358,21 @@ try {
         await page.keyboard.press('Enter');
         await page.keyboard.press('Space');
         assert.equal(await targetStar.getAttribute('aria-pressed'), 'false');
+        // A pending placement disables Dossier and Archive. Tab must still
+        // reach the message menu and come back without triggering either.
+        await page.keyboard.press('Tab');
+        assert.ok(await action(second, 'More for this message').evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Shift+Tab');
+        assert.ok(await targetStar.evaluate(el => el === document.activeElement));
         await page.screenshot({ path: join(out, key + '-pending.png') });
+        // The other notice's More menu still works, but it must not offer
+        // normal dossier placement while this archive is awaiting a receipt.
+        await press(action(first, 'More for this message'));
+        const more = page.getByRole('menu', { name: 'This message', exact: true });
+        await more.locator('[data-menu-key="open-reader"]').waitFor();
+        assert.equal(await more.locator('[data-menu-key="keep-dossier"]').count(), 0);
+        await page.keyboard.press('Escape');
+        await more.waitFor({ state: 'detached' });
       } finally { release(); }
       const archived = await pending;
       assert.equal(archived.args.act, 'stack.aside');
@@ -284,6 +460,7 @@ try {
     console.log('PASS', key);
   }
 } catch (error) {
+  console.error(error);
   if (page && !page.isClosed()) {
     console.error(await page.evaluate(() => [document.activeElement.outerHTML.slice(0, 180), document.querySelector('#app-status')?.innerText]));
     await page.screenshot({ path: join(out, 'failure.png') });

@@ -75,6 +75,12 @@ The people listener compares the actor from the verified session with the
 Mac listener's configured actor. Core rechecks the active session in each
 transaction. The HTTP bootstrap reports `people_admin: true` for this actor.
 
+The operator opens **Settings → People** or follows `?people`. Search
+finds **Passkeys**, **Add a person** and loaded card titles without
+requesting a directory. Closing the dialog clears the list and any setup
+link. Other readers see no People entry or search result. A direct People
+link opens Health for them.
+
 On a topic, **People settings** in a person's pill menu opens People at
 that person's card and focuses the name. A link with `?people&person=<id>`
 opens the same card for the operator. The People link in Health opens the list.

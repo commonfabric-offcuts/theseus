@@ -109,7 +109,9 @@ export class NotebookWriting {
     }
     // A kept operation can change the page. Its replay must be followed by a fresh read.
     const mayReuse = !this.actionPending && !this.deleteUndo?.undoRequested && !this.pending;
-    await beforeRetry(this);
+    // An Undo owner can decline a superseded journal before this opening
+    // replays, refreshes or writes anything belonging to the newer action.
+    if (await beforeRetry(this) === false) return;
     if (this.actionPending) await this.retryAction();
     if (this.deleteUndo?.undoRequested) await this.finishDeleteUndo();
     if (this.pending) await this.flush();
@@ -127,7 +129,10 @@ export class NotebookWriting {
     const next = { ...seen.content, ...copy(patch) };
     if (sameContent(next, seen.content)) return false;
     let merged;
-    if(sameContent(seen.content,this.value)) merged=next;
+    // A Text restore may predate a hidden card change even when the visible
+    // field has already synced. Keep both versions if the owner was ambiguous.
+    if(mode==='text-conflict') merged=null;
+    else if(sameContent(seen.content,this.value)) merged=next;
     else if(mode==='cards' && acts.length && applyCardActs(seen.content.body,acts)===next.body) {
       // Structural gestures retain their card identity across a delayed redraw.
       const body=rebaseCardActs(seen.content.body,this.value.body,acts);

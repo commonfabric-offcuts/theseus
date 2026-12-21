@@ -102,6 +102,23 @@ test('a visible message preview remains a preview after pasting its URL', async 
   assert.equal(await links.paste(handles, 'https://example.org/'), null);
 });
 
+test('an unchanged shelf read preserves the pasted tile signature used by Remove', async () => {
+  const handles = {bootstrap, workspaceId: 'workspace'}, url = 'https://example.org/';
+  const link = {seq: 2, url, title: 'example.org', revision: 1, removed: false, by: 'person', ms: 10};
+  const links = Object.assign(Object.create(WorkspaceLinks.prototype), {
+    rail: {handles, knowledgeResources: {}, knowledgeShelf: {}}, pencil: {}, form: {hidden: true},
+    commands: {send: async (_, req) => committed(req, {workspace_id: 'workspace', link})},
+  });
+  const shelf = items => links.section([], {items, reader_may_write: true}).rows;
+  shelf([]);
+  await links.paste(handles, url);
+  const pending = shelf([]);
+  assert.equal(pending.length, 1);
+  assert.equal(JSON.stringify(pending), JSON.stringify(shelf([{...link, tags: []}])));
+  assert.notDeepEqual(pending, shelf([{...link, revision: 2, title: 'Renamed', tags: []}]));
+  assert.deepEqual(shelf([{...link, revision: 3, removed: true, tags: []}]), []);
+});
+
 test('repeat pastes share one Link write and Undo, even before the rail reads the new revision', async () => {
   const handles = {bootstrap, workspaceId: 'workspace'}, url = 'https://example.org/';
   const sent = [], links = Object.assign(Object.create(WorkspaceLinks.prototype), {

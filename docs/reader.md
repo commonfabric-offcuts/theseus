@@ -111,11 +111,11 @@ its own room after its end, under ↑ Previous · ↓ Next. A laptop's header, a
 a phone's of one row, keep their room as before.
 
 The Reader’s ⋯ acts on the displayed message. Reply, the message icons,
-Open in, Pin to top and Quote in use that message. Only replies can be
-pinned separately. As on a message card, ⌥K opens File to wiki… on an
-opening and File its dossier to wiki… on a reply. Both file the public
-dossier. The shortcut leaves writing alone. Wide and Stacked appear on
-desktop. A Notebook page keeps its own menu.
+Open in, Pin to top and Quote in use that message. Use **This message** to pin
+the opening card or a reply separately. As on a message card, ⌥K opens
+File to wiki… on an opening and File its dossier to wiki… on a reply.
+Both file the public dossier. The shortcut leaves writing alone. Wide and
+Stacked appear on desktop. A Notebook page keeps its own menu.
 
 Close the Reader with Esc to use the dossier’s ⋯ for Close, Mark done,
 Archive, Trash, Tags, moving and pinning the dossier or its cover.
@@ -222,9 +222,13 @@ In, adopting a saved version, its access checked) is no move: the composer,
 an open panel, the focus and the place in the message stay as they were, so
 a phone's keyboard or panel stays up. Writing left in one message's reply is
 kept when the Reader moves to the next, and the notice says "Your reply to
-the last one is kept". Quoting keeps your place: the quote lands at the
-end of the reply with the cursor after it, as it always has, and the message
-does not move, so the words quoted stay where they were on screen and the
+the last one is kept". With the reply focused, hovering over a source
+passage lights it while you type. Plain Return quotes the lit passage at
+the caret, replacing any selected writing. The light clears after quoting,
+when you scroll the message, when the pointer leaves it, or when you press
+Escape. Shift-Return adds a new line. With focus outside the reply, quotes
+append at the end.
+Quoting keeps your place so the words stay where they were on screen and the
 topic page behind the Reader stays where it was. What is kept in sight is the
 words quoted, as much of them as showed, not the whole passage they are in: a
 code block, a table, a quote or a list item is one passage, and an agent's

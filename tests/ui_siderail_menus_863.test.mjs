@@ -1102,3 +1102,33 @@ test('406 a refused first swap write leaves the neighbor alone and discards Undo
   assert.deepEqual(sent, [['stack.place', 'picked', 4]]);
   assert.equal(discarded, true);
 });
+
+test('1510 only the held touch is cancelled when a sheet covers the finger on release', () => {
+  const { list, row } = railFixture();
+  let tick, opens = 0;
+  menuDoor(list, target => target === row ? row : null, () => opens++, {
+    guardSheetRelease: true, clock: { setTimeout(fn) { tick = fn; return 1; }, clearTimeout() { tick = null; } },
+  });
+  const press = kind => {
+    const event = { type: kind, target: row, preventDefault() { this.prevented = true; }, stopPropagation() {},
+      ...(kind === 'click' ? { detail: 0, button: 0 } : { pointerType: 'touch' }) };
+    list.listeners[kind](event);
+    return Boolean(event.prevented);
+  };
+  press('pointerdown');
+  tick();
+  press('pointerup');
+  assert.equal(press('touchend'), true);
+  assert.equal(press('click'), false, 'a cancelled release leaves the next keyboard activation alone');
+  press('pointerdown');
+  tick();
+  press('touchcancel');
+  assert.equal(press('click'), false, 'an interrupted hold cannot swallow keyboard activation either');
+  press('pointerdown');
+  press('pointerup');
+  assert.equal(press('touchend'), false);
+  press('pointerdown');
+  press('pointercancel');
+  assert.equal(press('touchend'), false);
+  assert.equal(opens, 2);
+});

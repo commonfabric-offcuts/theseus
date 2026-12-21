@@ -62,7 +62,8 @@ export function keyAction(event, { context, menuActive = false, quoteArmed = fal
   if (event.metaKey && event.shiftKey && writingEmpty && ['reader', 'reply'].includes(context)) return 'return-gallery';
   if (event.metaKey) return event.shiftKey ? 'send-stay' : 'send-return';
   if (event.altKey && context === 'reply') return 'send-stay';
-  if (!event.shiftKey && quoteArmed && context === 'reader') return 'quote';
+  if (!event.shiftKey && quoteArmed &&
+      (context === 'reader' || context === 'reply' && !event.ctrlKey)) return 'quote';
   return context === 'reader' ? 'native' : 'newline';
 }
 
@@ -240,8 +241,17 @@ export class Editor {
     const result = receipt.result ?? {};
     const revision = kind === 'note.save' ? result.note_revision : result.draft_revision;
     if (!Number.isInteger(revision) || revision < (target.revision ?? 0)) return false;
-    if (kind === 'draft.save' && (result.draft_id !== target.id || result.generation !== target.generation)) return false;
-    if (kind === 'note.save' && result.note_id !== target.id) return false;
+    const note = kind === 'note.save', id = note ? result.note_id : result.draft_id;
+    if (typeof id !== 'string' || !id || !note && (typeof result.generation !== 'string' || !result.generation)) return false;
+    // Concurrent first saves start with provisional identities. The recorded
+    // reply to this exact operation binds both tabs to the winning slot.
+    if (id !== target.id || !note && result.generation !== target.generation) {
+      if (ticket.draft.revision !== 0 || target.revision !== 0 || revision < 2 || id === target.id) return false;
+      // The local successor still awaits its own generation and revision.
+      if (pending && this.draft.id === target.id && this.draft.revision === null) this.draft.id = id;
+      target.id = id;
+      if (!note) target.generation = result.generation;
+    }
     target.revision = revision;
     if (pending) pending.savedVersion = Math.max(pending.savedVersion ?? -1, ticket.localVersion);
     else if (bindDraft) { this.ackVersion = Math.max(this.ackVersion, ticket.localVersion); this.follow(); }
@@ -388,19 +398,22 @@ export function restoreEditor(context, serverDraft, journal) {
     for (const field of ['format', 'key', 'context', 'sourceRef', 'draft', 'localVersion', 'ackVersion', 'submissions', 'conflict', 'clientCycleId', 'uploadState', 'attempts', 'activeAuthority', 'authorityRecovery', 'replyEdit']) delete editor.journalExtras[field];
   }
   const unsettled = journal.submissions.some(item => ['preparing', 'prepared'].includes(item.status) && !item.detached);
-  const kept = journal.format === 2 || journal.localVersion > journal.ackVersion || unsettled || journal.conflict;
+  const pendingSave = journal.attempts?.some(entry => entry.ticket && !entry.receipt && !entry.detached);
+  const dirty = journal.localVersion > journal.ackVersion;
+  const protectedWork = unsettled || journal.authorityRecovery || editor.uploadOpaque ||
+    journal.uploadState?.entries?.length || journal.submissions.some(item => item.waitingForBox && !item.detached);
+  const conflict = journal.conflict;
+  const oldRevision = conflict && (conflict.error?.code === 'REVISION_CONFLICT' || !conflict.error && conflict.remote);
+  const kept = dirty || pendingSave || protectedWork || conflict && !oldRevision;
   if (kept) {
     for (const field of ['sourceRef', 'draft', 'localVersion', 'ackVersion', 'submissions', 'conflict']) editor[field] = copy(journal[field]);
     if (context.sourceRef.kind === 'topic' && !Number.isSafeInteger(editor.draft.reply_through) &&
         Number.isSafeInteger(serverDraft?.reply_through)) editor.draft.reply_through = serverDraft.reply_through;
-    // A successor whose prepare reply was lost must first reconcile preparation.
-    // A different server revision in a known generation is a visible conflict.
-    if (serverDraft && editor.draft.generation && !(journal.conflict && !Object.hasOwn(journal.conflict, 'remote')) &&
-        (serverDraft.generation !== editor.draft.generation || serverDraft.revision !== editor.draft.revision ||
-         journal.format === 2 && editor.submissions.some(item => refusedAtDraft(item, serverDraft)))) {
-      editor.conflict = { remote: copy(serverDraft), attempted: copy(editor.draft),
-        ...(editor.visibleReply ? { error: { code: 'REVISION_CONFLICT' } } : {}) };
-    }
+    // Offline input still belongs to the same box. Its next save is an
+    // ordinary write. A send that rotated the slot must reconcile separately.
+    if (oldRevision && !unsettled && (!serverDraft?.revision ||
+        editor.draft.revision === 0 || editor.draft.id === serverDraft.id && editor.draft.generation === serverDraft.generation))
+      editor.conflict = null;
   }
   const sameRevision = serverDraft && ['id', 'generation', 'revision'].every(
     field => serverDraft[field] === journal.draft[field]);

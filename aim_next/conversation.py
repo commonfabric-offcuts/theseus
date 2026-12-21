@@ -522,6 +522,8 @@ class Conversation:
             # A post's subjects are written with it, so an ask and its subject never come apart (pipeline.py).
             topic = db.execute("SELECT id,workspace_id FROM topics WHERE id=?", (topic_id,)).fetchone()
             self._record_subjects(db, actor, topic, result["message_id"], subjects)
+            if args.get("ask_wait") and not snapshot["go_ahead"]:
+                self._bind_proposal_choices(db, actor, topic, result["message_id"], subjects)
         if blocks is not None:
             # What an ask holds is written with it, so the ask and the piece or release it holds never come apart (blocking.py).
             result = dict(result, blocks=self._record_blocks(db, result["message_id"], blocks))
@@ -691,7 +693,7 @@ class Conversation:
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
-                 message_id=None, addressed_only=False, label_key=None, cover_check=None):
+                 message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -744,7 +746,12 @@ class Conversation:
                            and actor == writer == HEALTH_ACTOR and parent is not None
                            and parent["author_id"] == actor and parent["reply_to"] is None
                            and not any(field in snapshot for field in reply_passages.FIELDS))
-        basis = None if health_recovery else reply_passages.validate(self, db, writer, snapshot)
+        # Core generates a Run notice directly from a fenced cover definition.
+        # It is neither authored prose nor a take on the Conversation item.
+        if run_notice and not (internal_notice and record_only and addressed_only and parent is not None):
+            raise ValueError("A cover Run notice must be a generated, addressed-only reply")
+        basis = None if health_recovery or run_notice else reply_passages.validate(
+            self, db, writer, snapshot, decision_reply=decision_reply)
         intent = self._intent(db, actor, snapshot)
         ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
             snapshot["body"], snapshot["attachments"]) is None
@@ -761,7 +768,8 @@ class Conversation:
         agent_post = not internal_notice and self._actor(db, actor)["kind"] == "agent"
         divergence = root_posts.check(db, actor, topic, snapshot) if agent_post else None
         # In an outcome's conversation an agent answers only the items it answers (standing_conversation.py).
-        self._conversation_check_publish(db, actor, topic, snapshot, snapshot.get("reply_to"), private)
+        if not run_notice:
+            self._conversation_check_publish(db, actor, topic, snapshot, snapshot.get("reply_to"), private)
         self._check_unread_answers(db, actor, topic, snapshot, intent)
         if snapshot["addressees"] and intent is None and private is None:
             raise Refusal("INTENT_REQUIRED", INTENT_REQUIRED, recorded=False)
@@ -825,7 +833,8 @@ class Conversation:
                 raise Refusal("REPLY_PATH_UNAVAILABLE",
                               "Recipient %s cannot reply in this topic; nobody was sent this message" % recipient)
             audience.setdefault(recipient, {})["addressed"] = None
-        audience.pop(actor, None)
+        if not run_notice:
+            audience.pop(actor, None)
         dossier = None
         if private is None and dossier_wakes.enabled(db, topic["workspace_id"]):
             routes_by_dossier = not internal_notice and not record_only
@@ -882,10 +891,17 @@ class Conversation:
                 and self._actor_kind(db, writer) == "agent"):
             advisory = agent_tldr.publication(db, writer, operation_id, authored, snapshot.get("no_tldr"), sent_ms)
         stored_op = delegation.storage_id(writer if writer != actor else None, operation_id)
+        # health_watch_written closes a watch on any public direct reply.
+        # A generated Run leaves the existing watch, deadline and notice intact.
+        keep_watch = run_notice and private is None and db.execute(
+            "SELECT 1 FROM health_watches WHERE source_id=? AND agent_id=? AND kind='owner_post' AND closed=0",
+            (parent["id"], actor)).fetchone()
         sequence = db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,exchange_id,operation_id,sent_ms,intent,private_to,about_id,go_ahead,writer_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        if keep_watch:
+            db.execute("UPDATE health_watches SET closed=0 WHERE source_id=? AND agent_id=?", (parent["id"], actor))
         if dossier is not None:
             dossier.record_post(db, message_id, actor, snapshot["addressees"])
         if design is not None:
@@ -918,7 +934,7 @@ class Conversation:
         # Positions are part of publication, not a browser observation (item 731).
         from .dossier_order import published, published_root
         answers = parent["author_id"] if parent else None
-        if parent is not None and private is None:
+        if parent is not None and private is None and not run_notice:
             from .health_watchers import edit_answered
             if edit_answered(db, parent["id"], actor):
                 self._change(db, "actor", parent["author_id"], "answered_in", parent["id"], 1)
@@ -1473,7 +1489,8 @@ class Conversation:
                   "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
         if notice_summary is not None:
             if len(roots) > limit:
-                result.update(notice_read_counts(db, actor, topic["id"], notice_summary, waits))
+                result.update(notice_read_counts(db, actor, topic, notice_summary, waits,
+                                                 moving=args.get("include_moving", False)))
             else:
                 visible_notices = [row for row in items if "notice" in row]
                 result.update(notice_count=len(visible_notices), notice_unread=sum(row["unread"] for row in visible_notices))
@@ -1678,6 +1695,16 @@ class Conversation:
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
         act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
+        if args.get("include_dossier_title"):
+            # The question can belong to an unnamed dossier beyond the Feed
+            # page. Its position already holds this reader's canonical root.
+            from .dossier_feed import dossier_openings
+            questions = [item for item in items if item["intent"] == "ask" and
+                         not (item["withheld"] or item["removal"] or item.get("withdrawal"))]
+            positions = {item["stack_position"]["root_id"]: item["stack_position"] for item in questions}
+            _, labels = dossier_openings(db, actor, topic, list(positions), positions)
+            for item in questions:
+                item["dossier_title"] = labels[item["stack_position"]["root_id"]]["title"]
         wordless = [item for item in wordless if not item["removal"] and not (
             item["stack_position"]["root_id"] == item["id"] and item["stack_position"].get("name"))]
         titles = AttachmentTitles(db, (item["attachments"] for item in wordless))

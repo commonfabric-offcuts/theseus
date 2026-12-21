@@ -38,10 +38,79 @@ class TopicPinsCase(reader_fixture.ReaderCase):
         self.assertEqual([p["id"] for p in self.pins()], [second, first])
         self.rejected(self.set_pin(first, actor="agent-a"), "FORBIDDEN")
 
+    def test_opening_card_cover_and_dossier_keep_independent_identities(self):
+        root = self.post("Meet near the trailhead", actor="agent-a")
+        self.committed(self.command("stack.name", {"name": "Saturday hike"}, target={"message_id": root},
+                                    expected={"name_revision": 0}))
+        for kind in ("dossier", "cover", "message"):
+            self.assertTrue(self.committed(self.set_pin(root, kind))["changed"])
+        self.assertFalse(self.committed(self.set_pin(root, "message"))["changed"])
+        self.assertEqual([(p["id"], p["kind"], p["title"]) for p in self.pins()], [
+            (root, "dossier", "Saturday hike"), (root, "cover", "Saturday hike"),
+            (root, "message", "Meet near the trailhead")])
+        message = self.pins()[-1]
+        name = self.sql("SELECT name FROM actors WHERE id=?", ("agent-a",))[0][0]
+        self.assertEqual((message["author_id"], message["author_name"], message["root_id"]),
+                         ("agent-a", name, root))
+        self.assertEqual((message["replies"], message["unread"]), (0, 0))
+        for remove, remaining in (("dossier", ["cover", "message"]), ("message", ["cover", "dossier"]),
+                                  ("cover", ["dossier", "message"])):
+            self.committed(self.set_pin(root, remove, pinned=False))
+            self.assertEqual([p["kind"] for p in self.pins()], remaining)
+            self.committed(self.set_pin(root, remove))
+
+    def test_pins_use_the_first_readable_line_before_a_table(self):
+        root = self.post("> Old words\n\n![Picture](https://example.invalid/tide.png)\n"
+                         "**Check the harbor schedule.**\n\n| Tide | Time |\n| --- | --- |\n| High | Nine |")
+        for kind in ("message", "dossier", "cover"):
+            self.committed(self.set_pin(root, kind))
+        for _ in range(2):
+            self.assertEqual([(pin["kind"], pin["title"]) for pin in self.pins()],
+                             [(kind, "Check the harbor schedule.") for kind in ("message", "dossier", "cover")])
+
+    def test_table_first_pins_use_plain_cells_and_named_dossiers_keep_their_name(self):
+        root = self.post("| **Tide** | [Time](https://example.invalid/tide) |\n"
+                         "| :--- | ---: |\n| High | Nine |")
+        for kind in ("message", "dossier", "cover"):
+            self.committed(self.set_pin(root, kind))
+        self.assertEqual([pin["title"] for pin in self.pins()], ["Tide Time"] * 3)
+        self.committed(self.command("stack.name", {"name": "Harbor plan"}, target={"message_id": root},
+                                    expected={"name_revision": 0}))
+        self.assertEqual([pin["title"] for pin in self.pins()], ["Tide Time", "Harbor plan", "Harbor plan"])
+
+    def test_nonprose_pin_titles_use_the_existing_fallbacks(self):
+        root = self.post("> Quoted words\n\n![Picture](https://example.invalid/tide.png)")
+        for kind in ("message", "dossier", "cover"):
+            self.committed(self.set_pin(root, kind))
+        self.assertEqual([pin["title"] for pin in self.pins()], ["Message", "Untitled dossier", "Untitled dossier"])
+
+    def test_table_without_a_dash_row_supplies_pin_titles(self):
+        root = self.post("Tide | Time | Place\n\nHigh | Nine | Pier")
+        for kind in ("message", "dossier", "cover"):
+            self.committed(self.set_pin(root, kind))
+        for _ in range(2):
+            self.assertEqual([pin["title"] for pin in self.pins()], ["Tide Time Place"] * 3)
+
+    def test_opening_card_reply_counts_preserve_aside_and_reopening(self):
+        root = self.post("Departure time")
+        self.committed(self.set_pin(root, "message"))
+        self.committed(self.set_pin(root))
+        reply = self.post("Nine", reply_to=root)
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (reply,))[0][0]
+        self.committed(self.command("stack.aside", {"through": seq, "done": True}, target={"message_id": root},
+                                    expected={"aside_revision": 0}))
+        card, dossier = self.pins()
+        self.assertEqual((card["replies"], card["unread"], card["dimmed"], dossier["dimmed"]), (1, 0, True, True))
+        self.post("Nine works for me", actor="agent-a", reply_to=reply, addressees=["owner"], intent="tell")
+        card, dossier = self.pins()
+        self.assertEqual((card["replies"], card["unread"], dossier["unread"]), (2, 1, 1))
+        self.assertFalse(card["dimmed"])
+        self.assertFalse(dossier["dimmed"])
+
     def test_reply_pin_uses_the_feed_unread_and_tracks_changes(self):
         root = self.post("Dossier")
         reply = self.post("A reply", reply_to=root)
-        self.rejected(self.set_pin(root, "message"), "INVALID_ARGUMENT")
+        self.rejected(self.set_pin(reply, "cover"), "INVALID_ARGUMENT")
         self.rejected(self.set_pin(reply), "INVALID_ARGUMENT")
         self.committed(self.set_pin(root))
         self.committed(self.set_pin(reply, "message"))

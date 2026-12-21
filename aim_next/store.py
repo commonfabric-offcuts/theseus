@@ -1220,6 +1220,15 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         return _bounded_page({"instance_id": self.instance_id, "relevant_versions": {"workspace": workspace["version"]}},
                              rows, limit, item, "actor_id")
 
+    def _workspace_member_added(self, db, workspace, member):
+        """After an enabled member joins, fill a vacancy and advance the team once."""
+        coordinator = workspace["coordinator_id"]
+        if coordinator is None and self._actor_kind(db, member) == "agent":
+            coordinator = member
+            self._retirement_coordinator_changed(db, workspace["id"])
+        db.execute("UPDATE workspaces SET version=version+1,coordinator_id=? WHERE id=?", (coordinator, workspace["id"]))
+        self._sync_participants(db, workspace["id"])
+
     def _command_workspace_member_set(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"workspace_id"} or set(args) != {"actor_id", "present"} or not isinstance(args["present"], bool):
@@ -1246,14 +1255,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             if count + self._retirement_reservations(db, workspace['id'], team=True) >= LIMITS["workspace_members"]:
                 raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "Workspace team limit includes its owner")
             db.execute("INSERT INTO workspace_members VALUES (?,?)", (workspace["id"], member))
+            self._workspace_member_added(db, workspace, member)
         else:
-            # Topic participation held separately is unchanged.
+            # Topic participation held separately is unchanged. Removing the coordinator
+            # leaves the role vacant until a new agent joins or a reader chooses one.
             db.execute("DELETE FROM workspace_members WHERE workspace_id=? AND actor_id=?", (workspace["id"], member))
-        # A removed coordinator no longer coordinates; the workspace names nobody.
-        coordinator = None if not present and member == workspace["coordinator_id"] else workspace["coordinator_id"]
-        db.execute("UPDATE workspaces SET version=version+1,coordinator_id=? WHERE id=?", (coordinator, workspace["id"]))
-        # The conversation's people follow the team, and its coordinator (standing_conversation.py).
-        self._sync_participants(db, workspace["id"])
+            db.execute("UPDATE workspaces SET version=version+1,coordinator_id=NULLIF(coordinator_id,?) WHERE id=?",
+                       (member, workspace["id"]))
+            self._sync_participants(db, workspace["id"])
         self._refresh_tag_access(db, member, workspace=workspace["id"])
         if not present:
             # Corrections of messages they can no longer read go with them (message_edit.py).

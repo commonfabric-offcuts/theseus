@@ -43,6 +43,7 @@ import json
 
 from .whispers import visible
 from .contract import READABLE, Refusal, _identifier, _json, _prefix, _revision
+from .operation_records import NOT_RUN_NOTICE
 from .delivery import _now_ms
 from .emoji_reactions import normalize_emoji
 from .message_edit import current_words, edited, held_refusal, is_held, revision
@@ -110,7 +111,7 @@ def answered_since(db, topic, actor, message, *, excluding=None):
     excluded_arg = (excluding,) if excluding is not None else ()
     if db.execute("SELECT 1 FROM messages m INDEXED BY message_reply_links WHERE reply_to=? AND author_id=? "
                   "AND seq<? AND (private_to IS NULL OR private_to=?) "
-                  + excluded +
+                  + excluded + "AND " + NOT_RUN_NOTICE.format(m="m") + " " +
                   "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
                   "AND (m.intent IS NOT 'ask' OR NOT EXISTS (SELECT 1 FROM metadata WHERE key=?||m.id)) "
                   "AND (m.seq<? OR NOT EXISTS (SELECT 1 FROM conversation_takes k WHERE k.item_id=m.reply_to "
@@ -480,8 +481,11 @@ class Reactions:
         message = self._reacted_message(db, actor, target, with_revision=fenced)
         if not message["go_ahead"]:
             raise Refusal("NOT_A_GO_AHEAD", "This message does not ask for a go-ahead; reply to it instead")
+        move = self._move_ask(db, actor, message["id"])
         if actor not in json.loads(message["addressees"]) or self._actor(db, actor)["kind"] != "human":
-            raise Refusal("NOT_ASKED", "Only a person this message asks can answer it")
+            # The only exception is an addressed approver on an exact move Ask.
+            if not move:
+                raise Refusal("NOT_ASKED", "Only a person this message asks can answer it")
         from .ask_cover import is_closed_as_stale
         from .stale_asks import silence_closed
         if is_closed_as_stale(db, message["id"], actor):
@@ -505,9 +509,14 @@ class Reactions:
         # The asker is told as a reply is: a short message from the person to
         # the agent, answering the ask, which also clears the topic's wait.
         body = ANSWERS[answer] + (" (I changed my answer)" if row is not None and row["value"] is not None else "")
+        if move:
+            result["move_approval"] = move[0]
         said, affected = self._publish(db, actor, envelope["operation_id"], message["topic_id"], {
             "body": body, "attachments": [], "quotes": [], "addressees": [message["author_id"]],
+            **({"reply_passage": move[1]} if move else {}),
             "reply_to": message["id"], "intent": "tell"}, decision_reply=True)
+        if move:
+            result["reply_basis"] = said["reply_basis"]
         self._record_answer_receipt(db, actor, message, 'answer', current + 1, answer, said['message_id'])
         return self._read_by(dict(result, answer_revision=current + 1, reaction_version=version, reply_id=said["message_id"],
                                   reply_commit_seq=self._commit_seq(db) + 1, changed=True), affected + [

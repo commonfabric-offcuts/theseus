@@ -267,7 +267,7 @@ WRITE_SOURCES = {
     **dict.fromkeys(("workspace.create", "workspace.update", "workspace.member_set", "workspace.owner_set",
                      "workspace.coordinator_set", "workspace.link_set", "workspace.link_batch_remove",
                      "workspace.link_batch_undo", "pipeline.item_add", "pipeline.source_add", "pipeline.item_edit",
-                     "pipeline.item_move", "pipeline.configure", "pipeline.stages_set", "outcome.kind_set",
+                     "pipeline.item_move", "pipeline.configure", "pipeline.move_approver", "pipeline.stages_set", "outcome.kind_set",
                      "target.propose", "target.settle", "check.define", "check.report", "check.accept_worse"),
                     "workspace"),
 }

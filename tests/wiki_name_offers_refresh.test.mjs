@@ -60,7 +60,7 @@ test('pinned facts dismiss only a name offer whose row is removed', async () => 
     active: () => true,
     pageAbort: new AbortController(),
     section: 'About',
-    card: { factButton: fact => {
+    card: { factOpener: fact => {
       const button = node('button', 'knowledge-fact-words', fact.words);
       button.dataset.factId = fact.fact_id;
       return button;
