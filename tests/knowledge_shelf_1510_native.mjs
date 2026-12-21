@@ -96,51 +96,65 @@ async function check({ api, resetLink, page, grid, link, note, phone, frame, res
   const initial = await count.innerText();
   const menu = page.locator('.message-menu-list:visible');
   const action = label => menu.getByRole('menuitem', { name: label, exact: true });
+  async function hold(tile, label) {
+    // Keep the emulated mouse outside the grid. WebKit otherwise sends
+    // a mouse move when the page scrolls under it, cancelling the hold.
+    if (engine === 'webkit') await page.mouse.move(1, 1);
+    await tile.evaluate(async el => {
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      // Let the scroll cancel any prior gesture before starting this hold.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    const { x, y, width, height } = await tile.boundingBox();
+    const point = { x: x + width / 2, y: y + height / 2 };
+    if (engine === 'chromium') {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await action(label).waitFor();
+      // The control can retarget the release to an unrelated item under
+      // the finger. Record and stop that click only on the old build.
+      if (before) await page.evaluate(() => {
+        window.intercept = event => {
+          if (!event.target.closest('.message-menu-list')) return;
+          window.hit = event.target.closest('button')?.innerText;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        };
+        window.addEventListener('click', window.intercept, true);
+      });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      if (before) (result.controlReleases ??= []).push(await page.evaluate(() => {
+        window.removeEventListener('click', window.intercept, true);
+        const hit = window.hit;
+        delete window.hit;
+        return hit;
+      }));
+      await cdp.detach();
+    } else {
+      const opts = { pointerType: 'touch', isPrimary: true, clientX: point.x, clientY: point.y };
+      await tile.dispatchEvent('pointerdown', opts);
+      await action(label).waitFor();
+      await tile.dispatchEvent('pointerup', opts);
+      const cancelled = await tile.evaluate(el => !el.dispatchEvent(new Event('touchend', { bubbles: true, cancelable: true })));
+      assert.equal(cancelled, !before);
+      if (!cancelled) await tile.dispatchEvent('click', { button: 0 });
+    }
+  }
   async function open(tile, label) {
     const more = tile.locator('..').locator('.topic-pin-actions');
     if (phone) {
       assert.equal(await more.isVisible(), false);
-      // Keep the emulated mouse outside the grid. WebKit otherwise sends
-      // a mouse move when the page scrolls under it, cancelling the hold.
-      if (engine === 'webkit') await page.mouse.move(1, 1);
-      await tile.evaluate(async el => {
-        el.scrollIntoView({ block: 'center', behavior: 'instant' });
-        // Let the scroll cancel any prior gesture before starting this hold.
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      });
-      const { x, y, width, height } = await tile.boundingBox();
-      const point = { x: x + width / 2, y: y + height / 2 };
-      if (engine === 'chromium') {
-        const cdp = await page.context().newCDPSession(page);
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await hold(tile, label);
+      if (!before) {
         await action(label).waitFor();
-        // The control can retarget the release to an unrelated item under
-        // the finger. Record and stop that click only on the old build.
-        if (before) await page.evaluate(() => {
-          window.intercept = event => {
-            if (!event.target.closest('.message-menu-list')) return;
-            window.hit = event.target.closest('button')?.innerText;
-            event.preventDefault();
-            event.stopImmediatePropagation();
-          };
-          window.addEventListener('click', window.intercept, true);
-        });
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        if (before) (result.controlReleases ??= []).push(await page.evaluate(() => {
-          window.removeEventListener('click', window.intercept, true);
-          const hit = window.hit;
-          delete window.hit;
-          return hit;
-        }));
-        await cdp.detach();
-      } else {
-        const opts = { pointerType: 'touch', isPrimary: true, clientX: point.x, clientY: point.y };
-        await tile.dispatchEvent('pointerdown', opts);
-        await action(label).waitFor();
-        await tile.dispatchEvent('pointerup', opts);
-        const cancelled = await tile.evaluate(el => !el.dispatchEvent(new Event('touchend', { bubbles: true, cancelable: true })));
-        assert.equal(cancelled, !before);
-        if (!cancelled) await tile.dispatchEvent('click', { button: 0 });
+        await page.keyboard.press('Escape');
+        await menu.waitFor({ state: 'hidden' });
+        await tile.press('Enter');
+        assert.equal(await tile.getAttribute('aria-expanded'), 'true');
+        await tile.press('Enter');
+        assert.equal(await tile.getAttribute('aria-expanded'), 'false');
+        (result.keyboardAfterHold ??= []).push(label);
+        await hold(tile, label);
       }
     } else {
       await page.mouse.move(1, 1);
