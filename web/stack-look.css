@@ -2160,13 +2160,15 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window[data-window-message] :is(.message-card[data-floating-root],[data-floating-root]>.message-card)>.message-reactions
   >:is([data-thumb-chip],.reaction-pending,.message-emoji),
 .message-window[data-window-message] :is(.message-card[data-floating-root],[data-floating-root]>.message-card)
-  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-emoji))){display:none}
+  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-reply-slot,.message-emoji))){display:none}
 .message-window-footer-actions :is(.message-window-reply,.reaction-first[data-thumb-chip]),.message-card-reply{
   --window-action-size:32px;display:inline-grid;grid-auto-flow:column;place-content:center;align-items:center;gap:.12rem;
   inline-size:var(--window-action-size);block-size:var(--window-action-size);min-block-size:var(--window-action-size);
   padding:0;border:1px solid #879598;
   border-radius:50%;background:transparent;color:inherit;font:inherit;line-height:1;opacity:1
 }
+/* A moved card can retain its feed Reply pill. The window owns Reply. */
+.message-window :is(.message-reply-slot,.message-card-reply[data-reply-pill]){display:none}
 .message-window-footer-actions .reaction-ungiven-emoji{filter:grayscale(1) brightness(1.55)}
 .message-window-footer-actions .message-window-reply{align-self:end;flex:none}
 .message-window-footer-actions .message-window-reply[hidden]{display:none}
@@ -2257,10 +2259,6 @@ a.cover-wait-source:hover{text-decoration:underline}
 }
 #messages [data-reply-pill]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media(hover:hover) and (pointer:fine){
-  /* A card moved out of #messages can keep its labelled Reply button. */
-  .message-window[data-window-message] .message-card-reply[data-reply-pill]{
-    inline-size:max-content;padding-inline:.7rem;gap:.38rem;border-radius:.5rem;white-space:nowrap
-  }
   /* Leave gaps between reactions and give the pill the same inset on both sides. */
   #messages .message-reactions:has(>.message-reply-slot){column-gap:0}
   #messages .message-reactions:has(>.message-reply-slot)
@@ -2358,7 +2356,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)>.message-reactions
   >:is([data-thumb-chip],.reaction-pending,.message-emoji),
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)
-  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-emoji))){display:none}
+  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-reply-slot,.message-emoji))){display:none}
 .cover-window-popped-out{border:1px dashed var(--line);border-radius:.35rem}
 .message-window-jump.cover-window-popped-out{
   padding:.15rem .4rem;border-color:#5f6e72;

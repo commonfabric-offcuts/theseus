@@ -20,19 +20,6 @@ const committed = receipt => {
   return receipt.result;
 };
 
-function measure(button) {
-  const rect = node => {
-    const { left, top, right, bottom, width, height } = node.getBoundingClientRect();
-    return { left, top, right, bottom, width, height };
-  };
-  const parts = ['[data-glyph=reply]', '.message-reply-label', 'kbd'].map(s => rect(button.querySelector(s)));
-  const box = rect(button);
-  const fits = parts.every(p => p.width > 0 && p.height > 0 && p.left > box.left && p.right < box.right &&
-    p.top >= box.top && p.bottom <= box.bottom) && parts[0].right < parts[1].left && parts[1].right < parts[2].left &&
-    Math.max(...parts.map(p => p.top)) < Math.min(...parts.map(p => p.bottom));
-  return { box, parts, fits, radius: getComputedStyle(button).borderRadius };
-}
-
 async function widen(page, panel) {
   const drag = async (selector, dx, dy) => {
     const { x, y } = await panel.locator(selector).boundingBox();
@@ -45,15 +32,49 @@ async function widen(page, panel) {
   await drag('.message-window-resize', 240, 0);
 }
 
-async function checkCircles(panel) {
-  const circles = await panel.locator('.message-window-footer-actions :is(.reaction-first[data-thumb-chip],.message-window-reply)')
+async function checkWindow(panel, card, actions, size) {
+  // Wait for the same feed control to move, even when hidden. An empty
+  // selection would give a false pass on a newly rendered, icon-only card.
+  const pill = card.locator('[data-reply-pill]');
+  await pill.waitFor({ state: 'attached' });
+  await card.locator(':scope > .message-preview').hover();
+  const shown = await pill.isVisible();
+  assert.equal(shown, before, 'only the window footer should offer Reply');
+  assert.equal(await panel.locator('[data-reply-pill]:visible').count() > 0, before);
+  const circles = await actions.locator('.reaction-first[data-thumb-chip],.message-window-reply')
     .evaluateAll(buttons => buttons.map(b => {
       const { width, height } = b.getBoundingClientRect();
       return { width, height, radius: getComputedStyle(b).borderRadius };
     }));
-  const circle = { width: 32, height: 32, radius: '50%' };
+  const circle = { width: size, height: size, radius: '50%' };
   assert.deepEqual(circles, [circle, circle]);
-  return circles;
+  assert.ok(await actions.locator('.emoji-add').isVisible());
+  await actions.locator('.message-window-reply').scrollIntoViewIfNeeded();
+  return { shown, circles, windowWidth: (await panel.boundingBox()).width };
+}
+
+async function checkFeed(card, touch) {
+  const pill = card.locator('[data-reply-pill]');
+  if (touch) await card.locator(':scope > .message-reactions').tap();
+  else await card.locator(':scope > .message-preview').hover();
+  await pill.waitFor();
+  assert.equal(await pill.locator('.message-reply-label').textContent(), 'Reply');
+  assert.equal(await pill.locator('kbd').isVisible(), !touch);
+  const { width, height } = await pill.boundingBox();
+  if (touch) {
+    assert.ok(width >= 44 && height >= 44);
+    assert.equal(await card.locator('[data-card-tool=pop]').isVisible(), false);
+  } else {
+    assert.equal(await pill.locator('kbd').textContent(), 'R');
+    assert.ok(await pill.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return [...node.children].every(part => {
+        const r = part.getBoundingClientRect();
+        return r.width && r.left > box.left && r.right < box.right && r.top < box.y + box.height / 2 && r.bottom > box.y + box.height / 2;
+      });
+    }));
+  }
+  return { width, height };
 }
 
 try {
@@ -62,89 +83,105 @@ try {
     { ...init, headers: { ...init.headers, Origin: origin } }));
   const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
   const topic_id = 't1';
-  const { message_id } = committed(await control({ method: 'agent_message', operation_id: 'pier',
-    sender: agent, join: true, source: 'topic', topic_id, read: true, divergence_reason: 'Field notes.',
-    body: 'The west pier opens at nine. Meet by the ferry gate.' }));
+  const post = async (operation_id, sender, body, parent) => committed(await control({
+    method: 'agent_message', operation_id, topic_id, sender, join: true, read: true, whole_topic: true, body,
+    post_args: parent ? { reply_to: parent, reply_without_quote: 'About the ferry.' }
+      : sender === agent ? { divergence_reason: 'A separate walk.' } : {},
+  })).message_id;
+  const roots = {};
+  for (const kind of ['cover', 'dossier']) {
+    const root = await post(kind, kind === 'cover' ? agent : 'person', 'The next ferry is at ten.');
+    const reply = await post(kind + '-child', agent, 'Meet by the gate.', root);
+    roots[kind] = { root, reply };
+  }
+  committed(await control({ method: 'stack_act', sender: agent, kind: 'stack.cover',
+    message_id: roots.cover.root, operation_id: 'cover-walk', args: { nature: 'Build', stands: 'The ferry is ready.' } }));
+  // A cover takes previously unread replies into its window.
+  await control({ method: 'mark', operation_id: 'mark-cover', message_ids: [roots.cover.reply], marked: true });
+  const message_id = await post('pier', agent, 'The west pier opens at nine. Meet by the ferry gate.');
   committed(await api.command({ v: 1, instance_id, operation_id: 'pin-pier', kind: 'topic_pin.set',
     target: { topic_id, message_id }, args: { kind: 'message', pinned: true },
     expected: { authority: { authority_id, authority_epoch } } }));
-  for (const width of [390, 600, 1440]) for (const look of ['black', 'paper']) for (const touch of [false, true]) {
-    if (touch && width === 1440) continue;
-    const label = [engine, width, look, touch ? 'touch' : 'mouse'].join('-');
+
+  for (const width of [390, 600, 1440]) for (const look of ['black', 'paper']) for (const input of ['mouse', 'touch', 'hybrid']) {
+    const touch = input === 'touch', hybrid = input === 'hybrid';
+    if (touch && width === 1440 || hybrid && width !== 1440) continue;
+    const label = [engine, width, look, input].join('-');
     if (!new RegExp(filter).test(label)) continue;
-    const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch,
+    const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch || hybrid, isMobile: touch,
       colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
     page.setDefaultTimeout(6000);
     const path = name => join(out, label + '-' + name);
     const facts = { label, before, browser: browser.version(), errors: [], cycles: [] };
     page.on('pageerror', error => facts.errors.push(error.message));
     try {
-      await page.addInitScript(({ look, width, touch }) => {
+      await page.addInitScript(({ look, width, touch, hybrid }) => {
         localStorage.setItem('theseus-look', look);
-        // Permit the desktop pop-out below its usual launch threshold, as in
-        // message_window_fit_759_native. CSS and touch eligibility stay native.
-        if (!touch && width < 761) {
+        // Relax just the JS launch gate for narrow desktop windows and
+        // simulate a secondary mouse on a coarse device. CSS stays native.
+        if (hybrid || !touch && width < 761) {
           const media = window.matchMedia.bind(window);
-          window.matchMedia = query => media(query === '(min-width: 761px) and (any-pointer: fine)'
-            ? '(any-pointer: fine)' : query);
+          const gate = hybrid ? '(min-width: 761px)' : '(any-pointer: fine)';
+          window.matchMedia = query => media(query === '(min-width: 761px) and (any-pointer: fine)' ? gate : query);
         }
-      }, { look, width, touch });
+      }, { look, width, touch, hybrid });
       await page.goto(origin + '/?topic=t1');
       await page.locator('body[data-ready=true]').waitFor();
       facts.assets = await verifyPencilBuild(page, build);
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
-      assert.equal(await page.evaluate(() => matchMedia('(pointer:coarse)').matches), touch);
-      const feed = page.locator('#messages .message-card[data-id="' + message_id + '"]');
-      const pill = feed.locator('[data-reply-pill]');
-      await feed.waitFor();
+      assert.equal(await page.evaluate(() => matchMedia('(pointer:coarse)').matches), touch || hybrid);
+      const card = (scope, id) => scope.locator('.message-card[data-id="' + id + '"]');
+      const feed = page.locator('#messages');
+      const original = card(feed, message_id);
+      await original.waitFor();
       if (touch) {
-        await feed.locator(':scope > .message-reactions').tap();
-        await pill.waitFor();
-        facts.touch = await pill.evaluate(measure);
-        assert.ok(facts.touch.box.width >= 44 && facts.touch.box.height >= 44);
-        assert.equal(facts.touch.parts[2].width, 0, 'the shortcut is hidden on touch');
-        assert.equal(await feed.locator('[data-card-tool=pop]').isVisible(), false);
-        await feed.screenshot({ path: path('feed.png') });
+        facts.touch = await checkFeed(original, true);
+        await original.screenshot({ path: path('feed.png') });
       } else {
         const panel = page.locator('[data-window-message="' + message_id + '"]');
-        const hint = panel.locator('.message-card-reply[data-reply-pill]');
+        const actions = panel.locator('.message-window-footer-actions');
         await page.locator('.topic-pin-open').click();
         for (const cycle of [1, 2]) {
           await page.locator('.topic-pin-launch').click();
-          await hint.waitFor();
+          await panel.waitFor();
           const wide = width === 1440 && cycle === 2;
           if (wide) await widen(page, panel);
+          const result = await checkWindow(panel, card(panel, message_id), actions, hybrid ? 44 : 32);
+          facts.cycles.push(result);
+          if (wide) assert.ok(result.windowWidth >= 600);
+          else if (width <= 760) assert.ok(Math.abs(width - result.windowWidth) <= 1);
           await page.mouse.move(1, 1);
-          const windowWidth = (await panel.boundingBox()).width;
-          if (wide) assert.ok(windowWidth >= 600, 'wide desktop pop-out');
-          assert.ok(windowWidth <= width && (width > 760 || windowWidth >= width - 1));
-          assert.equal(await hint.locator('.message-reply-label').textContent(), 'Reply');
-          assert.equal(await hint.locator('kbd').textContent(), 'R');
-          const idle = await hint.evaluate(measure);
-          const circles = await checkCircles(panel);
           if (cycle === 1 || wide) await panel.screenshot({ path: path(wide ? 'wide.png' : 'popout.png') });
-          await hint.hover();
-          const hover = await hint.evaluate(measure);
-          facts.cycles.push({ windowWidth, idle, hover, circles });
-          for (const layout of [idle, hover]) {
-            assert.equal(layout.fits, !before, 'the entire Reply hint must fit inside its button on one line');
-            assert.equal(layout.radius === '50%', before);
-          }
-          await hint.click();
+          await actions.locator('.message-window-reply').click();
           const field = panel.locator('.card-reply-composer').getByRole('textbox', { name: 'Reply', exact: true });
           await field.waitFor();
           await page.keyboard.press('Escape');
           await field.waitFor({ state: 'hidden' });
           await panel.locator('.message-window-close').click();
-          await feed.waitFor();
-          await feed.hover();
-          await pill.waitFor();
-          facts.returned = await pill.evaluate(measure);
-          assert.ok(facts.returned.fits);
+          await original.waitFor();
+          if (!hybrid) facts.returned = await checkFeed(original, false);
+        }
+        if (!hybrid) await original.screenshot({ path: path('feed.png') });
+        if (!hybrid && width !== 600) for (const [kind, { root, reply }] of Object.entries(roots)) {
+          const stack = feed.locator('.reply-stack[data-stack="' + root + '"]');
+          const more = stack.locator(':scope > .stack-tools').getByRole('button', { name: 'More for this dossier' });
+          await more.focus();
+          await more.click();
+          await page.getByRole('menuitem', { name: 'Floating window', exact: true }).click();
+          const sub = page.locator('[data-window-' + kind + '="' + root + '"]');
+          await sub.waitFor();
+          if (kind === 'dossier') await sub.locator('.cover-window-record-toggle').click();
+          const moved = card(sub, reply);
+          facts[kind] = await checkWindow(sub, moved, moved.locator('.message-window-footer-actions'), 32);
+          await page.mouse.move(1, 1);
+          await sub.screenshot({ path: path(kind + '.png') });
+          await sub.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+          await sub.waitFor({ state: 'detached' });
+          facts[kind].returned = await checkFeed(card(feed, reply), false);
         }
       }
       assert.deepEqual(facts.errors, []);
-      console.log(label, touch ? 'touch' : facts.cycles.map(c => [c.windowWidth, c.idle.box.width, c.idle.fits]));
+      console.log(label, facts.cycles.map(c => [c.windowWidth, c.shown]), Object.keys(facts).filter(k => k in roots));
     } catch (error) {
       await page.screenshot({ path: path('error.png') }).catch(() => {});
       throw error;
