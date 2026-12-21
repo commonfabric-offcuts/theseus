@@ -172,7 +172,8 @@ class CoverTrialTest(AgentVerbCase):
                                             go_ahead=False, addressees=["agent-a"]))["message_id"]
             source = {"source_ref": {"kind": "message", "id": ask}}
             self.assertEqual(self.store.view("agent-a", "source", source)["question"]["waiting_on"], ["agent-a"])
-            result = self.committed(self.reply(parent=ask, intent="tell", addressees=["agent-b"]))
+            result = self.committed(self.reply(parent=ask, intent="tell", addressees=["agent-b"],
+                                               no_exchange="Settle the waiting question once."))
             self.assertNotIn("cover_check", result)
             self.assertEqual(self.store.view("agent-a", "source", source)["question"]["waiting_on"], [])
 

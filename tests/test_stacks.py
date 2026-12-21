@@ -19,6 +19,10 @@ from tests.historical_fixture import post_fields
 
 class StackCase(fixtures.ReaderCase):
     def post(self, body="Words", actor="agent-a", topic="t1", **args):
+        # These fixtures exercise stacks with unlabelled replies, including long chains.
+        if (args.get("reply_to") and not args.get("whisper") and actor in ("agent-a", "agent-b")
+                and not {"exchange", "no_exchange", "continues"}.intersection(args)):
+            args["no_exchange"] = "Exercise an unlabelled stack member."
         return self.committed(self.command("message.post", post_fields(self, actor, dict({"body": body}, **args)), target={"topic_id": topic}, actor=actor))["message_id"]
 
     def act(self, kind, message, args, revision=0, actor="owner", op=None):
@@ -228,8 +232,8 @@ class FoldThroughCase(StackCase):
         names["folded"] = self.post("Folded already", reply_to=names["root"])
         names["elsewhere"] = self.post("A message in another dossier")
         names["joined"] = self.post("A stack joined to the dossier")
-        names["named"] = self.post("The swiped message", reply_to=names["r2"], no_exchange="Swipe target")
-        names["after"] = self.post("After it", reply_to=names["root"], no_exchange="Swipe boundary")
+        names["named"] = self.post("The swiped message", reply_to=names["r2"])
+        names["after"] = self.post("After it", reply_to=names["root"])
         self.committed(self.join(names["joined"], names["root"]))
         self.committed(self.star(names["starred"]))
         self.committed(self.fold(names["folded"]))
@@ -298,7 +302,7 @@ class FoldThroughCase(StackCase):
     def test_it_folds_nothing_the_reader_cannot_see(self):
         names = self.dossier()
         hidden = self.post("Between us", actor="owner", addressees=["agent-a"], whisper=True, reply_to=names["r2"])
-        last = self.post("After the whisper", reply_to=names["r2"], no_exchange="Public fold boundary")
+        last = self.post("After the whisper", reply_to=names["r2"])
         result = self.committed(self.through(last, actor="agent-b"))
         self.assertEqual([each["message_id"] for each in result["folds"]],
                          [names[name] for name in ("root", "r1", "r2", "starred", "folded", "joined", "named", "after")] + [last],
