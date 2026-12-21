@@ -194,6 +194,14 @@ export class SoftMonograms {
     this.outline.host.toggleAttribute('data-single', next.size > 0);
     this.outline.list.toggleAttribute('data-stacked', next.size > 1);
   }
+  rememberSelection() {
+    // The saved set can include outcomes hidden by the current filter.
+    const { id, anchor, destination } = this, chosen = new Set(this.chosen);
+    return () => {
+      Object.assign(this, { id, anchor, destination, chosen });
+      this.save();
+    };
+  }
   select(id, mode) {
     if (!this.order.includes(id)) return false;
     const closing = mode === 'toggle' && this.open.has(id);
@@ -304,9 +312,19 @@ export class SoftMonograms {
       if (doc.activeElement !== button) button.focus({ preventScroll: true });
       this.outline.pressMonogram(id, mode);
     };
-    let held = false;
+    let release;
+    const clearPress = () => {
+      clearTimeout(release);
+      if (this.suppress === button) this.suppress = null;
+    };
+    const released = () => {
+      // Allow the delayed touch click, but don't consume an unrelated
+      // assistive activation if the browser never sends one.
+      clearTimeout(release);
+      if (this.suppress === button) release = setTimeout(clearPress, 400);
+    };
     button.onpointerdown = event => {
-      held = false;
+      clearPress();
       this.cancelGestures();
       this.suppress = null;
       if (event.isPrimary && (event.pointerType === 'touch' || event.button === 0)) this.pressed = button;
@@ -319,7 +337,7 @@ export class SoftMonograms {
       };
       this.hold = setTimeout(() => {
         this.cancelHold();
-        held = true;
+        this.suppress = button;
         press('toggle');
         this.hideTip();
       }, 500);
@@ -328,25 +346,36 @@ export class SoftMonograms {
       this.pressed = null;
       this.cancelHold();
       this.endDrag(event);
+      released();
     };
-    button.onpointercancel = button.onlostpointercapture = () => this.cancelGestures();
+    button.onpointercancel = button.onlostpointercapture = () => {
+      this.cancelGestures();
+      released();
+    };
     button.oncontextmenu = event => {
       if (this.pressed === button) this.pressed = null;
-      if (held || this.hold) event.preventDefault();
+      if (this.suppress === button || this.hold) event.preventDefault();
     };
     button.onclick = event => {
       this.hideTip();
-      if ((held || this.suppress === button) && event?.detail) { held = false; this.suppress = null; return; }
+      // Compatibility clicks after a hold or drag can have zero detail.
+      if (this.suppress === button) { clearPress(); return; }
       if (event?.altKey) return;
       press(event?.metaKey ? 'toggle' : event?.shiftKey ? 'range' : 'only');
       if (event?.detail) this.hideTip();
     };
     button.onkeydown = event => {
+      if (event.key === 'Enter' || event.key === ' ') clearPress();
       if (event.altKey || event.ctrlKey || event.shiftKey ||
           !(event.key === ' ' || event.metaKey && event.key === 'Enter')) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) press('toggle');
+    };
+    button.onkeyup = event => {
+      // A button can still be active just after a touch. Space already
+      // toggled on keydown, so don't let its release also click the tile.
+      if (event.key === ' ' && !event.altKey && !event.ctrlKey && !event.shiftKey) event.preventDefault();
     };
     button.onmouseenter = event => {
       if (event?.buttons || this.drag || !doc.defaultView.matchMedia('(hover: hover)').matches) return;
