@@ -113,11 +113,15 @@ try {
   await page.screenshot({ path: out + '/search-600.png' });
   await tab('Dossier').click();
   await edge.focus();
-  assert.equal(await edge.getAttribute('aria-valuenow'), '600');
+  // Search can grow past the manual floor. The grip describes the height
+  // actually retained by the Dossier, including that growth.
+  const held = Math.round((await box()).height);
+  assert.ok(held >= 600);
+  assert.equal(await edge.getAttribute('aria-valuenow'), String(held));
   await page.keyboard.press('ArrowUp');
-  near((await box()).height, 624, 'Arrow Up adds 24 px');
+  near((await box()).height, held + 24, 'Arrow Up adds 24 px');
   await page.keyboard.press('ArrowDown');
-  near((await box()).height, 600, 'Arrow Down removes 24 px');
+  near((await box()).height, held, 'Arrow Down removes 24 px');
   await tab('Note').click();
   await edge.focus();
   await page.keyboard.press('Home');
@@ -174,16 +178,9 @@ try {
   near(await drag(600), 600, 'dragging again can restore the larger room');
   await tab('Conversation').click();
   await writing.fill('A question for the isolated Conversation height test.');
-  await sheet.getByRole('button', { name: 'Send', exact: true }).click();
-  const thread = sheet.locator('#inline-sheet-dossier [data-dossier-scroll]');
-  await thread.locator('article').first().waitFor();
-  const reply = sheet.locator('.sheet-dossier-reply');
-  await reply.getByRole('textbox', { name: 'Reply', exact: true }).waitFor();
-  await reply.getByText('Reading reply draft…', { exact: true }).waitFor({ state: 'hidden' });
-  const threadHeight = (await box(thread)).height;
+  near((await box()).height, 600, 'the Conversation editor keeps the chosen height');
   await page.screenshot({ path: out + '/conversation-600.png' });
-  near(await drag(500), 500, 'the sheet can shrink while the Conversation thread is open');
-  near(threadHeight - (await box(thread)).height, 100, 'the Conversation thread takes the extra room');
+  near(await drag(500), 500, 'the sheet can shrink while writing to Conversation');
   assert.deepEqual(faults, []);
   await page.close();
 
@@ -191,7 +188,7 @@ try {
   await phone.addInitScript(key => localStorage.setItem(key, '600'), heightKey);
   await phone.goto(origin + '/?topic=t-height-904-phone');
   await phone.locator('body[data-ready=true]').waitFor();
-  await phone.locator('#new-message').tap();
+  await phone.keyboard.press('Alt+d');
   const phoneSheet = phone.locator('#new-message-sheet[open]');
   await phoneSheet.waitFor();
   assert.equal(await phoneSheet.locator('.pencil-height-edge').isVisible(), false);

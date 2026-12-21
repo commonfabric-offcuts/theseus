@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { Api } from '../web/api.mjs';
+import { watchPencilLanding } from './fixtures/pencil_landing.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
@@ -57,15 +58,16 @@ async function verify(context, facts, run) {
   };
   const pencil = page.getByRole('button', { name: 'New message', exact: true });
   await pencil.waitFor();
-  assert.equal(await pencil.getAttribute('title'), 'New message');
+  assert.equal(await pencil.getAttribute('aria-label'), 'New message');
   await page.keyboard.press('Alt+s');
   await query.waitFor();
   await page.keyboard.insertText('ß');
   assert.equal(await query.inputValue(), '', 'the first shortcut consumes the Mac input tail');
   assert.deepEqual(await sheet.getByRole('tab').allTextContents(), ['Search', 'Conversation']);
   assert.equal(await tab('Search').getAttribute('aria-selected'), 'true');
+  await sheet.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: 'Isolated wiring' }).click();
   await query.fill('copper');
-  await sheet.getByRole('option', { name: 'Copper trail report', exact: true }).waitFor();
+  await sheet.getByRole('option').filter({ hasText: 'Copper trail report' }).first().waitFor();
   assert.equal(requests.some(request => request.name === 'editor_state'), false);
   const search = requests.filter(request => request.name === 'search');
   assert.equal(search.at(-1).args.workspace_id, 'w1');
@@ -85,10 +87,9 @@ async function verify(context, facts, run) {
   assert.equal(await field.inputValue(), writing);
   await page.waitForFunction(() => !document.getElementById('inline-send').disabled);
   await capture('Conversation on the outcome');
+  const landed = watchPencilLanding(page);
   await field.press('Meta+Enter');
-  const open = sheet.getByRole('link', { name: 'Open in Conversation', exact: true });
-  await open.waitFor();
-  const url = new URL(await open.getAttribute('href'), facts.origin);
+  const { route: url } = await landed();
   assert.equal(url.searchParams.get('topic'), facts.topic);
   assert.equal(url.searchParams.get('land'), 'dossier');
   const posted = commands.filter(command => command.kind === 'message.post');
@@ -97,11 +98,15 @@ async function verify(context, facts, run) {
   assert.equal(posted[0].args.body, writing);
   const messages = await facts.api.view('topic_messages', { topic_id: facts.topic, limit: 30 });
   assert.equal(messages.items.find(item => item.id === url.searchParams.get('message')).body, writing);
-  await page.keyboard.press('Escape');
-  await sheet.waitFor({ state: 'hidden' });
+  await page.locator('#messages .message-card').filter({ hasText: writing }).first().waitFor();
+  await page.goBack();
+  await page.waitForURL(url => url.searchParams.get('workspace') === 'w1');
+  await page.locator('body[data-ready=true]').waitFor();
   await page.keyboard.press('Alt+c');
+  await sheet.locator('#inline-writing-body:not([readonly])').waitFor();
   assert.equal(await tab('Conversation').getAttribute('aria-selected'), 'true');
-  assert.equal(await open.isVisible(), true);
+  assert.equal(await field.inputValue(), '');
+  assert.equal(await sheet.locator('#inline-send').isDisabled(), true);
   assert.deepEqual(run.errors, []);
 }
 
@@ -131,7 +136,7 @@ async function missingConversation(facts) {
     assert.equal(await sheet.getByRole('button', { name: 'Send', exact: true }).isDisabled(), true);
     await sheet.getByRole('tab', { name: 'Search', exact: true }).click();
     await sheet.getByRole('combobox').fill('copper');
-    await sheet.getByRole('option', { name: 'Copper trail report', exact: true }).waitFor();
+    await sheet.getByRole('option').filter({ hasText: 'Copper trail report' }).first().waitFor();
     assert.equal(reads.includes('editor_state'), false);
   } finally { await context.close(); }
 }

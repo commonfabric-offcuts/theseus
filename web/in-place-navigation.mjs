@@ -826,7 +826,8 @@ export class Shell {
     return true;
   }
   // The move in place, on this document's own build.
-  proceed({ target, popped, landing, writing, timing }, cached) {
+  proceed({ target, popped, landing, writing, timing, noteOpening }, cached) {
+    this.conversationPost = noteOpening?.conversationPost;
     this.enteringTiming = timing;
     if (!popped) this.places.push(routeHref(target));
     this.landing = landing; this.writing = writing;
@@ -872,12 +873,12 @@ export class Shell {
   // A place chosen from what the shell keeps (the outline, the right rail):
   // through the page's own guard, as a link on the page goes. Chosen while a
   // run is on its way, it waits for that run; with no feed page, it loads.
-  open(target, title) {
+  open(target, title, options) {
     if (this.peopleFenced) return Promise.resolve(false);
     if (this.page && this.handles && !this.moving && !this.restoringHistory && !this.deferredNavigation)
-      return Promise.resolve(this.page.open(target, title));
+      return Promise.resolve(this.page.open(target, title, options));
     if (!this.between) { this.leave(routeHref(target)); return Promise.resolve(false); }
-    return new Promise(resolve => this.owe({ open: target, title, resolve }));
+    return new Promise(resolve => this.owe({ open: target, title, options, resolve }));
   }
   // The run's guard on leaving: while holds() is true (writing not yet
   // safe), the browser asks the person before the page goes (beforeunload).
@@ -949,7 +950,7 @@ export class Shell {
   async settle(owed) {
     if (this.peopleFenced) { owed.resolve?.(false); return; }
     if (owed.go) { this.go(owed.go, owed.still, owed.title, owed.started, owed.noteOpening); return; }
-    if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
+    if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title, owed.options)); return; }
     if (owed.topicView) {
       const { route, ...options } = owed.topicView;
       this.rememberTopicView(route, options);

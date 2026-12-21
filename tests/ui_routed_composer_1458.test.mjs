@@ -43,7 +43,6 @@ test('a confirmed route releases only its own saved draft and keeps the keyboard
   const { composer, editor, conversation, send, status, doc } = setup();
   await send({ pencilCurrent: () => true });
   assert.equal(conversation.pending, null);
-  assert.equal(conversation.result, null);
   assert.ok(!composer.selectedPost());
   assert.equal(editor.draft.body, '');
   assert.equal(editor.draft.generation, 'next');
@@ -100,15 +99,54 @@ test('an unconfirmed successor keeps the saved operation for recovery', async ()
   composer.callbacks.conversation.keepDraft = async (p, editor) => editor.draft.generation === 'old';
   await send();
   assert.equal(conversation.pending, pending);
-  assert.equal(conversation.result, null);
   assert.ok(!composer.routedReceipt);
 });
 
-test('an ordinary Conversation post still hosts its dossier', () => {
-  const { conversation } = setup();
-  conversation.published(answer, {});
-  assert.equal(conversation.result.rootId, 'posted');
-  assert.equal(conversation.words, 'Sent');
+test('ordinary Conversation confirms once across a slow draft save and retires its retry', async () => {
+  const { composer, conversation, editor } = setup();
+  const opened = [], saved = Promise.withResolvers();
+  composer.mode = 'conversation';
+  composer.bar = { fold() {} };
+  composer.sheet.close = () => { composer.sheet.open = false; };
+  editor.edit({ pencil_destination: null });
+  let sends = 0;
+  conversation.send = async () => {
+    sends++;
+    conversation.remember({ request: { args: { body: 'Ready', attachments: [], quotes: [] } } });
+    return { topic: answer.topic, message_id: answer.message_id };
+  };
+  composer.callbacks.conversation.keepDraft = () => saved.promise;
+  composer.callbacks.conversation.open = (target, direct) => opened.push({ target, direct });
+  const send = () => composer.sendToConversation(composer.presentation, editor);
+  const first = send();
+  await new Promise(setImmediate);
+  assert.equal(composer.sheet.open, true);
+  const second = send();
+  saved.resolve(true);
+  await Promise.all([first, second]);
+  assert.equal(sends, 1);
+  assert.equal(conversation.pending, null);
+  assert.equal(composer.sheet.open, false);
+  assert.deepEqual(opened, [{ target: { kind: 'topic', id: 'east', message: 'posted', land: 'dossier' }, direct: true }]);
+});
+
+test('a failed retry cleanup keeps the warning and the Conversation pencil open', async () => {
+  const { composer, conversation, editor, pending } = setup();
+  editor.edit({ pencil_destination: null });
+  delete pending.target;
+  composer.mode = 'conversation';
+  const notices = [], landings = [];
+  composer.notice = error => notices.push(error.message);
+  composer.callbacks.conversation.open = (_, direct) => landings.push(direct);
+  conversation.remember = value => {
+    if (!value) throw Error('Could not clear the saved operation');
+    conversation.pending = value;
+  };
+  await composer.sendToConversation(composer.presentation, editor);
+  assert.deepEqual(notices, ['Could not clear the saved operation']);
+  assert.equal(composer.sheet.open, true);
+  assert.equal(conversation.pending, pending);
+  assert.deepEqual(landings, [false]);
 });
 
 test('background discovery alone has no recovery link, but actual warnings retain it', () => {
@@ -169,4 +207,29 @@ test('a recovered operation can confirm before the opening version scan finishes
   assert.ok(status.querySelector('a'));
   t.mock.timers.tick(1);
   assert.equal(status.dataset.save, 'saved');
+});
+
+test('Back waits for an earlier Conversation post only on its original source and account', async () => {
+  const post = Promise.withResolvers(), closed = [];
+  const open = (sourceTopicId, actor = 'writer') => new PencilConversation({
+    bootstrap: { instance_id: 'site', actor }, sourceTopicId, changed() {},
+  });
+  const original = open('pier');
+  original.finishOnDeparture(post.promise, () => closed.push('pier'));
+  const back = open('pier');
+  assert.ok(back.settling);
+  assert.ok(!open('pier', 'someone-else').settling);
+  assert.ok(!open('other').settling);
+  assert.deepEqual(closed, []);
+  post.resolve();
+  await back.settleEarlier(() => false);
+  // The prefetched editor can outlive the departing page, even when the
+  // new composer is constructed just after the post resolves.
+  const reopened = open('pier');
+  assert.ok(reopened.settling);
+  await reopened.settleEarlier(() => true);
+  assert.deepEqual(closed, ['pier']);
+  assert.equal(reopened.pending, null);
+  assert.equal(reopened.recoverWriting(), null);
+  assert.ok(!open('pier').settling);
 });

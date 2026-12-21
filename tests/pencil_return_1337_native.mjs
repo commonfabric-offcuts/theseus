@@ -4,13 +4,14 @@ import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Api } from '../web/api.mjs';
+import { watchPencilLanding } from './fixtures/pencil_landing.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
 const { [engine]: driver } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
-const build = pencilBuild(['inline-composer.mjs', 'pencil-keys.mjs', 'sheet-dossier-reply.mjs']);
+const build = pencilBuild(['inline-composer.mjs', 'pencil-keys.mjs']);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness']);
 const { control, exit } = fixtureControl(fixture);
 const errors = [];
@@ -101,6 +102,7 @@ try {
   await verifyPencilBuild(page, build);
   await page.locator('[data-single-dossier-view] [data-center-dossier][data-dossier="' + root + '"]').waitFor();
   await pencil.click();
+  await tab('Reply').click();
   await reply.fill('Reply from the sheet');
   await shot('reply');
   await onePost(reply, 'message.send', 'Reply from the sheet');
@@ -124,6 +126,7 @@ try {
   // both across an Escape/reopen and while typing the next draft in place.
   for (const reopen of [true, false]) {
     await pencil.click();
+    await tab('Reply').click();
     const words = reopen ? 'Reply before reopening' : 'Reply before more writing';
     await reply.fill(words);
     let release, intercepted = false;
@@ -146,6 +149,7 @@ try {
         await page.keyboard.press('Escape');
         await closed();
         await pencil.click();
+        await tab('Reply').click();
         await reply.waitFor();
       } else await reply.fill('Newer writing');
       assert.ok(intercepted, 'the original send was held until the later action');
@@ -163,6 +167,7 @@ try {
   }
 
   await pencil.click();
+  await tab('Reply').click();
   await reply.fill('Reply from another control');
   await onePost(sheet.locator('#new-message-close'), 'message.send', 'Reply from another control');
   await closed();
@@ -181,23 +186,22 @@ try {
   await field.fill('Question about the timetable');
   await page.waitForFunction(() => !document.querySelector('#inline-send').disabled);
   await rejected('message.post', 'Question about the timetable', 'Please review this question.');
+  const landed = watchPencilLanding(page);
   const question = await onePost(field, 'message.post', 'Question about the timetable', conversation);
   await closed();
 
-  // The normal result and its Reply editor are still there on return.
-  await pencil.click();
-  await tab('Conversation').click();
-  const link = sheet.getByRole('link', { name: 'Open in Conversation', exact: true });
-  await link.waitFor();
-  assert.equal(await sheet.locator('#inline-notice').isVisible(), false);
-  assert.equal(new URL(await link.getAttribute('href'), origin).searchParams.get('message'), question.message_id);
-  const followUp = sheet.getByRole('region', { name: 'Posted dossier' }).getByRole('textbox', { name: 'Reply', exact: true });
+  const { id, route, reply: followUp } = await landed();
+  assert.equal(id, question.message_id);
+  assert.equal(route.searchParams.get('topic'), conversation);
   await followUp.fill('And the platform number?');
   await shot('conversation-reply');
   const posted = await onePost(followUp, 'message.send', 'And the platform number?', conversation);
   await closed();
   const source = await api.view('source', { kind: 'message', id: posted.message_id });
   assert.equal(source.reply_to, question.message_id);
+  await page.goBack();
+  await page.waitForURL(url => url.searchParams.get('topic') === topic_id);
+  await page.locator('body[data-ready=true]').waitFor();
 
   await pencil.click();
   await tab('Note').click();

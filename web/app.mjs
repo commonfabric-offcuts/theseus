@@ -61,6 +61,7 @@ import { InlineComposer } from './inline-composer.mjs';
 import { TopicWheelhouse, outcomeHeading } from './wheelhouse.mjs';
 import { caughtUpDossierPage, oneDossierQueueFor, OneDossierWorkflow } from './one-dossier-workflow.mjs';
 import { reducedWritingViewport } from './compose-bar.mjs';
+import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
 import { currentImages, readableUploads, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
@@ -203,7 +204,7 @@ import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMe
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
-import { movesInPlace } from './in-place-navigation.mjs';
+import { listen, movesInPlace } from './in-place-navigation.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
 import { endPeopleSession, personAccount } from './person-account.mjs';
 import { endOperatorGrant, operatorWriting } from './operator-delegation.mjs';
@@ -1077,6 +1078,7 @@ function placeSubmittedWriting(editor, item) {
 }
 const checkedReplacedReplies = new WeakSet();
 function changed(editor) {
+  if (retired) return;
   paintSubmittedWriting();
   if (registry.sessions.get(editor.key)?.editor !== editor) return;
   if (reader?.sessions && Object.values(reader.sessions).includes(editor)) {
@@ -1088,10 +1090,8 @@ function changed(editor) {
     const mounted = inline.agentDay;
     if (mounted?.editor !== editor || !inline.agentDayDraftFits(editor, mounted.id)) topicAgents?.day?.paintComposer();
   }
-  else inline?.dossier?.paintReply();
   cardReplies?.paint(editor);
   invalidateComparison(editor);
-  // The hosted Conversation reply can belong to a different topic than this page.
   if (editor.context.topicId !== topic?.id) return;
   const session = registry.sessionFor(editor);
   if (freshness && editor.visibleReply && !session.sends.size) {
@@ -10247,7 +10247,14 @@ async function checkInlineAvailability(read, current) {
   }
 }
 async function initializeInlineComposer(openingState = null, timing = null, retry = retryInline) {
-  try { await registry.initializeInline(topic, openingState, timing, { deferDiscovery: true }); }
+  try {
+    if (inline.conversation?.settling) {
+      await inline.conversation.settleEarlier(() => !retired);
+      if (retired) return;
+      openingState = null; // The prefetched editor may still contain the sent words.
+    }
+    await registry.initializeInline(topic, openingState, timing, { deferDiscovery: true });
+  }
   // The failed composer shows: writing registered before the failure has its button there.
   // A composer that met no Theseus is retried once the page reaches it, as Retry composer would.
   catch (error) { inline.fail(error); paintSubmittedWriting(); owe(error, 'composer', retry); return; }
@@ -11093,6 +11100,7 @@ async function initialize() {
   // A message's link names the message to open once the page is up (docs/links.md).
   const anchored = route.kind === 'topic' && route.act !== 'discussion-answer' ? route.message ?? null : null;
   const anchoredLand = route.land, anchoredDossier = anchoredLand === 'dossier';
+  const replyToPost = anchoredDossier && shell.conversationPost === anchored;
   const menuArrival = route.act ? { ...route } : null;
   const openingMessageLink = Boolean(anchored && !anchoredLand && !menuArrival);
   const openingPeopleLink = Boolean(bootstrap.person && openingMessageLink);
@@ -11303,6 +11311,7 @@ async function initialize() {
   // Every independent read starts in this turn after the confirmed topic.
   // Read the first window independently of per-tab writing recovery.
   const startJournal = (timing = null) => openJournal({
+    listen,
     instanceId: bootstrap.instance_id, actor: bootstrap.actor, ...(bootstrap.person ? { person: true } : {}),
     ...(timing ? { timing } : {}),
   }).then(opened => ({ opened }), error => ({ error }));
@@ -11549,12 +11558,12 @@ async function initialize() {
     search: pencilSearchOptions(topic.workspace_id, topic.id),
     conversation: { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topic.id,
       showTab: !here.conversation, title: () => here.title,
-      live: () => live, replyRegistry: () => registry, seen: (topicId, item) => readThrough?.seenMessage(topicId, item), actorName: displayActor, displayRules,
+      open: openConversationDossier, replyRegistry: () => registry,
       ownsDraft: (p, editor) => registry?.ownsInlineDraft(p, editor),
       keepDraft: (p, editor) => registry?.keepInlineDraft(p, editor) },
     images: topicImages, imageBytes,
     actorLabel,
-    admits: (p, editor) => registry?.isCurrent(p, editor),
+    admits: (p, editor) => !retired && registry?.isCurrent(p, editor),
     reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, outsidePerson, outsideAudience: topicOutsideAudience,
     uploads: editor => registry.sessionFor(editor).uploads,
     edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
@@ -11615,7 +11624,7 @@ async function initialize() {
     openOutside: (source, opener) => run(() => showOutsideAgentCard(source.author_id ?? source.author, source.topic_id, opener)),
     observeActorHistory: source => rememberActorHistory(historicalActors, source),
     actorLabel,
-    admits: (p, editor) => registry?.isCurrent(p, editor),
+    admits: (p, editor) => !retired && registry?.isCurrent(p, editor),
     writes: (p, editor) => registry?.isWritable(p, editor),
     closing: p => registry?.isClosing(p),
     reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, outsidePerson, outsideAudience: topicOutsideAudience,
@@ -11721,7 +11730,7 @@ async function initialize() {
       forYouWindow?.syncPoppedOut();
       forYouWindow?.refresh(0);
     },
-    activity: () => { inline.paintStatus(); reader.paintStatus(); cardReplies?.paint(); },
+    activity: () => { if (!retired) { inline.paintStatus(); reader.paintStatus(); cardReplies?.paint(); } },
     closed: presentation => {
       if (reader.presentation === presentation) { reader.finishClose?.(); revokeMedia(); views.retain(null, null); }
       cardReplies?.readerClosed(presentation); cardReplies?.paint();
@@ -12284,7 +12293,9 @@ async function initialize() {
     topicKnowledge?.activeDiscussions?.unprotected || retiringWikiWriters.size > 0);
   shell.guard(() => topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
-  window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal?.close(); revokeMedia(); messageEdit?.writing?.close(); });
+  window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose();
+    inline.retireWriting(() => { registry.dispose(); journal?.close(); });
+    cardReplies?.dispose(); mentionNotices?.dispose(); revokeMedia(); messageEdit?.writing?.close(); });
   const linkedFeed = openingMessageLink ? $('messages') : null;
   const linkedNotice = openingPeopleLink ? $('linked-message-opening') : null;
   const finishLinkedOpening = () => {
@@ -12622,7 +12633,10 @@ async function initialize() {
         } else if (!await landOnMessage(anchored, { dossier: anchoredDossier,
           question: anchoredLand === 'question', exact: anchoredLand === 'question', source: anchoredSource })) return;
         if (retired || topicUnavailable) return;
-        if (arrival) openDossierMenuRoute(anchored, menuArrival);
+        if (replyToPost && !registry.current && !inline.sheet.open && !shell.between) {
+          const entry = messageEntries.get(anchored);
+          if (entry?.isConnected) await replyInCard(anchored, cardIn(entry));
+        } else if (arrival) openDossierMenuRoute(anchored, menuArrival);
         else if (notebookReturning()) notebookSheetOf().resume();
       });
     } else if (anchored) {
@@ -13218,8 +13232,18 @@ function navigateDestination(target, still, title, started, opening, depart) {
   if (!shell.go(target, still, title, started, opening)) shell.leave(routeHref(target));
   return true;
 }
+function openConversationDossier(target, direct) {
+  if (api.signedOut || shell.peopleFenced) return;
+  const visit = () => shell.open(target, 'Conversation', { conversationPost: true });
+  if (direct && !retired && shell.page === thisRun && !shell.between) return visit();
+  // A late receipt follows the active document. Open uses that page’s
+  // navigation guard and Back history, never the retired page’s registry.
+  showDossierUndo(document, 'Sent to Conversation · ', visit,
+    undefined, 'Open ›', { tone: 'note', duration: 10_000 });
+}
+
 // from: the link pressed, which takes the focus back when the Reader closes.
-async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false } = {}) {
+async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false, conversationPost = false } = {}) {
   const landing = ++landingSerial;
   const wikiRoute = isKnowledgeRoute(target);
   if (target.kind === 'topic' && target.id === topic?.id && views) {
@@ -13241,7 +13265,9 @@ async function openDestination(target, title, from = null, writtenQuery = false,
       return openFeedTab(!popped);
     }
   }
-  let noteOpening = null;
+  // Carry the one-time reply intent through the guarded move, never in the
+  // address. Ordinary links and later history visits stay in reading mode.
+  let noteOpening = conversationPost ? { conversationPost: target.message } : null;
   // Here the shared sheet reads the page by id through Core itself. Resolving
   // its label first must not replace this local opening or lose its opener.
   // Authored URL queries still confirm existence/access before opening. An
@@ -13294,7 +13320,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
     return run(() => landOnTopicWait(target.message, landing));
   }
   // A link to a message in the open topic opens it in the Reader, here.
-  if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
+  if (!conversationPost && target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
     if (target.land) return run(async () => {
       if (closeTopicKnowledge() === false) return false;
       if (typeof closeTopicAgents === 'function' && !closeTopicAgents(false, { landing: true })) return false;
@@ -13613,7 +13639,7 @@ async function initializeOutcomePage(route) {
       },
       open: (name, opener) => outcomePencil.openTag(name, opener),
     }) : null;
-    outcomePencil = new OutcomePencil({ api, bootstrap, live: () => live, actorName: displayActor, displayRules, workspace: () => permitted && !retired ? onboarding.workspace : null,
+    outcomePencil = new OutcomePencil({ api, bootstrap, listen, openConversationDossier, workspace: () => permitted && !retired ? onboarding.workspace : null,
       button: $('new-message'), sheet: $('new-message-sheet'), starCallbacks: composerStarCallbacks(),
       recovery: { state: reviewState, changed: invalidateComparison, open: (...args) => run(() => showVersions(...args)) },
       search: pencilSearchOptions(route.id) });

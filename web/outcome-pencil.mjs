@@ -4,15 +4,14 @@ import { checkedView } from './freshness.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { SendHistory } from './send-history.mjs';
 import { openJournal } from './journal.mjs';
-import { conversationReadThrough } from './sheet-dossier.mjs';
 import { pencilShortcut } from './pencil-keys.mjs';
 
 const EMPTY_UPLOADS = { current: () => [] };
 const TEXT = 'input, textarea, select, [contenteditable]';
 
 export class OutcomePencil {
-  constructor({ api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules, live, starCallbacks }) {
-    Object.assign(this, { api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules, live, starCallbacks });
+  constructor({ api, bootstrap, workspace, search, button, sheet, recovery, listen, openConversationDossier, starCallbacks }) {
+    Object.assign(this, { api, bootstrap, workspace, search, button, sheet, recovery, listen, openConversationDossier, starCallbacks });
     this.document = button.ownerDocument;
     button.setAttribute('data-outcome-pencil', '');
     sheet.setAttribute('data-outcome-pencil', '');
@@ -38,7 +37,10 @@ export class OutcomePencil {
     this.document.defaultView.addEventListener('pagehide', this.depart, { once: true });
   }
 
-  get sending() { return this.composer?.conversation.sending === true; }
+  get sending() {
+    const post = this.composer?.conversation;
+    return Boolean(post?.sending && post.pending?.target);
+  }
   get hasUnprotectedWriting() { return this.sending || this.registry?.hasUnprotectedWriting === true; }
 
   available() {
@@ -74,7 +76,6 @@ export class OutcomePencil {
     const empty = new Editor({ instanceId, actor: bootstrap.actor, sourceRef: { kind: 'workspace', id: workspace.id } });
     const fallback = { topic: { id: workspace.id, title: workspace.title }, editors: { reply: empty } };
     const registry = editor => editor === empty ? null : this.registry;
-    const readThrough = conversationReadThrough(api, bootstrap);
     const sendHistory = new SendHistory({ instanceId, actor: bootstrap.actor,
       epoch: () => (this.registry?.runtime.current ?? bootstrap.authority)?.authority_epoch, storage: () => localStorage });
     const composer = new InlineComposer({
@@ -83,9 +84,9 @@ export class OutcomePencil {
       ...this.starCallbacks,
       conversation: { api, bootstrap, workspaceId: workspace.id, sourceTopicId: topicId ?? workspace.id,
         title: () => this.workspace()?.title ?? workspace.title,
-        live: this.live, replyRegistry: () => this.registry, seen: (topicId, item) => readThrough.seenMessage(topicId, item), actorName: this.actorName, displayRules: this.displayRules,
-        ownsDraft: (p, editor) => matches() && registry(editor)?.ownsInlineDraft(p, editor),
-        keepDraft: (p, editor) => matches() && registry(editor)?.keepInlineDraft(p, editor) },
+        open: this.openConversationDossier, replyRegistry: () => this.registry,
+        ownsDraft: (p, editor) => !api.signedOut && (matches() || this.disposed) && registry(editor)?.ownsInlineDraft(p, editor),
+        keepDraft: (p, editor) => !api.signedOut && (matches() || this.disposed) && registry(editor)?.keepInlineDraft(p, editor) },
       admits: (p, editor) => matches() && (p === fallback || this.registry?.isCurrent(p, editor)),
       writable: editor => Boolean(registry(editor) && !editor.unavailable),
       uploads: editor => registry(editor)?.sessionFor(editor).uploads ?? EMPTY_UPLOADS,
@@ -113,10 +114,12 @@ export class OutcomePencil {
     this.loading = true;
     const { api, bootstrap } = this, instanceId = bootstrap.instance_id;
     try {
+      if (composer.conversation.settling) await composer.conversation.settleEarlier(matches);
+      if (!matches()) return;
       const room = checkedView(await api.view('topic', { topic_id: topicId }), instanceId).topic;
       if (room?.id !== topicId || room.workspace_id !== workspace.id) throw Error('The Conversation identity could not be confirmed.');
       if (!matches()) return;
-      const journal = await openJournal({ instanceId, actor: bootstrap.actor, ...(bootstrap.person ? { person: true } : {}) });
+      const journal = await openJournal({ listen: this.listen, instanceId, actor: bootstrap.actor, ...(bootstrap.person ? { person: true } : {}) });
       if (!matches() || api.signedOut) { journal.close(); return; }
       this.journal = journal;
       this.registry = new EditorRegistry({ api, bootstrap, journal, present: p => { if (matches()) composer.show(p, { keepOpen: true }); },
@@ -139,7 +142,9 @@ export class OutcomePencil {
     this.document.removeEventListener('keydown', this.key, true);
     this.document.defaultView.removeEventListener('pagehide', this.depart);
     this.composer?.dispose();
-    this.registry?.dispose();
-    this.journal?.close();
+    this.composer?.retireWriting(() => {
+      this.registry?.dispose();
+      this.journal?.close();
+    });
   }
 }

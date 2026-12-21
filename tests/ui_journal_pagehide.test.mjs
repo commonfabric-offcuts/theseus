@@ -288,3 +288,21 @@ for (const [cut, picture] of [['prepared', false], ['prepared', true], ['busy', 
     if (picture) assert.equal(posted[0].attachments[0].id, facts.media[0].id);
   });
 }
+
+test('a departing pencil can finish a save in the same document but releases its lock on real pagehide', async t => {
+  const locks = fakeLocks(), saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks } });
+  globalThis.indexedDB = fakeIndexedDB();
+  t.after(() => { Object.defineProperty(globalThis, 'navigator', saved); delete globalThis.indexedDB; });
+  const { openJournal } = await import('../web/journal.mjs');
+  const page = fakeWindow(), documentWindow = fakeWindow();
+  const journal = await openJournal({ instanceId: 'i1', actor: 'person', win: page,
+    listen: (win, type, listener) => { assert.equal(win, page); documentWindow.addEventListener(type, listener); } });
+  const name = 'aim-next-recovery-writer:' + JSON.stringify(['i1', 'person', journal.writerId]);
+  page.hide(false);
+  await new Promise(setImmediate);
+  assert.ok(locks.held.has(name));
+  documentWindow.hide(true);
+  await new Promise(setImmediate);
+  assert.ok(!locks.held.has(name));
+});
