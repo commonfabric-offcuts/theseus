@@ -1365,6 +1365,11 @@ topic makes no Knowledge reads.
 
 ## All facts in the topic
 
+The Knowledge tab links to `?topic=TOPIC&view=knowledge`. Selecting it
+opens the current topic’s overview after any unsaved writing check, including
+when a Wiki, All facts or a file discussion is open. Wiki and Wiki page links
+retain their own addresses and remain available in browser history.
+
 The Knowledge tab reads the first `knowledge` page when selected. Until that
 read succeeds the tab has no count. **More facts** advances the existing cursor
 and merges groups by subject. The rows show the immediate predecessor. Opening

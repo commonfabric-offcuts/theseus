@@ -1,3 +1,4 @@
+import { shelfFold } from './archive-controls.mjs';
 import { glyph } from './glyphs.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { menuDoor } from './menu-door.mjs';
@@ -17,17 +18,18 @@ const element = (doc, tag, className, text) => {
 // Trash has its own lifetime and cursor. A response is only for the open
 // fold that asked for it, even if that fold closes and reopens meanwhile.
 export class ArchiveTrash {
-  constructor({ doc, read, readCounts = null, afterRead, act = null, folded = () => {} }) {
-    Object.assign(this, { doc, read, readCounts, afterRead, act, folded });
+  constructor({ doc, read, readCounts = null, afterRead, act = null }) {
+    Object.assign(this, { doc, read, readCounts, afterRead, act });
     this.records = new Map();
     this.removals = new Map();
     this.refreshUnread = reloader(() => this.readUnread());
     this.epoch = 0;
-    this.confirmedEmpty = false;
-    this.root = element(doc, 'details', 'archive-trash');
-    this.summary = element(doc, 'summary');
-    this.count = element(doc, 'span', 'archive-shelf-count');
-    this.summary.append(glyph('chevron', doc, 14), element(doc, 'span', '', 'Trash'), this.count);
+    this.root = element(doc, 'div', 'archive-trash');
+    this.root.id = 'archive-trash';
+    this.fold = shelfFold(doc, 'Trash', 'trash', this.root, open => open ? this.load() : this.close());
+    this.summary = this.fold.button;
+    this.count = this.fold.count;
+    this.fold.show(false);
     this.list = element(doc, 'ul', 'archive-trash-rows');
     this.list.setAttribute('role', 'list');
     menuDoor(this.list, target => target.closest?.('.archive-trash-action'), (action, at) => {
@@ -39,33 +41,25 @@ export class ArchiveTrash {
     this.more = element(doc, 'button', 'archive-shelf-more', 'Show more');
     this.more.type = 'button';
     this.more.onclick = () => this.load();
-    this.root.append(this.summary, this.list, this.notice, this.more);
-    this.root.ontoggle = () => {
-      if (!this.root.open) {
-        this.close();
-        if (this.visible) this.folded();
-      }
-      else if (!this.loaded && !this.failed) return this.load();
-    };
+    this.root.append(this.list, this.notice, this.more);
     this.clear();
   }
 
   show(visible) {
     if (visible === this.visible) return;
     this.visible = visible;
-    if (!visible) {
-      this.root.open = false;
-      this.close();
-    }
+    this.fold.show(visible);
+    if (!visible) this.clear();
+    else if (!this.root.hidden) return this.load();
   }
 
   invalidate() {
     this.epoch++;
-    this.confirmedEmpty = false;
+    if (this.root.hidden) this.count.textContent = '';
   }
 
   reload() {
-    if (!this.visible || !this.root.open) return;
+    if (!this.visible || this.root.hidden) return;
     const focused = this.list.contains(this.doc.activeElement) || this.doc.activeElement === this.more;
     this.clear();
     if (focused) this.summary.focus({ preventScroll: true });
@@ -74,7 +68,7 @@ export class ArchiveTrash {
 
   async readUnread() {
     const rows = this.rows;
-    const current = () => this.visible && this.root.open && this.rows === rows;
+    const current = () => this.visible && !this.root.hidden && this.rows === rows;
     if (!this.readCounts || !current()) return;
     await this.attempt?.done;
     if (!current() || !rows.size) return;
@@ -102,7 +96,7 @@ export class ArchiveTrash {
   }
 
   menu(anchor, item, at = null) {
-    if (!this.root.open || this.records.get(item.message_id) !== item) return;
+    if (this.root.hidden || this.records.get(item.message_id) !== item) return;
     const { starred } = item;
     this.menuOwner = openMessageMenu({ anchor, at, label: 'Trashed dossier', sheet: true, doc: this.doc, win: this.doc.defaultView,
       items: [
@@ -112,10 +106,10 @@ export class ArchiveTrash {
   }
 
   close() {
-    if (this.loaded && this.cursor === null && this.rows.size === 0 && this.loadedAt === this.epoch) {
-      this.confirmedEmpty = true;
-    }
+    // Remember a complete count while folded, never a partial or stale page.
+    const count = this.loadedAt === this.epoch ? this.count.textContent : '';
     this.clear();
+    this.count.textContent = count;
   }
 
   clear() {
@@ -132,7 +126,7 @@ export class ArchiveTrash {
   }
 
   learnRemoval(id, removal) {
-    if (!this.visible || !this.root.open || !removal) return;
+    if (!this.visible || this.root.hidden || !removal) return;
     this.removals.set(id, removal);
     const row = this.rows.get(id);
     if (removal.kind === 'unsent') {
@@ -169,19 +163,18 @@ export class ArchiveTrash {
   }
 
   async load() {
-    if (!this.visible || !this.root.open || this.attempt || this.loaded && this.cursor === null) return;
+    if (!this.visible || this.root.hidden || this.attempt || this.loaded && this.cursor === null) return;
     const attempt = {}, focused = this.doc.activeElement === this.more;
     let finish;
     attempt.done = new Promise(resolve => { finish = resolve; });
     const cursor = this.cursor;
     if (!this.loaded) {
       this.loadedAt = this.epoch;
-      this.confirmedEmpty = false;
     }
     this.attempt = attempt;
     this.failed = false;
     this.paint();
-    const current = () => this.visible && this.root.open && this.attempt === attempt;
+    const current = () => this.visible && !this.root.hidden && this.attempt === attempt;
     try {
       const page = await this.read(cursor);
       await this.afterRead();

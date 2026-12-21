@@ -123,13 +123,15 @@ def agent_example(cli, profile, request_directory, selected_ref, operation_prefi
     topic = delivered["topic_id"]
     draft, submission = operation_prefix + "-draft", operation_prefix + "-submission"
     sent_to = list(addressees)
-    command("save", "draft.save", {"draft_id": draft}, {"source_ref": selected_ref,
+    receipt = command("save", "draft.save", {"draft_id": draft}, {"source_ref": selected_ref,
         "topic_id": topic, "generation": operation_prefix + "-generation", "body": reply_text,
         "attachments": [], "quotes": [{"source": selected_ref, "excerpt": selected["body"]}],
         "addressees": sent_to, "intent": intent, "reply_to": delivered["source_ref"]["id"],
         "reply_without_quote": reply_without_quote}, {"draft_revision": 0})
-    command("prepare", "submission.prepare", {"topic_id": topic}, {"draft_id": draft,
-        "submission_id": submission, "send_operation_id": operation_prefix + "-send"}, {"draft_revision": 1})
+    slot = receipt["result"]
+    command("prepare", "submission.prepare", {"topic_id": topic}, {"draft_id": slot["draft_id"],
+        "body": reply_text, "submission_id": submission, "send_operation_id": operation_prefix + "-send"},
+        {"draft_revision": slot["draft_revision"]})
     sent = command("send", "message.send", {"topic_id": topic}, {"submission_id": submission})
     found = view("lookup", "operation", {"operation_id": operation_prefix + "-send"})
     assert found == sent
@@ -213,7 +215,7 @@ above; `binding`, `view` and `command` are unchanged.
 | `read TOPIC [--after SEQ \| --dossier ROOT [--before SEQ]] [--limit N]` | Prints messages with sequence (instance-wide, so not contiguous within a topic), ID, author, addressees, full body and one line per attachment (see [Attachments](#attachments)). An authored exchange label appears in the heading. The dossier form shows derived exchange membership, state and readable continuations. An edited message prints its latest words, with "(edited, revision N)" after its heading; the `source` view carries `revision` and `edited_ms` too. A message its author has open in Edit prints "(held: its author is editing it)" in place of its words, and a `[waiting]` line on it prints "(held)"; the views carry `withheld: true` ([message-edit.md](message-edit.md#holding-a-message-while-it-is-edited)). Acknowledges nothing. |
 | `inbox` | Lists pending deliveries, oldest first: topic title, sequence, author, preview, delivery ID. A correction (its author edited a message you were sent) prints as `correction "TITLE" #SEQ AUTHOR edited m-… to revision N: PREVIEW  [d-… in t-…]`, its preview the words of that revision ([message-edit.md](message-edit.md)). |
 | `reply MESSAGE [--asks A,B \| --tells A,B] [--ask-wait JSON] [--part] [--exchange LABEL [--continues MESSAGE]] [--go-ahead] [--subject KIND:REF,...] [--blocks piece:P\|release:N] [--operation ID] [--attach FILE]... TEXT\|-` | Reads that exact message through `source`, derives its topic and sends `message.post` with `reply_to=MESSAGE`. Use for progress, questions and completion in an existing stack; `post TOPIC` deliberately starts a new subject. An exchange label is shared within the dossier, and a continuation names a message of the earlier exchange. Recipients remain explicit, and deliveries are not acknowledged. Accepts the same sending options as `post`, without a topic or reply-target override; `--part` applies only to an assigned outcome-conversation item. Missing/unreadable targets send nothing; delivery ids get a message-id diagnostic; whispers require `whisper`. With `--json`, a successful text-only reply prints two lines: the source view, then the post receipt. Attachment results, if any, appear between them. The source view alone is not proof of sending; check the exit status and receipt. See [agent-replies.md](agent-replies.md). |
-| `answer MESSAGE (--go-ahead \| --no-go-ahead) [--operation ID]` | Records the bound person's decision on a go-ahead Ask through `message.answer`, fenced on that person's current answer revision. Prints the decision, operation ID and the exact reply when Core creates one. With `--json`, it prints the reactions read for a new operation, then the command receipt and, when created, the reply source. A repeat with the same operation reuses its original receipt and reads the reply at its current topic, even if its dossier moved. Use a fresh operation to change a decision. Core accepts only a person addressed by the Ask. |
+| `answer MESSAGE (--go-ahead \| --no-go-ahead) [--operation ID]` | Records the bound person's decision on a go-ahead Ask through `message.answer`, fenced on that person's current answer revision. Prints the decision, operation ID and the exact reply when Core creates one. With `--json`, it prints the reactions read for a new operation, then the command receipt and, when created, the reply source. A repeat with the same operation reuses its original receipt and reads the reply at its current topic, even if its dossier moved. Use a fresh operation to change a decision. Core accepts an addressed person or, for a single owner-placed move Ask, the designated move approver. |
 | `mint MESSAGE [--expected N] WORDS\|-` | Names the dossier MESSAGE is in, as its namer: `stack.name` with `minted: true` on the dossier's first message (read through `stack_namer`), fenced on `--expected`, the name's revision when you were told to name it, or else the revision read now. Two to five words for what the dossier is about. Refused `ALREADY_NAMED` once anyone named it and `NOT_THE_NAMER` from anyone but its namer (the outcome's coordinator when it is an enabled agent taking part in the topic, or else the first agent that replied), nothing changed. Prints `named the dossier of m-… "WORDS"`. You are told to run it by a delivery's `[you name its dossier: mint ROOT --expected N "two to five words"]` in `inbox` and `watch`, the hosted notice's line, or the line `reply` and `post --reply-to` print after `posted …` when your reply makes you its namer ([reply-stacks.md](reply-stacks.md#minted-names-479)). |
 | `cover --parts` | Reads the Core visual parts registry. Prints each part's name, when to use it, and a one-line example in registry order. With `--json`, returns the full registry. |
 | `cover MESSAGE --refresh [--expected N] [--operation ID]` | Requests a new cover through `stack.cover_refresh`, using the existing durable outbox and delivery/wake path. Prints the recipient, request message and observed revision; another press while pending returns that request. Use `retry OPERATION` after an interrupted answer, retaining the exact request. No cover-writing options accompany `--refresh`. A plain `cover MESSAGE` also prints refresh state. Recipient defaults, honest refusals and completion rules: [cover-refresh.md](cover-refresh.md). |
@@ -840,6 +842,19 @@ are absolute local times.
 - `pipeline-on OUTCOME [--title T] [--unit one,many] [--unsized] [--releases] [--off]`
   turns it on or off (the owner or the coordinator); its title, units, sizing
   and releases are the owner's alone.
+- `move-approver OUTCOME [ACTOR | --clear | --day YYYY-MM-DD] [--because MSG]` shows the
+  current move-Ask approver. Only the owner can name a member, replace
+  them or clear the grant. The optional citation is the owner's public
+  instruction in this outcome. Another participant can ask with
+  `post TOPIC --asks ACTOR --go-ahead "Move item 92 to Later?"`.
+  Ask after the owner's latest placement. Open with one move question,
+  optionally in bold or after @ACTOR. You can explain why after it.
+  The approver uses `answer ASK --go-ahead` or `answer ASK --no-go-ahead`.
+  The coordinator uses the resulting yes reply with
+  `move OUTCOME 92 --to later --because REPLY`. The grant covers only
+  that answer and gives the approver no new steering rights. Use `--day`
+  to list every move cleared this way on that Pacific date, including the
+  move event to use with `move OUTCOME N --undo EVENT`.
 - `stages OUTCOME [--set FILE]` lists the stages, or replaces them from JSON
   and lists them as read back (`READ_BACK_UNCONFIRMED`, exit 1, when that
   read fails after the stages were recorded).
@@ -851,7 +866,8 @@ are absolute local times.
   sets its whole piece aside ([pipeline.md](pipeline.md#setting-a-piece-aside)):
   `moved 1 to later (event 12), setting aside piece p-… with 1 and 2`.
   `--because` names the message the move is made on. The coordinator moves an
-  item the owner placed only with `--because` naming the owner's go-ahead
+  item the owner placed with `--because` naming the owner's go-ahead or
+  the designated approver's recorded yes for that exact move
   (docs/pipeline.md, "Who changes what"), and sets aside a piece holding one
   only with a go-ahead naming each such item; `item` then shows the move as
   `on OWNER's word (MSG)`.

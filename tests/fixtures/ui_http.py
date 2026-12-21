@@ -1396,6 +1396,9 @@ def main():
                         topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
                         answer = command("wiki.update", "timeline-clear-keeper", {"keeper_id": None},
                                          {"wiki_id": request["wiki"]}, {"topic_revision": topic["version"]})
+                    elif "--wiki-links-fixture" in sys.argv and request["method"] == "wiki_fact_links_setup":
+                        from fixtures.wiki_fact_links_1496 import setup
+                        answer = setup(command, on_team("wiki-fact-links"))
                     elif "--wiki-links-fixture" in sys.argv and request["method"] == "wiki_links_setup":
                         private_actor = "fixture-notebook-agent"
                         private_topic = command("workspace.create", "wiki-links-private-workspace", {

@@ -48,7 +48,7 @@ the same type sizes as on desktop with 44 px rows for outcomes, folders,
 topics and stars. The light's halo and the waiting total show when a question
 is waiting. Roomy keeps its second line for status and actions on phones.
 
-Each outcome has a disclosure chevron, its light and name, and a speech balloon
+By default, each outcome has a disclosure chevron, its light and name, and a speech balloon
 beside the name. Pressing the name opens the same page as the balloon and unfolds
 the topics. On that page, pressing the name folds or unfolds the topics in place.
 On a phone, navigation closes the rail and folding leaves it open. The chevron
@@ -56,6 +56,27 @@ always toggles the topics in place. The balloon opens the Conversation, or the
 existing page for a legacy outcome. It carries the number of items waiting
 on you in that outcome when the number is positive. On a phone it has a 44 px
 target and stays beside the shortened name.
+
+With **One outcome at a time** on in Prefs, a reader with multiple outcomes
+can press initials to show just that tree. ⌘-click or a long touch toggles
+one tree. ⇧-click adds the range from the last press. At least one stays
+open. ↑ and ↓ move focus between initials. Return shows just that tree,
+and ⌘-Return or Space toggles it. Each open outcome has an ink ring.
+A dot on a closed outcome shows new activity and turns amber for a wait.
+Hover or focus for the full name and counts.
+
+Each selected list starts unfolded. **Show fewer** folds it to the usual
+short list. **More topics** loads another page. The strip remembers these
+fold choices separately from the ordinary outline.
+
+Selected trees share one scroll in outcome order. The strip scrolls
+separately. Each tree keeps its own place when shown alone until reload.
+Scroll the rail past the trees for Keys, the account line and Prefs.
+Opening a topic elsewhere adds its outcome to the selection.
+
+The switch defaults to Off on this device (`theseus-one-outcome`). The
+device remembers the selected outcomes separately for each person and
+instance. Turning the switch off restores the usual disclosures.
 
 Outcome and folder rows reveal New folder and New topic on hover or keyboard
 focus. On a phone both controls show on an open outcome. Right from an open
@@ -298,6 +319,14 @@ them draws through. In the phone's drawer they stack at its top the same way
 each other …", item 547). A reply whose send is not confirmed holds no move
 (`docs/replies-in-doubt.md`; "rail a reply whose send is not confirmed holds no
 move …").
+
+The page retries a lost display or live read quietly. A notice appears only
+if the read still fails after two retries and at least two seconds have
+passed, or three seconds during reconnection. **Try again** repeats the
+failed read. A failed retry leaves the control available. Closing the notice
+lets automatic retries continue quietly. Success clears it. A new load of
+the right rail cancels the previous load’s reads (`web/read-notices.mjs`,
+`web/things-rail.mjs`).
 
 When a command loses its reply, the page names the action in its own notice
 and offers **Check again**. A notice belongs to the original operation, so
@@ -834,9 +863,9 @@ move to another build is a load.
   priority while the notice is open. Reload continues to use the ordinary
   browser navigation if the background fetch is unavailable or incomplete.
   Reload goes through the browser's own ask while the guard holds, and the
-  words are kept as a load keeps them: words Theseus has come back in the
-  box, and words kept on this device only are offered under Review versions,
-  as after any load.
+  box reopens with its latest unsaved text on this device, or with the
+  saved writing if there is no local edit. An active tab keeps ownership
+  of its work. Interrupted sends and files keep their recovery controls.
 
 Native checks open a page on release 76 (`bb3a46da`), serve this build, move
 once, and Edit; they move on one build and on another at 320, 375 and 390 by

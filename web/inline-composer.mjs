@@ -1124,7 +1124,12 @@ export class InlineComposer {
         this.drawEditor();
       }
       this.bar.fold(); if (this.sheet.open) this.sheet.close();
-      const open = () => this.callbacks.notebook.open(job.id, { mode: job.kind === 'note-card' ? 'cards' : 'text', beside: true, ...(job.card ? { card: job.card } : {}), opener: document.querySelector('#new-message') });
+      const open = () => this.callbacks.notebook.open(job.id, {
+        ...(job.target ? { mode: 'cards' } : { write: 'first' }),
+        ...(job.card ? { card: job.card } : {}),
+        beside: true,
+        opener: document.querySelector('#new-message'),
+      });
       if (flight && shut) {
         const row = await rowAppears(document, job.id);
         const landed = land(flight, row); flight = null; await landed;

@@ -70,6 +70,15 @@ passages and Notebook Display pages/cards render these references. `~/` and
 `file:` destinations are copied as written, without resolving a filesystem
 path.
 
+## Links in Wiki facts
+
+Wiki fact text and values show bare web addresses and authored web and
+Theseus links. A link keeps its own label, even if the label or address
+contains a marked page name. Outside links, page names still work as before.
+Activate the surrounding text to inspect the fact. A fact made up entirely
+of links has a separate **View fact** button. The stored text keeps its
+original spelling for editing.
+
 ## Written query links and topic names
 
 Use `aim-next link ID` to copy Markdown for a message, topic, Notebook page,
@@ -289,12 +298,12 @@ fail. A menu item that names no glyph, or one nothing draws, opens no menu.
 
 A click or tap outside a modal pop-up, on its backdrop, closes it the way its
 × and Escape do (`web/dismiss.mjs`). The Reader, Topic settings and the
-version review all close this way. For the Reader that close keeps the
+Check recovery dialog all close this way. For the Reader that close keeps the
 unsent writing, quotes and images, waits while a save is running, returns the
 focus to what opened it, and never sends; when the close is refused (an image
 still being chosen, or writing this device could not keep) the Reader stays
-open and says why. The version review closes as Keep both for now does, and
-Topic settings as its ✕ does, giving the focus back to the menu’s control. On a phone
+open and says why. Check recovery returns focus to its opener, just as Close
+does. Topic settings returns focus to the menu’s control. On a phone
 the Reader and Topic settings fill the screen, so nothing is outside them. The
 color picker, which is not modal, already closes on a press outside it.
 

@@ -557,6 +557,17 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+/* Links and the fact opener must remain visible when the value wraps. */
+.topic-knowledge .wiki-fields-value .wiki-fields-lines:has(a.words-link) {
+  display: block;
+  overflow: visible;
+}
+/* The row supplies the touch target. Keep its inline controls on the text baseline. */
+.topic-knowledge .wiki-fields-value .wiki-fields-lines :is(.knowledge-fact-words, .wiki-fact-name, .wiki-fact-name-link, .words-link) {
+  min-block-size: 0;
+  line-height: inherit;
+}
+.wiki-fact-words a.words-link { white-space: pre-line; }
 .topic-knowledge .wiki-fields-value[data-unknown] > .wiki-value-words {
   color: var(--knowledge-muted);
   font-style: italic;
@@ -673,16 +684,21 @@
 .wiki-pinned-row, .wiki-field-row {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  align-items: baseline;
+  /* Keep wrapped values within their row, including WebKit's multiline buttons. */
+  align-items: start;
   gap: .3rem .9rem;
   border-block-start: 1px solid var(--knowledge-line);
   padding-block: .4rem;
 }
-/* Keep wrapped values within their row, including WebKit's multiline buttons. */
-.wiki-field-row { align-items: start; }
 .wiki-field-row:first-child { border-block-start: 0; }
 .wiki-pinned-row dt, .wiki-field-row dt { color: var(--knowledge-muted); overflow-wrap: anywhere; }
 .wiki-pinned-row dd, .wiki-field-row dd { min-width: 0; margin: 0; }
+.wiki-pinned-row > dt { line-height: 1.5rem; }
+.topic-knowledge .wiki-pinned-value > button.wiki-value-words {
+  display: inline-grid;
+  align-content: start;
+  padding-block: 0;
+}
 .wiki-pinned-values {
   --figure-columns: 4;
   --figure-gap: 14px;
@@ -808,7 +824,7 @@
 .wiki-page :is(.wiki-fact-name-link, .wiki-inline-offer):is(:hover, :focus-visible) {
   background: color-mix(in srgb, var(--knowledge-accent) 9%, var(--knowledge-paper));
 }
-.wiki-page :is(.wiki-fact-name-link, .wiki-inline-offer):focus-visible,
+.wiki-page :is(.wiki-fact-name-link, .wiki-inline-offer, .wiki-inline-offer-words[role=button]):focus-visible,
 .wiki-proposal-row[data-proposal-id]:focus {
   outline: 2px solid var(--knowledge-accent);
   outline-offset: 2px;
@@ -852,14 +868,17 @@
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
   }
-  .wiki-page .wiki-fact-name-link { position: relative; }
-  .wiki-page .wiki-fact-name-link::after {
+  .wiki-fields-value .wiki-fact-words { isolation: isolate; }
+  .wiki-page :is(.wiki-fact-name-link, .wiki-fields-lines .knowledge-fact-words) { position: relative; }
+  .wiki-page :is(.wiki-fact-name-link, .wiki-fields-lines .knowledge-fact-words)::after {
     content: '';
     position: absolute;
     inset: 50% -.2rem auto;
     height: max(44px, 100%);
     transform: translateY(-50%);
   }
+  /* Expanded targets must stay behind links on adjacent lines. */
+  .wiki-fields-lines :is(.wiki-fact-name-link, .knowledge-fact-words)::after { z-index: -1; }
 }
 .wiki-page .wiki-prose-fact > .knowledge-fact-words { line-height: 1.5; white-space: pre-wrap; }
 .wiki-question-controls { margin-block-start: .16rem; color: var(--knowledge-muted); font-size: .84rem; }
@@ -1955,6 +1974,33 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 @media (max-width: 760px), (any-pointer: coarse) {
   .wiki-discussion-button { min-inline-size: 44px; min-block-size: 44px; }
   .wiki-figure-source { margin-inline-end: 44px; }
+}
+.wiki-pinned-row:not(.wiki-pinned-figure) .wiki-pinned-value > .wiki-discussion-button {
+  min-block-size: 0;
+  block-size: 1lh;
+  padding-block: 0;
+  border-block-width: 0;
+  line-height: inherit;
+}
+@media (max-width: 760px), (any-pointer: coarse) {
+  .wiki-pinned-row:not(.wiki-pinned-figure):has(.wiki-pinned-value > .wiki-discussion-button) {
+    /* Keep the target's top edge inside the row's padding. */
+    padding-block-start: max(.4rem, 10px);
+  }
+  .wiki-pinned-row:not(.wiki-pinned-figure) .wiki-pinned-value:has(> .wiki-discussion-button) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-items: start;
+    min-block-size: 44px;
+  }
+  .wiki-pinned-row:not(.wiki-pinned-figure) .wiki-pinned-value > .wiki-value-words { overflow-wrap: anywhere; }
+  .wiki-pinned-row:not(.wiki-pinned-figure) .wiki-pinned-value > .wiki-discussion-button { position: relative; }
+  .wiki-pinned-row:not(.wiki-pinned-figure) .wiki-pinned-value > .wiki-discussion-button::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    inset-block: min(0px, calc((1lh - 44px) / 2));
+  }
 }
 .wiki-discussion-button[aria-expanded=true] { color: var(--knowledge-accent); }
 /* In a paragraph, 💬 shows only once there's a message. The fact's card starts one. */

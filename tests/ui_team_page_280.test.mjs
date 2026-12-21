@@ -188,6 +188,55 @@ test('returning from Everyone refreshes Retired only when its cached roster is s
   assert.equal(retiredReads.length, 2, 'an unchanged revision keeps its cached roster');
 });
 
+test('Retired shows an exact count when the last page arrives, even after switching tabs', async () => {
+  const doc = miniDocument();
+  const host = Object.assign(doc.byId('team'), { ownerDocument: doc });
+  const first = Promise.withResolvers(), last = Promise.withResolvers();
+  const retiredReads = [];
+  let revision = 1;
+  const page = new TeamPage({ host, workspace: 'w1', async read(view, args) {
+    if (view === 'workspace_team') return {
+      workspace_id: 'w1', items: [{ actor_id: 'one', kind: 'mac' }], workspace_revision: 1,
+      retired_revision: revision, hosted_seats: { in_use: 0, limit: 25 },
+    };
+    if (view === 'actors') return { items: [], next_cursor: null };
+    assert.equal(view, 'workspace_retired');
+    retiredReads.push(args.cursor ?? null);
+    if (revision === 2) return { workspace_id: 'w1', retired_revision: 2, items: [], next_cursor: null };
+    return args.cursor ? last.promise : first.promise;
+  } });
+  const retired = page.filterButtons[3];
+  const badge = retired.querySelector('.topic-knowledge-count');
+  const rosterPage = (actor_id, next_cursor) => ({ workspace_id: 'w1', retired_revision: 1, next_cursor,
+    items: [{ actor_id, retired: true }] });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  assert.equal(await page.load(), true);
+  assert.equal(badge.hidden, true);
+  assert.deepEqual(retiredReads, []);
+  retired.listeners.click();
+  retired.listeners.click();
+  assert.deepEqual(retiredReads, [null]);
+  first.resolve(rosterPage('previous-builder', 'a:cursor'));
+  await settle();
+  assert.equal(badge.hidden, true);
+  page.moreRetired.listeners.click();
+  page.filterButtons[0].listeners.click();
+  last.resolve(rosterPage('previous-reviewer', null));
+  await settle();
+  assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, '2');
+  assert.equal(retired.getAttribute('aria-selected'), 'false');
+  assert.equal(page.filterPanel.getAttribute('aria-labelledby'), page.filterButtons[0].id);
+  revision = 2;
+  await page.load();
+  assert.equal(badge.hidden, true);
+  assert.deepEqual(retiredReads, [null, 'a:cursor']);
+  retired.listeners.click();
+  await settle();
+  assert.equal(badge.textContent, '0');
+  assert.equal(badge.hidden, false);
+});
+
 function refreshFixture(load = () => true) {
   const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
   const listeners = new Set(), jobs = new Map(), starts = [];
