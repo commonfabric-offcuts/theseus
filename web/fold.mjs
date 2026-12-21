@@ -21,14 +21,14 @@ export function betweenOthers(item, viewer, kind) {
   return kind === 'human' && to.length > 0 && !to.includes(viewer) && item.author_id !== viewer && item.reply_to_author !== viewer;
 }
 
-const foldWords = item => ` to ${item.addressees.join(', ')}: ${item.text}`;
+const foldWords = item => item.text;
 const cutShort = item => item.partial;
 
 const folds = new WeakMap();
 
 // The fold for card, which keeps its own place in the list: data-id and
 // data-seq go on the fold, so what finds a message's place finds the fold.
-export function foldCard(card, item, doc = document) {
+export function foldCard(card, item, doc = document, nameOf = id => id) {
   const fold = doc.createElement('div'), line = doc.createElement('button'), author = doc.createElement('span'), words = doc.createElement('span');
   fold.className = 'message-fold'; fold.dataset.id = item.id; fold.dataset.seq = item.seq;
   line.type = 'button'; line.className = 'fold-line';
@@ -37,7 +37,7 @@ export function foldCard(card, item, doc = document) {
   card.id = `card-${item.id}`; line.setAttribute('aria-controls', card.id);
   line.onclick = () => show(fold, card.hidden);
   fold.append(line, card);
-  folds.set(fold, { line, author, words, card, name: item.author_id, item, open: false });
+  folds.set(fold, { line, author, words, card, recipients: doc.createElement('span'), nameOf, item, open: false });
   paintFoldWords(fold, item);
   show(fold, false);
   return fold;
@@ -58,11 +58,13 @@ export const cardIn = entry => folds.get(entry)?.card ?? entry;
 export const foldedWordsRevision = entry => folds.get(entry)?.wordsRevision;
 
 // A fold's line says the message's latest words once it is edited (docs/message-edit.md).
-export function paintFoldWords(entry, message) {
+export function paintFoldWords(entry, message, nameOf) {
   const fold = folds.get(entry);
   if (fold) {
-    const item = { ...messagePreviewParts(message, { folded: true }), addressees: message.addressees };
+    if (nameOf) fold.nameOf = nameOf;
+    const item = messagePreviewParts(message, { folded: true });
     linkWords(fold.words, foldWords(item), { partial: cutShort(item) });
+    fold.words.prepend(fold.recipients);
     if (item.suffix) fold.words.append(fold.words.ownerDocument.createTextNode(item.suffix));
     fold.wordsRevision = revisionOf(message);
     fold.words.classList.toggle('retracted-words', message.removal?.kind === 'retracted');
@@ -70,6 +72,7 @@ export function paintFoldWords(entry, message) {
     paintFoldPicture(fold.line, message, fold.card);
   }
   paintOwnNoteFold(entry, message);
+  paintFold(entry);
 }
 
 // Reader metadata can arrive after the card. Keep the requested fold for
@@ -81,13 +84,18 @@ export function paintOwnNoteFold(entry, item) {
   show(entry, fold.open);
 }
 
-// A fold's line carries the Unread pill of a message marked unread; any other entry has no line.
+// A name can arrive after the first paint. Keep names out of the message's
+// link parser, and leave its links, open state and Unread pill in place.
 export function paintFold(entry, marked) {
   const fold = folds.get(entry);
-  if (fold) {
-    paintAuthor(fold.author, fold.name, null, marked);
-    if (fold.item.outside === true) appendOutside(fold.author.querySelector('.author-name'), fold.item);
-  }
+  if (!fold) return;
+  const { item, recipients, nameOf } = fold;
+  const to = ` to ${item.addressees.map(id => nameOf(id)).join(', ')}: `;
+  if (recipients.textContent !== to) recipients.textContent = to;
+  if (marked !== undefined) fold.marked = marked;
+  if (fold.marked === undefined) return; // The card's first mark paint owns the author.
+  paintAuthor(fold.author, nameOf(item.author_id), null, fold.marked);
+  if (item.outside === true) appendOutside(fold.author.querySelector('.author-name'), item);
 }
 
 // The entry opened to show its card, and that card, to take the focus.
