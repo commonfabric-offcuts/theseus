@@ -268,7 +268,15 @@ export class WorkspaceLinks {
       const request = new this.rail.win.CustomEvent('dossier-set-menu', { bubbles: true, cancelable: true, detail: { at } });
       if (!anchor.dispatchEvent(request)) return;
     }
-    const handles = this.rail.handles, url = anchor.dataset.outcomeLink;
+    const handles = this.rail.handles, url = anchor.dataset.outcomeLink, shelf = this.rail.knowledgeShelf;
+    // Private shares can open locally. They have no public Link identity,
+    // so never pass their title or address into a workspace action.
+    if (shelf && !anchor.linkRecord) {
+      this.openMenu = openMessageMenu({ anchor, at, doc: this.doc, win: this.rail.win, sheet: true,
+        label: 'Link', heading: anchor.title, markExpanded: false,
+        items: [{ label: 'Open in window', glyph: 'openpage', act: anchor.openResource }] });
+      return;
+    }
     const act = task => async () => {
       if (!this.current(handles)) return;
       const attached = [...this.rowsHost().querySelectorAll('a[data-outcome-link]')]
@@ -290,11 +298,14 @@ export class WorkspaceLinks {
         handles.tagRailResource?.(attached);
       })),
       { label: 'Rename', glyph: 'pencil', disabled: !this.mayWrite, act: act((attached, row) => this.edit(row, attached)) },
-      { label: 'Remove', glyph: 'drop', disabled: !this.mayWrite, act: act(async (_attached, row) => {
+      ...(!shelf || this.mayWrite ? [{ label: 'Remove', glyph: 'drop', disabled: !this.mayWrite, act: act(async (attached, row) => {
+        if (!this.mayWrite || shelf !== this.rail.knowledgeShelf || (shelf && attached !== anchor))
+          throw Error('This link has changed. Open its menu again.');
+        if (shelf) return this.rail.dossierSetMenu.removeLinks(handles, [{ url, revision: row.revision }]);
         const urls = [...this.rowsHost().querySelectorAll('a[data-outcome-link]')].map(el => el.dataset.outcomeLink), index = urls.indexOf(row.url);
         await this.write(handles, row, true);
         if (this.current(handles)) { this.removedFocus = { url: row.url, next: urls[index + 1] ?? urls[index - 1] ?? null }; this.rail.changed(); }
-      }) },
+      }) }] : []),
     ] });
     // The rail can itself be an overlay, as for its existing image menu.
     if (this.openMenu) this.openMenu.root.style.zIndex = String(Math.max(

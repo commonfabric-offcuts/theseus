@@ -399,9 +399,12 @@
 .team-notebook-excerpt { display: block; margin-inline-start: 1.25rem; }
 .team-editor-section :is(ul, p) { margin: 0; }
 .team-editor-history { width: 100%; padding: 0; list-style: none; }
-.team-editor-history li { display: flex; align-items: center; justify-content: space-between; gap: .15rem .55rem; flex-wrap: wrap; overflow-wrap: anywhere; }
+.team-editor-history li { display: flex; align-items: baseline; gap: .55rem; overflow-wrap: anywhere; }
 .team-editor-history li + li { border-top: 1px solid var(--line); }
-.team-editor-history a { display: inline-flex; align-items: center; min-height: 2.75rem; margin-inline-start: auto; }
+.team-history-actions { display: inline-flex; flex: none; align-items: center; gap: .85rem; margin-inline-start: auto; white-space: nowrap; }
+.team-history-source { min-width: 0; overflow-wrap: anywhere; }
+.team-editor-history .team-history-source { display: flex; align-items: center; flex-wrap: wrap; column-gap: .55rem; }
+.team-editor-history :is(a, .link-button) { display: inline-flex; align-items: center; min-height: 2.75rem; }
 .team-sheet[data-agent-editor][open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
 .team-sheet[data-agent-editor] .team-sheet-header .quiet { display: none; }
 .team-sheet[data-agent-editor] .team-sheet-content { overflow: auto; min-height: 0; }
@@ -416,6 +419,10 @@
 }
 .team-editor-footer .team-editor-status { flex-basis: 100%; margin: 0; }
 .team-prompt-compare:not(:empty) { display: grid; width: 100%; gap: .6rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.team-prompt-compare .team-history-source a { display: block; width: fit-content; white-space: normal; }
+@media (min-width: 30.01rem) {
+  .team-prompt-compare > section { display: grid; grid-row: span 2; grid-template-rows: subgrid; row-gap: 0; }
+}
 .team-prompt-compare pre { margin: .3rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 30rem) { .team-prompt-compare:not(:empty) { grid-template-columns: minmax(0, 1fr); } }
 
@@ -2142,6 +2149,10 @@ dialog.wiki-filing {
 }
 .message-menu-list:is([aria-label="This page"],[aria-label="Link"],[aria-label="Image"],[aria-label="File"],[aria-label="PDF"]) > .menu-heading {
   max-height: 28dvh; overflow: auto; overflow-wrap: anywhere; white-space: normal;
+}
+/* A preceding Undo notice must not cover the next shelf menu's last actions. */
+body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"]):has(> .menu-heading) {
+  z-index: 96;
 }
 @media (prefers-reduced-motion: reduce) {
   .knowledge-resource-group .knowledge-add-tile { transition: none; }

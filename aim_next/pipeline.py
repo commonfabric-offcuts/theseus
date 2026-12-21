@@ -27,7 +27,7 @@ import uuid
 from bisect import bisect_left, bisect_right
 from itertools import islice
 
-from . import delegation
+from . import delegation, pulse_cadence
 from .contract import LIMITS, PIPELINE_ITEM_TITLE_BYTES, Refusal, _body, _identifier, _json, _page_size, _prefix
 from .delivery import _now_ms
 from . import builder_wake, checks_watch, outcome_rules, owner_signal, pipeline_slices, pipeline_state
@@ -39,6 +39,7 @@ from .removal import value as removal_value
 from .day_cover import DayCover
 from .audit_handoff import AuditHandoffs
 from .pipeline_report import PipelineReport
+from .move_approvals import MoveApprovals, current_grant
 from .piece_freeze import PieceFreezes
 from . import prediction_miss
 from .release_chart import MAX_DATE_MS, UP_NEXT_COUNT
@@ -283,7 +284,7 @@ def chart_ask_matches_item(db, workspace_id, message_id, number, release_by_work
         (piece_id, number)).fetchone() is not None
 
 
-class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, PipelineReport):
+class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, PipelineReport, MoveApprovals):
     """Store mixin: pipeline commands (4.1), the `pipeline`, `pipeline_item` and `pipeline_row` views (5.1)."""
 
     # ---- reading the records -------------------------------------------------
@@ -1065,8 +1066,13 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         if set(target) != {"workspace_id", "number"} or set(args) - {"section", "above", "below", "underway_confirmed", "undo_of",
                                                                     "because_message_id", "candidate_group", "note"}:
             raise Refusal("INVALID_ARGUMENT", "Move an item to a section, above or below another, or undo a move")
-        workspace = (self._workspace(db, actor, target["workspace_id"]) if lane_advance is not None
-                     else self._steerer(db, actor, target["workspace_id"]))
+        workspace = self._workspace(db, actor, target["workspace_id"])
+        if lane_advance is None and not self._steers(workspace, actor):
+            grant = current_grant(db, workspace)
+            if (grant and grant["approver_id"] == actor
+                    and self._placed_by(db, workspace["id"], _number(target["number"])) == workspace["owner_id"]):
+                raise Refusal("OWNER_PLACED", "You may answer a move Ask, but only the owner or coordinator can move this item.")
+            raise Refusal("FORBIDDEN", "Only this outcome's owner or coordinator may do this")
         pipeline = self._pipeline_on(db, workspace["id"])
         item = self._item_row(db, workspace["id"], target["number"])
         self._check_revision(envelope, "item_revision", item["version"])
@@ -1130,7 +1136,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             else:
                 # The word the set-aside is made on is read first: the owner's go-ahead lets the coordinator move what the
                 # owner placed (170) here too, for each item of the piece the owner placed.
-                message = self._because(db, actor, because) if because is not None else None
+                message = self._because(db, actor, because, owner if owner_placed else None) if because is not None else None
                 refused = self._set_aside_refusal(db, actor, workspace, piece, entry, number, pipeline=pipeline, section=section,
                                                   message=message)
                 if refused is not None:
@@ -1143,19 +1149,20 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                 note = _text(note, "The note", limit=2048)
         if note is not None and aside is None:
             raise Refusal("INVALID_ARGUMENT", "A note goes only with moving an item being built out of Now, which sets its piece aside")
-        go_ahead = None
+        go_ahead, authority = None, {}
         if because is not None:
-            message = message if message is not None else self._because(db, actor, because)
+            message = message if message is not None else self._because(db, actor, because, owner if owner_placed else None)
             because = message["id"]
-            if aside is not None:
+            if owner_placed:
+                authority = self._go_ahead(db, actor, pipeline, workspace, number, section, placed, message)
+                go_ahead = message["author_id"]
+            elif aside is not None:
                 # _set_aside_refusal took the go-ahead for every item of the piece the owner placed.
                 if actor != owner and any(self._placed_by(db, workspace["id"], moving) == owner for moving in aside):
                     go_ahead = owner
-            elif owner_placed:
-                self._go_ahead(db, pipeline, workspace, number, section, placed, message)
-                go_ahead = owner
         ms = _now_ms()
         payload = dict({"undo_of": undo_of, "because_message_id": because}, **({"go_ahead": go_ahead} if go_ahead else {}))
+        payload.update(authority)
         if owner_placement_event is not None:
             payload["owner_placement_event"] = owner_placement_event
         if lane_advance is not None:
@@ -1230,7 +1237,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             if placed is not None and placed["by"] == owner:
                 if message is not None:
                     try:
-                        self._go_ahead(db, pipeline, workspace, member, section, placed, message,
+                        if message["author_id"] != owner and len(members) > 1:
+                            return Refusal("OWNER_PLACED", "Setting aside several items requires the owner's word.")
+                        self._go_ahead(db, actor, pipeline, workspace, member, section, placed, message,
                                        what="this item" if member == number else str(member))
                     except Refusal as refusal:
                         return refusal
@@ -1241,7 +1250,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                                % (owner, member, ", which is built with " + _and(others) + "," if others else "", _clock(placed["ms"]), owner))
         return None
 
-    def _because(self, db, actor, message_id):
+    def _because(self, db, actor, message_id, placement_owner=None):
         """The message a move is made on: one the mover can read, and never an agent's whisper, which only answers. A
         person's whisper counts as their word; anyone else is shown only that the move was made on a word (_because_view)."""
         message_id = _identifier(message_id, "because_message_id")
@@ -1252,6 +1261,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             raise Refusal("FORBIDDEN", "You can't read a message %s, so it is not a word to move on. Nothing moved." % message_id)
         private_source_refused(db, actor, row["id"], "%s is an agent's whisper, and it stays private: it is never the word a move is "
                                                      "made on. Nothing moved." % row["id"])
+        if placement_owner and row["author_id"] != placement_owner:
+            # A move decision has its own stricter visibility and edit checks.
+            return row
         if actor_kind(db, actor) == "agent":
             # An agent never moves on a word its author has open in Edit, nor on one that replies to it (docs/message-edit.md).
             from . import delivery
@@ -1262,10 +1274,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                     raise held_refusal(word)
         return row
 
-    def _go_ahead(self, db, pipeline, workspace, number, section, placed, message, what="this item"):
-        """Refuses a word that is not the owner's go-ahead for this move (item 170): it is the owner's own message, in a
-        topic of this outcome, newer than the owner's last placement of the item, and it names the item or replies to a
-        message that proposes moving the item to this section."""
+    def _go_ahead(self, db, actor, pipeline, workspace, number, section, placed, message, what="this item"):
+        """An owner's own word may name the item directly. An approver needs
+        the recorded decision on this exact move and returns its grant evidence."""
         owner = workspace["owner_id"]
         # The word is read as it stands when the move is made: its latest words (message_edit.py).
         row = db.execute("SELECT m.author_id,m.sent_ms," + message_words("m", plain=True) + " AS body,m.reply_to,t.workspace_id FROM messages m JOIN topics t ON t.id=m.topic_id "
@@ -1275,15 +1286,18 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             why = "it was retracted"
         elif row["workspace_id"] != workspace["id"]:
             why = "it is in another outcome"
-        elif row["author_id"] != owner:
-            why = "it is %s's message" % row["author_id"]
         elif row["sent_ms"] is None or row["sent_ms"] <= placed["ms"]:
             why = "it was written before that placement"
+        elif row["author_id"] != owner:
+            approval = self._approved_move(db, actor, workspace, number, section, placed, message)
+            if approval:
+                return approval
+            why = "it is %s's message" % row["author_id"]
         elif not (self._names_item(db, workspace["id"], message["id"], row["body"], number)
                   or self._proposes(db, workspace["id"], row["reply_to"], number, section, words[section])):
             why = "it does not name %d, nor reply to a message that proposes moving %d to %s" % (number, number, words[section])
         else:
-            return
+            return {}
         raise Refusal("OWNER_PLACED", "%s placed %s at %s, so it moves only on %s's word, and %s is not that: %s. Nothing moved."
                       % (owner, what, _clock(placed["ms"]), owner, message["id"], why))
 
@@ -1408,6 +1422,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         ms = _now_ms()
         # A topic's first piece makes it a Build topic (item 297).
         if not db.execute("SELECT 1 FROM pipeline_pieces WHERE topic_id=?", (topic["id"],)).fetchone():
+            pulse_cadence.piece_changed(db, topic["id"])
             self._build_moved(db, [topic["id"]])
         db.execute("INSERT INTO pipeline_pieces VALUES (?,?,?,?,NULL,NULL,1)", (piece_id, workspace["id"], "piece", topic["id"]))
         self._enter(db, actor, {"id": piece_id, "workspace_id": workspace["id"]}, stage, round_number, size, ms, args.get("ask_message_id"))
@@ -1459,6 +1474,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         if self._open_entry(db, piece["id"]) is not None:
             self._open_build_topic(db, topic["id"])
         self._sync_build_lane_handoff(db, workspace["id"], piece["id"])
+        pulse_cadence.piece_changed(db, before)
+        pulse_cadence.piece_changed(db, topic["id"])
         self._build_moved(db, {before, topic["id"]})
         version = self._bump(db, workspace["id"], piece["id"])
         return {"piece_id": piece["id"], "from_topic_id": before, "topic_id": topic["id"],
@@ -1783,6 +1800,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         release_id = "p-" + uuid.uuid4().hex[:24]
         # A topic's first piece makes it a Build topic (item 297).
         if not db.execute("SELECT 1 FROM pipeline_pieces WHERE topic_id=?", (topic["id"],)).fetchone():
+            pulse_cadence.piece_changed(db, topic["id"])
             self._build_moved(db, [topic["id"]])
         # No number is stored: the release's number is _next_release's while it is the release (3.4).
         db.execute("INSERT INTO pipeline_pieces VALUES (?,?,'release',?,NULL,?,1)",
@@ -2120,7 +2138,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         if because is not None:
             view["because"] = because
             if not because["readable"]:
-                view["payload"] = dict(payload, because_message_id=None)
+                payload["because_message_id"] = None
+        approval = self._because_view(db, actor, payload.get("because_approval_message_id"))
+        if approval and not approval["readable"]:
+            payload["because_approval_message_id"] = None
         return view
 
     def _forecast_waits(self, db, actor, workspace_id, number, piece, cache):
@@ -2345,6 +2366,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         if pipeline is None:
             return dict(answer, pipeline=None, you_own=actor == workspace["owner_id"], you_steer=self._steers(workspace, actor), items=[], next_cursor=None)
         answer["pipeline"] = self._pipeline_shape(workspace, pipeline, stages, actor)
+        answer["pipeline"]["move_approver"] = self._move_approver_view(db, actor, workspace)
         section = args.get("section", "now")
         if section not in SECTIONS + ("dropped", "shipped"):
             raise Refusal("INVALID_ARGUMENT", "section is now, next, later, candidates, dropped or shipped")

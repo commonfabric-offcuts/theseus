@@ -10,12 +10,27 @@ DAY_MS = 86_400_000
 
 GUIDE = """Make a Wiki from the person's request
 
-Run wiki show WIKI before recording. If it says Ask before recording,
-use know propose WIKI TOPIC with a source and a reason. The person records
-the offer. Use --new-page for a new Wiki page, --question for an open
-question, --answers QUESTION for an answer, or --task for a task. Ask the
-person to rename or remove an existing page or fact. The direct recording
-steps below apply to Wikis that allow it.
+Run wiki show WIKI and read the recording mode and the Wiki's instructions.
+Recording: the keeper records directly
+  File sourced facts with page new (if needed), know add and fact place.
+  This includes facts the owner stated or asked you to file. Cite their
+  message and any source needed to support the claim.
+Recording: ask first
+  Ask before recording is on. Use know propose even for facts the owner
+  supplied. Also use it for a shared page that asks first or an offer
+  requiring review, such as an open question.
+  know propose WIKI TOPIC --message MESSAGE --subject SUBJECT --words WORDS --page PAGE --section SECTION --field FIELD --why REASON
+  For --message, use the public message's topic in this outcome as TOPIC.
+  For a new page replace --page PAGE with --new-page NAME --page-kind KIND.
+  Use --question for an open question, --answers QUESTION for an answer,
+  or --task for a task. A Learns Wiki's research agent proposes Frontier
+  questions without placement flags. Ask the person to rename or remove
+  existing material.
+
+Check the returned state after know propose. If it is proposed, leave Record
+to the person. Check wiki proposed WIKI for outstanding offers. Never label
+a plain Ask choice "Recorded" for a fact still in Proposed. Verify any current fact
+and its source with page show PAGE before saying it was recorded.
 
 1. Use the request's topic. Reuse the intended Wiki if one exists.
    When a person who manages the topic asks you to make a Wiki, use:
@@ -29,22 +44,24 @@ steps below apply to Wikis that allow it.
    know questions WIKI --question QUESTION
    If it asks first, ask the person to save the starting questions. Core
    tells another named keeper to start once those questions are on Home.
-2. When direct recording is allowed, give each thing its own page and check Contents.
-   page new --wiki WIKI --name NAME --kind KIND
+2. Check Contents first. When direct recording is allowed, create a page
+   only if needed, then check Contents again.
    wiki contents WIKI
+   page new --wiki WIKI --name NAME --kind KIND
    Use a short kind such as Bicycle. Use page kinds WORKSPACE to see
    kinds already in use.
-3. Put one claim in each fact, and give it a short value. The page and its
-   tables show the value under the field, such as Year: 1990?. The sentence
-   shows in the text. Repeat field labels such as Status, Cost, or Opens. Use
-   the person's categories, such as have, sold, and want. Put key facts in
-   the section About.
+3. For direct recording, use the Wiki's topic and the message that supplies
+   the fact. Add one claim at a time. Use the returned fact ID and revision
+   to place it on the page.
    know add TOPIC --subject SUBJECT --sources '[{"kind":"message","ref":"MESSAGE"}]' WORDS
-   fact place FACT --page PAGE --section About --field Year --value '1990?' --expected REVISION
-   Cite the request in the first facts it supplied. Keep guesses attributed
-   and use --unchecked "Owner's estimate" or another reason. Use --date
-   YYYY-MM-DD for a known date. Offer what nobody knows yet as an open
-   question with know propose --question.
+   fact place FACT --page PAGE --section SECTION --field FIELD --value VALUE --expected REVISION
+   page show PAGE
+   An added fact is unfiled until placed. If placement fails, check the page
+   and reuse the fact ID. Use About for key facts. Use a short value such as
+   --field Year --value '1990?' for the page and its tables. Repeat field
+   labels such as Status, Cost, or Opens. Keep the person's categories,
+   such as have, sold, and want. Attribute estimates with --unchecked
+   "Owner's estimate" and use --date YYYY-MM-DD only for a known date.
 4. Put work on the page for the thing it belongs to, in a section such
    as Someday.
    task add PAGE --section Someday --subject SUBJECT --sources JSON WORDS
@@ -53,12 +70,13 @@ steps below apply to Wikis that allow it.
 
 File existing Notebook material
 
-Read the source with note read ITEM. Read the destination in wiki contents WIKI.
-Use --new-page on the offer for a page the person still needs to create.
-Offer one claim at a time, citing a unique exact passage from the source.
+Read the source with note read ITEM. Find the page in wiki contents WIKI.
+For direct recording, cite the Notebook entry in place of the message.
+know add TOPIC --subject SUBJECT --sources '[{"kind":"page","ref":"ITEM"}]' WORDS
+Place and verify each fact as in step 3. Keep the original entry.
+For approval, quote a unique exact passage from the saved entry.
 know propose WIKI TOPIC --note ITEM --quote QUOTE --subject SUBJECT --words WORDS --page PAGE --section SECTION --field FIELD --why REASON
-The offer links to the saved Notebook revision. Verify it with wiki proposed
-WIKI. Check the current facts with page show PAGE.
+The offer links to that revision. Check its state as above.
 
 Choose a view for the facts already on a page
 

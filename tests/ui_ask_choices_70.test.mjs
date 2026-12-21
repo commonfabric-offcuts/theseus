@@ -362,3 +362,35 @@ test('an unconfirmed stale close keeps and retries its original operation', asyn
   assert.deepEqual(calls[0].args, { generation: 0 });
   assert.equal(calls[0].expected.message_revision, row.revision);
 });
+
+test('a lost Record choice recovers the committed Wiki batch from its own operation without a second write', async () => {
+  const ask = { ...row, options: ['Record', 'Leave proposed'] };
+  const batch = { wiki_id: 'travel', wiki_name: 'Travel', facts: [{ fact_id: 'flight' }] };
+  const writes = [], reads = [], notices = [];
+  const choices = setup(async request => {
+    writes.push(request);
+    throw Error('Lost response after commit');
+  }, async (name, target) => {
+    reads.push([name, target]);
+    const saved = receipt(writes[0]);
+    saved.result.choice.option = ask.options[0];
+    saved.result.wiki_record = batch;
+    return saved;
+  });
+  choices.recordedFact = (doc, saved, request) => notices.push([saved.result.wiki_record, request]);
+  await choices.choose(ask, 0, () => {});
+  assert.equal(writes.length, 1);
+  assert.deepEqual(reads, [['operation', { operation_id: writes[0].operation_id }]]);
+  assert.deepEqual(notices, [[batch, writes[0]]]);
+});
+
+test('a stale wiki proposal shows a refusal and never reports a commitment', async () => {
+  const ask = { ...row, options: ['Recorded in Travel', 'Leave proposed'] };
+  const choices = setup(async request => ({ ...receipt(request), status: 'rejected', result: null,
+    error: { code: 'REVISION_CONFLICT', current_versions: { fact_revision: 2 } } }));
+  choices.recordedFact = () => assert.fail('The proposal was stale');
+  await choices.choose(ask, 0, () => {});
+  assert.match(choices.state(ask).notice, /Nothing was recorded/);
+  assert.equal(choices.state(ask).canRetry, false);
+  assert.equal(choices.state(ask).reply, undefined);
+});

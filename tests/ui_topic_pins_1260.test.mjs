@@ -44,6 +44,86 @@ test('Pins mount no rows before the topic starts and request one summary for sev
   assert.equal(f.calls.length, 1, 'showing the summary overflow does not fetch content');
 });
 
+test('Fold cancels a fading tile and returns focus without changing either pin’s position', async t => {
+  const { pins, items } = setup(t, [source('one'), source('two')]);
+  await pins.start();
+  const [first, second] = pins.rows.values();
+  const fades = [];
+  first.line.animate = (frames, options) => {
+    const fade = { frames, options, cancel() { this.canceled = true; } };
+    fades.push(fade);
+    return fade;
+  };
+  first.button.focus();
+  await first.button.onclick();
+  assert.equal(pins.doc.activeElement, first.fold);
+  assert.equal(first.line.inert, true);
+  assert.equal(first.line.hidden, false);
+  assert.equal(fades[0].options.duration, 120);
+  assert.deepEqual(fades[0].frames, [{ opacity: 1 }, { opacity: 0 }]);
+  await first.fold.onclick();
+  assert.ok(fades[0].canceled);
+  assert.equal(pins.doc.activeElement, first.button);
+  assert.equal(first.line.inert, false);
+  await first.button.onclick();
+  fades[0].onfinish();
+  assert.equal(first.line.hidden, false, 'the previous animation cannot hide a reopening tile');
+  fades[1].onfinish();
+  assert.equal(first.line.hidden, true);
+  assert.equal(second.line.hidden, false);
+  assert.deepEqual(pins.list.children, [first.host, second.host]);
+  second.button.focus();
+  await second.button.onclick();
+  assert.equal(second.line.hidden, true);
+  items.delete('two');
+  await pins.refresh();
+  assert.equal(pins.doc.activeElement, first.fold, 'the surviving panel has a visible focus target');
+  await first.fold.onclick();
+  assert.equal(first.line.hidden, false);
+  assert.equal(first.panel.hidden, true);
+});
+
+test('restored panels and reduced motion hide the tile immediately without animating', async t => {
+  const { pins } = setup(t, [source('one')]);
+  await pins.start();
+  const [row] = pins.rows.values();
+  row.line.animate = () => assert.fail('unexpected animation');
+  pins.more.focus();
+  await pins.openPanel(row, 'background');
+  assert.equal(row.line.hidden, true);
+  assert.equal(pins.doc.activeElement, pins.more);
+  await row.fold.onclick();
+  pins.doc.defaultView = { matchMedia: query => ({ matches: query === '(prefers-reduced-motion: reduce)' }) };
+  await row.button.onclick();
+  assert.equal(row.line.hidden, true);
+  assert.equal(pins.doc.activeElement, row.fold);
+});
+
+test('a lost snapshot clears the pin but leaves Fold available even if the summary fails', async t => {
+  const { pins } = setup(t, [source('one')]);
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  row.fold.focus();
+  const read = pins.read;
+  pins.read = async () => { throw Error('Read unavailable'); };
+  pins.changed();
+  assert.equal(await pins.refresh(), false);
+  assert.equal(pins.doc.activeElement, row.fold);
+  assert.deepEqual(row.panel.children, [row.head]);
+  assert.deepEqual(row.head.children, [row.fold]);
+  pins.read = read;
+  await pins.refresh();
+  assert.equal(row.panel.contains(row.heading), true);
+  assert.equal(pins.doc.activeElement, row.fold);
+  pins.changed();
+  await row.fold.onclick();
+  assert.equal(row.line.hidden, false);
+  assert.equal(pins.doc.activeElement, row.button);
+  await row.button.onclick();
+  assert.equal(row.panel.contains(row.heading), true);
+});
+
 test('a pin left by a move has one generic label without access and Delete can remove it', async t => {
   const f = setup(t, [
     source('hidden-move', { moved: true, destination: null }),

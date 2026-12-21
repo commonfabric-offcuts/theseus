@@ -29,7 +29,34 @@ def _scope(identity, outcome):
 
 def _read(db, scope):
     row = db.execute("SELECT value FROM metadata WHERE key=?", (STATE + scope,)).fetchone()
-    return json.loads(row[0]) if row else {"cadence": "hand", "revision": 0}
+    state = json.loads(row[0]) if row else {"cadence": "hand", "revision": 0}
+    # written() also saved the old manual default, along with its watermark.
+    if not scope.startswith(OUTCOME) and not state["revision"] and not state.get("piece_exempt"):
+        state["cadence"] = "after_activity"
+    return state
+
+
+def _piece_default(db, scope, state):
+    # No topic index on pipeline_pieces. Cache both answers on the first
+    # due check. A projection may look ahead but never writes the cache.
+    if scope.startswith(OUTCOME) or state["revision"]:
+        return False
+    if "piece_exempt" not in state:
+        state["piece_exempt"] = db.execute(
+            "SELECT 1 FROM pipeline_pieces WHERE topic_id=? LIMIT 1", (scope,)).fetchone() is not None
+    if state["piece_exempt"]:
+        state["cadence"] = "hand"
+        state.pop("due", None)
+    return state["piece_exempt"]
+
+
+def piece_changed(db, topic_id):
+    """Recheck a cached default when a piece starts or changes topics."""
+    prior = _read(db, topic_id)
+    if "piece_exempt" in prior:
+        state = dict(prior, cadence="after_activity")
+        del state["piece_exempt"]
+        _save(db, topic_id, prior, state)
 
 
 def _key(scope, due):
@@ -59,10 +86,12 @@ def configure(db, identity, cadence, expected, current, now, *, outcome=False):
     key = _scope(identity, outcome)
     prior = _read(db, key)
     _revision(expected, "cadence_revision", prior["revision"])
-    changed = prior["cadence"] != cadence
+    # A first explicit topic choice pins even the projected default.
+    changed = prior["cadence"] != cadence or (not outcome and prior["revision"] == 0)
     revision = prior["revision"] + int(changed)
     if changed:
         state = dict(prior, cadence=cadence, revision=revision)
+        state.pop("piece_exempt", None)
         state.pop("due", None)
         if cadence == "morning":
             state["due"] = _morning(now)
@@ -96,7 +125,9 @@ def published(db, topic_id, workspace_id, now):
 
 def project(store, db, topic, actor, current, *, workspace=None):
     outcome = workspace is not None
-    state = _read(db, _scope(workspace["id"] if outcome else topic["id"], outcome))
+    key = _scope(workspace["id"] if outcome else topic["id"], outcome)
+    state = _read(db, key)
+    _piece_default(db, key, state)
     try:
         writer = store._pulse_recipient(db, topic, current, outcome=outcome) if topic else None
     except Refusal as error:
@@ -116,6 +147,8 @@ def project(store, db, topic, actor, current, *, workspace=None):
 
 def _check(store, db, key, state, now):
     from .topic_pulse import _latest, _refresh
+    if _piece_default(db, key, state):
+        return None
     outcome = key.startswith(OUTCOME)
     identity = key[len(OUTCOME):] if outcome else key
     current = _latest(db, identity, outcome=outcome)
@@ -163,12 +196,14 @@ def tick(store, db, now):
         state.pop("due")
         db.execute("SAVEPOINT heartbeat")
         try:
-            retry = _check(store, db, scope, prior, now)
-        except Refusal:
+            retry = _check(store, db, scope, state, now)
+        except Refusal as error:
             # An unavailable recipient cannot block other topics or leave a
             # partially published notice in the runner's lease transaction.
             db.execute("ROLLBACK TO heartbeat")
-            retry = now + HOUR
+            # A public post will re-arm an activity schedule with no writer.
+            no_writer = error.code == "PULSE_NO_RECIPIENT" and state["cadence"] == "after_activity"
+            retry = None if no_writer else now + HOUR
         finally:
             db.execute("RELEASE heartbeat")
         if prior["cadence"] == "morning":

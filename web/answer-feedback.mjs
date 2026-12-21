@@ -221,6 +221,9 @@ function projectDossierCounts(doc, reader, topic, asks, dossierForAsk) {
 
 export function answerRefusal(error, kind) {
   const { code, current_versions } = error ?? {};
+  if (code === 'FACT_STATE' || code === 'PAGE_STATE' ||
+      code === 'REVISION_CONFLICT' && Number.isSafeInteger(current_versions?.fact_revision))
+    return { words: 'This proposal changed. Nothing was recorded. Check the Wiki before answering.', canRetry: false };
   if (code === 'QUESTION_CHANGED' || code === 'CHOICE_REVISION_STALE' ||
       code === 'REVISION_CONFLICT' && Number.isSafeInteger(current_versions?.message_revision))
     return { words: 'The question changed while you chose. Read it again, then choose.', canRetry: false };
