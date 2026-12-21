@@ -102,7 +102,7 @@ def add_image_file_marks(items, marks_by_topic, remaining):
             remaining -= added
 
 
-def visible_file_carrier(db, actor, topic, media):
+def visible_file_carrier(db, actor, topic, media, *, on_shelf=False):
     scope = "AND s.topic_id=:topic " if topic is not None else ""
     return db.execute(
         "SELECT m.seq,m.id FROM message_file_carriers s "
@@ -110,7 +110,8 @@ def visible_file_carrier(db, actor, topic, media):
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
         "JOIN media_intents i ON i.id=s.media_id "
         "WHERE s.media_id=:media " + scope + "AND " + READABLE + " AND "
-        + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE + " LIMIT 1",
+        + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE
+        + (" AND " + FILE_ON_SHELF if on_shelf else "") + " LIMIT 1",
         dict(media=media, topic=topic, actor=actor),
     ).fetchone()
 
@@ -214,8 +215,8 @@ class FileTags:
                        dict(values, **mark))
             changed = True
         if changed:
-            self._announce_file_carriers(db, [(topic["id"], carrier["author_id"], carrier["private_to"])],
-                                         tagged_media=values["media"])
+            self._refresh_file_tags(db, [values["media"]], topics={topic["id"]})
+            self._announce_file_carriers(db, [(topic["id"], carrier["author_id"], carrier["private_to"])])
         return dict(target, set_aside=mark, changed=changed), []
 
     def _view_topic_files(self, db, actor, args):
@@ -313,7 +314,7 @@ class FileTags:
 
     def _tag_file(self, db, actor, topic_id, media_id):
         topic = self._topic(db, actor, topic_id)
-        carrier = visible_file_carrier(db, actor, topic_id, _identifier(media_id, "media_id"))
+        carrier = visible_file_carrier(db, actor, topic_id, _identifier(media_id, "media_id"), on_shelf=True)
         if carrier is None:
             raise Refusal("FORBIDDEN", "No readable file in this topic")
         return carrier, topic
@@ -337,7 +338,8 @@ class FileTags:
             actor, topic, media = row["actor_id"], row["file_topic_id"], row["target_id"]
             target = (actor, topic, media)
             if target not in eligibility:
-                eligibility[target] = not removed and visible_file_carrier(db, actor, topic, media) is not None
+                eligibility[target] = (not removed
+                    and visible_file_carrier(db, actor, topic, media, on_shelf=True) is not None)
             if settle_resource_tag(db, row, "applied" if eligibility[target] else "resting", now):
                 touched.add((actor, topic))
         if touched:
@@ -364,8 +366,8 @@ class FileTags:
         self._refresh_file_tags(db, [row["media_id"] for row in rows],
                                 topics=topics if topics is not None else {row["topic_id"] for row in rows})
 
-    def _announce_file_carriers(self, db, messages, *, tagged_media=None):
-        touched = {}
+    def _announce_file_carriers(self, db, messages):
+        touched = set()
         for topic, author, recipient in messages:
             if recipient is None:
                 readers = db.execute(
@@ -382,20 +384,11 @@ class FileTags:
                     "WHERE a.id IN (:author,:recipient) AND a.kind='human' AND " + READABLE.replace(":actor", "a.id"),
                     dict(topic=topic, author=author, recipient=recipient),
                 )
-            tagged = set()
-            if tagged_media is not None:
-                # The tag event also refreshes the reader's tag counts.
-                tagged = {row[0] for row in db.execute(
-                    "SELECT actor_id FROM resource_tags WHERE target_kind='file' AND target_id=?"
-                    " AND file_topic_id=? AND state!='cleared' AND state='applied'",
-                    (tagged_media, topic),
-                )}
-            for actor, in readers:
-                touched[actor, topic] = "file_tags" if actor in tagged else "file_carriers"
+            touched.update((actor, topic) for (actor,) in readers)
         if touched:
             version = _act_version(db)
-            for (actor, topic), event in sorted(touched.items()):
-                self._change(db, "actor", actor, event, topic, version)
+            for actor, topic in sorted(touched):
+                self._change(db, "actor", actor, "file_carriers", topic, version)
 
     def _announce_message_files(self, db, message_ids, *, from_topic=None):
         # A hold changes eligibility even though the carrier is held by the

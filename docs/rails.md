@@ -496,8 +496,10 @@ topic, and the restore uses the carrier's current topic.
 
 Files and Knowledge exclude the marked carrier from their rows and
 counts, including in tagged Files. Another visible message carrying
-the same file can still supply its tile. The attachment stays readable
-through its original message and eligible for the writing picker.
+the same file can still supply its tile and tag search result. File
+tags rest while the reader has no eligible carrier in the topic. Undo
+brings them back with the tile. The attachment stays readable through
+its original message and eligible for the writing picker.
 
 Core's `topic_links` view takes a `topic_id`, an optional `cursor` from the
 previous response, and a bounded `limit`. It returns `items` in descending

@@ -10,6 +10,7 @@ class FileSetAsideCase(ReaderCase):
     ready = test_topic_images.TopicImagesCase.ready
     carrier = test_file_tags_253.FileTagsCase.carrier
     other_topic = test_file_tags_253.FileTagsCase.other_topic
+    tag = test_file_tags_253.FileTagsCase.tag
 
     def target(self, message, media="one", topic="t1"):
         return {"topic_id": topic, "media_id": media, "message_id": message}
@@ -48,8 +49,8 @@ class FileSetAsideCase(ReaderCase):
         self.assertEqual(self.sources(self.images(include_files=True)), {"one": message, "plan": message})
         mark = self.committed(self.set_aside(self.target(message), actor="agent-a"))["set_aside"]
         self.assertEqual(self.sql("SELECT scope_id,resource_kind FROM changes WHERE seq>? AND resource_id='t1'"
-                                  " AND resource_kind IN ('file_tags','file_carriers') ORDER BY scope_id", (before,)),
-                         [("other-reader", "file_carriers"), ("owner", "file_tags")])
+                                  " AND resource_kind IN ('file_tags','file_carriers') ORDER BY scope_id,seq", (before,)),
+                         [("other-reader", "file_carriers"), ("owner", "file_tags"), ("owner", "file_carriers")])
         pdf = self.committed(self.set_aside(self.target(message, "plan")))["set_aside"]
         self.assertEqual(self.files()["total"], 0)
         self.assertEqual(self.sources(self.files()), {})
@@ -88,6 +89,54 @@ class FileSetAsideCase(ReaderCase):
         self.rejected(self.restore(self.target(newest), mark), "FORBIDDEN")
         self.committed(self.restore(self.target(newest, topic="second"), mark))
         self.assertEqual(self.sources(self.files("second")), {"one": newest})
+
+    def tagged_messages(self, **scope):
+        answer = self.store.view("owner", "search", dict(query="tag:Keep", kinds=["file"], **scope))
+        self.assertNotIn("error", answer, answer)
+        return [result["match"]["message_id"] for group in answer["groups"] for result in group["results"]]
+
+    def test_file_tags_follow_eligible_carriers_and_restore_their_original_assignment(self):
+        self.ready("one", "one.png")
+        older = self.carrier(media="one")
+        newer = self.carrier(media="one")
+        self.committed(self.tag(media="one"))
+        self.assertEqual(self.tagged_messages(topic_id="t1"), [newer])
+        new_mark = self.committed(self.set_aside(self.target(newer)))["set_aside"]
+        self.assertEqual(self.tagged_messages(topic_id="t1"), [older])
+        old_mark = self.committed(self.set_aside(self.target(older)))["set_aside"]
+        self.rejected(self.tag(media="one", name="New tag"), "FORBIDDEN")
+        for scope in ({"topic_id": "t1"}, {"workspace_id": "w1"}, {"everywhere": True}):
+            self.assertEqual(self.tagged_messages(**scope), [])
+            suggestion = self.store.view("owner", "search", dict(query="keep", **scope))
+            self.assertNotIn("tag_suggestion", suggestion)
+        choices = self.store.view("owner", "search", {"query": "tag:", "topic_id": "t1"})["tag_suggestions"]
+        self.assertNotIn("Keep", [item["name"] for item in choices])
+        self.assertEqual(self.sql("SELECT state,revision FROM resource_tags"), [("resting", 2)])
+
+        self.committed(self.restore(self.target(older), old_mark))
+        self.assertEqual(self.tagged_messages(topic_id="t1"), [older])
+        suggestion = self.store.view("owner", "search", {"query": "keep", "workspace_id": "w1"})
+        self.assertEqual(suggestion["tag_suggestion"], {"name": "Keep", "count": 1})
+        self.assertEqual(self.sql("SELECT state,revision FROM resource_tags"), [("applied", 3)])
+        self.committed(self.restore(self.target(newer), new_mark))
+        self.assertEqual(self.tagged_messages(topic_id="t1"), [newer])
+        self.assertEqual(self.sql("SELECT state,revision FROM resource_tags"), [("applied", 3)])
+
+    def test_moving_a_set_aside_carrier_keeps_the_destination_tag_resting_until_undo(self):
+        self.ready("one", "one.png")
+        self.other_topic()
+        previous = self.carrier("second", "one")
+        self.committed(self.tag("second", media="one"))
+        self.committed(self.command("message.unsend", target={"message_id": previous}))
+        message = self.carrier(media="one")
+        mark = self.committed(self.set_aside(self.target(message)))["set_aside"]
+        self.committed(self.command("stack.move", {"topic_id": "second"}, {"message_id": message},
+                                    {"source_topic_id": "t1", "move_revision": 0}))
+        self.assertEqual(self.sql("SELECT state,revision FROM resource_tags"), [("resting", 2)])
+        self.assertEqual(self.tagged_messages(topic_id="second"), [])
+        self.committed(self.restore(self.target(message, topic="second"), mark))
+        self.assertEqual(self.sql("SELECT state,revision FROM resource_tags"), [("applied", 3)])
+        self.assertEqual(self.tagged_messages(topic_id="second"), [message])
 
     def test_undo_is_fenced_to_the_mark_and_replays_return_the_original_receipts(self):
         self.ready("one", "one.png")

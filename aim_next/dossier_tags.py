@@ -148,8 +148,6 @@ TOPIC_DOSSIER_ASSIGNMENTS = (
 def _topic_tag_rollup():
     # Writers settle reachability before a tag is applied. Both the Dock and
     # Archived contribute their tagged dossiers to the same count.
-    from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE, FILE_ON_SHELF
-
     return (
         "WITH dossiers AS MATERIALIZED ("
         " SELECT target_id,name_key,changed_ms FROM target_tags INDEXED BY target_tags_scope"
@@ -158,12 +156,6 @@ def _topic_tag_rollup():
         " assignments AS (SELECT name_key,changed_ms FROM dossiers"
         " UNION ALL SELECT name_key,changed_ms FROM resource_tags INDEXED BY resource_tags_shown"
         " WHERE actor_id=:actor AND workspace_id=:workspace AND topic_id=:topic AND state='applied'"
-        " AND (target_kind!='file' OR NOT EXISTS (SELECT 1 FROM file_set_asides h"
-        " WHERE h.topic_id=:topic AND h.media_id=resource_tags.target_id)"
-        " OR EXISTS (SELECT 1 FROM message_file_carriers s"
-        " CROSS JOIN messages m ON m.id=s.message_id CROSS JOIN media_intents i ON i.id=s.media_id"
-        " WHERE s.topic_id=:topic AND s.media_id=resource_tags.target_id AND "
-        + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE + " AND " + FILE_ON_SHELF + "))"
         " UNION ALL SELECT name_key,changed_ms FROM resource_tags INDEXED BY resource_tags_shown"
         " WHERE actor_id=:actor AND workspace_id=:workspace AND topic_id IS NULL AND state='applied'),"
         " counts AS MATERIALIZED (SELECT name_key,count(*) AS amount,max(changed_ms) AS last_used"
