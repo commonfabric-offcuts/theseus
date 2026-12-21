@@ -1709,6 +1709,14 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
   -webkit-user-select:text;user-select:text;caret-color:var(--accent)
 }
 .notebook-rendered[contenteditable=true]{cursor:text}
+.notebook-text ::highlight(notebook-citation),.notebook-text::highlight(notebook-citation){
+  background-color:var(--highlight);color:var(--highlight-ink)
+}
+@media (prefers-reduced-motion: reduce){
+  .notebook-text ::highlight(notebook-citation),.notebook-text::highlight(notebook-citation){
+    background-color:var(--highlight-soft);color:var(--highlight-text);text-decoration:underline
+  }
+}
 .notebook-rendered>.md-block~.md-block{text-indent:0}
 .notebook-text.notebook-rendered{
   border:1px solid var(--line);border-radius:.6rem;padding:1rem;background:var(--panel);

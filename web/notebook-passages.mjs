@@ -1,8 +1,10 @@
 // Notebook display is a surface of the message passage owners, not another
 // selection implementation. The page supplies its saved source and eligibility.
+import { cardTextValue } from './notebook-card-text.mjs';
+import { detailRanges } from './card-details.mjs';
 import { FeedPassages } from './feed-passages.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
-import { drawnText, drawnRevision } from './message-format.mjs';
+import { drawnText, drawnRevision, formatNodes, rangeOf } from './message-format.mjs';
 import { copyText } from './message-menu.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 
@@ -47,6 +49,69 @@ export function notebookSourceParts(body, shown, excerpt, bounds = { start: 0, e
     }
   }
   return parts;
+}
+
+// Wiki anchors count inclusive lines in the saved revision (Python splitlines).
+// A fact's own words may paraphrase the passage. Never use today's line numbers
+// to supply yesterday's text.
+export async function notebookCitation(anchor, current, read) {
+  const { ref, revision, line_start: first, line_end: last } = anchor;
+  if (![revision, first, last].every(n => Number.isSafeInteger(n) && n > 0) || last < first) return null;
+  const matches = source => source?.source_ref?.kind === 'memory' &&
+    source.source_ref.id === ref && source.source_ref.revision === revision;
+  let saved = current;
+  if (!matches(saved)) {
+    try { saved = await read('source', { kind: 'memory', id: ref, revision }); }
+    catch { return null; }
+  }
+  if (!matches(saved) || saved.withheld || saved.deleted || !saved.body) return null;
+  const body = saved.body;
+  let line = 1, start = 0, end = body.length;
+  for (const br of body.matchAll(/\r\n|[\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/gu)) {
+    if (line === last) { end = br.index; break; }
+    if (++line === first) start = br.index + br[0].length;
+  }
+  if (line !== last) return null;
+  // Project the raw offsets exactly as the Text editor does. A hidden card
+  // identity above the quote must not move the flash onto a different copy.
+  const hidden = detailRanges(body);
+  function projected(from, to) {
+    let text = '';
+    for (const range of hidden) {
+      if (range.start >= to) break;
+      if (range.end <= from) continue;
+      text += body.slice(from, range.start);
+      from = range.end;
+    }
+    return cardTextValue(text + body.slice(from, to));
+  }
+  const text = projected(start, end);
+  return text.trim() ? { text, revision, start: projected(0, start).length } : null;
+}
+
+export function citationOffset(shown, passage, revision) {
+  if (!passage?.text?.trim()) return -1;
+  const { text, start } = passage;
+  if (revision === passage.revision && Number.isInteger(start) && shown.startsWith(text, start)) return start;
+  // After an edit only a unique moved match can identify the original words.
+  const at = shown.indexOf(text);
+  return at >= 0 && shown.indexOf(text, at + 1) === -1 ? at : -1;
+}
+
+export function citationRange(field, passage, revision) {
+  if (!passage?.text?.trim()) return null;
+  const start = citationOffset(field.value, passage, revision);
+  if (start >= 0) return rangeOf(field, start, start + passage.text.length, { includeDelimiters: false });
+  // A change to emphasis can leave a paragraph's rendered words intact.
+  // Only accept a unique complete block, never a guess between copies.
+  if (field.value.includes(passage.text)) return null;
+  const doc = field.ownerDocument, blocks = formatNodes(passage.text, { doc });
+  if (blocks.length !== 1 || !blocks[0].textContent.trim()) return null;
+  const matches = [...field.children].filter(node => node.textContent === blocks[0].textContent);
+  if (matches.length !== 1) return null;
+  const range = doc.createRange();
+  range.selectNodeContents(matches[0]);
+  return range;
 }
 
 export class NotebookPassages {

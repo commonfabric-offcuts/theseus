@@ -1,0 +1,184 @@
+// Run from each checkout with an output directory, engine, and --before for the control.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Api } from '../web/api.mjs';
+import { detailsLine } from '../web/card-details.mjs';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine, flag] = process.argv.slice(2);
+const before = flag === '--before';
+const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const build = pencilBuild(['notebook-page.mjs', 'notebook-passages.mjs', 'aim.css', 'wiki-proposed.mjs', 'topic-knowledge.mjs']);
+await mkdir(out, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
+  '--wiki-proposed-fixture', '--wiki-checklist-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = { engine, before, build, cases: [], errors: [] };
+const notebook = 'travel-notes', deck = 'harbor-cards', card = 'c-' + 'b'.repeat(32);
+const intro = 'The path from the river station winds past the old lighthouse and the ferry dock. '.repeat(48);
+const end = '\n\n' + 'The return ferry leaves at noon. Keep the ticket for the crossing.\n\n'.repeat(18);
+const quote = 'At first light, meet **at the west pier**.';
+let browser, page;
+try {
+  const { origin, token, instance_id } = await control({ method: 'ready' });
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin), { ...init, headers: { ...init.headers, Origin: origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+  const commit = async (kind, operation_id, target, args, expected = {}) => {
+    const answer = await api.command({ v: 1, instance_id, operation_id, kind, target, args,
+      expected: { authority: { authority_id, authority_epoch }, ...expected } });
+    assert.equal(answer.status, 'committed', JSON.stringify(answer));
+    return answer.result;
+  };
+  const create = async (item_id, title, body) => {
+    const answer = await control({ method: 'agent_page', operation_id: item_id, item_id, topic_id: 't1', title, body });
+    assert.equal(answer.status, 'committed', JSON.stringify(answer));
+  };
+  await create(notebook, 'Travel notes', intro + '\n' + quote + end);
+  await create(deck, 'Harbor cards', '## First stop\n\nBoard here.\n\n## West pier\n\nKeep dry.\n\n' +
+    detailsLine({ id: card, aliases: [], color: null }) + '\n');
+  const { wiki, facts, keeper } = await control({ method: 'wiki_proposed_setup', notebook });
+  const checklist = await control({ method: 'wiki_checklist_setup' });
+  const record = (wiki_id, fact_id) => commit('knowledge.record_proposed', 'record-' + fact_id, { wiki_id },
+    { facts: [{ fact_id, fact_revision: 1 }] });
+  const revise = (item_id, item_revision, title, body) => commit('memory.revise', 'edit-' + item_id + '-' + item_revision,
+    { item_id }, { title, body, attachments: [], references: [] }, { item_revision });
+  await record(checklist.wiki, checklist.offer);
+  await revise(checklist.note, 2, 'Harbor project', intro + '\n\nCheck the west pier.' + end);
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  report.version = browser.version();
+  for (const step of ['proposal', 'moved', 'research', 'missing', 'checklist', 'deck']) {
+    if (step === 'moved') {
+      await record(wiki, facts.earlier);
+      await revise(notebook, 1, 'Travel notes', 'Plans changed.\nNew second line.\n\n' + intro + '\n\n' + quote + end);
+    }
+    if (step === 'research') {
+      await revise(notebook, 2, 'Travel notes', intro + '\n\nAt **first light**, meet at the west pier.' + end);
+      const { wiki_id } = await commit('wiki.create', 'harbor-wiki', { topic_id: 't1' },
+        { name: 'Harbor research', purpose: 'learns', keeper_id: keeper });
+      const questions = await commit('knowledge.wiki_questions', 'harbor-question', { wiki_id },
+        { questions: ['How did the travelers arrive?'] });
+      const { fact } = await api.view('knowledge_fact', { fact_id: facts.earlier });
+      await commit('knowledge.link', 'harbor-answer', { fact_id: facts.earlier },
+        { rel: 'answers', target_kind: 'fact', target_id: questions.facts[0].fact_id }, { fact_revision: fact.fact_revision });
+    }
+    if (step === 'missing') await revise(notebook, 3, 'Travel notes', 'Revised itinerary\nVisit the east pier instead.\n\n' + intro + end);
+    for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
+      const phone = width === 390, key = [engine, width, look, step].join('-');
+      const reduced = step === 'moved';
+      page = await browser.newPage({ viewport: { width, height: phone ? 844 : 960 },
+        isMobile: phone, hasTouch: phone, colorScheme: look === 'black' ? 'dark' : 'light',
+        reducedMotion: reduced ? 'reduce' : 'no-preference' });
+      page.setDefaultTimeout(8000);
+      page.on('pageerror', error => report.errors.push([key, error.message]));
+      const press = target => phone ? target.tap() : target.click();
+      const shot = label => page.screenshot({ path: join(out, key + label + '.png') });
+      await page.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+      await page.goto(origin + (step === 'deck' ? '/?cards=' + deck + '&card=' + card : '/?topic=t1'));
+      await page.locator('body[data-ready=true]').waitFor();
+      if (!report.served) report.served = await verifyPencilBuild(page, build);
+      assert.equal(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), reduced);
+      const row = { key, step, reduced };
+      report.cases.push(row);
+      if (step === 'deck') {
+        const picked = page.locator('#deck-page .deck-card[aria-current=true]');
+        await picked.filter({ hasText: 'West pier' }).waitFor();
+        row.picked = await picked.getAttribute('data-index');
+        assert.equal(row.picked, '1');
+        assert.equal(await page.evaluate(() => CSS.highlights.has('notebook-citation')), false);
+        await shot('');
+      } else {
+        await press(page.getByRole('tab', { name: /^Knowledge/ }));
+        const task = step === 'checklist', research = step === 'research';
+        await press(page.locator('.topic-wiki-choice').filter({ hasText: task ? 'Project log' : research ? 'Harbor research' : 'Rivera household' }));
+        const frame = page.locator('.wiki-page-frame');
+        const toggle = frame.locator('.wiki-contents-toggle');
+        await frame.locator('button.wiki-search:enabled').waitFor();
+        if (!research && phone && await toggle.getAttribute('aria-expanded') !== 'true') await press(toggle);
+        let citation;
+        if (step === 'proposal') {
+          await press(frame.locator('button.wiki-proposed'));
+          const queue = frame.locator('.wiki-proposal-queue');
+          await press(queue.getByRole('button', { name: 'All', exact: true }));
+          citation = queue.getByRole('link', { name: 'from this page ↗' });
+        } else if (research) {
+          citation = frame.locator('.research-home-opening button.research-home-source-button');
+        } else if (task) {
+          await press(frame.getByRole('link', { name: /^Harbor project/ }));
+          await press(frame.getByRole('tab', { name: 'Tasks', exact: true }));
+          citation = frame.locator('.wiki-task-source').filter({ hasText: 'from Notes' });
+        } else {
+          await press(frame.getByRole('link', { name: /^Sam Rivera/ }));
+          await press(frame.getByRole('button', { name: 'The earlier trip took a train.', exact: true }));
+          citation = frame.getByRole('dialog', { name: 'Fact card' }).locator('button.knowledge-source');
+        }
+        const sheet = page.locator('#notebook-sheet-dialog[open]');
+        const editor = sheet.locator('.notebook-text:focus');
+        const url = page.url();
+        for (let attempt = 0; attempt < (['proposal', 'missing'].includes(step) ? 2 : 1); attempt++) {
+          const history = !before && step !== 'proposal' && page.waitForResponse(r => r.url().endsWith('/api/view') &&
+            r.request().postDataJSON().name === 'source' && r.request().postDataJSON().args.id === (task ? checklist.note : notebook));
+          await press(citation);
+          await editor.waitFor();
+          if (history) assert.equal((await history).status(), 200);
+          if (!before && step !== 'missing') await page.waitForFunction(() => CSS.highlights.has('notebook-citation'));
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          const evidence = await editor.evaluate(field => {
+            const range = CSS.highlights.get('notebook-citation')?.values().next().value;
+            const area = field.getBoundingClientRect(), rect = range?.getBoundingClientRect();
+            return { top: field.scrollTop, host: field.closest('.notebook-sheet-page').scrollTop,
+              text: range?.toString() ?? null, selected: getSelection().toString(),
+              inView: Boolean(rect && field.contains(range.startContainer) && rect.top >= Math.max(0, area.top) &&
+                rect.bottom <= Math.min(innerHeight, area.bottom)), editable: field.isContentEditable,
+              revised: field.value.startsWith('Revised itinerary') };
+          });
+          (row.attempts ??= []).push(evidence);
+          assert.equal(page.url(), url);
+          assert.ok(evidence.editable);
+          assert.equal(evidence.selected, '');
+          if (before || step === 'missing') {
+            assert.equal(evidence.text, null);
+            // Control WebKit may reveal its own caret. Only a citation landing controls scroll.
+            if (!before) assert.equal(evidence.top, 0);
+            if (step === 'missing') assert.ok(evidence.revised);
+          } else {
+            assert.equal(evidence.text, task ? 'Check the west pier.' : quote.replaceAll('**', ''));
+            assert.ok(evidence.top > 0 && evidence.inView, JSON.stringify(evidence));
+          }
+          await shot(attempt ? '-repeat' : '');
+          if (!attempt && step === 'missing') {
+            row.kept = await editor.evaluate(field => { field.scrollTop = 420; return field.scrollTop; });
+            assert.ok(row.kept > 0);
+            await press(sheet.locator('.notebook-sheet-close'));
+            await sheet.waitFor({ state: 'hidden' });
+          }
+          if (!attempt && step === 'proposal') {
+            if (!before) await page.waitForFunction(() => !CSS.highlights.has('notebook-citation'), null, { timeout: 3200 });
+            row.afterFlash = await editor.evaluate(field => field.scrollTop);
+            if (!before) assert.equal(row.afterFlash, evidence.top);
+            await shot('-settled');
+            await press(sheet.locator('.notebook-sheet-close'));
+            await sheet.waitFor({ state: 'hidden' });
+          }
+        }
+      }
+      console.log(key, JSON.stringify(row));
+      await page.close();
+      page = null;
+    }
+  }
+  assert.deepEqual(report.errors, []);
+} catch (error) {
+  if (page) {
+    await page.screenshot({ path: join(out, engine + '-failure.png') });
+    console.error(page.url(), report.cases.at(-1), report.errors);
+  }
+  throw error;
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await writeFile(join(out, engine + '.json'), JSON.stringify(report, null, 2));
+  assert.equal((await exit).code, 0, errors());
+}
