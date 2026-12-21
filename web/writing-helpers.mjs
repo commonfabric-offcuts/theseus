@@ -36,7 +36,7 @@ export function writingState(editor, { active = true, writable = active, note = 
   return {
     readOnly,
     message: barrier || (status ? status(editor) : editor.journalError ? 'Recovery copy unavailable — keep this page open'
-      : editor.conflict ? 'Not saved — another version needs review' : editor.dirty ? 'Not yet saved to AIM' : 'Saved to AIM'),
+      : editor.conflict ? 'Could not save — writing kept on this device' : editor.dirty ? 'Not yet saved to AIM' : 'Saved to AIM'),
     sign: barrier || !status ? '' : sign?.(editor) ?? '',
     sendDisabled: Boolean(!active || (barrier && !imageWork) || editor.adopting || editor.unavailable || editor.authorityRecovery ||
       (editor.sendConflict ?? editor.conflict) ||

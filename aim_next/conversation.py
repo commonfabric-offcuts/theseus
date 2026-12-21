@@ -522,6 +522,8 @@ class Conversation:
             # A post's subjects are written with it, so an ask and its subject never come apart (pipeline.py).
             topic = db.execute("SELECT id,workspace_id FROM topics WHERE id=?", (topic_id,)).fetchone()
             self._record_subjects(db, actor, topic, result["message_id"], subjects)
+            if args.get("ask_wait") and not snapshot["go_ahead"]:
+                self._bind_proposal_choices(db, actor, topic, result["message_id"], subjects)
         if blocks is not None:
             # What an ask holds is written with it, so the ask and the piece or release it holds never come apart (blocking.py).
             result = dict(result, blocks=self._record_blocks(db, result["message_id"], blocks))
@@ -748,7 +750,8 @@ class Conversation:
         # It is neither authored prose nor a take on the Conversation item.
         if run_notice and not (internal_notice and record_only and addressed_only and parent is not None):
             raise ValueError("A cover Run notice must be a generated, addressed-only reply")
-        basis = None if health_recovery or run_notice else reply_passages.validate(self, db, writer, snapshot)
+        basis = None if health_recovery or run_notice else reply_passages.validate(
+            self, db, writer, snapshot, decision_reply=decision_reply)
         intent = self._intent(db, actor, snapshot)
         ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
             snapshot["body"], snapshot["attachments"]) is None

@@ -188,7 +188,6 @@ export class MessageEdit {
     if (cardMembers) this.save.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
     this.save.onclick = () => { beforeSave(this.field); return writing.save(); };
     const feedback = node('div', 'message-edit-feedback');
-    if (this.marks) feedback.append(this.marks.error);
     feedback.append(this.status, this.here, this.retry);
     const actions = node('div', 'message-edit-actions');
     if (cardMembers) {
