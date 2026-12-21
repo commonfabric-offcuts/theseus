@@ -1287,7 +1287,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   let footer = null, askField = null;
   if (!ctx.readOnly) {
     const request = coverRequestLine(doc, cover, ctx);
-    if (request) details.append(remember(request, ['request', coverKey(cover, context)]));
+    if (request) (ctx.pinnedCover ? sheet : details).append(remember(request, ['request', coverKey(cover, context)]));
     if (ctx.privateRoot && coverActions?.privateReply && ctx.rootId) {
       const button = element(doc, 'button', 'cover-answer', 'Reply privately');
       button.type = 'button';

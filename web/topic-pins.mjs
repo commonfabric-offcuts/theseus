@@ -756,7 +756,7 @@ export class TopicPins {
       const sheet = coverSheet(this.doc, cover, {
         viewer: this.bootstrap.actor, topicId: this.topicId, rootId: root.id, nameOf: this.nameOf,
         namer: root.acts?.name?.by, privateRoot: root.whisper === true,
-        readOnly: pin.kind !== 'cover', current,
+        readOnly: pin.kind !== 'cover', pinnedCover: pin.kind === 'cover', current,
       }, card.firstElementChild);
       if (sheet !== card.firstElementChild) card.replaceChildren(sheet);
       nodes.push(card);

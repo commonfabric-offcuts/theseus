@@ -111,8 +111,8 @@ async function exercise(page, sample, control, phone) {
       assert.equal(envelope.expected[isCover ? 'cover_revision' : 'message_revision'], revision);
       await commit(response.json());
       sample.refresh.push({ label, kind, revision });
-      await panel.locator('[data-pending=true]').first().waitFor();
-      await panel.locator('.refresh-request-line').first().waitFor();
+      await panel.locator('[data-pending=true]').first().waitFor({ state: 'attached' });
+      await panel.locator('.refresh-request-line').filter({ hasText: 'asked' }).first().waitFor();
       if (pass === 1) await frame(label + '-waiting');
       if (isCover) {
         const stands = pass === 1 ? 'The footbridge passed inspection.' : 'The west gate is open.';
@@ -129,7 +129,7 @@ async function exercise(page, sample, control, phone) {
         const updated = await api.view('source', { source_ref: { kind: 'message', id: picture } });
         keep_ids.push(updated.attachments.at(-1).id);
       }
-      await panel.locator('[data-pending=true]').first().waitFor({ state: 'hidden' });
+      await panel.locator('[data-pending=true]').first().waitFor({ state: 'detached' });
       if (pass === 1) await frame(label + '-updated');
     }
     await press(panel.locator('.topic-pin-fold'));
