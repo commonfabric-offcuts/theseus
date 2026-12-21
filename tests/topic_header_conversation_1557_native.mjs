@@ -14,6 +14,57 @@ const frames = page => page.evaluate(() => new Promise(resolve => requestAnimati
 await mkdir(out, { recursive: true });
 const browser = await launcher.launch({ executablePath: engine === 'chromium' ? process.env.AIM_CHROME : process.env.AIM_WEBKIT });
 
+// The reader belongs to the team and also participates directly in this topic.
+// Drop an established Live socket, leaving HTTP and the open page intact.
+async function checkPolling(tab, url, control, row) {
+  await tab.addInitScript(() => {
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        if (window.liveDown) throw Error('Live is offline');
+        super(...args);
+        this.addEventListener('message', () => { window.liveSocket = this; }, { once: true });
+      }
+    };
+  });
+  await tab.goto(url);
+  const name = tab.locator('#workspace-name'), link = name.locator('a.workspace-eyebrow-link');
+  await link.waitFor();
+  await tab.waitForFunction(() => window.liveSocket?.readyState === WebSocket.OPEN);
+  await tab.evaluate(() => {
+    window.liveDown = true;
+    window.liveSocket.close();
+  });
+  await tab.waitForFunction(() => window.liveSocket.readyState === WebSocket.CLOSED);
+  row.polling = [];
+  for (const resync of [false, true]) {
+    let gap = false;
+    if (resync) {
+      // Drop the actual change page, so only a rebuild can discover the removal.
+      await tab.route('**/api/view', async route => {
+        const { name, args } = route.request().postDataJSON();
+        if (gap || name !== 'changes' || args.scope?.kind !== 'topic' || !args.cursor) return route.continue();
+        const response = await route.fetch();
+        if (!(await response.json()).items?.some(item => item.resource_kind === 'workspace'))
+          return route.fulfill({ response });
+        gap = true;
+        await route.fulfill({ status: 409, json: { error: { code: 'RESYNC_REQUIRED' } } });
+      });
+    }
+    for (const present of [false, true]) {
+      const receipt = await control({ method: 'wide_membership', present });
+      await link.waitFor({ state: present ? 'visible' : 'detached' });
+      assert.equal(await name.textContent(), 'Research');
+      assert.equal(await name.locator('a').count(), Number(present));
+      if (present) assert.equal(await link.getAttribute('href'), '?conversation=wide');
+      assert.equal(gap, resync);
+      assert.equal(tab.url(), url);
+      assert.ok(await tab.evaluate(() => window.liveDown && window.liveSocket.readyState === WebSocket.CLOSED));
+      row.polling.push({ version: receipt.version, present, resync });
+    }
+  }
+  await tab.close();
+}
+
 async function check(width, look) {
   const phone = width === 390, label = [engine, width, look].join('-');
   const row = { label, before, version: browser.version(), errors: [] };
@@ -156,10 +207,12 @@ async function check(width, look) {
     assert.ok(await page.evaluate(() => !!window.originalLink), 'same document');
     await snap('conversation');
 
+    const memberUrl = origin + '/?topic=wide-topic';
+    if (look === 'black') await checkPolling(await context.newPage(), memberUrl, control, row);
+
     // A member's topic with a failed Ask save must stay put until a successful retry.
     await control({ method: 'asks' });
     const member = await context.newPage();
-    const memberUrl = origin + '/?topic=wide-topic';
     await member.goto(memberUrl);
     await ready(member);
     const memberLink = member.locator('#workspace-name a.workspace-eyebrow-link');

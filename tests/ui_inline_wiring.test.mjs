@@ -5903,6 +5903,25 @@ test('880 confirmed topic precedes the startup join; the existing color read kee
 });
 
 const startup886 = (t, options = {}) => startup880(t, { ...options, prerequisites: true });
+test('1557 team changes and resync recheck Conversation access only for an open ordinary topic', async t => {
+  const s = startup886(t);
+  s.releaseAll(); assert.equal((await s.started).ok, true); await drain();
+  const { f } = s;
+  f.enableFreshness({});
+  const { keys, refreshKeys } = f.fresh.options;
+  const changed = () => keys({ resource_kind: 'workspace', resource_id: 'w1', version: 8 });
+  const header = entries => entries.find(entry => entry.key === 'topic_workspace');
+  assert.equal(header(changed())?.version, 8);
+  assert.equal(header(refreshKeys())?.version, 0);
+  assert.equal(header(keys({ resource_kind: 'topic', resource_id: 't1', version: 9 })), undefined);
+  for (const state of ['here.conversation = true', 'here = null']) {
+    f.runObservation(state);
+    assert.equal(header(changed()), undefined);
+    assert.equal(header(refreshKeys()), undefined);
+    assert.ok(changed().some(entry => entry.key === 'workspace_members'));
+  }
+});
+
 test('886 all independent topic reads start before any answer, after topic and baseline, with unchanged bounds', async t => {
   const s = startup886(t); await drain();
   assert.deepEqual(s.asked.map(x => x.name).sort(), [...s.names].sort());
