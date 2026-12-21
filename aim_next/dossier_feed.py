@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from collections import OrderedDict
+from heapq import nsmallest
+from itertools import islice
 from threading import Lock
 
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
@@ -27,6 +29,8 @@ from .whispers import VISIBLE
 
 PAGE_SIZE = 8
 REPLIES = 2
+ATTENTION_REPLIES = 6
+ATTENTION_PREVIEW_BYTES = 16 * 1024
 OPEN_LIST_SIZE = 40
 _FRONT_PAGES = OrderedDict()
 _FRONT_PAGES_LOCK = Lock()
@@ -443,6 +447,37 @@ def recent_members(db, actor, topic_id, roots):
                     " WHERE m.id<>:root ORDER BY m.seq DESC LIMIT :limit",
                     {"actor": actor, "root": root, "limit": REPLIES + 1}).fetchall()
     return replies
+
+
+def collect_unread_preview(db, actor, topic_id, ancestry, known, preview):
+    """Yield the rows used for counts while retaining a bounded preview for this page."""
+    eligible = dossier_unread_rows(db, actor, topic_id, roots=ancestry)
+    while batch := list(islice(eligible, 64)):
+        candidates = [row for row in batch if row["id"] not in known]
+        ancestry.prefetch(row["id"] for row in candidates)
+        for row in candidates:
+            try:
+                root = ancestry.root(row["id"])
+            except Refusal as error:
+                if error.code != "STACK_CHANGED":
+                    raise
+                continue
+            replies = preview.get(root)
+            if replies is not None:
+                replies.add((row["seq"], row["id"]))
+                if len(replies) > ATTENTION_REPLIES:
+                    replies.remove(max(replies))
+        yield from batch
+
+
+def attention_preview_ids(waiting, unread, known):
+    """Give open Asks priority, then use the remaining slots for the oldest unread replies."""
+    for root, asks in waiting.items():
+        oldest_asks = nsmallest(ATTENTION_REPLIES, {(seq, mid) for seq, mid in asks if mid not in known})
+        shown = {mid for _, mid in oldest_asks}
+        yield from (mid for _, mid in oldest_asks)
+        yield from (mid for _, mid in nsmallest(
+            ATTENTION_REPLIES - len(shown), (row for row in unread[root] if row[1] not in shown)))
 
 
 def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=None):

@@ -289,11 +289,11 @@ def _eligible(db, actor, root):
         """, {"actor": actor, "root": root}).fetchone() is not None
 
 
-def feed_layouts(store, db, actor, topic, roots, preview_ids):
+def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids):
     """Use spare rows in this feed page for complete, eligible dossiers."""
     if not roots or not _has_labels(db):
         return {}
-    remaining = LIMITS["page_max"] - len(preview_ids)
+    remaining = LIMITS["page_max"] - len(preview_ids) - len(attention_ids)
     known = set(preview_ids)
     layouts = {}
     for root in roots:
@@ -305,8 +305,9 @@ def feed_layouts(store, db, actor, topic, roots, preview_ids):
         if not _can_group(projection[1]) or len(members) >= LIMITS["page_max"]:
             continue
         extras = [identity for _, identity in reversed(members) if identity not in known]
-        if len(extras) <= remaining:
-            remaining -= len(extras)
+        new_rows = sum(mid not in attention_ids for mid in extras)
+        if new_rows <= remaining:
+            remaining -= new_rows
             layouts[root] = (extras, projection)
     return layouts
 

@@ -14,6 +14,7 @@ from .wiki_notes import NOTES_PREFIX, visible_notes_quote
 import json
 import uuid
 from collections import Counter
+from itertools import islice
 
 from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, manages_topic, _body, _identifier, _json, _page_size, _prefix, _revision
 from .delivery import _now_ms
@@ -1402,14 +1403,16 @@ class Conversation:
         return result
 
     def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None):
-        from .dossier_feed import PAGE_SIZE, REPLIES, cursor_key, key, page_roots, recent_members
+        from .dossier_feed import (
+            ATTENTION_PREVIEW_BYTES, PAGE_SIZE, REPLIES, attention_preview_ids, collect_unread_preview,
+            cursor_key, key, page_roots, recent_members,
+        )
         from .edit_placement import latest_moved_reply
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(PAGE_SIZE, _page_size(args))
         context = {}
         roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
                                      cursor_key(args.get("through")), context=context, binding=self.binding)
-        counts.update(self._topic_agent_attention(db, actor, topic["id"]))
         counts["knowledge_unread"] = data_subjects.knowledge_unread(db, actor, topic)
         dismissed = data_subjects.answer_dismissals(args)
         if "cursor" not in args and counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
@@ -1423,13 +1426,43 @@ class Conversation:
                 moved = latest_moved_reply(db, actor, root, context)
                 if moved is not None and moved not in preview_ids:
                     preview_ids.append(moved)
-        layouts = (dossier_exchanges.feed_layouts(self, db, actor, topic, members, preview_ids)
+        known = set(preview_ids)
+        preview_waits = dict.fromkeys(members, ())
+        preview_unread = {root: set() for root in members}
+        ancestry = context.setdefault("roots", StackRoots(db, actor))
+        unread_rows = (collect_unread_preview(db, actor, topic["id"], ancestry, known, preview_unread)
+                       if members else None)
+        counts.update(self._topic_agent_attention(db, actor, topic["id"], unread_rows=unread_rows,
+                                                  preview_waits=preview_waits))
+        # Keep the contiguous preview first, then attention rows even when
+        # there is too little room to fit their full exchange layouts.
+        room = LIMITS["page_max"] - len(preview_ids)
+        attention_ids = dict.fromkeys(islice(attention_preview_ids(preview_waits, preview_unread, known), room))
+        layouts = (dossier_exchanges.feed_layouts(self, db, actor, topic, members, preview_ids, attention_ids)
                    if self._actor_kind(db, actor) == "human" else {})
-        expanded_ids = preview_ids + [mid for extras, _ in layouts.values() for mid in extras]
+        expanded_ids = preview_ids + list(attention_ids) + [
+            mid for extras, _ in layouts.values() for mid in extras if mid not in attention_ids
+        ]
         answer = self._view_topic_messages(db, actor, {"topic_id": topic["id"]}, dossier_preview_ids=expanded_ids,
                                            dossier_context=context, dossier_layouts=layouts, opening_budget=opening_budget)
-        handed = {item["id"] for item in answer["items"]}
-        partial = {mid for extras, _ in layouts.values() if not handed.issuperset(extras) for mid in extras}
+        handed = {item["id"]: item for item in answer["items"]}
+        complete_extras, partial = set(), set()
+        for extras, _ in layouts.values():
+            if all(mid in handed for mid in extras):
+                complete_extras.update(extras)
+            else:
+                partial.update(mid for mid in extras if mid not in attention_ids)
+        attention_bytes = Counter()
+        for mid in attention_ids:
+            item = handed.get(mid)
+            if item is not None and mid not in complete_extras:
+                item.pop("dossier_layout_extra", None)
+                root = item["stack_position"]["root_id"]
+                size = _json_bytes(plain(item)) + 1
+                if attention_bytes[root] + size > ATTENTION_PREVIEW_BYTES:
+                    partial.add(mid)
+                else:
+                    attention_bytes[root] += size
         if partial:
             answer["items"] = [item for item in answer["items"] if item["id"] not in partial]
         dossiers = []
@@ -1441,7 +1474,7 @@ class Conversation:
             shown = [row["seq"] for row in replies[:REPLIES] if row["id"] in handed]
             earlier = None
             complete = (root in layouts and len(shown) == min(REPLIES, len(replies)) and
-                        handed.issuperset(layouts[root][0]))
+                        all(mid in handed for mid in layouts[root][0]))
             if not complete and len(shown) < len(replies):
                 earlier = min(shown) if shown else replies[0]["seq"] + 1
             dossiers.append({"root_id": root, "message_cursor": earlier})

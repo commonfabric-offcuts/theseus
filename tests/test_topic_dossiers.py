@@ -5,7 +5,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from aim_next.contract import Refusal
+from aim_next.contract import LIMITS, Refusal, _json
 from aim_next.dossier_feed import _archived, recent_members
 from aim_next.stacks import StackRoots
 from aim_next.store import _connect
@@ -218,6 +218,110 @@ class TopicDossiersCase(StackCase):
             "topic_id": "t1", "dossier_id": newest, "cursor": page["dossiers"][0]["message_cursor"], "limit": 5})
         self.assertEqual([row["id"] for row in older_replies["items"]], replies[-7:-2])
         self.assertIsNotNone(older_replies["next_cursor"])
+
+    def test_opening_projects_unread_and_read_waiting_replies_without_skipping_pages(self):
+        root = self.post("Folded dossier", actor="owner")
+        waiting = self.post("Still need your decision?", reply_to=root, addressees=["owner"], intent="ask")
+        closed = self.post("Withdrawn decision", reply_to=root, addressees=["owner"], intent="ask")
+        last_read = self.sql("SELECT seq FROM messages WHERE id=?", (closed,))[0][0]
+        self.committed(self.command("topic.read_through", {"seq": last_read}, {"topic_id": "t1"}))
+        self.committed(self.command("message.withdraw", target={"message_id": closed}, actor="agent-a"))
+        unread = self.post("Unread update", reply_to=root, addressees=["owner"], intent="tell")
+        hidden = self.post("Private reply to another reader", reply_to=root, addressees=["agent-b"], whisper=True)
+        fillers = [self.post("Intervening reply %s" % n, actor="owner", reply_to=root) for n in range(4)]
+
+        opening = self.store.view("owner", "topic_opening", {"topic_id": "t1", "limit": 1})
+        self.assertNotIn("error", opening, opening)
+        page = opening["feed"]
+        cards = {row["id"]: row for row in page["items"]}
+        self.assertEqual(list(cards), [root, waiting, unread] + fillers[-2:])
+        self.assertFalse(cards[waiting]["unread"])
+        self.assertIn("owner", cards[waiting]["question"]["waiting_on"])
+        self.assertTrue(cards[unread]["unread"])
+        self.assertNotIn(hidden, cards)
+        self.assertEqual(page["counts"]["unread_by_author"], {"agent-a": 1})
+
+        cursor = page["dossiers"][0]["message_cursor"]
+        self.assertEqual(cursor, cards[fillers[-2]]["seq"])
+        earlier_ids = []
+        while cursor is not None:
+            earlier = self.store.view("owner", "topic_messages", {
+                "topic_id": "t1", "dossier_id": root, "cursor": cursor, "limit": 2,
+            })
+            self.assertNotIn("error", earlier, earlier)
+            earlier_ids.extend(row["id"] for row in earlier["items"])
+            cursor = earlier["next_cursor"]
+        self.assertCountEqual(earlier_ids, [waiting, closed, unread] + fillers[:-2])
+        self.assertEqual(set(cards) | set(earlier_ids), {root, waiting, closed, unread, *fillers})
+        self.assertEqual(self.store.view("outsider", "topic_opening", {"topic_id": "t1"})["error"]["code"],
+                         "FORBIDDEN")
+
+    def test_unread_preview_follows_join_and_move_to_its_current_root(self):
+        root = self.post("Current dossier", actor="owner")
+        joined = self.post("Older root now joined", addressees=["owner"], intent="tell")
+        self.committed(self.join(joined, root))
+        self.post("Newer reply", actor="owner", reply_to=root)
+        self.post("Newest reply", actor="owner", reply_to=root)
+        self.assertIn(joined, [row["id"] for row in self.page(limit=1)["items"]])
+
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": "moved-topic", "title": "Destination",
+            "participants": [], "body": "", "attachments": [],
+        }, {"opening_id": "destination"}, {"opening_revision": 0}))
+        self.committed(self.command("opening.publish", target={"opening_id": "destination"},
+                                    expected={"opening_revision": 1}))
+        self.committed(self.command("stack.move", {"topic_id": "moved-topic"}, {"message_id": root},
+                                    {"source_topic_id": "t1", "move_revision": 0}))
+        feed = self.store.view("owner", "topic_dossiers", {"topic_id": "moved-topic"})
+        self.assertNotIn("error", feed, feed)
+        row = next(row for row in feed["items"] if row["id"] == joined)
+        self.assertTrue(row["unread"])
+        self.assertEqual(row["stack_position"]["root_id"], root)
+        self.assertNotIn(joined, [row["id"] for row in self.page()["items"]])
+
+    def test_attention_previews_fit_the_row_and_opening_budgets(self):
+        root = self.post("Long dossier", actor="owner")
+        unread = [self.post("Unread %d " % n + "é" * 650, reply_to=root, addressees=["owner"], intent="tell")
+                  for n in range(16)]
+        recent = [self.post("Recent reply", actor="owner", reply_to=root) for _ in range(2)]
+        page = self.page(limit=1)
+        self.assertEqual([row["id"] for row in page["items"]], [root, *unread[:6], *recent])
+        self.assertEqual(page["counts"]["unread_by_author"], {"agent-a": len(unread)})
+        with patch("aim_next.dossier_feed.ATTENTION_PREVIEW_BYTES", 5000):
+            limited = self.page(limit=1)
+            ids = [row["id"] for row in limited["items"]]
+            self.assertLess(len(ids), len(page["items"]))
+            self.assertEqual(ids[-2:], recent)
+            self.assertEqual(limited["dossiers"], page["dossiers"])
+
+        with patch.dict(LIMITS, summary_utf8_bytes=16000):
+            opening = self.store.view("owner", "topic_opening", {"topic_id": "t1", "limit": 1})
+            self.assertNotIn("error", opening, opening)
+            self.assertLessEqual(len(_json(opening).encode("utf-8")), LIMITS["summary_utf8_bytes"])
+        trimmed = opening["feed"]
+        ids = [row["id"] for row in trimmed["items"]]
+        self.assertLess(len(ids), len(page["items"]))
+        self.assertEqual(ids[0], root)
+        self.assertEqual(ids[-2:], recent)
+        self.assertEqual(trimmed["dossiers"], page["dossiers"])
+
+    def test_waiting_preview_survives_a_truncated_exchange_layout(self):
+        root = self.post("Labelled dossier", actor="owner")
+        waiting = self.post("Old decision?", reply_to=root, addressees=["owner"], intent="ask", exchange="Decision")
+        last_read = self.sql("SELECT seq FROM messages WHERE id=?", (waiting,))[0][0]
+        self.committed(self.command("topic.read_through", {"seq": last_read}, {"topic_id": "t1"}))
+        for index in range(12):
+            self.post("Older receipt %d " % index + "é" * 600, actor="owner", reply_to=root, exchange="Receipts")
+        recent = [self.post("Brief update", actor="owner", reply_to=root, exchange="Receipts") for _ in range(2)]
+
+        complete = self.page(limit=1)
+        self.assertIsNone(complete["dossiers"][0]["message_cursor"])
+        with patch.dict(LIMITS, summary_utf8_bytes=16000):
+            partial = self.page(limit=1)
+        cards = {row["id"]: row for row in partial["items"]}
+        self.assertEqual(list(cards), [root, waiting, *recent])
+        self.assertNotIn("dossier_layout_extra", cards[waiting])
+        self.assertEqual(partial["dossiers"][0]["message_cursor"], cards[recent[0]]["seq"])
 
     def test_recent_reply_fallback_seeks_members_even_with_unrelated_history(self):
         history = self.post("Independent history", actor="owner")
