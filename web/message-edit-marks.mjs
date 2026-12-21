@@ -30,9 +30,12 @@ export function markTools({field, tools, node, control, mac, errorId = 'card-lin
   error.id = errorId;
   address.setAttribute('aria-describedby', error.id);
   error.setAttribute('role', 'alert');
-  // WebKit can blur to the card before dispatching a button's click.
+  // Keep focus on the address until the click submits. WebKit also
+  // dispatches this mouse event for a tap on the link bar.
   apply.onmousedown = cancel.onmousedown = event => event.preventDefault();
-  form.append(address, apply, cancel);
+  const input = node('div', 'message-edit-link-field');
+  input.append(address, error);
+  form.append(input, apply, cancel);
   function clearError() {
     error.textContent = '';
     address.removeAttribute('aria-invalid');
@@ -60,6 +63,9 @@ export function markTools({field, tools, node, control, mac, errorId = 'card-lin
     if (event.key === 'Escape' || commandLetter(event, 'k', mac)) {
       event.preventDefault();
       close(true);
+    } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      form.requestSubmit();
     }
     event.stopPropagation();
   };
@@ -83,7 +89,7 @@ export function markTools({field, tools, node, control, mac, errorId = 'card-lin
     const edit = toggleMark(pending.body, pending.range, 'link', address.value);
     if (!edit) {
       address.setAttribute('aria-invalid', 'true');
-      error.textContent = 'Enter a valid link address.';
+      error.textContent = 'Enter a valid URL.';
       address.focus();
       return;
     }
@@ -163,7 +169,7 @@ export function markTools({field, tools, node, control, mac, errorId = 'card-lin
     if (command) run(command);
   });
   for (const type of ['select', 'compositionstart', 'compositionend']) field.addEventListener(type, paint);
-  return {form, error, paint, dispose: () => close(false)};
+  return {form, paint, dispose: () => close(false)};
 }
 
 // The card and Notebook use the same commands and selection semantics.
@@ -203,6 +209,7 @@ export class RenderedTools {
       ['checklist', 'Checklist', '☐'], ['quote', 'Quote', '❝'],
     ].map(([act, name, mark]) => tool(blocks, act, name, node('span', 'message-edit-block-mark', mark),
       () => field.toggleBlock(act)));
+    this.blockTools.push(tool(blocks, 'table', 'Table', node('span', 'message-edit-block-mark', '▦'), field.insertTable));
   }
 }
 

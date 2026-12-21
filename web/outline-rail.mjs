@@ -364,6 +364,7 @@ export class OutlineRail {
     this.handover?.close();
     this.handover = null;
     this.folderDrag?.clear();
+    this.single?.cancelGestures();
     this.folderSelection?.begin();
     this.host.hidden = !feed || !this.started;
     this.dossiers.begin();
@@ -1428,7 +1429,7 @@ export class OutlineRail {
     if (row.level === 1) {
       // Only outcomes the reader is on can be placed: one shown only because it is being read stands where it is.
       if (row.outcome.item.provisional) { this.tree.say('Only the outcomes you are on can be moved'); return; }
-      const placeable = [...this.list.children].filter(li => !this.outcomes.get(li.dataset.workspaceId)?.item.provisional);
+      const placeable = this.placeableOutcomes();
       scope = scopeOf(null);
       shown = placeable.map(li => li.dataset.workspaceId);
       visible = new Set(placeable.filter(li => !li.hidden).map(li => li.dataset.workspaceId));
@@ -1475,10 +1476,16 @@ export class OutlineRail {
     if (!row || !this.handles) { this.tree.say('Open this topic in the outline to move it.'); return false; }
     this.reorder(row, delta); return true;
   }
+  placeableOutcomes() {
+    return [...this.list.children].filter(li => !this.outcomes.get(li.dataset.workspaceId)?.item.provisional);
+  }
+  // A null parent denotes the outcome list. As with arrow moves, reorder
+  // only the visible subset and leave filtered outcomes in their slots.
   async reorderDrop(outcome, group, ids, anchor, beforeAnchor, level = null) {
     const selection = this.folderSelection, handles = this.handles;
     if (!selection?.admits(handles)) return;
-    const scope = level?.scope ?? scopeOf(outcome.id), order = book.entry(scope);
+    const root = outcome === null;
+    const scope = level?.scope ?? scopeOf(root ? null : outcome.id), order = book.entry(scope);
     if (order.sending) { this.tree.say('Wait for the current order to save.'); return; }
     const identity = selection.identity;
     const confirm = envelope => selection.confirmOrder(envelope, identity);
@@ -1488,11 +1495,15 @@ export class OutlineRail {
     if (kept.length !== ids.length || at < 0) return;
     rest.splice(at + Number(!beforeAnchor), 0, ...kept);
     if (rest.every((id, index) => id === group[index])) return;
-    const loaded = level ? [...level.rows.keys()] :
+    const loaded = root ? this.placeableOutcomes().map(li => li.dataset.workspaceId) : level ? [...level.rows.keys()] :
       [...new Set([...outcome.own.querySelectorAll('a[data-topic-id]')].map(link => link.dataset.topicId))];
     const groupIds = new Set(group);
+    if (root) {
+      const current = loaded.filter(id => groupIds.has(id));
+      if (current.length !== group.length || current.some((id, i) => id !== group[i])) return;
+    }
     let next = 0;
-    const before = level ? loaded : arrangeItems(loaded.map(id => ({ id })), previous).map(({ id }) => id);
+    const before = root || level ? loaded : arrangeItems(loaded.map(id => ({ id })), previous).map(({ id }) => id);
     const shown = before.map(id => groupIds.has(id) ? rest[next++] : id);
     const written = toSave(previous, shown);
     let consumed = false;
@@ -1531,8 +1542,8 @@ export class OutlineRail {
       return;
     }
     if (order.revision !== revision || !action.matches(order.ids)) return;
-    if (this.handles === handles) selection.clear();
-    const words = level && kept[0].startsWith('folder:') ? 'Reordered folder'
+    if (!root && this.handles === handles) selection.clear();
+    const words = root ? 'Reordered outcome' : level && kept[0].startsWith('folder:') ? 'Reordered folder'
       : kept.length === 1 ? 'Reordered 1 topic' : `Reordered ${kept.length} topics`;
     selection.offerUndo(words, undoDrop, { preserveFocus: true });
   }
@@ -1840,13 +1851,26 @@ export class OutlineRail {
   async reloadTopicPlacements(outcome, receipt) {
     const cards = this.cardRail?.pages.workspaceId === outcome.id ? this.cardRail : null;
     const rails = [outcome.rail, cards, ...Array.from(outcome.folders.rows.values(), row => row.rail)];
+    const restored = [];
+    // A topic can return via Undo, a second move or a new alias.
+    // Reverse the changes to detect arrivals with the same membership rule.
+    const reversed = receipt?.changes.map(({ topic_id, before, after }) =>
+      ({ topic_id, before: after, after: before }));
     if (receipt?.workspace_id === outcome.id) for (const rail of rails) {
       if (!rail || !rail.pages.folderId && (!rail.rootScope || rail.pages.outlineScope === 'flat')) continue;
       const scope = rail.pages.folderId;
       rail.removePlacements(receipt.changes.filter(change => leavesPlacement(change, receipt.dest, scope))
         .map(change => change.topic_id));
+      const ids = reversed.filter(change => leavesPlacement(change, receipt.dest, scope)).map(change => change.topic_id);
+      if (!ids.length) continue;
+      rail.restorePlacements(ids);
+      // The root and cards already reload below. An open receiving folder
+      // needs the same explicit read even if a background refresh is busy.
+      const row = scope && outcome.folders.rows.get(scope);
+      if (row && !row.body.hidden && !row.box.closest('[hidden]') && this.isOpen(outcome.id))
+        restored.push(rail.load(false, true));
     }
-    await Promise.all([outcome.rail?.load(false, true), cards?.load(false, true)]);
+    await Promise.all([outcome.rail?.load(false, true), cards?.load(false, true), ...restored]);
     this.refreshFolders(outcome, true);
   }
   refreshFolders(outcome, asked = false) {

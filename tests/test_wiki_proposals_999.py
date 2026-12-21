@@ -160,7 +160,7 @@ class WikiProposalsCase(ReaderCase):
 
     def test_recorded_page_does_not_take_the_research_home_position(self):
         wiki = self.committed(self.command("wiki.create", {
-            "name": "Research", "purpose": "learns", "keeper_id": "agent-a",
+            "name": "Research", "purpose": "learns", "keeper_id": "agent-a", "approve_first": True,
         }, {"topic_id": "t1"}))["wiki_id"]
         fact = self.committed(self.propose(wiki=wiki, placement=self.named_page("Field Observations", kind="home")))["fact_id"]
         page, = self.committed(self.command("knowledge.record_proposed", {

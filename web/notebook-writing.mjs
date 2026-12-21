@@ -109,7 +109,9 @@ export class NotebookWriting {
     }
     // A kept operation can change the page. Its replay must be followed by a fresh read.
     const mayReuse = !this.actionPending && !this.deleteUndo?.undoRequested && !this.pending;
-    await beforeRetry(this);
+    // An Undo owner can decline a superseded journal before this opening
+    // replays, refreshes or writes anything belonging to the newer action.
+    if (await beforeRetry(this) === false) return;
     if (this.actionPending) await this.retryAction();
     if (this.deleteUndo?.undoRequested) await this.finishDeleteUndo();
     if (this.pending) await this.flush();

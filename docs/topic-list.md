@@ -389,7 +389,8 @@ message, otherwise `{id, revision, author_id, author_kind, sent_ms, opening,
 truncated, withheld, removed}` (960). This is the public summary's latest
 message at its current revision; a newer whisper never replaces it. `opening`
 is at most 180 Unicode code points, without quote lines, reply prefaces,
-image Markdown or prose formatting. `truncated` says more prose remains.
+image Markdown or prose formatting. Table cells appear as spaced words and
+separator rows are omitted. `truncated` says more prose remains.
 An image-only message keeps its identity and an empty opening. A retraction
 keeps identity/time with `removed: true` and no opening; an unsend falls back
 to the surviving public message. An agent's held preview has no words and

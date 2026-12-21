@@ -467,11 +467,14 @@ answer changes the exchange's state or label. New replies join the same block
 in send order. An exchange that settles stays open until the dossier closes
 and reopens. Fold all and Open all change the visit alone.
 
-## Personal pins in a topic
+## Personal pins in a topic or Conversation
 
 A signed-in person can pin a dossier, its cover, an opening card or reply,
-a picture, or a Notebook page to the top of a topic. Each reader has a
-separate list. Changes leave stars, feed order and other readers’ pins alone.
+a picture, or a Notebook page to the top of a topic or an outcome’s
+Conversation. Each reader has a separate list for each feed. Pinning and
+unpinning leave stars, feed order, unread counts and other readers’ pins
+alone. They never answer a Conversation item or change who can answer it,
+so the New count stays the same.
 
 `topic_pin.set` takes the current authority, `args {kind, pinned}` and a
 target chosen by kind. The result repeats the target, kind and pinned
@@ -496,9 +499,12 @@ pin and keeps its slot until restore. Inaccessible whispers disappear.
 `id` is the Notebook item ID. Other pins use the message ID. A picture
 also keeps `attachment_id` so two pictures on one message pin independently.
 
+Unnamed dossiers and covers use the first readable line of the opening card
+as their title. A table line uses the words from its cells.
+
 - Local dossier, cover and message rows include `root_id`, `title`, `dimmed`
   and `unread`. An opening card, its dossier and its cover can be pinned
-  independently on the same ID. Message rows use the card’s own excerpt as
+  independently on the same ID. Message rows use the card’s first readable line as
   the title and give `author_id`, `author_name` and `replies`. Their reply
   and unread counts include only visible descendants.
 - Local pictures give `root_id`, filename as `title`, `mime_type` and the

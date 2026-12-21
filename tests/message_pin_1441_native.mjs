@@ -127,7 +127,7 @@ try {
       await attachment.locator(`[data-pin-message="${map}"]`).waitFor();
       row.attachmentLinks = await attachment.locator('a').allTextContents();
       await screenshot('attachment');
-      await press(buttons.nth(1));
+      await press(attachment.locator('.topic-pin-fold'));
       const link = panel.getByRole('link', { name: '2 replies · Open in topic ›', exact: true });
       assert.deepEqual(row.states, ['Open in topic ›', '1 reply · Open in topic ›', '2 replies · Open in topic ›']
         .map((words, count) => ({ count, unread: count, cards: [message], links: [words], earlier: 0 })));
