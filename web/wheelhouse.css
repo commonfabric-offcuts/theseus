@@ -359,6 +359,43 @@
 #feed-wheelhouse:empty,
 body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden], [data-notices-page], [data-single-dossier-view]))) #feed-wheelhouse { display: none; }
 
+.wheelhouse .wh-depth {
+  flex: none;
+  padding: 0;
+  height: 36px;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  line-height: 1.4;
+  font-family: inherit;
+  font-size: .75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.wh-dive { white-space: nowrap; }
+.wh-topic .wh-depth { height: 28px; font-size: .6875rem; }
+.wheelhouse .wh-depth:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.wh-summary .wh-byline:has(.wh-dive) { display: flex; align-items: center; gap: .25rem; }
+.wh-byline:has(.wh-dive) :is(.wh-writer-name, time) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wh-byline:has(.wh-dive) time { flex-shrink: 0; }
+.wh-byline:has(.wh-dive) .wh-update { margin-inline-start: 0; }
+@media (max-width: 760px), (pointer: coarse) {
+  .wheelhouse .wh-depth, .wh-top:has(.wh-depth) :is(.wh-heartbeat, .wh-update) { min-height: 44px; }
+  .wh-top:has(.wh-depth) :is(.wh-heartbeat, .wh-update) { min-width: 44px; }
+}
+@container (max-width: 360px) {
+  .wh-first:has(.wh-dive) { font-size: .6875rem; column-gap: .1875rem; }
+  .wh-byline:has(.wh-dive) { column-gap: .1875rem; }
+  .wh-top:has(.wh-depth) { gap: .375rem; }
+  .wh-top:has(.wh-depth) .wh-mark { letter-spacing: .04em; gap: .3rem; }
+  .wh-top:has(.wh-depth) .wh-cadence-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 30%; }
+}
+@container (max-width: 330px) {
+  .wh-byline:has(.wh-dive) time { flex-shrink: 1; }
+}
+
 /* Topic summaries share the question controls with the outcome card. */
 .wheelhouse.wh-topic {
   padding: 1rem 0;

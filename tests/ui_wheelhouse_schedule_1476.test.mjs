@@ -36,7 +36,7 @@ for (const [cadence, label] of [['hand', 'By hand'], ['after_activity', 'After a
       assert.ok(chip, line.text);
       assert.equal(chip.getAttribute('aria-label'), 'Summary updates · ' + label);
       assert.equal(chip.querySelector('.wh-heartbeat-label').text, label);
-      assert.deepEqual(line.children.slice(-3), [line.querySelector('.wh-update'), ' · ', chip]);
+      assert.deepEqual(line.children.slice(-4), [line.querySelector('.wh-update'), ' · ', chip, line.querySelector('.wh-dive')]);
       const reader = await render({ cadence, written, canChange: false });
       assert.equal(reader.querySelector('.wh-heartbeat'), null);
       assert.equal(reader.querySelector('span.wh-cadence-label').text, label);
@@ -48,9 +48,11 @@ for (const [cadence, label] of [['hand', 'By hand'], ['after_activity', 'After a
 test('read-only summaries omit both controls and missing schedules leave no separator', async () => {
   for (const written of [false, true]) {
     const archived = await render({ cadence: 'hand', readOnly: true, written });
-    assert.equal(archived.querySelector('button, .wh-cadence-label'), null);
+    assert.equal(archived.querySelector('.wh-heartbeat, .wh-update, .wh-cadence-label'), null);
+    assert.ok(archived.querySelector('button.wh-depth'));
     assert.doesNotMatch(archived.text, /By hand|·\s*$/);
     const noSchedule = await render({ written });
-    assert.equal(noSchedule.children.at(-1), noSchedule.querySelector('.wh-update'));
+    assert.equal(noSchedule.children.at(-2), noSchedule.querySelector('.wh-update'));
+    assert.equal(noSchedule.children.at(-1).text, ' · Dive deeper ›');
   }
 });

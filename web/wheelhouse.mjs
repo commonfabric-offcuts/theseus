@@ -4,6 +4,7 @@ import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { forYouWords } from './for-you-row.mjs';
+import { foldInMotion } from './fold-motion.mjs';
 import { splitInlineSentence } from './message-format.mjs';
 import { topicQuestion } from './wheelhouse-question.mjs';
 import { glyph } from './glyphs.mjs';
@@ -14,7 +15,7 @@ import { mayAnswer, reactionsOf } from './reactions.mjs';
 import { groupCounts, WORD } from './targets-words.mjs';
 import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
-import { dossierMap, movingList, recentWork, topicTiles } from './wheelhouse-map.mjs';
+import { dossierMap, dossierTiles, movingList, recentWork, topicTiles } from './wheelhouse-map.mjs';
 import { pair, samePin } from './upload-state.mjs';
 import { activityChart, activityPlot } from './wheelhouse-activity.mjs';
 import { heartbeatControl, nextUpdate } from './wheelhouse-heartbeat.mjs';
@@ -135,11 +136,13 @@ export async function readTopicSummary(options) {
   const data = await readWheelhouse({ ...options, compact: true });
   if (!data || !options.current()) return null;
   const { topicId, read, current } = options;
-  const messages = await askMessages(data.asks ?? [], topicId, read, current);
+  const messages = options.workspaceId ? await outcomeMessages(data.asks ?? [], read, current)
+    : await askMessages(data.asks ?? [], topicId, read, current);
   if (!current()) return null;
   const asks = (data.asks ?? []).filter(ask => {
     if (ask.withheld) return true;
     const item = messages.get(ask.message_id);
+    if (options.workspaceId && item?.topic_id !== ask.topic_id) return false;
     const question = item && questionOf(item);
     return question?.state === 'waiting' && question.waiting_on?.includes(options.viewer);
   });
@@ -163,11 +166,28 @@ function updateButton(doc, node, data, context) {
   return button;
 }
 
+function depthButton(node, context) {
+  const { rich } = context;
+  const button = node('button', 'wh-depth', rich ? 'Lighter ‹' : 'Dive deeper ›');
+  button.type = 'button';
+  button.dataset.whFocus = 'depth';
+  button.setAttribute('aria-expanded', String(rich));
+  button.setAttribute('aria-label', rich ? 'Lighter: show the summary here' : 'Dive deeper: open the full Wheelhouse here');
+  button.onclick = () => {
+    if (!button.isConnected || !context.current()) return;
+    // WebKit can leave focus on the previous field after a tap. Establish
+    // the opener now, then respect any later move while the read is pending.
+    button.focus({ preventScroll: true });
+    context.changeDepth(button);
+  };
+  return button;
+}
+
 function topicHeader(doc, node, card, data, context) {
   const { pulse, heartbeat } = data;
   const line = node('div', pulse ? 'wh-byline' : 'wh-first');
-  if (pulse) line.append(context.nameOf(pulse.writer_id), ' · ', timeNode(pulse.written_ms, doc));
-  else line.append(node('span', '', 'No summary of this topic yet'));
+  if (pulse) line.append(node('span', 'wh-writer-name', context.nameOf(pulse.writer_id)), ' · ', timeNode(pulse.written_ms, doc));
+  else line.append(node('span', '', context.workspaceId ? 'No summary of this outcome yet' : 'No summary of this topic yet'));
   if (!context.readOnly) {
     const update = updateButton(doc, node, data, context);
     if (!pulse) {
@@ -179,6 +199,11 @@ function topicHeader(doc, node, card, data, context) {
       line.append(' · ');
       context.menu = heartbeatControl(node, doc, line, heartbeat, context);
     }
+  }
+  if (context.visit.feed) {
+    const group = node('span', 'wh-dive', ' · ');
+    group.append(depthButton(node, context));
+    line.append(group);
   }
   if (!pulse) {
     card.append(line);
@@ -222,11 +247,12 @@ function cardFor(doc, data, context) {
     el.textContent = words;
     return el;
   };
+  const { rich } = context;
   const card = node('article', 'wheelhouse');
-  card.setAttribute('aria-label', workspaceId ? 'Wheelhouse' : 'Topic summary');
+  card.setAttribute('aria-label', rich ? 'Wheelhouse' : workspaceId ? 'Outcome summary' : 'Topic summary');
   const openCount = node('span', 'wh-open-count');
   let active;
-  if (!workspaceId) {
+  if (!rich) {
     card.classList.add('wh-topic');
     topicHeader(doc, node, card, data, context);
   } else {
@@ -236,13 +262,15 @@ function cardFor(doc, data, context) {
       if (data.heartbeat) context.menu = heartbeatControl(node, doc, top, data.heartbeat, context);
       top.append(updateButton(doc, node, data, context));
     }
+    if (context.visit.feed) top.append(depthButton(node, context));
     card.append(top);
     if (!pulse) {
       card.append(node('div', 'wh-empty', firstSummaryWords(data)));
       return { card };
     }
-    active = participants.filter(person => data.topicMap.workers.has(person.actor_id) &&
-      person.active !== false && person.enabled !== false && !person.seat_ended);
+    active = workspaceId ? participants.filter(person => data.topicMap.workers.has(person.actor_id) &&
+      person.active !== false && person.enabled !== false && !person.seat_ended)
+      : workers(context.topic, participants, activity.end_ms);
     const byline = node('div', 'wh-byline');
     byline.append('Written by ', node('strong', '', nameOf(pulse.writer_id)), ' at ', timeNode(pulse.written_ms, doc), openCount);
     card.append(node('h3', 'wh-headline', pulse.headline), byline);
@@ -295,14 +323,14 @@ function cardFor(doc, data, context) {
     const prompt = choice?.text || (original && wait.text);
     const entry = node('div', 'wh-wait');
     entry.dataset.ask = ask.message_id;
-    const description = waitingQuestion(doc, ask, prompt, item?.revision, !workspaceId);
+    const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId);
     const plainWords = description.textContent;
     const detail = node('div', 'wh-detail');
     detail.append(nameOf(ask.by));
     if (Number.isSafeInteger(ask.since_ms)) detail.append(' · ', timeNode(ask.since_ms, doc));
-    if (workspaceId) {
+    if (workspaceId || rich) {
       detail.prepend('asked by ');
-      labels.push(titles => {
+      if (workspaceId && rich) labels.push(titles => {
         const from = titles.get(ask.topic_id);
         if (from && from !== plainWords) detail.prepend(from, ' · ');
       });
@@ -329,9 +357,10 @@ function cardFor(doc, data, context) {
       }
     }
     if (answers) answers.setAttribute('aria-label', plainWords);
-    if (workspaceId) {
+    if (workspaceId || rich) {
       if (root) actions.append(answers ?? link(root, 'Open', 'wh-open', destination));
-      entry.append(face(ask.by), description, actions);
+      if (rich) entry.append(face(ask.by));
+      entry.append(description, actions);
     } else {
       if (answers) actions.append(answers);
       topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context });
@@ -340,7 +369,7 @@ function cardFor(doc, data, context) {
       button.dataset.whFocus = JSON.stringify([ask.message_id, item?.revision, button.dataset.option, button.dataset.answer, button.className]);
     waits.append(entry);
   }
-  if (!workspaceId) {
+  if (!rich) {
     const count = waits.childElementCount;
     const status = node('h4', 'wh-status', count ? count + (count === 1 ? ' question for you' : ' questions for you') : 'All clear');
     if (!count) {
@@ -351,6 +380,7 @@ function cardFor(doc, data, context) {
     }
     card.append(status);
     if (count) card.append(waits);
+    if (workspaceId) return { card };
     const section = node('section', 'wh-moving');
     const paint = movingList(section, { node, link, current, openDock: context.openDock,
       more: context.mapOpener, visit: context.visit, expand: context.feedRows, failed: context.status });
@@ -372,7 +402,7 @@ function cardFor(doc, data, context) {
         card.append(row);
         continue;
       }
-      const row = link(step.root_id, '', 'wh-step', topicTarget(step.topic_id, step.root_id));
+      const row = link(step.root_id, '', 'wh-step', topicTarget(topicId ?? step.topic_id, step.root_id));
       // The same dossier can also appear in Log. Restore the exact link.
       row.dataset.whFocus = 'course:' + step.root_id;
       const text = node('span', 'wh-step-words');
@@ -391,11 +421,11 @@ function cardFor(doc, data, context) {
   if (pulse.moves.length) {
     card.append(node('h4', 'wh-label', 'Log · latest moves'));
     for (const move of pulse.moves.slice(0, 3)) {
-      const row = link(move.root_id, '', 'wh-move', topicTarget(move.topic_id, move.root_id));
+      const row = link(move.root_id, '', 'wh-move', topicTarget(topicId ?? move.topic_id, move.root_id));
       row.dataset.whFocus = move.root_id;
       const text = node('span', 'wh-move-words');
       text.append(move.words);
-      labels.push(titles => {
+      if (workspaceId) labels.push(titles => {
         const name = titles.get(move.topic_id);
         if (name && !move.words.startsWith(name)) text.prepend(node('strong', '', name), ' · ');
       });
@@ -403,15 +433,22 @@ function cardFor(doc, data, context) {
       card.append(row);
     }
   }
-  const section = node('section', 'wh-dossiers');
-  const paintMap = dossierMap(section, { node, link, current, openCount, openDock: context.openDock,
-    more: context.mapOpener, topics: true, details: data.tiles, asOf: activity.end_ms });
-  const updateMap = list => {
-    for (const label of labels.splice(0)) label(list.titles);
-    paintMap(list);
-  };
-  updateMap(data.topicMap);
-  card.append(section);
+  let updateMap;
+  if (workspaceId) {
+    const section = node('section', 'wh-dossiers');
+    const paintMap = dossierMap(section, { node, link, current, openCount, openDock: context.openDock,
+      more: context.mapOpener, topics: true, details: data.tiles, asOf: activity.end_ms });
+    for (const label of labels) label(data.topicMap.titles);
+    paintMap(data.topicMap);
+    card.append(section);
+  } else {
+    updateMap = list => {
+      // A bounded Moving page counts the quiet dossiers separately.
+      const total = Array.isArray(list) ? dossierTiles(list).total : list.total + list.more;
+      openCount.textContent = ' · ' + total + ' open dossier' + (total === 1 ? '' : 's');
+    };
+    updateMap(rows);
+  }
   const people = node('div', 'wh-people');
   if (active.length) people.append(node('span', 'wh-label', 'At work'));
   for (const person of active) {
@@ -457,7 +494,7 @@ export class TopicWheelhouse {
   // pulse. Refill only the Feed list and coalesce changes during a read.
   feedRowsChanged() {
     const visit = this.visit;
-    if (!visit?.feed) return;
+    if (!visit?.feed || this.options.workspaceId) return;
     visit.rowVersion = (visit.rowVersion ?? 0) + 1;
     if (visit.filling) visit.rowsDirty = true;
     if (visit.rowTimer) return;
@@ -518,7 +555,14 @@ export class TopicWheelhouse {
     this.clear();
     let looked;
     try { looked = Number(localStorage.getItem(this.key)); } catch {}
-    this.visit = { host, looked, feed, opening, showAll: false, disclosures: new Map(), fallback: [...host.childNodes] };
+    let rich = Boolean(this.options.workspaceId);
+    if (feed) {
+      try {
+        const depth = localStorage.getItem(this.key + '-depth');
+        if (depth === 'rich' || depth === 'light') rich = depth === 'rich';
+      } catch {}
+    }
+    this.visit = { host, looked, feed, rich, opening, showAll: false, disclosures: new Map(), fallback: [...host.childNodes] };
     this.refresh();
   }
 
@@ -626,18 +670,18 @@ export class TopicWheelhouse {
     if (!visit) return;
     if (visit.holding) { visit.afterAnswer = true; return; }
     if (visit.pending) { visit.again = true; return; }
-    const { host, looked, opening, feed } = visit;
+    const { host, looked, opening, feed, rich } = visit;
     const current = () => this.visit === visit && host.isConnected && this.options.current(feed);
     if (!current()) return;
     visit.pending = true;
     const pin = pair(this.options.authority());
-    const readSummary = this.options.workspaceId ? readWheelhouse : readTopicSummary;
+    const readSummary = rich ? readWheelhouse : readTopicSummary;
     readSummary({ ...this.options, current, feed }).then(async data => {
       if (!current() || visit.again) return;
       if (!data) throw Error('The Wheelhouse could not be confirmed.');
       const details = this.options.context(feed);
       let rows = details.rows;
-      if (feed) {
+      if (feed && !this.options.workspaceId) {
         clearTimeout(visit.rowTimer);
         visit.rowTimer = null;
         visit.rowsDirty = false;
@@ -661,14 +705,24 @@ export class TopicWheelhouse {
       }
       if (data.refresh?.pending) this.request = null;
       const update = button => this.update(button, data.pulse?.revision ?? 0, current, pin);
-      const context = { ...this.options, ...details, looked, current, rows, visit,
+      const context = { ...this.options, ...details, looked, current, rows, visit, rich,
+        changeDepth: opener => {
+          if (visit.switching || this.card !== card) return;
+          visit.switching = opener;
+          visit.rich = !rich;
+          this.refresh();
+        },
         mapOpener: this.card?.querySelector('button.wh-more'),
         sending: this.sending, update, savingCadence: Boolean(this.savingCadence),
         setCadence: value => this.setCadence(value, data.heartbeat, current, pin),
         refresh: () => { if (current() && !visit.pending) this.refresh(); } };
       const doc = host.ownerDocument;
       const active = doc.activeElement;
-      const key = active?.dataset.whFocus;
+      const switching = visit.switching;
+      const key = switching && (active === switching || !active || active === doc.body) ? 'depth' : active?.dataset.whFocus;
+      // A detached More panel can abandon an in-flight explanation read.
+      // Reopening after a depth change must start with a usable disclosure.
+      if (switching) visit.disclosures.clear();
       for (const id of visit.disclosures.keys()) {
         if (!data.messages?.has(id) || !visit.askIds.has(id)) visit.disclosures.delete(id);
       }
@@ -678,7 +732,12 @@ export class TopicWheelhouse {
       const { fallback } = visit;
       this.observer?.disconnect();
       if (feed) {
-        this.options.hold(() => host.replaceChildren(card));
+        const paint = () => host.replaceChildren(card);
+        if (switching) {
+          this.options.hold(() => foldInMotion(doc, () => host.firstElementChild, paint, !rich), true);
+          try { localStorage.setItem(this.key + '-depth', rich ? 'rich' : 'light'); } catch {}
+          visit.switching = null;
+        } else this.options.hold(paint);
       } else if (this.options.workspaceId) {
         host.replaceChildren(card);
       } else {
@@ -710,7 +769,7 @@ export class TopicWheelhouse {
           this.refresh();
         }
       });
-      if (this.options.workspaceId && data.pulse && !visit.seen) {
+      if (this.options.workspaceId && rich && data.pulse && !visit.seen) {
         this.observer = new IntersectionObserver(entries => {
           if (!current() || card !== this.card || doc.hidden || !entries.some(entry => entry.isIntersecting)) return;
           try { localStorage.setItem(this.key, String(data.activity.end_ms)); } catch {}
@@ -729,10 +788,11 @@ export class TopicWheelhouse {
         this.observer?.disconnect();
         const retry = host.ownerDocument.createElement('button');
         retry.type = 'button';
-        retry.textContent = feed ? 'Try loading the topic summary again' : 'Try loading Wheelhouse again';
+        retry.textContent = feed && !this.options.workspaceId ? 'Try loading the topic summary again' : 'Try loading Wheelhouse again';
         retry.dataset.whFocus = 'toggle';
         retry.onclick = () => { if (current() && retry.isConnected) this.refresh(); };
         const focused = host.contains(host.ownerDocument.activeElement);
+        if (visit.switching) visit.switching = retry;
         if (feed) this.options.hold(() => host.replaceChildren(retry));
         else host.replaceChildren(retry);
         this.card = retry;

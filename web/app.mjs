@@ -4765,7 +4765,7 @@ function registerOneDossierWorkflow(view) {
 
   let replyRoot = null, replyOpening = null, caught, caughtKey, loading, dockDrafts = false;
   const open = id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); };
-  view.wheelhouse = new TopicWheelhouse({
+  const wheelOptions = {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
     bootstrap, topicId, viewer: bootstrap.actor, read: readRecordCover, nameOf: displayActor,
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
@@ -4773,7 +4773,7 @@ function registerOneDossierWorkflow(view) {
     paintAttachments: (strip, files, source, current) => paintSentAttachmentTiles(strip, files,
       { source, topicId, api, instanceId: bootstrap.instance_id, current, notice: status }),
     current: inFeed => target() && !feed.noticePage && (inFeed ?
-      !view.enabled && !shell.peopleFenced && topic.kind === 'topic' : view.enabled && !view.root && !view.waitingForCenter),
+      !view.enabled && !shell.peopleFenced : view.enabled && !view.root && !view.waitingForCenter),
     feedRows: async (current, all = false) => {
       const rows = await (all ? openDossiers.wheelhouseRows(current) : openDossiers.feedSummary(current));
       if (!current()) return [];
@@ -4781,16 +4781,31 @@ function registerOneDossierWorkflow(view) {
       // confirm outstanding dismissal receipts for absent roots.
       return Array.isArray(rows) ? workflow.rows(view.rows(rows)) : rows;
     },
-    hold: paint => {
+    hold: (paint, changingDepth) => {
       const bounds = view.feedHost.getBoundingClientRect();
-      const holdHeader = topicHeaderInView() || bounds.height > 0 && bounds.top >= 0 && bounds.top < innerHeight;
+      const holdHeader = topicHeaderInView() || bounds.height > 0 && bounds.top < innerHeight &&
+        (bounds.top >= 0 || changingDepth && bounds.bottom > 0);
       keepListAnchor(paint, null, { incoming: true, holdHeader });
     },
     openDock: opener => openDossiers.open(openDossiers.heading, opener),
     pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
     context: inFeed => ({ rows: inFeed || view.loading ? null : workflow.rows(),
+      topic, title: topic.title, participants: views.participants,
       readOnly: topic.archived || topic.replaced_by || outcomeReached }),
-  });
+  };
+  // The caught-up view still owns the Conversation topic's own summary.
+  // Keep its schedule, pending writes and storage separate from the outcome.
+  const topicSummary = new TopicWheelhouse(wheelOptions);
+  const feedSummary = here.conversation ? new TopicWheelhouse({
+    ...wheelOptions, topicId: undefined, workspaceId: topic.workspace_id, openDestination,
+    openDock: () => {
+      if (panes.outline?.phone) shell.drawer?.open();
+      panes.outline?.focus({ reading: true });
+    },
+    context: () => ({ title: here.title, participants: outcomeMembers ?? views.participants,
+      readOnly: Boolean(outcomeReached || topic.archived || topic.replaced_by) }),
+  }) : topicSummary;
+  view.wheelhouse = view.enabled ? topicSummary : feedSummary;
   function syncReply(root) {
     if (root === replyRoot) return;
     const previous = replyRoot, opening = replyOpening = {};
@@ -4942,7 +4957,9 @@ function registerOneDossierWorkflow(view) {
         openDossiers?.paint();
         openDossiers?.invalidate();
       }
-      if (view.enabled && view.wheelhouse.visit?.feed) view.wheelhouse.clear();
+      const wheelhouse = view.enabled ? topicSummary : feedSummary;
+      if (wheelhouse !== view.wheelhouse || view.enabled && view.wheelhouse.visit?.feed) view.wheelhouse.clear();
+      view.wheelhouse = wheelhouse;
       // Hidden tabs have no layout boxes. That is not a dismissal.
       if (view.enabled && (feed.list.hidden || topicAgents || topicKnowledgeHost)) return;
       const root = view.enabled && view.root && view.section() ? view.root : null;
@@ -10379,6 +10396,8 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       // Edits, retractions, moves and personal marks come through the reader's
       // checkpoint, independently of changes to the topic itself.
       if (topicPins) for (const item of items) topicPins.changed(item);
+      if (here?.conversation && singleDossier?.wheelhouse?.visit?.feed)
+        singleDossier.wheelhouse.outcomeActorChanges(items);
       refreshRunReplies(document, items);
       if (singleDossier?.workflow) for (const item of items) {
         if (item.resource_kind === 'steady_dossier_order' && item.resource_id === bootstrap.actor &&
@@ -12242,7 +12261,10 @@ async function initialize() {
     current: recordedCurrent,
     shown: () => registry.current?.source?.source_ref?.kind === 'memory',
     hasConversation: () => here?.view !== null || here?.conversation === true,
-    owners: { sections: (dirty, openingTrigger) => outcomeScope.load(dirty, openingTrigger), conversation: loadConversation, marks: loadMarks,
+    owners: { sections: (dirty, openingTrigger) => {
+      if (here.conversation && singleDossier?.wheelhouse?.visit?.feed) singleDossier.wheelhouse.refresh();
+      return outcomeScope.load(dirty, openingTrigger);
+    }, conversation: loadConversation, marks: loadMarks,
       unread: loadUnread, read: loadReadState, shown: loadShownPage, wakes: () => wakeLights.load(),
       tagRows: () => stackFeed?.shelf?.tags?.refreshRows?.(views.unreadAt),
       participants: seatChanged => {
@@ -12507,19 +12529,22 @@ async function initialize() {
       },
       center: (root, still) => singleDossier?.enabled ? openSingleDossier(root, { restore: false, focus: false, still, fromPins: true }) : false,
     });
-    const pins = topicPins, view = singleDossier;
+    const pins = topicPins;
     stackFeed.pinItems = item => pins.menuItems(item);
     pins.pinsChanged = () => { if (current() && menu?.lit) menu.paintBar(); };
     readThrough.pinsShown = () => pins.readShown();
     readThrough.pinsChanged = () => pins.schedule();
     void initialWriting.then(() => {
-      if (current()) afterPaint(window, () => () => {
-        if (!current()) return;
-        void pins.start();
-        if (view?.wheelhouse) {
-          view.feedHost = $('feed-wheelhouse');
-          if (!view.enabled && !stackFeed.noticePage) view.wheelhouse.showFeed(view.feedHost);
-        }
+      if (current()) afterPaint(window, () => () => { if (current()) void pins.start(); });
+    });
+  }
+  if (singleDossier?.wheelhouse) {
+    const view = singleDossier;
+    void initialWriting.then(() => {
+      if (!retired) afterPaint(window, () => () => {
+        if (retired || view !== singleDossier || !canReadOpenDossiers()) return;
+        view.feedHost = $('feed-wheelhouse');
+        if (!view.enabled && !stackFeed.noticePage) view.wheelhouse.showFeed(view.feedHost);
       });
     });
   }

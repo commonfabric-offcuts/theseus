@@ -151,7 +151,10 @@ try {
           if (state === 'reader') {
             assert.equal(await byline.locator('.wh-cadence-label').innerText(), 'After activity · hourly');
             assert.ok(await byline.locator('.wh-update').isVisible());
-          } else assert.equal(await byline.locator('button, .wh-cadence-label').count(), 0);
+          } else {
+            assert.equal(await byline.locator('.wh-update, .wh-heartbeat, .wh-cadence-label').count(), 0);
+            assert.equal(await byline.locator('.wh-depth').count(), Number(feed));
+          }
           await shot(state, view);
         } finally { await view.close(); }
       }
