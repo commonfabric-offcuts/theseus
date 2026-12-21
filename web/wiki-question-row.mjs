@@ -1,3 +1,4 @@
+import { factGroup, factLabel, wikiFactControl, wikiFactParts } from './wiki-fact-words.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { wikiReceipt } from './wiki-receipt.mjs';
@@ -40,7 +41,8 @@ export class WikiQuestionRow {
     this.menu?.close(false);
     this.menu = null;
     const nodes = timeline && !unlisted ? []
-      : [this.frame.node('span', 'wiki-question-unknown', unlisted ? 'Answer for ' + question.words : 'Not known yet')];
+      : [this.frame.node('span', 'wiki-question-unknown', unlisted ? 'Answer for ' : 'Not known yet')];
+    if (unlisted) nodes[0].append(...wikiFactParts(this.doc, question.words));
     if (pending) {
       if (pending.result) {
         this.bar.replaceChildren(...nodes);
@@ -188,18 +190,37 @@ export class WikiQuestionRow {
     });
   }
 
-  answerButton(fact, button = null) {
+  answerButton(fact, previous = null) {
+    // The picker restores focus to this exact button after a dispute or an
+    // edit. Keep it even when links change the surrounding markup.
+    const grouped = previous?.tagName === 'SPAN';
+    let button = grouped ? previous.firstChild : previous;
     if (!button) {
-      button = this.frame.button('', () => this.frame.card.showCard(fact.fact_id, button),
-        'wiki-control wiki-question-answer');
+      button = this.frame.button('', () => this.frame.card.showCard(fact.fact_id, button));
       button.dataset.factId = fact.fact_id;
-      button.append(this.frame.node('span', 'wiki-question-answer-words'));
     }
     const disputed = fact.validation_status === 'disputed';
     const label = disputed ? 'Contested' : 'Answered';
-    const answer = ' · ' + (fact.value?.trim() ? fact.value : fact.words);
-    const words = button.firstElementChild;
-    if (words.textContent !== label + answer) words.replaceChildren(this.frame.node('strong', '', label), answer);
+    const text = fact.value?.trim() ? fact.value : fact.words;
+    const parts = wikiFactParts(this.doc, text);
+    const title = this.frame.node('strong', '', label);
+    if (parts.some(part => typeof part !== 'string')) {
+      const row = grouped ? previous : factGroup(this.doc, this.frame.node('span', 'wiki-question-answer'), button);
+      button.className = 'wiki-control';
+      button.setAttribute('aria-label', label + ' · ' + factLabel(parts));
+      button.replaceChildren(title);
+      if (row.dataset.answerKey !== text) {
+        row.replaceChildren(button, ' · ', ...parts);
+        row.dataset.answerKey = text;
+      }
+      row.toggleAttribute('data-contested', disputed);
+      return row;
+    }
+    button.className = 'wiki-control wiki-question-answer';
+    button.removeAttribute('aria-label');
+    if (!previous || grouped) button.replaceChildren(this.frame.node('span', 'wiki-question-answer-words'));
+    const words = button.firstChild;
+    if (words.textContent !== label + ' · ' + text) words.replaceChildren(title, ' · ' + text);
     button.toggleAttribute('data-contested', disputed);
     return button;
   }
@@ -250,7 +271,8 @@ export class WikiQuestionRow {
         } while (next && refresh && readPages < wantedPages);
         if (refresh) {
           const focused = values.contains(this.doc.activeElement) ? this.doc.activeElement : null;
-          const oldButtons = new Map([...values.children].map(button => [button.dataset.factId, button]));
+          const oldButtons = new Map([...values.children].map(row =>
+            [row.dataset.factId ?? row.firstChild.dataset.factId, row]));
           const buttons = [...items.values()].map(fact => this.answerButton(fact, oldButtons.get(fact.fact_id)));
           if (buttons.length !== values.children.length || buttons.some((button, index) => button !== values.children[index])) {
             values.replaceChildren(...buttons);
@@ -258,8 +280,14 @@ export class WikiQuestionRow {
           }
         } else {
           for (const fact of items.values()) {
-            values.append(linked ? this.answerButton(fact) : this.frame.button(fact.value ?? fact.words, () => this.start(
-              this.frame.card.command('link', fact, answerLink(args.fact_id)), 'Retry answer link', 'unlink')));
+            if (linked) values.append(this.answerButton(fact));
+            else {
+              const text = fact.value ?? fact.words;
+              const parts = wikiFactParts(this.doc, text);
+              const select = this.frame.button(text, () => this.start(
+                this.frame.card.command('link', fact, answerLink(args.fact_id)), 'Retry answer link', 'unlink'));
+              values.append(wikiFactControl(this.doc, select, parts, 'wiki-question-answer', factLabel(parts), 'Select answer'));
+            }
           }
         }
         loadedPages = refresh ? readPages : loadedPages + readPages;

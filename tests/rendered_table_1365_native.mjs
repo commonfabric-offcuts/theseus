@@ -318,9 +318,35 @@ try {
         await press(undo);
         assert.equal(await value(), history.at(-1));
       }
+      const italic = '| Name | Count |\n| --- | --- |\n| _A `p\\|q` B_ | 2 |';
+      await select(0, history.at(-1).length);
+      await keys.insertText(italic);
+      await press(cell(0, 1));
+      await keys.press('Tab');
+      await active(1, 0);
+      await keys.type('x');
+      const changed = italic.replace('_A', '*A').replace('B_', 'B*x');
+      assert.equal(await value(), changed);
+      assert.equal(await cell(1, 0).locator('code').textContent(), 'p|q');
+      await press(undo);
+      assert.equal(await value(), italic);
+      await active(1, 0);
+
+      // A bar in the new input needs a source escape. The copied code already
+      // has one, and the caret must land after the newly inserted source.
+      await keys.insertText('x|y');
+      const saved = changed.replace('B*x', 'B*x\\|y');
+      assert.equal(await value(), saved);
+      assert.equal(await field.evaluate(el => el.selectionStart), saved.indexOf('x\\|y') + 4);
+      assert.equal(await cell(1, 0).locator('code').textContent(), 'p|q');
+      await press(undo);
+      assert.equal(await value(), italic);
+      await press(redo);
+      assert.equal(await value(), saved);
       await keys.press('Meta+Enter');
       await field.waitFor({ state: 'detached' });
-      assert.equal((await source(agent)).body, history.at(-1));
+      assert.equal((await source(agent)).body, saved);
+      assert.equal(await words.locator('code').textContent(), 'p|q');
       assert.deepEqual(problems, []);
       console.log(key, 'passed', history.length - 1, 'undo/redo steps and save');
     } catch (error) {

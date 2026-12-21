@@ -14,6 +14,14 @@ export function caretRevealBy(caret, area, top, maximum) {
 // independently checks the result against actual painted textarea carets.
 export function caretRect(field, width) {
   const doc = field.ownerDocument, view = doc.defaultView, style = view.getComputedStyle(field);
+  if (field.isContentEditable) {
+    const selection = doc.getSelection();
+    if (!selection?.rangeCount || !field.contains(selection.focusNode)) return null;
+    const range = doc.createRange();
+    range.setStart(selection.focusNode, selection.focusOffset);
+    const rect = range.getBoundingClientRect();
+    return rect.height ? rect : null;
+  }
   const mirror = doc.createElement('div'), suffix = doc.createElement('span');
   mirror.setAttribute('aria-hidden', 'true'); mirror.inert = true;
   mirror.style.cssText = 'all:initial;position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:break-word';
@@ -42,6 +50,21 @@ export function caretRect(field, width) {
     return { top: fieldRect.top + caret.top - origin.top - field.scrollTop,
       bottom: fieldRect.top + caret.bottom - origin.top - field.scrollTop };
   } finally { mirror.remove(); }
+}
+
+export function revealFieldCaret(field) {
+  const maximum = field.scrollHeight - field.clientHeight;
+  if (maximum <= 0) return;
+  const style = field.ownerDocument.defaultView.getComputedStyle(field);
+  const box = field.getBoundingClientRect();
+  const clientTop = box.top + field.clientTop;
+  const area = {
+    top: clientTop + parseFloat(style.paddingTop),
+    bottom: clientTop + field.clientHeight - parseFloat(style.paddingBottom),
+  };
+  // The mirror has no scrollbar, so give it the textarea's text width.
+  const width = Math.min(box.width, field.clientWidth + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth));
+  field.scrollTop += caretRevealBy(caretRect(field, width), area, field.scrollTop, maximum);
 }
 
 function reveal(field, host) {
@@ -96,6 +119,7 @@ export function watchNotebookCaret(field, host) {
         const tolerance = phoneSheet && at === host ? 1 : 0;
         if (Math.abs(at.scrollTop - top) > tolerance) at.scrollTop = top;
       }
+      if (field.isContentEditable) revealFieldCaret(field);
       reveal(field, host);
     });
   }, options);

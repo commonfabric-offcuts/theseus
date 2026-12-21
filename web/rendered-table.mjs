@@ -35,7 +35,7 @@ export function editCell(body, block, row, col, edit) {
   const cell = line.cells[col];
   const clean = text => text.replace(/\r\n?|\n/g, ' ');
   const escape = text => clean(text).replaceAll('|', '\\|');
-  const { start, end } = edit;
+  const { start, end, insertedLength } = edit;
   if (cell && (start < cell.left || end > cell.end() && body.slice(cell.end(), end).trim())) return null;
   // Preserve a now-empty heading as visible data and keep empty edge
   // cells when a row has no outer pipes. A short row's spanning cell
@@ -54,19 +54,26 @@ export function editCell(body, block, row, col, edit) {
     !body.slice(line.start, start).includes('|') && !body.slice(end, line.end).includes('|');
   const edge = bareHeading || losesPipe;
   const prefix = edge ? '| ' + body.slice(line.start, start) : '';
-  let caret = start + (edge ? 2 : 0) + escape(edit.text.slice(0, edit.caret - start)).length;
+  // Inline mark edits can carry existing Markdown around the typed text.
+  // The logical caret is just after that input, before copied closing marks.
+  const offset = edit.caret - start;
+  const inputStart = insertedLength === undefined ? 0 : offset - insertedLength;
+  const inputEnd = insertedLength === undefined ? edit.text.length : offset;
+  const before = edit.text.slice(0, inputStart);
+  const after = edit.text.slice(inputEnd);
+  let caret = start + (edge ? 2 : 0) + before.length + escape(edit.text.slice(inputStart, offset)).length;
   // Deleting the first word can expose padding that the reader trims.
   // Keep the source intact and move to the first remaining character.
   if (start === cell.left && !edit.text.trim()) {
     const rest = body.slice(end, cell.end());
     caret += rest.length - rest.trimStart().length;
   }
-  let text = prefix + escape(edit.text);
+  let text = prefix + before + escape(edit.text.slice(inputStart, inputEnd)) + after;
   if (body[end] === '|' && (text.endsWith('\\') || !text && body[start - 1] === '\\')) text += ' ';
   return { start: edge ? line.start : start, end, text, caret };
 }
 
-export function renderedTables(field, locked, signal) {
+export function renderedTables(field, locked, signal, enabled = true) {
   const doc = field.ownerDocument;
   let grids = [], active, destination;
 
@@ -143,6 +150,7 @@ export function renderedTables(field, locked, signal) {
   function draw(offsets) {
     grids = [];
     active = null;
+    if (!enabled) return;
     const ports = field.querySelectorAll(':scope > .md-table-wrap');
     if (!ports.length) return;
     const blocks = new Map(parseBlocks(field.value).map(block => [block.start, block]));

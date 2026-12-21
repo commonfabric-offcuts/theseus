@@ -203,8 +203,38 @@ test('a folded line\'s words follow the message\'s latest words', t => {
   const card = doc.createElement('button');
   const folded = fold.foldCard(card, { id: 'm1', seq: 1, author_id: 'tony', addressees: ['warp'], body: 'Old words' }, doc);
   fold.paintFoldWords(folded, { id: 'm1', seq: 1, author_id: 'tony', addressees: ['warp'], body: 'New words' });
-  assert.match(folded.text, /New words/);
+  assert.equal(folded.text, ' to warp: New words');
   assert.doesNotMatch(folded.text, /Old words/);
+});
+
+test('folded names follow the directory through edits without turning names into links or changing routing', t => {
+  const doc = withDocument(t);
+  doc.createTextNode = text => text;
+  const writer = 'p-' + '1'.repeat(32), recipient = 'p-' + '2'.repeat(32);
+  const names = new Map([[writer, 'Lee'], [recipient, 'Sam'], ['helper', 'Project helper']]);
+  const message = item('m1', 1, 'Old words', { author_id: writer, addressees: [recipient, 'helper'] });
+  const entry = fold.foldCard(doc.createElement('button'), message, doc, id => names.get(id));
+  fold.paintFold(entry, true);
+  const line = entry.querySelector('.fold-line'), words = line.querySelector('.fold-words');
+  assert.equal(line.querySelector('.author-name').text, 'Lee');
+  assert.equal(words.text, ' to Sam, Project helper: Old words');
+  line.onclick();
+  names.set(recipient, 'https://name.example');
+  for (const revision of [2, 3]) {
+    fold.paintFoldWords(entry, { ...message, revision, body: 'Changed ' + revision + ' https://body.example' });
+    assert.equal(words.text, ' to https://name.example, Project helper: Changed ' + revision + ' https://body.example');
+    assert.equal(fold.foldedWordsRevision(entry), revision);
+    assert.equal(words.querySelectorAll('a').length, 1);
+    const link = words.querySelector('a');
+    names.set(writer, 'Lee ' + revision);
+    fold.paintFold(entry, true);
+    assert.equal(line.querySelector('.author-name').text, 'Lee ' + revision);
+    assert.equal(words.querySelector('a'), link);
+    assert.equal(line.querySelectorAll('.unread-mark').length, 1);
+    assert.equal(line.getAttribute('aria-expanded'), 'true');
+  }
+  assert.deepEqual(message.addressees, [recipient, 'helper']);
+  assert.equal(message.author_id, writer);
 });
 
 test('a card read whole forgets the old whole words once its message is edited', async () => {

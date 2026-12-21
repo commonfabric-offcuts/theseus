@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from .contract import READABLE
+from .operation_records import NOT_RUN_NOTICE
 
 POST_DELAY_MS = 5 * 60_000
 POST_NOTICE_GRACE_MS = 10 * 60_000
@@ -127,6 +128,19 @@ def edit_answered(db, message_id, agent):
 
 def edit_watch_removed(db, message_id):
     """Drop a removed source and reindex any edit watch its removal reopened."""
+    # health_watch_source_removed counts a generated Run as a direct answer.
+    # Recheck only watches linked to this removed answer before reindexing.
+    db.execute(
+        "UPDATE health_watches SET closed=0 WHERE (source_id,agent_id) IN "
+        "(SELECT source_id,agent_id FROM health_post_answers WHERE answer_id=?) "
+        "AND kind='owner_post' AND closed=1 "
+        "AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=health_watches.source_id) "
+        "AND NOT EXISTS (SELECT 1 FROM messages q INDEXED BY message_reply_links "
+        "WHERE q.reply_to=health_watches.source_id AND q.author_id=health_watches.agent_id "
+        "AND q.private_to IS NULL AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=q.id) "
+        "AND " + NOT_RUN_NOTICE.format(m="q") + ")",
+        (message_id,),
+    )
     prefix = EDIT_WATCH + message_id + "/"
     db.execute("DELETE FROM metadata WHERE key>=? AND key<?", (prefix, prefix[:-1] + "0"))
     return [json.loads(row[0])[0] for row in db.execute(

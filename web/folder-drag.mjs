@@ -58,10 +58,11 @@ export class FolderDrag {
     this.tag.setAttribute('aria-hidden', 'true');
     this.alias = this.doc.createElement('span');
     this.alias.textContent = 'alias ↗';
-    const label = this.doc.createTextNode(folder ? 'Folder' : held.ids.length === 1 ? '1 topic' : `${held.ids.length} topics`);
+    const label = this.doc.createElement('span');
+    if (folder) label.textContent = 'Folder';
     this.tag.append(label, this.alias);
     if (folder) void outline.folderMoves.topicCount(held).then(count => {
-      if (this.held === held && count !== null) label.data = `Folder · ${count} ${count === 1 ? 'topic' : 'topics'}`;
+      if (this.held === held && count !== null) label.textContent = `Folder · ${count} ${count === 1 ? 'topic' : 'topics'}`;
     }).catch(() => {});
     this.ghost = this.doc.createElement('span');
     this.ghost.className = 'ol-topic-drag-ghost';
@@ -80,30 +81,51 @@ export class FolderDrag {
       this.outline.folderSelection.admits(this.held.handles) && event.dataTransfer?.types.includes(TYPE);
   }
 
-  paintTag(event) {
+  paintTag(event, to) {
     this.tag.hidden = false;
-    this.alias.hidden = Boolean(this.held.folder) || !event.altKey;
-    const width = this.held.folder ? 160 : 128;
-    this.tag.style.left = `${Math.min(event.clientX + 12, this.doc.defaultView.innerWidth - width)}px`;
-    this.tag.style.top = `${Math.min(event.clientY + 14, this.doc.defaultView.innerHeight - 32)}px`;
+    this.alias.hidden = to?.mode !== 'alias';
+    if (!this.held.folder) {
+      const count = this.held.ids.length;
+      const name = to?.style === 'inside' && (to.folder?.folder.name ?? this.held.outcome.item.title);
+      const label = count === 1 ? '1 topic' : `${count} topics`;
+      const text = name ? `${label} → ${name}` : label;
+      if (this.tag.firstChild.textContent !== text) this.tag.firstChild.textContent = text;
+    }
+    const { innerWidth, innerHeight } = this.doc.defaultView;
+    const { width, height } = this.tag.getBoundingClientRect();
+    this.tag.style.left = `${Math.max(8, Math.min(event.clientX + 12, innerWidth - width - 8))}px`;
+    this.tag.style.top = `${Math.max(8, Math.min(event.clientY + 14, innerHeight - height - 8))}px`;
   }
 
   destination(event) {
     const node = event.target, { outcome, ids } = this.held;
     if (node.closest?.('.ol-outcome') !== outcome.li || node.closest('[inert]')) return null;
+    // A move across levels has no insertion edge. Resolve the containing
+    // list before collecting visible siblings for a same-level reorder.
+    const name = node.closest(FOLDER);
+    if (!this.held.folder && !name) {
+      if (event.altKey) return null;
+      if (node.closest('.ol-row') === outcome.row) return { row: outcome.row, style: 'inside', mode: 'move' };
+      const box = node.closest('.ol-folder');
+      if ((this.held.mixed || box !== this.held.source.closest('.ol-folder')) &&
+          (node.closest(`${TOPIC}, .ol-dossiers[data-parent-topic-id]`) ||
+           node.matches('.topic-list, .ol-folder-body, .ol-folder-topics, .ol-own, .ol-topics, .ol-outcome'))) {
+        if (!box) return { row: outcome.row, style: 'inside', mode: 'move' };
+        const folder = outcome.folders.rows.get(box.dataset.folderId);
+        if (folder?.box !== box || !folder.body.contains(node)) return null;
+        return { row: folder.button, folder, style: 'inside', mode: 'move' };
+      }
+    }
     const level = this.outline.orderGroup(outcome, this.held.source);
     const ordered = level && (!event.altKey || this.held.folder) ? this.mixedDestination(event, level) : null;
     if (ordered) return ordered;
     if (this.held.folder) return this.folderDestination(event, level);
-    const name = node.closest('.ol-folder-name');
     if (name) {
       const folder = outcome.folders.rows.get(name.closest('.ol-folder')?.dataset.folderId);
       if (level && !event.altKey && rowEdge(event.clientY, name.getBoundingClientRect())) return null;
       if (folder?.button === name) return { row: name, folder, style: 'inside', mode: event.altKey ? 'alias' : 'move' };
     }
-    if (event.altKey) return null;
-    if (node.closest('.ol-row') === outcome.row) return { row: outcome.row, style: 'inside', mode: 'move' };
-    if (level) return null;
+    if (event.altKey || level) return null;
     let row = node.closest(TOPIC);
     const list = row?.parentElement ?? node.closest('.topic-list');
     if (!list || !row && list !== node) return null;
@@ -199,10 +221,10 @@ export class FolderDrag {
       if (this.held?.folder) this.clear();
       return;
     }
-    this.paintTag(event);
     let to = this.destination(event);
     const line = this.linePosition(to);
     if ((to?.mode === 'folder-order' || to?.level) && !line) to = null;
+    this.paintTag(event, to);
     this.target(to);
     this.line.hidden = !line;
     if (line) Object.assign(this.line.style, line);
