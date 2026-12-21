@@ -62,7 +62,7 @@ class TopicStateVerbCase(AgentVerbCase):
         self.assertIn(topic, self.run_cli("topics", "w1")[1])
         self.assertEqual(self.run_cli("topics", "w1", "--archived")[1], "no archived topics\n")
 
-    def test_topics_lists_latest_activity_first_then_the_done_ones_and_says_how_many_are_archived(self):
+    def test_topics_lists_open_then_latest_completion_first_and_counts_archived(self):
         started = []
         for title in ("First", "Second", "Third"):
             code, out, err = self.run_cli("start", "w1", "--title", title, "Opening words")
@@ -70,7 +70,7 @@ class TopicStateVerbCase(AgentVerbCase):
             started.append(out.split()[1])
         first, second, third = started
         self.assertEqual((self.run_cli("state", second, "done")[0], self.run_cli("archive", third)[0]), (0, 0))
-        self.assertEqual(self.run_cli("post", first, "Back to this one")[0], 0)
+        self.assertEqual(self.run_cli("post", first, "--divergence-reason", "New subject in the open topic.", "Back to this one")[0], 0)
         code, out, err = self.run_cli("topics", "w1")
         self.assertEqual((code, err), (0, ""))
         # The outcome's conversation comes first, on its own line, then its topics.
@@ -78,6 +78,12 @@ class TopicStateVerbCase(AgentVerbCase):
         self.assertTrue(conversation.startswith("conversation t-"), conversation)
         self.assertEqual([line.split("  ")[0] for line in lines], [first, "t1", "done (1):", second, "archived (1): topics w1 --archived"])
         self.assertIn("[done]", lines[3])
+        # The oldest topic just finished, so it leads Done on the next read.
+        self.assertEqual(self.run_cli("state", "t1", "done")[0], 0)
+        code, out, err = self.run_cli("topics", "w1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual([line.split("  ")[0] for line in out.splitlines()[1:]],
+                         [first, "done (2):", "t1", second, "archived (1): topics w1 --archived"])
         _, archived, _ = self.run_cli("topics", "w1", "--archived")
         self.assertEqual([line.split("  ")[0] for line in archived.splitlines()], [third])
 

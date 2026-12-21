@@ -227,6 +227,14 @@ function creationButton(doc, { id, className, label }, glyph) {
   button.append(glyph);
   return button;
 }
+// Saving a move in a flat list must not copy completion order into saved
+// ranks. toSave retains previously placed Done topics as it does unloaded rows.
+function placedTopics(box) {
+  const links = [...box.querySelectorAll('a[data-topic-id]')];
+  return [...new Set(links.filter(link => link.parentElement?.dataset?.topicGroup !== 'done')
+    .map(link => link.dataset.topicId))];
+}
+
 // A topic row's title, without its count and the words read out for it.
 function rowTitle(link) {
   const copy = link.cloneNode(true);
@@ -1384,8 +1392,8 @@ export class OutlineRail {
     const id = this.conversationTopicId(row.outcome);
     if (id) panes.write?.({kind:'topic', id}, row.outcome.item.title);
   }
-  // The active list holds both kinds of row. Closed topic groups have their
-  // own visible siblings, but use the order for the same Core level.
+  // The active list holds both kinds of row. Archived topics use the same
+  // saved order among their visible siblings. Done follows completion time.
   orderGroup(outcome, el) {
     const node = el.matches('.ol-folder-name') ? el.closest('.ol-folder') : el;
     const host = node.parentElement, parent = host?.closest('.ol-folder')?.dataset.folderId;
@@ -1446,6 +1454,10 @@ export class OutlineRail {
   // holds it in its outcome. The row keeps the focus; a screen reader hears
   // where it went.
   reorder(row, delta) {
+    if (row.el.parentElement?.dataset?.topicGroup === 'done') {
+      this.tree.say('Done topics are sorted by completion time.');
+      return;
+    }
     if (row.folder && this.folderMoves.waitingForProjection(row.outcome)) {
       this.tree.say('Wait for the folder move to finish.');
       return;
@@ -1480,9 +1492,7 @@ export class OutlineRail {
       }
       scope = scopeOf(row.outcome.id);
       // The list the row is drawn in: the page's own under the outcome being read, else the outline's.
-      const box = row.outcome.own;
-      const links = [...box.querySelectorAll('a[data-topic-id]')];
-      shown = [...new Set(links.map(link => link.dataset.topicId))];
+      shown = placedTopics(row.outcome.own);
       visible = new Set([...row.el.parentElement.children].filter(link => link.dataset.topicId && link.getClientRects().length).map(link => link.dataset.topicId));
       title = rowTitle(row.el) || 'The topic';
       id = row.el.dataset.topicId;
@@ -1526,7 +1536,7 @@ export class OutlineRail {
     rest.splice(at + Number(!beforeAnchor), 0, ...kept);
     if (rest.every((id, index) => id === group[index])) return;
     const loaded = root ? this.placeableOutcomes().map(li => li.dataset.workspaceId) : level ? [...level.rows.keys()] :
-      [...new Set([...outcome.own.querySelectorAll('a[data-topic-id]')].map(link => link.dataset.topicId))];
+      placedTopics(outcome.own);
     const groupIds = new Set(group);
     if (root) {
       const current = loaded.filter(id => groupIds.has(id));

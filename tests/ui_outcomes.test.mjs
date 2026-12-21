@@ -186,6 +186,15 @@ test('the unread lookup gives the saved outline order priority over Build', asyn
   assert.deepEqual(await nav.readOutcomeUnread(read,'instance','w1',()=>true),ordinary);
   assert.deepEqual(calls,[false]);
 });
+test('unread Done follows completion order even when the viewer placed another topic first', async () => {
+  const recent = { id: 'recent', title: 'Just finished', workspace_id: 'w1', list_position: 1, state: 'done', state_ms: 30, unread: 1 };
+  const old = { ...recent, id: 'old', list_position: 2, state_ms: 20 };
+  const read = async (name, args) => ({
+    instance_id: 'instance', items: args.done ? [recent, old] : [], next_cursor: null,
+    conversation_topic: null, groups: { done: 2, archived: 0 }, order: { ids: [old.id, recent.id], revision: 1 },
+  });
+  assert.deepEqual(await nav.readOutcomeUnread(read, 'instance', 'w1', () => true), recent);
+});
 test('the unread lookup reaches Done when active topics are quiet', async ()=>{
   const done={id:'done',title:'Done topic',workspace_id:'w1',list_position:1,state:'done',unread:1};
   const flags=[];
