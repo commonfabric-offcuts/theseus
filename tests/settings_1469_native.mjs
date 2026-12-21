@@ -208,6 +208,56 @@ async function exercise(page, origin, run) {
   }
   await goto('?people&person=visitor-person');
   await dialog.locator('[data-person=visitor-person] .team-card-name:focus').waitFor();
+
+  // A setup address can only be shown once. Pause both the simulated receipt
+  // and the roster refresh that paints it. No setup command reaches the fixture.
+  const visitor = dialog.locator('[data-person=visitor-person]');
+  const address = 'https://example.invalid/fixture-only';
+  const receipt = Promise.withResolvers(), refresh = Promise.withResolvers();
+  const pending = Promise.withResolvers(), loading = Promise.withResolvers();
+  const dismiss = !phone && look === 'paper'
+    ? () => page.mouse.click(12, 12)
+    : () => press(dialog.locator('.settings-close:visible'));
+  const command = async route => {
+    const { instance_id, operation_id, kind, target } = route.request().postDataJSON();
+    if (kind !== 'people.setup_link') return route.continue();
+    pending.resolve();
+    await receipt.promise;
+    await route.fulfill({ json: { instance_id, operation_id, kind, status: 'committed', recorded: true,
+      result: { person_id: target.person_id, setup_url: address, expires_ms: Date.now() + 3600000 } } });
+  };
+  const roster = async route => {
+    if (route.request().postDataJSON()?.name === 'people_admin') {
+      loading.resolve();
+      await refresh.promise;
+    }
+    await route.continue();
+  };
+  await page.route('**/api/command', command);
+  await page.route('**/api/view', roster);
+  const wait = (stage, message) => Promise.race([stage.promise, page.waitForTimeout(5000).then(() => assert.fail(message))]);
+  try {
+    await press(visitor.getByRole('button', { name: 'New setup link…' }));
+    await press(visitor.getByRole('button', { name: 'Make setup link' }));
+    await wait(pending, 'missing setup action');
+    await dismiss();
+    assert.ok(await dialog.isVisible(), 'Settings closed before the receipt arrived');
+    receipt.resolve();
+    await wait(loading, 'missing directory refresh');
+    await dismiss();
+    assert.ok(await dialog.isVisible(), 'Settings closed before the result was displayed');
+  } finally {
+    receipt.resolve();
+    refresh.resolve();
+  }
+  const link = visitor.locator('.people-link-address');
+  await link.waitFor();
+  assert.equal(await link.innerText(), address);
+  await page.unroute('**/api/command', command);
+  await page.unroute('**/api/view', roster);
+  await dismiss();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !document.querySelector('.people-link-address, .people-card'));
 }
 
 try {

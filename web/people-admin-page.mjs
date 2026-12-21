@@ -70,11 +70,10 @@ export class PeopleAdminPage {
     add.onclick = () => this.openAdd();
   }
 
-  // Focus may be on Add outside the directory, or leave a disabled submit
-  // button. Let Settings route Escape here while the receipt is pending.
-  escape(visible) {
+  // Only Escape dismisses an idle inner form before the whole dialog.
+  keepOpen(dismissForm) {
     if (this.busy) return true;
-    if (!visible || !this.open) return false;
+    if (!dismissForm || !this.open) return false;
     this.close(true);
     return true;
   }
@@ -300,13 +299,21 @@ export class PeopleAdminPage {
     if (pending) void this.commit(change, { check: true });
   }
 
-  async commit({ action, target, person, key, input, error, confirm, cancel }, { check = false } = {}) {
+  async commit(change, options) {
     if (this.busy || !this.open || !this.current()) return;
+    // A one-time link is first displayed by the refresh after the receipt.
+    // Keep the dialog open until that refresh has painted the result.
+    this.busy = true;
+    try { await this.submit(change, options); }
+    finally { this.busy = false; }
+  }
+
+  async submit({ action, target, person, key, input, error, confirm, cancel }, { check = false } = {}) {
     const edit = this.open;
     const args = input ? { name: input.value.trim() } : action.args ?? {};
     if (edit.args && JSON.stringify(edit.args) !== JSON.stringify(args)) edit.operation = crypto.randomUUID();
     edit.args = args;
-    this.busy = confirm.disabled = cancel.disabled = true;
+    confirm.disabled = cancel.disabled = true;
     if (input) input.readOnly = true;
     error.textContent = '';
     let receipt;
@@ -333,7 +340,7 @@ export class PeopleAdminPage {
       }
       return;
     } finally {
-      this.busy = confirm.disabled = cancel.disabled = false;
+      confirm.disabled = cancel.disabled = false;
       if (input) {
         input.readOnly = Boolean(edit.unconfirmed);
         if (this.current() && this.open === edit) {

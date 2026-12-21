@@ -88,3 +88,31 @@ for (const stop of ['people_admin', 'people_sessions']) {
     assert.equal(add.disabled, true);
   });
 }
+
+test('forced sign-out clears a pending form and ignores the late one-time link', async () => {
+  const doc = miniDocument(), host = doc.byId('directory'), add = doc.byId('add');
+  host.ownerDocument = doc;
+  let signedOut = false;
+  const receipt = Promise.withResolvers();
+  const page = new PeopleAdminPage({ host, add, instanceId: 'fixture', current: () => !signedOut,
+    send: () => receipt.promise });
+  add.disabled = false;
+  page.openAdd();
+  const { node, operation } = page.open;
+  const input = node.querySelector('input');
+  input.value = 'Fixture';
+  const [confirm, cancel] = node.querySelectorAll('button');
+  const pending = page.commit({ action: { kind: 'people.register' }, target: {}, input, confirm, cancel,
+    error: node.querySelector('.people-error') });
+  assert.ok(page.keepOpen(false));
+  signedOut = true;
+  page.leave();
+  assert.equal(page.list.childElementCount, 0);
+  receipt.resolve({ instance_id: 'fixture', operation_id: operation, kind: 'people.register',
+    status: 'committed', recorded: true, result: { person_id: 'new', setup_url: 'https://example.invalid/fixture-only' } });
+  await pending;
+  assert.equal(page.keepOpen(false), false);
+  assert.equal(page.link, null);
+  assert.deepEqual(page.people, []);
+  assert.equal(page.list.childElementCount, 0);
+});

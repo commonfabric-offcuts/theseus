@@ -227,8 +227,11 @@ export function railPrefs(doc) {
     if (!panel.open) return open(start, null, button.dataset.section);
     return choose(button.dataset.section);
   };
-  closeOnOutsideClick(panel, () => panel.close(), win);
-  for (const close of panel.querySelectorAll('.settings-close')) close.onclick = () => panel.close();
+  // User dismissal must wait for a pending People result. Forced sign-out
+  // still closes the dialog directly after it clears private data.
+  const requestClose = () => { if (!pages?.keepOpen(false)) panel.close(); };
+  closeOnOutsideClick(panel, requestClose, win);
+  for (const close of panel.querySelectorAll('.settings-close')) close.onclick = requestClose;
   panel.querySelector('.settings-back').onclick = () => {
     panel.removeAttribute('data-drilled');
     active = undefined;
@@ -267,8 +270,9 @@ export function railPrefs(doc) {
   });
   // A disabled submit button can lose focus, leaving the browser to send
   // cancel directly to the modal instead of a keydown inside it.
+  const escapeHandled = () => pages?.keepOpen(visiblePage() === 'People');
   panel.addEventListener('cancel', event => {
-    if (pages?.escape(visiblePage())) event.preventDefault();
+    if (escapeHandled()) event.preventDefault();
   });
   panel.addEventListener('keydown', event => {
     if (event.defaultPrevented) return;
@@ -279,7 +283,7 @@ export function railPrefs(doc) {
         search.value = '';
         render();
         search.focus();
-      } else if (!pages?.escape(visiblePage())) panel.close();
+      } else if (!escapeHandled()) panel.close();
     } else if (event.key === 'Tab') {
       // WebKit may skip buttons during native Tab navigation. Use DOM
       // order, including the section heading only as a starting point.

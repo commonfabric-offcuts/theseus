@@ -10981,7 +10981,7 @@ async function initialize() {
       request: () => run(() => attention.ask()),
       views: {
         show: (name, person) => name === 'Health' ? showSettingsHealth() : showSettingsPeople(person),
-        escape: name => peopleAdminPage?.escape(name === 'People'),
+        keepOpen: dismissForm => peopleAdminPage?.keepOpen(dismissForm),
         close: closeSettingsPeople,
       },
     });
