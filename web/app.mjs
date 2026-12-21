@@ -12745,6 +12745,7 @@ function composeFromTopic(target, opener) {
 function readyRails(workspaceId, handles = {}, options = {}) {
   shell.ready({ api, bootstrap, live, beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     followingChanged: () => { attention?.refresh(); forYouWindow?.refresh(0); },
+    forYouDismissals, openRailForYou: bootstrap.actor_kind === 'human' ? opener => run(() => openRailForYou(opener)) : null,
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
@@ -15336,6 +15337,22 @@ function paintPhoneForYou() {
   forYouWindow?.paintChipArrival(tally, count);
 }
 
+async function openRailForYou(opener) {
+  const current = () => imageWindowsCurrent() && opener.isConnected && shell.drawer?.isOpen();
+  if (!current()) return;
+  const panel = await openForYouWindow({ rail: true });
+  if (!current() || !panel?.phone.matches || panel.fenced) return;
+  const top = $('rail').scrollTop;
+  const resume = () => {
+    if (!imageWindowsCurrent() || !opener.isConnected) return;
+    shell.drawer.resume(opener, top);
+    panes.outline?.forYou?.refresh();
+  };
+  shell.drawer.close();
+  if (!panel.openRail(opener, resume)) return resume();
+  panel.releaseRailStep = shell.railSheetHistory(() => panel.closeSheet(true).catch(status));
+}
+
 async function openPhoneForYou(opener) {
   const record = topic, landing = landingSerial;
   if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasChecking && !forYouWindow?.hasDeadlines)) return;
@@ -15357,13 +15374,16 @@ function syncForYouDossier(root = openDossiers?.current ?? null) {
   forYouWindow?.setCurrent(topicKnowledgeHost || topicAgents ? null : root);
 }
 
-async function openForYouWindow({ teamWorkspace = null } = {}) {
-  const current = () => imageWindowsCurrent() && !outcomeReached && !freshness?.stopped && shell.page === thisRun;
+async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
+  const pageCurrent = () => imageWindowsCurrent() && !freshness?.stopped && shell.page === thisRun;
+  // A kept outcome has no local window, but the drawer still leads to waits elsewhere.
+  const current = () => pageCurrent() && (!outcomeReached || Boolean(forYouWindow?.resumeRail));
+  const canStart = () => pageCurrent() && (rail || !outcomeReached);
   const team = teamWorkspace && shell.route()?.kind === 'team' && shell.route().id === teamWorkspace;
-  if (bootstrap.actor_kind !== 'human' || !(team || forYouViewport()?.matches) || !current()) return;
+  if (bootstrap.actor_kind !== 'human' || !(team || rail || forYouViewport()?.matches) || !canStart()) return;
   if (forYouWindow) return forYouWindow;
   const { ForYouWindow } = await import('./for-you-window.mjs');
-  if (!current()) return;
+  if (!canStart()) return;
   if (forYouWindow) return forYouWindow;
   const layer = $('message-windows'), composer = $('new-message-sheet');
   const read = async (name, args, signal, foreground, owns) => checkedView(await api.view(name, args, {
@@ -15403,7 +15423,7 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
   };
   let readingFrame;
   forYouWindow = new ForYouWindow({
-    layer, workspace, phoneChip: topic || team ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou,
+    layer, workspace, phoneChip: topic || team || route?.kind === 'workspace' ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou,
     live, current, reader: bootstrap.actor,
     heightKey: 'theseus-for-you-height:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]),
     nameOf: displayActor, colorOf: colorShown, outsidePerson, notice: status,

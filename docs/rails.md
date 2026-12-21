@@ -69,8 +69,18 @@ Each selected list starts unfolded. **Show fewer** folds it to the usual
 short list. **More topics** loads another page. The strip remembers these
 fold choices separately from the ordinary outline.
 
-Selected trees share one scroll in outcome order. The strip scrolls
-separately. Each tree keeps its own place when shown alone until reload.
+In the phone drawer, **For you** sits below the totals and stays at the top
+as they scroll away. Its count matches **waiting on you** across outcomes.
+It previews the newest wait and opens the sheet across all outcomes, with
+the current topic first. Close, Escape and Back return to the same rail
+position. The header chip still opens the current topic alone.
+
+The phone drawer scrolls as one list with either setting. Initials stay
+beside the trees, above Keys. Only a strip too tall to fit scrolls on its
+own. The last **+** opens the same New outcome field as the pencil.
+
+On desktop, selected trees share one scroll in outcome order. The strip
+scrolls separately. Each tree keeps its own place when shown alone until reload.
 Scroll the rail past the trees for Keys, the account line and Prefs.
 Opening a topic elsewhere adds its outcome to the selection.
 

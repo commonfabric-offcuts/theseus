@@ -164,6 +164,40 @@ function shellAt(href, { guard = () => true, build = null, served = undefined } 
   return { shell, win, h, moves, page, goTo, moving, started, up };
 }
 
+test('the drawer sheet takes one Back, including a refused dismissal, without moving the page', async () => {
+  const { shell, h, win, moves } = shellAt('?topic=t1');
+  let canLeave = false;
+  const release = shell.railSheetHistory(async () => {
+    if (!canLeave) return false;
+    release();
+    return true;
+  });
+  assert.deepEqual(h.entries, [win.location.href]);
+  await shell.popstate({ state: { aimPlace: 0 } });
+  assert.deepEqual(h.went, [1], 'restore the sheet entry while its draft needs attention');
+  await shell.popstate({ state: { aimPlace: 1 } });
+  canLeave = true;
+  await shell.popstate({ state: { aimPlace: 0 } });
+  assert.equal(shell.railSheet, null);
+  assert.deepEqual(h.went, [1]);
+  assert.deepEqual(moves, []);
+  assert.equal(shell.places.index, 0);
+});
+
+test('closing the drawer sheet unwinds its entry before proceeding to a dossier', async () => {
+  const { shell, h, moves } = shellAt('?topic=t1');
+  const release = shell.railSheetHistory(() => assert.fail('already closed'));
+  release();
+  release();
+  assert.deepEqual(h.went, [-1]);
+  shell.go({ kind: 'topic', id: 't2' });
+  assert.equal(moves.length, 0);
+  await shell.popstate({ state: { aimPlace: 0 } });
+  await Promise.resolve();
+  assert.equal(moves.length, 1);
+  assert.equal(h.entries.at(-1), '?topic=t2');
+});
+
 test('901 a link between supported places moves in place with a new entry; other routes load', () => {
   const { shell, h, moves } = shellAt('?topic=t1');
   assert.equal(shell.go({ kind: 'topic', id: 't2' }), true);

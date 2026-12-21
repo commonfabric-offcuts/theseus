@@ -971,10 +971,29 @@ export class Shell {
     const said = this.places.popped(event.state), to = this.route();
     if (said.ignore) { this.settleOwed(); return; }
     if (this.peopleFenced) { this.places.restore(this.placeOfRun); return; }
+    const sheet = this.railSheet;
+    if (sheet && said.to === sheet.back && said.from === sheet.back + 1) {
+      // The reply editor can refuse dismissal while it saves a draft.
+      if (!await sheet.dismiss() && this.railSheet === sheet) this.refuse(said);
+      return;
+    }
     if (said.load || !isPlace(to) || !this.installed || !this.feed) { this.leave(); return; }
     if (this.between) { this.owe({ pop: true, index: said.to }); return; }
     if (this.at === routeKey(to) && !this.popping) { this.placeOfRun = said.to; return; }
     await this.arrive(to, said);
+  }
+  // Give a sheet opened from the drawer a single Back step at the same URL.
+  // Other dismissals unwind it through Places so navigation can wait for
+  // that traversal, just as it waits for a refused move.
+  railSheetHistory(dismiss) {
+    const places = this.places, back = places.index;
+    places.push(this.win.location.href);
+    const sheet = this.railSheet = { back, dismiss };
+    return () => {
+      if (this.railSheet !== sheet) return;
+      this.railSheet = null;
+      if (places.index === back + 1) places.restore(back);
+    };
   }
   // A back or forward the page did not take: the address goes back, once.
   refuse(said) { if (said.refused) return; said.refused = true; this.places.restore(said.from); }

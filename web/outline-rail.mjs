@@ -1,3 +1,4 @@
+import { RailForYou } from './rail-for-you.mjs';
 import { SoftMonograms } from './soft-monograms.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { validWaitCounts, waitTotal, waitWords } from './dossier-waits.mjs';
@@ -266,6 +267,8 @@ export class OutlineRail {
     this.topicRename = new RailTopicRename(this);
     this.renameClick = new RailRenameClick(doc, target => this.topicRename.cancelPending(target));
     this.phoneMedia = doc.defaultView.matchMedia('(max-width: 760px)');
+    this.drawerMedia = doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)');
+    this.drawerMedia.addEventListener?.('change', () => { this.syncForYou(); this.paint(); });
     this.folderMoves = new FolderMoves(this);
     this.folderDrag = new FolderDrag(this);
     this.listen = listen;
@@ -349,6 +352,8 @@ export class OutlineRail {
   // a topic and a Conversation, and stays put while the run reads. The place
   // before is no longer current; its loaded rows stay while the next run reads.
   begin(feed) {
+    this.forYou?.dispose();
+    this.forYou = null;
     this.topicRename?.begin(feed);
     if (!feed) {
       this.renameClick?.clear();
@@ -390,6 +395,7 @@ export class OutlineRail {
   ready(handles) {
     if (!['topic', 'conversation', 'workspace'].includes(handles.route?.kind)) return;
     this.handles = handles;
+    this.syncForYou();
     this.starsPaused = Boolean(handles.deferOutlineStars);
     this.outcomesKey = handles.live?.outcomes ?? null; this.readOutcomesKey = null;
     this.starting = handles.route?.kind === 'workspace';
@@ -569,6 +575,7 @@ export class OutlineRail {
     this.savedProjection = saved;
   }
   clearSnapshot() {
+    this.forYou?.clear();
     clearOutlineSnapshot(this.tabStorage);
     this.paintWaitingFavicon?.(false);
     this.snapshotKey = null;
@@ -851,6 +858,7 @@ export class OutlineRail {
     if (landing) await landing;
     if (!mine()) return true;
     this.paint();
+    if (wants('counts') || wants('outcomes') || wants('topics')) this.forYou?.refresh();
     // Reuse the invalidation window. An ordinary in-place navigation can
     // keep the already drawn folder projection and does not start these reads.
     for (const outcome of this.outcomes.values()) {
@@ -1638,6 +1646,7 @@ export class OutlineRail {
   }
   // The drawer restores the outline's place, keeping taps free of keyboard rings.
   drawerOpened(pointer) {
+    this.forYou?.refresh();
     if (!this.tree.show(pointer)) return false;
     const row = this.doc.activeElement;
     if (row?.matches('.ol-footer-control')) row.toggleAttribute('data-pointer-focus', pointer === true);
@@ -2301,6 +2310,14 @@ export class OutlineRail {
     this.restoreSnapshotScroll();
     this.scheduleSnapshot();
   }
+  syncForYou() {
+    if (this.drawerMedia?.matches && this.handles?.openRailForYou) {
+      this.forYou ??= new RailForYou(this);
+    } else {
+      this.forYou?.dispose();
+      this.forYou = null;
+    }
+  }
   waitingCountFor(items) {
     const total = totals(items).waiting;
     const topic = this.handles?.currentTopic?.() ?? this.handles?.topic;
@@ -2321,6 +2338,7 @@ export class OutlineRail {
 
   paintWaitingCount() {
     const items = this.followedItems(), waiting = this.waitingCountFor(items);
+    this.forYou?.count(waiting);
     const sum = totals(items);
     const topic = this.handles?.currentTopic?.() ?? this.handles?.topic;
     for (const outcome of this.outcomes.values()) {
