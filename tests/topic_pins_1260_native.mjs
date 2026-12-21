@@ -111,7 +111,7 @@ try {
       };
       const target = facts.origin + '/?topic=t1';
       const strip = page.locator('#topic-pins');
-      const rowsShowing = strip.locator('.topic-pin:visible');
+      const rowsShowing = strip.locator('.topic-pin:not([hidden])');
       const title = text => strip.getByRole('button', { name: text });
       const wantRows = count => page.waitForFunction(count =>
         document.querySelectorAll('#topic-pins:not([hidden]) .topic-pin:not([hidden])').length === count, count);
@@ -165,7 +165,7 @@ try {
       await wantRows(1);
       await press(title(new RegExp(long)));
       await strip.getByText('Meet at the west gate.', { exact: true }).waitFor();
-      await press(title(new RegExp(long)));
+      await press(strip.locator('.topic-pin-fold:visible'));
       await strip.getByText('Meet at the west gate.', { exact: true }).waitFor({ state: 'detached' });
 
       const childCard = stack.locator(`.message-card[data-id="${child}"]:visible`);
@@ -215,6 +215,8 @@ try {
       await strip.scrollIntoViewIfNeeded();
       await page.screenshot({ path: out + '/' + label + '-three.png' });
       await press(rowsShowing.nth(1).locator('.topic-pin-open'));
+      // The compact cover leads with one sentence. Deep dive holds the full status.
+      await press(strip.locator('.topic-pin-cover .cover-deep-toggle'));
       await strip.getByText('The west gate opens at nine. Bring a trail map.', { exact: true }).waitFor();
       const inset = await strip.locator('.topic-pin-cover > .dossier-cover').evaluate(sheet => {
         const style = getComputedStyle(sheet);
@@ -223,7 +225,7 @@ try {
       assert.ok(inset >= 8, 'cover text has space inside its own background');
       assert.equal(await strip.locator('[data-pin-message]').count(), 0, 'cover alone cannot report message sightings');
       await page.screenshot({ path: out + '/' + label + '-cover.png' });
-      await press(rowsShowing.nth(1).locator('.topic-pin-open'));
+      await press(strip.locator('.topic-pin-fold:visible'));
       const dossierButton = rowsShowing.first().locator('.topic-pin-open');
       await press(dossierButton);
       const dossier = rowsShowing.first().locator('.topic-pin-panel');
@@ -233,12 +235,12 @@ try {
       assert.equal(new URL(await link.getAttribute('href'), target).searchParams.get('message'), roots[5]);
       assert.ok(await dossier.locator('.topic-pin-cover').isVisible());
       await page.screenshot({ path: out + '/' + label + '-whole.png' });
-      await press(dossierButton);
+      await press(dossier.locator('.topic-pin-fold'));
       await press(title(/Where should we meet\?/));
       const footer = strip.getByRole('link', { name: '2 replies · Open in topic ›', exact: true });
       await footer.waitFor();
       assert.deepEqual(await strip.locator('[data-pin-message]').evaluateAll(cards => cards.map(c => c.dataset.pinMessage)), [reply]);
-      await press(title(/Where should we meet\?/));
+      await press(strip.locator('.topic-pin-fold:visible'));
       for (const root of roots.slice(0, 4)) await set(root, 'dossier');
       await reload();
       await wantRows(5);
@@ -253,10 +255,10 @@ try {
       await page.screenshot({ path: out + '/' + label + '-folded.png' });
       await press(strip.getByRole('button', { name: '+2 more', exact: true }));
       await wantRows(7);
-      const size = await rowsShowing.first().boundingBox();
+      const size = await rowsShowing.first().locator('.topic-pin-open').boundingBox();
       row.rowHeight = size.height;
-      if (phone) assert.equal(size.height, 44);
-      assert.equal(await rowsShowing.first().locator('.topic-pin-kind').isVisible(), !phone);
+      if (phone) assert.ok(size.height >= 44);
+      assert.equal(await rowsShowing.first().locator('.topic-pin-kind').count(), 0);
       await page.screenshot({ path: out + '/' + label + '.png' });
 
       const edited = await command('message.edit', { message_id: reply }, { body: 'Meet outside the west gate' }, { message_revision: 1 });
@@ -269,10 +271,11 @@ try {
       await dossierChild.getByText('Meet at the west gate.', { exact: true }).waitFor();
       await command('message.retract', { message_id: child }, {});
       await dossierChild.getByText('Retracted message', { exact: true }).waitFor();
-      await press(dossierButton);
+      await press(dossier.locator('.topic-pin-fold'));
       assert.equal(await strip.locator(`[data-pin-message="${child}"]`).count(), 0);
 
       await command('message.retract', { message_id: reply }, {});
+      await press(strip.locator('.topic-pin-fold:visible'));
       const retracted = title(/Retracted message/);
       await retracted.waitFor();
       assert.equal(await title(/Meet outside the west gate/).count(), 0);
@@ -306,7 +309,7 @@ try {
         await signFooter.waitFor();
         assert.deepEqual(await strip.locator('[data-pin-message]').evaluateAll(cards => cards.map(c => c.dataset.pinMessage)),
           [joined]);
-        await press(pinned);
+        await press(strip.locator('.topic-pin-fold:visible'));
         await signFooter.waitFor({ state: 'detached' });
       }
       const preferences = await control({ method: 'agent_view', actor: facts.actor, name: 'capabilities', args: {} });
@@ -315,7 +318,8 @@ try {
       await page.locator('#messages[data-single-dossier-view]').waitFor();
       await wantRows(5);
       for (const [index, chosen] of [[2, roots[0]], [0, roots[5]]]) {
-        await press(rowsShowing.nth(index).locator('.topic-pin-open'));
+        await rowsShowing.nth(index).locator('.topic-pin-open').press('Shift+F10');
+        await press(page.getByRole('menuitem', { name: 'Open in topic' }));
         const center = page.locator(`#messages .reply-stack[data-center-dossier][data-dossier="${chosen}"]:visible`);
         await center.waitFor();
         const bounds = await strip.boundingBox();

@@ -146,6 +146,10 @@ export async function readTopicSummary(options) {
   return { ...data, messages, asks };
 }
 
+function noWriter({ refresh, heartbeat }) {
+  return !refresh?.pending && heartbeat && !heartbeat.writer_id;
+}
+
 function updateButton(doc, node, data, context) {
   const button = node('button', 'wh-update');
   button.type = 'button';
@@ -155,7 +159,11 @@ function updateButton(doc, node, data, context) {
   const waiting = context.workspaceId ? 'Waiting for a Wheelhouse update' : 'Waiting for a topic summary';
   const label = pending ? waiting : first ? 'Start summary' : 'Update now';
   button.setAttribute('aria-label', label);
-  button.setAttribute('aria-disabled', String(Boolean(pending || context.sending)));
+  if (noWriter(data)) {
+    button.disabled = true;
+    button.title = 'No writer available';
+  }
+  button.setAttribute('aria-disabled', String(Boolean(button.disabled || pending || context.sending)));
   button.append(pending ? waitingDots(doc, label) : glyph('refresh', doc, 15));
   button.onclick = () => {
     if (button.getAttribute('aria-disabled') === 'false' && button.isConnected && context.current()) context.update(button);
@@ -165,32 +173,42 @@ function updateButton(doc, node, data, context) {
 
 function topicHeader(doc, node, card, data, context) {
   const { pulse, heartbeat } = data;
-  if (!pulse) {
-    const first = node('div', 'wh-first');
-    first.append(node('span', '', 'No summary of this topic yet'));
-    if (!context.readOnly) {
-      const start = updateButton(doc, node, data, context);
-      if (!data.refresh?.pending) start.append('Start');
-      first.append(' · ', start);
-      if (heartbeat) {
-        first.append(' · ');
-        context.menu = heartbeatControl(node, doc, first, heartbeat, context);
-      }
+  const line = node('div', pulse ? 'wh-byline' : 'wh-first');
+  if (pulse) line.append(context.nameOf(pulse.writer_id), ' · ', timeNode(pulse.written_ms, doc));
+  else line.append(node('span', '', firstSummaryWords(data, true)));
+  if (!context.readOnly) {
+    // Keep the separator with its control when the first line wraps.
+    const firstControl = () => {
+      const group = node('span', 'wh-first-control', ' · ');
+      line.append(group);
+      return group;
+    };
+    if (pulse || !noWriter(data)) {
+      const update = updateButton(doc, node, data, context);
+      if (!pulse && !data.refresh?.pending) update.append('Start');
+      const parent = pulse ? line : firstControl();
+      parent.append(update);
     }
-    card.append(first);
+    if (heartbeat) {
+      if (pulse) line.append(' · ');
+      context.menu = heartbeatControl(node, doc, pulse ? line : firstControl(), heartbeat, context);
+    }
+  }
+  if (!pulse) {
+    card.append(line);
     return;
   }
   const summary = node('header', 'wh-summary');
   const text = node('div', 'wh-summary-text');
-  const byline = node('div', 'wh-byline');
-  byline.append(context.nameOf(pulse.writer_id), ' · ', timeNode(pulse.written_ms, doc));
-  if (!context.readOnly) byline.append(updateButton(doc, node, data, context));
-  text.append(node('h3', 'wh-headline', pulse.headline), byline);
+  text.append(node('h3', 'wh-headline', pulse.headline), line);
   summary.append(text, activityChart(doc, activityPlot(data.activity, data.asks, null, null), 0, true));
   card.append(summary);
 }
 
-function firstSummaryWords({ refresh, heartbeat }) {
+function firstSummaryWords(data, topic = false) {
+  const { refresh, heartbeat } = data;
+  if (noWriter(data)) return "No writer available, so there's no summary yet.";
+  if (topic) return 'No summary of this topic yet';
   if (refresh?.pending) return 'Writing the first summary…';
   if (heartbeat?.cadence === 'hand') return 'Press ↻ for a first summary.';
   if (heartbeat?.cadence === 'morning') return 'The first summary comes at 7 AM.';
@@ -543,7 +561,7 @@ export class TopicWheelhouse {
   async setCadence(value, heartbeat, current, pin) {
     const { authority, bootstrap, command, status } = this.options;
     if (this.savingCadence || !current() || !heartbeat.can_change || this.options.context().readOnly ||
-        value === heartbeat.cadence) return;
+        (value === heartbeat.cadence && (this.kind !== 'topic' || heartbeat.revision !== 0))) return;
     if (!samePin(pin, authority())) return this.refresh();
     const prior = this.cadenceRequest;
     if (!prior || prior.args.cadence !== value || prior.expected.cadence_revision !== heartbeat.revision ||

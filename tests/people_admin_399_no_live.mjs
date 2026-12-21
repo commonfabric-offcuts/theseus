@@ -58,6 +58,7 @@ try {
     await page.clock.fastForward(31000);
     await page.locator('#people-signed-out').waitFor({ timeout: 6000 });
     assert.equal(await page.locator('.people-link-address, .people-card, .people-add').count(), 0);
+    assert.equal(await page.locator('#settings-people:not([hidden]), #settings-people[href], .settings-results button').count(), 0);
     assert.deepEqual(await page.evaluate(() => [document.visibilityState, window.peopleReturnEvents]), ['visible', 0]);
   }
 

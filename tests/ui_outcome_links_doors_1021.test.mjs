@@ -141,3 +141,60 @@ test('Escape can close the rail-owned menu after its anchor was repainted', t =>
   assert.equal(dismissMenuIn(f.rail.host), true);
   assert.equal(f.links.openMenu.root.isConnected, false);
 });
+
+test('1510 a Knowledge link uses one exact batch target, including preview revision zero', async t => {
+  const f = fixture(), sent = [];
+  t.after(f.cleanup);
+  f.rail.knowledgeShelf = {};
+  f.rail.dossierSetMenu = { removeLinks: (handles, targets) => sent.push({ handles, targets }) };
+  f.links.write = () => assert.fail('used the non-undoable rail write');
+  for (const revision of [1, 0]) {
+    f.anchor.linkRecord = { ...f.record, revision };
+    f.links.menu(f.anchor);
+    await f.press('Remove');
+    assert.deepEqual(sent.at(-1), { handles: f.rail.handles, targets: [{ url: f.record.url, revision }] });
+  }
+  assert.equal(sent.length, 2);
+});
+
+test('1510 Knowledge omits read-only Remove and refuses a permission change or replacement tile', async t => {
+  const f = fixture(), sent = [];
+  t.after(f.cleanup);
+  f.rail.knowledgeShelf = {};
+  f.rail.dossierSetMenu = { removeLinks: (...args) => sent.push(args) };
+  f.links.write = (...args) => sent.push(args);
+  f.links.mayWrite = false;
+  f.links.menu(f.anchor);
+  assert.ok(!f.links.openMenu.root.children.some(el => el.textContent === 'Remove'));
+  f.links.openMenu.close(false);
+  f.links.mayWrite = true;
+  f.links.menu(f.anchor);
+  f.links.mayWrite = false;
+  await f.press('Remove');
+  assert.match(f.links.feedback.textContent, /changed/);
+  f.links.mayWrite = true;
+  f.links.menu(f.anchor);
+  const fresh = f.links.anchor({ ...f.record, revision: 2 });
+  f.part.body.replaceChildren(fresh);
+  await f.press('Remove');
+  assert.match(f.links.feedback.textContent, /changed/);
+  assert.deepEqual(sent, []);
+});
+
+test('1510 a private Knowledge share only opens and cannot become a public Link', async t => {
+  const f = fixture();
+  t.after(f.cleanup);
+  f.rail.knowledgeShelf = {};
+  for (const field of ['whisper', 'topic_title_whisper']) {
+    const row = f.links.anchor({ url: f.record.url, title: 'Private', revision: 0, shared: { url: f.record.url, [field]: true } });
+    let opened = 0;
+    row.openResource = () => opened++;
+    f.part.body.replaceChildren(row);
+    assert.equal(row.dataset.outcomeLink, undefined);
+    assert.equal(row.linkRecord, undefined);
+    f.links.menu(row);
+    assert.deepEqual(f.links.openMenu.root.children.filter(el => el.onclick).map(el => el.textContent), ['Open in window']);
+    await f.press('Open in window');
+    assert.equal(opened, 1);
+  }
+});

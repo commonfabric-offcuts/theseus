@@ -312,3 +312,40 @@ test('828 documents without a browsing view or animation API retain an available
     } finally { f.close(); }
   }
 });
+
+test('1505 monogram lists start open and remember Show fewer independently of the ordinary outline', t => {
+  const f = fixture(t, { workspaceId: 'w-alpha', count: 12 });
+  f.flush();
+  const fold = f.outcome.fold;
+  assert.equal(shownIds(f).length, 7);
+  f.emit(f.button, 'click');
+  fold.syncInitial(true);
+  assert.equal(shownIds(f).length, 12);
+  f.emit(f.button, 'click');
+  assert.equal(shownIds(f).length, 7);
+  fold.syncInitial(false);
+  assert.equal(shownIds(f).length, 12);
+  fold.syncInitial(true);
+  assert.equal(shownIds(f).length, 7);
+  const other = fixture(t, { workspaceId: 'w-beta', count: 12, storage: f.storage });
+  other.flush();
+  other.outcome.fold.syncInitial(true);
+  assert.equal(shownIds(other).length, 12);
+  other.outcome.fold.syncInitial(false);
+  assert.equal(shownIds(other).length, 7);
+});
+
+test('1505 monogram lists can fold with blocked storage and keep their state on redraw', t => {
+  const blocked = () => { throw new Error('blocked'); };
+  const f = fixture(t, { count: 12, storage: { getItem: blocked, setItem: blocked, removeItem: blocked } });
+  f.flush();
+  f.outcome.fold.syncInitial(true);
+  assert.equal(shownIds(f).length, 12);
+  f.emit(f.button, 'click');
+  f.outcome.fold.syncInitial(true);
+  assert.equal(shownIds(f).length, 7);
+  f.emit(f.button, 'click');
+  assert.equal(shownIds(f).length, 12);
+  f.outcome.fold.syncInitial(false);
+  assert.equal(shownIds(f).length, 7);
+});

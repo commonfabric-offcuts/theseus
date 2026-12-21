@@ -6,14 +6,11 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // The topic page's light and message bar (docs/interaction.md).
 //
 // The message under the pointer lights, as a passage lights in the Reader,
-// and an unfolded card in a dossier gets buttons over its top corner: Edit for an editable
-// own message, then 👍 (read and
-// understood), ✅ and 🚫 when the message asks the reader for a go-ahead,
-// Reply's glyph (the shared reply bar opens inside that message's card),
-// Ask for update on another agent's message, and ⋯, the message's menu (Copy
-// Link, Mark read or unread; docs/links.md), which a right-click on the message
-// opens too, where the pointer is (item 473: glyphs, each named, with its name
-// as its tooltip). Under the pointer a passage
+// and an unfolded card gets buttons over its top corner: ✅ and 🚫 for a
+// go-ahead, Ask for update, Pin, ⋯, and Close for a dossier opening.
+// Reply, Edit and 👍 keep their card controls and shortcuts.
+// Right-clicking the message opens its menu at the pointer (docs/links.md).
+// Under the pointer a passage
 // of the message lights too, as in the Reader (FeedPassages): Return on it
 // quotes it in the Reader's reply, and ⌘C copies it; with none lit, Return
 // replies with nothing quoted, as Reply does. ↑ and ↓ move the light;
@@ -52,7 +49,7 @@ import { phoneRailSelection } from './dossier-selection.mjs';
 
 const BAR_MARGIN = 8;
 const BAR_COMPACT_WIDTH = 360;
-const BAR_OPTIONAL_ACTIONS = ['update', 'keep'];
+const BAR_OPTIONAL_ACTIONS = ['update', 'keep', 'pin'];
 const WINDOW_BAR_INSET = 12;
 
 // How the page's last press was made, kept for the whole page past its moves
@@ -107,15 +104,64 @@ function readingFade(host, card) {
   return cutoffs;
 }
 
+// Reply lives in the card footer. Reuse its button when a standalone
+// card becomes a thread, and keep the pill ahead of Show all and Pop out.
+class CardFooter {
+  constructor(line) {
+    this.line = line;
+    this.slot = line.querySelector(':scope > .message-reply-slot');
+    this.buttons = {
+      reply: this.slot?.firstElementChild ?? line.querySelector(':scope > .message-card-reply'),
+      tools: line.querySelector(':scope > .message-card-tools'),
+    };
+  }
+  replyButton(doc) {
+    if (!this.buttons.reply) {
+      const reply = this.buttons.reply = doc.createElement('button');
+      reply.type = 'button';
+      reply.className = 'message-card-reply';
+    }
+    return this.buttons.reply;
+  }
+  paintArrow(doc, author, allowed) {
+    if (this.slot) { this.slot.remove(); this.buttons.reply = null; }
+    if (!allowed) { this.buttons.reply?.remove(); return; }
+    const reply = this.replyButton(doc);
+    const label = 'Reply to ' + author;
+    if (reply.getAttribute('aria-label') !== label) reply.setAttribute('aria-label', label);
+    if (!reply.firstElementChild) { showGlyph(this.buttons.reply, 'reply', doc); }
+    if (reply !== this.line.lastElementChild) this.line.append(reply);
+  }
+  paintPill(doc, author) {
+    const reply = this.replyButton(doc), { tools } = this.buttons;
+    if (!this.slot) {
+      const label = doc.createElement('span'), key = doc.createElement('kbd');
+      label.className = 'message-reply-label';
+      key.textContent = 'R';
+      key.setAttribute('aria-hidden', 'true');
+      reply.replaceChildren(glyph('reply', doc, 14), label, key);
+      reply.setAttribute('data-reply-pill', '');
+      reply.setAttribute('aria-keyshortcuts', 'R');
+      this.slot = doc.createElement('span');
+      this.slot.className = 'message-reply-slot';
+      this.slot.append(reply);
+    }
+    reply.dataset.author = author;
+    if (this.slot.parentElement !== this.line || tools && this.slot.nextElementSibling !== tools)
+      this.line.insertBefore(this.slot, tools);
+  }
+}
+
 export class MessageMenu {
   // host: #messages. item(id): its loaded topic_messages item. viewer, kind:
   // who reads. reply(id, card): the Reader on it, the cursor in the reply.
-  // inlineReply(id, card): the hover/touch bar's Reply in that source card.
+  // inlineReply(id, card): the card's Reply in that source card.
   // thumb(item, on) and answer(item, yes|no): the person's acts.
   // expand(card, item): reads a cut-off card on in place. more(item, button):
   // the message's ⋯ menu, opened from the bar's ⋯ (openMessageMenu).
   // editChoice(item, card): the shared menu's current Edit descriptor, or none.
   // updateChoice(item, card): the shared message update action and its state.
+  // pinChoices(item, card): current Pin or Unpin actions from the topic.
   // copy(item, words): puts the message's words on the clipboard, or the
   // words given, a passage of them (⌘C, copies). quote(id, card, chosen): the
   // Reader on it with chosen ({start, end, text} of its words) quoted.
@@ -123,9 +169,9 @@ export class MessageMenu {
   // Show full message does. The card's bottom row also offers a desktop pop-out.
   // navigate(): materialize waiting arrivals at a confirmed feed-key destination.
   // feedTop(): the top edge available below pinned topic controls.
-  constructor({ host, cardLayer = null, feedTop = () => 0, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, updateChoice = () => null, expand = () => {}, copy = () => {},
+  constructor({ host, cardLayer = null, feedTop = () => 0, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, updateChoice = () => null, pinChoices, expand = () => {}, copy = () => {},
     clipped = () => false, showFull = async () => {}, keepChoice, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
-    Object.assign(this, { host, cardLayer, feedTop, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, updateChoice, expand, copy, clipped, showFull, keepChoice, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
+    Object.assign(this, { host, cardLayer, feedTop, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, updateChoice, pinChoices, expand, copy, clipped, showFull, keepChoice, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     this.bar = this.buildBar();
     keepWindowOverlayScroll(this.bar, true);
@@ -426,18 +472,17 @@ export class MessageMenu {
       return button;
     };
     this.buttons = {
-      edit: make('edit', '', 'Edit'),
-      thumb: make('thumb', '👍', 'Thumbs-up: read and understood'),
       yes: make('yes', '✅', 'Go ahead'),
       no: make('no', '🚫', "Don't"),
-      reply: make('reply', '', 'Reply'),
       update: make('update', '', 'Ask for update'),
+      pin: make('pin', '', 'Pin to top'),
       more: make('more', '⋯', 'More for this message'),
       keep: make('keep', '', CLOSE_IN_DOCK),
     };
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
     showGlyph(this.buttons.keep, 'close', doc);
-    showGlyph(this.buttons.reply, 'reply', doc); bar.append(...Object.values(this.buttons));
+    showGlyph(this.buttons.pin, 'pin', doc);
+    bar.append(...Object.values(this.buttons));
     doc.body.append(bar);
     return bar;
   }
@@ -459,13 +504,15 @@ export class MessageMenu {
   entries() {
     return navigationStops(this.host);
   }
-  // Whether the bar's ⋯ menu is open.
-  menuOpen() { return this.moreFor(this.lit)?.getAttribute('aria-expanded') === 'true'; }
+  menuOpen() {
+    return open?.anchor === this.buttons.pin || this.moreFor(this.lit)?.getAttribute('aria-expanded') === 'true';
+  }
   // The lit entry's menu and "Link copied" anchor live on its byline or bar.
   moreFor(entry) {
     if (!entry || entry !== this.lit) return null;
-    return this.bylineTools(entry)?.querySelector('[data-tool=menu]') ??
-      (!this.bar.hidden && this.bar.style.visibility !== 'hidden' ? this.buttons.more : null);
+    const byline = this.bylineTools(entry)?.querySelector('[data-tool=menu]');
+    if (byline?.getAttribute('aria-expanded') === 'true') return byline;
+    return !this.bar.hidden && this.bar.style.visibility !== 'hidden' ? this.buttons.more : byline ?? null;
   }
   bylineTools(entry) {
     const section = entry?.parentElement;
@@ -541,6 +588,7 @@ export class MessageMenu {
       this.lit.classList.remove('lit'); cardIn(this.lit).classList.remove('lit');
       // "Link copied" was said of the message the light leaves.
       unsay(this.buttons.more);
+      if (open?.anchor === this.buttons.pin) open.close(false);
     }
     this.lit = entry;
     this.passages.follow(entry);
@@ -564,7 +612,7 @@ export class MessageMenu {
       }
       this.bar.hidden = true;
       // A fold from another client can remove the button its menu opened on.
-      if (open?.anchor === this.buttons.more) {
+      if (open?.anchor === this.buttons.more || open?.anchor === this.buttons.pin) {
         const focused = open.root.contains(this.doc.activeElement);
         open.close(false);
         if (focused && this.lit) this.claim(this.lit);
@@ -577,40 +625,46 @@ export class MessageMenu {
     if (card.dataset.cardEdit !== undefined) {
       if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, false);
       // The touch toolbar lights the whole card. The open editor already has focus.
+      if (open?.anchor === this.buttons.pin) open.close(false);
       if (this.touch) this.light(null);
       else this.bar.hidden = true;
       return;
     }
     if (item.preview && !card.hidden) this.expand(card, item);
     this.paintCardTools(card, this.cardToolState(card, item));
-    // The shared menu owns whether Edit exists. Recheck it before deciding
-    // where the controls can appear, including on a pressed stale action.
-    this.buttons.edit.hidden = !this.editChoice?.(item, card);
-    if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, !this.buttons.edit.hidden);
-    if (this.lit?.parentElement?.dataset.unframed === 'true') {
-      this.bar.hidden = true;
-      if (open?.anchor === this.buttons.more) {
-        const focused = open.root.contains(this.doc.activeElement);
-        open.close(false);
-        if (focused) this.claim(this.lit);
-      }
-      return;
+    if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, Boolean(this.editChoice?.(item, card)));
+    const { yes, no, update, pin } = this.buttons;
+    const pins = this.pinChoices?.(item, card) ?? [];
+    const canPin = pins.length > 0, picker = pins.length > 1;
+    const pinned = pins.some(choice => choice.glyph === 'unpin');
+    // A confirmed change may arrive from the Pins strip while the pointer
+    // stays still. Never leave an old set of choices on a reused button.
+    const pinState = pins.map(choice => choice.key + choice.glyph).join();
+    if (open?.anchor === pin && this.pinState !== pinState) open.close(true);
+    if (!canPin && this.doc.activeElement === pin) this.buttons.more.focus({ preventScroll: true });
+    this.pinState = pinState;
+    pin.setAttribute('aria-pressed', String(pinned));
+    pin.setAttribute('aria-label', pinned ? 'Unpin' : 'Pin to top');
+    if (picker) {
+      pin.setAttribute('aria-haspopup', 'menu');
+      if (open?.anchor !== pin) pin.setAttribute('aria-expanded', 'false');
+    } else {
+      pin.removeAttribute('aria-haspopup');
+      pin.removeAttribute('aria-expanded');
     }
-    this.buttons.reply.hidden = !this.buttons.edit.hidden;
-    if (!this.buttons.edit.hidden) showGlyph(this.buttons.edit, 'pencil', this.doc);
-    const { thumb, yes, no, update } = this.buttons;
     const choice = this.updateChoice?.(item, card);
     const keepChoice = this.keepChoice && this.host.contains(card) && this.keepChoice(item);
-    const keep = Boolean(keepChoice);
-    if (keepChoice) {
+    const keep = Boolean(keepChoice?.head);
+    if (keep) {
       this.buttons.keep.setAttribute('aria-label', keepChoice.putAway ? PUT_AWAY : CLOSE_IN_DOCK);
       this.buttons.keep.removeAttribute('title');
     }
     const canUpdate = Boolean(choice);
-    if (this.barActions?.update !== canUpdate || this.barActions.keep !== keep) {
-      this.barActions = { update: canUpdate, keep };
+    if (this.barActions?.update !== canUpdate || this.barActions.keep !== keep || this.barActions.pin !== canPin) {
+      this.barActions = { update: canUpdate, keep, pin: canPin };
       this.barFit = null;
     }
+    pin.hidden = !canPin || Boolean(this.barFit?.overflow.includes('pin'));
     update.hidden = !canUpdate || Boolean(this.barFit?.overflow.includes('update'));
     this.buttons.keep.hidden = !keep || Boolean(this.barFit?.overflow.includes('keep'));
     if (choice) {
@@ -633,7 +687,6 @@ export class MessageMenu {
       update.setAttribute('aria-label', windowState?.label ?? choice.label);
       update.setAttribute('aria-disabled', String(state.pending || state.busy || Boolean(windowState?.until)));
     }
-    this.paintThumbAction(thumb, item);
     const answerable = mayAnswer(item, this.viewer, this.kind), mine = answerOf(item, this.viewer);
     yes.hidden = no.hidden = !answerable;
     yes.setAttribute('aria-pressed', String(mine === 'yes')); no.setAttribute('aria-pressed', String(mine === 'no'));
@@ -717,6 +770,7 @@ export class MessageMenu {
     for (const kept of [card.querySelector(':scope > .message-author .replied-mark'), card.querySelector(':scope > .message-folded > .folded-thumb')]) {
       avoid(kept);
     }
+    avoid(this.bylineTools(this.lit));
     // A wide toolbar can reach the header's center on a phone. Keep that
     // cue clear when the toolbar can still fit above it in the viewport.
     avoid(card.querySelector(':scope > .message-header-fold-glyph'), false);
@@ -734,12 +788,16 @@ export class MessageMenu {
     for (const name of offered) this.buttons[name].hidden = false;
     width = measure();
     for (const name of offered) {
-      if (view >= BAR_COMPACT_WIDTH && width <= limit) break;
+      if ((view >= BAR_COMPACT_WIDTH || name === 'pin') && width <= limit) break;
       this.buttons[name].hidden = true;
       overflow.push(name);
       width = measure();
     }
     this.barFit = { view, limit, width, overflow };
+    if (overflow.includes('pin') && open?.anchor === this.buttons.pin) {
+      open.close(false);
+      this.buttons.more.focus({ preventScroll: true });
+    }
     if (overflow.some(name => this.buttons[name] === this.doc.activeElement))
       this.buttons.more.focus({ preventScroll: true });
     return width;
@@ -791,40 +849,11 @@ export class MessageMenu {
       card.insertBefore(line, card.querySelector(':scope > .note-corner'));
     }
     if (!line) return;
-    let slot = line.querySelector(':scope > .message-reply-slot');
-    let reply = slot?.firstElementChild ?? line.querySelector(':scope > .message-card-reply');
-    if (!feedPill) {
-      if (slot) { slot.remove(); reply = null; }
-      if (!mayReact(item, this.viewer)) { reply?.remove(); return; }
-    }
-    if (!reply) {
-      reply = this.doc.createElement('button');
-      reply.type = 'button';
-      reply.className = 'message-card-reply';
-      reply.append(glyph('reply', this.doc, 18));
-    }
-    if (feedPill) {
-      const tools = line.querySelector(':scope > .message-card-tools');
-      if (!slot) {
-        const label = this.doc.createElement('span'), key = this.doc.createElement('kbd');
-        label.className = 'message-reply-label';
-        key.textContent = 'R';
-        key.setAttribute('aria-hidden', 'true');
-        reply.replaceChildren(glyph('reply', this.doc, 14), label, key);
-        reply.setAttribute('data-reply-pill', '');
-        reply.setAttribute('aria-keyshortcuts', 'R');
-        slot = this.doc.createElement('span');
-        slot.className = 'message-reply-slot';
-        slot.append(reply);
-      }
-      reply.dataset.author = this.nameOf?.(item.author_id) ?? item.author_id;
-      if (slot.parentElement !== line || tools && slot.nextElementSibling !== tools) line.insertBefore(slot, tools);
-      paintReplyPill(card, Boolean(card.closest('[data-center-dossier]') && this.editChoice?.(item, card)));
-      return;
-    }
-    const label = 'Reply to ' + (this.nameOf?.(item.author_id) ?? item.author_id);
-    if (reply.getAttribute('aria-label') !== label) reply.setAttribute('aria-label', label);
-    if (reply !== line.lastElementChild) line.append(reply);
+    const footer = new CardFooter(line);
+    const author = this.nameOf?.(item.author_id) ?? item.author_id;
+    if (!feedPill) return footer.paintArrow(this.doc, author, mayReact(item, this.viewer));
+    footer.paintPill(this.doc, author);
+    paintReplyPill(card, Boolean(card.closest('[data-center-dossier]') && this.editChoice?.(item, card)));
   }
   paintThumbAction(button, item) {
     button.hidden = !mayThumb(item, this.viewer);
@@ -913,7 +942,19 @@ export class MessageMenu {
       return;
     }
     const card = cardIn(entry);
-    if (name === 'keep') return this.host.contains(card) && this.keepChoice?.(item)?.act();
+    if (name === 'keep') {
+      const keep = this.host.contains(card) && this.keepChoice?.(item);
+      if (keep?.head) return keep.act();
+      return;
+    }
+    if (name === 'pin') {
+      const choices = this.pinChoices?.(item, card);
+      if (!choices?.length || this.barless(entry)) { this.paintBar(); return; }
+      this.acted(item.id);
+      if (choices.length === 1) return choices[0].act();
+      return openMessageMenu({ anchor: this.buttons.pin, label: 'Pin to top', items: choices,
+        sheet: true, fit: true, doc: this.doc, win: this.doc.defaultView });
+    }
     if (name === 'edit' || name === 'edit-pill') {
       const choice = this.editChoice?.(item, card);
       if (!choice && name === 'edit') { this.paintBar(); return; }
@@ -938,8 +979,6 @@ export class MessageMenu {
       this.light(null);
       return;
     }
-    const bylineMenu = name === 'more' ? this.bylineTools(entry)?.querySelector('[data-tool=menu]') : null;
-    if (bylineMenu) return bylineMenu.click();
     if (name === 'more') return this.more(item, this.buttons.more);
     if (name === 'full') return Promise.resolve(this.showFull(card, item)).then(() => {
       this.paintCardTools(card, this.cardToolState(card, item));
@@ -1090,7 +1129,7 @@ export class MessageMenu {
     const entry = this.entryOf(start.nodeType === 1 ? start : start.parentElement);
     const words = entry && cardIn(entry)?.querySelector(':scope > .message-preview');
     if (!words || !hasTextDisplayRules(words)) return;
-    const selected = this.passages.selected(entry);
+    const selected = this.passages.selected(entry, { copy: true });
     if (selected && !copySelectedText(event, selected.text)) noteAt(words, SELECTION_COPY_REFUSED, this.doc);
   }
   // ⌘C (Ctrl-C off a Mac) with no words selected copies the lit message's
@@ -1108,9 +1147,10 @@ export class MessageMenu {
     const item = this.item(this.lit.dataset.id);
     if (!item) return false;
     event.preventDefault();
-    // A passage lit in it is what is copied, as Return would quote it.
+    // Copy a lit passage in preference to the whole message.
     const words = this.passages.copied(this.lit);
-    if (words !== null) this.copy(item, words); else this.copy(item);
+    if (words === null) this.copy(item);
+    else if (words) this.copy(item, words);
     return true;
   }
   // Passage lighting follows the same visible promise as captured Return.
@@ -1135,7 +1175,7 @@ export class MessageMenu {
     const star = card.querySelector(':scope > .message-author > .card-star, :scope > .message-author > .message-header-tail > .card-star');
     const folded = card.querySelector(':scope > .message-folded > .folded-thumb');
     const order = [folded, star, ...(this.bar.hidden ? [] : Object.values(this.buttons))];
-    if (byline) order.splice(2, order.length - 2, ...byline.querySelectorAll('button'));
+    if (byline) order.splice(2, 0, ...byline.querySelectorAll('button'));
     order.splice(0, order.length, ...order.filter(each => each && !each.hidden && each.getClientRects().length));
     // A pending placement can disable Dossier or Archive. Neither can
     // accept focus while disabled, so skip them on the way to and from ⋯.
@@ -1214,7 +1254,7 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
 // item's end.
 // sheet: on a phone (a narrow window) the menu opens as a sheet from the
 // bottom of the window, its items full width, rather than under its button.
-export function openMessageMenu({ anchor, at = null, items, label = 'Message', card = false, reader = false, heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
+export function openMessageMenu({ anchor, at = null, items, label = 'Message', card = false, reader = false, showRename = false, heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
   const railSelection = sheet && phoneRailSelection(anchor);
@@ -1268,7 +1308,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   };
   const dossier = label === 'This dossier';
   const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier, card, reader,
-    glyphFor: item => glyphs[items.indexOf(item)], showRename: Boolean(anchor.closest?.('.reply-stack[data-unframed=true]')) }) : null;
+    glyphFor: item => glyphs[items.indexOf(item)], showRename: showRename || Boolean(anchor.closest?.('.reply-stack[data-unframed=true]')) }) : null;
   const swatches = new Map();
   const buttons = palette?.buttons ?? items.map((item, index) => {
     if (!item.swatches) return makeButton(item, index);
@@ -1467,6 +1507,7 @@ export const SELECTION_COPY_REFUSED = 'Could not copy this selection. Turn Break
 // refusal so the browser cannot substitute the newly drawn paragraph breaks.
 export function copySelectedText(event, text) {
   event.preventDefault();
+  if (!text) return true;
   try {
     if (!event.clipboardData) return false;
     event.clipboardData.setData('text/plain', text);

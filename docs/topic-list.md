@@ -185,12 +185,15 @@ delete it. Undo removes the new subfolder if it is still empty. Deletion moves
 the folder’s home topics and direct subfolders up to its parent.
 
 On desktop, dragging a selected row carries all selected topics. Dragging
-another row selects just that topic. Drop on a folder to move there or hold
-Option to add aliases. Drop on the outcome row to move to the top level.
-Hover over a folded folder for 600 ms to open it. The count and alias cue
-follow the pointer, and valid destinations highlight. Dropping between topic
-rows in the same list changes only the reader's order. Each saved drop offers
-Undo for six seconds.
+another row selects just that topic. To move topics, drop on a folder or
+outcome name, or on a child row or gap in the destination list. The heading
+lights up and the tag beside the pointer names the destination, even when
+the heading is offscreen. Hover over a folded folder for 600 ms to open it.
+Hold Option over a folder name to add aliases. Option over a topic row or
+gap does nothing. Dropping between rows reorders topics for the reader
+when the whole selection is in that list. If the selection spans lists,
+dragging any selected row moves the group to the destination list.
+Each saved drop offers Undo for six seconds.
 
 Pass the returned `undo.operation_id` as the target of `folder.place_undo`
 using a new request operation ID. Core reads the original placement receipt
@@ -386,7 +389,8 @@ message, otherwise `{id, revision, author_id, author_kind, sent_ms, opening,
 truncated, withheld, removed}` (960). This is the public summary's latest
 message at its current revision; a newer whisper never replaces it. `opening`
 is at most 180 Unicode code points, without quote lines, reply prefaces,
-image Markdown or prose formatting. `truncated` says more prose remains.
+image Markdown or prose formatting. Table cells appear as spaced words and
+separator rows are omitted. `truncated` says more prose remains.
 An image-only message keeps its identity and an empty opening. A retraction
 keeps identity/time with `removed: true` and no opening; an unsend falls back
 to the surviving public message. An agent's held preview has no words and

@@ -111,11 +111,11 @@ its own room after its end, under ↑ Previous · ↓ Next. A laptop's header, a
 a phone's of one row, keep their room as before.
 
 The Reader’s ⋯ acts on the displayed message. Reply, the message icons,
-Open in, Pin to top and Quote in use that message. Only replies can be
-pinned separately. As on a message card, ⌥K opens File to wiki… on an
-opening and File its dossier to wiki… on a reply. Both file the public
-dossier. The shortcut leaves writing alone. Wide and Stacked appear on
-desktop. A Notebook page keeps its own menu.
+Open in, Pin to top and Quote in use that message. Use **This message** to pin
+the opening card or a reply separately. As on a message card, ⌥K opens
+File to wiki… on an opening and File its dossier to wiki… on a reply.
+Both file the public dossier. The shortcut leaves writing alone. Wide and
+Stacked appear on desktop. A Notebook page keeps its own menu.
 
 Close the Reader with Esc to use the dossier’s ⋯ for Close, Mark done,
 Archive, Trash, Tags, moving and pinning the dossier or its cover.

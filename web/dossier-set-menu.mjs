@@ -2,7 +2,7 @@ import { openDossierTagPicker } from './dossier-tag-picker.mjs';
 import { pageLink, placeLink } from './links.mjs';
 import { copyText, openMessageMenu } from './message-menu.mjs';
 import { imageAddress } from './image-rail-menu.mjs';
-import { dossierUndoNotice } from './dossier-undo-notice.mjs';
+import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { mountToast } from './toast-tray.mjs';
 
 const dossierCount = count => `${count} ${count === 1 ? 'dossier' : 'dossiers'}`;
@@ -50,14 +50,14 @@ export class DossierSetMenu {
     this.noticeMount = this.notice = null;
   }
 
-  message(words, button = null, dossierTitle, tone = button?.label === 'Retry' ? 'trouble' : button ? 'done' : 'note') {
+  message(words, button = null, dossierTitle, tone = button?.label === 'Retry' ? 'trouble' : button ? 'done' : 'note', duration) {
     const doc = this.host.ownerDocument;
     this.dismissNotice();
     const undo = button?.label === 'Undo' || button?.label === 'Undo ⌘Z';
     const notice = this.notice = dossierUndoNotice(doc, words, button?.act, button?.label, dossierTitle);
     notice.className = 'release-toast dossier-set-notice';
     this.noticeMount = mountToast(doc, notice, {
-      tone, undo, removed: () => { if (this.notice === notice) this.notice = null; },
+      tone, undo, duration, removed: () => { if (this.notice === notice) this.notice = null; },
     });
   }
 
@@ -228,13 +228,17 @@ export class DossierSetMenu {
     const items = [{ key: 'copy', label: 'Copy links', glyph: 'link', act: () => this.copy(session, ids) }];
     if (handles.workspaceId && this.linksMayWrite?.()) items.push({
       key: 'remove', label: `Remove ${ids.length} from Links (for everyone)`, glyph: 'drop', place: 'danger',
-      act: () => {
-        if (!session.current() || !this.linksMayWrite()) return;
-        return this.send(handles, { kind: 'workspace.link_batch_remove', target: { workspace_id: handles.workspaceId },
-          args: { targets }, session });
-      },
+      act: () => session.current() && this.removeLinks(handles, targets, session),
     });
     this.show(session, items, `${linkCount(ids.length)} selected`, status, focusKey);
+  }
+
+  // A single Knowledge tile shares the set's receipt checks, retry and Undo,
+  // without creating a selection or disturbing an existing one.
+  removeLinks(handles, targets, session) {
+    if (!handles.workspaceId || !this.linksMayWrite?.()) return;
+    return this.send(handles, { kind: 'workspace.link_batch_remove', target: { workspace_id: handles.workspaceId },
+      args: { targets }, session });
   }
 
   menu(session, state, status, focusKey) {
@@ -621,6 +625,7 @@ export class DossierSetMenu {
       } else this.message(operation.undoWords || 'Put back the dossier set.', null, operation.undoTitle ?? '');
     }
     else if (kind === 'memory.batch_undo') this.message('Put back the page set.');
+    else if (linkUndo && receipt.result.urls?.length === 1) this.message('Restored 1 link.', null, undefined, 'done', DOSSIER_UNDO_MS);
     else if (linkUndo) this.message('Put back the link set.');
     else if (receipt.result.changed) {
       const count = receipt.result.changes.length;

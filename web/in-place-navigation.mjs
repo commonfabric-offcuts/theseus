@@ -347,10 +347,20 @@ export class Shell {
     this.at = route ? routeKey(route) : null;
     const mine = {}, current = () => this.handles === mine;
     const own = job => this.inTurn(() => { if (!current()) throw new Superseded(); return job(); });
-    Object.assign(mine, handles, { route, current, inTurn: own, view: (name, args, readClass, wanted = () => true, openingTrigger) => repeatBusyRead(() => own(() => {
-      if (!wanted()) throw new Superseded();
-      return handles.view(name, args, readClass, openingTrigger);
-    }), () => current() && wanted(), () => new Superseded()) });
+    const view = (name, args, readClass, wanted, openingTrigger, signal) => {
+      const active = () => current() && !signal?.aborted && (!wanted || wanted());
+      const turn = job => own(() => {
+        if (!active()) throw new Superseded();
+        return job();
+      });
+      // The right rail can retry for the lifetime of its load. Queue each
+      // attempt separately so a menu can open while the rail backs off.
+      const read = wanted && signal
+        ? () => handles.view(name, args, readClass, active, openingTrigger, signal, turn)
+        : () => turn(() => handles.view(name, args, readClass, wanted ? active : undefined, openingTrigger, signal));
+      return repeatBusyRead(read, active, () => new Superseded());
+    };
+    Object.assign(mine, handles, { route, current, inTurn: own, view });
     this.handles = mine; this.read = handles.view;
     for (const listener of this.listeners) listener.ready?.(mine);
     const waiting = this.up; this.up = null; waiting?.resolve();
@@ -378,6 +388,9 @@ export class Shell {
       await this.up.promise;
     }
     const handles = this.handles;
+    // The outline survives page changes. Keep its busy retries outside
+    // the shared turn so a busy folder sync cannot block the other rail.
+    const read = () => this.read(name, args, readClass, undefined, openingTrigger);
     // The unread badge must follow a confirmed read even if the other rail
     // has a background read waiting on the same lane as draft recovery.
     // The API still gives the list read its usual foreground turn.
@@ -386,10 +399,13 @@ export class Shell {
       const wanted = () => this.handles === handles && current();
       return repeatBusyRead(() => {
         if (!wanted()) throw new Superseded();
-        return this.read(name, args, readClass, openingTrigger);
+        return read();
       }, wanted, () => new Superseded());
     }
-    return repeatBusyRead(() => this.inTurn(() => { if (!current()) throw new Superseded(); return this.read(name, args, readClass, openingTrigger); }), current, () => new Superseded());
+    return repeatBusyRead(() => this.inTurn(() => {
+      if (!current()) throw new Superseded();
+      return read();
+    }), current, () => new Superseded());
   }
   // The run names its own place anew as it starts (a message's link becomes
   // its topic's, a Conversation's topic its Conversation): the address
@@ -971,10 +987,29 @@ export class Shell {
     const said = this.places.popped(event.state), to = this.route();
     if (said.ignore) { this.settleOwed(); return; }
     if (this.peopleFenced) { this.places.restore(this.placeOfRun); return; }
+    const sheet = this.railSheet;
+    if (sheet && said.to === sheet.back && said.from === sheet.back + 1) {
+      // The reply editor can refuse dismissal while it saves a draft.
+      if (!await sheet.dismiss() && this.railSheet === sheet) this.refuse(said);
+      return;
+    }
     if (said.load || !isPlace(to) || !this.installed || !this.feed) { this.leave(); return; }
     if (this.between) { this.owe({ pop: true, index: said.to }); return; }
     if (this.at === routeKey(to) && !this.popping) { this.placeOfRun = said.to; return; }
     await this.arrive(to, said);
+  }
+  // Give a sheet opened from the drawer a single Back step at the same URL.
+  // Other dismissals unwind it through Places so navigation can wait for
+  // that traversal, just as it waits for a refused move.
+  railSheetHistory(dismiss) {
+    const places = this.places, back = places.index;
+    places.push(this.win.location.href);
+    const sheet = this.railSheet = { back, dismiss };
+    return () => {
+      if (this.railSheet !== sheet) return;
+      this.railSheet = null;
+      if (places.index === back + 1) places.restore(back);
+    };
   }
   // A back or forward the page did not take: the address goes back, once.
   refuse(said) { if (said.refused) return; said.refused = true; this.places.restore(said.from); }

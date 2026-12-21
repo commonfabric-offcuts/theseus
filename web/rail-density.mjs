@@ -1,5 +1,5 @@
 // The side rail's density and width on this device (designer prototype; rail-dense.css).
-// The rail's foot shows the current spacing; the rail's right edge drags to a
+// Settings shows the current spacing; the rail's right edge drags to a
 // width, and a double click on it puts the width back. Both are kept in localStorage;
 // with no storage they hold for the page.
 const SPACING = 'theseus-rail-spacing', ROOMY = 'theseus-rail-roomy', WIDTH = 'theseus-rail-width';
@@ -30,7 +30,7 @@ const applyWidth = () => {
 applyWidth();
 
 function density() {
-  const foot = document.querySelector('.rail-foot');
+  const foot = document.querySelector('#settings-dialog') ?? document.querySelector('.rail-foot');
   if (!foot) return;
   const group = foot.querySelector('.rail-density') ?? document.createElement('span');
   group.className = 'rail-density'; group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'Rail spacing');

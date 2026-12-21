@@ -77,7 +77,7 @@ class MembershipCase(fixtures.StoreCase):
         self.assertIsNone(coordinator())
         self.assertEqual(self.sql("SELECT coordinator_id,version FROM workspaces WHERE id='w1'"), [(None, self.base + 3)])
         self.committed_set("agent-a", True, self.base + 4)
-        self.assertIsNone(coordinator(), "returning as a member does not make them coordinator again")
+        self.assertEqual(coordinator(), "agent-a", "the next added agent fills the vacancy, even on returning")
 
     def committed_set(self, member, present, version):
         receipt = self.member_set(member, present)

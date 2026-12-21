@@ -80,10 +80,11 @@ try {
       const buttons = strip.locator('.topic-pin-open');
       const panel = strip.locator('.topic-pin-panel').first();
       // On a phone the initial dossier and the feed landing can still move the page.
-      // Let each target settle before sending a single native tap.
+      // Center the target first so WebKit focus scrolling cannot move it
+      // between touch and click. Let it settle before one native tap.
       const press = async node => {
         if (!phone) return node.click();
-        await node.scrollIntoViewIfNeeded();
+        await node.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
         const deadline = Date.now() + 10000;
         let position, since;
         while (true) {
@@ -108,15 +109,9 @@ try {
       await buttons.nth(1).waitFor();
       row.assets = await verifyPencilBuild(page, build);
       assert.equal(await page.evaluate(() => document.documentElement.dataset.look), look);
-      row.requests.length = 0;
-      await press(buttons.first());
-      const source = panel.locator(`[data-pin-message="${message}"]`);
-      await source.waitFor();
+      // The tile is hidden while its card is open. The visible footer and
+      // the same tile's accessible name should both follow arriving replies.
       const checkLabel = async (button, expected) => {
-        const kind = button.locator('.topic-pin-kind');
-        assert.equal(await kind.textContent(), expected);
-        assert.equal(await kind.isVisible(), !phone);
-        if (!phone) assert.equal(await kind.innerText(), expected.toUpperCase());
         const title = await button.locator('.topic-pin-title').textContent();
         const unread = await button.locator('.topic-pin-unread').textContent();
         const name = await button.getAttribute('aria-label');
@@ -125,13 +120,17 @@ try {
       };
       assert.ok(row.omittedCount);
       row.missingCount = await checkLabel(buttons.nth(1), 'Message');
+      await checkLabel(buttons.first(), 'Message');
+      row.requests.length = 0;
+      await press(buttons.first());
+      const source = panel.locator(`[data-pin-message="${message}"]`);
+      await source.waitFor();
       row.names = [];
+      const footers = ['Open in topic ›', '1 reply · Open in topic ›', '2 replies · Open in topic ›'];
       const inspect = async count => {
+        await panel.getByRole('link', { name: footers[count], exact: true }).waitFor();
         const expected = ['Message', 'Message + 1 reply', 'Message + 2 replies'][count];
-        if (count) await strip.locator(`.topic-pin-open[aria-label$=", ${expected}"]`).waitFor();
         row.names.push(await checkLabel(buttons.first(), expected));
-        // On the control the summary paints before the branch read finishes.
-        if (row.requests.some(args => args.dossier_branch)) await panel.locator('[data-pin-message]').nth(count).waitFor();
         await strip.scrollIntoViewIfNeeded();
         await screenshot(String(count));
         const summary = await control({ method: 'agent_view', actor, name: 'topic_pins', args: { topic_id } });
@@ -156,9 +155,11 @@ try {
       await attachment.locator(`[data-pin-message="${map}"]`).waitFor();
       row.attachmentLinks = await attachment.locator('a').allTextContents();
       await screenshot('attachment');
-      await press(buttons.nth(1));
+      await press(attachment.locator('.topic-pin-fold'));
+      await buttons.nth(1).waitFor();
+      await checkLabel(buttons.nth(1), 'Message');
       const link = panel.getByRole('link', { name: '2 replies · Open in topic ›', exact: true });
-      assert.deepEqual(row.states, ['Open in topic ›', '1 reply · Open in topic ›', '2 replies · Open in topic ›']
+      assert.deepEqual(row.states, footers
         .map((words, count) => ({ count, unread: count, cards: [message], links: [words], earlier: 0 })));
       assert.deepEqual(row.attachmentLinks, ['Open in topic ›']);
       assert.ok(row.requests.length > 0);

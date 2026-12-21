@@ -226,12 +226,19 @@ Topic managers can set the shared schedule
 on an open topic with `topic.pulse_cadence`, target `{topic_id}`, arguments
 `{cadence}` and `expected.cadence_revision` from the card. The command returns
 `{topic_id, cadence, revision, changed}`. The schedule has its own revision,
-starting at zero. Choosing the same setting leaves its revision alone.
+starting at zero. The first explicit topic choice sets revision one even
+when it matches the default. Repeating that choice leaves its revision alone.
 
-- **By hand** (`hand`, the default) leaves updates to **Update now**.
+Topics, including Conversation, default to **After activity**. A topic
+holding a pipeline piece or release defaults to **By hand**. Existing
+summaries without an explicit schedule follow these defaults. Changing the
+default leaves quiet topics asleep until someone posts.
+
+- **By hand** (`hand`) leaves updates to **Update now**.
 - **After activity** (`after_activity`) requests an update on new public
   writing, at least an hour after the last changed summary. Further messages
-  share that deadline. An idle topic waits for new writing.
+  share that deadline. An idle topic or one without an available writer
+  waits for new public writing before checking again.
 - **Every morning** (`morning`) checks at 7 AM Pacific local time, including
   across daylight saving changes. A late check covers missed mornings once.
 
@@ -293,9 +300,11 @@ can change without a new summary revision.
   cover’s `now` text (null if absent). A held root has no detail entry.
 
 The topic summary shows the headline, writer, time and 24-hour sparkline.
-Before the first write, Start requests a summary and the cadence opens
-the schedule for a reader who can change it. Read-only topics omit both
-controls. Questions and Moving are available even before the first write.
+The schedule follows Start before the first summary and the refresh button
+in the byline afterward. Topic managers can open the schedule menu. Other
+readers see the current schedule as text. Read-only topics omit both the
+schedule and refresh controls. Questions and Moving are available even
+before the first write.
 
 The status line shows how many questions need the reader’s answer, or
 **All clear**. In both topic layouts, a question card shows the writer,
@@ -347,4 +356,6 @@ itself and supplies public dossier openings from this outcome. Only the
 owner or a coordinator with read access can change the schedule. Update now
 and the heartbeat share one private notice per outcome revision, delivered
 in Conversation to a writer or coordinator who can still read the outcome.
-Conversation's own Wheelhouse has a separate revision, schedule and request.
+The outcome schedule still defaults to **By hand**. Choosing its current
+setting leaves the revision alone. Conversation's own Wheelhouse has a
+separate revision, schedule and request.
