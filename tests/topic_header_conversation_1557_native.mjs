@@ -204,8 +204,17 @@ async function check(width, look) {
     await ask.fill(words + ' again');
     await failure.waitFor({ state: 'hidden' });
     await member.locator('html[data-ask-saved]').waitFor({ state: 'attached' });
+    // Filling the Ask scrolls it into view. Return belongs to the feed if
+    // the focused header is still offscreen when the key arrives.
+    await memberLink.focus();
+    await memberLink.scrollIntoViewIfNeeded();
     await frames(member);
-    await memberLink.press('Enter');
+    row.returnTarget = await memberLink.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return { focused: document.activeElement === el, top: box.top, bottom: box.bottom, height: innerHeight };
+    });
+    assert.ok(row.returnTarget.focused && row.returnTarget.top >= 0 && row.returnTarget.bottom <= row.returnTarget.height);
+    await member.keyboard.press('Enter');
     await member.waitForURL(next => next.searchParams.get('topic') === conversation);
     await ready(member);
     await member.locator('#outcome-menu').waitFor();
