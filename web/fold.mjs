@@ -5,7 +5,7 @@
 // folds it away again.
 import { paintAuthor } from './marks.mjs';
 import { appendOutside } from './outside-agent.mjs';
-import { wordNodes } from './links.mjs';
+import { linkWords } from './links.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { messagePreviewParts } from './message-preview.mjs';
@@ -20,6 +20,9 @@ export function betweenOthers(item, viewer, kind) {
   if (!Array.isArray(to)) throw Error('A message names its addressees in a list.');
   return kind === 'human' && to.length > 0 && !to.includes(viewer) && item.author_id !== viewer && item.reply_to_author !== viewer;
 }
+
+const foldWords = item => item.text;
+const cutShort = item => item.partial;
 
 const folds = new WeakMap();
 
@@ -60,7 +63,8 @@ export function paintFoldWords(entry, message, nameOf) {
   if (fold) {
     if (nameOf) fold.nameOf = nameOf;
     const item = messagePreviewParts(message, { folded: true });
-    fold.words.replaceChildren(fold.recipients, ...wordNodes(item.text, { doc: fold.words.ownerDocument, partial: item.partial }));
+    linkWords(fold.words, foldWords(item), { partial: cutShort(item) });
+    fold.words.prepend(fold.recipients);
     if (item.suffix) fold.words.append(fold.words.ownerDocument.createTextNode(item.suffix));
     fold.wordsRevision = revisionOf(message);
     fold.words.classList.toggle('retracted-words', message.removal?.kind === 'retracted');
