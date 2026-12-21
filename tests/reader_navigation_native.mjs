@@ -235,11 +235,10 @@ export async function navigationChecks({ check, page, until, root, evidencePath,
     const original = await run(p); await click(p, 't1');
     assert.equal(await run(p), original, 'current topic is a no-op');
     // Tab/↓/Return activation from ordinary document focus, never click().
-    // A press on the workspace name, at the rail's foot under the outline (item 628), starts Tab there;
-    // Shift-Tab passes the outline's Keys back into the outline (its New outcome pencil is one of its rows),
+    // Start on the account tile. Shift-Tab passes back into the outline,
     // which is one Tab stop on the topic being read, and ↓ moves on to the next (docs/interaction.md,
     // "Keys across the panes").
-    await p.evaluate('document.querySelector("#instance-label").scrollIntoView({block:"center"})'); await p.point('#instance-label');
+    await p.point('.person-account summary'); await p.key('Escape');
     const tabLimit = await p.evaluate('document.querySelectorAll("a[href],button,input,textarea,select,[tabindex]").length + 2');
     for (let n = 0; n < tabLimit && !await p.evaluate('document.activeElement?.dataset.topicId'); ++n) await p.key('Tab', 8);
     assert.equal(await p.evaluate('document.activeElement?.dataset.topicId'), 't1', 'Shift-Tab reaches the outline on the topic being read');

@@ -84,9 +84,9 @@
       <div id="skills-links" aria-labelledby="skills-heading"></div>
       </section>
       <div class="rail-foot">
-        <span id="instance-label">Opening your workspace…</span>
-        <button type="button" id="settings-open" aria-haspopup="dialog" aria-controls="settings-dialog">
-          <span aria-hidden="true">⚙</span> Settings <kbd aria-hidden="true"></kbd>
+        <div class="rail-profile"><details id="instance-label" class="person-account" hidden></details></div>
+        <button type="button" id="settings-open" class="rail-tile" aria-haspopup="dialog" aria-controls="settings-dialog">
+          <span aria-hidden="true">⚙</span><span class="sr-only">Settings <kbd aria-hidden="true"></kbd></span>
         </button>
       </div>
     </nav>
@@ -352,6 +352,7 @@
         <button type="button" data-section="Reading"><span aria-hidden="true">¶</span>Reading</button>
         <button type="button" data-section="Side rail"><span aria-hidden="true">▤</span>Side rail</button>
         <button type="button" data-section="Gestures"><span aria-hidden="true">↔</span>Gestures</button>
+        <button type="button" data-section="Keyboard shortcuts"><span aria-hidden="true">⌘</span>Keyboard shortcuts</button>
         <button type="button" data-section="Notifications"><span aria-hidden="true">◔</span>Notifications</button>
         <h3>This Theseus</h3>
         <a id="settings-people" data-section="People" hidden><span aria-hidden="true">☺</span>People</a>
@@ -428,6 +429,7 @@
             <span id="pref-foldOnSwipe">On: swipe a message to fold it, and swipe a dossier's name to move it. Off: swipe anywhere to move the dossier.</span>
           </div>
         </section>
+        <section class="prefs-group" id="keyboard-shortcuts" aria-label="Keyboard shortcuts" hidden></section>
         <section class="prefs-group" aria-label="Notifications" hidden>
           <div class="pref-row" data-pref="notifications">
             <strong>Notifications</strong>
