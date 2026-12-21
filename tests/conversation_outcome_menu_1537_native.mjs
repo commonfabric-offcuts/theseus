@@ -44,7 +44,7 @@ async function check(width, look) {
     const { conversation: { topic_id } } = await api.view('conversation', target);
     committed(await control({ method: 'agent_message', operation_id: crypto.randomUUID(), topic_id, sender: 'person',
       source: 'topic', body: 'Where should we meet for the coastal walk?' }));
-    await page.addInitScript(value => {
+    await context.addInitScript(value => {
       localStorage.setItem('theseus-look', value);
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } });
     }, look);
@@ -53,10 +53,10 @@ async function check(width, look) {
       const { kind, args, expected } = request.postDataJSON();
       row.writes.push({ kind, title: args.title, state: args.state, version: expected.workspace_revision });
     });
-    const visit = async path => {
-      await page.goto(origin + path);
-      await page.locator('body[data-ready=true]').waitFor();
-      await page.locator('.ol-outcome[data-workspace-id="w1"][data-dimmed]').waitFor({ state: 'attached' });
+    const visit = async (tab, path) => {
+      await tab.goto(origin + path);
+      await tab.locator('body[data-ready=true]').waitFor();
+      await tab.locator('.ol-outcome[data-workspace-id="w1"][data-dimmed]').waitFor({ state: 'attached' });
     };
     const button = page.locator('.title-row > #outcome-menu');
     const topicButton = page.locator('.title-row > #topic-menu');
@@ -76,10 +76,14 @@ async function check(width, look) {
       assert.equal(await pencil.getAttribute('hidden'), '');
       assert.equal(await title.getAttribute('tabindex'), '-1');
     };
-    await visit('/?topic=t1');
-    assert.ok(await button.isHidden());
-    row.topic = await slot(topicButton);
-    await visit('/?conversation=w1');
+    // Separate tabs keep WebKit from cancelling the first page's background
+    // reads during a full document replacement.
+    const ordinary = await context.newPage();
+    await visit(ordinary, '/?topic=t1');
+    assert.ok(await ordinary.locator('#outcome-menu').isHidden());
+    row.topic = await slot(ordinary.locator('.title-row > #topic-menu'));
+    await ordinary.close();
+    await visit(page, '/?conversation=w1');
     await page.locator('body[data-outcome-conversation]').waitFor();
     row.assets = await verifyPencilBuild(page, build);
     await hidden();
@@ -87,6 +91,7 @@ async function check(width, look) {
     row.conversation = await slot(button);
     if (before) {
       assert.equal(await button.isHidden(), true);
+      assert.deepEqual(row.errors, []);
       console.log(label, 'control has no header action');
       return;
     }
@@ -133,11 +138,11 @@ async function check(width, look) {
     const sheet = page.locator('dialog.question-handover[open]');
     await choose('unfollow');
     committed(await command('outcome.unfollow_set', () => press(sheet.locator('.primary'))));
-    await rail.locator('.ol-unfollowed').waitFor({ state: 'attached' });
+    await rail.locator('.ol-unfollowed:not([hidden])').waitFor({ state: 'attached' });
     await choose('stand-in');
     await press(sheet.getByRole('button', { name: 'Cancel' }));
     committed(await command('outcome.unfollow_set', () => choose('follow')));
-    await rail.locator('.ol-unfollowed').waitFor({ state: 'detached' });
+    await rail.locator('.ol-unfollowed[hidden]').waitFor({ state: 'attached' });
 
     for (const value of ['Coastal walk', 'Coastal walking group']) {
       const initial = await workspace();
