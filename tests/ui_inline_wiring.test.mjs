@@ -731,9 +731,9 @@ test('More versions adds its page to the listed copies, and a fresh discovery re
   await f.showVersions(f.editor,f.get('opener'),f.p);
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a')],nextCursor:'c1'});
   const find=(element,text)=>element.textContent===text?element:element.children.map(child=>find(child,text)).find(Boolean);
-  await find(f.get('review-content'),'More versions').onclick();
+  await find(f.get('review-content'),'More recovery actions').onclick();
   assert.deepEqual(asked,[null,'c1']);
-  assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a'),row('b')],nextCursor:null},'the first page stays listed after More versions');
+  assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a'),row('b')],nextCursor:null},'the first page stays listed after More recovery actions');
   await f.discover(f.p,f.editor);
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('c')],nextCursor:null},'a fresh discovery replaces the list');
 });
@@ -741,26 +741,26 @@ test('a refused More versions page is reported in the review, keeps the list, an
   const f=fixture(),{candidates}=f.owners(),row=id=>({id,stamp:id});let refuse=true;
   f.get('version-review').showModal=function(){this.open=true;};
   f.registry.recoveryCandidates=async(editor,options,shown)=>{
-    if(options.cursor&&refuse)throw Error('These saved versions changed. Review versions again.');
+    if(options.cursor&&refuse)throw Error('These saved versions changed. Try again.');
     const page=options.cursor?{items:[row('b')],nextCursor:null}:{items:[row('a')],nextCursor:'c1'};
     shown(page,Boolean(options.cursor));return page;
   };
   await f.showVersions(f.editor,f.get('opener'),f.p);
   f.get('review-retry').hidden=true;
   const find=(element,text)=>element.textContent===text?element:element.children.map(child=>find(child,text)).find(Boolean);
-  const more=find(f.get('review-content'),'More versions');
+  const more=find(f.get('review-content'),'More recovery actions');
   await more.onclick();
-  assert.equal(f.get('review-status').textContent,'These saved versions changed. Review versions again.');
+  assert.equal(f.get('review-status').textContent,'These saved versions changed. Try again.');
   assert.equal(f.get('review-status').hidden,false);assert.equal(f.get('review-retry').hidden,false);
-  assert.equal(more.disabled,false,'More versions can be tried again');
-  assert.ok(find(f.get('review-content'),'More versions'),'the button stays in the list');
+  assert.equal(more.disabled,false,'More recovery actions can be tried again');
+  assert.ok(find(f.get('review-content'),'More recovery actions'),'the button stays in the list');
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a')],nextCursor:'c1'},'the listed copies are unchanged');
   refuse=false;await more.onclick();
-  assert.equal(find(f.get('review-content'),'More versions'),undefined,'a page with no further cursor removes the button');
+  assert.equal(find(f.get('review-content'),'More recovery actions'),undefined,'a page with no further cursor removes the button');
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a'),row('b')],nextCursor:null});
 });
 test('a More versions page the registry applied is drawn even when its settle fails, and its button is spent',async()=>{
-  const f=fixture(),{candidates}=f.owners(),asked=[],row=id=>({id,stamp:id,availability:'open-in-another-tab'});
+  const f=fixture(),{candidates}=f.owners(),asked=[],row=id=>({id,stamp:id,availability:'open-in-another-tab',uploadPresent:true});
   f.get('version-review').showModal=function(){this.open=true;};
   f.registry.recoveryCandidates=async(editor,options,shown)=>{
     asked.push(options.cursor);
@@ -772,18 +772,18 @@ test('a More versions page the registry applied is drawn even when its settle fa
   await f.showVersions(f.editor,f.get('opener'),f.p);
   f.get('review-retry').hidden=true;
   const all=(element,text)=>[...(element.textContent===text?[element]:[]),...element.children.flatMap(child=>all(child,text))];
-  const first=all(f.get('review-content'),'More versions')[0];
+  const first=all(f.get('review-content'),'More recovery actions')[0];
   await first.onclick();
   assert.equal(f.get('review-status').textContent,'editor_state read failed');assert.equal(f.get('review-retry').hidden,false);
   assert.equal(all(f.get('review-content'),'Kept in another tab').length,2,'the applied page is drawn');
-  const more=all(f.get('review-content'),'More versions');
+  const more=all(f.get('review-content'),'More recovery actions');
   assert.equal(more.length,1,'the spent button is replaced by the next page\'s');assert.notEqual(more[0],first);
   await more[0].onclick();
   assert.deepEqual(asked,[null,'c1','c2'],'the next page continues from the applied page\'s cursor');
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))).items.map(item=>item.id),['a','b','c']);
 });
 test('a More versions page that fails after its review was replaced leaves the new review alone',async()=>{
-  const f=fixture(),row=id=>({id,stamp:id,availability:'open-in-another-tab'});let fail;
+  const f=fixture(),row=id=>({id,stamp:id,availability:'open-in-another-tab',uploadPresent:true});let fail;
   f.get('version-review').showModal=function(){this.open=true;};
   f.registry.recoveryCandidates=async(editor,options,shown)=>{
     if(options.cursor)return new Promise((_resolve,reject)=>{fail=reject;});
@@ -791,7 +791,7 @@ test('a More versions page that fails after its review was replaced leaves the n
   };
   await f.showVersions(f.editor,f.get('opener'),f.p);
   const find=(element,text)=>element.textContent===text?element:element.children.map(child=>find(child,text)).find(Boolean);
-  const pending=find(f.get('review-content'),'More versions').onclick();
+  const pending=find(f.get('review-content'),'More recovery actions').onclick();
   await f.showVersions(f.editor,f.get('opener'),f.p);
   f.get('review-retry').hidden=true;
   fail(Error('old page failed'));await pending;
@@ -815,14 +815,14 @@ test('a runtime review shows the saved version it read, ready or blocked, and ca
   }
 });
 test('the first page of a review is drawn when the registry applied it and its settle then failed',async()=>{
-  const f=fixture(),row=id=>({id,stamp:id,availability:'open-in-another-tab'});
+  const f=fixture(),row=id=>({id,stamp:id,availability:'open-in-another-tab',uploadPresent:true});
   f.get('version-review').showModal=function(){this.open=true;};
   f.registry.recoveryCandidates=async(editor,options,shown)=>{shown({items:[row('a')],nextCursor:'c1'},false);throw Error('editor_state read failed');};
   await f.showVersions(f.editor,f.get('opener'),f.p);
   const all=(element,text)=>[...(element.textContent===text?[element]:[]),...element.children.flatMap(child=>all(child,text))];
   assert.equal(f.get('review-status').textContent,'editor_state read failed');
   assert.equal(all(f.get('review-content'),'Kept in another tab').length,1,'the applied page is drawn');
-  assert.equal(all(f.get('review-content'),'More versions').length,1,'with its More versions');
+  assert.equal(all(f.get('review-content'),'More recovery actions').length,1,'with its More recovery actions');
   assert.equal(f.get('review-retry').hidden,false);
 });
 test('actual home wordmark, Outcomes and topic links preserve dirty writing before same-tab departure',async()=>{
@@ -9159,7 +9159,7 @@ test('1458 background discovery is quiet while a separate saved copy or image ne
   f.editor.imageCopiesNext = null;
   f.editor.recoveryDiscovery = false;
   list([{ id: 'elsewhere', active: 1, availability: 'open-in-another-tab' }]);
-  assert.equal(warning(), 'Saved writing needs review');
+  assert.equal(warning(), '', 'a plain open tab needs no recovery action');
   list([]);
   assert.equal(warning(), '');
 });
@@ -9174,16 +9174,13 @@ test('1044 Check recovery keeps saved text readable after typing or quoting disa
   };
   f.get('version-review').showModal = function() { this.open = true; };
   const descendants = node => [node, ...node.children.flatMap(descendants)];
-  const recover = () => descendants(f.get('review-content')).find(node => node.textContent === 'Recover this version');
-  await f.showVersions(f.editor, f.get('opener'), f.p);
-  assert.equal(recover().disabled, false, 'untouched writing offers explicit adoption');
-  for (const change of ['typed character', 'quoted passage']) {
-    f.editor.localVersion++;
-    f.editor.draft.body += ` ${change}`;
+  for (const change of ['', 'typed character', 'quoted passage']) {
+    f.editor.draft.body += change;
     await f.showVersions(f.editor, f.get('opener'), f.p);
-    assert.equal(recover().disabled, true, 'changed current writing cannot be replaced');
-    assert.ok(descendants(f.get('review-content')).some(node => node.tagName === 'PRE' && node.textContent === saved.snapshot.draft.body), 'the actual dialog renders selectable saved text for manual copying');
-    assert.equal(f.editor.draft.body.endsWith(change), true, 'review preserves current writing');
+    const nodes = descendants(f.get('review-content'));
+    assert.ok(!nodes.some(node => ['Recover this version', 'More versions', 'Earlier recovery history',
+      saved.snapshot.draft.body].includes(node.textContent)), 'no old text or chooser');
+    assert.ok(f.editor.draft.body.endsWith(change));
   }
 });
 test('510 shared saved-copy cards show provenance and local save time without writer IDs', () => {
@@ -9194,7 +9191,7 @@ test('510 shared saved-copy cards show provenance and local save time without wr
   const render = (row, options = {}) => f.runObservation(`savedWritingVersion(${JSON.stringify(row)}, ${JSON.stringify(options)})`);
   const open = render({ writerId: copy.writerId, availability: 'open-in-another-tab', saved_ms: today });
   const closed = render({ ...copy, availability: 'available', saved_ms: previous }, { destination: 'Ask from the cover' });
-  const prior = render({ ...copy, availability: 'available', saved_ms: previous }, { recovered: true });
+  const file = render({ ...copy, availability: 'available', saved_ms: previous }, { destination: 'Reply draft' });
   const legacy = render({ availability: 'unreadable', saved_ms: Number.MAX_SAFE_INTEGER });
   const damaged = render({ availability: 'unreadable', snapshot: { format: 1 }, saved_ms: previous });
 
@@ -9203,9 +9200,9 @@ test('510 shared saved-copy cards show provenance and local save time without wr
   assert.equal(closed.firstElementChild.textContent, 'From a closed tab');
   assert.equal(closed.querySelector('time').textContent, '11:52 PM Tue Nov 3');
   assert.equal(closed.querySelector('p').textContent, 'Ask from the cover');
-  assert.equal(prior.firstElementChild.textContent, 'Earlier version · already recovered');
-  assert.equal(prior.querySelector('p').textContent, 'From a closed tab');
-  assert.equal(prior.querySelector('time').dateTime, new Date(previous).toISOString());
+  assert.equal(file.firstElementChild.textContent, 'From a closed tab');
+  assert.equal(file.querySelector('p').textContent, 'Reply draft');
+  assert.equal(file.querySelector('time').dateTime, new Date(previous).toISOString());
   assert.equal(legacy.firstElementChild.textContent, 'Kept on this device');
   assert.equal(legacy.querySelector('time'), null);
   assert.equal(damaged.querySelector('pre').textContent, 'Saved writing is unavailable.');
@@ -9228,7 +9225,7 @@ test('931 unreadable copies and unloaded pages do not claim a known writing diff
 test('931 a different unsaved copy asks for a decision while an identical unsaved copy does not', () => {
   const { row, list, needs } = review931(); const saved = row(); saved.snapshot.localVersion = 5;
   list([saved]); assert.equal(needs(), false);
-  saved.snapshot.draft.body = 'Other words'; assert.equal(needs(), true);
+  saved.snapshot.draft.body = 'Other words'; assert.equal(needs(), false, 'ordinary drafts need no version choice');
 });
 test('931 the frozen refused writing is compared even when its successor draft matches', () => {
   const { f, row, list, needs } = review931(); const saved = row();
@@ -9239,7 +9236,7 @@ test('931 the frozen refused writing is compared even when its successor draft m
 
 test('931 the pill names the actual refused difference and opens with it first', async () => {
   const { f, row, list } = review931(); const saved = row(); saved.snapshot.localVersion++;
-  saved.snapshot.draft.body = 'The different saved words'; list([saved]);
+  saved.snapshot.draft.body = 'The different saved words'; saved.snapshot.submissions = [{ status: 'prepared' }]; list([saved]);
   const state = f.runObservation('reviewState(registry.inline.editors.reply)');
   assert.equal(state.text, 'Check recovery'); assert.match(state.title, /copy.*differs from this field/);
   f.registry.recoveryCandidates = async (_editor, _options, shown) => { const page = { items: [], nextCursor: null }; shown(page, false); return page; };
@@ -9265,7 +9262,7 @@ test('931 R2 a plain other-tab journal row without snapshot keeps the recovery d
   assert.equal(Object.hasOwn(held, 'snapshot'), false);
   list([held]); assert.equal(needs(), false);
   let state = f.runObservation('reviewState(registry.inline.editors.reply)');
-  assert.equal(state.hidden, false); assert.equal(state.text, 'Check recovery');
+  assert.equal(state.hidden, true, 'a live peer alone is not recovery');
   list([{ ...held, availability: 'unreadable' }]);
   assert.equal(f.runObservation('reviewState(registry.inline.editors.reply)').hidden, false);
   list([{ ...held, active: 0, superseded_by: 'new-writer' }]);

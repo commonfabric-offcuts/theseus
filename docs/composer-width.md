@@ -80,15 +80,16 @@ engines; Wide is laptop only, as the actual Reader supports it there only.
 States are derived from the adapters and `writingState`: empty, writing,
 saving a draft, preparing a send, refused image with Attach as download and
 Remove, adopting/read-only, error notice, unavailable access with Retry access,
-unconfirmed access, access checking, conflict with Review versions, invalid
+unconfirmed access, access checking, a historical draft conflict, invalid
 composition/read-only, saved-copy discovery/read-only, blocked and ready
-runtime-authority recovery with Review versions, and a private note. New
+runtime-authority recovery, and a private note. New
 message has topic access and the same review/recovery branches, but no private
 note. Authority recovery blocks Send and adding images while keeping local
 typing available; discovery with no local version and invalid composition are
-distinct read-only branches. Each review case opens Review versions by a native
-press, reads the exact writing and authority controls, then closes back to the
-composer before resizing it.
+distinct read-only branches. The historical review cases open the dialog by
+a native press, read the writing and authority controls, then close it before
+resizing the composer. Today Check recovery handles unresolved work. Ordinary
+draft saves and offline text restoration need no dialog.
 Busy and saving use held real requests. Image refusal, adopting and source
 unavailability are seeded on the real owner/state objects, and their actual
 DOM adapters paint the controls; the image refusal does not claim to test file
