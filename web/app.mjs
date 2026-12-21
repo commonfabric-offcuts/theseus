@@ -15112,6 +15112,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
           const cover = coverOf(item);
           return cover ? coverSheet(document, cover, {
             viewer: bootstrap.actor, nameOf: displayActor, topicId: item.topic_id, rootId: item.root_id,
+            dossierName: attachmentTitle(item) || item.title,
             readOnly: item.topic_id !== topic.id, current: still,
           }, previous) : null;
         },
