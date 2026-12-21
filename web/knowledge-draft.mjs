@@ -1,7 +1,16 @@
-// The draft itself contains ordinary URL lines and attachment IDs. Only the
-// display names and the message needed to read a shared thumbnail are hints
-// local to this tab. A missing or stale hint must never remove typed words.
+// The draft itself contains named Markdown links and attachment IDs. The tab
+// remembers which lines to draw as chips and where to read a shared thumbnail.
+// A missing or stale hint must never remove typed words.
 const hints = new WeakMap();
+
+// Keep a tile name literal even when it contains Markdown. Both the label
+// and the destination can contain @names, which must never change To.
+function linkLine({ name, url }) {
+  const label = (name.replace(/[\r\n\u2028\u2029]+/gu, ' ').trim() || url)
+    .replace(/[\\[\]*_~<>@|\x60]/gu, '\\$&');
+  const target = url.replace(/[\\()@\x60]/gu, '\\$&');
+  return '[' + label + '](' + target + ')';
+}
 
 function presentation(editor) {
   const { draft, key } = editor;
@@ -37,7 +46,7 @@ function remember(editor, state) {
 export function knowledgeLinks(editor) {
   const state = presentation(editor);
   if (state.links.length) {
-    const tail = state.links.map(link => link.url).join('\n');
+    const tail = withLinks('', state.links);
     const { body } = editor.draft;
     if (body !== tail && !body.endsWith('\n' + tail)) state.links = [];
   }
@@ -46,11 +55,11 @@ export function knowledgeLinks(editor) {
 
 export function writingWords(editor) {
   const links = knowledgeLinks(editor);
-  return links.length ? editor.draft.body.slice(0, -links.reduce((n, link) => n + link.url.length + 1, 0)) : editor.draft.body;
+  return links.length ? editor.draft.body.slice(0, -withLinks('', links).length - 1) : editor.draft.body;
 }
 
 export function withLinks(words, links) {
-  return [words, ...links.map(link => link.url)].filter(Boolean).join('\n');
+  return [words, ...links.map(linkLine)].filter(Boolean).join('\n');
 }
 
 export function changeLinks(editor, links) {

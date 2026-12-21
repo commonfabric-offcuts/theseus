@@ -63,7 +63,7 @@ class AtNamesCase(test_conversation.ConversationCase):
 
     def test_knowledge_url_preserves_recipients_and_cannot_broadcast(self):
         from aim_next import addressing
-        words = "Look here\nhttps://example.org/#@agent-b\nhttps://example.org/#@everyone"
+        words = "Look here\n[\\@agent-b](https://example.org/#\\@agent-b)\n[Pier](https://example.org/#\\@everyone)"
         reply = self.page_reply(None, words, addressees=["agent-a"])
         self.assertEqual(self.recorded(reply), (words, ["agent-a"], "tell"))
         self.assertEqual(self.addressed_deliveries(reply), ["agent-a"])

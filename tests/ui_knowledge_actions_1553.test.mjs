@@ -4,6 +4,8 @@ import { Editor, restoreEditor } from '../web/editor.mjs';
 import { InlineComposer } from '../web/inline-composer.mjs';
 import { EditorSession } from '../web/session.mjs';
 import { addressedTo, broadcasts } from '../web/at-names.mjs';
+import { formatWords } from '../web/message-format.mjs';
+import { document1178 } from './fixtures/angle_links_1178.mjs';
 import { changeLinks, knowledgeLinks, withLinks, writingWords } from '../web/knowledge-draft.mjs';
 import { imageBarrier } from '../web/upload-state.mjs';
 import { Uploads } from '../web/uploads.mjs';
@@ -13,6 +15,7 @@ const context = { instanceId: 'fixture', actor: 'person', kind: 'reply', sourceR
 const editor = (fields = {}) => new Editor(context, { id: 'draft', revision: 2, generation: 'current', ...fields });
 const page = { kind: 'page', name: 'Agenda', url: 'https://example.org/?topic=t&page=agenda' };
 const link = { kind: 'link', name: 'Library', url: 'https://library.example.org/' };
+const pageLine = '[Agenda](' + page.url + ')', linkLine = '[Library](' + link.url + ')';
 const source = { kind: 'message', id: 'shared' };
 
 function composer(e) {
@@ -31,17 +34,17 @@ test('a Knowledge chip is real writing, keeps To, and sends only the exact trail
   await c.popResource(page);
   await c.popResource(page);
   assert.equal(writingWords(e), '');
-  assert.equal(e.saveTicket('save').draft.body, page.url);
+  assert.equal(e.saveTicket('save').draft.body, pageLine);
   assert.equal(writingState(e).sendDisabled, false);
   const words = 'Read this\n\n' + link.url + '\n';
   e.edit({ body: withLinks(words, knowledgeLinks(e)) });
   await c.popResource(link);
   assert.equal(writingWords(e), words);
-  assert.equal(e.draft.body, words + '\n' + page.url + '\n' + link.url);
+  assert.equal(e.draft.body, words + '\n' + pageLine + '\n' + linkLine);
   changeLinks(e, [link]);
   assert.equal(writingWords(e), words);
   const sent = e.beginPrepare({ prepareOperationId: 'prepare', sendOperationId: 'send', submissionId: 'submission' });
-  assert.equal(sent.snapshot.body, words + '\n' + link.url);
+  assert.equal(sent.snapshot.body, words + '\n' + linkLine);
   assert.deepEqual(sent.snapshot.addressees, ['Finn']);
   assert.deepEqual(knowledgeLinks(e), []);
 });
@@ -49,10 +52,21 @@ test('a Knowledge chip is real writing, keeps To, and sends only the exact trail
 test('a Knowledge URL fragment cannot address a person or broadcast the draft', async () => {
   const e = editor({ addressees: ['Ari'], intent: 'tell' }), c = composer(e);
   for (const name of ['Finn', 'everyone']) await c.popResource({ ...link, url: link.url + '#@' + name });
-  assert.equal(e.draft.body, link.url + '#@Finn\n' + link.url + '#@everyone');
+  assert.equal(e.draft.body, '[Library](' + link.url + '#\\@Finn)\n[Library](' + link.url + '#\\@everyone)');
   assert.deepEqual(addressedTo(e.draft.body, [{ id: 'Finn' }], e.draft.addressees), ['Ari']);
   assert.equal(broadcasts(e.draft.body), false);
   assert.equal(broadcasts('@everyone\n' + e.draft.body), true);
+});
+
+test('a named chip renders one literal label and the original URL without adding recipients', () => {
+  const name = 'Pier [A] *Guide* _x_ ~y~ | \\ @Finn @everyone';
+  const url = 'https://example.org/guide(v2)?part=4#@Finn';
+  const body = withLinks('', [{ ...link, name, url }]);
+  const host = formatWords(document1178().createElement('div'), body);
+  assert.equal(host.textContent, name);
+  assert.equal(host.querySelector('a').href, url);
+  assert.equal(broadcasts(body), false);
+  assert.deepEqual(addressedTo(body, [{ id: 'Finn' }], []), []);
 });
 
 test('reload matches only the original draft and URL, and Remove preserves all typed words', t => {

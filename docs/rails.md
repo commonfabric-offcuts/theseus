@@ -507,10 +507,10 @@ In a writable topic, hover over or focus a tile and choose **Discuss in
 the Feed**. On a phone the speech bubble is in the preview header. This
 opens a new dossier in Feed and keeps the current draft and recipients.
 Pictures and files reuse their original attachment IDs. Pages and links
-appear as chips. Their URLs are saved as individual lines below your words,
-so they travel with the draft. Removing a chip removes its line. The tab
-remembers the chip labels on reload. Without that local display information
-the URLs appear as ordinary text.
+appear as chips. Each becomes a link with the tile’s name on its own line
+below your words. Removing a chip removes its line. The tab remembers the
+chips on reload. Without that local display information the draft shows
+the named Markdown links as ordinary text.
 
 On a writable topic’s Knowledge home, paste outside a field or dialog to
 add material. Clipboard images take priority over any text representation.

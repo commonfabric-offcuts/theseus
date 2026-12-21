@@ -179,7 +179,9 @@ async function check(page, phone, setup, frame, result) {
   for (const kind of Object.keys(selectors)) {
     phase = 'draft ' + kind;
     const words = 'A note about ' + kind;
-    const body = ids[kind] ? words : words + '\n' + (kind === 'link' ? url : feed + '&page=knowledge-resource-t1-0');
+    const label = kind === 'link' ? 'Pier guide' : 'Resource page 01';
+    const target = kind === 'link' ? url : feed + '&page=knowledge-resource-t1-0';
+    const body = ids[kind] ? words : words + '\n[' + label + '](' + target.replace('@', '\\@') + ')';
     const refs = ids[kind] ? [{ id: ids[kind] }] : [];
     await discuss(kind, '', true);
     await Promise.all([saved(body, refs), field.fill(words)]);
@@ -215,7 +217,14 @@ async function check(page, phone, setup, frame, result) {
     assert.equal(sent.length, 1, body);
     assert.deepEqual(sent[0].attachments.map(ref => ({ id: ref.id })), refs);
     assert.deepEqual(sent[0].addressees, []);
-    result.posts.push({ kind, body, refs, addressees: sent[0].addressees });
+    const post = { kind, body, refs, addressees: sent[0].addressees };
+    if (!ids[kind]) {
+      const named = page.locator('#messages').getByRole('link', { name: label, exact: true }).first();
+      await named.waitFor();
+      post.link = await named.evaluate(a => ({ label: a.textContent, target: a.href }));
+      assert.deepEqual(post.link, { label, target });
+    }
+    result.posts.push(post);
     await frame(kind + '-sent');
     // A posted URL adds a tile and can shift the next target while the
     // pointer is down. Start the next gesture against the committed Feed.

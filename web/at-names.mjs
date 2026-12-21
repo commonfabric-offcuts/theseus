@@ -111,8 +111,7 @@ function* proseParts(body) {
     if (marker) {
       fence = marker.end >= 0 ? null : marker;
     } else if (!QUOTE.test(line) && !BLANK.test(line)) {
-      // A Knowledge chip saves its URL on its own line. Keep code spans across lines intact.
-      lines.push(/^https?:\/\/\S+$/iu.test(line) ? '' : line);
+      lines.push(line);
       continue;
     }
     if (lines.length) {

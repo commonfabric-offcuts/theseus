@@ -114,8 +114,7 @@ def _prose(body):
         if marker is not None:
             fence = marker or None
         elif not _QUOTE.match(line) and line.strip(_SPACE):
-            # Preserve multiline code spans while ignoring names inside a standalone URL.
-            lines.append("" if re.fullmatch(r"https?://\S+", line, re.IGNORECASE) else line)
+            lines.append(line)
             continue
         if lines:
             yield from _outside_code("\n".join(lines))
