@@ -183,6 +183,9 @@ class WikiDossiersCase(ReaderCase):
         self.rejected(self.dossier_proposals(dossier_id=whisper), "FORBIDDEN")
 
     def test_nightly_proposed_and_dossier_offer_count_the_same_new_page(self):
+        wiki = self.store.view("owner", "knowledge_wiki", {"wiki_id": self.wiki})
+        self.committed(self.command("wiki.update", {"approve_first": True}, {"wiki_id": self.wiki},
+                                    {"topic_revision": wiki["topic_revision"]}))
         self.mode("nightly")
         for name in ("River trail", "river  trail"):
             self.propose(self.root, placement={

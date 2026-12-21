@@ -88,7 +88,8 @@ class PicturePagePinsCase(ReaderCase):
         conversation = self.sql("SELECT id FROM topics WHERE workspace_id='w1' AND kind='conversation'")[0][0]
         for kind, target in [("picture", dict(message_id=self.root, attachment_id="photo")), ("page", dict(item_id="p"))]:
             args = dict(kind=kind, pinned=True)
-            self.rejected(self.command("topic_pin.set", args, dict(target, topic_id=conversation)), "INVALID_ARGUMENT")
+            # These targets belong to t1, outside the Conversation's pin scope.
+            self.rejected(self.command("topic_pin.set", args, dict(target, topic_id=conversation)), "FORBIDDEN")
             target["topic_id"] = "t1"
             self.rejected(self.command("topic_pin.set", args, target, actor="agent-a"), "FORBIDDEN")
             self.rejected(self.command("topic_pin.set", args, dict(target, extra=True)), "INVALID_ARGUMENT")
@@ -134,6 +135,24 @@ class PicturePagePinsCase(ReaderCase):
         self.committed(self.picture(self.root))
         self.assertEqual([p["id"] for p in self.pins()], ["p", self.root])
         self.assertEqual(before, self.public_state())
+
+    def test_page_tile_uses_bounded_current_words_and_their_edit_time(self):
+        self.committed(self.memory(item="note", body="Yesterday"))
+        self.committed(self.page("note"))
+        self.committed(self.memory(item="note", revision=1, title="ø" * 300, body="First line\n" + "x" * 5000))
+        pin, = self.pins()
+        self.assertEqual(pin["title"], "ø" * 300)
+        self.assertEqual(pin["excerpt"], "First line\n" + "x" * 149)
+        self.assertNotIn("body", pin)
+        edited = self.sql("SELECT o.recorded_ms FROM memory_revisions r JOIN operations o "
+                          "ON o.id=r.operation_id AND o.actor_id=r.author_id WHERE r.item_id='note' AND r.revision=2")[0][0]
+        self.assertGreater(edited, 0)
+        self.assertEqual(pin["edited_ms"], edited)
+        self.assertFalse(pin["title_cut"])
+        self.committed(self.memory(item="note", revision=2, title="z" * 513))
+        updated, = self.pins()
+        self.assertEqual(updated["title"], "z" * 512)
+        self.assertTrue(updated["title_cut"])
 
     def test_page_delete_restore_and_unpin_after_loss(self):
         self.committed(self.memory(item="page"))

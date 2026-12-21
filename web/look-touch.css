@@ -1,26 +1,10 @@
-/* On a phone Paper's rails float over the page. Keep the same Prefs order
-   in the drawer and allow long controls to wrap at a narrow rail width. */
+/* Unlike a docked rail, an open drawer covers the page even on wider touch screens. */
+:root[data-look=paper] #rail.open{background:var(--look-deep)}
+/* On a phone Paper's rails float over the page. */
 @media (max-width:760px){
   :root[data-look=paper] :is(.rail,#things):is(.rail,#things){background:var(--look-deep)}
   .rail .rail-foot { grid-template-columns: repeat(2, minmax(0, 1fr)); max-inline-size: 100%; }
   .rail .rail-foot .guide-open { white-space: normal; }
-  .rail .rail-foot .health-link { display: block; align-content: center; overflow-wrap: anywhere; }
   #main>.rail-foot{display:flex;flex-flow:row wrap}
   #main>.rail-foot>#instance-label{flex-basis:100%}
-}
-@media (pointer:coarse), (max-width:760px) {
-  :root .rail-foot .rail-prefs :is(button,summary) { min-height: 44px; min-width: 44px; box-sizing: border-box; }
-  :root .rail-foot .rail-prefs .pref-row [role=group] button {
-    height: 2.75rem;
-    padding-inline: .45rem;
-    font-size: .8rem;
-  }
-  :root .rail-foot .rail-prefs .pref-row [role=group] :is(.look-swatch,.highlight-swatch) {
-    width: 44px;
-    padding: 0;
-    margin: 0;
-  }
-  /* Keep seven full-size targets in two balanced rows in the drawer. */
-  .rail-prefs .look-switch[data-switch=highlight] { width: calc(4 * 44px + 1rem); }
-  .rail-foot .look-swatch::before { width: 1.1rem; height: 1.1rem; }
 }

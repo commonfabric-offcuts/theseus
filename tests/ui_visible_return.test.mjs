@@ -211,6 +211,15 @@ test('784 a rail link showing its actual focus ring keeps native navigation', ()
   const e = f.press(); assert.equal(e.defaultPrevented, false); assert.equal(f.native(), 1); assert.deepEqual(f.calls, []);
 });
 
+test('1465 Return on Make coordinator activates the card even with no visible focus ring', () => {
+  const f = fixture(), button = f.make('button', 'agent-card-coordinate', f.doc.body);
+  f.menu.light(f.a);
+  button.focus();
+  assert.equal(f.press().defaultPrevented, false);
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.native(), 1);
+});
+
 test('528 the focused Cover changes disclosure owns Return without a focus ring', () => {
   const f = fixture(), disclosure = f.make('button', 'stack-cover-changes', f.section);
   f.menu.light(f.a);

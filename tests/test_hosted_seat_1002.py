@@ -46,6 +46,22 @@ class HostedSeatCore(unittest.TestCase):
         self.assertEqual(answer.get('status'), 'committed', answer)
         return answer['result']
 
+    def test_first_new_seat_after_explicit_clear_coordinates_in_the_same_act(self):
+        target = {"workspace_id": "w1"}
+        version = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+        cleared = self.command("workspace.coordinator_set", {"actor_id": None}, target, {"workspace_revision": version})
+        revision = cleared["result"]["version"]
+        self.assertEqual(self.add(revision=version)["error"]["code"], "REVISION_CONFLICT")
+        first = self.added(revision=revision)
+        self.assertEqual(first["version"], revision + 1)
+        agent = first["agent"]["id"]
+        conversation = self.store.view("owner", "conversation", target)["conversation"]
+        self.assertEqual(conversation["coordinator"]["actor_id"], agent)
+        self.assertEqual(self.sql("SELECT actor_id FROM topic_participants WHERE topic_id=? AND active=1 ORDER BY actor_id",
+                                  (conversation["topic_id"],)), [("owner",), (agent,)])
+        self.added(name="Another agent")
+        self.assertEqual(self.store.view("owner", "workspace_team", target)["coordinator_id"], agent)
+
     def test_member_projection_matches_agent_setup_when_a_seat_is_ending(self):
         self.added()
         workspace = {'workspace_id': 'w1'}

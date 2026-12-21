@@ -401,7 +401,18 @@ class WikiFrameViews:
         answer = {'instance_id': self.instance_id, 'page': dict(page, topic_title=topic_title['title']),
                   **_discussion_marks(db, unread)}
         if not overview and first_page:
+            note = None
+            if page['notes_page_id']:
+                note = db.execute(
+                    "SELECT r.draft FROM memory_items i JOIN memory_revisions r "
+                    "ON r.item_id=i.id AND r.revision=i.current_revision "
+                    "WHERE i.id=? AND i.scope_kind='workspace' AND i.scope_id=? AND NOT r.deleted",
+                    (page['notes_page_id'], page['workspace_id']),
+                ).fetchone()
+            can_attach = (not page['notes_page_id'] or note is not None) and self._reader_may_write(
+                db, actor, 'workspace', page['workspace_id'], bool(note and note['draft']))
             answer['page'].update(page_revision=self._wiki_page_revision(db, page),
+                                  can_attach=can_attach,
                                   can_edit=not self._closed(db, page['workspace_id']),
                                   description=description)
             answer.update(self._page_picture(db, actor, page, args['wiki_id']))

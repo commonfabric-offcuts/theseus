@@ -123,13 +123,15 @@ def agent_example(cli, profile, request_directory, selected_ref, operation_prefi
     topic = delivered["topic_id"]
     draft, submission = operation_prefix + "-draft", operation_prefix + "-submission"
     sent_to = list(addressees)
-    command("save", "draft.save", {"draft_id": draft}, {"source_ref": selected_ref,
+    receipt = command("save", "draft.save", {"draft_id": draft}, {"source_ref": selected_ref,
         "topic_id": topic, "generation": operation_prefix + "-generation", "body": reply_text,
         "attachments": [], "quotes": [{"source": selected_ref, "excerpt": selected["body"]}],
         "addressees": sent_to, "intent": intent, "reply_to": delivered["source_ref"]["id"],
         "reply_without_quote": reply_without_quote}, {"draft_revision": 0})
-    command("prepare", "submission.prepare", {"topic_id": topic}, {"draft_id": draft,
-        "submission_id": submission, "send_operation_id": operation_prefix + "-send"}, {"draft_revision": 1})
+    slot = receipt["result"]
+    command("prepare", "submission.prepare", {"topic_id": topic}, {"draft_id": slot["draft_id"],
+        "body": reply_text, "submission_id": submission, "send_operation_id": operation_prefix + "-send"},
+        {"draft_revision": slot["draft_revision"]})
     sent = command("send", "message.send", {"topic_id": topic}, {"submission_id": submission})
     found = view("lookup", "operation", {"operation_id": operation_prefix + "-send"})
     assert found == sent
@@ -150,7 +152,8 @@ delivery; it does not mean the topic is complete or that a wake was accepted.
 
 Every agent reply, including raw `command`, prepared sends, `reply`,
 `post --reply-to` and `whisper --reply-to`, names an exact passage or states
-why it carries no quote. Read its current raw body/revision, then pass
+why it carries no quote. Read the parent’s current raw body and revision.
+The CLI accepts `--quote TEXT` to select the first exact match. You can also pass
 `--quote-revision N --quote-start S --quote-end E` (Unicode code-point offsets,
 start inclusive and end exclusive) or `--without-quote REASON`. Core inserts
 the blockquote or the visible omission reason and records its provenance.
@@ -212,10 +215,13 @@ above; `binding`, `view` and `command` are unchanged.
 | `read TOPIC [--after SEQ \| --dossier ROOT [--before SEQ]] [--limit N]` | Prints messages with sequence (instance-wide, so not contiguous within a topic), ID, author, addressees, full body and one line per attachment (see [Attachments](#attachments)). An authored exchange label appears in the heading. The dossier form shows derived exchange membership, state and readable continuations. An edited message prints its latest words, with "(edited, revision N)" after its heading; the `source` view carries `revision` and `edited_ms` too. A message its author has open in Edit prints "(held: its author is editing it)" in place of its words, and a `[waiting]` line on it prints "(held)"; the views carry `withheld: true` ([message-edit.md](message-edit.md#holding-a-message-while-it-is-edited)). Acknowledges nothing. |
 | `inbox` | Lists pending deliveries, oldest first: topic title, sequence, author, preview, delivery ID. A correction (its author edited a message you were sent) prints as `correction "TITLE" #SEQ AUTHOR edited m-… to revision N: PREVIEW  [d-… in t-…]`, its preview the words of that revision ([message-edit.md](message-edit.md)). |
 | `reply MESSAGE [--asks A,B \| --tells A,B] [--ask-wait JSON] [--part] [--exchange LABEL [--continues MESSAGE]] [--go-ahead] [--subject KIND:REF,...] [--blocks piece:P\|release:N] [--operation ID] [--attach FILE]... TEXT\|-` | Reads that exact message through `source`, derives its topic and sends `message.post` with `reply_to=MESSAGE`. Use for progress, questions and completion in an existing stack; `post TOPIC` deliberately starts a new subject. An exchange label is shared within the dossier, and a continuation names a message of the earlier exchange. Recipients remain explicit, and deliveries are not acknowledged. Accepts the same sending options as `post`, without a topic or reply-target override; `--part` applies only to an assigned outcome-conversation item. Missing/unreadable targets send nothing; delivery ids get a message-id diagnostic; whispers require `whisper`. With `--json`, a successful text-only reply prints two lines: the source view, then the post receipt. Attachment results, if any, appear between them. The source view alone is not proof of sending; check the exit status and receipt. See [agent-replies.md](agent-replies.md). |
-| `answer MESSAGE (--go-ahead \| --no-go-ahead) [--operation ID]` | Records the bound person's decision on a go-ahead Ask through `message.answer`, fenced on that person's current answer revision. Prints the decision, operation ID and the exact reply when Core creates one. With `--json`, it prints the reactions read for a new operation, then the command receipt and, when created, the reply source. A repeat with the same operation reuses its original receipt and reads the reply at its current topic, even if its dossier moved. Use a fresh operation to change a decision. Core accepts only a person addressed by the Ask. |
+| `answer MESSAGE (--go-ahead \| --no-go-ahead) [--operation ID]` | Records the bound person's decision on a go-ahead Ask through `message.answer`, fenced on that person's current answer revision. Prints the decision, operation ID and the exact reply when Core creates one. With `--json`, it prints the reactions read for a new operation, then the command receipt and, when created, the reply source. A repeat with the same operation reuses its original receipt and reads the reply at its current topic, even if its dossier moved. Use a fresh operation to change a decision. Core accepts an addressed person or, for a single owner-placed move Ask, the designated move approver. |
 | `mint MESSAGE [--expected N] WORDS\|-` | Names the dossier MESSAGE is in, as its namer: `stack.name` with `minted: true` on the dossier's first message (read through `stack_namer`), fenced on `--expected`, the name's revision when you were told to name it, or else the revision read now. Two to five words for what the dossier is about. Refused `ALREADY_NAMED` once anyone named it and `NOT_THE_NAMER` from anyone but its namer (the outcome's coordinator when it is an enabled agent taking part in the topic, or else the first agent that replied), nothing changed. Prints `named the dossier of m-… "WORDS"`. You are told to run it by a delivery's `[you name its dossier: mint ROOT --expected N "two to five words"]` in `inbox` and `watch`, the hosted notice's line, or the line `reply` and `post --reply-to` print after `posted …` when your reply makes you its namer ([reply-stacks.md](reply-stacks.md#minted-names-479)). |
 | `cover --parts` | Reads the Core visual parts registry. Prints each part's name, when to use it, and a one-line example in registry order. With `--json`, returns the full registry. |
 | `cover MESSAGE --refresh [--expected N] [--operation ID]` | Requests a new cover through `stack.cover_refresh`, using the existing durable outbox and delivery/wake path. Prints the recipient, request message and observed revision; another press while pending returns that request. Use `retry OPERATION` after an interrupted answer, retaining the exact request. No cover-writing options accompany `--refresh`. A plain `cover MESSAGE` also prints refresh state. Recipient defaults, honest refusals and completion rules: [cover-refresh.md](cover-refresh.md). |
+| `cover MESSAGE --actions FILE` or `--no-actions` | Replace or clear the [action definitions](#cover-actions). Supply up to four in a JSON array. Core owns `open` and `runs`. |
+| `action.run ROOT ACTION --expected N [--operation ID]` | Start one action at cover revision N and tell its owner. The CLI does not prompt for confirmation. Read the warning before running it. |
+| `action.result ROOT ACTION RUN REPLY done\|failed [--operation ID]` | As the current action owner, record the outcome using the [Run notice and your direct reply](agent-guide.md#handling-a-cover-run). |
 | `cover MESSAGE [--expected N] [--stands TEXT] [--waits TEXT --default TEXT]... [--no-waits] [--hero-from MESSAGE] [--no-hero] [--payload TEXT --from MESSAGE [--link TARGET] [--kind K] [--done-by MESSAGE]] [--no-payload]` | Prints or writes the cover of the dossier MESSAGE is in (item 624, [dossier-covers.md](dossier-covers.md)): `stack.cover` on the dossier's first message, read through `dossier_cover`. With no option it prints the cover (`cover of the dossier of m-… (revision N, by WHO at TIME)`, then `stands:`, each `waits on OWNER: TEXT (default: …)`, and the payload with `payload proposed: …` or `done: OWNER's 👍 at TIME` / `done: OWNER's word (m-…) at TIME`), or `no cover on the dossier of m-… (revision N)`. Each option sets its field and leaves the others: `--stands` one line (`""` clears it); `--waits TEXT --default TEXT`, once per thing waiting on the outcome's owner, at most four, each with what holds if they say nothing (`--no-waits` clears them); `--payload TEXT --from MESSAGE`, a message of the dossier that delivered it, with `--link` (message, topic or page ID, query link or HTTP(S) address), `--kind` (answer, decision, preview, page, release) and `--done-by`, the owner's own reply to that message that made it done, as it has them (`--no-payload` clears it). Fenced on `--expected`, or else the revision read now; refused `REVISION_CONFLICT` with the current revision when someone moved it, `STACK_CHANGED` when the first message moved, `INVALID_ARGUMENT` for a payload outside the dossier, `WHISPER_STAYS_PRIVATE` for a whisper as an on-record dossier's payload, nothing changed. There is no way to say Done: the owner's 👍 on the payload's message gives it, or their own reply to it named with `--done-by`; Core refuses `DONE_BY_OWNER` to anything that names `done`, and to a `--done-by` that is not the owner's own reply to the payload's message. Prints `wrote the cover of the dossier of m-…` (or `no change to …`) and the cover as Core recorded it. |
 | `edit MESSAGE --expected N TEXT\|-` | New words for a message you wrote, in place: one `message.edit` (`-` reads them from stdin), fenced on `--expected`, the revision you read (`read` shows "(edited, revision N)", else 1). A correction to your own words is an edit of them, not a follow-up message. Refused `FORBIDDEN` for a message you did not write, `REVISION_CONFLICT` (naming the current revision) when it moved on, and `INVALID_ARGUMENT` for the words already there; nothing changes. Every reader is told; each agent that was handed the old words gets a correction, and each person who had read them sees them struck through beside the new ones, the message unread for them again where their delivery of it counts ([message-edit.md](message-edit.md)). Prints `edited m-… to revision N (corrections: C; unread again: U)`: C agents sent a correction, U people it made unread for again. |
 | `post TOPIC [--asks A,B \| --tells A,B] [--ask-wait JSON] [--reply-to MESSAGE] [--subject KIND:REF,...] [--blocks piece:P\|release:N] [--operation ID] [--attach FILE]... TEXT\|-` | Sends one `message.post`; `-` reads the text from stdin, and each `--attach` sends a file with it (see [Attachments](#attachments)). With `--operation ID` it is sent under that operation id, so sending the same post again answers with the message already recorded, and different words under the same id are refused (`OPERATION_PAYLOAD_MISMATCH`), nothing sent. `--operation` takes no `--attach`, whose files upload afresh each run, so a repeat would never be the same post: the pair is refused (`INVALID_ARGUMENT`) before anything is uploaded. A post in a done topic makes it active again ([topic-list.md](topic-list.md#a-message-in-a-done-topic)), so post a closing summary before `state TOPIC done`. A message to someone says whether it asks or tells them (see [Asking and telling](#asking-and-telling)); with neither it goes to the topic and names nobody. |
@@ -225,7 +231,7 @@ above; `binding`, `view` and `command` are unchanged.
 | `conversation OUTCOME [--new]` | Prints `conversation t-… in "TITLE": build-master answers; 1 new`, then its newest messages as `read` prints them, with what became of each item under it (`[new]`, `[answered]`, `[topic]`, `[pipeline]`, `[waiting]`). `--new` lists only items not yet settled. `topics` prints the conversation's line first; `reply --part`, `post --part` and `start --from … --part` take only part of an item, so it stays New; an answerer's question back to the author of an open Ask also keeps that item New. |
 | `start OUTCOME --title TITLE [--with A,B] [--from MESSAGE [--seen T1,T2]] [--operation ID] [--attach FILE]... TEXT\|-` | Saves and publishes an opening, its first message carrying any `--attach` files. With `--operation ID`, the opening, its topic and both writes are named from that id, so starting again with the same words answers with the topic already started (how a deploy run again opens a fix topic once), and other words under it are refused; like `post`, it takes no `--attach` with `--operation`. With `--from`, the topic answers that message: the topics already started from it are listed first, and the start is refused (`ALREADY_STARTED`, nothing saved) until `--seen` names each one you have read; see [sources.md](sources.md). If the save is unconfirmed, names the opening and its topic to `publish` once `retry` records the save; `retry` of the save names them again. If the publish fails after the save is recorded, names them to `publish`. |
 | `publish OPENING [--seen T1,T2]` | Publishes a saved opening at its current revision; `--seen` names the topics already started from the message it answers. |
-| `pulse TOPIC --headline T [--move ROOT=WORDS]... --expected N [--operation ID]` | Write a [Wheelhouse summary](topic-settings.md#wheelhouse) for every reader. Use zero for the first revision, then the revision from `topic_pulse`. Keep the headline to one sentence of up to 140 characters and give up to three public dossier roots in this topic, each with up to 100 characters. Reuse the operation ID to recover a lost answer. |
+| `pulse TOPIC --headline T [--move ROOT=WORDS]... --expected N [--operation ID]` | Write a [Wheelhouse summary](topic-settings.md#wheelhouse) for every reader. Use zero for the first revision, then the revision from `topic_pulse`. Keep the headline to one sentence of up to 140 characters and give up to three public dossier roots in this topic, each with up to 100 characters. Leave counts of open questions and waits out of the headline. The topic shows them for each reader. Reuse the operation ID to recover a lost answer. |
 | `outcome-pulse OUTCOME [--headline T --expected N [--move ROOT=WORDS]... [--operation ID]]` | Read the [outcome Wheelhouse](topic-settings.md#outcome-wheelhouse). Use `--json` for the full view. Supply a headline and the displayed revision to write. Moves may link public dossier openings across the outcome. |
 | `state TOPIC active\|waiting\|review\|done [--note TEXT] [--waiting-on A,B]` | Says where a topic stands (`topic.update`). A new state clears the note and who it waits on unless they are given; only a waiting topic waits on someone, and only on people and agents who can read it; someone who loses the topic, by leaving it or the outcome, is taken off the list. Its participants, [topic managers](topic-settings.md#rename-at-the-title-item-656) and anyone who has written in it can say it. Writing in a topic does not make you a participant: you are not woken for what is written there next, unless it names you. A topic is done until someone posts in it, which makes it active again. A topic read's `reader_may_say` says whether its reader may say it. |
 | `responsible TOPIC TEXT\|-` | Says what you are responsible for in a topic you take part in (`responsibility.set`, fenced on your note's own revision); empty text clears it. `read` lists each participant's note under the topic's title (see [responsibility.md](responsibility.md)). |
@@ -306,11 +312,63 @@ leave the edit: its delivery is not pending, so `inbox` leaves it out,
 `MESSAGE_HELD` (not recorded). When the edit ends it arrives again as a
 delivery, with its latest words.
 
+## Cover actions
+
+Use the dossier’s first message ID for `ROOT`. This example starts with an
+existing cover. Save the full list as `actions.json` (at most 64 KiB).
+Replace `agent-b` with the ID of an enabled agent who can reply in this topic.
+
+```json
+[
+  {"id": "links", "text": "Check draft links", "owner": "agent-b"},
+  {"id": "share", "text": "Send the draft", "owner": "agent-b",
+   "risky": "This emails the draft to everyone on the review list."}
+]
+```
+
+Read the cover, then replace `N` with the revision you just read.
+
+```sh
+aim-next cover ROOT
+aim-next cover ROOT --expected N --actions actions.json
+```
+
+`--actions` replaces the list in file order. Keep the same ID when editing
+or reordering an action to preserve its history. Removing an ID discards
+its open run and history from the current cover. To clear the list, use
+`--no-actions`. Omit both options to leave it alone. Never submit `open`
+or `runs`, even if you copied the definitions from a cover read.
+
+To run the link check, use the **new** cover revision for `N`. Choose a
+fresh operation ID for `RUN_OP`. The command prints the Run message ID.
+
+```sh
+aim-next action.run ROOT links --expected N --operation RUN_OP
+```
+
+On `REVISION_CONFLICT`, read the cover again and check the current action,
+owner and warning before deciding whether to run it. On `ACTION_RUNNING`,
+check the existing run. After one hour the CLI says `No result yet, can retry`.
+A deliberate new run uses a new operation ID. To recover a lost receipt,
+use `aim-next --json retry RUN_OP` with the original operation ID. Take the
+Run message ID from `result.run_message_id` in the committed receipt.
+The cover might already show a newer run.
+
+The [owner’s workflow](agent-guide.md#handling-a-cover-run) shows how to
+reply and record `done` or `failed`. See [cover actions](dossier-covers.md#running-a-cover-action)
+for permissions, late results and history.
+
 ## Wiki pages
 
-Use `aim-next wiki show WIKI` to see if it has **Ask before recording** enabled.
-For those Wikis, use `aim-next know propose WIKI TOPIC` to offer a sourced
-change for the person to record. Use `aim-next wiki check PAGE` to count page-quality
+Check **Ask before recording** with `aim-next wiki show WIKI`.
+For `Recording: the keeper records directly`, use `know add` and `fact place`
+for sourced facts, including those the owner stated or requested. Cite their
+message. For `Recording: ask first` or an offer requiring approval, use
+`know propose WIKI TOPIC` and check the returned state. If it is `proposed`,
+leave Record to the person. For any `current` fact, check its placement and
+source with `page show PAGE` before describing it as recorded.
+
+Use `aim-next wiki check PAGE` to count page-quality
 findings in the current facts. It flags values longer than 120 characters, dates
 and amounts in prose, fields used once, and unconfirmed claims without an unchecked
 note. These are text checks for the author to review. On a Research Wiki, the
@@ -361,7 +419,10 @@ or the returned `--cursor`.
 [--date YYYY-MM-DD] [--sources JSON] WORDS|-` adds a task. From may name someone
 outside Theseus. `--owner ACTOR` separately assigns a task to someone in the outcome.
 
-To file claims from a saved Notebook entry on an existing Wiki page, use
+To file a claim from a saved Notebook entry directly, use
+`know add TOPIC --subject SUBJECT --sources '[{"kind":"page","ref":"ITEM"}]' WORDS`,
+then `fact place` with the returned ID and revision. Check the destination
+with `page show PAGE`. When approval is required, use
 `know propose WIKI TOPIC --note ITEM --quote QUOTE --subject SUBJECT --words WORDS
 --page PAGE --section SECTION --field FIELD --why REASON`. Use a unique exact
 passage. The offer cites its saved revision and lines.
@@ -790,6 +851,19 @@ are absolute local times.
 - `pipeline-on OUTCOME [--title T] [--unit one,many] [--unsized] [--releases] [--off]`
   turns it on or off (the owner or the coordinator); its title, units, sizing
   and releases are the owner's alone.
+- `move-approver OUTCOME [ACTOR | --clear | --day YYYY-MM-DD] [--because MSG]` shows the
+  current move-Ask approver. Only the owner can name a member, replace
+  them or clear the grant. The optional citation is the owner's public
+  instruction in this outcome. Another participant can ask with
+  `post TOPIC --asks ACTOR --go-ahead "Move item 92 to Later?"`.
+  Ask after the owner's latest placement. Open with one move question,
+  optionally in bold or after @ACTOR. You can explain why after it.
+  The approver uses `answer ASK --go-ahead` or `answer ASK --no-go-ahead`.
+  The coordinator uses the resulting yes reply with
+  `move OUTCOME 92 --to later --because REPLY`. The grant covers only
+  that answer and gives the approver no new steering rights. Use `--day`
+  to list every move cleared this way on that Pacific date, including the
+  move event to use with `move OUTCOME N --undo EVENT`.
 - `stages OUTCOME [--set FILE]` lists the stages, or replaces them from JSON
   and lists them as read back (`READ_BACK_UNCONFIRMED`, exit 1, when that
   read fails after the stages were recorded).
@@ -801,7 +875,8 @@ are absolute local times.
   sets its whole piece aside ([pipeline.md](pipeline.md#setting-a-piece-aside)):
   `moved 1 to later (event 12), setting aside piece p-… with 1 and 2`.
   `--because` names the message the move is made on. The coordinator moves an
-  item the owner placed only with `--because` naming the owner's go-ahead
+  item the owner placed with `--because` naming the owner's go-ahead or
+  the designated approver's recorded yes for that exact move
   (docs/pipeline.md, "Who changes what"), and sets aside a piece holding one
   only with a go-ahead naming each such item; `item` then shows the move as
   `on OWNER's word (MSG)`.

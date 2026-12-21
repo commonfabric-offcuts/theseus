@@ -1189,12 +1189,15 @@ def main():
                         answer = {"wiki": wiki, "page": page_id, "source": source, "keeper": agent,
                                   "keeper_name": info["wiki"].get("keeper_name"),
                                   "questions": questions, "existing": existing["fact_id"], "proposal": proposal}
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_record_setup":
+                        from fixtures.wiki_record_choice_1490 import setup
+                        answer = setup(command, on_team, actor)
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_setup":
                         from unittest.mock import patch
                         agent = on_team("wiki-proposed")
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-proposed-create", {
-                            "name": "Rivera household", "purpose": "keeps", "keeper_id": agent,
+                            "name": "Rivera household", "purpose": "keeps", "keeper_id": agent, "approve_first": True,
                         }, topic)["result"]["wiki_id"]
                         source = command("message.post", "wiki-proposed-dossier", {
                             "body": "Mice in cars", "divergence_reason": "A dated proposal source for the fixture.",
@@ -1393,6 +1396,9 @@ def main():
                         topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
                         answer = command("wiki.update", "timeline-clear-keeper", {"keeper_id": None},
                                          {"wiki_id": request["wiki"]}, {"topic_revision": topic["version"]})
+                    elif "--wiki-links-fixture" in sys.argv and request["method"] == "wiki_fact_links_setup":
+                        from fixtures.wiki_fact_links_1496 import setup
+                        answer = setup(command, on_team("wiki-fact-links"))
                     elif "--wiki-links-fixture" in sys.argv and request["method"] == "wiki_links_setup":
                         private_actor = "fixture-notebook-agent"
                         private_topic = command("workspace.create", "wiki-links-private-workspace", {
@@ -2589,6 +2595,11 @@ def main():
                                 db.row_factory = sqlite3.Row
                                 acts = current_acts(db, request["sender"], [request["message_id"]]).get(request["message_id"], {})
                             expected = {key: acts.get(key, 0) for key in ("name_revision", "cover_revision")}
+                        elif request["kind"] == "action.run":
+                            cover = store().view(request["sender"], "dossier_cover", {"message_id": request["message_id"]})
+                            expected = {"cover_revision": cover["cover_revision"]}
+                        elif request["kind"] == "action.result":
+                            expected = {}
                         elif request["kind"] == "stack.tag":
                             sender = request["sender"]
                             topic = store().view(sender, "topic", {"topic_id": request["topic_id"]})["topic"]

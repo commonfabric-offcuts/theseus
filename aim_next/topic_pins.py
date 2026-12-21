@@ -6,7 +6,6 @@ import json
 from collections import Counter
 
 from .contract import READABLE, Refusal, _identifier, _json
-from .conversation import _preview
 from .delivery import _now_ms
 from .dossier_attachment_titles import IMAGE_TYPES
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
@@ -153,8 +152,8 @@ class TopicPins:
         if self._actor(db, actor)["kind"] != "human":
             raise Refusal("FORBIDDEN", "Only a signed-in person can keep topic pins")
         topic = self._topic(db, actor, topic_id)
-        if topic["kind"] != "topic":
-            raise Refusal("INVALID_ARGUMENT", "Pin from a topic's feed")
+        if topic["kind"] not in ("topic", "conversation"):
+            raise Refusal("INVALID_ARGUMENT", "Pin from a topic or Conversation feed")
         return topic
 
     def _pin_pages(self, db, actor, topic, pins):
@@ -171,9 +170,11 @@ class TopicPins:
                 raise
             workspace = None
         return {row["id"]: row for row in db.execute(
-            "SELECT i.id,i.scope_kind,i.scope_id,i.current_revision,substr(r.title,1,256) AS title "
+            "SELECT i.id,i.scope_kind,i.scope_id,i.current_revision,substr(r.title,1,513) AS title,"
+            "substr(r.body,1,160) AS excerpt,o.recorded_ms AS edited_ms "
             "FROM json_each(:ids) wanted CROSS JOIN memory_items i ON i.id=wanted.value "
             "JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision "
+            "LEFT JOIN operations o ON o.actor_id=r.author_id AND o.id=r.operation_id "
             "WHERE r.deleted=0 AND ((i.scope_kind='topic' AND i.scope_id=:topic) "
             "OR (i.scope_kind='workspace' AND i.scope_id=:workspace))",
             {"ids": _json(ids), "topic": topic["id"], "workspace": workspace})}
@@ -192,8 +193,8 @@ class TopicPins:
         if kind == "picture":
             if not _pictures(db, actor, [pin]):
                 raise Refusal("FORBIDDEN", "No readable picture")
-        elif (mid == root) == (kind == "message"):
-            raise Refusal("INVALID_ARGUMENT", "Pin the dossier opening or one of its replies")
+        elif kind in ("dossier", "cover") and mid != root:
+            raise Refusal("INVALID_ARGUMENT", "Pin a dossier or cover from its opening card")
         if (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
             raise Refusal("INVALID_ARGUMENT", "Restore this dossier before pinning it")
 
@@ -279,7 +280,9 @@ class TopicPins:
             if kind == "page":
                 page = pages.get(mid)
                 if page is not None:
-                    answer["pins"].append(dict(pin, title=_preview(page["title"], 256), revision=page["current_revision"],
+                    answer["pins"].append(dict(pin, title=page["title"][:512], title_cut=len(page["title"]) > 512,
+                                               revision=page["current_revision"],
+                                               excerpt=page["excerpt"], edited_ms=page["edited_ms"],
                                                scope_kind=page["scope_kind"], scope_id=page["scope_id"]))
                 continue
             if kind == "picture" and (mid, pin["attachment_id"]) not in pictures:
@@ -317,7 +320,8 @@ class TopicPins:
             elif kind != "message" and source["name"]:
                 title = source["name"]
             else:
-                title = opening(source["excerpt"] or "")[0] or ("Message" if kind == "message" else "Untitled dossier")
+                title = opening(source["excerpt"] or "", first_line=True)[0]
+                title = title or ("Message" if kind == "message" else "Untitled dossier")
             summary = dict(pin, root_id=root, title=title,
                            dimmed=root_row["through_seq"] is not None and not counts[root]["reopened"],
                            unread=counts[mid]["unread"] if kind == "message" else unread[root]["unread"])

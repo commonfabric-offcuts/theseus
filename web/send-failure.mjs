@@ -40,8 +40,6 @@ function singleTopicLink(body) {
 
 export function sendFailureReason(error, { body = '', topicName = () => null, actorName = () => null } = {}) {
   switch (error?.code) {
-    case 'REVISION_CONFLICT':
-      return 'This draft changed on another device.';
     case 'FORBIDDEN': {
       const detail = refusalMessage(error);
       if (detail === 'No permission for this topic') return "You can't post here any more.";

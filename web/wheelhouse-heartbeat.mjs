@@ -24,6 +24,11 @@ export function heartbeatControl(node, doc, top, heartbeat, context) {
   const selected = choices.findIndex(([value]) => value === cadence);
   if (selected < 0) return;
   const label = choices[selected][1] + (cadence === 'after_activity' ? ' · hourly' : '');
+  if (!context.workspaceId && can_change === false) {
+    top.append(node('span', 'wh-cadence-label', label));
+    return;
+  }
+  const topic = Boolean(context.topicId);
   const chip = node('button', 'wh-heartbeat');
   chip.type = 'button';
   chip.dataset.whFocus = 'heartbeat';
@@ -32,7 +37,8 @@ export function heartbeatControl(node, doc, top, heartbeat, context) {
   const setSaving = saving => {
     chip.setAttribute('aria-disabled', String(saving));
     chip.setAttribute('aria-busy', String(saving));
-    const description = saving ? 'Saving Wheelhouse schedule…' : 'Wheelhouse updates · ' + label;
+    const description = topic ? (saving ? 'Saving summary schedule…' : 'Summary updates · ' + label)
+      : (saving ? 'Saving Wheelhouse schedule…' : 'Wheelhouse updates · ' + label);
     chip.setAttribute('aria-label', description);
   };
   setSaving(context.savingCadence);
@@ -52,7 +58,7 @@ export function heartbeatControl(node, doc, top, heartbeat, context) {
     if (menu || !chip.isConnected || !context.current() || chip.getAttribute('aria-disabled') === 'true') return;
     listeners = new AbortController();
     chip.setAttribute('aria-expanded', 'true');
-    const heading = 'Keep this Wheelhouse current';
+    const heading = topic ? 'Keep this summary current' : 'Keep this Wheelhouse current';
     menu = node('div', 'wh-heartbeat-menu');
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', heading);
@@ -73,13 +79,14 @@ export function heartbeatControl(node, doc, top, heartbeat, context) {
       button.onclick = () => {
         if (!button.isConnected || !can_change || !context.current()) return;
         close(true);
-        if (i !== selected) context.setCadence(value);
+        if (i !== selected || (topic && heartbeat.revision === 0)) context.setCadence(value);
       };
       menu.append(button);
       return button;
     });
     const writer = node('div', 'wh-writer', writer_id ? 'Writer: ' + context.nameOf(writer_id) : 'No writer available');
-    if (writer_id) writer.append(node('small', '', coordinator ? "The outcome’s coordinator" : 'Wrote the latest Wheelhouse'));
+    if (writer_id) writer.append(node('small', '', coordinator ? "The outcome’s coordinator" :
+      topic ? 'Wrote the latest summary' : 'Wrote the latest Wheelhouse'));
     menu.append(writer);
     menu.onkeydown = event => {
       const i = buttons.indexOf(doc.activeElement);

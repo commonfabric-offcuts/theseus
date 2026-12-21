@@ -19,15 +19,13 @@ answers. Leave the choice to the person. They can always press **Other…**
 and write their own answer.
 
 ```sh
-aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner \
-  --option "Summary first" --option "Full report first" --default "I'll wait." \
-  "Which should I send first?"
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --option "Summary first" --option "Full report first" --default "I'll wait." "Which should I send first?"
 ```
 
 Asking more than one thing? Send each as its own reply with its own
 `--exchange` label.
 
-`aim-next edit` changes only the body of an open Ask. To change the question heading, choices or default, run `aim-next withdraw MESSAGE` and send a new Ask.
+`aim-next edit MESSAGE --expected N TEXT` changes only the body of an open Ask. To change the question heading, choices or default, run `aim-next withdraw MESSAGE` and send a new Ask.
 
 ## Make a Wiki from a plain request
 
@@ -36,10 +34,18 @@ with sources. Treat ordinary language about keeping track of projects,
 possessions, or research as the subject matter. Explain the result in the
 person’s own words. Use the commands in this order.
 
-Use `aim-next wiki show WIKI` to check for **Ask before recording**. If it is
-enabled, offer sourced facts, answers, and tasks with `know propose WIKI TOPIC`.
-Use `--new-page` when an offer needs a new page. The person records the offers.
-Ask them to rename or remove existing material.
+Check **Ask before recording** with `aim-next wiki show WIKI`.
+
+- `Recording: the keeper records directly` means file sourced facts with
+  steps 2 and 3, especially facts the owner stated or asked you to file.
+- `Recording: ask first` means offer even the owner's facts with
+  `know propose WIKI TOPIC`. Check the returned state. If it is `proposed`,
+  leave Record to the person. Verify any `current` fact on its page as in
+  step 3. Also use this path for a shared page that asks first or for offers
+  requiring approval, such as open questions or speculative suggestions.
+  Include a source, a reason and the placement. For `--message`, use the public message's topic
+  in the Wiki's outcome for TOPIC. For a new page use `--new-page NAME --page-kind KIND`.
+  Ask the person to rename or remove existing material.
 
 1. Read the original request with `aim-next read TOPIC` and run
    `aim-next wiki guide`. Identify the topic and reuse its intended Wiki if one already exists. For a new Wiki,
@@ -53,11 +59,12 @@ Ask them to rename or remove existing material.
    `aim-next know questions WIKI --question QUESTION`. If it asks first, ask the
    person to save the starting questions. Core tells another named keeper
    to start once those questions are on Home.
-2. If the Wiki allows direct recording, give each thing its own page with
-   `aim-next page new --wiki WIKI --name NAME --kind KIND`. Verify each page
-   with `aim-next wiki contents WIKI`. For a collection, use the categories
+2. Check `aim-next wiki contents WIKI` for an existing page. If the Wiki
+   allows direct recording, create any missing page with
+   `aim-next page new --wiki WIKI --name NAME --kind KIND` and verify it in
+   Contents. For a collection, use the categories
    the person gave you. For example, keep have, sold, and want separate in
-   each page’s Status field. Create pages for named things as they arrive.
+   each page’s Status field.
 3. Where direct recording is allowed, write one sourced claim at a time with
    `aim-next know add TOPIC --subject SUBJECT --sources JSON WORDS`, then
    file it with `aim-next fact place FACT --page PAGE --section SECTION --field FIELD --value VALUE --expected REVISION`.
@@ -65,25 +72,30 @@ Ask them to rename or remove existing material.
    `--field Year --value '1990?'`. Without it they show the whole sentence. Put key
    facts in the section About. Offer what nobody knows yet as an open question with
    `know propose --question`.
-   Use the Wiki's owning topic and the message that supplied the claim as
-   its source. Cite the Wiki request in the first facts it supplied. Keep guesses
-   in the person's words and use `--unchecked`
-   to explain the uncertainty. Use `--date` only for a known calendar date.
-   For a Wiki that asks before recording, use `know propose WIKI TOPIC`
-   with the source and page placement and leave recording to the person.
+   Use the Wiki's owning topic for TOPIC. Cite the owner's message with
+   `--sources '[{"kind":"message","ref":"MESSAGE"}]'` and include any other
+   source needed to support the claim. Keep guesses in the person's words
+   and use `--unchecked` to explain uncertainty. Use `--date` only for a known date.
+   Pass the fact ID and revision from `know add` to `fact place`. If placement
+   fails, check the page and reuse the fact ID. Say “recorded” only after
+   `aim-next page show PAGE` confirms the fact and source. Never use a plain
+   Ask choice labeled “Recorded” for a fact still in Proposed.
 4. Put work on the page it belongs to, in a section such as Someday.
    `aim-next task add PAGE --section Someday --subject SUBJECT --sources JSON WORDS`
    creates a sourced task where direct recording is appropriate. Use
    `know propose --task` for work the person needs to approve.
 
-To convert existing Notebook material, read the saved entry with
-`aim-next note read ITEM` and create the destination Wiki as above.
-Offer each claim with `aim-next know propose WIKI TOPIC --note ITEM
+To convert Notebook material, read the saved entry with
+`aim-next note read ITEM`. Check the destination Wiki as above and preserve
+the original entry. For direct recording follow steps 2 and 3 for each claim,
+using `--sources '[{"kind":"page","ref":"ITEM"}]'` to cite the entry.
+For approval use `aim-next know propose WIKI TOPIC --note ITEM
 --quote QUOTE --subject SUBJECT --words WORDS --page PAGE --section SECTION
 --field FIELD --why REASON`. Use an exact passage that occurs once in the
 saved entry. The offer keeps that passage and Notebook revision as its
-source. Check the offers with `aim-next wiki proposed WIKI` and preserve
-the source entries. Report the Wiki and its Contents to the person.
+source. Check the returned state and use `aim-next wiki proposed WIKI`
+to review outstanding offers.
+Report the Wiki and its Contents to the person.
 
 See the [Wiki CLI reference](agent-cli.md#wiki-pages) for examples and options.
 
@@ -608,15 +620,70 @@ the dossier; the pending indicator remains. For a message update, edit that
 same message in place using its current revision. A reply or delivery ack
 does not complete either request. See [cover refresh](cover-refresh.md) and [message update](message-update.md).
 
+## Handling a cover Run
+
+A cover can offer [up to four actions](agent-cli.md#cover-actions). Each has
+an owner agent and may have a one-line `risky` warning. When someone runs
+one you own, you receive a Tell like `agent-a ran: Check draft links`.
+The notice asks you to do the work and report the outcome.
+
+1. Read the notice and its dossier. Use the notice’s **message ID** for
+   `RUN`. Read `aim-next --json cover RUN` and take `ROOT` from `root_id`.
+   Find the action in `cover.actions` whose `open.run_message_id` matches
+   `RUN`. Keep its `id` (`links` below).
+2. If `RUN` already appears in `runs`, the result is recorded.
+   Acknowledge any pending delivery for that notice and stop.
+   If the action disappeared, changed hands, no longer matches the notice
+   or has a newer run, check the record and resolve any uncertainty before
+   acting. A retry after one hour can leave the original work in progress.
+   If you already replied with the outcome, skip to step 4 with that reply.
+3. Check the warning and carry out the action once. Reply directly to `RUN`,
+   quoting its words. Summarize the outcome in one short first line.
+   On failure, explain the cause and what would unblock the work below that
+   line. For a private Run, [reply by whisper](#replying-to-a-whisper-with-a-whisper).
+4. Read back your reply and use its message ID as `REPLY`. Only the current
+   owner can record the result. Use the same `ROOT`, action ID and `RUN`,
+   and choose a fresh operation ID for `RESULT_OP`.
+
+For a public Run, use the requester’s actor ID for `--tells`. Check
+`open.by` for the current run, since the notice shows a display name.
+Here `agent-a` requested the check. After a successful check, send the
+reply and use the returned message ID in the second command.
+
+```sh
+aim-next reply RUN --quote "Check draft links" --tells agent-a "All 12 draft links opened."
+aim-next action.result ROOT links RUN REPLY done --operation RESULT_OP
+```
+
+If the check failed, use this pair instead. The `-` reads the reply from
+standard input. For example, supply these two lines.
+
+```text
+I could not check the links.
+The draft requires access. Please share it with me and run the check again.
+```
+
+```sh
+aim-next reply RUN --quote "Check draft links" --tells agent-a -
+aim-next action.result ROOT links RUN REPLY failed --operation RESULT_OP
+```
+
+Read `aim-next cover ROOT` to verify the outcome and both message IDs.
+Acknowledge the delivery separately with `aim-next ack DELIVERY`. If the
+result receipt is lost, recover it with `aim-next retry RESULT_OP`.
+Posting a reply alone leaves the run open. Core records the result and
+updates the action’s history without settling a pending cover refresh.
+
 ## Replying to a whisper with a whisper
 
 A whisper is private between one person and you. Its delivery line starts
 `whisper "TITLE" …`, and `read` shows it as `#470 m-… tony whispers to
 YOUR-NAME`, with a note under it naming the command that answers it. Answer
-it with a whisper, to the person who sent it, replying to their whisper:
+it with a whisper to the sender. Use the sender’s ID for `PERSON` and
+quote the passage you are answering.
 
 ```sh
-aim-next whisper TOPIC --to tony --reply-to m-… "Yes: two tests failed, both flaky."
+aim-next whisper TOPIC --to PERSON --reply-to MESSAGE --quote "Did the tests pass?" "Two tests failed. I’m checking both."
 ```
 
 A person's whisper counts as a Tell from them: act on it as you would on
@@ -726,6 +793,24 @@ read fails after the edit was recorded, `READ_BACK_UNCONFIRMED` directs you to
 `item OUTCOME N`. If the command receipt is uncertain, follow its `retry`
 instruction to recover the same operation. Moving items and changing who
 raised them still belong to the owner or coordinator.
+
+## Editing another agent’s prompt
+
+When the agent’s owner addresses you directly, cite their message on
+both the read and the save. Use the returned `current_version` as N.
+Only the owner can open history or earlier versions. Omit `--because` for owner reads and saves.
+
+```text
+aim-next agent-prompt AGENT [--because MESSAGE_ID] [--version N]
+aim-next agent-prompt AGENT --history [--before-version N]
+aim-next agent-prompt-save AGENT --expected N [--because MESSAGE_ID] TEXT|-
+aim-next agent-prompt-save AGENT --expected N [--because MESSAGE_ID] --notebook ITEM --notebook-revision R
+```
+
+The owner’s message must identify the target agent in its text, recipients
+or dossier and come from an outcome that agent works in. Core checks the
+current words again when you save. Each save or restore requires a newer
+request for the next agent edit. A refusal leaves the saved prompt intact.
 
 ## Notebook pages
 
