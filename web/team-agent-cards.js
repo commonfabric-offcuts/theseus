@@ -105,7 +105,7 @@ function topicRow(doc, item, viewer, openPost = false) {
 export function makeAgentSetup(page, row, doc, entry = { row }) {
   const panel = entry.panel ??= element(doc, 'section', 'agent-card-setup');
   const children = [];
-  const coordinator = row.actor_id === page.answer.coordinator_id;
+  const coordinator = !entry.gallery && row.actor_id === page.answer.coordinator_id;
   const rolesKey = JSON.stringify([coordinator, row.roles]);
   if (rolesKey !== entry.rolesKey) {
     const roles = element(doc, 'div', 'team-roles');
@@ -263,6 +263,7 @@ export class TeamCardViews {
   }
 
   register(page, row, entry) {
+    page.coordinator?.paint(entry);
     // Agent day temporarily registers its own queue openers for the same
     // actor. They must never replace the grid's retained controls.
     page.buttons.set(row.actor_id, new Map(entry.buttons));
@@ -402,7 +403,7 @@ export class TeamCardViews {
     if (Number.isFinite(activity.since)) {
       if (!entry.duration) {
         entry.duration = element(doc, 'span', 'agent-card-duration');
-        status.append(entry.duration);
+        label.after(entry.duration);
       }
       cardText(entry.duration, cardDuration(activity.since, Date.now()));
       cardAttribute(entry.duration, 'data-card-since', activity.since);

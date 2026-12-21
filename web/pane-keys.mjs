@@ -76,7 +76,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.matches?.('#feed-wheelhouse a[href], #feed-wheelhouse button, #messages .wh-topic a[href], #messages .wh-topic button') && returnShown(at, doc)) return null;
   if (at?.matches?.('.inline-code-copy, .fence-copy')) return null;
   if (at?.matches?.('a[href]') && at.querySelector('.inline-code-linked')) return null;
-  if (at?.closest?.('.agent-card-waits, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;
+  if (at?.closest?.('.agent-card-waits, .agent-card-coordinate, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;
   if (at?.closest?.('.agent-wheelhouse') && at.matches('.agent-wheelhouse-row, button, a[href]')) return null;
   if (at?.matches?.('.topic-header-tabs [role="tab"], .team-filter[role="tab"]') && returnShown(at, doc)) return null;
   if (at?.closest?.('.topic-knowledge') && at.matches?.('button, a[href], summary, [role="button"]')) return null;

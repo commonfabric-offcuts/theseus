@@ -247,6 +247,22 @@ class RetirementUndoCase(unittest.TestCase):
         self.assertEqual(self.sql("SELECT active FROM topic_participants WHERE topic_id='t1' AND actor_id=?", (agent,)), [(1,)])
         self.assertEqual(self.sql("SELECT coordinator_id FROM workspaces WHERE id='w1'"), [(None,)])
 
+    def test_undo_does_not_restore_a_coordinator_superseded_by_an_add_then_removal(self):
+        self.create_topic()
+        agent = self.invite()
+        target = {'workspace_id': 'w1'}
+        self.committed(self.command('workspace.coordinator_set', {'actor_id': agent},
+                                    target, {'workspace_revision': self.workspace_revision()}))
+        identity = self.committed(self.handoff(agent))['retirement_id']
+        self.store.register_actor('replacement', 'agent', 'Replacement')
+        for present in (True, False):
+            self.committed(self.command('workspace.member_set', {'actor_id': 'replacement', 'present': present},
+                                        target, {'workspace_revision': self.workspace_revision()}))
+            self.assertEqual(self.sql("SELECT coordinator_id FROM workspaces WHERE id='w1'"),
+                             [('replacement' if present else None,)])
+        self.committed(self.undo(identity))
+        self.assertIsNone(self.store.view('owner', 'conversation', target)['conversation']['coordinator'])
+
     def test_undo_restores_a_manual_wait_across_an_independent_rename(self):
         self.create_topic()
         agent = self.invite()

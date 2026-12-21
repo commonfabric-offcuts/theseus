@@ -15,7 +15,8 @@ from threading import Thread, get_ident
 import time
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
+# Run the identical coordinator scenario against either checkout's Core and Web.
+ROOT = Path.cwd() if "--coordinator-cards" in sys.argv else Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from aim_next import delegation, media_removal, reply_passages, stale_asks
@@ -306,6 +307,12 @@ def main():
                     case.member(helper, f"Helper {index:02d}")
                     case.committed(case.command("participation.set", {"actor_id": helper, "present": True},
                                                 {"topic_id": "t1"}))
+            if "--coordinator-cards" in sys.argv:
+                # Two matching names, one saved color and one default.
+                case.sql("UPDATE actors SET name='Alex' WHERE id IN ('agent-a','agent-b')")
+                # A pre-Conversation outcome exercises the standalone Team route.
+                case.sql("INSERT INTO workspaces VALUES ('legacy','owner','Editorial team','',NULL,1)")
+                case.sql("INSERT INTO workspace_members SELECT 'legacy',actor_id FROM workspace_members WHERE workspace_id='w1'")
             if "--topic-pill-settings" in sys.argv:
                 case.sql("INSERT INTO agent_invitations VALUES ('agent-a','w1','owner')")
                 case.sql("INSERT INTO actors(id,kind,name) VALUES "
@@ -1233,6 +1240,14 @@ def main():
                     answer = case.committed(case.command("workspace.member_set", {"actor_id": "owner", "present": False},
                                                         {"workspace_id": "w1"}, {"workspace_revision": transferred["version"]},
                                                         actor="agent-a"))
+                elif request["method"] == "team-coordinator" and "--coordinator-cards" in sys.argv:
+                    workspace = {"workspace_id": request["workspace"]}
+                    version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                    if request.get("reset"):
+                        version = case.committed(case.command("workspace.member_set", {"actor_id": "visitor", "present": False},
+                                                             workspace, {"workspace_revision": version}))["version"]
+                    answer = case.committed(case.command("workspace.coordinator_set", {"actor_id": request["actor"]},
+                                                         workspace, {"workspace_revision": version}))
                 elif request["method"] == "creation-coordinator":
                     workspace = {"workspace_id": "health-work"}
                     version = case.store.view("agent-a", "workspace", workspace)["workspace"]["version"]
