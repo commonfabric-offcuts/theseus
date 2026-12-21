@@ -61,8 +61,16 @@ export class WikiPageAttachments {
       if (this.enabled && !add.parentNode) host.append(add);
       if (!this.enabled) add.remove();
       add.disabled = Boolean(this.busy || this.pending);
-      notice.hidden = !this.enabled || !this.words || this.kind !== kind;
-      if (notice.hidden) continue;
+      const elsewhere = this.kind !== kind && this.pending && !this.busy;
+      notice.hidden = !this.enabled || !this.words || (this.kind !== kind && !elsewhere);
+      if (notice.hidden) {
+        notice.replaceChildren();
+        continue;
+      }
+      if (elsewhere) {
+        notice.textContent = this.kind === 'photo' ? 'Finish the earlier upload in Photos.' : 'Finish the earlier upload in Documents.';
+        continue;
+      }
       notice.replaceChildren(this.frame.node('span', '', this.words));
       const action = (label, verb) => notice.append(this.frame.button(label, () => this.run(verb), 'knowledge-link'));
       if (this.busy) continue;

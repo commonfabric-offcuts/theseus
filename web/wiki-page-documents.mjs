@@ -183,6 +183,12 @@ export class WikiPageDocuments {
     else entry.open.removeAttribute('aria-expanded');
     putText(entry.size, notebook ? 'Notebook page' : count > 1 ? count.toLocaleString() + ' files' : fileSize(file.size_bytes));
     entry.facts.hidden = !source.count;
+    if (!source.count && !entry.support.hidden) {
+      entry.support.hidden = true;
+      entry.facts.setAttribute('aria-expanded', 'false');
+      entry.factList.replaceChildren();
+      entry.factPages = 1;
+    }
     putText(entry.facts, factsLabel(source.count));
     if (entry.filesSignature === signature) return;
     entry.filesSignature = signature;

@@ -63,9 +63,18 @@ try {
       assert.ok(chooser.isMultiple());
       await chooser.setFiles(files);
     };
+    const openAttachment = async (target, name, picture) => {
+      const popup = page.waitForEvent('popup');
+      await press(target);
+      const opened = await popup;
+      await opened.getByRole('heading', { name, exact: true }).waitFor();
+      await opened.getByRole('link', { name: 'Download', exact: true }).waitFor();
+      assert.equal(await opened.locator('.attachment-file-picture').count(), Number(picture));
+      await opened.close();
+    };
     const undo = async () => {
       await press(frame.locator('.wiki-attachment-notice:visible').getByRole('button', { name: 'Undo' }));
-      await frame.getByText('Addition undone.', { exact: true }).waitFor();
+      await frame.locator('.wiki-attachment-notice:visible').getByText('Addition undone.', { exact: true }).waitFor();
     };
     const photos = async count => {
       const tiles = grid.locator('.wiki-photo');
@@ -98,6 +107,7 @@ try {
       await button(file.name).waitFor();
       await button(file.name).scrollIntoViewIfNeeded();
       await capture('file');
+      if (!phone) await openAttachment(button(file.name), file.name, false);
       assert.equal((await note()).attachments.at(-1).name, file.name);
       await undo();
       await button(file.name).waitFor({ state: 'detached' });
@@ -135,6 +145,7 @@ try {
       assert.equal(requests.length, 2);
       assert.equal(requests[0], requests[1]);
       await capture('five');
+      if (!phone) await openAttachment(grid.getByText('Boats.png', { exact: true }), 'Boats.png', true);
       await undo();
       await photos(4);
       const restored = await note();
