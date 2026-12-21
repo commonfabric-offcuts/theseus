@@ -2432,12 +2432,11 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 /* The brand and its Connection disclosure, including the active Reader. */
 :root { --connection-good:#3fae7f; --connection-red:#ef5350 }
 @media (prefers-color-scheme:light) {
-  :root { --connection-good:#23805e; --connection-red:#c62828 }
+  :root { --connection-good:#23805e; --connection-red:#c62828; --connection-outline:1px solid var(--ink) }
   /* Black and the Bookends rail stay dark in light system appearance. */
-  :root[data-look=black], :root:not([data-look=paper]) .rail { --connection-good:#3fae7f; --connection-red:#ef5350 }
+  :root[data-look=black], :root:not([data-look=paper]) .rail { --connection-good:#3fae7f; --connection-red:#ef5350; --connection-outline:none }
 }
 .connection-overlay[popover] { position:fixed; inset:auto; overflow:visible; border:0; padding:0; margin:0; background:transparent }
-dialog > button.connection-dot { position:fixed; left:1rem; top:1rem; z-index:2 }
 .connection-brand { display:flex; align-items:center; gap:.15rem; min-width:0 }
 button.connection-dot { position:relative; display:inline-grid; place-items:center; width:24px; height:24px; min-width:24px; min-height:24px; padding:0; margin:0; border:0; border-radius:50%; background:transparent; cursor:pointer }
 button.connection-dot:hover { background:color-mix(in srgb,var(--ink) 8%,transparent) }
@@ -2446,9 +2445,7 @@ button.connection-dot:focus-visible { outline:2px solid var(--focus,var(--ink));
 button.connection-dot[data-state=warn] .connection-core { background:var(--highlight) }
 button.connection-dot[data-state=red] .connection-core { background:var(--connection-red) }
 button.connection-dot[data-pulse] .connection-core { animation:connection-pulse 600ms cubic-bezier(.3,.7,.2,1) 1 }
-@media (prefers-color-scheme:light) {
-  :root:not([data-look=black]) :is(button.connection-dot[data-state=warn] .connection-core,.connection-state[data-state=warn] i) { outline:1px solid var(--ink) }
-}
+button.connection-dot[data-state=warn] .connection-core, .connection-state[data-state=warn] i { outline:var(--connection-outline,none) }
 @keyframes connection-pulse {
   0% { box-shadow:0 0 0 2px var(--panel),0 0 0 2px currentColor }
   40% { transform:scale(1.35) }
@@ -2458,7 +2455,7 @@ button.connection-dot[data-pulse] .connection-core { animation:connection-pulse 
   button.connection-dot[data-pulse] .connection-core { animation:none }
 }
 @media (max-width:760px),(pointer:coarse) {
-  button.connection-dot { width:44px; height:44px; min-width:44px; min-height:44px; margin:-10px -10px -10px -8px }
+  button.connection-dot { width:44px; height:44px; min-width:44px; min-height:44px; margin:-10px 0 }
 }
 .connection-panel { position:relative; max-height:calc(100dvh - 1rem); overflow:auto; overscroll-behavior:contain; width:20rem; max-width:calc(100vw - 2rem); background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:.75rem; box-shadow:0 .6rem 2rem color-mix(in srgb,#000 35%,transparent); padding:.85rem .9rem .7rem; font-size:.875rem; line-height:1.35 }
 .connection-panel h2 { margin:0 0 .55rem; font-size:.6875rem; font-weight:650; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); display:flex; align-items:center; justify-content:space-between }
@@ -2477,6 +2474,8 @@ button.connection-dot[data-pulse] .connection-core { animation:connection-pulse 
 .connection-rows li span { flex:1; min-width:4.5rem; overflow-wrap:anywhere }
 .connection-rows li time { color:var(--muted); font-size:.75rem; font-variant-numeric:tabular-nums; flex:none }
 .connection-rows li :is(button,a) { flex:none; border:0; background:none; color:var(--accent); font-size:.8125rem; padding:0 .1rem; min-height:1.6rem; text-decoration:underline; text-underline-offset:2px }
+.connection-rows li[data-kind=info] span { flex-basis:max-content; white-space:nowrap; min-width:max-content }
+.connection-actions { display:flex; flex-wrap:wrap; gap:.5rem; margin-left:auto }
 .connection-rows li[data-kind=info] span::before { content:''; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--muted); margin-right:.45rem; vertical-align:middle }
 .connection-empty { color:var(--muted); font-size:.8125rem; padding:.5rem 0 .1rem }
 @media (max-width:760px) {

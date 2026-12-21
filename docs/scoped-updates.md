@@ -236,7 +236,10 @@ an empty, apparently current topic.
 
 After reviewing saved writing following a runtime authority change, use the
 browser's Reload to reconnect. In the Reader, use the connection dot in the
-header to inspect updates and retry. Further recovery, long-history
+header to inspect updates and retry. Other dialogs keep their own controls.
+If several topics cannot refresh the same kind of starred list, the panel
+offers one retry for those lists. It keeps each topic’s own read position.
+Access problems remain beside the affected list. Further recovery, long-history
 painting and evidence limits are recorded in
 [review follow-ups](scoped-updates-followups.md).
 

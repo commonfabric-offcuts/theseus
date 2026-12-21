@@ -1,5 +1,5 @@
-// One button follows the brand into main and moves inside the active modal,
-// where the rest of the application is inert. The panel only renders state.
+// Only the brand and modal Reader reserve header space for the button.
+// Other dialogs keep their own controls and local feedback.
 import { activeToastScope } from './toast-tray.mjs';
 
 const localTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -45,11 +45,23 @@ export class ConnectionPanel {
     // its handlers, never an inert copy in the new shell.
     const clone = home.querySelector('.connection-dot');
     if (clone && clone !== this.dot) clone.remove();
-    const dialog = activeToastScope(this.doc);
-    const parent = dialog === this.doc.body ? home : dialog.querySelector('.reader-title-row') ?? dialog;
+    const reader = this.doc.querySelector('#reader:modal');
+    const parent = reader?.querySelector('.reader-title-row') ?? home;
     if (this.dot.parentElement === parent) return;
     this.close(false);
+    this.removal?.disconnect();
+    this.removal = null;
     parent.append(this.dot);
+    // close() queues the event. If the Reader is removed in the same turn,
+    // document capture will never see that event.
+    if (parent !== home) {
+      this.removal = new this.doc.defaultView.MutationObserver(() => {
+        if (!this.dot.isConnected || !reader.open) this.place();
+      });
+      // Watch this path only. New messages in the feed do not affect it.
+      for (let node = parent; node; node = node.parentElement)
+        this.removal.observe(node, { childList: true });
+    }
   }
 
   open() {
@@ -128,15 +140,21 @@ export class ConnectionPanel {
     this.close(false);
     this.doc.removeEventListener?.('close', this.dialogChanged, true);
     this.doc.removeEventListener?.('toggle', this.dialogChanged, true);
+    this.removal?.disconnect();
     this.dot.remove();
   }
 
   row(words, began, actions, info = false) {
     const item = this.node('li', '');
-    if (info) item.dataset.kind = 'info';
     const time = this.node('time', '', at(began));
     time.dateTime = new Date(began).toISOString();
-    item.append(this.node('span', '', words), ...actions, time);
+    item.append(this.node('span', '', words));
+    if (info) {
+      item.dataset.kind = 'info';
+      const links = this.node('div', 'connection-actions');
+      links.append(...actions);
+      item.append(time, links);
+    } else item.append(...actions, time);
     return item;
   }
 

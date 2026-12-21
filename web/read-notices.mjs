@@ -32,7 +32,7 @@ export class ReadNotices {
         group = { rows: new Set(), button: row.button };
         this.groups.set(row.name, group);
         group.button.onclick = () => Promise.all([...group.rows].map(entry => entry.run()));
-        this.indicator.warning(group, readMessage(row.name), group.button);
+        this.indicator.warning(group, row.message, group.button);
       }
       group.rows.add(row);
       row.group = group;
@@ -40,7 +40,7 @@ export class ReadNotices {
     } else {
       // An opening read can fail before the page has a connection indicator.
       this.host.append(row.line);
-      showLine(row.line, [readMessage(row.name), row.button]);
+      showLine(row.line, [row.message, row.button]);
       finishPageNotice(row.line);
     }
   }
@@ -77,13 +77,13 @@ export class ReadNotices {
   dispose() {
     for (const [key, row] of this.rows) { this.clear(key); row.cancel(); }
   }
-  offer(key, name, retry, cancel) {
+  offer(key, name, retry, cancel, { message = readMessage(name), label = 'Try again' } = {}) {
     const doc = this.host.ownerDocument;
     const line = doc.createElement('div'), button = doc.createElement('button');
     line.className = 'notice read-notice';
     line.setAttribute('role', 'status');
-    button.type = 'button'; button.textContent = 'Try again';
-    const row = { line, button, cancel, name };
+    button.type = 'button'; button.textContent = label;
+    const row = { line, button, cancel, name, message };
     this.rows.set(key, row);
     row.run = async () => {
       if (row.busy || this.rows.get(key) !== row || !this.current()) return;

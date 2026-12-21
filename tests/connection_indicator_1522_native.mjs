@@ -48,11 +48,15 @@ async function compare(origin, width, look, scheme) {
       const core = button.firstElementChild, css = getComputedStyle(core);
       const rect = button.getBoundingClientRect();
       return { label: button.getAttribute('aria-label'), pixels: [rect.width, rect.height],
-        color: css.backgroundColor, halo: css.boxShadow, core: core.offsetWidth, motion: css.animationName,
+        wordmarkGap: rect.left - button.previousElementSibling.getBoundingClientRect().right,
+        outline: css.outlineStyle, color: css.backgroundColor, halo: css.boxShadow, core: core.offsetWidth, motion: css.animationName,
         rail: getComputedStyle(document.querySelector('#rail')).backgroundColor };
     });
     result.states.push(sample);
     assert.equal(sample.core, 8);
+    assert.ok(sample.wordmarkGap >= 0);
+    assert.equal(sample.outline, look === 'paper' && scheme === 'light' && tone === 'warn' ? 'solid' : 'none');
+    assert.doesNotMatch(await page.locator('#rail').innerText(), /Starred .* could not be read|Retry starred/);
     assert.deepEqual(sample.pixels, Array(2).fill(phone ? 44 : 24));
     assert.equal(sample.motion, 'none');
     assert.equal(await page.locator('.connection-toast').count(), 0);
@@ -102,7 +106,19 @@ async function compare(origin, width, look, scheme) {
   await page.locator('html:not([data-reconnecting])').waitFor({ state: 'attached', timeout: 32000 });
   if (!before) {
     await panel.getByText(/Last interruption/).waitFor();
-    await panel.getByText('Theseus updated').waitFor();
+    const label = panel.getByText('Theseus updated', { exact: true });
+    await label.waitFor();
+    assert.equal(await label.evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getClientRects().length;
+    }), 1);
+    assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth));
+    if (!phone) {
+      const stamp = await panel.locator('li[data-kind=info] time').boundingBox();
+      const actions = await panel.locator('.connection-actions').boundingBox();
+      assert.ok(actions.y >= stamp.y + stamp.height);
+    }
     await panel.getByRole('button', { name: 'Reload' }).waitFor();
     await panel.getByRole('link', { name: 'What changed' }).waitFor();
     assert.equal(await dot.getAttribute('data-state'), 'good');

@@ -5,6 +5,7 @@ import { ReleaseToasts } from '../web/release-toasts.mjs';
 import { Shell } from '../web/in-place-navigation.mjs';
 import { Api, AttemptError, answered } from '../web/api.mjs';
 import { connectionRow, showLine } from '../web/lines.mjs';
+import { OutlineDossiers } from '../web/outline-dossiers.mjs';
 import { ReadNotices } from '../web/read-notices.mjs';
 
 function setup() {
@@ -182,5 +183,78 @@ test('1522 startup keeps its notice, later page waits share the panel and retry 
   assert.equal(await result, 'new');
   assert.equal(reads, 2);
   assert.equal(owner.panel.view.tone, 'good');
+  owner.dispose();
+});
+
+test('1522 a Reader removed in the close turn returns its button without a focus or close event', () => {
+  const { doc, owner } = setup();
+  const brand = doc.createElement('div'), reader = doc.createElement('dialog'), title = doc.createElement('div');
+  doc.body.append(brand, reader);
+  title.className = 'reader-title-row';
+  reader.append(title);
+  let removal;
+  doc.defaultView = { MutationObserver: class {
+    constructor(callback) { this.callback = callback; }
+    observe() { removal = this.callback; }
+    disconnect() { removal = null; }
+  } };
+  doc.querySelector = selector => selector === '.connection-brand' ? brand :
+    selector === '#reader:modal' && reader.open ? reader : null;
+  reader.open = true;
+  reader.close = () => { reader.open = false; };
+  const { panel } = owner;
+  panel.place();
+  assert.equal(title.children[0], panel.dot);
+  reader.close();
+  reader.remove();
+  assert.equal(panel.dot.isConnected, false);
+  removal();
+  assert.equal(brand.children[0], panel.dot);
+  assert.equal(removal, null);
+  owner.dispose();
+});
+
+test('1522 one starred retry keeps the visible topics and cursor, and leaves access failures local', async () => {
+  const { doc, owner } = setup();
+  const host = doc.byId('page-notices');
+  host.ownerDocument = doc;
+  const readNotices = new ReadNotices(host, () => true);
+  readNotices.connect(owner);
+  const outline = { doc, handles: { api: { readNotices } } };
+  const stars = Object.assign(Object.create(OutlineDossiers.prototype), { outline, states: new Map(), epoch: 0 });
+  const pending = { more: true, cursor: 41, current: () => true };
+  const calls = [];
+  stars.load = (state, more, current) => calls.push([state.id, more, current]);
+  const add = id => {
+    const state = { id, box: doc.createElement('div'), visible: true, links: new Map(), stars: [],
+      next: 41, error: { kind: 'retry' } };
+    stars.states.set(id, state);
+    stars.paint(state);
+    return state;
+  };
+  const first = add('first'), second = add('second');
+  stars.recoveries = new Map([[second, pending]]);
+  stars.paint(first);
+  assert.equal(first.box.children.length, 0);
+  assert.equal(second.box.children.length, 0);
+  assert.equal(owner.panel.view.rows.length, 1);
+  const button = owner.panel.view.rows[0].querySelector('button');
+  assert.equal(button.textContent, 'Retry starred dossiers');
+  await button.onclick();
+  assert.deepEqual(calls, [['first', undefined, undefined], ['second', true, pending.current]]);
+  first.error = { kind: 'forbidden' };
+  stars.paint(first);
+  assert.match(first.box.text, /Starred dossiers are unavailable/);
+  await button.onclick();
+  assert.equal(calls.length, 3);
+  assert.equal(calls.at(-1)[0], 'second');
+  second.error = null;
+  stars.paint(second);
+  assert.equal(owner.panel.view.tone, 'good');
+  add('leaving');
+  stars.reset();
+  assert.equal(readNotices.rows.size, 0);
+  await button.onclick();
+  assert.equal(calls.length, 3);
   owner.dispose();
 });
