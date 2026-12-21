@@ -68,3 +68,53 @@ test('the header alone offers the legacy page last, and a stale menu cannot navi
   act();
   assert.equal(opened.length, 1);
 });
+
+function outcomeActions(phone) {
+  const { list } = renderer799(), doc = list.ownerDocument, steps = [];
+  doc.addEventListener = () => {};
+  const workspace = { id: 'w', title: 'Harbor', owner_id: 'reader' };
+  const handles = { bootstrap: { actor: 'reader', instance_id: 'i' }, openRailDrawer: () => steps.push('drawer'),
+    view: async () => ({ instance_id: 'i', workspace }) };
+  let menu, dimmed = false;
+  const row = doc.createElement('button');
+  row.id = 'outcome-menu'; row.dataset.workspaceId = 'w'; list.append(row);
+  const outline = { doc, list, handles, phone,
+    outcomes: new Map([['w', { newTopic: { click: () => steps.push('topic') } }]]),
+    createFolder: id => steps.push('folder ' + id),
+    dimming: { dimmedOutcome: id => id === 'w' ? dimmed : null,
+      toggleOutcome: id => { steps.push('dim ' + id); dimmed = !dimmed; return true; },
+      dimmed: target => target.id === 'outcome-menu' ? null : false,
+      toggle: target => steps.push('rail ' + target.id) } };
+  const menus = new OutlineMenus(outline, { show: options => { menu = options; return { close() {} }; } });
+  const action = async key => {
+    await menus.open(row);
+    const item = menu.items.find(option => option.key === key);
+    assert.ok(item, key);
+    await item.act();
+    return item.label;
+  };
+  return { row, action, steps };
+}
+
+test('the Conversation header dims and undims the outcome by id while rail choices use the row', async () => {
+  const { row, action, steps } = outcomeActions(false);
+  assert.equal(await action('dim'), 'Dim');
+  assert.equal(await action('dim'), 'Undim');
+  row.id = 'rail-link';
+  await action('dim');
+  assert.deepEqual(steps, ['dim w', 'dim w', 'rail rail-link']);
+});
+
+test('only phone header creation opens the drawer before the topic or folder editor', async () => {
+  for (const phone of [true, false]) {
+    const { row, action, steps } = outcomeActions(phone);
+    await action('new-topic');
+    await action('new-folder');
+    assert.deepEqual(steps, phone ? ['drawer', 'topic', 'drawer', 'folder w'] : ['topic', 'folder w']);
+    row.id = 'rail-link';
+    steps.length = 0;
+    await action('new-topic');
+    await action('new-folder');
+    assert.deepEqual(steps, ['topic', 'folder w']);
+  }
+});

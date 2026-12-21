@@ -375,10 +375,12 @@ export class OutlineMenus {
         const answer = await handles.view('workspace', { workspace_id: workspaceId }, 'foreground');
         if (!current()) return;
         if (answer.instance_id !== handles.bootstrap.instance_id || answer.workspace?.id !== workspaceId) throw Error('The outcome could not be confirmed.');
-        items = outcomeMenuItems(answer.workspace, { actor: handles.bootstrap.actor, dimmed: outline.dimming?.dimmed(row),
+        const header = row.id === 'outcome-menu';
+        items = outcomeMenuItems(answer.workspace, { actor: handles.bootstrap.actor,
+          dimmed: header ? outline.dimming?.dimmedOutcome(workspaceId) : outline.dimming?.dimmed(row),
           following: outline.following,
           act: (key, revision) => this.perform(handles, () => this.outcomeAction(answer.workspace, key, row, handles, revision)) });
-        if (row.id === 'outcome-menu') {
+        if (header) {
           items.push({ key: 'legacy-outcome', label: 'Legacy outcome page ›', glyph: 'openpage', separator: true,
             act: () => current() && outline.open({ kind: 'workspace', id: workspaceId, legacy: '1' }, answer.workspace.title) });
         }
@@ -468,9 +470,15 @@ export class OutlineMenus {
       await this.copyLink(link, handles);
       return;
     }
-    if (key === 'new-topic') { this.outline.outcomes.get(workspace.id)?.newTopic.click(); return; }
-    if (key === 'new-folder') { this.outline.createFolder(workspace.id); return; }
-    if (key === 'dim') return this.outline.dimming?.toggle(row);
+    const header = row.id === 'outcome-menu';
+    if (key === 'new-topic' || key === 'new-folder') {
+      // Both editors live in the rail, which can be closed when the header opens the menu.
+      if (header && this.outline.phone) handles.openRailDrawer();
+      if (key === 'new-topic') this.outline.outcomes.get(workspace.id)?.newTopic.click();
+      else this.outline.createFolder(workspace.id);
+      return;
+    }
+    if (key === 'dim') return header ? this.outline.dimming?.toggleOutcome(workspace.id) : this.outline.dimming?.toggle(row);
     if (key === 'follow') return this.outline.setUnfollowed(workspace.id, false, revision);
     if (key === 'unfollow' || key === 'stand-in') return this.outline.chooseStandIn(workspace, key === 'stand-in');
     if (key === 'up' || key === 'down') { this.outline.moveOutcome(workspace.id, key === 'up' ? -1 : 1); return; }

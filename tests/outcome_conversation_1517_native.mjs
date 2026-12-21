@@ -103,6 +103,8 @@ async function exercise(browser, width, look, key) {
       const menu = page.locator('.message-menu-list:visible');
       const link = menu.getByRole('menuitem', { name: 'Legacy outcome page ›', exact: true });
       await link.waitFor();
+      const actions = () => menu.getByRole('menuitem').allInnerTexts();
+      report.conversationMenu = await actions();
       assert.equal(await menu.evaluate(el => el.classList.contains('menu-sheet')), phone);
       assert.ok(await link.evaluate(el => el === el.parentElement.lastElementChild &&
         el.previousElementSibling?.getAttribute('role') === 'separator' && el.querySelector('svg') !== null));
@@ -113,6 +115,13 @@ async function exercise(browser, width, look, key) {
       await old.waitFor();
       await sameDocument();
       await shot('legacy');
+      await press(header);
+      await menu.getByRole('menuitem', { name: 'Dim', exact: true }).waitFor();
+      report.legacyMenu = await actions();
+      assert.deepEqual(report.conversationMenu.slice(0, -1), report.legacyMenu);
+      await shot('legacy-menu');
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
       await page.goBack();
       await ready(topic);
       await header.waitFor();
@@ -134,6 +143,35 @@ async function exercise(browser, width, look, key) {
       await old.waitFor();
       await page.goBack();
       await landing('second menu trip', true);
+      for (const label of ['Dim', 'Undim']) {
+        await press(header);
+        const option = menu.getByRole('menuitem', { name: label, exact: true });
+        await option.waitFor();
+        if (label === 'Undim') await shot('undim');
+        await press(option);
+        await page.locator('.ol-outcome[data-workspace-id="w1"][data-dimmed="' + (label === 'Dim') + '"]').waitFor({ state: 'attached' });
+        report.checks.push(label);
+      }
+      if (phone) {
+        for (const [label, selector, frame] of [
+          ['New topic', '#ol-new-topic-w1', 'topic-editor'],
+          ['New folder', 'input[aria-label="Folder name"]', 'folder-editor'],
+        ]) {
+          await visit(bare, topic);
+          await header.waitFor();
+          assert.equal(await page.locator('#rail-open').getAttribute('aria-expanded'), 'false');
+          await press(header);
+          await press(menu.getByRole('menuitem', { name: label, exact: true }));
+          const editor = page.locator('#rail.open ' + selector + ':focus');
+          await editor.waitFor();
+          const bounds = await editor.boundingBox();
+          assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y >= 0 && bounds.y + bounds.height <= 844);
+          await shot(frame);
+          await page.keyboard.press('Escape');
+          await editor.waitFor({ state: 'hidden' });
+          report.checks.push(label);
+        }
+      }
     }
 
     await visit('?topic=t1');
