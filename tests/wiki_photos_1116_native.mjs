@@ -34,7 +34,7 @@ function contrast(locator) {
 
 const openPage = async (frame, title, width) => {
   if (width < 760) await frame.getByRole('button', { name: /Contents/ }).click();
-  await frame.locator('.wiki-contents-row').filter({ has: frame.getByText(title, { exact: true }) }).click();
+  await frame.locator('.wiki-contents-row').filter({ has: frame.page().getByText(title, { exact: true }) }).click();
   await frame.getByRole('heading', { name: title, exact: true }).waitFor();
 };
 

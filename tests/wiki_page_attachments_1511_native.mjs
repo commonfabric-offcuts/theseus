@@ -50,7 +50,7 @@ try {
     };
     const openPage = async name => {
       if (phone) await press(frame.getByRole('button', { name: /Contents/ }));
-      await press(frame.locator('.wiki-contents-row').filter({ has: frame.getByText(name, { exact: true }) }));
+      await press(frame.locator('.wiki-contents-row').filter({ has: page.getByText(name, { exact: true }) }));
       await frame.getByRole('heading', { name, exact: true }).waitFor();
     };
     const select = async (kind, files) => {
