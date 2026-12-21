@@ -89,9 +89,11 @@ the usual marks and waits. Follow restores the global counts immediately.
 - **The light.** The message under the pointer lights, as a passage lights in
   the Reader. Its floating bar offers ✅ and 🚫 for a go-ahead, Ask for
   update when available, Pin to top and ⋯. A reply pins or unpins directly.
-  An opening offers Whole dossier and Cover card. The pin stays pressed
-  while either is pinned. Only the opening of a thread with replies gets
-  a Close shortcut on the bar. Where available, Close or Put away is also
+  An opening offers Whole dossier, Cover card and This card from both
+  the bar and ⋯. The pin stays pressed while any of the three is pinned.
+  The Reader offers This message for the opening or a reply. Only the
+  opening of a thread with replies gets a Close shortcut on the bar.
+  Where available, Close or Put away is also
   in ⋯ on standalone cards and replies. Right-click opens the message menu
   where the pointer is (docs/links.md). On a phone the menu opens as a
   sheet from the bottom. The bar is only as wide as its buttons (one taking more
@@ -207,16 +209,19 @@ the usual marks and waits. Follow restores the global counts immediately.
   selected copies the lit message's words as written: the message the pointer
   or the keys lit last, the one Return answers, and a cut-off message whole.
   They are the words the Reader's ⇧⌘C copies of the message it shows. While a
-  passage of it is lit, ⌘C copies exactly that passage's words as written (the
+  passage of it is lit, ⌘C copies that passage's words (the
   passages lit, when Shift grew the light), as ⌘C does in the Reader on a lit
   passage. Words
   selected anywhere copy as the browser copies them, and in writing or a
   pop-up ⌘C is theirs; with nothing lit it does nothing of the page's. Nothing
   is said when it copies, as in the Reader; a refusal says how else to copy.
   Source-only text-display preview exception: a selection wholly inside a
-  message drawn with a display rule on copies the exact existing quote projection
-  at its mapped ends; the rule's layout adds no characters. Off restores native
+  message drawn with a display rule on copies the source passage at its
+  mapped ends. The rule's layout adds no characters. Off restores native
   selected Copy. See [the preview contract](text-display-rules-preview.md).
+  Clipboard copies of a selected or lit blockquote omit its Markdown quote
+  prefixes. Literal comparison signs and code stay as written. Return uses
+  the exact source passage and its original coordinates.
 - **A cut-off message** (the first 1,024 bytes are shown) reads on in place:
   once the pointer rests on it, the keys light it or a finger taps it, the whole
   card scrolls under the wheel, trackpad or a finger, keeping its height (a

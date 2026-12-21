@@ -70,6 +70,15 @@ passages and Notebook Display pages/cards render these references. `~/` and
 `file:` destinations are copied as written, without resolving a filesystem
 path.
 
+## Links in Wiki facts
+
+Wiki fact text and values show bare web addresses and authored web and
+Theseus links. A link keeps its own label, even if the label or address
+contains a marked page name. Outside links, page names still work as before.
+Activate the surrounding text to inspect the fact. A fact made up entirely
+of links has a separate **View fact** button. The stored text keeps its
+original spelling for editing.
+
 ## Written query links and topic names
 
 Use `aim-next link ID` to copy Markdown for a message, topic, Notebook page,

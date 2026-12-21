@@ -107,15 +107,19 @@ try {
           assert.equal(await panel.locator('.topic-wiki-choice').count(), 4);
           await assertKnowledgeWidth(page, 'Regular');
           if (!phone) {
-            await page.locator('#rail .rail-prefs > summary').click();
+            await page.locator('#settings-open').click();
+            await page.locator('#settings-dialog [data-section="Side rail"]').click();
             const spacing = page.getByRole('group', { name: 'Rail spacing' });
             await spacing.getByRole('button', { name: 'Compact', exact: true }).click();
+            await page.keyboard.press('Escape');
             await assertKnowledgeWidth(page, 'Compact');
             const resize = page.getByRole('separator', { name: 'Rail width' });
             await resize.press('ArrowRight');
             await assertKnowledgeWidth(page, 'Custom width');
             await resize.dblclick({ position: { x: 2, y: 20 } });
+            await page.locator('#settings-open').click();
             await spacing.getByRole('button', { name: 'Regular', exact: true }).click();
+            await page.keyboard.press('Escape');
           }
           await panel.getByRole('button', { name: /New wiki/ }).waitFor();
           const boxes = panel.locator('.knowledge-resources');
@@ -152,11 +156,11 @@ try {
           ].map(selector => getComputedStyle(el.querySelector(selector)).color));
           assert.deepEqual(colors.slice(2), colors.slice(0, 2));
           const order = await panel.evaluate(element => [
-            '.knowledge-home-search', '.topic-wikis', '.knowledge-all-facts', '.knowledge-materials-head',
-            '.knowledge-resources', '#outcome-knowledge-tags',
+            '.knowledge-home-search', '.topic-wikis', '.knowledge-materials-head',
+            '.knowledge-resources', '.knowledge-all-facts', '#outcome-knowledge-tags',
           ].map(selector => element.querySelector(selector).getBoundingClientRect().toJSON()));
           assert.ok(order.every((box, i) => box.width > 0 && (!i || box.top >= order[i - 1].bottom - 1)), JSON.stringify(order));
-          assert.ok(Math.abs(order[5].width - order[4].width) < 2);
+          assert.ok(Math.abs(order[5].width - order[3].width) < 2);
           const cards = await boxes.locator(':scope > .things-sec:visible').evaluateAll(items => items.map(el => ({
             key: el.dataset.key, overflow: el.scrollWidth - el.clientWidth, ...el.getBoundingClientRect().toJSON(),
           })));

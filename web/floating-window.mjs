@@ -187,11 +187,13 @@ export class FloatingWindow {
     this.setPlacementStyle('width', width + 'px');
     this.setPlacementStyle('height', state.folded ? '' : height + 'px');
     const shownHeight = state.folded ? this.panel.offsetHeight : height;
+    const foldOffset = Math.max(0, height - shownHeight);
     const dock = this.dockedPosition?.(width, shownHeight);
-    if (dock) Object.assign(state, dock);
-    state.x = clamp(state.x, 0, availableWidth - width);
-    state.y = clamp(state.y, 0, availableHeight - shownHeight);
-    this.setPlacementStyle('transform', `translate(${state.x + margin}px, ${state.y + margin}px)`);
+    state.x = clamp(dock?.x ?? state.x, 0, availableWidth - width);
+    const top = clamp(dock?.y ?? state.y + foldOffset, 0, availableHeight - shownHeight);
+    // Store the expanded top so a drag on the bar also moves the full frame.
+    state.y = top - foldOffset;
+    this.setPlacementStyle('transform', `translate(${state.x + margin}px, ${top + margin}px)`);
     this.layout?.();
   }
 }

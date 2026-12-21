@@ -484,9 +484,14 @@ a row of a reply stack (dossier) and in the Reader. Only people see it, and not
 when the topic can no longer be read or its outcome is reached (the outcome's
 light says reached). In the feed, Edit opens a folded or just-sent row to its
 card. The words stay formatted in their own type and width inside a 2 px
-accent outline. The slim toolbar above them has Undo and Redo. Below them,
-“Editing in place · saved as you type”, Cancel and Done (⌘↵ or Ctrl+Enter)
-share the draft, failure and conflict handling described below. Escape closes
+accent outline. The toolbar above them has Bulleted list, Numbered list,
+Checklist, Quote, Undo and Redo. The block controls format the current line
+or the selected lines. Press the same control again to remove its markers.
+Return continues the current list and exits it on an empty item. Tab nests a
+list item with its children, and Shift+Tab moves it back up. Tap or click a
+checklist square to change its state. Each of these actions takes one Undo.
+Below the field, “Editing in place · saved as you type”, Cancel and Done
+(⌘↵ or Ctrl+Enter) share the draft and conflict handling described below. Escape closes
 a mention list first, then leaves the edit just like Cancel. Option+↑/↓
 moves lines. Mention picks, line moves and history change the same Markdown
 draft as typing. On a long draft, opening or typing reveals the caret in
@@ -496,6 +501,11 @@ A reply being written beside it is kept. When the edit ends, focus returns to
 the card or the Reader's ⋯. ⌘↑, ⌘↓ and the Reader's step buttons do nothing
 while its edit is open. If starting Edit is delayed and a newer action
 takes focus, the card releases the edit session and keeps its draft.
+
+When Done closes an in-card edit, the feed or floating window keeps the
+card’s top edge where it was at Save, within the available scroll range.
+At the top of the page, repeated saves leave no extra space above the card.
+A newer reading gesture takes precedence while the save is in flight.
 
 In a dossier, a substantive revision moves a reply after the messages that
 were already there when the revision landed. A reply that was already last
@@ -742,10 +752,10 @@ always has, and its quote names no revision.
   error is a loop fault. No view cuts or rewrites marked words, so only a bug
   can cause it.
 
-## Rendered editing fixture
+## Rendered editing
 
-The isolated editor in `web/rendered-input.mjs` draws an Editor draft with
-`formatWords`. Live cards and the Reader still use their existing fields.
+The editor in `web/rendered-input.mjs` draws an Editor draft with `formatWords`.
+The in-place card editor uses this projection. The Reader uses a textarea.
 Call `renderedInput(host, draft)` on a dedicated element and give the returned
 field to `WritingInput`. The field's value and selection use the original
 Markdown and UTF-16 offsets, just like a textarea. The DOM only supplies
@@ -792,6 +802,32 @@ selected words or correcting the last letter with Backspace, continued
 typing stays inside the mark until the caret moves or the field loses
 focus. Select words before adding a new mark. The Reader continues to
 edit the Markdown.
+
+List Return and Tab use the renderer's parsed list boundaries. The list Tab
+handler leaves prose, fenced code and table cells to their own handlers or
+normal focus navigation. A cell editor can take its keys and prevent the
+corresponding input before the enclosing field handles it. Table and list
+commands both use `applySourceEdit` for a single undoable Markdown change.
+
+In the message card and rendered Notebook editors, click or tap a cell in
+a pipe table with a separator row to edit its formatted words. The outline follows the selection.
+Tab and Shift-Tab move between cells in reading order and leave the grid at
+its ends. Return moves down a row. From the final row it adds a row and puts
+the caret in its first cell. The + at the right adds a column and the + below
+adds a row.
+Each addition takes one undo step. A storage-only empty heading stays
+hidden. Wide tables scroll inside the editor. Cmd-Enter or Ctrl-Enter still
+finishes the message. `tests/rendered_table_1365_native.mjs` checks these
+actions on a card and verifies the saved Markdown through Core.
+
+The Table tool inserts an empty 3×3 grid. Return at the end of a line such
+as `| a | b |` makes it a table heading and adds the separator. Pasting
+plain text with tab-separated cells outside a grid creates another table.
+Literal pipes in the clipboard become escaped pipes in Markdown. Each
+creation focuses the first cell and takes one undo step. In Notebook Cards,
+the toolbar inserts below the title when the caret is in the title. List Return,
+paste without tab-separated rows, and paste into a table cell continue
+to use their existing paths.
 
 Run `tests/rendered_input_native.mjs` in Chromium and WebKit to exercise the
 field without a live card or a server. During composition the browser owns
