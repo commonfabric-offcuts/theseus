@@ -8,9 +8,12 @@ import { isPictureAttachment } from './api.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 
 const previewSize = 6;
+const TEAM_BATCH = 8;
+const MINUTE = 60_000;
 const labels = { file: 'FILE', payload: 'LINK', page: 'NOTE', release: 'RELEASE' };
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const attributionClock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', hourCycle: 'h23' });
 
 function node(doc, tag, className, text = '') {
   const element = doc.createElement(tag);
@@ -54,19 +57,43 @@ function outputDate(doc, ms, timeOnly = false) {
   return time;
 }
 
-export function renderAgentOutputTiles(doc, outputs, { openPdf, onError = () => {}, compact = false, thumbnail } = {}) {
+function attributionWords(recorded, day) {
+  return new Date(recorded).toDateString() === day ? attributionClock.format(recorded) : date.format(recorded);
+}
+
+function outputAttribution(doc, author, recorded) {
+  const footer = node(doc, 'span', 'agent-output-attribution');
+  if (author.color) footer.classList.add('agent-' + author.color);
+  const dot = node(doc, 'span', 'agent-output-author-dot');
+  dot.setAttribute('aria-hidden', 'true');
+  const name = node(doc, 'span', 'agent-output-author', author.name);
+  name.title = author.name;
+  footer.append(dot, name);
+  const time = outputDate(doc, recorded);
+  if (time) {
+    time.title = date.format(recorded) + ' · ' + clock.format(recorded);
+    time.textContent = attributionWords(recorded, new Date(Date.now()).toDateString());
+    footer.append('·', time);
+  }
+  return footer;
+}
+
+export function renderAgentOutputTiles(doc, outputs, { openPdf, onError = () => {}, compact = false, thumbnail, attribution } = {}) {
   const grid = node(doc, 'div', 'agent-output-grid');
   const occurrences = new Map();
-  for (const row of outputs) {
+  for (const [index, row] of outputs.entries()) {
+    const author = attribution?.(index);
     const href = outputHref(row, doc.baseURI);
     const tile = doc.createElement(href ? 'a' : 'span');
     if (href) tile.href = href;
     const picture = row.kind === 'file' && isPictureAttachment(row.attachment) && !row.attachment.removal;
     if (href && picture) bindImageTile(tile, row);
     paintFileTile(doc, tile, {
-      name: compact && row.kind === 'release' ? String(row.release) : row.title,
-      kind: outputLabel(row), time: outputDate(doc, row.recorded_ms, compact && row.kind === 'release'),
+      name: compact && row.kind === 'release' && !author ? String(row.release) : row.title,
+      kind: outputLabel(row), time: author ? outputAttribution(doc, author, row.recorded_ms)
+        : outputDate(doc, row.recorded_ms, compact && row.kind === 'release'),
     });
+    if (author) tile.setAttribute('aria-label', tile.getAttribute('aria-label') + ' · ' + author.name);
     if (picture && thumbnail) {
       const photo = node(doc, 'img', 'agent-output-image');
       photo.alt = '';
@@ -92,7 +119,8 @@ export function renderAgentOutputTiles(doc, outputs, { openPdf, onError = () => 
     occurrences.set(identity, occurrence);
     const sourceKey = `output:${identity}:${occurrence}`;
     const key = row.cover_root_id ? `output:cover:${row.cover_root_id}` : sourceKey;
-    grid.append(cardFocusRow(tile, key, row, href ? tile : null, row.kind === 'payload' ? identity : ''));
+    grid.append(cardFocusRow(tile, author ? key + ':' + author.actor : key, author ? [row, author] : row,
+      href ? tile : null, row.kind === 'payload' ? identity : ''));
   }
   return grid;
 }
@@ -177,11 +205,82 @@ function outputThumbnails(readImage, dialog) {
 }
 
 export class TeamCardOutputs {
-  constructor({host, workspace, read, openPdf, readImage}) {
+  constructor({host, workspace, read, openPdf, readImage, shareTeam = false}) {
     Object.assign(this, {host, workspace, read, openPdf, readImage, doc: host.ownerDocument});
     this.timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.views = new Map();
     this.cache = new Map();
+    this.team = new Set();
+    this.previewReads = shareTeam ? new Map() : null;
+  }
+
+  setTeam(ids) {
+    if (ids.length === this.team.size && ids.every(id => this.team.has(id))) return;
+    this.team = new Set(ids);
+  }
+
+  async refreshTeam() {
+    if (this.readingTeam || this.disposed || this.doc.visibilityState !== 'visible' || !this.previewReads) return;
+    const team = this.team;
+    const now = Date.now();
+    const due = [...team].filter(actor => this.previewDue(actor, now));
+    if (!due.length) return;
+    this.readingTeam = true;
+    try {
+      for (let start = 0; start < due.length && !this.disposed && this.doc.visibilityState === 'visible'; start += TEAM_BATCH) {
+        const ids = due.slice(start, start + TEAM_BATCH).filter(actor => this.team.has(actor));
+        if (!ids.length) continue;
+        await this.load(ids);
+      }
+    } finally {
+      this.readingTeam = false;
+      if (this.retryTeamPending) {
+        this.retryTeamPending = false;
+        void this.retryTeam();
+      } else if (team !== this.team) void this.refreshTeam();
+    }
+  }
+
+  previewDue(actor, now) {
+    const read = this.previewReads.get(actor);
+    return !read?.pending && now - (read?.started ?? -Infinity) >= MINUTE;
+  }
+
+  teamReadFailed(actor) {
+    return this.previewReads?.get(actor)?.failed === true;
+  }
+
+  retryTeam() {
+    if (!this.previewReads) return;
+    if (this.readingTeam) {
+      this.retryTeamPending = true;
+      return;
+    }
+    for (const actor of this.team) {
+      const read = this.previewReads.get(actor);
+      if (read?.failed && !read.pending) read.started = -Infinity;
+    }
+    return this.refreshTeam();
+  }
+
+  paintTeam(host, entries, status, fallback) {
+    this.teamPhotos ??= outputThumbnails(this.readImage);
+    const fresh = renderAgentOutputTiles(this.doc, entries.map(entry => entry.output), {
+      compact: true, openPdf: this.openPdf, thumbnail: this.teamPhotos.thumbnail,
+      attribution: index => entries[index].author,
+      onError: words => { status.textContent = words; status.hidden = !words; },
+    });
+    arrangeCardFocusRows(this.doc, host, [...fresh.children], fallback, { preferNeighbor: true });
+    this.teamPhotos.prune?.(host);
+  }
+
+  refreshTeamDates(host, now) {
+    const day = new Date(now).toDateString();
+    if (this.teamOutputDay === day) return;
+    this.teamOutputDay = day;
+    for (const time of host.querySelectorAll('.agent-output-attribution time')) {
+      cardText(time, attributionWords(Date.parse(time.dateTime), day));
+    }
   }
 
   section(page, row, name, { compact = false, limit = compact ? 3 : previewSize, fold = false } = {}) {
@@ -254,18 +353,37 @@ export class TeamCardOutputs {
   }
 
   async load(ids) {
+    if (this.previewReads) {
+      const now = Date.now();
+      ids = ids.filter(actor => this.previewDue(actor, now));
+      if (!ids.length) return;
+      for (const actor of ids) {
+        this.previewReads.set(actor, { started: now, pending: true, failed: this.teamReadFailed(actor) });
+      }
+    }
+    const unread = new Set(ids);
     try {
       const answer = await this.read('workspace_team_card_outputs', {
         workspace_id: this.workspace, actor_ids: ids, time_zone: this.timeZone, allow_missing: true,
       });
       if (this.disposed) return;
       for (const item of answer.items) {
-        if (!ids.includes(item.actor_id) || !Array.isArray(item.outputs)) continue;
+        if (!Array.isArray(item.outputs) || !unread.delete(item.actor_id)) continue;
         this.cache.set(item.actor_id, item);
         const view = this.views.get(item.actor_id);
         if (view) this.paint(view, item);
       }
-    } catch { /* Keep the previous reading until the next visible refresh. */ }
+    } catch { /* Keep the previous card reading until the next refresh. */ }
+    finally {
+      if (this.previewReads) {
+        for (const actor of ids) {
+          const read = this.previewReads.get(actor);
+          read.pending = false;
+          read.failed = unread.has(actor);
+        }
+      }
+      if (!this.disposed) this.teamUpdated?.();
+    }
   }
 
   observe(grid) {
@@ -347,6 +465,7 @@ export class TeamCardOutputs {
   dispose() {
     this.disposed = true;
     for (const view of this.views.values()) view.photos.clear?.();
+    this.teamPhotos?.clear?.();
     this.dialog?.close();
   }
 }

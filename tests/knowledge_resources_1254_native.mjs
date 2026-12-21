@@ -196,7 +196,7 @@ try {
             if (!phone) assert.ok(await page.locator('#main').evaluate(el => innerWidth - el.getBoundingClientRect().right <= 20));
             await page.getByRole('button', { name: /^All facts/ }).waitFor();
             const boxes = await page.locator('.topic-knowledge').evaluate(host => {
-              const selectors = ['.knowledge-home-search', '.topic-wiki-grid', '.knowledge-all-facts', '.knowledge-materials'];
+              const selectors = ['.knowledge-home-search', '.topic-wiki-grid', '.knowledge-materials', '.knowledge-all-facts'];
               const tops = selectors.map(selector => host.querySelector(selector).getBoundingClientRect().top);
               const cards = [...host.querySelectorAll('.knowledge-resources > details')].map(el => {
                 const { top, left } = el.getBoundingClientRect();

@@ -359,9 +359,11 @@ export class OutlineMenus {
       items.push(...(hotkeys?.menuItems(row, current) ?? []));
       return items;
     };
+    let pageTitle;
     const show = (items, status = null) => {
       const render = pageId && this.show === openMessageMenu ? openNotebookMenu : this.show;
-      const menu = render({ anchor: row, at, items, label, sheet: true, doc: outline.doc, win: outline.doc.defaultView,
+      const menu = render({ anchor: row, at, items, label, sheet: true,
+        ...(row.openResource && { heading: pageTitle || row.title, markExpanded: false }), doc: outline.doc, win: outline.doc.defaultView,
         scrollContainer: at ? row.closest?.('.rail') : null, status });
       hotkeys?.decorateMenu(menu, items, at);
       return menu;
@@ -398,7 +400,10 @@ export class OutlineMenus {
         if (!current()) return;
         if (answer.instance_id !== handles.bootstrap.instance_id || answer.source_ref?.kind !== 'memory' || answer.source_ref.id !== pageId ||
             !['topic','workspace'].includes(scope.kind) || answer.owner_scope?.kind !== scope.kind || answer.owner_scope.id !== scope.id) throw Error('The Notebook page could not be confirmed.');
+        pageTitle = answer.title;
         items = handles.notebookMenu(answer, row, (key, label) => current() && this.perform(handles, () => handles.notebookMenuAction(answer, key, label, row, this.commands, words => this.notice(words))));
+        if (row.openResource) items.unshift({ key: 'open', label: 'Open in window', glyph: 'openpage',
+          act: () => current() && row.openResource() });
       } else {
         if (target?.kind !== 'topic' || target.message !== row.dataset.dossierId) return;
         const answer = await handles.view('topic_messages', { topic_id: target.id, message_ids: [target.message] }, 'foreground');

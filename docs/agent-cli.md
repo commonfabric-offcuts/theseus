@@ -123,13 +123,15 @@ def agent_example(cli, profile, request_directory, selected_ref, operation_prefi
     topic = delivered["topic_id"]
     draft, submission = operation_prefix + "-draft", operation_prefix + "-submission"
     sent_to = list(addressees)
-    command("save", "draft.save", {"draft_id": draft}, {"source_ref": selected_ref,
+    receipt = command("save", "draft.save", {"draft_id": draft}, {"source_ref": selected_ref,
         "topic_id": topic, "generation": operation_prefix + "-generation", "body": reply_text,
         "attachments": [], "quotes": [{"source": selected_ref, "excerpt": selected["body"]}],
         "addressees": sent_to, "intent": intent, "reply_to": delivered["source_ref"]["id"],
         "reply_without_quote": reply_without_quote}, {"draft_revision": 0})
-    command("prepare", "submission.prepare", {"topic_id": topic}, {"draft_id": draft,
-        "submission_id": submission, "send_operation_id": operation_prefix + "-send"}, {"draft_revision": 1})
+    slot = receipt["result"]
+    command("prepare", "submission.prepare", {"topic_id": topic}, {"draft_id": slot["draft_id"],
+        "body": reply_text, "submission_id": submission, "send_operation_id": operation_prefix + "-send"},
+        {"draft_revision": slot["draft_revision"]})
     sent = command("send", "message.send", {"topic_id": topic}, {"submission_id": submission})
     found = view("lookup", "operation", {"operation_id": operation_prefix + "-send"})
     assert found == sent

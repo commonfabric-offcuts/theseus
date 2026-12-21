@@ -18,11 +18,10 @@
 // - empty: Save is off while a message with no images is blank.
 // Saved, Cancel, Use saved and words saved unchanged end it (done).
 import { afterPaint } from './after-paint.mjs';
-import { glyph } from './glyphs.mjs';
 import { revealSelection } from './reveal.mjs';
-import { markTools } from './message-edit-marks.mjs';
+import { RenderedTools, paintRenderedTools } from './message-edit-marks.mjs';
 import { renderedInput } from './rendered-input.mjs';
-import { onMac, WritingInput } from './writing-input.mjs';
+import { WritingInput } from './writing-input.mjs';
 import { MentionPick } from './mention-pick.mjs';
 import { ENDED } from './message-edit-writing.mjs';
 import { listenForFileDrop } from './file-picker.mjs';
@@ -107,28 +106,7 @@ export class MessageEdit {
       field.id = 'card-edit-field';
       this.body = node('div', 'message-edit-body');
       this.body.append(field);
-      this.tools = node('div', 'message-edit-tools');
-      this.tools.setAttribute('role', 'group');
-      this.tools.setAttribute('aria-label', 'Edit tools');
-      const historyTool = (act, name, shortcut) => {
-        const button = control('', act, 'stack-tool');
-        button.append(glyph('undo', doc));
-        button.title = name + ' ' + shortcut;
-        button.setAttribute('aria-label', name);
-        button.onmousedown = event => event.preventDefault();
-        button.onclick = () => {
-          field.focus({ preventScroll: true });
-          field[act]();
-        };
-        this.tools.append(button);
-        return button;
-      };
-      const mac = onMac();
-      this.marks = markTools({field, tools: this.tools, node, control, mac});
-      this.toolbar = node('div', 'message-edit-toolbar');
-      this.toolbar.append(this.tools, this.marks.form);
-      this.undo = historyTool('undo', 'Undo', mac ? '⌘Z' : 'Ctrl+Z');
-      this.redo = historyTool('redo', 'Redo', mac ? '⇧⌘Z' : 'Ctrl+Shift+Z');
+      Object.assign(this, new RenderedTools({field, node, control, doc}));
       const input = new WritingInput({ field });
       this.mentions = new MentionPick({ field, members: cardMembers,
         admits: () => !input.readOnly(), insert: text => input.insertText(text) });
@@ -250,13 +228,8 @@ export class MessageEdit {
     }
     this.field.readOnly = state === 'saving' || w.readOnly || Boolean(w.pending);
     if (this.tools) {
-      const field = this.field;
-      const editable = String(!field.readOnly);
-      if (field.contentEditable !== editable) field.contentEditable = editable;
-      if (field.readOnly) this.mentions.close();
-      this.marks.paint();
-      this.undo.disabled = field.readOnly || !field.canUndo;
-      this.redo.disabled = field.readOnly || !field.canRedo;
+      if (this.field.readOnly) this.mentions.close();
+      paintRenderedTools(this.field, this);
     }
     this.paintAsks();
     this.conflictBox.hidden = state !== 'conflict';

@@ -1,4 +1,4 @@
-// The existing device preference, presented at the current rail foot. No Core
+// The existing device preference, presented at the current Settings dialog. No Core
 // writing or source transformation is owned here; changed requests its redraw.
 const rule='break-out-paragraphs';
 export class ParagraphSwitch {
@@ -13,7 +13,7 @@ export class ParagraphSwitch {
   }
   mount() {
     if(this.closed||!this.current())return;
-    const foot=this.doc.querySelector('.rail-foot');if(!foot)return;
+    const foot=this.doc.querySelector('#settings-dialog') ?? this.doc.querySelector('.rail-foot');if(!foot)return;
     for(const copy of this.doc.querySelectorAll('.look-switch[data-switch="paragraphs"]'))if(copy!==this.element)copy.remove();
     if(!this.element) {
       const group=this.element=this.doc.createElement('span');
