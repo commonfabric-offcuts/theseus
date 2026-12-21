@@ -4,9 +4,10 @@ Every topic row includes the reader’s current `reader_manages` boolean,
 including folder pages, Build rows and incremental updates. It has the same
 meaning as on the [open topic](topic-settings.md#rename-at-the-title-item-656).
 
-Each outcome lists its topics in stable position order, newest topics first.
-A new message or a state change updates the row without moving it (item 641).
-Done topics are listed apart, below the rest, and archived topics apart again.
+Open topics keep their creation positions, newest first. A new message or
+a state change within that list updates the row in place (item 641).
+Done lists the most recently completed topics first. Archived is a separate
+list that keeps creation order within each of its two groups.
 The web app's topic list (in the sidebar and on the outcome page) and the CLI's
 `topics` verb both show the server's order.
 
@@ -338,12 +339,16 @@ said, and for a reader outside a person's whisper that reopened the topic
   topics only. Closing, archiving or reopening a topic leaves its
   placements in place. The existing personal outline order accompanies
   every scope.
-- Each list is ordered by immutable `list_position`, newest first, and then by topic id,
-  descending, so topics with the same position keep one order.
-- `next_cursor` is the position of the page's last topic, written
-  `DONE:LIST_POSITION:ID` (`DONE` is 1 for a done topic); pass it back as
-  `cursor` for the next page; an empty cursor is the start. Any other cursor
-  is refused (`INVALID_ARGUMENT`).
+- Open and Build use immutable `list_position`, newest first. Archived uses
+  the same position within each group, with done rows after all other rows.
+  Only the unarchived Done list uses `state_ms` in descending order, with a
+  missing time treated as zero. Every list breaks ties by descending topic ID.
+  This applies in flat, root and folder reads.
+- `next_cursor` represents the last topic returned as `DONE:POSITION:ID`.
+  The first field is 1 for a done topic, including an archived one. The
+  second field uses the list's ordering key above. Pass it back as `cursor`
+  on the same list. An empty cursor starts the list. Malformed cursors are
+  refused (`INVALID_ARGUMENT`).
   A page can be shorter than its requested limit when its complete topic
   rows, placements included, approach the hosted response byte budget.
   Use its cursor to continue from the last returned topic. If one row's
@@ -353,15 +358,17 @@ said, and for a reader outside a person's whisper that reopened the topic
   omits the placement fields together. Missing fields mean the placements
   were unavailable on this page. An empty alias list without a truncation
   flag means no aliases. The topic still appears in each alias folder.
-  Activity changes between pages never move a topic across the cursor.
-  A new topic appears before the cursor and is read on the next reload.
+  New topics and recent completions above a cursor appear on refresh.
+  Reopening replaces the completion time with the new state's timestamp
+  and restores the topic's original open position.
 - Every page carries `groups: {done, archived}`, how many topics the done list
   and the archived list hold, so a client can say "Done (3)" without reading
   them.
 - The flat list uses the index on (outcome, archived, done, list position,
   id), including its two group counts. The root list filters that index
   through the unique home index. A folder list reads that folder's entries
-  and orders them by the same topic key. Placement metadata is looked up in
+  and orders them by the same topic key. Done sorts only the matching keys
+  and limits the page before joining summaries. Placement metadata is looked up in
   one batch for the returned topics. Opening a topic adds no folder reads.
 
 ### Folder counts in the rail
@@ -414,7 +421,11 @@ the Done line as any topic is (docs/rails.md).
 Folding the outcome in the outline or using the outline’s New or Waiting filter
 leaves the outcome page’s topic cards and Topics count in place.
 
-Once the reader has moved topics with ⌘↑ and ⌘↓, each list shows them in
+Done always shows completion order, even when the reader has arranged
+the open topics. Dragging within Done offers no insertion line. A topic
+can still be dragged to another folder or to the root. Reopening restores
+its saved rank. Once the reader has moved topics with ⌘↑ and ⌘↓, the open
+and archived lists show them in
 the reader's own order, which every list read carries (`order`), and a topic
 they never placed follows the one the server lists before it. Newly created
 topics are listed first, so enter at the top once
@@ -425,7 +436,7 @@ ask's message, so the Reader shows the question (item 148,
 docs/outcome-light.md); its link says so. Any other row opens the topic.
 
 The open topic's row sits in the list its own state puts it in, in its place
-by stable position, before the lists are read again. A topic that two lists hold,
+by that list's key, before the lists are read again. A topic that two lists hold,
 because it moved between their reads, shows once, in the list read last.
 
 The lists keep still under the pointer. While the pointer is over the topic

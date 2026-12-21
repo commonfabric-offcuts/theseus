@@ -450,10 +450,13 @@ try {
   await name.fill('Dr. Priya');
   await sheet.getByText('Dr. Priya Patel already has a page').waitFor();
   await sheet.getByRole('button', { name: 'Open ›' }).click();
-  await page.locator('dialog:modal .release-toast').filter({ hasText: 'Page draft discarded' }).waitFor();
+  const notes = page.locator('#notebook-sheet-dialog[open] .notebook-text:focus');
+  await notes.waitFor();
+  assert.equal(await notes.evaluate(el => el.value), citedWords);
+  await discard.waitFor();
   await restoreDraft();
   assert.equal(await name.inputValue(), 'Dr. Priya');
-  report.verified.push('Open on an unfiled match moves the draft Undo into its Notes Reader and restores the original sheet');
+  report.verified.push('Open on an unfiled match focuses its Notebook page and Undo restores the original draft');
   await cancel.click();
   await sheet.waitFor({ state: 'hidden' });
   await page.keyboard.press('Escape');
