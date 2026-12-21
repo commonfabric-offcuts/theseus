@@ -2172,6 +2172,11 @@ export class StackFeed {
     const naming = stackName(stack);
     if (naming?.by) result.namer = naming.by;
     if (naming?.text) result.dossierName = naming.text;
+    // An unnamed single message has a feed header but no Reader tab name.
+    else if (!cover.stands?.trim() && !stack.replies.length && stack.head.id === rootId && !stack.sourceStack) {
+      const title = dossierPreview(stack.head);
+      if (title) result.dossierName = title;
+    }
     if (stack.head.id === rootId && stack.head.whisper === true) result.privateRoot = true;
     return result;
   }

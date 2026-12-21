@@ -11,9 +11,11 @@ const before = mode === '--control';
 const { [engine]: driver } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['dossier-cover.mjs', 'reply-stacks.mjs', 'stack-feed.mjs', 'reader.mjs']);
 const how = '| Slot | Work |\n| --- | --- |\n| Now | Check the trail markers |\n| Next | Print the guide |';
+const opening = 'Can we mark the newly opened trail?';
 const samples = [
   { key: 'named', name: 'Trail map update' },
   { key: 'unnamed' },
+  { key: 'settled', name: 'Trail map update', settled: 'The trail is open. Bring a map.' },
   { key: 'stands', name: 'Trail map update', stands: 'The map is ready. The guide goes to print tomorrow.' },
 ];
 const report = { engine, before, build, cases: [], errors: [] };
@@ -33,14 +35,15 @@ async function setup(sample, actor, agent) {
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Ridge trails', participants: [agent] }] });
   const post = (key, sender, body, extra) => commit({ method: 'agent_message', operation_id: topic + '-' + key,
     topic_id: topic, source: 'topic', sender, body, read: true, ...extra });
-  const { message_id: root } = await post('root', actor, 'Can we mark the newly opened trail?', {
+  const { message_id: root } = await post('root', actor, opening, {
     divergence_reason: 'A separate map review.' });
   const { message_id: reply } = await post('reply', agent, 'I will check the signs at both entrances.', {
     reply_to: root, reply_without_quote: 'The whole question is about the signs.', join: true });
   const act = (kind, sender, args) => commit({ method: 'stack_act', kind: 'stack.' + kind, sender,
     operation_id: topic + '-' + kind, message_id: root, args });
   if (sample.name) await act('name', actor, { name: sample.name });
-  await act('cover', agent, { nature: 'Build', stands: sample.stands ?? null, sections: { how } });
+  const sections = sample.settled ? { how, settled: sample.settled } : { how };
+  await act('cover', agent, { nature: 'Build', stands: sample.stands ?? null, sections });
   return { topic, root, reply };
 }
 
@@ -49,7 +52,7 @@ try {
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const sample of samples) {
     const { topic, root, reply } = await setup(sample, actor, agent);
-    const expected = sample.stands ? 'The map is ready.' : sample.name || 'Untitled dossier';
+    const expected = sample.stands ? 'The map is ready.' : sample.settled ? 'The trail is open.' : sample.name || opening;
     for (const width of [390, 1280]) {
       const phone = width === 390, key = sample.key + '-' + width;
       const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 },
@@ -77,6 +80,8 @@ try {
       await page.goto(url);
       const card = page.locator('#messages .reply-stack[data-stack="' + root + '"] > .dossier-cover');
       const titles = await inspect(card);
+      const heading = page.locator('#messages .reply-stack[data-stack="' + root + '"] .stack-name').first();
+      assert.equal(await heading.textContent(), sample.name || opening);
       if (!report.served) report.served = await verifyPencilBuild(page, build);
       await card.scrollIntoViewIfNeeded();
       await shot('feed');
@@ -90,7 +95,7 @@ try {
       const line = reader.locator(':scope > summary');
       await line.waitFor();
       const summary = await line.locator('.reader-cover-words').textContent();
-      assert.equal(summary, before && !sample.stands ? 'Slot, Work · 2 rows' : expected);
+      assert.equal(summary, before && !sample.stands && !sample.settled ? 'Slot, Work · 2 rows' : expected);
       await shot('summary');
       for (let turn = 0; turn < 2; turn++) {
         await press(line);

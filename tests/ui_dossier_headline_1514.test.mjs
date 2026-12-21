@@ -39,6 +39,14 @@ test('1514 an unnamed How table has a clean heading with or without a current st
   check(future, name, name);
 });
 
+test('1514 a named cover keeps its Settled lead ahead of the title, after written Stands', () => {
+  const result = { ...cover, sections: [...cover.sections, { key: 'settled', text: 'The trail is open. Bring a map.' }] };
+  const sheet = check(result, name, 'The trail is open.');
+  assert.equal(sheet.querySelector('.cover-full-status'), null);
+  assert.match(sheet.querySelector('.cover-deep-body').text, /Bring a map/);
+  check({ ...result, stands: 'New directions.' }, name, 'New directions.');
+});
+
 test('1514 authored Stands keeps its formatted first sentence and full detail', () => {
   check({ ...cover, stands: 'The map is ready. Check the legend.' }, name, 'The map is ready.');
   const sheet = coverSheet(miniDocument(), { ...cover, stands: 'The **map** is ready. Check the legend.' },
@@ -71,4 +79,19 @@ test('1514 the Reader follows a rename on an unloaded root without a cover revis
     assert.equal(host.querySelector('.cover-brief').text, text || 'Untitled dossier');
     host.open = true;
   }
+  // Reader can still have the root title even when only a reply is drawn.
+  reader.callbacks.dossierName = () => 'Opening question?';
+  reader.paintCover({ source_ref: { kind: 'message', id: 'reply' } });
+  assert.equal(line.querySelector('.reader-cover-words').text, 'Opening question?');
+  assert.equal(host.querySelector('.cover-brief').text, 'Opening question?');
+  assert.equal(host.open, true);
+});
+
+test('1514 a single unnamed opening uses its header preview without inventing a Reader tab', () => {
+  const head = { id: 'root', topic_id: 'trail', body: 'A **short** question?\n\nMore detail.', acts: { cover } };
+  const stack = { id: 'root', head, replies: [], dossier: 'root' };
+  const feed = { state: { stacks: [stack] } };
+  const found = StackFeed.prototype.dossierCover.call(feed, 'root', { alone: true });
+  assert.equal(found.dossierName, 'A short question?');
+  check(cover, found.dossierName, 'A short question?');
 });

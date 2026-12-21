@@ -2364,11 +2364,6 @@ function paintStack(section, stack, byId, context) {
   if (separate) unhead(head);
   const cover = state.apart.has(stack.id) ? null : dossierCover;
   const rootId = dossierOf(stack);
-  const naming = cover && stackName(stack);
-  const coverContext = { viewer: state.viewer, nameOf, topicId: stack.head.topic_id, rootId,
-    namer: naming?.by, dossierName: naming?.text,
-    privateRoot: stack.head.id === rootId && stack.head.whisper === true };
-  const key = coverKey(cover, coverContext);
   const coverRecord = hasDossierRecord(state, stack, cover);
   const hasRecord = coverRecord || Boolean(arrival?.items.length);
   const record = arrival ? hasRecord ? arrivalOpen : null
@@ -2427,6 +2422,10 @@ function paintStack(section, stack, byId, context) {
   if (sent && newestRecord && (newestRecord.id === sent || kept(newestRecord))) newestRecord = null;
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: (arrival ? whole : open) && !separate, state, unread, nameOf, doc, separate,
     moreReplies: Boolean(earlierReplies), hasRecord });
+  const coverContext = { viewer: state.viewer, nameOf, topicId: stack.head.topic_id, rootId,
+    namer: shown.typed?.by, dossierName: shown.name,
+    privateRoot: stack.head.id === rootId && stack.head.whisper === true };
+  const key = coverKey(cover, coverContext);
   const recordToggle = record !== null ? line(section, 'record', () => {
     const button = createRecordToggle(doc);
     const preview = element(doc, 'span', 'stack-record-preview');

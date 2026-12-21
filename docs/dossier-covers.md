@@ -197,11 +197,12 @@ Status-only dossier lists skip this history lookup.
 The Web cover shows the kind and stage above the first sentence of Where it
 stands. That sentence takes up to two lines. If the first paragraph has no
 sentence punctuation, it supplies the lead. When Where it stands is blank,
-the open cover and the collapsed Reader line use the dossier name. An
-unnamed dossier whose first section is How shows **Untitled dossier**.
-The name is plain text and cannot be quoted as a cover status. The current
-step in How appears on one line beside **NOW**. Without a current step, the
-line is absent.
+the open dossier and the collapsed Reader line prefer a written Settled
+summary, then the header title (a typed or minted name, else the opening
+line). If How comes first and there is no title or summary, they show
+**Untitled dossier**. This fallback is plain text and cannot be quoted as
+a cover status. The current step in How appears on one line beside **NOW**.
+Without a current step, the line is absent.
 Day covers keep their live release charts in view.
 
 The reader's open questions follow, oldest first. Each shows the author and

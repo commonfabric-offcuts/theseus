@@ -115,7 +115,7 @@ function dossierHeadline(context, sections) {
 function coverLead(doc, cover, context, sections) {
   return cover.stands?.trim()
     ? standLead(doc, cover.stands)
-    : dossierHeadline(context, sections) || sectionPeek(sections.find(section => section.key === 'settled'), doc);
+    : sectionPeek(sections.find(section => section.key === 'settled'), doc) || dossierHeadline(context, sections);
 }
 
 function leadCut(text) {
@@ -1015,9 +1015,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       line('cover-full-status', cover.stands).append(
         element(doc, 'span', 'cover-label', 'Where it stands'), stands);
     }
-  } else {
-    const title = dossierHeadline(ctx, sections);
-    if (title) line('cover-heading', ['name', title], sheet).append(element(doc, 'div', 'cover-brief', title));
+  } else if (dossierHeadline(ctx, sections)) {
+    const lead = coverLead(doc, cover, ctx, sections);
+    line('cover-heading', ['lead', lead], sheet).append(element(doc, 'div', 'cover-brief', lead));
   }
   if (cover.birth?.done_when?.trim()) {
     const label = 'Done when';
