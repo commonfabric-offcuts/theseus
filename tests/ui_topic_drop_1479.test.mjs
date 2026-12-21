@@ -144,7 +144,7 @@ test('folder drags do not pick up the new topic targets', () => {
   assert.equal(over(across), null);
 });
 
-test('Done blocks both kinds of insertion edge while preserving folder and root moves', () => {
+test('Done blocks keyboard moves and insertion edges while preserving folder and root moves', () => {
   const { drag, home, sibling, root, other, over } = rail();
   home.children.dataset.topicGroup = 'done';
   const announcements = [];
@@ -159,4 +159,19 @@ test('Done blocks both kinds of insertion edge while preserving folder and root 
     assert.equal(over(other.button, true)?.mode, 'alias');
     assert.equal(over(root)?.mode, 'move');
   }
+});
+
+test('a flat keyboard move does not save the displayed Done order as personal ranks', () => {
+  const { drag, home, top, nested, sibling } = rail();
+  home.children.dataset.topicGroup = 'done';
+  const active = { children: [top, nested] };
+  const links = [top, nested, sibling, drag.held.source];
+  const el = { dataset: top.dataset, parentElement: active, cloneNode: () => ({ querySelectorAll: () => [], textContent: 'Root' }) };
+  const outcome = { id: 'work', own: { querySelectorAll: () => links } };
+  const saved = [];
+  OutlineRail.prototype.reorder.call({
+    tree: { say() {} }, orderGroup: () => null,
+    save: (_scope, ids) => saved.push(ids),
+  }, { level: 2, el, outcome }, 1);
+  assert.deepEqual(saved, [['parent', 'root']]);
 });
