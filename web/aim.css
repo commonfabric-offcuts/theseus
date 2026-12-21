@@ -2303,7 +2303,7 @@ dialog:not([open])>.composer-edge,dialog.notebook-mode>.composer-edge,dialog[dat
 #onboarding-text[hidden] { display: none; }
 #onboarding-state { overflow-wrap: anywhere; }
 
-#outcome-menu { min-width: 44px; min-height: 44px; flex: none; }
+body:not([data-outcome-conversation]) #outcome-menu { min-width: 44px; min-height: 44px; flex: none; }
 
 /* Text display preview: spacing is layout only; no separator characters are
    inserted into a sentence or into what a selection quotes. */
