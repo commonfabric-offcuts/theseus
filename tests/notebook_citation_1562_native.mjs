@@ -11,7 +11,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine, flag] = process.argv.slice(2);
 const before = flag === '--before';
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['notebook-windows.mjs', 'notebook-page.mjs', 'notebook-passages.mjs', 'aim.css', 'wiki-proposed.mjs', 'topic-knowledge.mjs']);
+const build = pencilBuild(['rendered-input.mjs', 'notebook-windows.mjs', 'notebook-page.mjs', 'notebook-passages.mjs', 'aim.css', 'wiki-proposed.mjs', 'topic-knowledge.mjs']);
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
   '--wiki-proposed-fixture', '--wiki-checklist-fixture']);
@@ -23,6 +23,38 @@ const end = '\n\n' + 'The return ferry leaves at noon. Keep the ticket for the c
 const quote = 'At first light, meet **at the west pier**.';
 // A raw substring on a longer line must never beat a complete rendered line.
 const lookalike = quote + ' This entry is from another day.';
+// The real editor replaces task markers with checkbox buttons and adds caret
+// positions for blank lines. Exercise those DOM differences in both engines.
+async function editorMatches(page, served) {
+  const result = await page.evaluate(async paths => {
+    const { renderedInput } = await import(paths['rendered-input.mjs'].url);
+    const { citationRange, notebookCitation } = await import(paths['notebook-passages.mjs'].url);
+    const match = async (old, current, count = 1) => {
+      const ref = 'pier', revision = 1;
+      const passage = await notebookCitation({ ref, revision, line_start: 1, line_end: count },
+        { source_ref: { kind: 'memory', id: ref, revision }, body: old });
+      const field = renderedInput(document.createElement('div'), { body: 'New plans\n\n' + current });
+      try {
+        const range = citationRange(field, passage, 2);
+        return { text: range?.toString() ?? null, checked: field.querySelector('[role=checkbox]')?.ariaChecked ?? null };
+      } finally { field.dispose(); }
+    };
+    const task = '- [ ] Check the west pier.', done = '- [x] Check the west pier.';
+    const lines = 'First line\n   \nFinal line';
+    return {
+      moved: await match(task, task),
+      bold: await match(done, '- [x] Check the **west** pier.'),
+      changed: await match(task, done),
+      spaced: await match(lines, lines, 3),
+    };
+  }, served);
+  assert.deepEqual(result.moved, { text: 'Check the west pier.', checked: 'false' });
+  assert.deepEqual(result.bold, { text: 'Check the west pier.', checked: 'true' });
+  assert.deepEqual(result.changed, { text: null, checked: 'true' });
+  assert.match(result.spaced.text, /^First line\s+Final line$/);
+  return result;
+}
+
 let browser, page;
 try {
   const { origin, token, instance_id } = await control({ method: 'ready' });
@@ -204,6 +236,7 @@ try {
           }
         }
       }
+      if (!before && step === 'checklist') row.editor = await editorMatches(page, report.served);
       console.log(key, JSON.stringify(row));
       await page.close();
       page = null;

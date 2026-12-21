@@ -96,7 +96,11 @@ export async function notebookCitation(anchor, current, read) {
 // A paragraph can hold several authored lines, and inline marks can split a
 // line across several text nodes. Group the drawn words by their mapped source
 // line, keeping blank lines between blocks and ignoring visual line wrapping.
-function renderedLines(host, text) {
+function renderedLines(doc, text) {
+  // Use the same formatter on both revisions. The live editor substitutes
+  // checkbox buttons for task marks and adds caret stops on blank lines.
+  const host = doc.createElement('div');
+  for (const node of formatNodes(text, { doc })) host.append(node);
   const lines = [];
   let start = 0;
   for (const br of text.matchAll(lineBreak)) {
@@ -104,7 +108,7 @@ function renderedLines(host, text) {
     start = br.index + br[0].length;
   }
   lines.push({ start, end: text.length, words: '' });
-  const walker = host.ownerDocument.createTreeWalker(host, 4);
+  const walker = doc.createTreeWalker(host, 4);
   let line = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     let offset = 0;
@@ -131,14 +135,12 @@ export function citationRange(field, passage, revision) {
 
   // Render in the saved context so a line inside a fence or list keeps its
   // meaning. After edits a raw match and a formatted copy count as two.
-  const doc = field.ownerDocument, saved = doc.createElement('div');
-  for (const node of formatNodes(page, { doc })) saved.append(node);
-  const from = passage.page === undefined ? 0 : start;
-  const cited = renderedLines(saved, page).filter(line => line.start >= from && line.end <= from + text.length);
+  const doc = field.ownerDocument, from = passage.page === undefined ? 0 : start;
+  const cited = renderedLines(doc, page).filter(line => line.start >= from && line.end <= from + text.length);
   const join = lines => lines.map(line => line.words).join('\n');
   const words = join(cited);
   if (!words.trim()) return null;
-  const current = renderedLines(field, field.value);
+  const current = renderedLines(doc, field.value);
   const shown = '\n' + join(current) + '\n', needle = '\n' + words + '\n';
   const at = shown.indexOf(needle);
   if (at < 0 || shown.indexOf(needle, at + 1) !== -1) return null;
