@@ -3,7 +3,7 @@ from __future__ import annotations
 from .contract import READABLE
 from .dossier_tags import (NAME_LENGTH, TAG_FOLD_COUNT, TOPIC_DOSSIER_ASSIGNMENTS,
                            _normalize, _prefix_end)
-from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
+from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE, FILE_ON_SHELF
 from .stacks import ARCHIVED_ASIDE
 from .whispers import VISIBLE
 
@@ -145,10 +145,10 @@ _RESOURCE_SCOPES = {
     'file': (
         "SELECT g.target_id,'message',m.id,t.id,g.target_id {source}"
         " CROSS JOIN media_intents i ON i.id=g.target_id"
-        " CROSS JOIN messages m ON m.seq=(SELECT m.seq FROM message_file_carriers carrier"
-        " CROSS JOIN messages m ON m.id=carrier.message_id"
-        " WHERE carrier.media_id=g.target_id AND carrier.topic_id=t.id AND m.topic_id=t.id AND "
-        + FILE_CARRIER_VISIBLE + " ORDER BY m.seq DESC LIMIT 1)"
+        " CROSS JOIN messages m ON m.seq=(SELECT m.seq FROM message_file_carriers s"
+        " CROSS JOIN messages m ON m.id=s.message_id"
+        " WHERE s.media_id=g.target_id AND s.topic_id=t.id AND m.topic_id=t.id AND "
+        + FILE_CARRIER_VISIBLE + " AND " + FILE_ON_SHELF + " ORDER BY m.seq DESC LIMIT 1)"
         " WHERE {tag} AND " + READABLE + " AND " + FILE_AVAILABLE
     ),
     'link': (

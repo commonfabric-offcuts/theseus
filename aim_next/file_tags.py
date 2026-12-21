@@ -42,6 +42,22 @@ FILE_TAG_DOWN = (
 # Older writers cannot settle file tags on their carriers' changes.
 FILE_TAG_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM resource_tags WHERE target_kind='file')"
 
+FILE_SET_ASIDE_UP = [
+    """CREATE TABLE file_set_asides (
+           topic_id TEXT NOT NULL,
+           media_id TEXT NOT NULL,
+           message_id TEXT NOT NULL,
+           actor_id TEXT NOT NULL REFERENCES actors(id),
+           set_aside_at_ms INTEGER NOT NULL,
+           operation_id TEXT NOT NULL,
+           PRIMARY KEY (topic_id,media_id,message_id),
+           FOREIGN KEY (media_id,topic_id,message_id)
+               REFERENCES message_file_carriers(media_id,topic_id,message_id) ON UPDATE CASCADE ON DELETE CASCADE
+       ) WITHOUT ROWID""",
+]
+FILE_SET_ASIDE_DOWN = ("DROP TABLE file_set_asides",)
+FILE_SET_ASIDE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM file_set_asides)"
+
 
 # A release (including a lapse observed by a writer) changes the carrier
 # and the tag counts together. The ordinary message keeps its attachment.
@@ -50,6 +66,10 @@ FILE_CARRIER_UNHELD = ("NOT EXISTS (SELECT 1 FROM message_edit_sessions h WHERE 
 FILE_CARRIER_VISIBLE = VISIBLE + " AND " + FILE_CARRIER_UNHELD
 FILE_AVAILABLE = (
     "i.state='ready' AND NOT EXISTS (SELECT 1 FROM attachment_removals r WHERE r.media_id=i.id)"
+)
+FILE_ON_SHELF = (
+    "NOT EXISTS (SELECT 1 FROM file_set_asides hidden WHERE hidden.topic_id=s.topic_id"
+    " AND hidden.media_id=s.media_id AND hidden.message_id=s.message_id)"
 )
 FILE_MARK_PREVIEW = 2
 TOPIC_FILE_WINDOW = 1000
@@ -82,7 +102,7 @@ def add_image_file_marks(items, marks_by_topic, remaining):
             remaining -= added
 
 
-def visible_file_carrier(db, actor, topic, media):
+def visible_file_carrier(db, actor, topic, media, *, on_shelf=False):
     scope = "AND s.topic_id=:topic " if topic is not None else ""
     return db.execute(
         "SELECT m.seq,m.id FROM message_file_carriers s "
@@ -90,12 +110,13 @@ def visible_file_carrier(db, actor, topic, media):
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
         "JOIN media_intents i ON i.id=s.media_id "
         "WHERE s.media_id=:media " + scope + "AND " + READABLE + " AND "
-        + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE + " LIMIT 1",
+        + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE
+        + (" AND " + FILE_ON_SHELF if on_shelf else "") + " LIMIT 1",
         dict(media=media, topic=topic, actor=actor),
     ).fetchone()
 
 
-def file_carrier_pairs(db, actor, pairs):
+def file_carrier_pairs(db, actor, pairs, *, on_shelf=False):
     """Check just the attachment/message pairs in an already bounded read."""
     if not pairs:
         return set()
@@ -103,7 +124,8 @@ def file_carrier_pairs(db, actor, pairs):
         "SELECT m.id,i.id FROM json_each(:pairs) a CROSS JOIN messages m ON m.id=json_extract(a.value,'$[0]') "
         "JOIN media_intents i ON i.id=json_extract(a.value,'$[1]') "
         "JOIN message_file_carriers s ON s.media_id=i.id AND s.topic_id=m.topic_id AND s.message_id=m.id "
-        "WHERE " + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE,
+        "WHERE " + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE
+        + (" AND " + FILE_ON_SHELF if on_shelf else ""),
         dict(pairs=json.dumps(pairs), actor=actor),
     )
     return {tuple(row) for row in rows}
@@ -144,6 +166,59 @@ def file_item(topic_id, row, attachment, tags):
 
 
 class FileTags:
+    def _command_file_set_aside(self, db, actor, envelope):
+        return self._write_file_set_aside(db, actor, envelope, restore=False)
+
+    def _command_file_restore(self, db, actor, envelope):
+        return self._write_file_set_aside(db, actor, envelope, restore=True)
+
+    def _write_file_set_aside(self, db, actor, envelope, *, restore):
+        target, args = envelope["target"], envelope["args"]
+        restore_fields = {"set_aside_actor_id", "set_aside_operation_id"}
+        if (set(target) != {"topic_id", "media_id", "message_id"}
+                or set(args) != (restore_fields if restore else set())):
+            raise Refusal("INVALID_ARGUMENT", "Name the file and its carrier, with the set-aside receipt for Undo")
+        if restore:
+            for field in restore_fields:
+                _identifier(args[field], field)
+        topic = self._topic(db, actor, target["topic_id"])
+        self._refuse_if_closed(db, actor, topic["workspace_id"])
+        values = dict(actor=actor, topic=topic["id"], media=_identifier(target["media_id"], "media_id"),
+                      message=_identifier(target["message_id"], "message_id"))
+        carrier = db.execute(
+            "SELECT m.author_id,m.private_to,h.actor_id,h.operation_id,h.set_aside_at_ms"
+            " FROM message_file_carriers s CROSS JOIN messages m ON m.id=s.message_id"
+            " JOIN media_intents i ON i.id=s.media_id"
+            " LEFT JOIN file_set_asides h ON h.topic_id=s.topic_id AND h.media_id=s.media_id"
+            " AND h.message_id=s.message_id"
+            " WHERE s.topic_id=:topic AND s.media_id=:media AND s.message_id=:message AND "
+            + FILE_CARRIER_VISIBLE + ("" if restore else " AND " + FILE_AVAILABLE),
+            values,
+        ).fetchone()
+        if carrier is None:
+            raise Refusal("FORBIDDEN", "No readable file on this message in this topic")
+        mark = None
+        if carrier["actor_id"] is not None:
+            mark = {field: carrier[field] for field in ("actor_id", "operation_id", "set_aside_at_ms")}
+
+        changed = False
+        if restore and mark is not None:
+            if (mark["actor_id"], mark["operation_id"]) != (args["set_aside_actor_id"], args["set_aside_operation_id"]):
+                raise Refusal("REVISION_CONFLICT", "The file was set aside again. Review the current mark before restoring it.")
+            db.execute("DELETE FROM file_set_asides WHERE topic_id=:topic AND media_id=:media AND message_id=:message",
+                       values)
+            mark, changed = None, True
+        if not restore and mark is None:
+            mark = dict(actor_id=actor, operation_id=envelope["operation_id"], set_aside_at_ms=_now_ms())
+            db.execute("INSERT INTO file_set_asides(topic_id,media_id,message_id,actor_id,set_aside_at_ms,operation_id)"
+                       " VALUES (:topic,:media,:message,:actor_id,:set_aside_at_ms,:operation_id)",
+                       dict(values, **mark))
+            changed = True
+        if changed:
+            self._refresh_file_tags(db, [values["media"]], topics={topic["id"]})
+            self._announce_file_carriers(db, [(topic["id"], carrier["author_id"], carrier["private_to"])])
+        return dict(target, set_aside=mark, changed=changed), []
+
     def _view_topic_files(self, db, actor, args):
         topic_id = self._topic(db, actor, args.get("topic_id"))["id"]
         before_seq, before_media = file_cursor(args.get("cursor"), message_boundary=True)
@@ -166,7 +241,8 @@ class FileTags:
         ).fetchone() is not None
         carriers = [(message, attachment) for message in messages if message["attachments"] != "[]"
                     for attachment in sorted(json.loads(message["attachments"]), key=lambda a: a["id"], reverse=True)]
-        visible = file_carrier_pairs(db, actor, [(message["id"], a["id"]) for message, a in carriers])
+        visible = file_carrier_pairs(db, actor, [(message["id"], a["id"]) for message, a in carriers],
+                                     on_shelf=True)
         seen = set()
         rows = []
         for message, attachment in carriers:
@@ -206,7 +282,7 @@ class FileTags:
             " SELECT g.target_id AS media_id,(SELECT m.seq FROM message_file_carriers s "
             " CROSS JOIN messages m ON m.id=s.message_id"
             " WHERE s.media_id=g.target_id AND s.topic_id=:topic AND m.topic_id=s.topic_id AND "
-            + FILE_CARRIER_VISIBLE + " ORDER BY m.seq DESC LIMIT 1) AS seq"
+            + FILE_CARRIER_VISIBLE + " AND " + FILE_ON_SHELF + " ORDER BY m.seq DESC LIMIT 1) AS seq"
             " FROM resource_tags g INDEXED BY resource_tags_shown"
             " CROSS JOIN media_intents i ON i.id=g.target_id"
             " WHERE g.actor_id=:actor AND g.workspace_id=:workspace AND g.topic_id=:topic"
@@ -238,7 +314,7 @@ class FileTags:
 
     def _tag_file(self, db, actor, topic_id, media_id):
         topic = self._topic(db, actor, topic_id)
-        carrier = visible_file_carrier(db, actor, topic_id, _identifier(media_id, "media_id"))
+        carrier = visible_file_carrier(db, actor, topic_id, _identifier(media_id, "media_id"), on_shelf=True)
         if carrier is None:
             raise Refusal("FORBIDDEN", "No readable file in this topic")
         return carrier, topic
@@ -262,7 +338,8 @@ class FileTags:
             actor, topic, media = row["actor_id"], row["file_topic_id"], row["target_id"]
             target = (actor, topic, media)
             if target not in eligibility:
-                eligibility[target] = not removed and visible_file_carrier(db, actor, topic, media) is not None
+                eligibility[target] = (not removed
+                    and visible_file_carrier(db, actor, topic, media, on_shelf=True) is not None)
             if settle_resource_tag(db, row, "applied" if eligibility[target] else "resting", now):
                 touched.add((actor, topic))
         if touched:

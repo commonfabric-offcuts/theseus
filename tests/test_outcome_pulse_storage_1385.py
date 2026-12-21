@@ -6,7 +6,7 @@ from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.outcome_pulse import OUTCOME_PULSE_UP
 from fixtures.scale_1250 import digest as database_digest
 from reader_fixture import ReaderCase
-from tests.migration_fixtures import everything, schema
+from tests.migration_fixtures import everything, fresh_schema, schema
 
 
 BEFORE, AFTER = next(step[:2] for step in STEPS if step[2] is OUTCOME_PULSE_UP)
@@ -22,14 +22,14 @@ class OutcomePulseStorage(ReaderCase):
         self.send("Keep this message and its associated records.")
         self.committed(self.command("topic.pulse", {"headline": "Keep this topic pulse."},
                                     {"topic_id": "t1"}, {"pulse_revision": 0}, "agent-a"))
-        fresh_schema = schema(self.path)
+        expected_schema = fresh_schema(self.temp.name, version=AFTER)
         self.migrate(BEFORE)
         before_schema, before_rows = schema(self.path), everything(self.path)
         self.assertTrue(before_rows["topic_pulses"])
         self.assertNotIn("outcome_pulses", before_rows)
         for _ in range(2):
             self.assertEqual(self.migrate(AFTER)["schema_version"], AFTER)
-            self.assertEqual(schema(self.path), fresh_schema)
+            self.assertEqual(schema(self.path), expected_schema)
             self.assertEqual(everything(self.path), dict(before_rows, outcome_pulses=[]))
             self.assertEqual(self.migrate(BEFORE)["schema_version"], BEFORE)
             self.assertEqual((schema(self.path), everything(self.path)), (before_schema, before_rows))
