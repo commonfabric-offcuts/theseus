@@ -235,11 +235,20 @@ test('847 NotebookPage opens in the remembered view and records a real view swit
 });
 test('847 Notebook view persists per page, actor and instance, with safe storage fallback', () => {
   const storage=memory(), scope={instance_id:'instance',actor:'reader'}, views=new NotebookViews(scope,storage);
-  assert.equal(views.get('a'),'cards');views.set('a','text');assert.equal(new NotebookViews(scope,storage).get('a'),'text');
-  assert.equal(views.get('b'),'cards');assert.equal(new NotebookViews({...scope,actor:'other'},storage).get('a'),'cards');
-  assert.equal(new NotebookViews({...scope,instance_id:'other'},storage).get('a'),'cards');
+  assert.equal(views.get('a'),'text');
+  views.set('a','cards');
+  assert.equal(new NotebookViews(scope,storage).get('a'),'cards');
+  assert.equal(views.get('b'),'text');
+  assert.equal(new NotebookViews({...scope,actor:'other'},storage).get('a'),'text');
+  assert.equal(new NotebookViews({...scope,instance_id:'other'},storage).get('a'),'text');
+  storage.setItem(views.key('old'),'unknown-mode');
+  assert.equal(views.get('old'),'text');
   const broken=new NotebookViews(scope,{getItem(){throw Error();},setItem(){throw Error();}});
-  assert.equal(broken.get('a'),'cards');broken.set('a','text');assert.equal(broken.get('a'),'text');
+  assert.equal(broken.get('a'),'text');
+  broken.set('a','cards');
+  assert.equal(broken.get('a'),'cards');
+  views.set('a','text');
+  assert.equal(new NotebookViews(scope,storage).get('a'),'text');
 });
 
 test('847 existing Notebook list updates its document icon on a real page view switch, without another read or command', async t => {
@@ -248,17 +257,17 @@ test('847 existing Notebook list updates its document icon on a real page view s
   const refs=new OutcomeReferences({scope:'w',host:node(),list,more:node(),message:Object.assign(node(),{hidden:true}),viewPreference:views,
     read:async()=>{reads++;return{items:[{id:'p',seq:1,title:'Notes',revision:2,draft:true,owner_scope:{kind:'workspace',id:'w'},source_ref:{kind:'memory',id:'p',revision:2}}],next_cursor:null};},
     open:(...args)=>opened.push(args),denied:()=>false});
-  await refs.load();const row=list.children[0];assert.equal(row.dataset.mode,'cards');assert.equal(row.querySelector('.notebook-document').dataset.mode,'cards');
+  await refs.load();const row=list.children[0];assert.equal(row.dataset.mode,'text');assert.equal(row.querySelector('.notebook-document').dataset.mode,'text');
   const options={host:node(),header:{title:node(),eyebrow:node(),description:node()},item:'p',bootstrap:scope,viewPreference:views,send:()=>{commands++;}};
   const page=new NotebookPage(options);
   // The real switch and its real preference update; drawing/writing syncing
   // are covered by the existing Notebook checks, and require a loaded page.
-  page.sync=()=>{};page.paint=()=>{};page.switchView('text');
-  assert.equal(list.children[0],row);assert.equal(row.dataset.mode,'text');assert.equal(row.querySelector('.notebook-document').dataset.mode,'text');
+  page.sync=()=>{};page.paint=()=>{};page.switchView('cards');
+  assert.equal(list.children[0],row);assert.equal(row.dataset.mode,'cards');assert.equal(row.querySelector('.notebook-document').dataset.mode,'cards');
   assert.equal(row.querySelector('.draft-mark').textContent,'draft');assert.equal(reads,1);assert.equal(commands,0);
   row.onclick();assert.equal(opened[0][0].id,'p');assert.equal(opened[0][1],row);
-  const reopened=new NotebookPage({...options,host:node()});assert.equal(reopened.mode,'text');
-  const explicit=new NotebookPage({...options,host:node(),mode:'cards'});assert.equal(explicit.mode,'cards');assert.equal(row.dataset.mode,'cards');
+  const reopened=new NotebookPage({...options,host:node()});assert.equal(reopened.mode,'cards');
+  const explicit=new NotebookPage({...options,host:node(),mode:'text'});assert.equal(explicit.mode,'text');assert.equal(row.dataset.mode,'text');
 });
 
 test('847 composition has one topic query owner, shared Team renderer, and explicit column/strip styles', () => {

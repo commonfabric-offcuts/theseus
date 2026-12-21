@@ -133,6 +133,9 @@ try {
       assert.equal(await widthOf(update), widthBefore);
       assert.equal(await pending.locator('span').first().evaluate(dot => getComputedStyle(dot).animationName), 'none');
       await popup.screenshot({ path: join(output, variant + '-cover-waiting.png') });
+      const dive = inside.getByRole('button', { name: 'Deep dive', exact: true });
+      assert.equal(await dive.getAttribute('aria-expanded'), 'false');
+      await dive.click();
       await write('-refreshed', { stands: quote + ' The room is booked.' });
       await inside.getByText('The room is booked.', { exact: false }).first().waitFor();
       await popup.locator('.message-window-actions .cover-refresh-glyph[aria-label="Updated"]').waitFor();
@@ -140,6 +143,8 @@ try {
       await popup.locator('.message-window-actions .cover-refresh-glyph[aria-label="Ask for update"]').waitFor();
       assert.equal(await inside.evaluate(node => node === window.originalCover), true);
 
+      await dive.click();
+      assert.equal(await dive.getAttribute('aria-expanded'), 'false');
       await page.clock.setFixedTime(new Date(Date.now() + 3 * 86_400_000));
       await post('-own-reply', 'My own workshop note.', { sender: 'person', reply_to: root,
         reply_without_quote: 'Adding a note to the workshop plan.' });
@@ -165,11 +170,16 @@ try {
       await page.screenshot({ path: join(output, variant + '-folded.png') });
       await toggle.press('Enter');
       await popup.getByText(/Newest: .*Bring the updated agenda/).waitFor();
-      await popup.locator(`[data-floating-entry][data-id="${arriving.message_id}"]`).waitFor();
+      // Read the reply in the window. An unread arrival would reopen the
+      // folded window on the later topic visit, hiding the restore behavior.
+      const arrival = popup.locator(`[data-floating-entry][data-id="${arriving.message_id}"]`);
+      await arrival.waitFor();
+      await arrival.scrollIntoViewIfNeeded();
       await popup.getByRole('button', { name: 'Open dossier ›' }).click();
       await section.locator(`[data-id="${arriving.message_id}"]`).first().waitFor({ state: 'attached' });
       assert.equal(await popup.count(), 1);
       await page.screenshot({ path: join(output, variant + '-cover.png') });
+      await dive.click();
       const coverWords = inside.locator('.cover-stands');
       await coverWords.click({ button: 'right' });
       const menu = page.locator('.message-menu-list');

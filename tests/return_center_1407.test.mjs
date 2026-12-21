@@ -128,7 +128,7 @@ test('1407 a fresh opening can restore an unscrolled center before the list, a s
       singleDossier: view, openDossiers: dock, landingSerial: 1, listAccessEpoch: 1,
       canReadOpenDossiers: () => true, document: { visibilityState: 'visible' },
       route: {}, opening: { commit }, bootstrap: {}, latestContentCommit: () => 5,
-      atUnread: false, atLatest: false, atWaiting: false, anchored: null, topicAgents: null, topicKnowledgeHost: null,
+      atUnread: false, atLatest: false, atWaiting: false, anchored: null, addressedDossier: false, topicAgents: null, topicKnowledgeHost: null,
       place, hasSavedPlace: false, messageAnswer: { dossiers: [record.stack_position], items: [record] },
     });
     assert.deepEqual(calls, commit === 5 ? ['read'] : ['list']);

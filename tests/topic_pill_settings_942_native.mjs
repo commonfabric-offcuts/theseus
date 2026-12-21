@@ -146,7 +146,8 @@ async function check(browser, operator, handoff = false) {
       assert.deepEqual(peoplePages, [null, 'directory-alba', 'directory-beth', 'owner']);
       assert.ok(await name.locator('xpath=ancestor::article').evaluate(element => {
         const box = element.getBoundingClientRect();
-        return scrollY > 0 && box.top >= 0 && box.bottom <= innerHeight;
+        const pane = element.closest('.settings-scroll'), bounds = pane.getBoundingClientRect();
+        return pane.scrollTop > 0 && box.top >= bounds.top && box.bottom <= bounds.bottom + 1;
       }));
       await page.screenshot({ path: join(out, 'people-settings.png') });
       await page.reload();

@@ -68,12 +68,14 @@ export class PeopleAdminPage {
     host.append(this.summary, this.feedback, this.retry, this.list);
     add.disabled = true;
     add.onclick = () => this.openAdd();
-    host.closest('main').addEventListener('keydown', event => {
-      if (event.key === 'Escape' && this.open && !this.busy && !event.isComposing) {
-        event.preventDefault();
-        this.close(true);
-      }
-    });
+  }
+
+  // Only Escape dismisses an idle inner form before the whole dialog.
+  keepOpen(dismissForm) {
+    if (this.busy) return true;
+    if (!dismissForm || !this.open) return false;
+    this.close(true);
+    return true;
   }
 
   async rows(name, args = {}) {
@@ -105,9 +107,11 @@ export class PeopleAdminPage {
     let fresh = false;
     try {
       const people = await this.rows('people_admin');
+      if (!this.current() || epoch !== this.epoch) return;
       for (const person of people) {
         const { id: person_id } = person;
         const sessions = await this.rows('people_sessions', { person_id });
+        if (!this.current() || epoch !== this.epoch) return;
         person.keys = (await this.rows('people_passkeys', { person_id }))
           .filter(key => key.revoked_ms === null).sort((a, b) => a.added_ms - b.added_ms);
         const activeKeys = new Set(person.keys.filter(key => key.suspended_ms === null).map(key => key.credential_id));
@@ -143,7 +147,7 @@ export class PeopleAdminPage {
     this.add.disabled = !this.loaded || Boolean(this.link);
     const size = people.length === 1 ? '1 person' : `${people.length} people`;
     const off = people.filter(person => !person.enabled).length;
-    this.summary.textContent = !this.loaded && !people.length ? '' : `${size}${off ? `, ${off} switched off` : ''} · ${count(people.reduce((n, p) => n + p.keys.length, 0), 'passkey')} · ${count(people.reduce((n, p) => n + p.sessions.length, 0), 'session')}. Only you see this page.`;
+    this.summary.textContent = !this.loaded && !people.length ? '' : `${size}${off ? `, ${off} switched off` : ''} · ${count(people.reduce((n, p) => n + p.keys.length, 0), 'passkey')} · ${count(people.reduce((n, p) => n + p.sessions.length, 0), 'session')}. Only you see this section.`;
     const order = [...people].sort((a, b) => Number(b.operator) - Number(a.operator) || a.name.localeCompare(b.name));
     if (this.link?.added) {
       const index = order.findIndex(person => person.id === this.link.id);
@@ -295,13 +299,21 @@ export class PeopleAdminPage {
     if (pending) void this.commit(change, { check: true });
   }
 
-  async commit({ action, target, person, key, input, error, confirm, cancel }, { check = false } = {}) {
+  async commit(change, options) {
     if (this.busy || !this.open || !this.current()) return;
+    // A one-time link is first displayed by the refresh after the receipt.
+    // Keep the dialog open until that refresh has painted the result.
+    this.busy = true;
+    try { await this.submit(change, options); }
+    finally { this.busy = false; }
+  }
+
+  async submit({ action, target, person, key, input, error, confirm, cancel }, { check = false } = {}) {
     const edit = this.open;
     const args = input ? { name: input.value.trim() } : action.args ?? {};
     if (edit.args && JSON.stringify(edit.args) !== JSON.stringify(args)) edit.operation = crypto.randomUUID();
     edit.args = args;
-    this.busy = confirm.disabled = cancel.disabled = true;
+    confirm.disabled = cancel.disabled = true;
     if (input) input.readOnly = true;
     error.textContent = '';
     let receipt;
@@ -328,7 +340,7 @@ export class PeopleAdminPage {
       }
       return;
     } finally {
-      this.busy = confirm.disabled = cancel.disabled = false;
+      confirm.disabled = cancel.disabled = false;
       if (input) {
         input.readOnly = Boolean(edit.unconfirmed);
         if (this.current() && this.open === edit) {

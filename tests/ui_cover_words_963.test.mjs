@@ -31,7 +31,7 @@ test('963 plain LF, blank lines and literal angle brackets retain their original
   for(const stands of ['Plain standing words','First\nSecond','First\n\nSecond','Keep <literal> & "words"']) {
     const sheet=coverSheet(doc,{...cover,stands},context),words=sheet.querySelector('.cover-stands');
     assert.equal(words.text, stands);
-    assert.equal(words.children.filter(child => child.nodeType !== 3).length, stands.includes('\n\n') ? 2 : 0);
+    assert.equal(words.children.filter(child => child.nodeType !== 3).length, 0);
     assert.equal(words.className,'cover-words cover-stands');
   }
 });
@@ -45,14 +45,14 @@ test('963 inline-only marks and escapes follow message formatting and unsafe HTM
 });
 test('470 a sentence boundary inside bold keeps the formatting and both source positions',()=>{
   const doc=fixture(),stands='👋 **First sentence. Second sentence** with `code`.';
-  const words=coverSheet(doc,{...cover,stands},context).querySelector('.cover-stands');
-  const title=words.children[0],body=words.querySelector('.cover-stands-body');
+  const sheet=coverSheet(doc,{...cover,stands},context);
+  const title=sheet.querySelector('.cover-brief'),body=sheet.querySelector('.cover-stands');
   assert.equal(title.text,'👋 First sentence.');
   assert.equal(title.querySelector('strong').text,'First sentence.');
-  assert.equal(body.querySelector('strong').text,' Second sentence');
+  assert.equal(body.querySelector('strong').text,'First sentence. Second sentence');
   assert.equal(body.querySelector('code').text,'code');
   assert.equal(sourcePosition(title.querySelector('strong').children[0],15,true,false),stands.indexOf(' Second'));
-  assert.equal(sourcePosition(body.querySelector('strong').children[0],1,false,false),stands.indexOf('Second'));
+  assert.equal(sourcePosition(body.querySelector('strong').children[0],16,false,false),stands.indexOf('Second'));
 });
 for (const [stands, heading, rawExcerpt] of [
   ['Checks passed.\nThe release is next.', 'Checks passed.', 'passed.\nThe release'],
@@ -62,12 +62,12 @@ for (const [stands, heading, rawExcerpt] of [
   test(`470 separates and quotes the sentence ending in ${JSON.stringify(rawExcerpt)}`,()=>{
     const doc=fixture();
     doc.getSelection=()=>null;
-    const words=coverSheet(doc,{...cover,stands},context).querySelector('.cover-stands');
-    const title=words.children[0],body=words.querySelector('.cover-stands-body');
+    const sheet=coverSheet(doc,{...cover,stands},context);
+    const title=sheet.querySelector('.cover-brief'),body=sheet.querySelector('.cover-stands');
     const first=title.querySelector('strong')?.children[0] ?? title.children[0];
-    const last=body.children.at(-1);
+    const last=[...body.descendants()].find(n=>n.data?.includes('release'));
     assert.equal(title.text,heading);
-    assert.equal(body.text.trimStart(),'The release is next.');
+    assert.ok(body.text.endsWith('The release is next.'));
     const start=sourcePosition(first,first.data.indexOf('passed'));
     const end=sourcePosition(last,last.data.indexOf('release')+'release'.length,true);
     assert.equal(stands.slice(start,end),rawExcerpt);
@@ -123,7 +123,7 @@ test('908 a lead with no period stops at the first paragraph', () => {
   const sheet = coverSheet(doc, value, context);
   const lead = sheet.querySelector('[data-cover-stands-title]');
   assert.equal(lead?.text, 'Build is ready');
-  assert.equal(sheet.querySelector('.cover-stands-body').text.trimStart(), detail);
+  assert.equal(sheet.querySelector('.cover-stands').text, value.stands);
   assert.equal(coverPreview(doc, value, context).querySelector('.stack-cover-lead').text, lead.text);
   assert.equal(coverSummary(value, doc), lead.text);
 });
@@ -135,12 +135,10 @@ test('908 a standalone list puts the source list behind the fallback lead', () =
     Array.from({ length: 10 }, (_, i) => '- Platform ' + (i + 1)).join('\n');
   const sheet = coverSheet(doc, { ...cover, stands }, context);
   const row = sheet.querySelector('.cover-heading');
-  const more = row.querySelector('.cover-stands-more');
-  assert.equal(row.querySelector('.cover-lead-fallback').text, 'Build is ready.');
-  assert.notEqual(row.getAttribute('data-cover-fallback-lead'), null);
-  assert.equal(more.hidden, false);
-  assert.equal(more.getAttribute('aria-expanded'), 'false');
-  const first = row.querySelector('.md-item-words').children[0];
+  assert.equal(row.querySelector('.cover-brief').text, 'Build is ready.');
+  assert.equal(row.querySelector('.cover-stands-more'), null);
+  assert.equal(sheet.querySelector('.cover-deep-toggle').getAttribute('aria-expanded'), 'false');
+  const first = sheet.querySelector('.cover-deep-body').querySelector('.md-item-words').children[0];
   const phrase = 'This is more detail.';
   const start = first.data.indexOf(phrase);
   assert.equal(stands.slice(sourcePosition(first, start), sourcePosition(first, start + phrase.length, true)), phrase);

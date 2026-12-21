@@ -132,8 +132,9 @@ Refusals are recorded unless the code is `INVALID_ARGUMENT`.
 ### Who organises an outcome
 
 An outcome has one owner (`owner_id`) and at most one coordinator
-(`coordinator_id`, chosen at creation from the team; removing them from the
-team clears it). Both organise the outcome and can change its team.
+(`coordinator_id`). Both organise the outcome and can change its team.
+Removing the coordinator clears that choice. When the role is vacant,
+the next enabled agent added to the team takes it.
 They, each human outcome member and the topic's creator can rename and archive
 the topic, say where it stands and remove participants. Any topic reader may
 add a person or agent with `participation.set`. Any outcome reader can choose

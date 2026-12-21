@@ -44,6 +44,86 @@ test('Pins mount no rows before the topic starts and request one summary for sev
   assert.equal(f.calls.length, 1, 'showing the summary overflow does not fetch content');
 });
 
+test('Fold cancels a fading tile and returns focus without changing either pin’s position', async t => {
+  const { pins, items } = setup(t, [source('one'), source('two')]);
+  await pins.start();
+  const [first, second] = pins.rows.values();
+  const fades = [];
+  first.line.animate = (frames, options) => {
+    const fade = { frames, options, cancel() { this.canceled = true; } };
+    fades.push(fade);
+    return fade;
+  };
+  first.button.focus();
+  await first.button.onclick();
+  assert.equal(pins.doc.activeElement, first.fold);
+  assert.equal(first.line.inert, true);
+  assert.equal(first.line.hidden, false);
+  assert.equal(fades[0].options.duration, 120);
+  assert.deepEqual(fades[0].frames, [{ opacity: 1 }, { opacity: 0 }]);
+  await first.fold.onclick();
+  assert.ok(fades[0].canceled);
+  assert.equal(pins.doc.activeElement, first.button);
+  assert.equal(first.line.inert, false);
+  await first.button.onclick();
+  fades[0].onfinish();
+  assert.equal(first.line.hidden, false, 'the previous animation cannot hide a reopening tile');
+  fades[1].onfinish();
+  assert.equal(first.line.hidden, true);
+  assert.equal(second.line.hidden, false);
+  assert.deepEqual(pins.list.children, [first.host, second.host]);
+  second.button.focus();
+  await second.button.onclick();
+  assert.equal(second.line.hidden, true);
+  items.delete('two');
+  await pins.refresh();
+  assert.equal(pins.doc.activeElement, first.fold, 'the surviving panel has a visible focus target');
+  await first.fold.onclick();
+  assert.equal(first.line.hidden, false);
+  assert.equal(first.panel.hidden, true);
+});
+
+test('restored panels and reduced motion hide the tile immediately without animating', async t => {
+  const { pins } = setup(t, [source('one')]);
+  await pins.start();
+  const [row] = pins.rows.values();
+  row.line.animate = () => assert.fail('unexpected animation');
+  pins.more.focus();
+  await pins.openPanel(row, 'background');
+  assert.equal(row.line.hidden, true);
+  assert.equal(pins.doc.activeElement, pins.more);
+  await row.fold.onclick();
+  pins.doc.defaultView = { matchMedia: query => ({ matches: query === '(prefers-reduced-motion: reduce)' }) };
+  await row.button.onclick();
+  assert.equal(row.line.hidden, true);
+  assert.equal(pins.doc.activeElement, row.fold);
+});
+
+test('a lost snapshot clears the pin but leaves Fold available even if the summary fails', async t => {
+  const { pins } = setup(t, [source('one')]);
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  row.fold.focus();
+  const read = pins.read;
+  pins.read = async () => { throw Error('Read unavailable'); };
+  pins.changed();
+  assert.equal(await pins.refresh(), false);
+  assert.equal(pins.doc.activeElement, row.fold);
+  assert.deepEqual(row.panel.children, [row.head]);
+  assert.deepEqual(row.head.children, [row.fold]);
+  pins.read = read;
+  await pins.refresh();
+  assert.equal(row.panel.contains(row.heading), true);
+  assert.equal(pins.doc.activeElement, row.fold);
+  pins.changed();
+  await row.fold.onclick();
+  assert.equal(row.line.hidden, false);
+  assert.equal(pins.doc.activeElement, row.button);
+  await row.button.onclick();
+  assert.equal(row.panel.contains(row.heading), true);
+});
+
 test('a pin left by a move has one generic label without access and Delete can remove it', async t => {
   const f = setup(t, [
     source('hidden-move', { moved: true, destination: null }),
@@ -178,6 +258,29 @@ test('a visible cover leaves the unseen opener unread and the whole dossier show
   assert.deepEqual(sent, [[topic, { from_seq: 4, seq: 4, seen_revisions: { one: 2 } }]]);
 });
 
+test('an open message pin keeps its name and footer in sync when replies arrive or disappear', async t => {
+  const message = source('b', { kind: 'message', root_id: 'a', title: 'The route', unread: 2 });
+  const f = renderedPins(t, [message], () => ({ items: [
+    { id: 'b', topic_id: topic, author_id: 'writer', stack_position: { root_id: 'a' }, body: 'The route' },
+  ] }));
+  await f.pins.start();
+  const [row] = f.pins.rows.values();
+  await row.button.onclick();
+  const check = suffix => {
+    assert.equal(row.button.getAttribute('aria-label'), 'The route, 2 new, Message' + (suffix ? ' + ' + suffix : ''));
+    assert.equal(row.panel.querySelector('a').text, (suffix ? suffix + ' · ' : '') + 'Open in topic ›');
+  };
+  check('');
+  for (const [replies, suffix] of [[0, ''], [1, '1 reply'], [2, '2 replies'], [0, '']]) {
+    f.items.set('b', { ...message, replies });
+    await f.pins.refresh();
+    check(suffix);
+  }
+  await row.fold.onclick();
+  assert.equal(row.line.hidden, false);
+  assert.equal(row.button.getAttribute('aria-label'), 'The route, 2 new, Message');
+});
+
 test('a message pin reads and shows just its target before and after a split', async t => {
   const joined = source('b', { root_id: 'a', kind: 'message', replies: 125 });
   const pages = [], seen = [];
@@ -306,4 +409,279 @@ test('a cover pin follows its current root when its former opening is retracted'
   f.pins.changed({ resource_kind: 'removal', resource_id: 'former' });
   assert.ok(!row.refreshPanel);
   assert.match(row.panel.text, /Keep the current route/);
+});
+
+// A single store survives mounting a fresh topic and a fresh document.
+function pinStore() {
+  const saved = new Map(), reads = [];
+  return { saved, reads, getItem(key) { reads.push(key); return saved.get(key); },
+    setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) };
+}
+
+function withPreferences(t, store, records) {
+  const f = renderedPins(t, records, () => ({ items: [] }));
+  f.pins.doc.defaultView = { localStorage: store, requestAnimationFrame() {} };
+  return f;
+}
+
+test('a cover pin uses the feed footer and Ask context of the current public or private root', async t => {
+  const { configureCoverActions } = await import('../web/dossier-cover.mjs');
+  const targets = [];
+  configureCoverActions({ writeAsk: (_, target) => targets.push(target), privateReply() {}, useExample() {} });
+  t.after(() => configureCoverActions(null));
+  const f = renderedPins(t, [], args => ({ items: args.message_ids.map(id => ({
+    id, topic_id: topic, stack_position: { root_id: id }, whisper: id === 'private',
+    acts: { cover: { root_id: id, revision: 4, owner: 'reader', by: 'writer', waiting: [], stands: 'Check the tide.' } },
+  })) }));
+  f.items.set('public', source('old', { kind: 'cover', root_id: 'public' }));
+  f.items.set('private', source('private', { kind: 'cover' }));
+  f.pins.doc.getSelection = () => null;
+  await f.pins.start();
+  const [open, whisper] = f.pins.rows.values();
+  await open.button.onclick();
+  assert.match(open.panel.text, /How this card works/);
+  assert.match(open.panel.text, /Use as example/);
+  assert.ok(open.panel.querySelector('.cover-ask-field'));
+  const example = open.panel.querySelector('.cover-example-button');
+  assert.equal(f.pins.coverFor('public', example).cover.owner, 'reader');
+  assert.equal(f.pins.coverFor('old', example), null);
+  assert.equal(f.pins.coverFor('public', whisper.button), null);
+  assert.deepEqual(targets.map(({ id, topicId, keeper, quote }) => [id, topicId, keeper, quote.source]),
+    [['public', topic, 'writer', { kind: 'cover', id: 'public', revision: 4, part: 'stands' }]]);
+  await whisper.button.onclick();
+  assert.match(whisper.panel.text, /Reply privately/);
+  await open.button.onclick();
+  assert.equal(f.pins.coverFor('public', example), null);
+  assert.equal(targets.length, 1);
+});
+
+test('only visible local panels restore once per pin, separately by kind, device, instance, reader and topic', async t => {
+  const store = pinStore();
+  const records = [source('a'), source('b', { kind: 'message' }), source('moved', { moved: true }), source('p', { kind: 'page' })];
+  const open = async (prefs = store, identity, id = topic) => {
+    const { pins, items, calls } = withPreferences(t, prefs, records);
+    items.set('cover', source('a', { kind: 'cover' }));
+    Object.assign(pins.bootstrap, identity);
+    const read = pins.read;
+    pins.topicId = id;
+    pins.read = async (...args) => {
+      if (args[0] === 'topic_messages') calls.push([args[0], args[1], args[2].readClass]);
+      const answer = await read(...args);
+      return { ...answer, instance_id: pins.bootstrap.instance_id, topic_id: id };
+    };
+    await pins.start();
+    return { rows: [...pins.rows.values()], calls, pins };
+  };
+  const { pins, rows } = await open();
+  assert.equal(store.reads.length, 4);
+  const [dossier, reply, , , cover] = rows;
+  await cover.button.onclick();
+  assert.equal(store.saved.size, 1);
+  await reply.button.onclick();
+  assert.equal(store.saved.size, 2);
+  assert.equal(dossier.panel.hidden, true);
+  await pins.refresh();
+  assert.equal(store.reads.length, 4, 'arrivals do not reread existing preferences');
+  const restored = await open();
+  const [d, r, , , c] = restored.rows;
+  assert.deepEqual([c, d, r].map(row => row.panel.hidden), [false, true, false]);
+  assert.deepEqual(restored.calls.slice(1).map(([name, args, priority]) => [name, args.message_ids, priority]),
+    [['topic_messages', ['b'], 'background'], ['topic_messages', ['a'], 'background']]);
+  for (const other of [await open(pinStore()), await open(store, { actor: 'other' }),
+    await open(store, { instance_id: 'other' }), await open(store, {}, 'other')]) {
+    assert.equal(other.calls.length, 1);
+  }
+  await c.button.onclick();
+  const again = await open();
+  assert.deepEqual(again.rows.map(row => row.panel.hidden), [true, false, true, true, true]);
+});
+
+test('showing fewer or leaving a topic preserves a hidden pin without requesting its content early', async t => {
+  const store = pinStore(), records = Array.from({ length: 6 }, (_, i) => source(String(i)));
+  const { pins } = withPreferences(t, store, records);
+  await pins.start();
+  await pins.more.onclick();
+  const tail = [...pins.rows.values()].at(-1);
+  await tail.button.onclick();
+  await pins.more.onclick();
+  assert.ok(tail.panel.hidden);
+  const { pins: other } = withPreferences(t, store, records);
+  other.center = () => assert.fail('restoring a panel must never navigate');
+  await other.start();
+  const last = [...other.rows.values()].at(-1);
+  assert.ok(last.panel.hidden);
+  await other.more.onclick();
+  assert.equal(last.panel.hidden, false);
+  await other.more.onclick();
+  await other.more.onclick();
+  assert.equal(last.button.getAttribute('aria-expanded'), 'true');
+});
+
+test('only a committed unpin clears the saved choice for that pin', async t => {
+  const store = pinStore();
+  const { pins } = withPreferences(t, store, [source('one'), source('two')]);
+  await pins.start();
+  const [one, two] = pins.rows.values();
+  await one.button.onclick();
+  await two.button.onclick();
+  const otherKey = [...store.saved.keys()].at(-1);
+  const send = pins.send;
+  pins.send = async () => ({ status: 'rejected' });
+  await assert.rejects(pins.unpin(one));
+  assert.equal(store.saved.size, 2);
+  pins.send = send;
+  await pins.unpin(one);
+  assert.deepEqual([...store.saved.keys()], [otherKey]);
+});
+
+test('unpinning an overflow cover from its dossier menu clears its choice before repinning', async t => {
+  const store = pinStore(), cover = source('six', { kind: 'cover' });
+  const records = [...Array.from({ length: 5 }, (_, i) => source(String(i))), cover];
+  const first = withPreferences(t, store, records).pins;
+  await first.start();
+  await first.more.onclick();
+  await [...first.rows.values()].at(-1).button.onclick();
+  await first.more.onclick();
+  assert.equal(store.saved.size, 1);
+  first.dispose();
+
+  const { pins, items } = withPreferences(t, store, records);
+  const menu = () => pins.menuItems({ id: cover.id, topic_id: topic, stack_position: { root_id: cover.id } })
+    .find(item => item.key === 'pin-cover');
+  const send = pins.send;
+  pins.send = (target, args) => {
+    if (args.pinned) items.set(cover.id, cover);
+    return send(target, args);
+  };
+  store.reads.length = 0;
+  await pins.start();
+  assert.equal(store.reads.length, 5);
+  assert.equal(menu().label, 'Unpin cover card');
+  await menu().act();
+  assert.equal(store.saved.size, 0);
+  assert.equal(menu().label, 'Cover card');
+  await menu().act();
+  assert.equal(store.reads.length, 5, 'the menu never reads a hidden preference');
+  await pins.more.onclick();
+  assert.equal([...pins.rows.values()].at(-1).button.getAttribute('aria-expanded'), 'false');
+});
+
+test('a confirmed unpin still clears its choice when the row disappeared before the receipt', async t => {
+  const store = pinStore(), { pins } = withPreferences(t, store, [source('gone')]);
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  let finish;
+  pins.send = () => new Promise(resolve => { finish = resolve; });
+  const pending = pins.unpin(row);
+  pins.current = () => false;
+  pins.dispose();
+  assert.equal(store.saved.size, 1);
+  finish({ status: 'committed' });
+  await pending;
+  assert.equal(store.saved.size, 0);
+});
+
+test('denied storage leaves native pin toggles usable in memory', async t => {
+  const { pins } = withPreferences(t, null, [source('one')]);
+  Object.defineProperty(pins.doc.defaultView, 'localStorage', { get() { throw Error('denied'); } });
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  await pins.refresh();
+  assert.equal(row.panel.hidden, false);
+  await row.button.onclick();
+  assert.equal(row.panel.hidden, true);
+});
+
+test('pin updates preserve accessible reply counts and notify card menus after refresh and disposal', async t => {
+  const f = setup(t, [source('reply', { kind: 'message', root_id: 'root' })]);
+  const snapshots = [];
+  f.pins.pinsChanged = () => snapshots.push(f.pins.rows.size);
+  await f.pins.start();
+  const [row] = f.pins.rows.values();
+  for (const [replies, suffix] of [[undefined, 'Message'], [0, 'Message'], [1, 'Message + 1 reply'], [2, 'Message + 2 replies']]) {
+    f.items.set('reply', { ...row.pin, replies });
+    await f.pins.refresh();
+    assert.equal(row.button.getAttribute('aria-label'), 'Dossier reply, ' + suffix);
+    assert.equal(row.button.querySelector('.topic-pin-kind'), null);
+  }
+  f.pins.dispose();
+  assert.deepEqual(snapshots, [1, 1, 1, 1, 1, 0]);
+});
+
+test('strip transitions hold the layout through loading, failure, folding and final removal', async t => {
+  const { pins, items, host } = setup(t, [source('one')]);
+  const read = pins.read;
+  pins.read = async (...args) => {
+    if (args[0] === 'topic_messages') throw Error('Unavailable');
+    return read(...args);
+  };
+  const states = [];
+  pins.hold = paint => {
+    const result = paint();
+    states.push(host.hidden ? 'empty' : host.querySelector('.topic-pin-panel')?.querySelector('p')?.text ?? 'folded');
+    return result;
+  };
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  await row.button.onclick();
+  items.clear();
+  await pins.refresh();
+  assert.deepEqual(states, ['folded', 'Opening…', 'Unavailable', 'folded', 'empty']);
+});
+
+test('1495 opening card, cover and dossier actions update independently on the same root', async t => {
+  const { pins, items } = setup(t);
+  const root = { id: 'one', topic_id: topic, stack_position: { root_id: 'one' } };
+  const reply = { ...root, id: 'reply' };
+  const menu = (item = root) => pins.menuItems(item);
+  const labels = item => menu(item).map(choice => choice.label);
+  pins.send = async ({ topic_id, message_id }, { kind, pinned }) => {
+    assert.equal(topic_id, topic);
+    if (pinned) items.set(kind, source(message_id, { kind }));
+    else items.delete(kind);
+    return { status: 'committed' };
+  };
+  await pins.start();
+  assert.deepEqual(labels(), ['Whole dossier', 'Cover card', 'This card']);
+  assert.deepEqual(labels(reply), ['Pin to top']);
+  for (const index of [0, 2, 1]) await menu()[index].act();
+  assert.deepEqual(labels(), ['Unpin whole dossier', 'Unpin cover card', 'Unpin this card']);
+  assert.deepEqual([...pins.rows.values()].map(row => [row.pin.id, row.pin.kind]),
+    [['one', 'dossier'], ['one', 'message'], ['one', 'cover']]);
+  await menu()[0].act();
+  assert.deepEqual(labels(), ['Whole dossier', 'Unpin cover card', 'Unpin this card']);
+  await menu()[2].act();
+  assert.deepEqual(labels(), ['Whole dossier', 'Unpin cover card', 'This card']);
+  await menu(reply)[0].act();
+  assert.deepEqual(labels(reply), ['Unpin']);
+  assert.deepEqual(labels(), ['Whole dossier', 'Unpin cover card', 'This card']);
+});
+
+test('1495 Undo restores the opening message independently and excludes moved or joined dossier targets', async t => {
+  for (const [kind, root_id, moved, eligible] of [
+    ['message', 'one', false, true], ['message', 'parent', false, true],
+    ['dossier', 'one', false, true], ['cover', 'one', false, true],
+    ['message', 'one', true, false], ['dossier', 'parent', false, false], ['cover', 'parent', false, false],
+  ]) {
+    const { pins, items } = setup(t, [source('one', { kind, root_id, moved })]);
+    const doc = pins.doc;
+    doc.body = doc.byId('body');
+    const writes = [];
+    pins.send = async (target, args) => {
+      writes.push([target.message_id, args.kind, args.pinned]);
+      if (!args.pinned) items.delete(target.message_id);
+      return { status: 'committed', result: { changed: true } };
+    };
+    await pins.start();
+    await pins.unpin([...pins.rows.values()][0]);
+    const undo = doc.body.querySelector('.kept-dossier-toast')?.querySelector('button');
+    assert.equal(Boolean(undo), eligible, JSON.stringify({ kind, root_id, moved }));
+    if (eligible) {
+      await undo.onclick();
+      assert.deepEqual(writes, [['one', kind, false], ['one', kind, true]]);
+    }
+  }
 });

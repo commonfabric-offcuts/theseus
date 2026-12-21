@@ -123,15 +123,15 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 @media(prefers-color-scheme:light){
   :root[data-look=paper] :is(.ol-footer-glyphs,.ol-conversation-control){--ol-glyph-rest:color-mix(in srgb,var(--ink) 68%,var(--paper))}
 }
-.ol-topics .ol-footer-control{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:.15rem;
+:is(.ol-topics,.archive-shelf) .ol-footer-control{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:.15rem;
   min-width:30px;min-height:30px;padding:0 .3rem;border:0;border-radius:.4rem;background:transparent;
   color:var(--ol-glyph-rest);text-decoration:none;font:inherit}
-.ol-topics .ol-footer-control[hidden],.ol-footer-count[hidden]{display:none}
+:is(.ol-topics,.archive-shelf) .ol-footer-control[hidden],.ol-footer-count[hidden]{display:none}
 .ol-footer-control>.glyph{width:17px;height:17px;flex:none}
-.ol-topics .ol-footer-control:is(:focus-visible:not([data-pointer-focus]),[aria-expanded=true]){color:var(--ink)}
-.ol-topics .ol-footer-control[data-pointer-focus]:focus{outline:none}
-@media(hover:hover){.ol-topics .ol-footer-control:hover{color:var(--ink)}}
-.ol-topics .ol-footer-control[aria-expanded=true]{background:var(--row-current)}
+:is(.ol-topics,.archive-shelf) .ol-footer-control:is(:focus-visible:not([data-pointer-focus]),[aria-expanded=true]){color:var(--ink)}
+:is(.ol-topics,.archive-shelf) .ol-footer-control[data-pointer-focus]:focus{outline:none}
+@media(hover:hover){:is(.ol-topics,.archive-shelf) .ol-footer-control:hover{color:var(--ink)}}
+:is(.ol-topics,.archive-shelf) .ol-footer-control[aria-expanded=true]{background:var(--row-current)}
 .ol-footer-count{font-size:.75rem;line-height:1}
 .ol-topic-foot>.topic-group:not([open]){display:none}
 .ol-conversation-control{display:inline-flex;align-items:center;justify-content:center;min-width:30px;min-height:2.75rem;
@@ -145,7 +145,7 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
   background:var(--highlight);color:var(--highlight-ink);font-size:.63rem;font-weight:700;line-height:.9rem;text-align:center;font-variant-numeric:tabular-nums}
 .outline[data-only=new] .ol-footer-control:not([data-fresh]){display:none}
 @media(max-width:760px),(pointer:coarse){
-  .ol-topics .ol-footer-control{min-width:44px;min-height:44px}
+  :is(.ol-topics,.archive-shelf) .ol-footer-control{min-width:44px;min-height:44px}
   .ol-footer-control>.glyph{width:20px;height:20px}
   .ol-conversation-control{min-width:44px;min-height:44px}
   .ol-conversation-control>.glyph{width:20px;height:20px}
@@ -184,7 +184,11 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 .ol-topics .nav-item[data-folder-alias] .topic-rail-title{color:var(--muted);font-style:italic}
 .ol-alias-arrow{color:var(--accent);font-size:.85em;font-style:normal}
 .outline[data-only=new] .ol-folder:not([data-folder-fresh]):has(>.ol-folder-body[hidden]){display:none}
-.outline[data-only=waiting] .ol-folder:not([data-folder-waiting])>.ol-folder-name[aria-expanded=false]:not([aria-selected=true]){opacity:.55}
+.outline[data-only=waiting] .ol-folder:not([data-folder-waiting])>.ol-folder-name[aria-expanded=false]:not([aria-selected=true]){
+  :root:not([data-look=paper]) &{opacity:.55}
+  /* Use Paper's dim ink once, even when the folder was already dimmed. */
+  :root[data-look=paper] &:not(:hover){--muted:var(--dim-ink)}
+}
 @media(max-width:760px),(pointer:coarse){.ol-folder-name{min-height:44px}}
 @media(max-width:760px){.ol-topics .topic-list .ol-folder-name{width:100%;max-width:none}}
 /* Where drawn, creation icons show with the pointer, keys or touch. */
@@ -268,9 +272,13 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .ol-own[data-rail-folded] .ol-core-more,
 .ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers,.ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers+.ol-dossiers,
 .ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers+.ol-dossiers+.ol-dossiers{display:none!important}
+#outline[data-single] .ol-topics button:is(.ol-core-more,.ol-folder-more):not([hidden]),
 .ol-topics button.ol-topic-more{display:flex;align-items:center;width:100%;min-height:28px;height:28px;margin:.1rem 0;padding:0 .65rem 0 calc(.65rem + 1px);border:0;border-radius:.5rem;background:transparent;color:var(--muted);font-size:12.5px;font-weight:400;line-height:1.2;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-tap-highlight-color:transparent}
+#outline[data-single] .ol-topics button:is(.ol-core-more,.ol-folder-more):not([hidden]):hover,
 .ol-topics button.ol-topic-more:hover{background:var(--rail-hover,var(--row-hover));color:var(--ink)}
-@media(prefers-color-scheme:light){:root[data-look=paper] .ol-topics button.ol-topic-more:not(:hover){color:#535b61}}
+@media(prefers-color-scheme:light){:root[data-look=paper] #outline[data-single] .ol-topics button:is(.ol-core-more,.ol-folder-more):not([hidden]):not(:hover),
+:root[data-look=paper] .ol-topics button.ol-topic-more:not(:hover){color:#535b61}}
+@media(max-width:760px),(pointer:coarse){#outline[data-single] .ol-topics button:is(.ol-core-more,.ol-folder-more):not([hidden]){min-height:44px;height:44px}}
 @media(max-width:760px),(pointer:coarse){.ol-topics button.ol-topic-more{min-height:44px;height:44px}}
 /* Only New hides rows. Waiting keeps the rail's shape with 973's dim paint. */
 .outline[data-only=new] .ol-topics :is(.topic-list,#topics) a.nav-item:not(:has(.unread-count)),
@@ -414,7 +422,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
   #things :is(button[data-open-dossier],.archive-shelf-row .shelf-dossier,
     a.ol-page[data-page-id],a[data-rail-image],a[data-rail-file],a[data-outcome-link]){-webkit-touch-callout:none}
   .rail.open .ol-topics .topic-list a.nav-item{color:var(--ink)}
-  [data-rails] .things{inset:auto 0 0 0;max-height:82dvh;border-top:1px solid var(--line);border-radius:1rem 1rem 0 0;padding-bottom:max(1rem,env(safe-area-inset-bottom));transform:translateY(100%)}
+  [data-rails] .things{inset:auto 0 0 0;min-height:82dvh;max-height:82dvh;border-top:1px solid var(--line);border-radius:1rem 1rem 0 0;padding-bottom:max(1rem,env(safe-area-inset-bottom));transform:translateY(100%)}
   [data-rails][data-things-open] .things{transform:none;transition:transform .16s ease-out}
   /* "☰ Outcomes" carries the total and the light; the line under the header says what is new elsewhere. */
   [data-rails] #rail-open .unread-count[hidden],[data-rails] #rail-open .outcome-light[hidden],[data-rails] #things-open .unread-count[hidden]{display:none}
@@ -846,15 +854,24 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 #rail .ol-selection-bar .ol-folder-rename.rail-line { margin:0 }
 
 #rail #outline [data-folder-drop=inside] {
+  --ink:#f5fffc;
+  --muted:#b7dcd5;
+  --dim-ink:var(--muted);
+  --highlight-ink:var(--ink);
   background:#164b48;
   box-shadow:inset 0 0 0 1px var(--accent);
   border-radius:.3rem;
-  color:#f5fffc;
+  color:var(--ink);
 }
 .ol-topic-drag-tag,.ol-topic-drag-ghost { position:fixed;pointer-events:none;z-index:80 }
 .ol-topic-drop-line { position:fixed;pointer-events:none;z-index:79;block-size:2px;background:var(--accent) }
 .ol-topic-drag-ghost { inset:0 auto auto 0;inline-size:1px;block-size:1px }
 .ol-topic-drag-tag {
+  display:flex;
+  box-sizing:border-box;
+  width:max-content;
+  max-width:min(22rem,calc(100vw - 16px));
+  white-space:nowrap;
   padding:.25rem .5rem;
   border:1px solid var(--line);
   border-radius:.4rem;
@@ -862,7 +879,9 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
   color:var(--ink);
   font-size:.78rem;
 }
-.ol-topic-drag-tag span { margin-inline-start:.45rem;color:var(--accent) }
+.ol-topic-drag-tag[hidden] { display:none }
+.ol-topic-drag-tag span:first-child { overflow:hidden;text-overflow:ellipsis }
+.ol-topic-drag-tag span+span { flex:none;margin-inline-start:.45rem;color:var(--accent) }
 .message-menu-list[aria-label="Move folder to"] {
   width:min(20rem,calc(100vw - 16px));
   max-height:calc(100dvh - 16px);
@@ -954,4 +973,135 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   position:absolute;inset:100% 0 auto 0;padding:.3rem .4rem;
   border:1px solid var(--line);border-radius:.35rem;background:var(--panel);
   color:var(--alert);font-size:.75rem;font-weight:400;overflow-wrap:anywhere
+}
+
+/* One outcome at a time. Keep the sums and heading in their usual order,
+   then give the two scrollports the rest of the first screen. Keys and
+   the account/preferences foot follow in the rail's normal scroll. */
+#outline[data-single]:not([hidden]){
+  --ol-strip-width:40px;--ol-screen:max(9rem,calc(100dvh - var(--ol-top,11rem)));
+  display:grid;grid-template-columns:var(--ol-strip-width) minmax(0,1fr)
+}
+#outline[data-single]>*{grid-column:1/-1;min-width:0}
+#outline[data-single]>.ol-list{grid-column:2;height:var(--ol-screen);margin-left:.25rem}
+#outline[data-single]>.ol-list[data-stacked]{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#outline[data-single]>.ol-list:not([data-stacked])>.ol-outcome[data-open]{height:100%;display:flex;flex-direction:column;margin:0}
+#outline[data-single] .ol-outcome[data-open]>*{flex:none}
+#outline[data-single]>.ol-list:not([data-stacked])>.ol-outcome[data-open]>.ol-topics{
+  flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-top:.25rem;margin-bottom:0
+}
+#outline[data-single]>.ol-list:not([data-stacked]) .ol-topics[data-scrolled]{
+  -webkit-mask-image:linear-gradient(transparent,#000 .5rem);mask-image:linear-gradient(transparent,#000 .5rem)
+}
+#outline[data-single] .ol-title{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#outline[data-single] .ol-disclosure:disabled{cursor:default;background:transparent;color:var(--muted);opacity:1}
+#outline[data-single]>.ol-strip{
+  grid-column:1;width:var(--ol-strip-width);height:var(--ol-screen);margin-left:-.2rem;
+  display:flex;flex-direction:column;align-items:center;gap:.7rem;padding:.45rem 0;
+  overflow-y:auto;scrollbar-width:none;scroll-padding-block:.45rem
+}
+.ol-strip::-webkit-scrollbar{display:none}
+#rail .ol-strip>.ol-tile{
+  position:relative;display:grid;place-items:center;flex:none;width:28px;height:28px;min-width:0;min-height:0;
+  padding:0;border:0;background:transparent;color:var(--ink);cursor:pointer;
+  font:inherit;font-size:.72rem;font-weight:650;letter-spacing:.06em;line-height:1;border-radius:50%;
+  -webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:pan-y
+}
+.ol-tile>span{
+  position:relative;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;
+  background:color-mix(in srgb,var(--ink) 13%,var(--paper))
+}
+.ol-tile[data-three]>span{font-size:.68rem;letter-spacing:0}
+.ol-tile[data-color]>span{background:color-mix(in srgb,var(--outcome-color) 18%,var(--paper));color:color-mix(in srgb,var(--outcome-color) 80%,var(--ink))}
+:root[data-look=paper] .ol-tile[data-color]>span{color:color-mix(in srgb,var(--outcome-color) 55%,var(--ink))}
+.ol-tile:is(:hover,:focus-visible)>span{box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 40%,transparent)}
+.ol-tile[aria-pressed=true]>span{box-shadow:0 0 0 2px var(--ink)}
+#outline .ol-tile[data-dimmed=true]>span{
+  background:color-mix(in srgb,var(--ink) 5%,var(--paper));
+  color:color-mix(in srgb,var(--ink) 42%,var(--paper));font-weight:500
+}
+#rail .ol-strip>.ol-tile[data-dragging]{cursor:grabbing;opacity:.55}
+.ol-tile[data-drop]::before{
+  content:"";position:absolute;left:0;right:0;height:2px;border-radius:2px;
+  background:var(--ink);pointer-events:none
+}
+.ol-tile[data-drop=before]::before{top:-.35rem}
+.ol-tile[data-drop=after]::before{bottom:-.35rem}
+.ol-tile[data-dot]>span::after{
+  content:"";position:absolute;top:-2px;right:-3px;width:7px;height:7px;border-radius:50%;
+  box-shadow:0 0 0 2px var(--paper);background:var(--muted)
+}
+.ol-tile[data-dot=waiting]>span::after{background:var(--highlight,#e2b45f)}
+:root[data-look=paper] .ol-tile[data-dot=new]>span::after{background:color-mix(in srgb,var(--muted) 50%,var(--ink))}
+:root[data-look=paper] .ol-tile[data-dot=waiting]>span::after{box-sizing:border-box;border:1.5px solid #222a30;width:8px;height:8px}
+.ol-strip-tip{
+  position:fixed;z-index:30;pointer-events:none;width:max-content;max-width:12.5rem;padding:.3rem .55rem;
+  border:1px solid var(--line);border-radius:.45rem;background:var(--panel,var(--paper));color:var(--ink);
+  font-size:.78rem;font-weight:600;line-height:1.3;overflow-wrap:anywhere;box-shadow:0 4px 16px rgb(0 0 0 / .25)
+}
+@media(max-width:760px),(pointer:coarse){
+  #outline[data-single]:not([hidden]){--ol-strip-width:52px}
+  #outline[data-single]>.ol-strip{gap:.35rem}
+  #rail .ol-strip>.ol-tile{width:44px;height:44px}
+  .ol-tile[data-drop=before]::before{top:-.2rem}
+  .ol-tile[data-drop=after]::before{bottom:-.2rem}
+}
+
+/* The phone drawer scrolls as one tree. Keep the rail-wide wait button
+   above both columns and below the fixed Close control. */
+@media(max-width:760px),(pointer:coarse){
+  #rail:not(.open) :is(.ol-for-you,.ol-strip>.ol-plus){display:none}
+  #rail.open:has(.ol-for-you){scroll-padding-top:calc(var(--drawer-top,.8rem) + var(--ol-for-you-height,60px) + .25rem)}
+  #rail .ol-for-you{
+    position:sticky;top:0;z-index:3;display:grid;grid-template-columns:22px minmax(0,1fr) auto;
+    align-items:center;column-gap:.55rem;row-gap:.1rem;width:100%;min-height:60px;
+    margin:.1rem 0 .55rem;padding:.5rem .55rem;border:0;border-radius:.65rem;
+    background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent
+  }
+  #rail .ol-for-you[data-clear-close]{padding-right:calc(44px + .55rem)}
+  #rail .ol-for-you[data-stuck]{
+    border-radius:0;
+    box-shadow:0 1px 0 var(--line),0 6px 12px -8px rgb(0 0 0 / .35)
+  }
+  #rail .ol-for-you[data-stuck]::before{
+    content:"";position:absolute;z-index:-1;inset:calc(-1 * var(--drawer-top,.8rem) - 1px) calc(-1 * var(--close-right,var(--drawer-right,1rem))) 0 calc(-1 * max(var(--drawer-left,1rem),env(safe-area-inset-left)));
+    background:var(--rail-surface,var(--paper));box-shadow:0 1px 0 var(--line)
+  }
+  #rail .ol-for-you:is(:hover,:focus-visible)::after{
+    content:"";position:absolute;z-index:-1;inset:0;border-radius:inherit;background:var(--rail-hover,var(--row-hover))
+  }
+  #rail .ol-for-you:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+  .ol-for-you-mark{
+    grid-row:1/span 2;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;
+    background:#e2b45f;color:#1b1404;font-size:14px;font-weight:700;line-height:1
+  }
+  .ol-for-you-label{font-size:.9375rem;font-weight:650}
+  .ol-for-you-count{
+    min-width:1.5rem;padding:0 .45rem;border-radius:999px;text-align:center;
+    color:var(--highlight-text);background:var(--highlight-soft);
+    font-size:.8125rem;line-height:1.45rem;font-weight:700;font-variant-numeric:tabular-nums
+  }
+  :root[data-look=black] .ol-for-you-count{color:#f0cf8e}
+  .ol-for-you-preview{grid-column:2/-1;color:var(--muted);font-size:.8125rem;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .ol-for-you[data-empty] .ol-for-you-mark{grid-row:1;background:color-mix(in srgb,var(--muted) 35%,transparent);color:var(--ink)}
+  .ol-for-you[data-empty] .ol-for-you-label{grid-column:2/-1;font-weight:600}
+  .ol-for-you[data-empty] .ol-for-you-label::after{content:" · Nothing needs you";color:var(--muted);font-weight:400}
+  .ol-for-you[data-empty] :is(.ol-for-you-count,.ol-for-you-preview){display:none}
+
+  .rail.open #outline[data-single]:has(>.ol-for-you){
+    &>.ol-list,&>.ol-list[data-stacked]{height:auto;overflow:visible}
+    &>.ol-list:not([data-stacked])>.ol-outcome[data-open]{height:auto;display:block}
+    &>.ol-list:not([data-stacked])>.ol-outcome[data-open]>.ol-topics{overflow:visible;mask-image:none;-webkit-mask-image:none}
+    &>.ol-strip{
+      position:sticky;top:calc(var(--ol-for-you-height,60px) + .25rem);z-index:2;align-self:start;
+      height:auto;max-height:calc(100dvh - var(--drawer-top,.8rem) - var(--ol-for-you-height,60px) - .5rem);
+      margin-bottom:2.5rem
+    }
+  }
+  .rail.open #outline:has(>.ol-for-you:not([data-stuck]))>.ol-strip{overflow-y:hidden}
+  #rail .ol-strip>.ol-plus>span{
+    background:transparent;box-shadow:none;outline:1.5px dashed color-mix(in srgb,var(--muted) 70%,transparent);
+    outline-offset:-1.5px;color:var(--muted);font-size:1.05rem;font-weight:500
+  }
+  #rail .ol-strip>.ol-plus:is(:hover,:focus-visible)>span{outline-color:var(--ink);color:var(--ink)}
 }
