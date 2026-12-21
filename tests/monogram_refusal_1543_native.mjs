@@ -1,4 +1,5 @@
-// Run this file from either checkout. --before requires the old mismatch.
+// --before requires the mismatch on the original base. With --overlap,
+// compare to the first repair, which already reopened the queued drawer.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -8,11 +9,14 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [output, engine = 'chromium'] = process.argv.slice(2);
 const before = process.argv.includes('--before');
+// In overlap mode, queue another plain press in Black and try to
+// deselect the only visible outcome in Paper, before the build answers.
+const overlap = process.argv.includes('--overlap');
 const { [engine]: type } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['outline-rail.mjs', 'soft-monograms.mjs', 'rails.mjs', 'in-place-navigation.mjs', 'rail-drawer.mjs', 'cover-ask.mjs']);
 await mkdir(output, { recursive: true });
 const browser = await type.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-const report = { engine, version: browser.version(), before, cases: [] };
+const report = { engine, version: browser.version(), before, overlap, cases: [] };
 
 async function run(width, look) {
   const phone = width === 390, key = width + '-' + look;
@@ -24,7 +28,7 @@ async function run(width, look) {
   page.on('pageerror', e => log.errors.push(e.message));
   const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/outcome_balloon_1239.py']);
   const { control, exit, errors } = fixtureControl(child);
-  const release = Promise.withResolvers();
+  const release = Promise.withResolvers(), first = Promise.withResolvers();
   const state = () => page.evaluate(() => {
     const key = Object.keys(localStorage).find(k => k.startsWith('aim-next.monograms.'));
     return {
@@ -64,14 +68,31 @@ async function run(width, look) {
 
     // The real move must have closed the drawer and selected the new tree
     // before any writing becomes unsafe. Let the real build check finish last.
+    const queued = overlap && look === 'black';
+    let reads = 0;
     await page.route('**/api/build', async route => {
-      await release.promise;
+      reads++;
+      await (queued && reads === 1 ? first : release).promise;
       await route.continue();
-    }, { times: 1 });
+    }, { times: queued ? 2 : 1 });
     await Promise.all([page.waitForRequest('**/api/build'), move()]);
     await page.locator('.ol-tile[data-workspace-id=short][aria-pressed=true]').waitFor({ state: 'attached' });
     log.pending = await state();
     assert.deepEqual(log.pending, { url, open: false, ready: false, saved: ['short'], selected: ['short'] });
+    if (overlap) {
+      if (phone) await page.locator('#rail-open').tap();
+      if (queued) {
+        await move();
+        const next = page.waitForRequest('**/api/build');
+        first.resolve();
+        await next;
+      } else {
+        await tile('short').click({ modifiers: ['Meta'] });
+        if (phone) await page.locator('#rail-close').tap();
+      }
+      log.afterPress = await state();
+      assert.deepEqual(log.afterPress, log.pending);
+    }
     await page.evaluate(() => {
       const put = IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put = function (row, ...args) {
@@ -92,11 +113,13 @@ async function run(width, look) {
     const notice = page.locator('#topic-navigation-status').filter({ hasText: 'Keep this page open' });
     await notice.waitFor({ state: 'attached' });
     await ready.waitFor();
+    log.reads = reads;
+    assert.equal(reads, queued ? 2 : 1);
     await shot('refused');
     log.refused = await state();
-    assert.deepEqual(log.refused, before ? { ...log.pending, ready: true } : log.initial);
+    assert.deepEqual(log.refused, before ? { ...log.pending, ready: true, open: queued && phone } : log.initial);
     assert.equal(await ask.inputValue(), words);
-    if (!before && phone) {
+    if (log.refused.open) {
       assert.equal(await page.locator('#main').evaluate(el => el.inert), true);
       assert.equal(await page.locator('#rail-open').getAttribute('aria-expanded'), 'true');
       assert.ok(await page.locator('#rail.open :focus').count());
@@ -119,6 +142,7 @@ async function run(width, look) {
     await shot('failure').catch(() => {});
     throw e;
   } finally {
+    first.resolve();
     release.resolve();
     await page.close();
     child.stdin.end();
