@@ -228,8 +228,8 @@ class FoldThroughCase(StackCase):
         names["folded"] = self.post("Folded already", reply_to=names["root"])
         names["elsewhere"] = self.post("A message in another dossier")
         names["joined"] = self.post("A stack joined to the dossier")
-        names["named"] = self.post("The swiped message", reply_to=names["r2"])
-        names["after"] = self.post("After it", reply_to=names["root"])
+        names["named"] = self.post("The swiped message", reply_to=names["r2"], no_exchange="Swipe target")
+        names["after"] = self.post("After it", reply_to=names["root"], no_exchange="Swipe boundary")
         self.committed(self.join(names["joined"], names["root"]))
         self.committed(self.star(names["starred"]))
         self.committed(self.fold(names["folded"]))
@@ -298,7 +298,7 @@ class FoldThroughCase(StackCase):
     def test_it_folds_nothing_the_reader_cannot_see(self):
         names = self.dossier()
         hidden = self.post("Between us", actor="owner", addressees=["agent-a"], whisper=True, reply_to=names["r2"])
-        last = self.post("After the whisper", reply_to=names["r2"])
+        last = self.post("After the whisper", reply_to=names["r2"], no_exchange="Public fold boundary")
         result = self.committed(self.through(last, actor="agent-b"))
         self.assertEqual([each["message_id"] for each in result["folds"]],
                          [names[name] for name in ("root", "r1", "r2", "starred", "folded", "joined", "named", "after")] + [last],

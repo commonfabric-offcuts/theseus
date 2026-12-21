@@ -185,7 +185,7 @@ class StarredUnread1163(StackCase):
         root = self.post("A reader's dossier", actor=reader)
         parent = self.post("First reply", reply_to=root)
         for index in range(24):
-            self.post("A nested reply %d" % index, actor="agent-b", reply_to=parent)
+            self.post("A nested reply %d" % index, actor="agent-b", reply_to=parent, exchange="Tree care")
         other = self.post("An unrelated dossier")
         self.committed(self.star(root, actor=reader))
         self.committed(self.star(other, actor=reader))

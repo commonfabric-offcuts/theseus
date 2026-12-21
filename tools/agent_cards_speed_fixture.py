@@ -128,6 +128,7 @@ def serve(checkout, recipe, root):
         kind = "message.post" if posting else "message.thumb"
         target = {"topic_id": work["topic_id"]} if posting else {"message_id": fixture["resident"]}
         args = {"body": "Concurrent benchmark post %d" % sent, "reply_to": work["id"], "addressees": [],
+                "exchange": "Team activity",
                 "reply_without_quote": "The synthetic writer is exercising Team activity under load"}
         expected = {"authority": authority}
         if not posting:
