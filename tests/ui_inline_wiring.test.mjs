@@ -235,8 +235,18 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     addEventListener(name, fn, options) { events.push(['document-handler', name, fn, options]); },
     removeEventListener(name, fn) { const at = events.findIndex(([kind, n, f]) => kind === 'document-handler' && n === name && f === fn); if (at >= 0) events.splice(at, 1); },
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
-    get defaultView() { return { ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
+    get defaultView() { return { navigator: { platform: 'MacIntel' }, ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
   }));
+  // Mount the actual Settings initializer against the parts of index.html
+  // it binds at startup. This fixture's default selector list is the inline
+  // composer, whose buttons must stay outside the dialog.
+  get('settings-open').append(document.createElement('kbd'));
+  const settings = get('settings-dialog');
+  const appearance = document.createElement('button');
+  appearance.dataset.section = 'Appearance';
+  settings.append(document.createElement('input'), appearance, get('health-link'), get('notify'));
+  get('notify').previousElementSibling = document.createElement('b');
+  settings.querySelectorAll = selector => selector === '[data-section]' ? [appearance] : [];
   const phoneForYou = get('phone-for-you');
   phoneForYou.hidden = true;
   phoneForYou.append(...Array.from({ length: 3 }, () => document.createElement('span')));
@@ -1740,11 +1750,14 @@ test('preparing a reply again keeps its confirmation through busy destination re
     assert.equal(options.replyArchiveConfirmed, false);
     throw rawBusy;
   } });
+  const recipient = 'p-' + '3'.repeat(32);
+  f.views.participants = [{ actor_id: recipient, kind: 'human', name: 'Sam' }];
   await f.runObservation(`showCorrection(registry.inline.editors.reply, {
     sourceRef: registry.inline.editors.reply.sourceRef, topicId: topic.id,
-    snapshot: { body: 'Earlier reply', attachments: [] }
+    snapshot: { body: 'Earlier reply', attachments: [], addressees: ['${recipient}'] }
   }, $('review-versions'), registry.inline)`);
   const controls = f.get('review-content').children;
+  assert.match(controls[0].querySelector('p').textContent, /Addressed to Sam ·/);
   const prepare = controls.find(node => node.textContent === 'Prepare this reply again');
   const acknowledgement = controls.find(node => node.tagName === 'LABEL').children[0];
   assert.equal(prepare.disabled, true);
@@ -3482,6 +3495,7 @@ test('a message between others is one quiet line that opens and folds its card; 
   const f = fixture();
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
   await f.initialize();
+  f.views.participants = ['aim-core', 'aim-ux', 'warp'].map(actor_id => ({ actor_id, name: actor_id, kind: 'agent' }));
   const me = f.bootstrap.actor, say = (id, seq, more) => f.views.messages.set(id, { id, seq, author_id: 'aim-core', author_kind: 'agent', body: 'Body', topic_id: 't1', addressees: [], ...more });
   say('m1', 1, { addressees: ['aim-ux', 'warp'], body: '\n  the wake check fails on\nthe second line' });
   say('m2', 2, { addressees: [me] });
@@ -3506,6 +3520,32 @@ test('a message between others is one quiet line that opens and folds its card; 
   assert.equal(f.observers[0].targets.includes(fold), true, 'the fold is what is seen on screen');
   f.paintViews('messages');
   assert.equal(entries(f.get('messages')).filter(child => child.dataset.id === 'm1').length, 1, 'a repaint keeps one fold');
+});
+
+test('a late team and directory update rename both sides of an existing fold in place', async () => {
+  const f = fixture();
+  pickerApi(f);
+  Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
+  await f.initialize(); await drain();
+  const author = 'p-' + '1'.repeat(32), recipient = 'p-' + '2'.repeat(32);
+  f.views.messages.set('m1', { id: 'm1', seq: 1, author_id: author, author_kind: 'human',
+    body: 'See you soon.', topic_id: 't1', addressees: [recipient] });
+  f.paintViews('messages');
+  const entry = entryIn(f, 'm1'), [line, card] = entry.children;
+  const text = node => typeof node === 'string' ? node : node.textContent || node.children.map(text).join('');
+  assert.equal(text(line), 'Person to Person: See you soon.');
+  line.onclick();
+  f.pickers.members.push({ actor_id: author, kind: 'human', name: 'Lee', enabled: true },
+    { actor_id: recipient, kind: 'human', name: 'Sam', enabled: true });
+  await f.runObservation('refreshMembers()');
+  assert.equal(text(line), 'Lee to Sam: See you soon.');
+  for (const name of ['Alex', 'Jo']) {
+    f.pickers.actors = [{ id: author, kind: 'human', name: 'Leslie' }, { id: recipient, kind: 'human', name }];
+    await f.runObservation('refreshDirectory(true)');
+    assert.equal(text(line), 'Leslie to ' + name + ': See you soon.');
+    assert.equal(entryIn(f, 'm1'), entry);
+    assert.equal(card.hidden, false);
+  }
 });
 
 // Core settles a message between others only for a person; for an agent it is
@@ -4438,10 +4478,15 @@ test('the version review closes on a press outside it, as Keep both for now does
   f.registry.recoveryCandidates = async (editor, options, shown) => { const page = { items: [], nextCursor: null }; shown(page, false); return page; };
   await f.showVersions(f.editor, f.get('opener'), f.p);
   assert.equal(review.open, true);
-  const listened = f.events.find(e => e[0] === 'window-handler' && e[1] === 'pointerdown');
-  assert.ok(listened, 'the page listens for a press outside the version review');
-  const [, , down] = listened;
-  const press = (x, y) => { const event = { target: review, clientX: x, clientY: y, button: 0, isPrimary: true }; down(event); review.handlers.click(event); };
+  // Settings and version review both listen on the window. Dispatch
+  // to all listeners as the browser does, regardless of mount order.
+  const listeners = f.events.filter(e => e[0] === 'window-handler' && e[1] === 'pointerdown');
+  assert.ok(listeners.length, 'the page listens for a press outside the version review');
+  const press = (x, y) => {
+    const event = { target: review, clientX: x, clientY: y, button: 0, isPrimary: true };
+    for (const [, , down] of listeners) down(event);
+    review.handlers.click(event);
+  };
   press(700, 400);
   assert.equal(review.open, true, 'a press inside keeps it open');
   press(50, 400);
@@ -6550,18 +6595,18 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('890 Build2
     } finally { f.runObservation('messageEdit?.writing.close()'); }
   }
 });
-test('890 Build2 a late outcome_light answer removes the stale pencil when its shared Edit recheck refuses', async () => {
+test('890 Build2 a late outcome_light answer blocks Edit when its shared recheck refuses', async () => {
   const light = defer();
   const x = await editClick890({ beforeInitialize(f) {
     const read = f.api.view; f.api.view = (name, args, options) => name === 'outcome_light' ? light.promise : read(name, args, options);
   } }), { f } = x, menu = f.runObservation('menu');
   try {
-    menu.lit = x.card; menu.paintBar(); assert.equal(menu.buttons.edit.hidden, false);
+    menu.lit = x.card; menu.paintBar(); assert.ok(menu.editChoice(x.item, x.card));
     light.resolve({ instance_id: 'fixture', lead: { kind: 'reached' } }); await settle();
     assert.equal(f.runObservation('outcomeReached'), true, 'actual background read changed shared rights');
-    assert.equal(menu.buttons.edit.hidden, false, 'no background repaint: this is the stale control');
-    await menu.buttons.edit.onclick(); await settle();
-    assert.equal(x.edits.length, 0); assert.equal(menu.buttons.edit.hidden, true, 'the rejected stale press repaints the bar');
+    await menu.act('edit'); await settle();
+    assert.equal(x.edits.length, 0); assert.equal(x.cardEdits.length, 0);
+    assert.ok(!menu.editChoice(x.item, x.card));
   } finally { light.resolve({ instance_id: 'fixture' }); }
 });
 
@@ -7103,7 +7148,8 @@ for (const kind of ['note-card']) test(`894 ${kind} sends only memory.create and
   assert.deepEqual(Object.keys(request.args).sort(), ['attachments', 'body', 'references', 'title']);
   assert.equal(f.editor.draft.body, ''); assert.deepEqual(f.saved, ['']); assert.equal(f.sheet.open, false);
   assert.equal(f.opened.length, 1); assert.equal(f.opened[0].id, request.target.item_id);
-  assert.equal(f.opened[0].options.mode, kind === 'note-card' ? 'cards' : 'text'); assert.equal(f.opened[0].options.beside, true);
+  assert.equal(f.opened[0].options.mode, undefined); assert.equal(f.opened[0].options.write, 'first');
+  assert.equal(f.opened[0].options.beside, true);
 });
 
 for (const kind of ['note-card']) test(`894 empty ${kind} starts Notebook page`, async () => {
@@ -7111,6 +7157,50 @@ for (const kind of ['note-card']) test(`894 empty ${kind} starts Notebook page`,
   assert.equal(f.get('inline-send').disabled, false);
   await f.inline.send(); assert.equal(f.requests.length, 1); assert.equal(f.requests[0].args.title, 'Notebook page');
   assert.equal(f.requests[0].args.body, kind === 'note-card' ? '## Notebook page\n' : '');
+});
+
+async function commandReturn1507(f) {
+  const { pencilKey } = await import('../web/pencil-keys.mjs');
+  const query = f.document.querySelector;
+  f.document.querySelector = selector =>
+    selector === 'dialog[open]:not(#new-message-sheet):not(.notebook-docked)' ? null : query(selector);
+  const send = f.inline.sendFromPencil.bind(f.inline);
+  let saving;
+  f.inline.sendFromPencil = () => { saving = send(); };
+  const field = f.inline.field;
+  field.focus();
+  assert.equal(pencilKey({
+    key: 'Enter', metaKey: true, target: field, preventDefault() {}, stopPropagation() {},
+  }, f.inline), true);
+  await saving;
+}
+
+test('1507 Command-Return uses the page default and focuses the editor for an untargeted Note', async () => {
+  for (const body of ['Title\nBody', '']) {
+    const f = pencil894();
+    f.inline.callbacks.notebook.start = () => assert.fail('Command-Return must save directly with the naming draft available');
+    f.write(body); f.choose('note-card');
+    await commandReturn1507(f);
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].kind, 'memory.create');
+    assert.equal(f.requests[0].args.title, body ? 'Title' : 'Notebook page');
+    assert.equal(f.opened[0].id, f.requests[0].target.item_id);
+    assert.equal(f.opened[0].options.mode, undefined);
+    assert.equal(f.opened[0].options.write, 'first');
+    assert.equal(f.opened[0].options.card, undefined);
+  }
+});
+test('1507 Command-Return with an existing destination opens the added card in Cards', async () => {
+  const f = pencil894(), added = destinations911(f);
+  f.inline.callbacks.notebook.start = () => assert.fail('Add card must keep its selected destination');
+  f.choose('note-card'); await drain(); target911(f, 'n-older');
+  await commandReturn1507(f);
+  assert.equal(f.requests.length, 0);
+  assert.equal(added.length, 1);
+  assert.equal(f.opened[0].id, 'n-older');
+  assert.equal(f.opened[0].options.mode, 'cards');
+  assert.equal(f.opened[0].options.card, 'c-added');
+  assert.equal(f.opened[0].options.write, undefined);
 });
 
 test('894 Notebook recipient controls stay hidden; 926 image controls remain available', async () => {
@@ -7430,7 +7520,9 @@ test('925 resting composer starts on Message; a press on Note starts a new page 
   await f.get('inline-send').onclick();
   assert.equal(f.requests.length, 1); assert.equal(f.requests[0].kind, 'memory.create');
   assert.equal(f.requests[0].args.body, '## Title\n\nBody\n');
-  assert.equal(f.opened.length, 1); assert.equal(f.opened[0].options.mode, 'cards');
+  // The full-suite comparison uses this case's original name. The new page now uses its default view.
+  assert.equal(f.opened.length, 1); assert.equal(f.opened[0].options.mode, undefined);
+  assert.equal(f.opened[0].options.write, 'first');
   assert.equal(f.editor.draft.body, '');
 });
 
@@ -7816,7 +7908,7 @@ for (const popped of [false, true]) test(`926 Note paste creates the first card 
   assert.equal(cards.length, 2); assert.equal(cards[0].title, 'First card');
   assert.deepEqual(cardImages(cards[0].words).images.map(image => image.id), [media]);
   assert.deepEqual(cardImages(cards[1].words).images, []);
-  assert.equal(f.opened[0].options.mode, 'cards');
+  assert.equal(f.opened[0].options.mode, undefined); assert.equal(f.opened[0].options.write, 'first');
   assert.equal(f.editor.draft.body, ''); assert.deepEqual(f.editor.draft.attachments, []); assert.equal(f.uploads.current().length, 0);
 });
 
@@ -9055,6 +9147,23 @@ function review931() {
   const list = items => f.owners().candidates.set(f.editor.key, { items, nextCursor: null });
   return { f, row, list, needs: () => f.runObservation('needsReview(registry.inline.editors.reply)') };
 }
+test('1458 background discovery is quiet while a separate saved copy or image needs a warning', () => {
+  const { f, list } = review931();
+  const warning = () => f.runObservation('reviewState(registry.inline.editors.reply)').warning;
+  f.editor.recoveryDiscovery = true;
+  f.editor.openingRecovery = 'checking';
+  assert.equal(warning(), '');
+  f.editor.openingRecovery = null;
+  f.editor.imageCopiesNext = 'next';
+  assert.equal(warning(), 'Image recovery needs review');
+  f.editor.imageCopiesNext = null;
+  f.editor.recoveryDiscovery = false;
+  list([{ id: 'elsewhere', active: 1, availability: 'open-in-another-tab' }]);
+  assert.equal(warning(), 'Saved writing needs review');
+  list([]);
+  assert.equal(warning(), '');
+});
+
 test('1044 Check recovery keeps saved text readable after typing or quoting disables adoption', async () => {
   const f = fixture('https://fixture/?topic=t1', { readableUploads: uploadState931.readableUploads, uploadWork: uploadState931.uploadWork });
   const saved = { id: 'alternate1044', stamp: 'saved1044', availability: 'available', snapshot: { format: 1, draft: { ...structuredClone(f.editor.draft), body: 'An alternate saved version to copy by hand' }, submissions: [] } };

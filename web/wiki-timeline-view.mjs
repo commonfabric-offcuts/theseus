@@ -1,3 +1,4 @@
+import { wikiFactControl, wikiFactParts } from './wiki-fact-words.mjs';
 import { PressHold } from './press-hold.mjs';
 
 const dates = {
@@ -66,9 +67,9 @@ export function renderView({ host, view, items, hasMore, today, openFact, addSou
     fact.textContent = item.value ?? item.words;
     fact.onclick = () => openFact(item.fact_id, fact);
     if (preview) row.onclick = event => {
-      if (!event.target.closest('button, a') && doc.getSelection()?.isCollapsed) fact.click();
+      if (!event.target.closest('button, a, .wiki-fact-words') && doc.getSelection()?.isCollapsed) fact.click();
     };
-    event.append(fact);
+    event.append(wikiFactControl(doc, fact, wikiFactParts(doc, fact.textContent), fact.className));
     if (question) {
       const controls = questionControls?.(item);
       if (controls) event.append(controls);

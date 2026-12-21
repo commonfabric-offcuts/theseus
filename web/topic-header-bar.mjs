@@ -73,10 +73,6 @@ function activateLinkTab(event) {
 }
 
 export class TopicHeaderBar {
-  updateKnowledgeHref() {
-    if (this.knowledgeTab && this.knowledgeHref) this.knowledgeTab.href = this.knowledgeHref();
-  }
-
   constructor({ header, title, people, team, reader, feed, agents, knowledge, knowledgeHref, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker = () => {} }) {
     Object.assign(this, { header, title, people, team, reader, feed, agents, knowledge, knowledgeHref, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker });
     this.doc = title.ownerDocument;
@@ -148,7 +144,7 @@ export class TopicHeaderBar {
     this.tabs.append(this.feedTab);
     if (this.knowledge) {
       this.knowledgeTab = this.make('a', 'topic-header-tab', 'Knowledge');
-      this.updateKnowledgeHref();
+      this.knowledgeTab.href = this.knowledgeHref;
       this.knowledgeTab.onkeydown = activateLinkTab;
       this.knowledgeTab.onclick = event => followPlainLink(event, () => this.knowledge(this.knowledgeTab));
       this.knowledgeBadge = this.make('span', 'topic-knowledge-count');

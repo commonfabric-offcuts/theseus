@@ -51,7 +51,7 @@
   .dossier-palette .palette-pair .palette-seg button {min-block-size:2.75rem}
 }
 
-.reader-palette .palette-seg {flex-wrap:wrap}
+.reader-palette .palette-seg, .menu-palette .palette-pin-choices {flex-wrap:wrap}
 .message-menu-list.reader-palette .palette-seg button[aria-pressed=true] {
   color:var(--paper);
   background:var(--ink);

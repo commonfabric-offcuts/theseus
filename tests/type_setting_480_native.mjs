@@ -58,7 +58,7 @@ try {
         const choice = page.getByRole('group', { name: group, exact: true }).getByRole('button', { name, exact: true });
         await (mobile ? choice.tap() : choice.click());
         assert.equal(await choice.getAttribute('aria-pressed'), 'true');
-        if (mobile) await page.locator('#rail-backdrop').tap({ position: { x: width - 10, y: 490 } });
+        if (mobile) await page.locator('#rail-close').tap();
       };
       const cold = async (type, pass) => {
         const timing = page.waitForRequest(request => {
