@@ -223,8 +223,11 @@ export class WikiPageAttachments {
       this.persisted = false;
       this.pending = null;
       this.undo = batch.undo;
-      this.words = batch.undo ? (batch.images.length === 1 ? 'Added to Notes.' : 'Added ' + batch.images.length + ' to Notes.')
-        : 'Addition undone.';
+      const count = batch.images.length;
+      const added = batch.kind === 'photo'
+        ? (count === 1 ? 'Photo added' : count + ' photos added')
+        : (count === 1 ? 'File added' : count + ' files added');
+      this.words = batch.undo ? added + ' ·' : 'Addition undone.';
       if (this.current()) {
         if (batch.kind === 'file') this.frame.documents.expanded = true;
         await this.frame.refresh();

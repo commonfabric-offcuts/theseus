@@ -107,6 +107,7 @@ try {
       await select('file', [file]);
       await button(file.name).waitFor();
       await button(file.name).scrollIntoViewIfNeeded();
+      await docs.getByText('File added ·', { exact: true }).waitFor();
       await capture('file');
       if (!phone) await openAttachment(button(file.name), file.name, false);
       assert.equal((await note()).attachments.at(-1).name, file.name);
@@ -145,6 +146,7 @@ try {
       await page.unroute('**/api/media/upload', intercept);
       assert.equal(requests.length, 2);
       assert.equal(requests[0], requests[1]);
+      await notice.getByText('Photo added ·', { exact: true }).waitFor();
       await capture('five');
       if (!phone) await openAttachment(grid.getByText('Boats.png', { exact: true }), 'Boats.png', true);
       await undo();
@@ -181,6 +183,7 @@ try {
     }
     await openPage('Mira Wang');
     await frame.locator('.wiki-page-avatar img[src]').waitFor();
+    if (!baseline) await button('Add file').waitFor();
     await capture('empty');
     if (!baseline) {
       await press(tab('Photos'));
@@ -188,6 +191,7 @@ try {
       await select('photo', [photo('First visit.png')]);
       await photos(1);
       await grid.locator('.wiki-photo img[src]').first().evaluate(image => image.decode());
+      await frame.getByText('Photo added ·', { exact: true }).waitFor();
       await capture('one');
       await press(button('Fields'));
       await button('Add photo').waitFor({ state: 'detached' });
@@ -236,6 +240,7 @@ try {
       await reader.getByRole('heading', { name: 'West Pier', exact: true }).waitFor();
       await press(reader.getByRole('tab', { name: 'Photos', exact: true }));
       await photosForReader(reader);
+      await reader.locator('.wiki-photo').last().scrollIntoViewIfNeeded();
       await capture('reader');
       checked.reader = true;
     }

@@ -53,7 +53,9 @@ export class WikiPageDocuments {
   }
 
   sync() {
-    this.root.hidden = !this.visible() || (!this.entries.size && !this.frame.attachments?.enabled);
+    // Keep the list out of view until its first response. An empty list
+    // is a place to add a file only once we know it really is empty.
+    this.root.hidden = !this.visible() || (!this.entries.size && !(this.loaded && this.frame.attachments?.enabled));
   }
 
   visible() {
@@ -85,6 +87,7 @@ export class WikiPageDocuments {
       }
       if (!current() || !await frame.canPaintWikiList(this.root, current)) return;
       if (!await this.paint(items, current) || !current()) return;
+      this.loaded = true;
       this.sync();
       this.more.hidden = !cursor;
       putText(this.more, this.expanded ? 'More documents' : 'All ' + result.document_count.toLocaleString() + ' documents ›');
