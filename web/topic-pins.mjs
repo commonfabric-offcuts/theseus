@@ -53,7 +53,7 @@ const topicChanges = new Set(['acts', 'topic', 'dossier_move', 'whisper', 'sourc
 const summaryChanges = new Set([...topicChanges, 'delivery', 'mark', 'edit', 'removal', 'withdrawal',
   'memory', 'workspace', 'file_carriers', 'edit_session']);
 const lostContent = new Set(['whisper', 'removal', 'withdrawal', 'dossier_move']);
-const panelChanges = new Set([...lostContent, ...topicChanges, 'edit', 'message_design', 'question']);
+const panelChanges = new Set([...lostContent, ...topicChanges, 'edit', 'message_design', 'question', 'answered_in']);
 
 export class TopicPins {
   constructor({ host, topicId, bootstrap, read, send, current, nameOf, paintCard, openTopic, openMessage, openPreview = openMessage,

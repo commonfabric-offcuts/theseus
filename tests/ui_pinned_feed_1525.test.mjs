@@ -67,6 +67,23 @@ test('a design or answer change updates the open card without a text revision', 
   assert.deepEqual(dropped, painted.map(p => p.card));
 });
 
+test('a cross-dossier answer refreshes just the matching open pin without a text revision', async t => {
+  const { pins, row, draw, painted, dropped } = await panel(t, 'dossier');
+  const reply = { ...message, id: 'b', seq: 2 };
+  draw(message, reply);
+  row.refreshPanel = false;
+  pins.changed({ resource_kind: 'answered_in', resource_id: 'elsewhere' });
+  assert.equal(row.refreshPanel, false);
+  pins.changed({ resource_kind: 'answered_in', resource_id: reply.id });
+  assert.equal(row.refreshPanel, true);
+  const answered = { ...reply, answered_in: [{ topic_id: 'harbor', message_id: 'c' }] };
+  draw(message, answered);
+  assert.equal(painted.length, 3);
+  assert.equal(painted[2].item, answered);
+  assert.deepEqual(dropped, [painted[1].card]);
+  assert.ok(painted[0].current());
+});
+
 test('dossier replies have independent lifetimes and withdrawn or removed messages never render content', async t => {
   const { pins, draw, painted, dropped, row } = await panel(t, 'dossier');
   const reply = { ...message, id: 'b', seq: 2 };

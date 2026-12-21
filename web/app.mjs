@@ -3609,7 +3609,7 @@ function placeLineAfresh() {
 }
 const messageCards = {
   paintBody(card, item, { adoption, pinCurrent }) {
-    const words = paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: 'feed',
+    const words = paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: pinCurrent ? true : 'feed',
       editableCode: !pinCurrent && mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
       displayRules: displayRules() }));
     // The same design can be visible in the feed, a dossier pin and a message pin.

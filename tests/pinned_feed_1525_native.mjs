@@ -41,7 +41,7 @@ async function sample(control) {
     sender: 'person', whole_topic: true, post_args: { addressees: [agent], intent: 'tell',
       design: { family: 'swiss', face: 'archivo-black', palette: { ground: '#eee2c5', ink: '#281f16', accent: '#823426' },
         crop: 'whole', loudness: 1, seed: 4 } } });
-  await post('table', 'Check the [harbor schedule](' + url + ').\n\n| Tide | Time |\n| --- | --- |\n| High | Noon |\n| Low | 6 PM |',
+  await post('table', 'Check the [harbor schedule](' + url + ').\n\n| Tide | Time |\n| --- | --- |\n| High | Noon |\n| Low | 6 PM |\n\n[`pier`](' + url + ')\n\n```\ncheck tide\n```',
     { whole_topic: true, post_args: tell });
   const text = 'Which pier should we meet at?';
   await post('ask', text, { whole_topic: true, post_args: { ...tell, intent: 'ask',
@@ -49,15 +49,17 @@ async function sample(control) {
       { actor_id: actor, text, options: ['North', 'South'], default: 'North', reason: null },
     ] } } });
   const summary = await control({ method: 'agent_view', actor, name: 'topic_pins', args: { topic_id } });
-  return { origin, ids, order: summary.pins.map(pin => pin.id) };
+  return { origin, ids, control, order: summary.pins.map(pin => pin.id) };
 }
 
-async function exercise(page, row, { origin, ids, order }, width, look, type) {
+async function exercise(page, row, { origin, ids, control, order }, width, look, type) {
   const phone = width === 390;
   page.setDefaultTimeout(9000);
   page.on('pageerror', error => row.errors.push(error.message));
   await page.context().route(url, route => route.fulfill({ contentType: 'text/plain', body: 'Harbor schedule' }));
   await page.addInitScript(([look, type]) => {
+    window.pinCopies = [];
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => window.pinCopies.push(text) } });
     localStorage.setItem('theseus-look', look);
     localStorage.setItem('theseus-type', type === 'regular' ? '' : type);
   }, [look, type]);
@@ -130,9 +132,33 @@ async function exercise(page, row, { origin, ids, order }, width, look, type) {
       await card.locator('.message-preview').waitFor();
       await press(toggle);
       assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      const answer = card.locator('.message-answered-in a');
+      assert.equal(await answer.count(), 0);
+      const result = await control({ method: 'health_answer_link', operation_id: crypto.randomUUID(),
+        post_id: id, answer_id: ids.table });
+      assert.equal(result.status, 'committed', JSON.stringify(result));
+      await answer.waitFor();
+      state.answeredIn = new URL(await answer.getAttribute('href'), origin).searchParams.get('message');
+      assert.equal(state.answeredIn, ids.table);
     }
     if (key === 'table') {
-      if (candidate) assert.match(state.classes, /\bagent-card\b/);
+      if (candidate) {
+        assert.match(state.classes, /\bagent-card\b/);
+        const fence = card.locator('.md-fence .fence-copy');
+        const inline = card.locator('.linked-code-controls .inline-code-copy');
+        assert.deepEqual([await fence.count(), await inline.count()], [1, 1]);
+        for (let i = 0; i < 2; i++) {
+          await press(fence);
+          // The feed and pin both reserve the linked label for navigation on touch.
+          if (phone) assert.equal(await inline.isVisible(), false);
+          else {
+            await card.locator('a .inline-code-linked').hover();
+            await inline.click();
+          }
+        }
+        state.copied = await page.evaluate(() => window.pinCopies);
+        assert.deepEqual(state.copied, phone ? ['check tide', 'check tide'] : ['check tide', 'pier', 'check tide', 'pier']);
+      }
       assert.equal(state.table, 4);
       const link = card.getByRole('link', { name: 'harbor schedule' });
       assert.equal(await link.getAttribute('href'), url);
