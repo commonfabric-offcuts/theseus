@@ -11504,7 +11504,7 @@ async function initialize() {
     here.title = workspace.title;
     // When an outcome ends it leaves the active list. Its provisional row
     // gets the name from this page, including any rename since arrival.
-    if (here.conversation && shell.handles?.workspaceId === workspace.id) shell.handles.workspaceTitle = workspace.title;
+    if (here.conversation && shell.handles && shell.handles.workspaceId === workspace.id) shell.handles.workspaceTitle = workspace.title;
     // A reached, archived or completed outcome's messages are kept to read: none offers Edit. Read in the background; Core
     // refuses an edit there anyway. Archived or completed (item 404), the header says so, with Bring back for its owner.
     const readKept = async () => {
