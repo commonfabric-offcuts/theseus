@@ -17,6 +17,7 @@ class Element {
   constructor(tag) { Object.assign(this, { tagName: tag.toUpperCase(), children: [], handlers: {}, dataset: {}, attributes: {}, textContent: '', className: '', href: '', target: '', rel: '' }); }
   addEventListener(name, fn) { (this.handlers[name] ??= []).push(fn); }
   replaceChildren(...nodes) { for (const node of this.children) node.parentNode = null; this.children = []; this.append(...nodes); }
+  prepend(...nodes) { this.replaceChildren(...nodes, ...this.children); }
   append(...nodes) {
     for (const node of nodes.map(node => typeof node === 'string' ? doc.createTextNode(node) : node)) {
       if (node.parentNode) node.parentNode.children.splice(node.parentNode.children.indexOf(node), 1);

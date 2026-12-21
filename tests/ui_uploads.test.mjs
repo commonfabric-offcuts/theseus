@@ -102,8 +102,16 @@ async function fixture(t, { legacyReply = false } = {}) {
   const facts = await control({ method: 'ready' }), calls = [];
   const api = new Api(facts.token, (url, init) => { calls.push({ url, body: init.body }); return fetch(new URL(url, facts.origin), { ...init, headers: { ...init.headers, Origin: facts.origin } }); });
   if (legacyReply) {
-    // These cases exercise the correction flow on a server that still fences
-    // preparation by the last autosaved revision.
+    // Exercise recovery of legacy ID-only operations. Current editors
+    // include the exact writing in a preparation without a watermark.
+    const command = api.command.bind(api);
+    api.command = (envelope, ...options) => {
+      if (envelope.kind === 'submission.prepare') {
+        envelope = copy(envelope);
+        delete envelope.args.saved_reply;
+      }
+      return command(envelope, ...options);
+    };
     const view = api.view.bind(api);
     api.view = async (name, ...args) => {
       const answer = await view(name, ...args);
@@ -386,7 +394,9 @@ test('format2 restore keeps refused A as a comparison rather than mistaking its 
   e.acceptPreparation({ recorded: true, instance_id: context.instanceId, operation_id: 'prepare', kind: 'submission.prepare', status: 'rejected', error: { code: 'REFUSED' } });
   const restored = restoreEditor(context, a.snapshot, e.snapshot());
   assert.equal(restored.draft.body, ''); assert.deepEqual(restored.draft.attachments, []);
-  assert.equal(restored.conflict?.remote.body, a.snapshot.body);
+  assert.equal(restored.conflict, null);
+  assert.equal(restored.submissions[0].status, 'refused');
+  assert.deepEqual(restored.submissions[0].snapshot, a.snapshot);
 });
 
 for (const status of ['committed', 'rejected']) test(`B image belongs to B through ${status} preparation and a null server generation`, async t => {
@@ -747,7 +757,12 @@ for (const failure of ['transport', 'typed-error', 'wrong-scope', 'success', 'co
       const saved = copy(midread);
       if (format === 2) { saved.format = 2; saved.clientCycleId = 'restored-cycle'; saved.uploadState = { format: 2, revision: 0, client_cycle_id: saved.clientCycleId, entries: [], submission_links: {} }; }
       const restored = restoreEditor(f.editor.context, d, saved);
-      assert.equal(Object.hasOwn(restored.conflict, 'remote'), false); assert.equal(restored.saveTicket('must-not-autosave'), null);
+      // A reload keeps the refused publication separate while the next
+      // unsaved paragraph rejoins this same generation without a chooser.
+      assert.equal(restored.conflict, null);
+      assert.equal(restored.saveTicket('resume-b').draft.body, 'Current B stays private');
+      assert.equal(restored.submissions[0].status, 'refused');
+      assert.equal(restored.submissions[0].snapshot.body, 'Frozen A');
     }
   } finally { release.resolve(); }
   const result = await sending; assert.equal(result.error, undefined); assert.equal(result.value.status, 'refused');

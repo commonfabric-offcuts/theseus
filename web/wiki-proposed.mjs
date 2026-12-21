@@ -1,3 +1,4 @@
+import { wikiFactParts } from './wiki-fact-words.mjs';
 import { attemptOf } from './api.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { routeHref } from './topic-navigation.mjs';
@@ -344,17 +345,20 @@ export class WikiProposed {
     const newPage = fact.page_id == null ? fact.new_page : null;
     const pageName = newPage ? 'New page · ' + newPage.name : fact.page_title || 'No page yet';
     const destination = [pageName, fact.section].filter(Boolean).join(' › ');
-    const words = this.node('span', 'wiki-proposal-words', proposalWords(fact));
+    const words = this.node('span', 'wiki-proposal-words');
+    const text = this.offerPage && fact.kind === 'fact' ? fact.value ?? fact.words : proposalWords(fact);
+    words.append(...wikiFactParts(this.doc, text));
     if (this.offerPage) {
       const page = fact.page_title || fact.new_page?.name || 'No page yet';
       const place = [page, fact.field].filter(Boolean).join(' · ');
-      const value = fact.kind === 'fact' ? fact.value ?? words.textContent : words.textContent;
-      words.textContent = value + (fact.section ? ' → ' + fact.section : '');
+      if (fact.section) words.append(' → ' + fact.section);
       copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', place), ' ', words);
       if (!fact.page_id && fact.new_page) copy.append(this.node('span', 'knowledge-small-caps', ' · new page'));
     } else copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', destination), ' ', words);
     if (fact.answers?.words) {
-      copy.append(this.node('span', 'wiki-proposal-answer', 'Answers: ' + fact.answers.words));
+      const answer = this.node('span', 'wiki-proposal-answer', 'Answers: ');
+      answer.append(...wikiFactParts(this.doc, fact.answers.words));
+      copy.append(answer);
     }
     const evidence = this.node('div', 'wiki-proposal-evidence');
     const why = setAside ? fact.aside_reason : fact.why;
@@ -386,7 +390,7 @@ export class WikiProposed {
       const checkbox = this.node('input');
       checkbox.type = 'checkbox';
       checkbox.value = fact.fact_id;
-      checkbox.setAttribute('aria-label', 'Select ' + fact.words);
+      checkbox.setAttribute('aria-label', 'Select ' + words.textContent);
       checkbox.dataset.proposalFocus = 'select-' + fact.fact_id;
       checkbox.onchange = () => {
         if (checkbox.checked) this.selected.set(fact.fact_id, selection(fact));

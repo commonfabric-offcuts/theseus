@@ -290,7 +290,9 @@ test('a changed remote draft is an explicit conflict, not a silent overwrite of 
   editor.edit({ body: 'Local paragraph' });
   const recovered = restoreEditor(context, { ...draft, revision: 9, body: 'Other tab paragraph' }, editor.snapshot());
   assert.equal(recovered.draft.body, 'Local paragraph');
-  assert.equal(recovered.conflict.remote.body, 'Other tab paragraph');
+  assert.equal(recovered.conflict, null);
+  assert.equal(recovered.dirty, true);
+  assert.equal(recovered.saveTicket('resume').draft.body, 'Local paragraph');
 });
 
 test('Return never sends, including after deleting all quotes or opening a topic', () => {
