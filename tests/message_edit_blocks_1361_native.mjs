@@ -102,7 +102,7 @@ try {
 
       result.phase = 'block toolbar';
       const inlineTools = ['Bold', 'Italic', 'Link', 'Inline code'];
-      const blockTools = ['Bulleted list', 'Numbered list', 'Checklist', 'Quote'];
+      const blockTools = ['Bulleted list', 'Numbered list', 'Checklist', 'Quote', 'Table'];
       assert.deepEqual(await tools.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
         [...inlineTools, 'Undo', 'Redo', ...(candidate ? blockTools : [])]);
       if (!candidate) continue;
