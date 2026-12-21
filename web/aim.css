@@ -1243,6 +1243,15 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .rail:not(.open)>:not(.notice,.page-notices){display:none!important}
 .rail:not(.open)>.notice:not([hidden]),.rail:not(.open) #page-notices>.notice:not([hidden]){margin:.6rem 1rem 0}
 }
+/* Only the topic link owns the ellipsis. Let its pill and focus ring
+   extend into the gutter while keeping the text aligned with the title. */
+#main #workspace-name:has(>.workspace-eyebrow-link){display:flex;min-width:0;overflow:visible;text-indent:0;margin-inline-start:0}
+.workspace-eyebrow-link{display:block;max-width:100%;margin:-.2rem 0 -.2rem -.5rem;padding:.2rem .5rem;
+  overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:999px;color:inherit;text-decoration:none}
+.workspace-eyebrow-link:is(:hover,:focus-visible){background:var(--row-hover);color:var(--ink)}
+@media(max-width:760px),(pointer:coarse){
+  .workspace-eyebrow-link{margin-block:0;padding-block:0;line-height:44px;min-width:44px}
+}
 @media(min-width:761px) and (pointer:coarse){
 .workspace-layout:has(.topic-header[data-topic-header-layout="phone"])>main{grid-column:2}
 .workspace-layout:not(:has(>.rail[hidden])) .topic-header[data-topic-header-layout="phone"] #rail-open{display:inline-flex;align-items:center;flex:none;padding:.3rem .8rem;border-radius:1.4rem;font-size:.85rem;color:var(--accent)}

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { paintWorkspaceName } from '../web/topic-header.mjs';
 import { PeoplePanel } from '../web/people.mjs';
 import { AgentInvite } from '../web/agent-invite.mjs';
 import { OutcomeReferences } from '../web/outcome-references.mjs';
@@ -83,7 +84,7 @@ test('859 outcome Team shares topic header markup and rules without outcome layo
 });
 test('859 outcome id is hidden only there and Topics pencil follows the heading',()=>{
  const css=source('aim.css'),app=source('app.mjs');assert.match(app,/\$\('workspace-name'\)\.hidden=true/);
- assert.match(app,/const eyebrow = \$\('workspace-name'\);\s+eyebrow\.hidden = here\.conversation;\s+eyebrow\.textContent = workspace\?\.title \?\? here\.title/,'ordinary topics keep the outcome eyebrow');
+ assert.match(app,/paintWorkspaceName\(\$\('workspace-name'\), here\.title, here\.conversation, workspace\?\.id, openDestination\)/);
  assert.match(css,/\.selection-page #topic-navigation>\.rail-heading\{[^}]*justify-content:flex-start/);
  assert.match(css,/\.selection-page #topic-navigation>\.rail-heading h2\{[^}]*flex:none/);
 });
@@ -93,4 +94,32 @@ test('859 topic cards use selected siderail colors with distinct hover and focus
  assert.match(css,/\.outcome-topic-title\{[^}]*color:var\(--accent\)/);
  assert.match(css,/\.outcome-topic-card:hover\{[^}]*border-color:var\(--accent\)/);
  assert.match(css,/\.outcome-topic-card:focus-visible\{[^}]*outline:2px solid var\(--focus\)/);
+});
+
+test('1557 topic outcome link keeps its node across renames and is absent for guests and Conversations', () => {
+  const doc = miniDocument(), eyebrow = doc.createElement('p'), calls = [];
+  eyebrow.ownerDocument = doc;
+  const paint = (title, conversation, id) => paintWorkspaceName(eyebrow, title, conversation, id, (...args) => calls.push(args));
+  paint('Research', false);
+  assert.equal(eyebrow.text, 'Research');
+  assert.equal(eyebrow.childElementCount, 0);
+  paint('Research', false, 'w1');
+  const link = eyebrow.querySelector('a.workspace-eyebrow-link');
+  assert.equal(link.getAttribute('href'), '?conversation=w1');
+  paint('New name', false, 'w1');
+  assert.equal(eyebrow.querySelector('a'), link);
+  assert.equal(eyebrow.text, 'New name');
+  for (const init of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }])
+    link.onclick({ button: 0, preventDefault: assert.fail, ...init });
+  assert.equal(calls.length, 0);
+  let handled = false;
+  link.onclick({ button: 0, preventDefault: () => { handled = true; } });
+  assert.ok(handled);
+  assert.deepEqual(calls, [[{ kind: 'conversation', id: 'w1' }, 'New name', link]]);
+  paint('New name', false);
+  assert.equal(eyebrow.childElementCount, 0);
+  assert.equal(eyebrow.hidden, false);
+  paint('New name', true, 'w1');
+  assert.equal(eyebrow.hidden, true);
+  assert.equal(eyebrow.childElementCount, 0);
 });

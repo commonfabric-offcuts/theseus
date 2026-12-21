@@ -1,0 +1,209 @@
+// Run from the checkout being served, passing OUT chromium|webkit [--before] [WIDTH-LOOK].
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine, ...flags] = process.argv.slice(2);
+const before = flags.includes('--before'), only = flags.find(value => !value.startsWith('--'));
+const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const build = pencilBuild(['aim.css', 'rails.css', 'look.css', 'topic-header.mjs', 'topic-navigation.mjs']);
+const frames = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+await mkdir(out, { recursive: true });
+const browser = await launcher.launch({ executablePath: engine === 'chromium' ? process.env.AIM_CHROME : process.env.AIM_WEBKIT });
+
+async function check(width, look) {
+  const phone = width === 390, label = [engine, width, look].join('-');
+  const row = { label, before, version: browser.version(), errors: [] };
+  const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/outcome_balloon_1239.py', '--handover', '--invite-reader']);
+  const { control, exit, errors } = fixtureControl(fixture);
+  const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone,
+    isMobile: phone, reducedMotion: 'reduce', colorScheme: look === 'black' ? 'dark' : 'light' });
+  context.setDefaultTimeout(9000);
+  context.on('weberror', error => row.errors.push(error.error().message));
+  await context.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+  const page = await context.newPage();
+  const name = page.locator('#workspace-name'), link = name.locator('a.workspace-eyebrow-link');
+  const snap = async (step, tab = page) => {
+    await frames(tab);
+    await tab.screenshot({ path: join(out, label + '-' + step + '.png'), animations: 'disabled' });
+  };
+  const ready = tab => tab.locator('html:not([data-rails-reading]) body[data-ready=true] #topic-title').waitFor();
+  const press = el => phone ? el.tap() : el.click();
+  async function measure(step) {
+    await snap(step);
+    const layout = row[step] = await link.evaluate(el => {
+      const style = getComputedStyle(el);
+      const title = document.querySelector('#topic-title').getBoundingClientRect(), box = el.getBoundingClientRect();
+      const text = new Range();
+      text.selectNodeContents(el);
+      return { left: text.getBoundingClientRect().x, title: [title.x, title.y], box: [box.x, box.y, box.width, box.height],
+        background: style.backgroundColor, radius: style.borderRadius, outline: style.outlineStyle,
+        ellipsis: style.textOverflow, clipped: el.scrollWidth > el.clientWidth, overflow: document.documentElement.scrollWidth - innerWidth };
+    });
+    assert.ok(Math.abs(layout.left - layout.title[0]) < 1, JSON.stringify(layout));
+    assert.ok(layout.overflow <= 1);
+    if (phone) assert.ok(layout.box[3] >= 44 && layout.box[2] >= 44);
+    if (step === 'hover' || step === 'focus') {
+      assert.deepEqual(layout.box, row.rest.box);
+      assert.deepEqual(layout.title, row.rest.title);
+      assert.notEqual(layout.background, row.rest.background);
+      assert.equal(layout.radius, '999px');
+    }
+  }
+  try {
+    const { origin, conversation } = await control({ method: 'ready' });
+    const guest = await context.newPage();
+    await guest.goto(await control({ method: 'reader_origin' }) + '/?topic=t1');
+    await ready(guest);
+    const guestName = guest.locator('#workspace-name');
+    await guestName.waitFor();
+    await snap('guest', guest);
+    row.guest = await guestName.textContent();
+    assert.ok(row.guest);
+    assert.equal(await guestName.locator('a').count(), 0);
+    await guest.close();
+
+    const url = origin + '/?topic=t1';
+    await page.goto(url);
+    await ready(page);
+    row.served = await verifyPencilBuild(page, build);
+    await name.filter({ hasText: 'Isolated wiring' }).waitFor();
+    if (before) {
+      await snap('rest');
+      assert.equal(await link.count(), 0);
+      await name.click();
+      await frames(page);
+      assert.equal(page.url(), url);
+      row.missingLink = true;
+      return;
+    }
+    await link.waitFor();
+    assert.equal(await name.textContent(), 'Isolated wiring');
+    row.href = await link.getAttribute('href');
+    assert.equal(row.href, '?conversation=w1');
+    await page.mouse.move(width - 1, 1);
+    await measure('rest');
+    await link.hover();
+    await measure('hover');
+    await page.mouse.move(width - 1, 1);
+    await link.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await link.evaluate(el => el.matches(':focus-visible')));
+    await measure('focus');
+    assert.equal(row.focus.outline, 'solid');
+
+    // Inspect the browser event after the link handler. Cancel it here so
+    // the operating system doesn't open a separate, unmanaged window.
+    await link.evaluate(el => {
+      window.originalLink = el;
+      document.addEventListener('click', event => {
+        window.modified = { trusted: event.isTrusted, meta: event.metaKey, prevented: event.defaultPrevented,
+          href: event.target.getAttribute('href') };
+        event.preventDefault();
+      }, { once: true });
+    });
+    await link.click({ modifiers: ['Meta'] });
+    row.modified = await page.evaluate(() => window.modified);
+    assert.deepEqual(row.modified, { trusted: true, meta: true, prevented: false, href: row.href });
+    assert.equal(page.url(), url);
+
+    // A second tab follows the actual href and renames the outcome twice.
+    const other = await context.newPage();
+    await other.goto(new URL(row.href, origin).href);
+    await ready(other);
+    await other.locator('#outcome-menu').waitFor();
+    row.conversation = other.url();
+    assert.ok(await other.locator('#workspace-name').isHidden());
+    for (const value of ['Harbor survey '.repeat(24).trim(), 'Harbor survey']) {
+      await press(other.locator('#outcome-menu'));
+      await press(other.locator('[data-menu-key="rename"]:visible'));
+      const field = other.locator('#outcome-title-input');
+      await field.fill(value);
+      await field.press('Enter');
+      await field.waitFor({ state: 'hidden' });
+      await page.bringToFront();
+      await link.filter({ hasText: new RegExp('^' + value + '$') }).waitFor();
+      assert.equal(await name.textContent(), value);
+      assert.ok(await link.evaluate(el => el === window.originalLink));
+      if (value.length > 100) {
+        await measure('long');
+        assert.ok(row.long.clipped);
+        assert.equal(row.long.ellipsis, 'ellipsis');
+      }
+      await other.bringToFront();
+    }
+    await other.close();
+    await page.bringToFront();
+    await snap('renamed');
+    await press(link);
+    await page.waitForURL(row.conversation);
+    await ready(page);
+    await page.locator('#outcome-menu').waitFor();
+    assert.ok(await name.isHidden());
+    assert.equal(await link.count(), 0);
+    assert.ok(await page.evaluate(() => !!window.originalLink), 'same document');
+    await snap('conversation');
+
+    // A member's topic with a failed Ask save must stay put until a successful retry.
+    const member = await context.newPage();
+    const memberUrl = origin + '/?topic=wide-topic';
+    await member.goto(memberUrl);
+    await ready(member);
+    const memberLink = member.locator('#workspace-name a.workspace-eyebrow-link');
+    await memberLink.waitFor();
+    assert.equal(await memberLink.getAttribute('href'), '?conversation=wide');
+    const ask = member.locator('.cover-ask-field:enabled').first();
+    await ask.waitFor();
+    await member.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (item, ...rest) {
+        const result = put.call(this, item, ...rest);
+        if (item?.snapshot?.context?.sourceRef?.kind === 'cover') {
+          IDBObjectStore.prototype.put = put;
+          this.transaction.abort();
+        }
+        return result;
+      };
+    });
+    const words = 'Keep this question with the topic';
+    await ask.fill(words);
+    const failure = member.getByText('Could not keep this Ask on this device.', { exact: false }).first();
+    await failure.waitFor();
+    await press(memberLink);
+    const notice = member.locator('#topic-navigation-status');
+    await notice.filter({ hasText: 'Keep this page open' }).waitFor({ state: 'attached' });
+    row.guard = await notice.textContent();
+    assert.equal(member.url(), memberUrl);
+    assert.equal(await ask.inputValue(), words);
+    await snap('guard', member);
+    await ask.fill(words + ' again');
+    await failure.waitFor({ state: 'hidden' });
+    await memberLink.press('Enter');
+    await member.waitForURL(next => next.searchParams.get('topic') === conversation);
+    await ready(member);
+    await member.locator('#outcome-menu').waitFor();
+    assert.ok(await member.locator('#workspace-name').isHidden());
+    row.retry = member.url();
+    assert.deepEqual(row.errors, []);
+    row.passed = true;
+  } catch (error) {
+    row.failure = error.stack;
+    await snap('failure', context.pages().at(-1)).catch(() => {});
+    throw error;
+  } finally {
+    await writeFile(join(out, label + '.json'), JSON.stringify(row, null, 2));
+    await context.close();
+    fixture.stdin.end();
+    assert.equal((await exit).code, 0, errors());
+    console.log(label, row.passed ? 'PASS' : row.missingLink ? 'control missing link' : 'FAIL');
+  }
+}
+try {
+  for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
+    if (!only || only === width + '-' + look) await check(width, look);
+  }
+} finally { await browser.close(); }
