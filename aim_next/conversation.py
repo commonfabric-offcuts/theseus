@@ -1832,7 +1832,7 @@ class Conversation:
         from .file_tags import add_image_file_marks, file_carrier_pairs, file_marks
         visible = file_carrier_pairs(db, actor, [
             (item["source_ref"]["id"], item["attachment"]["id"]) for _, item in found
-        ])
+        ], on_shelf=include_files)
         items, seen = [], set()
         # The Files rail belongs to the requested topic. Its results use
         # topic-local identity and eligible carriers. The writing picker

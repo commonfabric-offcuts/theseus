@@ -479,6 +479,26 @@ the first files, the start of the topic or four empty windows. If older
 messages remain after four empty windows, **Check older messages** resumes
 the search. **Show more files** also skips empty windows within that limit.
 
+`file.set_aside` accepts a target of `{topic_id, media_id, message_id}`
+and empty args. The target identifies the message carrying the file. A
+writer in the topic can set aside a carrier they can read. The result
+echoes the target and returns `changed` and a `set_aside` record with
+`actor_id`, `operation_id` and `set_aside_at_ms`. Setting it aside again
+returns that same record with `changed: false`.
+
+For Undo, `file.restore` takes the same target and args
+`{set_aside_actor_id, set_aside_operation_id}` from the receipt. Any writer
+who can read the carrier can restore it. A successful restore returns
+`set_aside: null`. An absent mark returns `changed: false` and a newer
+mark returns `REVISION_CONFLICT`. Both commands require the captured
+authority. A mark follows its carrier when its dossier moves to another
+topic, and the restore uses the carrier's current topic.
+
+Files and Knowledge exclude the marked carrier from their rows and
+counts, including in tagged Files. Another visible message carrying
+the same file can still supply its tile. The attachment stays readable
+through its original message and eligible for the writing picker.
+
 Core's `topic_links` view takes a `topic_id`, an optional `cursor` from the
 previous response, and a bounded `limit`. It returns `items` in descending
 source sequence and in the order each message carries its links, with
