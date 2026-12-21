@@ -904,9 +904,10 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 }
 
 /* A box that scrolls sideways fades at each edge with more beyond it (message-format.mjs sets the classes on scroll and resize). The mask takes away the box's own pixels, so the fade sits over whatever fill the card has. */
-.md-scrolls.md-more-right{-webkit-mask-image:linear-gradient(to left,transparent,#000 1.75rem);mask-image:linear-gradient(to left,transparent,#000 1.75rem)}
-.md-scrolls.md-more-left{-webkit-mask-image:linear-gradient(to right,transparent,#000 1.75rem);mask-image:linear-gradient(to right,transparent,#000 1.75rem)}
-.md-scrolls.md-more-left.md-more-right{-webkit-mask-image:linear-gradient(to right,transparent,#000 1.75rem,#000 calc(100% - 1.75rem),transparent);mask-image:linear-gradient(to right,transparent,#000 1.75rem,#000 calc(100% - 1.75rem),transparent)}
+.md-scrolls{--md-edge-fade:1.75rem}
+.md-scrolls.md-more-right{-webkit-mask-image:linear-gradient(to left,transparent,#000 var(--md-edge-fade));mask-image:linear-gradient(to left,transparent,#000 var(--md-edge-fade))}
+.md-scrolls.md-more-left{-webkit-mask-image:linear-gradient(to right,transparent,#000 var(--md-edge-fade));mask-image:linear-gradient(to right,transparent,#000 var(--md-edge-fade))}
+.md-scrolls.md-more-left.md-more-right{-webkit-mask-image:linear-gradient(to right,transparent,#000 var(--md-edge-fade),#000 calc(100% - var(--md-edge-fade)),transparent);mask-image:linear-gradient(to right,transparent,#000 var(--md-edge-fade),#000 calc(100% - var(--md-edge-fade)),transparent)}
 .reading-pane article .md-block{margin:.3em 0 .6em}
 .reading-pane article .md-quote>.md-block{margin:0}
 .reading-pane article .md-quote>.md-block+.md-block{margin-top:.35rem}
@@ -1841,6 +1842,34 @@ textarea.message-edit-field:focus-visible{outline:none}
   white-space:normal;caret-color:var(--accent);cursor:text;-webkit-user-select:text;user-select:text
 }
 .message-edit-body>.message-edit-field>.md-block~.md-block{text-indent:0}
+.message-edit-field .edit-grid{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.25rem;align-items:center;
+  width:100%;white-space:normal
+}
+/* Let the gradient reach into a clipped column even when its last
+   few characters are followed by an empty stretch of cell padding. */
+.edit-grid>.md-table-wrap{width:100%;min-width:0;margin:0;--md-edge-fade:min(56px,16%)}
+.edit-grid .md-table{width:max-content;min-width:100%;table-layout:auto}
+.edit-grid .md-table :is(th,td){min-width:5.5rem;padding:.4rem .65rem}
+.edit-grid .md-cell{display:inline-block;width:max-content;max-width:min(14rem,48vw);white-space:pre-wrap;overflow-wrap:anywhere}
+.edit-grid [data-editing]{outline:2px solid var(--accent);outline-offset:-2px}
+.edit-grid>button{
+  display:grid;place-items:center;width:2rem;height:2rem;padding:0;cursor:pointer;
+  background:none;border:0;color:inherit;font-size:1.15rem;line-height:1
+}
+.edit-grid>button::before{
+  content:'+';display:grid;place-items:center;width:1.6rem;height:1.6rem;
+  border:1px dashed var(--line);border-radius:.4rem
+}
+.edit-grid>button:is(:hover,:focus-visible)::before{border-color:var(--accent);background:var(--soft)}
+.edit-add-column{grid-area:1/2}
+.edit-add-row{grid-area:2/1;justify-self:center}
+.edit-grid-hint{
+  grid-column:1/-1;justify-self:start;padding:.25rem .6rem;border-radius:.8rem;
+  background:var(--soft);font-size:.8rem;line-height:1.4;-webkit-user-select:none;user-select:none
+}
+@media(max-width:760px){.edit-grid>button{width:44px;height:44px}}
+[contenteditable=false]>.edit-grid>:is(button,.edit-grid-hint){visibility:hidden}
 /* A selected named link paints its own highlight. WebKit also paints
    the text immediately before the noneditable link with ::selection. */
 #card-edit-field:has(.edit-link-selected) ::selection{background:transparent;color:inherit}

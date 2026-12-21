@@ -10,7 +10,7 @@ export function notebookField(page, className) {
   const field = page.node(rendered ? 'div' : 'textarea', className);
   if (!rendered) return field;
   field.classList.add('notebook-rendered');
-  return renderedInput(field, {normalizePaste: cardTextValue});
+  return renderedInput(field, {normalizePaste: cardTextValue, editTables: false});
 }
 
 export function notebookTools(page, field, finish) {

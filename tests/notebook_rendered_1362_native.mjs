@@ -70,6 +70,18 @@ try {
     await page.goto(facts.origin + '/?cards=' + item + '&view=text');
     const host = page.locator('#deck-page'), text = host.locator('.notebook-text');
     const value = field => field.evaluate(el => el.value);
+    const checkTable = async field => {
+      const counts = await field.evaluate(el => {
+        const original = el.value;
+        try {
+          el.value = '| Station | Time |\n| --- | --- |\n| Harbor | Nine |';
+          return [el.querySelectorAll('.md-table').length, el.querySelectorAll('.edit-grid').length];
+        } finally {
+          el.value = original;
+        }
+      });
+      assert.deepEqual(counts, [1, 0]);
+    };
     const select = (field, word) => field.evaluate((el, word) => {
       const start = el.value.indexOf(word);
       if (start < 0) throw Error(el.value + ' lacks ' + word);
@@ -105,6 +117,7 @@ try {
       continue;
     }
     assert.ok(rendered, 'Notebook Text needs a rendered editor');
+    await checkTable(text);
     assert.equal(await text.locator('strong').first().innerText(), 'water');
     await select(text, 'Bring');
     await press(bar.getByRole('button', {name: 'Checklist', exact: true}));
@@ -162,6 +175,7 @@ try {
     await view('Cards');
     const card = await openCard();
     assert.ok(await card.evaluate(el => el.isContentEditable));
+    await checkTable(card);
     assert.deepEqual(await card.locator('strong').allInnerTexts(), ['water', 'comfortable']);
     await checkBar();
     await shot('card');

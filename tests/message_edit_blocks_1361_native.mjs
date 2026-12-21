@@ -261,7 +261,13 @@ try {
       const count = await inputCount();
       await toEnd('| North');
       await field.press('Tab');
-      assert.equal(await focus(), false, 'a table cell does not take the list Tab binding');
+      const grid = field.locator('.edit-grid');
+      if (await grid.count()) {
+        assert.equal(await focus(), true);
+        assert.equal(await grid.locator('td[data-editing]').textContent(), '3');
+        await field.press('Tab');
+      }
+      assert.equal(await focus(), false, 'the list Tab binding leaves table cells to the grid or focus navigation');
       await value(formatted);
       await toEnd('Trip notes');
       await field.press('Tab');

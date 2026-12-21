@@ -752,7 +752,7 @@ always has, and its quote names no revision.
   error is a loop fault. No view cuts or rewrites marked words, so only a bug
   can cause it.
 
-## Rendered editing fixture
+## Rendered editing
 
 The editor in `web/rendered-input.mjs` draws an Editor draft with `formatWords`.
 The in-place card editor uses this projection. The Reader uses a textarea.
@@ -808,6 +808,17 @@ handler leaves prose, fenced code and table cells to their own handlers or
 normal focus navigation. A cell editor can take its keys and prevent the
 corresponding input before the enclosing field handles it. Table and list
 commands both use `applySourceEdit` for a single undoable Markdown change.
+
+In the message card editor, click or tap a cell in a pipe table with a
+separator row to edit its formatted words. The outline follows the selection.
+Tab and Shift-Tab move between cells in reading order and leave the grid at
+its ends. Return moves down a row. From the final row it adds a row and puts
+the caret in its first cell. The + at the right adds a column and the + below
+adds a row.
+Each addition takes one undo step. A storage-only empty heading stays
+hidden. Wide tables scroll inside the card. Cmd-Enter or Ctrl-Enter still
+finishes the message. `tests/rendered_table_1365_native.mjs` checks these
+actions on a card and verifies the saved Markdown through Core.
 
 Run `tests/rendered_input_native.mjs` in Chromium and WebKit to exercise the
 field without a live card or a server. During composition the browser owns
