@@ -42,8 +42,9 @@ async function check(width, look) {
     const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
     const seed = await control({ method: 'wiki_photos', action: 'setup' });
     const { conversation: { topic_id: conversation } } = await api.view('conversation', { workspace_id: 'w1' });
-    const command = async (kind, target, args) => committed(await api.command({ v: 1, instance_id,
-      operation_id: crypto.randomUUID(), kind, target, args, expected: { authority: { authority_id, authority_epoch } } }));
+    const command = async (kind, target, args, operation_id = crypto.randomUUID(), expected = {}) =>
+      committed(await api.command({ v: 1, instance_id, operation_id, kind, target, args,
+        expected: { authority: { authority_id, authority_epoch }, ...expected } }));
     const target = { page_id: seed.place };
     const visit = async path => {
       // Close the previous app before starting the next capture. WebKit
@@ -133,6 +134,30 @@ async function check(width, look) {
       assert.equal(await tile.locator('.topic-pin-kind').innerText(), 'Place');
       assert.equal(reads, 0);
       await capture('strip');
+      // The API editor deletes and restores the only pinned page. Keep
+      // this same Feed visible, without ever clicking into Knowledge.
+      const strip = page.locator('#topic-pins');
+      const feedDocument = await page.evaluateHandle(() => document);
+      row.restores = [];
+      for (let cycle = 1; cycle <= 2; cycle++) {
+        const operation = crypto.randomUUID();
+        const deleted = await command('knowledge.page_retire', target, {}, operation);
+        assert.equal(deleted.changed, true);
+        await tile.waitFor({ state: 'detached' });
+        await strip.waitFor({ state: 'hidden' });
+        assert.equal(await strip.locator('.topic-pin').count(), 0);
+        await capture('deleted-' + cycle);
+        const restored = await command('knowledge.page_restore', { ...target, operation_id: operation }, {},
+          crypto.randomUUID(), { page_revision: deleted.page_revision });
+        assert.equal(restored.changed, true);
+        await tile.locator('.topic-pin-thumbnail img[data-pin-picture-ready]').waitFor();
+        assert.equal(await tile.locator('.topic-pin-title').innerText(), 'West Pier');
+        assert.ok(await feedDocument.evaluate(doc => doc === document && doc.visibilityState === 'visible'));
+        assert.equal(reads, 0);
+        await capture('restored-' + cycle);
+        row.restores.push(restored.page_id);
+      }
+      await feedDocument.dispose();
       await open();
       assert.equal(reads, 1);
       await tile.locator('.topic-pin-line').waitFor({ state: 'hidden' });

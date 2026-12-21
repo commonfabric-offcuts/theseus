@@ -543,6 +543,9 @@ A wiki tile shows the checked hero or a page glyph, the title and the kind.
 Opening it reads current wiki facts grouped by section. **Open page ›** goes
 to the page in Knowledge using its current readable wiki link. Changes in
 the outcome refresh pinned titles, heroes and kinds and remove retired pages.
+While the Feed is open it remembers the IDs of saved wiki pins, even if a
+deletion empties the strip. Undoing the deletion brings the tile back if
+Core still returns the pin. **Unpin** stops watching that page.
 
 The strip shows five icons in pin order. **+N more** reveals the rest.
 Press an icon to open its panel under the icons, or press again to fold it.

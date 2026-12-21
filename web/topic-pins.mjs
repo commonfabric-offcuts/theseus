@@ -70,6 +70,7 @@ export class TopicPins {
     this.rows = new Map();
     this.pending = new Set();
     this.workspacePages = new Set();
+    this.wikiPages = new Set();
     this.abort = new AbortController();
     const win = this.doc.defaultView;
     if (win?.IntersectionObserver) {
@@ -124,6 +125,7 @@ export class TopicPins {
     this.host.replaceChildren();
     this.rows.clear();
     this.workspacePages.clear();
+    this.wikiPages.clear();
     this.pinsChanged?.();
   }
 
@@ -137,8 +139,7 @@ export class TopicPins {
   workspaceChanged() {
     // A wiki can live in another topic. Its workspace change need not
     // appear on either this Feed's topic cursor or its actor cursor.
-    if (this.doc.visibilityState === 'visible' &&
-        (this.workspacePages.size || [...this.rows.values()].some(row => row.pin.kind === 'wiki_page'))) this.schedule(true);
+    if (this.doc.visibilityState === 'visible' && (this.workspacePages.size || this.wikiPages.size)) this.schedule(true);
   }
 
   // No item means the changes cursor expired. Recheck every open panel.
@@ -146,12 +147,14 @@ export class TopicPins {
     // Core projects a workspace page change onto the actor cursor as
     // linked_knowledge, identifying the outcome instead of the page.
     if (item?.resource_kind === 'knowledge_page' || item?.resource_kind === 'linked_knowledge') {
+      const byPage = item.resource_kind === 'knowledge_page';
+      const relevant = byPage ? this.wikiPages.has(item.resource_id) :
+        this.wikiPages.size && item.resource_id === this.workspaceId;
+      if (!relevant) return;
       for (const row of this.rows.values()) {
-        if (row.pin.kind !== 'wiki_page' ||
-            item.resource_id !== (item.resource_kind === 'knowledge_page' ? row.pin.id : this.workspaceId)) continue;
-        if (row.open) row.refreshPanel = true;
-        this.schedule();
+        if (row.open && row.pin.kind === 'wiki_page' && (!byPage || row.pin.id === item.resource_id)) row.refreshPanel = true;
       }
+      this.schedule(true);
       return;
     }
     if (item && !summaryChanges.has(item.resource_kind)) return;
@@ -187,7 +190,8 @@ export class TopicPins {
       }
     }
     // A page can return from Trash or the last picture from an edit hold.
-    this.schedule(!item || item.resource_kind === 'memory' || item.resource_kind === 'edit_session');
+    const wikiWorkspace = item?.resource_kind === 'workspace' && item.resource_id === this.workspaceId && this.wikiPages.size > 0;
+    this.schedule(!item || wikiWorkspace || item.resource_kind === 'memory' || item.resource_kind === 'edit_session');
   }
 
   async view(name, args, readClass, current = this.current) {
@@ -244,6 +248,9 @@ export class TopicPins {
 
   reconcile(pins, next) {
     for (const pin of pins) {
+      // A retirement hides the pin without deleting it. Keep only the ID
+      // for restore notifications and let the next summary supply the tile.
+      if (pin.kind === 'wiki_page') this.wikiPages.add(pin.id);
       if (pin.kind === 'page') {
         if (pin.scope_kind === 'workspace') this.workspacePages.add(pin.id);
         else this.workspacePages.delete(pin.id);
@@ -327,6 +334,10 @@ export class TopicPins {
       if (!this.current()) return;
       await this.loading;
       if (pin.kind === 'page' && !pinned) this.workspacePages.delete(pin.id);
+      if (pin.kind === 'wiki_page' && !this.abort.signal.aborted) {
+        if (pinned) this.wikiPages.add(pin.id);
+        else this.wikiPages.delete(pin.id);
+      }
       const confirmed = await (this.started ? this.refresh() : this.start());
       if (!pinned && changed && this.current()) {
         // A message can be pinned before or after a split. Only dossier

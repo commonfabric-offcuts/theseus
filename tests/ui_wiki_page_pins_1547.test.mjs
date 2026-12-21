@@ -119,9 +119,54 @@ test('workspace commits refresh the strip and matching page changes refresh an o
   assert.equal(schedule.length, 2);
   pins.workspaceChanged();
   assert.equal(schedule.length, 3);
+});
+
+test('Undo restores the only wiki pin on a visible Feed until an explicit unpin', async t => {
+  const { pins, state } = await setup(t);
+  const workspaceChange = () => pins.workspaceChanged();
+  const workspaceItem = () => pins.changed({ resource_kind: 'workspace', resource_id: workspace });
+  const pageChange = () => pins.changed({ resource_kind: 'knowledge_page', resource_id: id });
+  const linkedChange = () => pins.changed({ resource_kind: 'linked_knowledge', resource_id: workspace });
+  const refresh = async (summary, notify) => {
+    state.summary = summary;
+    const count = state.reads.length;
+    const painted = new Promise(resolve => { pins.pinsChanged = resolve; });
+    notify();
+    assert.ok(pins.timer, 'the change should schedule a summary even when the strip is empty');
+    await painted;
+    assert.deepEqual(state.reads.slice(count), [['topic_pins', { topic_id: topic }]]);
+  };
+
+  for (const notify of [workspaceChange, workspaceItem, pageChange, linkedChange]) {
+    await refresh([], notify);
+    assert.equal(pins.rows.size, 0);
+    assert.equal(pins.host.hidden, true);
+    pins.changed({ resource_kind: 'knowledge_page', resource_id: 'kp-other' });
+    pins.changed({ resource_kind: 'linked_knowledge', resource_id: 'elsewhere' });
+    pins.changed({ resource_kind: 'workspace', resource_id: 'elsewhere' });
+    assert.ok(!pins.timer);
+    await refresh([{ ...pin, title: 'Restored Pier' }], notify);
+    assert.equal(pins.host.hidden, false);
+    assert.equal([...pins.rows.values()][0].title.text, 'Restored Pier');
+    assert.equal(pins.wikiPageItems(id, workspace)[0].label, 'Unpin');
+  }
+  await pins.wikiPageItems(id, workspace)[0].act();
+  assert.equal(pins.wikiPageItems(id, workspace)[0].label, 'Pin to top');
+  workspaceChange();
+  workspaceItem();
+  pageChange();
+  linkedChange();
+  assert.ok(!pins.timer, 'an explicit unpin ends the watch');
+});
+
+test('disposing the Feed clears the wiki watch and cancels a queued restore', async t => {
+  const { pins, state } = await setup(t);
   state.summary = [];
   await pins.refresh();
-  assert.equal(pins.host.hidden, true);
+  state.summary = [pin];
   pins.workspaceChanged();
-  assert.equal(schedule.length, 3);
+  assert.ok(pins.timer);
+  pins.dispose();
+  assert.equal(pins.wikiPages.size, 0);
+  assert.equal(pins.rows.size, 0);
 });
