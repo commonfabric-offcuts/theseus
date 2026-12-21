@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { installDocument } from './targets-dom.mjs';
 import { paintWorkspaceName } from '../web/topic-header.mjs';
 import { PeoplePanel } from '../web/people.mjs';
 import { AgentInvite } from '../web/agent-invite.mjs';
@@ -96,19 +97,21 @@ test('859 topic cards use selected siderail colors with distinct hover and focus
  assert.match(css,/\.outcome-topic-card:focus-visible\{[^}]*outline:2px solid var\(--focus\)/);
 });
 
-test('1557 topic outcome link keeps its node across renames and is absent for guests and Conversations', () => {
-  const doc = miniDocument(), eyebrow = doc.createElement('p'), calls = [];
+test('1557 topic outcome link keeps its node across renames and is absent for guests and Conversations', t => {
+  const { document: doc } = installDocument(t);
+  const eyebrow = doc.createElement('p'), calls = [];
   eyebrow.ownerDocument = doc;
   const paint = (title, conversation, id) => paintWorkspaceName(eyebrow, title, conversation, id, (...args) => calls.push(args));
   paint('Research', false);
-  assert.equal(eyebrow.text, 'Research');
-  assert.equal(eyebrow.childElementCount, 0);
+  assert.equal(eyebrow.textContent, 'Research');
+  assert.equal(eyebrow.querySelector('a'), null);
   paint('Research', false, 'w1');
-  const link = eyebrow.querySelector('a.workspace-eyebrow-link');
+  const link = eyebrow.querySelector('a');
+  assert.equal(link.className, 'workspace-eyebrow-link');
   assert.equal(link.getAttribute('href'), '?conversation=w1');
   paint('New name', false, 'w1');
   assert.equal(eyebrow.querySelector('a'), link);
-  assert.equal(eyebrow.text, 'New name');
+  assert.equal(eyebrow.textContent, 'New name');
   for (const init of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }])
     link.onclick({ button: 0, preventDefault: assert.fail, ...init });
   assert.equal(calls.length, 0);
@@ -117,9 +120,10 @@ test('1557 topic outcome link keeps its node across renames and is absent for gu
   assert.ok(handled);
   assert.deepEqual(calls, [[{ kind: 'conversation', id: 'w1' }, 'New name', link]]);
   paint('New name', false);
-  assert.equal(eyebrow.childElementCount, 0);
+  assert.equal(eyebrow.textContent, 'New name');
+  assert.equal(eyebrow.querySelector('a'), null);
   assert.equal(eyebrow.hidden, false);
   paint('New name', true, 'w1');
   assert.equal(eyebrow.hidden, true);
-  assert.equal(eyebrow.childElementCount, 0);
+  assert.equal(eyebrow.querySelector('a'), null);
 });

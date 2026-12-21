@@ -12,7 +12,7 @@ import { followPlainLink, routeHref } from './topic-navigation.mjs';
 export function paintWorkspaceName(eyebrow, title, conversation, workspaceId, open) {
   eyebrow.hidden = conversation;
   if (conversation || !workspaceId) {
-    eyebrow.replaceChildren(title);
+    eyebrow.textContent = title;
     return;
   }
   const target = { kind: 'conversation', id: workspaceId };

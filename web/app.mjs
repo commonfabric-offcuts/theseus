@@ -10733,7 +10733,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
   // Renames change the reader's outcome list key, not the topic version.
   // Read the full name even if the current row is folded, absent or truncated.
   const checkOutcomeName = () => {
-    if (here.conversation || !live?.outcomes || live.outcomes === here.outcomesKey) return;
+    if (!live?.outcomes || !here || here.conversation || live.outcomes === here.outcomesKey) return;
     here.outcomesKey = live.outcomes;
     freshness.invalidate('topic_workspace', 0, true);
   };

@@ -40,6 +40,7 @@ async function check(width, look) {
       const text = new Range();
       text.selectNodeContents(el);
       return { left: text.getBoundingClientRect().x, title: [title.x, title.y], box: [box.x, box.y, box.width, box.height],
+        canHover: matchMedia('(hover: hover)').matches, focused: el.matches(':focus-visible'),
         background: style.backgroundColor, radius: style.borderRadius, outline: style.outlineStyle,
         ellipsis: style.textOverflow, clipped: el.scrollWidth > el.clientWidth, overflow: document.documentElement.scrollWidth - innerWidth };
     });
@@ -49,9 +50,12 @@ async function check(width, look) {
     if (step === 'hover' || step === 'focus') {
       assert.deepEqual(layout.box, row.rest.box);
       assert.deepEqual(layout.title, row.rest.title);
-      assert.notEqual(layout.background, row.rest.background);
+      if (step === 'focus' || layout.canHover) assert.notEqual(layout.background, row.rest.background);
+      else assert.equal(layout.background, row.rest.background, 'touch must not leave a hover pill');
       assert.equal(layout.radius, '999px');
     }
+    if (step === 'long' && !layout.canHover && !layout.focused)
+      assert.equal(layout.background, row.rest.background, 'no sticky hover after renaming');
   }
   try {
     const { origin, conversation } = await control({ method: 'ready' });
@@ -71,6 +75,8 @@ async function check(width, look) {
     await ready(page);
     row.served = await verifyPencilBuild(page, build);
     await name.filter({ hasText: 'Isolated wiring' }).waitFor();
+    await frames(page);
+    row.titleY = await page.locator('#topic-title').evaluate(el => el.getBoundingClientRect().y);
     if (before) {
       await snap('rest');
       assert.equal(await link.count(), 0);
@@ -86,6 +92,8 @@ async function check(width, look) {
     assert.equal(row.href, '?conversation=w1');
     await page.mouse.move(width - 1, 1);
     await measure('rest');
+    assert.equal(row.rest.canHover, !phone);
+    assert.equal(row.rest.title[1], row.titleY);
     await link.hover();
     await measure('hover');
     await page.mouse.move(width - 1, 1);
@@ -187,6 +195,12 @@ async function check(width, look) {
     assert.equal(member.url(), memberUrl);
     assert.equal(await ask.inputValue(), words);
     await snap('guard', member);
+    if (phone) {
+      row.afterTap = await memberLink.evaluate(el => ({
+        focused: el.matches(':focus-visible'), background: getComputedStyle(el).backgroundColor,
+      }));
+      if (!row.afterTap.focused) assert.equal(row.afterTap.background, row.rest.background);
+    }
     await ask.fill(words + ' again');
     await failure.waitFor({ state: 'hidden' });
     await member.locator('html[data-ask-saved]').waitFor({ state: 'attached' });
