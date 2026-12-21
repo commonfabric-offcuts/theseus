@@ -64,6 +64,7 @@ export class TopicPins {
     this.doc = host.ownerDocument;
     this.rows = new Map();
     this.pending = new Set();
+    this.pinNotices = new Map();
     this.workspacePages = new Set();
     this.abort = new AbortController();
     const win = this.doc.defaultView;
@@ -113,6 +114,7 @@ export class TopicPins {
   dispose() {
     this.closeMenu();
     this.abort.abort();
+    for (const dismiss of this.pinNotices.values()) dismiss();
     this.visible?.disconnect();
     clearTimeout(this.timer);
     this.host.hidden = true;
@@ -298,19 +300,26 @@ export class TopicPins {
       // Menu actions can target overflow pins that were never drawn. The
       // row can also disappear before the write is confirmed.
       if (!pinned) this.remember(pin, false);
-      if (!this.current()) return;
+      if (!this.current() || this.abort.signal.aborted) return;
       await this.loading;
       if (pin.kind === 'page' && !pinned) this.workspacePages.delete(pin.id);
       const confirmed = await (this.started ? this.refresh() : this.start());
-      if (!pinned && changed && this.current()) {
-        // A message can be pinned before or after a split. Only dossier
-        // and cover pins require the original card to still be a root.
-        const eligible = !original.moved && (original.kind === 'picture' || original.kind === 'page' ||
-          original.kind === 'message' || original.id === original.root_id);
-        const undo = eligible ? () => this.run(() => this.set(pin, true)) : null;
-        showDossierUndo(this.doc, 'Unpinned.', undo, undefined, 'Undo');
+      if (!this.current() || this.abort.signal.aborted) return;
+      if (changed) {
+        // Undo can always remove a new pin. Restoring an old dossier or
+        // cover pin requires the original card to still be a root.
+        const eligible = pinned || (!original.moved && (original.kind === 'picture' || original.kind === 'page' ||
+          original.kind === 'message' || original.id === original.root_id));
+        const undo = eligible ? () => this.run(() => this.set(pin, !pinned)) : null;
+        // Supersede only this target's notice, including when Undo was
+        // followed by another pin before the previous notice expired.
+        this.pinNotices.get(key)?.();
+        const words = pinned ? 'Pinned to the top of the Feed.' : 'Unpinned.';
+        const dismiss = showDossierUndo(this.doc, words, undo, undefined, 'Undo',
+          { removed: () => this.pinNotices.delete(key) });
+        if (dismiss) this.pinNotices.set(key, dismiss);
       }
-      if (!confirmed && this.current()) throw Error('The pin change is saved. Reopen the topic to update its Pins.');
+      if (!confirmed) throw Error('The pin change is saved. Reopen the topic to update its Pins.');
     } finally {
       this.pending.delete(key);
     }
