@@ -5,6 +5,7 @@
 // and what the right rail finds in messages. The native rail checks
 // (tests/outcome_rail_native.mjs) press the same things in a real browser.
 import test from 'node:test';
+import { CoverAsks } from '../web/cover-ask.mjs';
 import assert from 'node:assert/strict';
 import { asksIn, rowCount, totals, elsewhere, elsewhereWords, shownUnder, Opened, OutlineRail } from '../web/outline-rail.mjs';
 import { movesInPlace, hasRails, Places, Scope, Shell, Superseded, oneAtATime, buildOf, servedBuild } from '../web/in-place-navigation.mjs';
@@ -377,6 +378,30 @@ test('a confirmed new build reloads the same address only when the hidden page c
   assert.equal(shell.reloadHiddenBuild(), false);
   assert.deepEqual(win.order, ['depart', 'reload']);
   assert.equal(win.location.href, 'http://aim.test/?topic=t1');
+});
+
+test('1538 the shell checks an unsaved cover Ask before departure and again after the build read', async () => {
+  const { shell } = shellAt('?topic=t1');
+  const asks = new CoverAsks({});
+  const entry = { controls: new Set(), writing: { body: 'Keep this Ask' }, editor: { snapshot: () => entry.writing } };
+  asks.drafts.set('ask', entry);
+  shell.guard(() => asks.unprotected);
+  const failed = Promise.withResolvers();
+  asks.journal = { save: () => failed.promise };
+  const saving = asks.save(entry);
+  assert.throws(() => shell.checkWriting(), /safely saved/);
+  failed.reject(Error('journal full'));
+  await saving;
+  assert.equal(entry.saveFailed, true);
+  assert.throws(() => shell.checkWriting(), /safely saved/);
+  asks.journal.save = async () => 'saved';
+  await asks.save(entry);
+  shell.checkWriting();
+  const way = { still: () => true };
+  assert.equal(shell.mayLeave(way), true);
+  asks.journal.save = async () => { throw Error('journal full again'); };
+  await asks.save(entry);
+  assert.throws(() => shell.mayLeave(way), /safely saved/);
 });
 
 test('270 an unreachable build retains the page and defers the move, then checks the writing guard again', async () => {
