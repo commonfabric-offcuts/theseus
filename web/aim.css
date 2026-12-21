@@ -2304,6 +2304,8 @@ dialog:not([open])>.composer-edge,dialog.notebook-mode>.composer-edge,dialog[dat
 #onboarding-state { overflow-wrap: anywhere; }
 
 body:not([data-outcome-conversation]) #outcome-menu { min-width: 44px; min-height: 44px; flex: none; }
+/* Leave Undo alive beneath the Conversation menu until the sheet closes. */
+body[data-outcome-conversation]:has(#outcome-menu[aria-expanded=true]) > .message-menu-list.menu-sheet { z-index:96; }
 
 /* Text display preview: spacing is layout only; no separator characters are
    inserted into a sentence or into what a selection quotes. */

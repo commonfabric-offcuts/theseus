@@ -135,6 +135,26 @@ async function check(width, look) {
         await page.locator('#rail.open').waitFor({ state: 'hidden' });
       }
     }
+    // The folder Undo offer stays available after dismissal, but a tap
+    // anywhere in the open phone menu must reach that menu.
+    const checkSheet = async () => {
+      const blocked = await menu.evaluate(root => [...root.querySelectorAll('[role=menuitem]')].filter(button => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return !button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      }).map(button => button.dataset.menuKey));
+      assert.deepEqual(blocked, []);
+    };
+    if (phone) {
+      const undo = page.locator('.toast-tray .release-toast').filter({ hasText: 'Made a folder' });
+      await undo.waitFor();
+      await open();
+      assert.ok(await undo.isVisible());
+      await checkSheet();
+      await snap('over-undo');
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
+      assert.ok(await undo.isVisible());
+    }
     const sheet = page.locator('dialog.question-handover[open]');
     await choose('unfollow');
     committed(await command('outcome.unfollow_set', () => press(sheet.locator('.primary'))));
@@ -144,6 +164,14 @@ async function check(width, look) {
     committed(await command('outcome.unfollow_set', () => choose('follow')));
     await rail.locator('.ol-unfollowed[hidden]').waitFor({ state: 'attached' });
 
+    const sameTitle = async (value, stage) => {
+      await title.filter({ hasText: value }).waitFor();
+      const name = rail.locator('.ol-name .ol-title');
+      await name.filter({ hasText: value }).waitFor({ state: 'attached' });
+      assert.equal(await name.textContent(), value, stage);
+      assert.equal(await title.textContent(), value, stage);
+      (row.railTitles ??= []).push([stage, value]);
+    };
     for (const value of ['Coastal walk', 'Coastal walking group']) {
       const initial = await workspace();
       await choose('rename');
@@ -154,7 +182,7 @@ async function check(width, look) {
       await snap('rename');
       committed(await command('workspace.update', () => input.press('Enter')));
       await input.waitFor({ state: 'hidden' });
-      await title.filter({ hasText: value }).waitFor();
+      await sameTitle(value, 'committed');
       assert.equal((await workspace()).title, value);
       assert.equal(row.writes.filter(item => item.kind === 'workspace.update').at(-1).version, initial.version);
       await hidden();
@@ -170,7 +198,8 @@ async function check(width, look) {
     assert.equal(await input.inputValue(), 'Keep my typing');
     await snap('stale');
     await input.press('Escape');
-    await title.filter({ hasText: other }).waitFor();
+    await sameTitle(other, 'after Escape');
+    await snap('after-escape');
     await hidden();
     assert.equal((await workspace()).title, other);
     assert.equal(row.writes.some(item => item.kind === 'topic.update'), false);
@@ -178,12 +207,16 @@ async function check(width, look) {
       committed(await command('outcome.end_set', () => choose(state)));
       await page.locator('#outcome-kept').filter({ hasText: state }).waitFor();
       assert.equal((await workspace()).end.state, state);
+      await sameTitle(other, state);
       await open();
+      if (phone) await checkSheet();
       assert.equal(await option('new-topic').count(), 0);
       await snap(state);
       committed(await command('outcome.end_set', () => press(option('open'))));
       await page.locator('#outcome-kept').waitFor({ state: 'hidden' });
       assert.ok(!(await workspace()).end);
+      await sameTitle(other, 'brought back from ' + state);
+      await snap('back-' + state);
     }
     await choose('onboarding');
     await page.locator('#onboarding-sheet[open]').waitFor();

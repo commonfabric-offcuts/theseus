@@ -11488,12 +11488,16 @@ async function initialize() {
   const teamLink = $('topic-team-link');
   let keptRead = 0;
   const paintWorkspace = workspace => {
+    if (workspace && outcomeTitle?.workspace?.version > workspace.version) return;
     const eyebrow = $('workspace-name');
     eyebrow.hidden = here.conversation;
     eyebrow.textContent = workspace?.title ?? here.title;
     if (!workspace) return;
     enableNewTopic(workspace.id);
     here.title = workspace.title;
+    // When an outcome ends it leaves the active list. Its provisional row
+    // gets the name from this page, including any rename since arrival.
+    if (here.conversation && shell.handles?.workspaceId === workspace.id) shell.handles.workspaceTitle = workspace.title;
     // A reached, archived or completed outcome's messages are kept to read: none offers Edit. Read in the background; Core
     // refuses an edit there anyway. Archived or completed (item 404), the header says so, with Bring back for its owner.
     const readKept = async () => {
@@ -11643,13 +11647,13 @@ async function initialize() {
     const changed = async () => {
       if (!current()) return;
       const access = listAccessEpoch;
-      panes.outline?.reload();
       freshness?.invalidate('topic', 0, true);
       freshness?.request({ refresh: true });
       const workspace = await readOutcome();
       if (!current() || access !== listAccessEpoch) return;
       outcomeTitle.paint(workspace, organises(workspace, bootstrap.actor));
       paintWorkspace(workspace);
+      panes.outline?.reload();
     };
     outcomeTitle = makeOutcomeTitle({ menuButton: button, current, changed: () => run(changed) });
     // Opening the Conversation needn't wait for a workspace read. Check its
