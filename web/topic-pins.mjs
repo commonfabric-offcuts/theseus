@@ -708,7 +708,8 @@ export class TopicPins {
       const card = row.cover ??= this.node('article', 'message-card topic-pin-cover');
       const sheet = coverSheet(this.doc, cover, {
         viewer: this.bootstrap.actor, topicId: this.topicId, rootId: root.id, nameOf: this.nameOf,
-        namer: root.acts?.name?.by, privateRoot: root.whisper === true,
+        namer: root.acts?.name?.by, dossierName: root.acts?.name?.text || row.fullTitle || pin.title,
+        privateRoot: root.whisper === true,
         readOnly: pin.kind !== 'cover', current,
       }, card.firstElementChild);
       if (sheet !== card.firstElementChild) card.replaceChildren(sheet);
