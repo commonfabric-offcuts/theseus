@@ -93,8 +93,8 @@ function visibleDeletion(field, at, type) {
 
 // formatWords omits blank lines between blocks and at either edge. Give
 // each such line its own caret position, including Return after a heading.
-function draw(field, value) {
-  formatWords(field, value, {showChanges: false});
+function draw(field, value, cardTitle) {
+  formatWords(field, value, {showChanges: false, cardTitle});
   const doc = field.ownerDocument;
   let from = 0;
   function blanks(until, before) {
@@ -191,7 +191,7 @@ function inlineEdit(field, {start, end}, text, continuing) {
 const sameRange = (a, b) => a && b && a.startContainer === b.startContainer &&
   a.startOffset === b.startOffset && a.endContainer === b.endContainer && a.endOffset === b.endOffset;
 
-export function renderedInput(field, {body = '', caret, normalizePaste} = {}) {
+export function renderedInput(field, {body = '', caret, normalizePaste, cardTitle = false} = {}) {
   const doc = field.ownerDocument, view = doc.defaultView;
   const controller = new view.AbortController(), signal = controller.signal;
   field.contentEditable = 'true';
@@ -202,7 +202,7 @@ export function renderedInput(field, {body = '', caret, normalizePaste} = {}) {
   // Refuse the edit before moving the history cursor or painting anything.
   let surfaceReadOnly = () => false;
   const locked = () => field.readOnly || field.disabled || signal.aborted || surfaceReadOnly();
-  let {runs, units} = draw(field, body);
+  let {runs, units} = draw(field, body, cardTitle);
   let saved = bounds(body, units, caret?.start ?? body.length, caret?.end ?? body.length);
   let restored = null;
   let composing = null, pending = null;
@@ -260,7 +260,7 @@ export function renderedInput(field, {body = '', caret, normalizePaste} = {}) {
 
   function paint({body, caret}) {
     editing = null;
-    ({runs, units} = draw(field, body));
+    ({runs, units} = draw(field, body, cardTitle));
     saved = bounds(body, units, caret.start, caret.end);
     restore();
   }
@@ -453,7 +453,7 @@ export function renderedInput(field, {body = '', caret, normalizePaste} = {}) {
   // one edit. An empty compositionend cancels even after a nonempty preview.
   function finishNative(edit, text) {
     composing = pending = null;
-    ({runs, units} = draw(field, field.value));
+    ({runs, units} = draw(field, field.value, cardTitle));
     restore();
     if (edit && text) apply(edit.type, text, edit.range);
   }

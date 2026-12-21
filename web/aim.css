@@ -1634,12 +1634,12 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .deck-page{max-width:46rem;display:grid;grid-template-columns:minmax(0,1fr);gap:.6rem}.deck-status{min-height:1.5rem;flex-wrap:wrap;margin:0}.deck-status .deck-again{min-height:2rem;font-size:.78rem;padding:.1rem .6rem}
 .deck-opening{color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
 .deck-cards{list-style:none;margin:0;padding:0;display:grid;gap:.45rem}
-.deck-card{min-width:0;padding:.75rem .95rem;border:1px solid var(--deck-edge,var(--line));border-bottom-color:var(--deck-bottom,var(--deck-edge,var(--line)));border-radius:var(--deck-radius,.6rem);background:var(--deck-fill,var(--panel));overflow-wrap:anywhere}
+.deck-card{--deck-body-gap:.3rem;min-width:0;padding:.75rem .95rem;border:1px solid var(--deck-edge,var(--line));border-bottom-color:var(--deck-bottom,var(--deck-edge,var(--line)));border-radius:var(--deck-radius,.6rem);background:var(--deck-fill,var(--panel));overflow-wrap:anywhere}
 :where(.deck-pointing) .deck-card:not(.deck-tinted,.deck-selected,[aria-current=true]):hover{background:var(--row-hover);border-color:var(--muted);border-radius:var(--deck-active-radius,var(--deck-radius,.6rem))}
 .deck-card[aria-current=true]{border-color:transparent;box-shadow:0 0 0 2px var(--focus);background:var(--deck-current,var(--deck-fill,var(--panel)));border-radius:var(--deck-active-radius,var(--deck-radius,.6rem))}
 .deck-card.deck-selected{background:var(--select-fill);border-color:var(--select-edge);border-radius:var(--deck-active-radius,var(--deck-radius,.6rem))}
 .deck-card:focus{outline:none}.deck-card:focus-visible{outline:2px solid var(--focus);outline-offset:3px}.deck-card[aria-current=true]:focus-visible{outline:none}
-.deck-title{margin:0;font-size:1rem;font-weight:700;line-height:1.35}.deck-words{margin-top:.3rem;font-size:.92rem;line-height:1.55;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}.deck-words:empty{display:none}
+:is(.deck-title,.deck-editor-title){margin:0;font-size:1rem;font-weight:700;line-height:1.35}.deck-words{margin-top:var(--deck-body-gap,.3rem);font-size:.92rem;line-height:1.55;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}.deck-words:empty{display:none}
 .deck-card:not(.deck-asking)>.deck-words:not(.deck-expanded){-webkit-line-clamp:8}
 .deck-words.deck-expanded{display:block;-webkit-line-clamp:unset;overflow:visible}
 .deck-disclosure{display:inline-flex;align-items:center;min-height:2rem;margin-top:.4rem;padding:.15rem .65rem;border-radius:999px;font-size:.78rem;font-weight:500}.deck-disclosure[hidden]{display:none}
@@ -1705,6 +1705,9 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 }
 .notebook-rendered[contenteditable=true]{cursor:text}
 .notebook-rendered>.md-block~.md-block{text-indent:0}
+.deck-writing>.deck-editor.notebook-rendered:has(>.deck-editor-title){margin-block:0;padding-block-start:0}
+.deck-editor-title{min-block-size:var(--deck-title-row,0px)}
+.deck-editor-title+.md-block{margin-block-start:var(--deck-body-gap,.3rem)}
 .notebook-text.notebook-rendered{
   border:1px solid var(--line);border-radius:.6rem;padding:1rem;background:var(--panel);
   min-height:clamp(11rem,30dvh,21rem);max-height:60dvh;overflow:auto;scrollbar-gutter:stable;resize:none
@@ -2507,7 +2510,7 @@ html:has(.toast-tray:popover-open .connection-toast) #updates-status[data-laggin
 html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) { cursor:progress; }
 
 /* Notebook card actions occupy their own column. */
-.deck-card:has(>.notebook-card-actions){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:.5rem}
+.deck-card:has(>.notebook-card-actions){--deck-title-row:32px;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:.5rem}
 .deck-card:has(>.notebook-card-actions)>.deck-title:not(.deck-chevron){grid-column:1;grid-row:1;padding-right:0}
 .deck-card:has(>.notebook-card-actions)>:not(.deck-title):not(.deck-editor):not(.notebook-card-actions){grid-column:1/-1}
 .notebook-card-actions{position:static;grid-column:2;grid-row:1;align-self:start;justify-content:flex-end;flex-wrap:wrap;max-width:10rem}
@@ -2524,7 +2527,9 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 
 /* On phones only the overflow button shares the title's line. */
 @media(max-width:760px){
-  .deck-card:has(>.notebook-card-actions)>.deck-title:not(.deck-chevron){grid-column:1/-1;min-height:44px;padding-inline-end:2.75rem}
+  .deck-card:has(>.notebook-card-actions){--deck-title-row:44px}
+  .deck-card:has(>.notebook-card-actions)>.deck-title:not(.deck-chevron){grid-column:1/-1;min-height:var(--deck-title-row);padding-inline-end:2.75rem}
+  .deck-card:has(>.notebook-card-actions) .deck-editor-title{padding-inline-end:2.75rem}
   .notebook-card-actions{grid-column:1/-1;grid-row:auto;max-width:none}
   .notebook-card-actions>.deck-menu{position:absolute;inset-block-start:.75rem;inset-inline-end:.95rem}
   .deck-writing:has(>.notebook-card-actions)>.deck-editor{grid-column:1/-1}

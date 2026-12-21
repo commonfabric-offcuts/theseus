@@ -16,8 +16,10 @@ not read again until it opens.
 New and never-opened pages open in Text. A page in Cards uses the laptop
 card editor on phones too (item 652, [decks.md](decks.md#card-editor-on-phones-item-652)).
 
-Pages and notes show formatted words while you edit in either view. Select
-words to use the message editor’s bold, italic, link and inline code tools.
+Pages and notes show formatted words while you edit in either view. In
+Cards, the first nonblank line keeps its resting title style and the gap
+before the body as you edit. Select words to use the message editor’s
+bold, italic, link and inline code tools.
 Lists, checklists, quotes, Undo and Redo work in the same toolbar. Done or
 Command-Return finishes editing. With words selected in a card, Command-Return
 still moves that selection into a new card below. The Done button keeps the

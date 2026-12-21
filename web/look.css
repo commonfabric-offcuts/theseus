@@ -577,7 +577,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   line-height: 1.45;
 }
 
-:root[data-type=editorial] :is(.notebook-reading-words, .deck-opening, .deck-words, .deck-title,
+:root[data-type=editorial] :is(.notebook-reading-words, .deck-opening, .deck-words, .deck-title, .deck-editor-title,
   .notebook-sheet-title, dialog.notebook-sheet-dialog :is(.deck-opening, .deck-words, .notebook-sheet-title)) {
   font-family: var(--editorial-type);
   font-size: 16px;

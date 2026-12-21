@@ -674,7 +674,7 @@ export class NotebookPage extends DeckPage {
     for(const id of this.namedImages(body))if(this.images.released.has(id))
       this.images.restore(id).catch(error=>{this.imageError=error.message;this.writingChanged();});
   }
-  editorField() { return notebookField(this, 'deck-editor'); }
+  editorField() { return notebookField(this, 'deck-editor', {cardTitle: true}); }
   finishCard(discard) {
     if (this.editing?.field.composing || this.readOnly || this.writing?.conflict) return;
     const split = this.editing?.selectionSplit;
