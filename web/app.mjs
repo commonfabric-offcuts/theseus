@@ -10856,7 +10856,8 @@ async function initialize() {
   api = new Api(token); api.refused = () => run(reconnect);
   const client = api;
   api.commandChecks = new CommandChecks(api, $('page-notices'), () => !retired && api === client);
-  api.readNotices = new ReadNotices($('page-notices'), () => !retired && api === client && !client.signedOut && !client.peopleChecking);
+  api.readNotices = new ReadNotices($('page-notices'),
+    () => !retired && api === client && !client.signedOut && !client.peopleChecking, () => Boolean(releaseToasts?.gap));
   window.addEventListener('pagehide', event => { if (!event.persisted) client.readNotices.dispose(); });
   const openTiming = shell.openingTiming?.(thisRun);
   api.openingTiming = openTiming;
@@ -12801,7 +12802,8 @@ function readyRails(workspaceId, handles = {}, options = {}) {
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
-    view: async (name, args, readClass = 'background', openingTrigger) => checkedView(await api.view(name, args, { readClass, openingTrigger }), bootstrap.instance_id),
+    view: async (name, args, readClass = 'background', whileBusy, openingTrigger, signal, readTurn) =>
+      checkedView(await api.view(name, args, { readClass, whileBusy, openingTrigger, signal, readTurn }), bootstrap.instance_id),
     open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
     dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
     closeTopic: (current, envelope) => topicClosing.send(current, envelope),
