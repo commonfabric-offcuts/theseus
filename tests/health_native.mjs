@@ -266,11 +266,10 @@ export async function healthChecks({ check, page, until, control, view, facts, s
   await check('health lit at the foot of the side rail lights Settings and its link in the dialog, at 320, 375, 390 and a laptop, light and dark', async () => {
     const sizes = [['320', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true }], ['375', { width: 375, height: 812, deviceScaleFactor: 2, mobile: true }],
       ['390', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }], ['laptop', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }]];
-    // Read the Settings button's position relative to the workspace name and the rest of the rail.
+    // Read the Settings tile's order and its position at the visible edge of the rail.
     const placed = p => p.evaluate(`(()=>{const a=document.getElementById('settings-open'),foot=a.parentElement,rail=document.getElementById('rail'),shown=e=>e.getClientRects().length>0;
-      const others=[...rail.children].filter(e=>e!==foot&&shown(e)),top=foot.getBoundingClientRect().top;
-      return {inRail:foot.parentElement===rail,last:foot.lastElementChild===a,afterName:Boolean(foot.querySelector('#instance-label ~ #settings-open')),
-        below:others.length>0&&others.every(e=>top>=e.getBoundingClientRect().bottom-0.5),order:[...rail.children].filter(shown).map(e=>e.id||e.classList[0])}})()`);
+      return {inRail:foot.parentElement===rail,last:foot.lastElementChild===a,afterGuide:Boolean(foot.querySelector('#person-account + .guide-open + #settings-open')),
+        anchored:Math.abs(foot.getBoundingClientRect().bottom-rail.getBoundingClientRect().bottom)<2,order:[...rail.children].filter(shown).map(e=>e.id||e.classList[0])}})()`);
     await control({ method: 'health', action: 'fail', count: 3, reason: 'deadline' });
     const seen = [];
     try {
@@ -317,8 +316,8 @@ export async function healthChecks({ check, page, until, control, view, facts, s
         assert.deepEqual([lit.text, lit.label], ['Health · needs attention', 'Health: something needs attention'], `${where}: it says so in words`);
         assert.equal(lit.color, lit.alert, `${where}: in the theme's alert colour`);
         assert.deepEqual(lit.edges, ['0px', '0px'], `${where}: no edge or box of its own`);
-        assert.deepEqual([at.inRail, at.last, at.afterName, at.below], [true, true, true, true],
-          `${where}: the last line of the rail's foot, under the workspace name, below the rail's last section: ${at.order.join(' ')}`);
+        assert.deepEqual([at.inRail, at.last, at.afterGuide, at.anchored], [true, true, true, true],
+          `${where}: the Settings tile follows the guide at the bottom of the rail: ${at.order.join(' ')}`);
         assert.equal(there.color, there.alert, `${where}: in the alert colour on Health`);
         assert.deepEqual([end.inRail, end.last], [true, true], `${where}: closing Health keeps the rail foot in place`);
         assert.deepEqual(errors, [], where);

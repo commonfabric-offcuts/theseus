@@ -31,10 +31,11 @@ export function monograms(items) {
   return result;
 }
 
-function reveal(port, row) {
+function reveal(port, row, limit = Infinity) {
   const box = port.getBoundingClientRect(), target = row.getBoundingClientRect();
+  const bottom = Math.min(box.bottom, limit);
   if (target.top < box.top) port.scrollTop += target.top - box.top;
-  else if (target.bottom > box.bottom) port.scrollTop += target.bottom - box.bottom;
+  else if (target.bottom > bottom) port.scrollTop += target.bottom - bottom;
 }
 
 export class SoftMonograms {
@@ -68,7 +69,7 @@ export class SoftMonograms {
       event.stopPropagation();
       const next = event.key === 'ArrowDown' ? event.target.nextElementSibling : event.target.previousElementSibling;
       if (next && (next !== this.plus || next.getClientRects().length)) {
-        if (this.strip.clientHeight) reveal(this.strip, next);
+        if (this.strip.clientHeight) this.showTile(next);
         // Before the row sticks, the strip may extend below the drawer.
         if (outline.forYou && this.rail.classList.contains('open')) next.scrollIntoView({ block: 'nearest' });
         next.focus({ preventScroll: true });
@@ -140,13 +141,18 @@ export class SoftMonograms {
     this.restore();
     this.reposition();
   }
+  showTile(tile) {
+    // Before For you sticks, part of the scrollport can be behind the footer.
+    const foot = this.outline.forYou && this.rail.classList.contains('open') && this.rail.querySelector('.rail-foot');
+    reveal(this.strip, tile, foot ? foot.getBoundingClientRect().top : undefined);
+  }
   restore() {
     if (!this.restoreTree && !this.revealTile) return;
     const tile = this.tiles.get(this.id), outcome = this.outline.outcomes.get(this.id);
     const stacked = this.open.size > 1, port = stacked ? this.outline.list : outcome?.topics;
     if (!tile || !port?.clientHeight) return;
     if (this.revealTile) {
-      reveal(this.strip, tile);
+      this.showTile(tile);
       this.revealTile = false;
     }
     if (!this.restoreTree) return;

@@ -10,7 +10,6 @@
    look-touch.css fits the Paper rails to a phone. */
 dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 .look-switch{display:none}
-.rail .rail-foot { max-inline-size: 230px; }
 @media all{
   /* ---------- Bookends ---------- */
   :root:not([data-look=paper]){

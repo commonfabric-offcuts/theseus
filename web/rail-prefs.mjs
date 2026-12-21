@@ -1,6 +1,7 @@
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { healthTitles } from './health.mjs';
+import { KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS } from './pane-keys.mjs';
 import { newPersonLook } from './new-person-appearance.mjs';
 
 const defaults = {
@@ -61,6 +62,7 @@ export function notificationState(permission) {
 // inspect passkey details or read Health on a keystroke. Resolve a hit again
 // after the view loads because a refresh replaces the actual row elements.
 export function settingsPageRows(name, group) {
+  if (name === 'Keyboard shortcuts') return [{ title: name, find: () => group }];
   if (name === 'Health') {
     const rendered = [...group.querySelectorAll('.health-line')];
     const rows = rendered.length ? rendered.map(row => [row.dataset.key, row.dataset.rowTitle]) : Object.entries(healthTitles);
@@ -119,11 +121,33 @@ function searchResults(doc, groups, query, jump) {
   return results;
 }
 
+export function showShortcuts(doc, group) {
+  const lists = [[null, KEY_WORDS], ['In the messages', MESSAGE_KEY_WORDS], ['In Dossiers', DOSSIER_RAIL_KEY_WORDS]];
+  for (const [title, rows] of lists) {
+    if (title) {
+      const heading = doc.createElement('h3');
+      heading.textContent = title;
+      group.append(heading);
+    }
+    const list = doc.createElement('dl');
+    for (const [keys, words] of rows) {
+      const term = doc.createElement('dt'), description = doc.createElement('dd');
+      term.textContent = keys;
+      description.textContent = words;
+      list.append(term, description);
+    }
+    group.append(list);
+  }
+}
+
 export function railPrefs(doc) {
   const win = doc.defaultView, panel = doc.getElementById('settings-dialog');
   const start = doc.getElementById('settings-open');
   const mac = /Mac|iPhone|iPad/.test(win.navigator.platform);
-  start.querySelector('kbd').textContent = mac ? '⌘,' : 'Ctrl+,';
+  const shortcut = mac ? '⌘,' : 'Ctrl+,';
+  start.querySelector('kbd').textContent = shortcut;
+  start.dataset.tip = 'Settings ' + shortcut;
+  showShortcuts(doc, doc.getElementById('keyboard-shortcuts'));
   start.setAttribute('aria-keyshortcuts', mac ? 'Meta+,' : 'Control+,');
   const search = panel.querySelector('input');
   const heading = panel.querySelector('.settings-pane > .settings-heading h2');
@@ -322,6 +346,7 @@ export function railPrefs(doc) {
 
   return {
     showing: name => visiblePage() === name,
+    openShortcuts: () => open(doc.activeElement, null, 'Keyboard shortcuts'),
     refreshSearch() { if (panel.open && search.value.trim()) render(); },
     signedOut() {
       const link = panel.querySelector('#settings-people');

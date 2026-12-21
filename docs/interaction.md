@@ -441,8 +441,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   individual fold afterwards is kept as an exception. Arriving opens the
   current outcome without folding any other. ⌘↑ and ⌘↓ move an outcome, or a topic within its outcome, one
   place, the reader's own order kept wherever they sign in
-  (docs/outline-order.md); ⌘Z right after puts the last move back. "Keys"
-  under the outline lists them.
+  (docs/outline-order.md); ⌘Z right after puts the last move back. Settings → Keyboard shortcuts lists them.
 - **Between the panes.** → on a topic, on a pencil, or on a row that
   opens nothing moves into the messages, onto the message last lit there, else the oldest one not read (just above the New
   line), else the first in view; ↑ and ↓ then move the light, and Return
@@ -643,8 +642,7 @@ rule above. (`web/arrow-reach.mjs`)
 - **Past a pane's edge.** ↑ above the outline's first row, New outcome (the
   Outcomes heading's pencil), goes on up the side rail: "N new" and "N waiting
   on you", then the logo block (the wordmark, Turn on notifications); ↓ below
-  its last row reaches Keys, and below Keys the rail's foot: "? Pointer, keys
-  and taps", then Health. → from
+  its last row reaches the account, guide and Settings tiles. → from
   New outcome, a row with nothing under it, goes on into the messages, as
   from a topic. ↑ above the right rail's first section
   moves to the nearest control above it; there is no name row or scope switch. ↓ past the
@@ -665,7 +663,7 @@ rule above. (`web/arrow-reach.mjs`)
   ← and → move along the title bar between Reply, Pop out when offered, ⋯ and
   Close, and past its end on to the pane beside. ↑ and ↓ stay the messages'
   (docs/reply-stacks.md, "The title bar and the message bar").
-- **In a pane, off its keys.** On the logo block, the outline's chips, Keys,
+- **In a pane, off its keys.** On the logo block, the outline's chips,
   the rail's foot, People and the right rail's Notebook controls, ↑ and ↓ move within that
   pane, and ← and → too; past the pane's edge ← and → go on to the pane beside,
   as from the messages.
@@ -900,7 +898,7 @@ The arrows everywhere are pressed by `tests/outcome_rail_native.mjs`
 and pressing every arrow from each, natively, to show the arrows reach them
 all and none loses the focus to the page: past the outline's edges, "rail
 arrows ↑ above the outline's first row goes on up the side rail …" (↓ below
-Keys reaches the rail's foot, the guide's ? and then Health); the right
+the last row reaches the account, guide and Settings tiles); the right
 rail, "rail arrows ↑ above the right rail's first section reaches …" (its
 old name-row and scope-chip expectation is retired by 788; native repointing
 is tracked separately, and that case is not current proof of the new rail);

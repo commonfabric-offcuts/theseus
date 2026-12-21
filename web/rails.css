@@ -250,13 +250,6 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
    must not draw a second selection; the next key restores the focused pane. */
 body:has(#messages .lit) #outline .ol-row:has(>.ol-name:focus-visible),
 body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-header-bar) :focus-visible{outline:none}
-/* The keys, in plain words, under the outline (pane-keys.mjs). */
-.ol-keys{margin:.8rem 0 0;font-size:.78rem}
-.ol-keys>summary{cursor:pointer;width:fit-content;min-height:2.25rem;padding:.4rem 0}
-.ol-keys dl{display:grid;grid-template-columns:auto 1fr;gap:.2rem .6rem;margin:.2rem 0 0}
-.ol-keys-part{margin:.6rem 0 0;font-weight:600}
-.ol-keys dt{font-weight:650;color:var(--ink);white-space:nowrap}
-.ol-keys dd{margin:0}
 .outline:has(.ol-topics:not([hidden]) .topic-work) .ol-key{display:block}
 /* The page's own list, under the outcome being read: its rows as the outline's. Its heading, with the page's
    own New topic, stays out of sight: the outcome's pencil starts a topic (item 305). */
@@ -715,23 +708,78 @@ html body .message-menu-list.dock-join-menu{z-index:96}
   font-size:.7rem;font-weight:700;pointer-events:none
 }
 
-.person-account { position: relative; width: 100%; }
-.person-account summary { display: flex; align-items: center; gap: .55rem; min-height: 2.75rem; padding: .25rem .45rem; border-radius: .6rem; cursor: pointer; list-style: none; }
-.person-account summary::-webkit-details-marker { display: none; }
-.person-account summary:hover, .person-account summary:focus-visible { background: var(--soft); }
-.person-initial { display: grid; place-items: center; flex: 0 0 1.6rem; min-height: 1.6rem; border-radius: 50%; color: var(--accent); background: var(--soft); font-size: .8rem; font-weight: 700; }
-.person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.person-account-menu { position: absolute; z-index: 5; bottom: calc(100% + .25rem); left: 0; width: max-content; min-width: 11rem; max-width: min(15rem, 80vw); padding: .4rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--panel); box-shadow: 0 .35rem 1rem #0002; }
+/* Keep a single footer in the page shell. The account menu and tooltips
+   can overhang the strip without being clipped by its scrollport. */
+.rail-foot {
+  --tile-size:28px;
+  display:flex;align-items:center;gap:.6rem;
+  min-width:0;padding:.55rem .45rem calc(.7rem + env(safe-area-inset-bottom));
+  box-shadow:0 -1px color-mix(in srgb,var(--ink) 12%,transparent)
+}
+#rail {
+  --tile-size:28px;
+  --tile-gap:.55rem;
+  --tile-pad:calc(.5rem + env(safe-area-inset-bottom));
+  --tile-stack:calc(3 * var(--tile-size) + 2 * var(--tile-gap) + .6rem + var(--tile-pad));
+  --foot-height:calc(var(--tile-size) + 1.25rem + env(safe-area-inset-bottom))
+}
+@media(max-width:760px),(pointer:coarse){
+  #rail,.rail-foot { --tile-size:44px;--tile-gap:.1rem }
+}
+@media(min-width:761px){
+  #rail:not([hidden]) { height:100dvh;display:flex;flex-direction:column }
+}
+#rail.open { display:flex;flex-direction:column }
+#rail:not([hidden]):has(>.rail-foot) {
+  padding-bottom:0;
+  scroll-padding-bottom:calc(var(--foot-height) + var(--folder-selection-height,0px))
+}
+#rail>* { flex-shrink:0 }
+#rail>.rail-foot {
+  position:sticky;bottom:var(--folder-selection-height,0px);z-index:3;
+  margin-top:auto;background:var(--paper)
+}
+#rail:has(>#outline[data-single]:not([hidden])) {
+  --foot-height:var(--tile-stack);
+  --ol-strip-width:40px
+}
+@media(max-width:760px),(pointer:coarse){
+  #rail:has(>#outline[data-single]:not([hidden])) { --ol-strip-width:52px }
+}
+/* Share the last part of the tree's height with the stack, leaving the
+   second column full height. For a short tree auto margin fills the gap. */
+#rail>#outline[data-single]:not([hidden]) { margin-bottom:calc(-1 * var(--tile-stack)) }
+#rail>#outline[data-single]:not([hidden])~.rail-foot {
+  width:var(--ol-strip-width);margin-left:-.2rem;flex-direction:column;
+  gap:var(--tile-gap);padding:.6rem 0 var(--tile-pad)
+}
+.rail-foot .rail-tile {
+  position:relative;display:grid;place-items:center;flex:none;
+  width:var(--tile-size);height:var(--tile-size);min-width:0;min-height:0;
+  border:0;padding:0;border-radius:50%;cursor:pointer;list-style:none;
+  background:transparent;color:var(--muted);line-height:1;font-size:.85rem;font-weight:650
+}
+.rail-foot .rail-tile>span:first-child {
+  display:grid;place-items:center;width:28px;height:28px;border-radius:50%;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 22%,transparent)
+}
+#settings-open.rail-tile>span:first-child { font:1rem/1 system-ui,sans-serif }
+.rail-foot .rail-tile>.person-initial:first-child {
+  background:color-mix(in srgb,var(--ink) 13%,var(--paper));color:var(--ink);box-shadow:none;font-size:.78rem
+}
+.rail-foot .rail-tile:is(:hover,:focus-visible)>span:first-child {
+  color:var(--ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 45%,transparent)
+}
+#rail .rail-foot .rail-tile:focus-visible { outline:2px solid var(--focus);outline-offset:-1px }
+.person-account { position:relative;flex:none }
+.person-account summary::-webkit-details-marker { display:none }
+.person-account-menu { position: absolute; z-index: 5; bottom: calc(100% + .25rem); left: 0; width: max-content; min-width: 11rem; max-width: min(13rem, 80vw); max-height: calc(100dvh - var(--foot-height, 5rem) - var(--folder-selection-height, 0px) - 1rem); overflow: auto; padding: .4rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--panel); box-shadow: 0 .35rem 1rem #0002; }
 .person-account-label, .person-account-error { padding: .45rem .75rem; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
 .person-account-error { color: var(--alert); }
 .person-account-menu #person-sign-out { width: 100%; min-height: 2.75rem; padding-inline: .75rem; border: 0; border-block-start: 1px solid var(--line); border-radius: 0; font-size: 1rem; text-align: left; }
 .person-account-grants { padding: .25rem .75rem .65rem; }
 .person-account-grants p { margin: .45rem 0; }
 .person-account-grants button { min-height: 2.75rem; text-align: left; }
-@media (max-width: 760px) {
-  .rail-foot > .person-account { grid-column: 1 / -1; min-width: 0; }
-  .person-account-menu { inset-inline: 0; width: auto; min-width: 0; max-width: none; }
-}
 #people-signed-out {
   position: sticky;
   top: 0;
@@ -795,22 +843,7 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
   color:var(--ink);
   font-size:.8rem;
 }
-#rail:has(>.ol-selection-bar:not([hidden])) {
-  scroll-padding-block-end:var(--folder-selection-height,0px);
-}
-#rail:has(>.ol-selection-bar:not([hidden])) > .rail-foot {
-  padding-block-end:var(--folder-selection-height,0px);
-}
-@media(min-width:761px) {
-  [data-rails] #rail:has(>.ol-selection-bar:not([hidden])) {
-    display:flex;
-    flex-direction:column;
-    min-block-size:100dvh;
-    padding-block-end:0;
-  }
-  #rail:has(>.ol-selection-bar:not([hidden])) > * { flex-shrink:0 }
-  #rail > .ol-selection-bar { order:1;margin-block-start:auto }
-}
+#rail > .ol-selection-bar { order:1 }
 .ol-selection-bar[hidden],.ol-selection-bar [hidden],.ol-folder-name[hidden] { display:none }
 .ol-selection-summary,.ol-selection-actions { display:flex;align-items:center;justify-content:space-between }
 .ol-selection-actions { gap:.2rem }
@@ -976,13 +1009,13 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 }
 
 /* One outcome at a time. Keep the sums and heading in their usual order,
-   then give the two scrollports the rest of the first screen. Keys and
-   the account/preferences foot follow in the rail's normal scroll. */
+   then reserve the bottom of the monogram column for the three tiles. */
 #outline[data-single]:not([hidden]){
-  --ol-strip-width:40px;--ol-screen:max(9rem,calc(100dvh - var(--ol-top,11rem)));
+  --ol-screen:max(calc(var(--tile-stack) + 4rem),calc(100dvh - var(--ol-top,11rem) - var(--folder-selection-height,0px)));
   display:grid;grid-template-columns:var(--ol-strip-width) minmax(0,1fr)
 }
 #outline[data-single]>*{grid-column:1/-1;min-width:0}
+#outline[data-single]>.ol-list~*{grid-column:2}
 #outline[data-single]>.ol-list{grid-column:2;height:var(--ol-screen);margin-left:.25rem}
 #outline[data-single]>.ol-list[data-stacked]{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 #outline[data-single]>.ol-list:not([data-stacked])>.ol-outcome[data-open]{height:100%;display:flex;flex-direction:column;margin:0}
@@ -1003,7 +1036,7 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 #outline[data-single] .ol-outcome>.rail-line{margin-left:.35rem}
 #outline[data-single] .ol-row>.ol-waiting{min-height:44px}
 #outline[data-single]>.ol-strip{
-  grid-column:1;width:var(--ol-strip-width);height:var(--ol-screen);margin-left:-.2rem;
+  grid-column:1;width:var(--ol-strip-width);height:calc(var(--ol-screen) - var(--tile-stack));margin-left:-.2rem;
   display:flex;flex-direction:column;align-items:center;gap:.7rem;padding:.45rem 0;
   overflow-y:auto;scrollbar-width:none;scroll-padding-block:.45rem
 }
@@ -1041,13 +1074,22 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 .ol-tile[data-dot=waiting]>span::after{background:var(--highlight,#e2b45f)}
 :root[data-look=paper] .ol-tile[data-dot=new]>span::after{background:color-mix(in srgb,var(--muted) 50%,var(--ink))}
 :root[data-look=paper] .ol-tile[data-dot=waiting]>span::after{box-sizing:border-box;border:1.5px solid #222a30;width:8px;height:8px}
-.ol-strip-tip{
+.ol-strip-tip,.rail-tile::before{
   position:fixed;z-index:30;pointer-events:none;width:max-content;max-width:12.5rem;padding:.3rem .55rem;
   border:1px solid var(--line);border-radius:.45rem;background:var(--panel,var(--paper));color:var(--ink);
   font-size:.78rem;font-weight:600;line-height:1.3;overflow-wrap:anywhere;box-shadow:0 4px 16px rgb(0 0 0 / .25)
 }
+.rail-tile::before {
+  position:absolute;bottom:calc(100% + .45rem);left:0;white-space:normal;text-align:left;
+  max-width:9rem;max-height:6rem;overflow:hidden
+}
+#outline[data-single]:not([hidden])~.rail-foot .rail-tile::before {
+  bottom:0;left:calc(100% + 10px)
+}
+.rail-tile:focus-visible::before { content:attr(data-tip) }
+@media(hover:hover){ .rail-tile:hover::before { content:attr(data-tip) } }
+.person-account[open]>.rail-tile::before { content:none }
 @media(max-width:760px),(pointer:coarse){
-  #outline[data-single]:not([hidden]){--ol-strip-width:52px}
   #outline[data-single]>.ol-strip{gap:.35rem}
   #rail .ol-strip>.ol-tile{width:44px;height:44px}
   .ol-tile[data-drop=before]::before{top:-.2rem}
@@ -1101,8 +1143,8 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
     &>.ol-list:not([data-stacked])>.ol-outcome[data-open]>.ol-topics{overflow:visible;mask-image:none;-webkit-mask-image:none}
     &>.ol-strip{
       position:sticky;top:calc(var(--ol-for-you-height,60px) + .25rem);z-index:2;align-self:start;
-      height:auto;max-height:calc(100dvh - var(--drawer-top,.8rem) - var(--ol-for-you-height,60px) - .5rem);
-      margin-bottom:2.5rem
+      height:auto;max-height:max(44px,calc(100dvh - var(--drawer-top,.8rem) - var(--ol-for-you-height,60px) - .5rem - var(--tile-stack)));
+      margin-bottom:var(--tile-stack)
     }
   }
   .rail.open #outline:has(>.ol-for-you:not([data-stuck]))>.ol-strip{overflow-y:hidden}
