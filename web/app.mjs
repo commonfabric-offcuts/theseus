@@ -14365,17 +14365,16 @@ function knowledgeControls(current) {
     send: command => api.command(command),
     openSource: (source, opener) => run(async () => {
       const attached = () => current() && opener.isConnected;
-      if (source.kind === 'message' || source.kind === 'page') {
+      if (source.kind === 'page') {
+        if (attached()) await openNotebook(source.ref, { opener });
+        return;
+      }
+      if (source.kind === 'message') {
+        const ref = { kind: 'message', id: source.ref };
         if (topic && views) {
-          const ref = source.kind === 'page' ? await pageSource({ id: source.ref }) : { kind: 'message', id: source.ref };
           if (attached()) await openSource(ref, opener, null, 'reply', null, { still: attached });
           return;
         }
-        if (source.kind === 'page') {
-          if (attached()) await openNotebook(source.ref, { opener });
-          return;
-        }
-        const ref = { kind: 'message', id: source.ref };
         const answer = checkedView(await api.view('source', ref, { readClass: 'foreground', whileBusy: attached }), bootstrap.instance_id);
         if (!attached()) return;
         if (!answer.topic_id || answer.source_ref?.id !== source.ref || answer.withheld || answer.removal || answer.withdrawal) {
