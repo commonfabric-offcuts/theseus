@@ -182,13 +182,13 @@ try {
         assert.ok((await panel.locator('[data-pin-message]').innerText()).includes(body));
         assert.equal(await panel.locator('.topic-pin-source').textContent(), '2 replies · Open in topic ›');
         if (!round) await snap('preview');
-        await press(first);
+        await press(panel.locator('.topic-pin-fold'));
         await panel.waitFor({ state: 'hidden' });
         await press(button('dossier'));
         await panel.locator('[data-pin-message="' + child + '"]').waitFor();
         assert.equal(await panel.locator('[data-pin-message]').count(), 3);
         assert.equal(await first.getAttribute('aria-expanded'), 'false');
-        await press(button('dossier'));
+        await press(panel.locator('.topic-pin-fold'));
         await panel.waitFor({ state: 'hidden' });
         const order = round ? ['dossier', 'message'] : ['message', 'dossier'];
         for (const kind of order) {
