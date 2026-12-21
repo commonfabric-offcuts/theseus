@@ -13601,7 +13601,7 @@ function stayedWhy(error, said = () => error) {
   if (near) showLine($(near), said()); else notice.scrollIntoView({ block: 'nearest' });
 }
 function updatedNotice(reload) {
-  if (releaseToasts) return releaseToasts.offerReload(reload, shell.confirmedBuild);
+  if (releaseToasts) return releaseToasts.offerReload(reload);
   stayedWhy(null, () => {
     const again = node('button', 'Reload'); again.type = 'button'; again.className = 'updated-reload';
     again.setAttribute('aria-label', 'Reload Theseus');
