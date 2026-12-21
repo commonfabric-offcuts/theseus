@@ -968,6 +968,40 @@ test('1538 a refused or superseded move never replaces the remembered monogram s
   assert.deepEqual([...strip.open], ['w1', 'w3']);
 });
 
+test('1543 a late refusal restores the previous stack, saved choice and range anchor only for that press', async t => {
+  const { outline, storage } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single;
+  const refusals = [];
+  outline.open = (target, title, restore) => { refusals.push(restore); return true; };
+  await outline.pressMonogram('w3', 'toggle');
+  const saved = storage.getItem(strip.key);
+  outline.setFilter('waiting');
+  await outline.pressMonogram('w2', 'only');
+  assert.deepEqual([...strip.open], ['w2']);
+  assert.equal(outline.filter, null);
+  assert.equal(refusals.shift()(), true);
+  assert.deepEqual([...strip.open], ['w1', 'w3']);
+  assert.equal(strip.id, 'w3');
+  assert.equal(strip.anchor, 'w3');
+  assert.equal(outline.filter, 'waiting');
+  assert.equal(storage.getItem(strip.key), saved);
+
+  await outline.pressMonogram('w2', 'only');
+  await outline.pressMonogram('w3', 'toggle');
+  assert.equal(refusals.shift()(), false, 'a newer rail gesture wins');
+  assert.deepEqual([...strip.open], ['w2', 'w3']);
+  assert.deepEqual(JSON.parse(storage.getItem(strip.key)), ['w2', 'w3']);
+});
+
+test('1543 a refusal before the opener resolves prevents a later optimistic selection', async t => {
+  const { outline, storage } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  outline.open = (target, title, restore) => { restore(); return true; };
+  await outline.pressMonogram('w2', 'only');
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+});
+
 test('1538 single and stacked trees hide outcome disclosures until the strip is turned off', async t => {
   const f = await fixture(t, { monograms: { on: true } });
   assert.equal(f.outcome('w1').disclosure.hidden, true);

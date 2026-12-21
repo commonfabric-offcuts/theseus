@@ -880,23 +880,32 @@ export class Shell {
   }
   // The move is not made: the page is up where it was, ready again, a back or
   // forward put back, and what was asked meanwhile is taken up.
-  stay({ popped, ready }) {
+  stay({ popped, ready, noteOpening }) {
     this.dropOpening();
     if (!this.owed) this.outline?.finishTopicArrival?.();
     this.moving = false;
     if (popped) this.refuse(popped);
     if (ready !== undefined) this.doc.body.dataset.ready = ready;
+    // A monogram has already switched the list while the build was read.
+    // A newer choice or a session change owns the rail now, if either occurred.
+    const move = noteOpening?.railMove;
+    if (move && !this.peopleFenced && !this.owed) {
+      const restored = move.restore();
+      if (restored && move.drawerOpen) this.drawer?.open(move.pointer);
+    }
     this.settleOwed();
   }
   // A place chosen from what the shell keeps (the outline, the right rail):
   // through the page's own guard, as a link on the page goes. Chosen while a
   // run is on its way, it waits for that run; with no feed page, it loads.
-  open(target, title) {
+  open(target, title, restore) {
     if (this.peopleFenced) return Promise.resolve(false);
+    // Capture the drawer at the press, before editor saves or a queued move.
+    const options = restore && { railMove: { restore, drawerOpen: this.drawer?.isOpen(), pointer: this.by === 'pointer' } };
     if (this.page && this.handles && !this.moving && !this.restoringHistory && !this.deferredNavigation)
-      return Promise.resolve(this.page.open(target, title));
+      return Promise.resolve(this.page.open(target, title, options));
     if (!this.between) { this.leave(routeHref(target)); return Promise.resolve(false); }
-    return new Promise(resolve => this.owe({ open: target, title, resolve }));
+    return new Promise(resolve => this.owe({ open: target, title, options, resolve }));
   }
   // The run's guard on leaving: while holds() is true (writing not yet
   // safe), the browser asks the person before the page goes (beforeunload).
@@ -968,7 +977,7 @@ export class Shell {
   async settle(owed) {
     if (this.peopleFenced) { owed.resolve?.(false); return; }
     if (owed.go) { this.go(owed.go, owed.still, owed.title, owed.started, owed.noteOpening); return; }
-    if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
+    if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title, owed.options)); return; }
     if (owed.topicView) {
       const { route, ...options } = owed.topicView;
       this.rememberTopicView(route, options);

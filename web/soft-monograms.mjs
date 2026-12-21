@@ -194,6 +194,14 @@ export class SoftMonograms {
     this.outline.host.toggleAttribute('data-single', next.size > 0);
     this.outline.list.toggleAttribute('data-stacked', next.size > 1);
   }
+  rememberSelection() {
+    // The saved set can include outcomes hidden by the current filter.
+    const { id, anchor, destination } = this, chosen = new Set(this.chosen);
+    return () => {
+      Object.assign(this, { id, anchor, destination, chosen });
+      this.save();
+    };
+  }
   select(id, mode) {
     if (!this.order.includes(id)) return false;
     const closing = mode === 'toggle' && this.open.has(id);

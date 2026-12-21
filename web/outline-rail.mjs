@@ -1152,10 +1152,19 @@ export class OutlineRail {
       const outcome = this.outcomes.get(id);
       if (!outcome || !strip.order.includes(id)) return;
       if (!this.onOutcomePage(outcome)) {
-        // Keep the previous selection until the page accepts the move.
-        // The shell closes the drawer only once navigation begins.
-        const moved = await this.open(this.conversationTarget(outcome), outcome.item.title);
+        // The editor can accept a move before the shell's final writing
+        // check. Only this press may undo its selection if that check fails.
+        let undo;
+        const restore = () => {
+          if (this.monogramChoice !== choice || this.single !== strip) return false;
+          this.monogramChoice = null;
+          undo?.();
+          return true;
+        };
+        const moved = await this.open(this.conversationTarget(outcome), outcome.item.title, restore);
         if (!moved || this.monogramChoice !== choice || this.single !== strip) return;
+        const selection = strip.rememberSelection(), filter = this.filter;
+        undo = () => { selection(); this.setFilter(filter); };
       }
     }
     const previous = strip.open;
