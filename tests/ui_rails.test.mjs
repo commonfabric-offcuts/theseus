@@ -5,6 +5,7 @@
 // and what the right rail finds in messages. The native rail checks
 // (tests/outcome_rail_native.mjs) press the same things in a real browser.
 import test from 'node:test';
+import { CoverAsks } from '../web/cover-ask.mjs';
 import assert from 'node:assert/strict';
 import { asksIn, rowCount, totals, elsewhere, elsewhereWords, shownUnder, Opened, OutlineRail } from '../web/outline-rail.mjs';
 import { movesInPlace, hasRails, Places, Scope, Shell, Superseded, oneAtATime, buildOf, servedBuild } from '../web/in-place-navigation.mjs';
@@ -377,6 +378,73 @@ test('a confirmed new build reloads the same address only when the hidden page c
   assert.equal(shell.reloadHiddenBuild(), false);
   assert.deepEqual(win.order, ['depart', 'reload']);
   assert.equal(win.location.href, 'http://aim.test/?topic=t1');
+});
+
+test('1538 the shell checks an unsaved cover Ask before departure and again after the build read', async () => {
+  const { shell } = shellAt('?topic=t1');
+  const asks = new CoverAsks({});
+  const entry = { controls: new Set(), writing: { body: 'Keep this Ask' }, editor: { snapshot: () => entry.writing } };
+  asks.drafts.set('ask', entry);
+  shell.guard(() => asks.unprotected);
+  const failed = Promise.withResolvers();
+  asks.journal = { save: () => failed.promise };
+  const saving = asks.save(entry);
+  assert.throws(() => shell.checkWriting(), /safely saved/);
+  failed.reject(Error('journal full'));
+  await saving;
+  assert.equal(entry.saveFailed, true);
+  assert.throws(() => shell.checkWriting(), /safely saved/);
+  asks.journal.save = async () => 'saved';
+  await asks.save(entry);
+  shell.checkWriting();
+  const way = { still: () => true };
+  assert.equal(shell.mayLeave(way), true);
+  asks.journal.save = async () => { throw Error('journal full again'); };
+  await asks.save(entry);
+  assert.throws(() => shell.mayLeave(way), /safely saved/);
+});
+
+test('1543 a late guard refusal restores only the requesting rail move and its initially open drawer', async () => {
+  for (const [initial, served, accepts, expected] of [
+    [true, 'A', true, ['restore', 'open']], [false, 'A', true, ['restore']],
+    [true, 'B', true, ['restore', 'open']], [true, 'A', false, ['restore']],
+  ]) {
+    const read = answerable(), { shell, moves, h } = shellAt('?topic=t1', { build: 'A', served: read.served });
+    const events = [];
+    let open = initial, blocked = false;
+    shell.drawer = { isOpen: () => open, close() { open = false; }, open() { events.push('open'); open = true; } };
+    shell.guard(() => blocked);
+    shell.page.open = (target, title, options) => shell.go(target, undefined, title, undefined, options);
+    assert.equal(await shell.open({ kind: 'workspace', id: 'w2' }, 'Two', () => {
+      events.push('restore');
+      return accepts;
+    }), true);
+    assert.equal(open, false);
+    blocked = true;
+    await read.answer(served);
+    assert.deepEqual(events, expected);
+    assert.deepEqual([moves, h.entries], [[], []]);
+  }
+});
+
+test('1543 a queued press keeps its own drawer and pointer state through a deferred guard', async () => {
+  const read = answerable(), { shell } = shellAt('?topic=t1', { build: 'A', served: read.served });
+  let open = true, pointer, blocked = false;
+  shell.drawer = { isOpen: () => open, close() { open = false; }, open(byTap) { pointer = byTap; open = true; } };
+  shell.page.open = (target, title, options) => shell.go(target, undefined, title, undefined, options);
+  shell.guard(() => blocked);
+  shell.by = 'pointer';
+  shell.deferredNavigation = true;
+  const moved = shell.open({ kind: 'topic', id: 't2' }, 'Two', () => true);
+  shell.by = 'keys';
+  shell.deferredNavigation = false;
+  shell.settleOwed();
+  assert.equal(await moved, true);
+  assert.equal(open, false);
+  blocked = true;
+  await read.answer('A');
+  assert.equal(open, true);
+  assert.equal(pointer, true);
 });
 
 test('270 an unreachable build retains the page and defers the move, then checks the writing guard again', async () => {
