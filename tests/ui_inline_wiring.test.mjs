@@ -1740,11 +1740,14 @@ test('preparing a reply again keeps its confirmation through busy destination re
     assert.equal(options.replyArchiveConfirmed, false);
     throw rawBusy;
   } });
+  const recipient = 'p-' + '3'.repeat(32);
+  f.views.participants = [{ actor_id: recipient, kind: 'human', name: 'Sam' }];
   await f.runObservation(`showCorrection(registry.inline.editors.reply, {
     sourceRef: registry.inline.editors.reply.sourceRef, topicId: topic.id,
-    snapshot: { body: 'Earlier reply', attachments: [] }
+    snapshot: { body: 'Earlier reply', attachments: [], addressees: ['${recipient}'] }
   }, $('review-versions'), registry.inline)`);
   const controls = f.get('review-content').children;
+  assert.match(controls[0].querySelector('p').textContent, /Addressed to Sam ·/);
   const prepare = controls.find(node => node.textContent === 'Prepare this reply again');
   const acknowledgement = controls.find(node => node.tagName === 'LABEL').children[0];
   assert.equal(prepare.disabled, true);
@@ -3482,6 +3485,7 @@ test('a message between others is one quiet line that opens and folds its card; 
   const f = fixture();
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
   await f.initialize();
+  f.views.participants = ['aim-core', 'aim-ux', 'warp'].map(actor_id => ({ actor_id, name: actor_id, kind: 'agent' }));
   const me = f.bootstrap.actor, say = (id, seq, more) => f.views.messages.set(id, { id, seq, author_id: 'aim-core', author_kind: 'agent', body: 'Body', topic_id: 't1', addressees: [], ...more });
   say('m1', 1, { addressees: ['aim-ux', 'warp'], body: '\n  the wake check fails on\nthe second line' });
   say('m2', 2, { addressees: [me] });
@@ -3506,6 +3510,32 @@ test('a message between others is one quiet line that opens and folds its card; 
   assert.equal(f.observers[0].targets.includes(fold), true, 'the fold is what is seen on screen');
   f.paintViews('messages');
   assert.equal(entries(f.get('messages')).filter(child => child.dataset.id === 'm1').length, 1, 'a repaint keeps one fold');
+});
+
+test('a late team and directory update rename both sides of an existing fold in place', async () => {
+  const f = fixture();
+  pickerApi(f);
+  Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
+  await f.initialize(); await drain();
+  const author = 'p-' + '1'.repeat(32), recipient = 'p-' + '2'.repeat(32);
+  f.views.messages.set('m1', { id: 'm1', seq: 1, author_id: author, author_kind: 'human',
+    body: 'See you soon.', topic_id: 't1', addressees: [recipient] });
+  f.paintViews('messages');
+  const entry = entryIn(f, 'm1'), [line, card] = entry.children;
+  const text = node => typeof node === 'string' ? node : node.textContent || node.children.map(text).join('');
+  assert.equal(text(line), 'Person to Person: See you soon.');
+  line.onclick();
+  f.pickers.members.push({ actor_id: author, kind: 'human', name: 'Lee', enabled: true },
+    { actor_id: recipient, kind: 'human', name: 'Sam', enabled: true });
+  await f.runObservation('refreshMembers()');
+  assert.equal(text(line), 'Lee to Sam: See you soon.');
+  for (const name of ['Alex', 'Jo']) {
+    f.pickers.actors = [{ id: author, kind: 'human', name: 'Leslie' }, { id: recipient, kind: 'human', name }];
+    await f.runObservation('refreshDirectory(true)');
+    assert.equal(text(line), 'Leslie to ' + name + ': See you soon.');
+    assert.equal(entryIn(f, 'm1'), entry);
+    assert.equal(card.hidden, false);
+  }
 });
 
 // Core settles a message between others only for a person; for an agent it is
