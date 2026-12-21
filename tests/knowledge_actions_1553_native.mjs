@@ -236,6 +236,13 @@ async function check(page, phone, setup, frame, result) {
       const call = route.request().postDataJSON();
       if (call.kind !== refuse || rejected) return route.continue();
       rejected = true;
+      if (refuse === 'message.send') {
+        // Let Core settle this missing send before the delayed POST arrives.
+        // A synthetic rejection here would leave the real reservation open.
+        committed(await api.command({ ...call, operation_id: crypto.randomUUID(), kind: 'submission.resolve',
+          args: { submission_id: call.args.submission_id, send_operation_id: call.operation_id } }));
+        return route.continue();
+      }
       return route.fulfill({ json: { instance_id: call.instance_id, operation_id: call.operation_id,
         kind: call.kind, status: 'rejected', recorded: true, error: { code: 'FIXTURE_REFUSAL', message: 'Try sending again.' } } });
     };
@@ -260,13 +267,15 @@ async function check(page, phone, setup, frame, result) {
       return route.continue();
     };
     await page.route(command, delaySend);
-    const receipt = page.waitForResponse(r => isSend(r.request()));
-    try {
-      await Promise.all([page.waitForRequest(isSend), press(send)]);
-      assert.ok(await grid.isVisible());
-      assert.ok(await sheet.isVisible());
-    } finally { release(); }
-    const { message_id: id } = committed(await (await receipt).json());
+    const retry = async () => {
+      try {
+        await Promise.all([page.waitForRequest(isSend), press(send)]);
+        assert.ok(await grid.isVisible());
+        assert.ok(await sheet.isVisible());
+      } finally { release(); }
+    };
+    const [receipt] = await Promise.all([page.waitForResponse(r => isSend(r.request())), retry()]);
+    const { message_id: id } = committed(await receipt.json());
     await page.unroute(command, delaySend);
     await sheet.waitFor({ state: 'detached' });
     const lit = page.locator('#messages .message-card.waiting-landing[data-id="' + id + '"]');
@@ -275,7 +284,8 @@ async function check(page, phone, setup, frame, result) {
     const rect = await lit.boundingBox();
     assert.ok(rect.y >= 0 && rect.y < page.viewportSize().height, JSON.stringify(rect));
     await frame(kind + '-landing');
-    await page.locator('#messages').getByText(words, { exact: false }).first().waitFor();
+    const card = page.locator('#messages .message-card[data-id="' + id + '"]');
+    await card.getByText(words, { exact: false }).first().waitFor();
     // A pending card can be visible before the transaction commits.
     let sent;
     for (let n = 0; n < 30; n++) {
@@ -290,7 +300,7 @@ async function check(page, phone, setup, frame, result) {
     assert.equal(sent[0].id, id);
     const post = { kind, id, rect, refuse, body, refs, addressees: sent[0].addressees };
     if (!ids[kind]) {
-      const named = page.locator('#messages').getByRole('link', { name: label, exact: true }).first();
+      const named = card.getByRole('link', { name: label, exact: true }).first();
       await named.waitFor();
       post.link = await named.evaluate(a => ({ label: a.textContent, target: a.href }));
       assert.deepEqual(post.link, { label, target });
