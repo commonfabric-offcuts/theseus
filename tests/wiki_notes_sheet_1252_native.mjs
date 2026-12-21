@@ -36,11 +36,16 @@ try {
       await press(frame.getByRole('link', { name: seed.project_name + ' New ✓ done' }));
       await press(frame.getByRole('tab', { name: 'Notes', exact: true }));
       const notes = frame.locator('.wiki-notes-editor');
+      // New openings default to Text. Enter Cards through the same view menu
+      // that this test uses to return to Text after the card round trip.
+      await notes.getByLabel('Notebook writing', { exact: true }).waitFor();
+      await notes.getByRole('button', { name: 'This page', exact: true }).click();
+      await page.locator('[data-notebook-action=cards]').click();
       await notes.locator('.deck-opening').getByText('The survey ends here.', { exact: true }).waitFor();
       const header = notes.locator('.notebook-sheet-head');
       const newCard = header.getByRole('button', { name: 'New card (Return)', exact: true });
       const more = header.getByRole('button', { name: 'This page', exact: true });
-      const field = surface => surface.locator('.deck-writing textarea');
+      const field = surface => surface.locator('.deck-writing .deck-editor');
       const assertShortcutLine = async () => {
         await notes.getByText(/^↑ ↓ pick · Return new card/).waitFor();
         assert.equal(await notes.locator('.deck-keys [title]').count(), 0, 'Wiki Notes shortcut lines have no native tooltip');
@@ -81,22 +86,22 @@ try {
         await press(header.getByRole('button', { name: 'Side by side', exact: true }));
         const docked = page.locator('dialog.notebook-docked[open]');
         await field(docked).waitFor();
-        assert.equal(await field(docked).inputValue(), draft);
+        assert.equal(await field(docked).evaluate(el => el.value), draft);
         assert.equal(await docked.locator('.notebook-sheet-close').getAttribute('aria-label'), 'Close, keeping your writing');
         assert.equal(await docked.locator('[title]').count(), 0, 'docked Notes keeps the accessible name without hover titles');
         const showHere = frame.getByRole('button', { name: 'Show Notebook here', exact: true });
         await press(showHere);
-        assert.equal(await field(notes).inputValue(), draft);
+        assert.equal(await field(notes).evaluate(el => el.value), draft);
         assert.equal(await notes.locator('.deck-keys [title]').count(), 0);
         await press(header.getByRole('button', { name: 'Pop out into a window', exact: true }));
         const window = page.locator('.floating-window[data-notebook-page]');
         await field(window).waitFor();
-        assert.equal(await field(window).inputValue(), draft);
+        assert.equal(await field(window).evaluate(el => el.value), draft);
         assert.equal(await window.locator('[title]').count(), 0, 'floating Notes has no native hover titles');
         await press(frame.getByRole('tab', { name: 'About', exact: true }));
         await press(frame.getByRole('tab', { name: 'Notes', exact: true }));
         await field(notes).waitFor();
-        assert.equal(await field(notes).inputValue(), draft);
+        assert.equal(await field(notes).evaluate(el => el.value), draft);
         assert.equal(await notes.locator('.deck-keys [title]').count(), 0);
         result.transfers = true;
       }
@@ -104,7 +109,7 @@ try {
       await press(frame.getByRole('tab', { name: 'About', exact: true }));
       await press(frame.getByRole('tab', { name: 'Notes', exact: true }));
       await field(notes).waitFor();
-      assert.equal(await field(notes).inputValue(), draft);
+      assert.equal(await field(notes).evaluate(el => el.value), draft);
       result.returnedDraft = true;
       await field(notes).press('Meta+Enter');
       await notes.locator('.deck-card').getByText(draft, { exact: true }).waitFor();
