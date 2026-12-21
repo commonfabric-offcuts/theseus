@@ -40,6 +40,21 @@ try {
       colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
     const facts = { head, engine, version: browser.version(), width, look, before, errors: [], orders: {} };
     page.on('pageerror', error => facts.errors.push(error.message));
+    const pending = new Set();
+    let lastView = 0;
+    page.on('request', request => {
+      if (request.url() === origin + '/api/view') pending.add(request);
+    });
+    const finished = request => { if (pending.delete(request)) lastView = performance.now(); };
+    page.on('requestfinished', finished);
+    page.on('requestfailed', finished);
+    const settleViews = async () => {
+      const start = performance.now();
+      while (pending.size || performance.now() - Math.max(lastView, start) < 200) {
+        assert.ok(performance.now() - start < 8000, 'outstanding view reads settle before reload');
+        await page.waitForTimeout(25);
+      }
+    };
     page.setDefaultTimeout(10000);
     await page.addInitScript(value => {
       localStorage.setItem('theseus-look', value);
@@ -91,6 +106,9 @@ try {
         await check('live-' + index, before ? [[3, 2, 0], [3, 2, 1, 0]][index] : [[0, 3, 2], [1, 0, 3, 2]][index]);
         assert.equal(await page.evaluate(() => window.testDocument), firstDocument);
       }
+      // Let the old document finish its background reads before unloading.
+      // The live assertions above run immediately, before this wait.
+      await settleViews();
       await page.reload();
       await check('reload', before ? [3, 2, 1, 0] : [1, 0, 3, 2]);
       if (!before && !phone) {
