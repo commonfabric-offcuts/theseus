@@ -104,6 +104,8 @@ def register(verb):
         command.add_argument("--operation")
         if action == "tell":
             command.add_argument("--finish-setup", action="store_true")
+    listing = wiki.add_parser("list", help="List current Wikis across the outcome's topics")
+    listing.add_argument("workspace_id", metavar="OUTCOME")
     mine = wiki.add_parser("mine")
     mine.add_argument("--section", choices=("wikis", "topics"))
     contents = wiki.add_parser("contents")
@@ -111,7 +113,7 @@ def register(verb):
     proposed = wiki.add_parser("proposed")
     proposed.add_argument("wiki_id")
     proposed.add_argument("--set-aside", action="store_true")
-    for parser in (mine, contents, proposed):
+    for parser in (listing, mine, contents, proposed):
         parser.add_argument("--cursor", type=json.loads)
         parser.add_argument("--limit", type=int)
 
@@ -226,14 +228,18 @@ class KnowledgeVerbs:
             result = self.command("wiki.create", {"topic_id": options.topic_id}, args, operation=self.operation_of())
             self.out.plain(f"Created Wiki {result['wiki_id']}")
             return
-        if self.options.wiki_action in ("mine", "contents", "proposed"):
-            return self._read_keeper_wiki()
+        if options.wiki_action in ("list", "mine", "contents", "proposed"):
+            args = {key: getattr(options, key) for key in ("limit", "cursor") if getattr(options, key) is not None}
+            if options.wiki_action == "list":
+                return self._list_outcome_wikis(options.workspace_id, args)
+            return self._read_keeper_wiki(args)
         target = {"wiki_id": self.options.wiki_id}
         if self.options.wiki_action == "show":
             wiki = self.view("knowledge_wiki", target)["wiki"]
             self.out.plain(f"{wiki['id']} · {wiki['name']} · {wiki['purpose']}")
             if wiki["approve_first"]:
-                self.out.plain(f"Ask before recording · Offer changes with `know propose {wiki['id']} {wiki['topic_id']} …`.")
+                self.out.plain(f"Ask before recording · Offer changes with `know propose {wiki['id']} {wiki['topic_id']} …`. "
+                               "Use the source message’s topic if different.")
             if wiki["keeps"]:
                 self.out.plain(wiki["keeps"])
             return
@@ -326,9 +332,30 @@ class KnowledgeVerbs:
             continuation = f"--section {section} " if section else ""
             self.out.plain("More · " + continuation + "--cursor " + quote(_json(cursor)))
 
-    def _read_keeper_wiki(self):
+    def _list_outcome_wikis(self, workspace_id, paging):
+        args = dict(paging, workspace_id=workspace_id)
+        while True:
+            page = self.view("outcome_knowledge_wikis", args, emit=False)
+            # The outcome cards give the effective keeper, but only the Wiki
+            # settings say whether an agent must offer changes for approval.
+            for item in page["items"]:
+                settings = self.view("knowledge_wiki", {"wiki_id": item["id"]}, emit=False)
+                item["approve_first"] = settings["wiki"]["approve_first"]
+            self.out.raw(page)
+            if not page["items"]:
+                self.out.plain("No more Wikis." if "cursor" in args else f"No Wikis in {workspace_id}.")
+            for item in page["items"]:
+                keeper = item["keeper"]
+                who = f"Keeper {keeper['name']} ({keeper['id']})" if keeper else "No available keeper"
+                mode = "Ask before recording" if item["approve_first"] else "Direct recording"
+                self.out.plain(f"{item['id']} · {item['name']} · Topic {item['topic_id']} · {who} · {mode}")
+            cursor = page["next_cursor"]
+            if paging or cursor is None:
+                return self._wiki_more(cursor)
+            args["cursor"] = cursor
+
+    def _read_keeper_wiki(self, args):
         options = self.options
-        args = {key: getattr(options, key) for key in ("limit", "cursor") if getattr(options, key) is not None}
         action = options.wiki_action
         if action == "mine":
             if options.section is not None:

@@ -27,6 +27,39 @@ Asking more than one thing? Send each as its own reply with its own
 
 `aim-next edit MESSAGE --expected N TEXT` changes only the body of an open Ask. To change the question heading, choices or default, run `aim-next withdraw MESSAGE` and send a new Ask.
 
+## File durable information in an outcome Wiki
+
+When a person shares a fact worth finding later, such as a course date,
+tool setting or decision, run `aim-next wiki list OUTCOME` first. Check
+every topic in that outcome, even when `wiki mine` is empty. That command
+only shows your keeper assignments. Never leave durable information only
+in a loose Notebook note.
+
+- **One clear fit.** Use it without a routing question, even in another
+  topic. Check `aim-next wiki show WIKI` and `aim-next wiki contents WIKI`.
+  For direct recording, add and place the sourced fact as below. For
+  **Ask before recording**, use the original message’s topic in
+  `aim-next know propose WIKI TOPIC --message MESSAGE --subject SUBJECT --words WORDS --page PAGE --section SECTION --field FIELD --why REASON`.
+  Replace `--page PAGE` with `--new-page NAME --page-kind KIND` if needed.
+  Check `aim-next wiki proposed WIKI`.
+- **No fit.** Name a Keeps Wiki for the subject. In the source topic run
+  `aim-next wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE`
+  citing the person’s message. Verify creation and file the facts. If Core
+  returns `WIKI_NOT_ASKED`, send a human topic manager one Ask there with
+  `Start a wiki: <NAME>` and `Keep as a note` (default). If they choose
+  to start it, pass their public answer message to `--asked-in`, then file
+  the facts citing the original message.
+- **Two equally good fits.** Ask once. Quote the one or two sentences you
+  would file above the choices `Add to <Wiki A>`, `Add to <Wiki B>` and
+  `Keep as a note` (default). On a Wiki choice, file there and edit your
+  reply with the result. Respect a note choice. Silence never authorizes a write.
+
+After checking the result, reply in one line with `Added to <Wiki> › <Page>`
+or `Offered to <Wiki> › <Page>`. Link the page name using
+`[Page](?topic=TOPIC&wiki=WIKI&page=PAGE)` with the Wiki’s owning topic.
+For an offered new page that has no ID yet, link `[Wiki](?topic=TOPIC&wiki=WIKI)`
+and point to Proposed until the person records it.
+
 ## Make a Wiki from a plain request
 
 When someone asks for a wiki, create a Wiki with Contents, pages, and facts
@@ -40,13 +73,14 @@ Use `--new-page` when an offer needs a new page. The person records the offers.
 Ask them to rename or remove existing material.
 
 1. Read the original request with `aim-next read TOPIC` and run
-   `aim-next wiki guide`. Identify the topic and reuse its intended Wiki if one already exists. For a new Wiki,
+   `aim-next wiki guide`. Check `aim-next wiki list OUTCOME` for an existing
+   fit before creating a Wiki. For a new Wiki,
    use `aim-next wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE`
    for records or `--purpose learns` for ongoing research. Name the person's
    message asking you to create it there. Set `--keeper AGENT` and
    `--approve-first` when requested. If the only response is a reaction, ask
-   for a short written reply. Verify creation before saving facts. If Core
-   refuses, ask the topic manager for a request there.
+   for a short written reply. Verify creation before saving facts. For
+   `WIKI_NOT_ASKED`, use the manager Ask above.
    For a Learns Wiki that allows direct recording, save the starting questions with
    `aim-next know questions WIKI --question QUESTION`. If it asks first, ask the
    person to save the starting questions. Core tells another named keeper
