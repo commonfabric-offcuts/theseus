@@ -215,7 +215,7 @@ async function check(page, phone, setup, frame, result) {
     await send.waitFor();
     assert.equal(await field.inputValue(), words);
     if (kind === 'picture') await chip.locator('img.image-thumb').waitFor();
-    if (await sheet.getByText('Check recovery', { exact: true }).isVisible()) result.recoveryOnReload.push(kind);
+    if (await sheet.locator('#inline-review-versions').isVisible()) result.recoveryOnReload.push(kind);
     await frame(kind + '-reload');
     await Promise.all([saved(words, []), press(chip.locator('button[data-method=remove]'))]);
     await chip.waitFor({ state: 'detached' });
