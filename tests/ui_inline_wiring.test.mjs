@@ -9775,8 +9775,7 @@ test('1117 actual pagehide owner releases document URLs and fences a late read',
   assert.equal(x.tabs[1].closed, true);
 });
 
-//1131 keeps the existing shared health read and guarded Releases link.
-test('1135 actual app background health read shows the phases and upgrades its link without changing newer writing or focus', async () => {
+test('1544 background health reads keep the update controls, newer writing and focus when a release dossier arrives', async () => {
   const f = fixture(), base = f.api.view, reads = [];
   let release = { phase: 'starting', number: 364, commit: 'b'.repeat(40), started_ms: 1000, build: 'e'.repeat(20) }, seq = 10;
   f.api.view = (name, args, options) => {
@@ -9795,12 +9794,17 @@ test('1135 actual app background health read shows the phases and upgrades its l
   await f.runObservation('healthLight.load()'); await drain();
   assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
   f.runObservation('releaseToasts.recovered()');
-  const toast = notices()[0], link = toast.children[1];
-  assert.equal(link.textContent, 'What changed'); assert.equal(new URL(link.href, 'https://fixture').searchParams.has('message'), false);
+  const toast = notices()[0], [, reload, dismiss] = toast.children;
+  assert.equal(toast.children[0].children[0].textContent, 'Theseus is updated.');
+  assert.equal(linksIn(toast).length, 0);
+  assert.equal(reload.textContent, 'Reload');
+  assert.equal(dismiss.getAttribute('aria-label'), 'Dismiss update notice');
   release = { ...release, dossier: 'm-' + 'c'.repeat(32) }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
-  assert.equal(notices()[0], toast); assert.equal(toast.children[1], link);
-  assert.equal(new URL(link.href, 'https://fixture').searchParams.get('message'), release.dossier);
+  assert.equal(f.runObservation('releaseToasts.release.dossier'), release.dossier);
+  assert.equal(notices()[0], toast);
+  assert.equal(linksIn(toast).length, 0);
+  assert.equal(toast.children[1], reload); assert.equal(toast.children[2], dismiss);
   assert.equal(writing.value, 'newer unsent writing'); assert.equal(f.document.activeElement, writing);
   assert.ok(reads.every(r => r.options.readClass === 'background')); assert.equal(reads.length, 3);
   f.runObservation('releaseToasts.dispose()');

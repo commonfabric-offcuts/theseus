@@ -134,7 +134,7 @@ export class RailHotkeys {
       if (cap.textContent!==mine.digit) cap.textContent=mine.digit;
       row.classList.add('rail-has-hotkey'); row.setAttribute('aria-keyshortcuts','Alt+'+mine.digit);
     }
-    const keys = this.root.querySelector('.ol-keys');
+    const keys = this.doc.getElementById('keyboard-shortcuts');
     if (keys) {
       let guide=keys.querySelector('.rail-hotkey-guide');
       const words='Option + number: '+(RAIL_DIGITS.flatMap(digit=>this.choices.values.filter(item=>item.digit===digit).map(item=>`${digit} — ${item.label}`)).join('; ') || 'assign a number in an item’s context menu.');

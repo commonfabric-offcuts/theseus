@@ -108,6 +108,7 @@ export function imageChoices(uploads, active = true) {
     const needsAttention = !running && !e.remove_requested && Boolean(e.local_error || e.bytes_state === 'memory-only' ||
       (!e.ready_descriptor && e.origin !== 'retained-ref') || (e.ready_descriptor && state !== 'Ready'));
     return { id: e.selection_id, text: `${name} · ${state}`, file, needsAttention,
+      checkingRetained: e.origin === 'retained-ref' && !e.ready_descriptor,
       rememberPictureSize: (width, height) => uploads.rememberPictureSize?.(e, width, height),
       view: JSON.stringify([state, e.version, a?.phase, a?.retry_allowed, running, active]), actions };
   });

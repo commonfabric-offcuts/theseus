@@ -64,8 +64,10 @@ Refusals are recorded unless the code is `INVALID_ARGUMENT`.
 - Result: `{opening_id, opening_revision, state: "open"}`. The change feed
   records `("actor", actor, "opening", opening_id, revision)`.
 - A duplicate participant is `INVALID_ARGUMENT`, an unknown one
-  `INVALID_RECIPIENT`, and too many `TOO_MANY_PARTICIPANTS`. Another actor's
-  media is `FORBIDDEN`.
+  `INVALID_RECIPIENT`, and too many `TOO_MANY_PARTICIPANTS`. A writer can
+  reuse another actor's ready file through a visible message in the same
+  outcome under the [message attachment rules](agents.md). Core checks
+  access again on publication.
 
 ### `opening.publish`
 

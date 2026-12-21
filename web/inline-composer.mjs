@@ -4,6 +4,7 @@ import { paintAddress, visitingAddressTip } from './people.mjs';
 import { paintOutsideWriting } from './outside-agent.mjs';
 import { recipientChoices, writingState, imagesReadyForSend, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
+import { knowledgeLinks, writingWords, withLinks, changeLinks } from './knowledge-draft.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { HistoryField } from './send-history.mjs';
 import { replyChoiceContext, paintChoice, chosen, choiceOf, canWhisper, unnamed, sending, naming, whisperDraft } from './whisper-choice.mjs';
@@ -309,6 +310,7 @@ export class InlineComposer {
     this.sheet?.addEventListener('wheel', event => this.scrollRail(event), { passive: false });
     if (!cardReply) this.pencilInput = new PencilInput(this);
     this.input=new WritingInput({field:this.field,editor:()=>this.editor,admits:()=>this.admits(),readOnly:()=>this.state().readOnly,
+      fieldWords: writingWords, draftBody: (editor, words) => withLinks(words, knowledgeLinks(editor)),
       members:()=>this.members(),mentions:()=>this.kind==='message',
       broadcast:()=>broadcastChoice(this),
       changed: editor => {
@@ -1312,6 +1314,35 @@ export class InlineComposer {
     if (!this.sheetHeight?.open()) this.trackSheetHeight();
     return true;
   }
+  async popResource(resource, returnFocus) {
+    const p = this.presentation, editor = this.editor;
+    if (!this.admits() || !this.pop('message', { returnFocus })) return;
+    const opening = this.opening;
+    const current = () => this.opening === opening && this.sheet.open && this.mode === 'message' &&
+      this.canMoveDraft(p, editor) && !this.selectedPost() && !editor.draft.wiki_subject && !this.conversation?.result;
+    if (!current() || imageBarrier(editor)) {
+      this.notice('Review the current draft before adding this item from Knowledge.');
+      return;
+    }
+    this.field.focus();
+    this.field.setSelectionRange(this.field.value.length, this.field.value.length);
+    if (resource.kind === 'file') {
+      try {
+        await this.callbacks.uploads(editor).reuse(p, resource.attachment.id, resource.source, current);
+      } catch (error) {
+        if (this.opening === opening) this.notice(error, p, editor);
+        return;
+      }
+    } else {
+      const links = knowledgeLinks(editor);
+      if (links.some(link => link.url === resource.url)) return;
+      changeLinks(editor, [...links, resource]);
+    }
+    this.callbacks.edit(editor, p);
+    this.paintRecipients();
+    this.paintStatus();
+    this.paintChoice();
+  }
   popDestination(target, returnFocus) {
     if (!this.conversation || !this.admits() || this.agentDay) return;
     if (!this.pop(this.outcome ? 'conversation' : 'message', { returnFocus, wikiMessage: true })) return;
@@ -1548,7 +1579,7 @@ export class InlineComposer {
     this.input?.mentions?.close();
     this.images?.close();
     this.callbacks.paintReplyTarget?.(this.$('reply-target'), this.cardReply ? this.editor : null, this.presentation);
-    this.field.value = this.editor.draft.body;
+    this.field.value = writingWords(this.editor);
     if (this.coverQuoteLabel) {
       const section = this.editor.draft.quotes.find(quote => quote.source?.kind === 'cover')?.section;
       this.coverQuoteLabel.hidden = !section;
@@ -1758,10 +1789,24 @@ export class InlineComposer {
   paintImages() {
     const p = this.presentation, editor = this.editor, uploads = this.callbacks.uploads(editor), host = this.$('attachments');
     const active = this.admits(p, editor) && !this.state().readOnly;
-    paintImageRows(host, imageChoices(uploads, active), active, async (action, choice, control) => {
+    const choices = imageChoices(uploads, active);
+    for (const link of knowledgeLinks(editor)) {
+      const text = link.name + (link.kind === 'page' ? ' · Page' : ' · Link');
+      choices.push({ id: 'knowledge:' + link.url, link, text, view: JSON.stringify([text, active]),
+        actions: [{ method: 'remove', label: 'Remove' }] });
+    }
+    paintImageRows(host, choices, active, async (action, choice, control) => {
       try {
         if (!this.admits(p, editor) || this.state().readOnly) return;
-        await uploads[action.method](choice.id);
+        if (choice.link) {
+          const links = knowledgeLinks(editor);
+          if (!links.includes(choice.link)) return;
+          changeLinks(editor, links.filter(link => link !== choice.link));
+          this.callbacks.edit(editor, p);
+          this.paintRecipients();
+          this.paintChoice();
+          this.field.focus();
+        } else await uploads[action.method](choice.id);
         // Remove takes its own button away; focus lands in the writing only
         // if it was still there. Where the person has since put it, it stays.
         if (action.method === 'remove' && this.admits(p, editor) && [null, document.body, control].includes(document.activeElement)) this.field.focus();
@@ -1786,7 +1831,7 @@ export class InlineComposer {
     }
     if (!this.editor) return;
     const state = this.state(), editor = this.editor, active = this.admits();
-    if (editor.restoredVersion === editor.localVersion && this.field.value !== editor.draft.body) this.drawEditor();
+    if (editor.restoredVersion === editor.localVersion && this.field.value !== writingWords(editor)) this.drawEditor();
     this.root.inert = !active; this.field.readOnly = state.readOnly;
     this.historyField?.sync();
     if(state.readOnly||!active)this.input?.mentions?.close();
