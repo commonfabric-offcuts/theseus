@@ -693,17 +693,17 @@ export class NotebookPage extends DeckPage {
     }
     this.writing.flush();
   }
-  open(editing) {
+  open(editing, row) {
     this.stopCaret?.(); this.stopCaret = null;
     this.cardImages?.close();this.cardImages?.list?.remove();
     // A refusal said for the card before goes as another opens.
     if(this.imageError){this.imageError=null;this.writingChanged();}
     // Editing drops the reply bubbles. Keep the space the resting controls
     // used so opening a card does not move its title or the body below it.
-    const controls = !editing.fresh && this.list.querySelector(`.deck-card[data-index="${editing.near}"] > .notebook-card-actions`);
+    const controls = row?.querySelector(':scope > .notebook-card-actions');
     if (controls) {
       const {width, height} = controls.getBoundingClientRect();
-      editing = {...editing, restingActions: {width, height}};
+      if (width > 0 && height > 0) editing = {...editing, restingActions: {width, height}};
     }
     super.open(editing);
     if(!this.editing)return;
