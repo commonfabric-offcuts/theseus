@@ -149,8 +149,8 @@ test('rail coalesces repeated More and preserves native modified-link activation
 });
 
 for (const group of ['done', 'archived']) test(`a locally revealed ${group} group offers More before its first read`, async t => {
-  const status = group === 'done' ? { state: 'done' } : { archived: true };
-  const f = fixture(t, { folds: true }), here = { ...f.item('a'), ...status }, next = { ...f.item('b'), ...status };
+  const status = group === 'done' ? { state: 'done', state_ms: 10 } : { archived: true };
+  const f = fixture(t, { folds: true }), here = { ...f.item('a'), ...status }, next = { ...f.item('b'), ...status, state_ms: 5 };
   const parts = f[group], groups = { done: 0, archived: 0, [group]: 2 };
   f.rail.updateCurrent(here);
   f.queue.push({ ...f.page([]), groups });
@@ -353,12 +353,12 @@ test('done and archived topics fold into lines that say how many they hold and a
   assert.deepEqual(shown(f.done.host), []);
   // Opening the Done line reads the done list, which says done to the server.
   f.done.details.open = true;
-  f.queue.push({ instance_id: 'i1', items: [as(f, 'c', { state: 'done' }), as(f, 'd', { state: 'done' })], next_cursor: null, groups: { done: 2, archived: 1 } });
+  f.queue.push({ instance_id: 'i1', items: [as(f, 'c', { state: 'done', state_ms: 20 }), as(f, 'd', { state: 'done', state_ms: 10 })], next_cursor: null, groups: { done: 2, archived: 1 } });
   f.done.details.handlers.toggle(); await f.rail.loading;
   assert.deepEqual(f.calls.at(-1), { workspace_id: 'w1', done: true, limit: 20 });
   assert.deepEqual(shown(f.done.host), ['c', 'd']);
   // A reload reads every open line again, and only those.
-  f.queue.push(listed(f, ['a', 'b'], { done: 2, archived: 1 }), { instance_id: 'i1', items: [as(f, 'd', { state: 'done' })], next_cursor: null, groups: { done: 1, archived: 1 } });
+  f.queue.push(listed(f, ['a', 'b'], { done: 2, archived: 1 }), { instance_id: 'i1', items: [as(f, 'd', { state: 'done', state_ms: 10 })], next_cursor: null, groups: { done: 1, archived: 1 } });
   await f.rail.load();
   assert.deepEqual(f.calls.slice(-2), [{ workspace_id: 'w1', limit: 20 }, { workspace_id: 'w1', done: true, limit: 20 }]);
   assert.deepEqual(shown(f.done.host), ['d']); assert.equal(f.done.label.textContent, 'Done (1)');
@@ -408,11 +408,11 @@ test('a topic that moved between lists is shown once, where the list read last p
   const f = fixture(t, { folds: true });
   f.done.details.open = true;
   // b was said done between the two reads of one reload: the done list, read last, has it.
-  f.queue.push(listed(f, ['a', 'b'], { done: 1, archived: 0 }), { instance_id: 'i1', items: [as(f, 'b', { state: 'done' }), as(f, 'c', { state: 'done' })], next_cursor: null, groups: { done: 2, archived: 0 } });
+  f.queue.push(listed(f, ['a', 'b'], { done: 1, archived: 0 }), { instance_id: 'i1', items: [as(f, 'b', { state: 'done', state_ms: 30 }), as(f, 'c', { state: 'done', state_ms: 20 })], next_cursor: null, groups: { done: 2, archived: 0 } });
   await f.rail.load();
   assert.deepEqual(shown(f.host), ['z', 'a']); assert.deepEqual(shown(f.done.host), ['b', 'c']);
   // The open topic, said done on this page, moves to the done line before any list is read again.
-  f.rail.updateCurrent({ ...f.item('z'), list_position: 4e8, state: 'done' });
+  f.rail.updateCurrent({ ...f.item('z'), state: 'done', state_ms: 40 });
   assert.deepEqual(shown(f.host), ['a']); assert.deepEqual(shown(f.done.host), ['z', 'b', 'c']);
 });
 
@@ -421,7 +421,7 @@ test('a topic that moved between lists is shown once, where the list read last p
 test('a closed line whose last topic left it is not shown, with nothing behind it; the open topic said done before the line was read keeps it', async t => {
   const f = fixture(t, { folds: true });
   f.done.details.open = true;
-  f.queue.push(listed(f, ['a'], { done: 1, archived: 0 }), { instance_id: 'i1', items: [as(f, 'c', { state: 'done' })], next_cursor: null, groups: { done: 1, archived: 0 } });
+  f.queue.push(listed(f, ['a'], { done: 1, archived: 0 }), { instance_id: 'i1', items: [as(f, 'c', { state: 'done', state_ms: 20 })], next_cursor: null, groups: { done: 1, archived: 0 } });
   await f.rail.load();
   assert.deepEqual(shown(f.done.host), ['c']); assert.equal(f.done.label.textContent, 'Done (1)');
   // The person closes the line; then a message reopens c, the last done topic.
@@ -499,7 +499,7 @@ test('a focused row keeps its focus while rows move around it, and leaves its li
   assert.deepEqual(shown(f.host), ['z', 'b', 'a', 'c']);
   assert.equal(document.activeElement, b, 'the focused row was not taken out to move it');
   // b is said done elsewhere: it stays where it is, focused, until focus moves on.
-  f.queue.push(listed(f, ['a', 'c'], { done: 1, archived: 0 }), { ...empty, items: [as(f, 'b', { state: 'done' })], groups: { done: 1, archived: 0 } });
+  f.queue.push(listed(f, ['a', 'c'], { done: 1, archived: 0 }), { ...empty, items: [as(f, 'b', { state: 'done', state_ms: 30 })], groups: { done: 1, archived: 0 } });
   await f.rail.load();
   assert.deepEqual(shown(f.host), ['z', 'b', 'a', 'c']); assert.deepEqual(shown(f.done.host), []);
   assert.equal(document.activeElement, b);
@@ -507,7 +507,7 @@ test('a focused row keeps its focus while rows move around it, and leaves its li
   assert.deepEqual(shown(f.host), ['z', 'a', 'c']); assert.deepEqual(shown(f.done.host), ['b']);
   assert.equal(document.activeElement, a);
   // A topic that leaves every list while focused stays until focus leaves the lists.
-  f.queue.push(listed(f, ['c'], { done: 1, archived: 0 }), { ...empty, items: [as(f, 'b', { state: 'done' })], groups: { done: 1, archived: 0 } });
+  f.queue.push(listed(f, ['c'], { done: 1, archived: 0 }), { ...empty, items: [as(f, 'b', { state: 'done', state_ms: 30 })], groups: { done: 1, archived: 0 } });
   await f.rail.load();
   assert.deepEqual(shown(f.host), ['z', 'a', 'c']); assert.equal(document.activeElement, a);
   document.activeElement = null; f.area.handlers.focusout?.({ relatedTarget: null });
@@ -523,7 +523,7 @@ test('focus going from one row to another moves nothing until it lands, then the
   const empty = { instance_id: 'i1', items: [], next_cursor: null, groups: { done: 0, archived: 0 } };
   f.queue.push(listed(f, ['a', 'b', 'c'], { done: 0, archived: 0 }), empty); await f.rail.load();
   const b = f.host.children.find(x => x.dataset.topicId === 'b'); b.focus();
-  f.queue.push(listed(f, ['a', 'c'], { done: 1, archived: 0 }), { ...empty, items: [as(f, 'b', { state: 'done' })], groups: { done: 1, archived: 0 } });
+  f.queue.push(listed(f, ['a', 'c'], { done: 1, archived: 0 }), { ...empty, items: [as(f, 'b', { state: 'done', state_ms: 30 })], groups: { done: 1, archived: 0 } });
   await f.rail.load();
   assert.deepEqual(shown(f.host), ['z', 'a', 'b', 'c'], 'b stays while it has the focus');
   // Tab to c: b loses the focus first, toward c, while nothing has it.
@@ -916,3 +916,25 @@ for (const action of ['Undo', 're-alias']) {
     assert.equal(folder.body.hidden, true);
   });
 }
+
+for (const level of [false, true]) test(`Done ignores saved ${level ? 'level' : 'flat'} ranks until reopen`, async t => {
+  const f = fixture(t, { folds: true });
+  const ids = ['a', 'z', 'b'];
+  const order = level ? { revision: 1, entries: ids.map(id => ({ kind: 'topic', id })) } : { revision: 1, ids };
+  const groups = { done: 2, archived: 0 };
+  const finished = (id, state_ms) => as(f, id, { state: 'done', state_ms });
+  f.done.details.open = true;
+  f.rail.updateCurrent(as(f, 'z', { state: 'active' }));
+  f.queue.push(listed(f, ['z'], groups, { order }),
+    { ...listed(f, [], groups, { order }), items: [finished('b', 20), finished('a', 10)] });
+  assert.equal(await f.rail.load(), true);
+  assert.deepEqual(shown(f.done.host), ['b', 'a']);
+  f.rail.updateCurrent(finished('z', 30));
+  assert.deepEqual(shown(f.done.host), ['z', 'b', 'a']);
+  f.rail.updateCurrent(as(f, 'z', { state: 'active', state_ms: 40 }));
+  assert.deepEqual(shown(f.done.host), ['b', 'a']);
+  f.queue.push(listed(f, ['a', 'b', 'z'], { done: 0, archived: 0 }, { order }),
+    listed(f, [], { done: 0, archived: 0 }, { order }));
+  assert.equal(await f.rail.load(), true);
+  assert.deepEqual(shown(f.host), ids);
+});

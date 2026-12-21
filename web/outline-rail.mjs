@@ -1366,8 +1366,8 @@ export class OutlineRail {
     const id = this.conversationTopicId(row.outcome);
     if (id) panes.write?.({kind:'topic', id}, row.outcome.item.title);
   }
-  // The active list holds both kinds of row. Closed topic groups have their
-  // own visible siblings, but use the order for the same Core level.
+  // The active list holds both kinds of row. Archived topics use the same
+  // saved order among their visible siblings. Done follows completion time.
   orderGroup(outcome, el) {
     const node = el.matches('.ol-folder-name') ? el.closest('.ol-folder') : el;
     const host = node.parentElement, parent = host?.closest('.ol-folder')?.dataset.folderId;
@@ -1428,6 +1428,10 @@ export class OutlineRail {
   // holds it in its outcome. The row keeps the focus; a screen reader hears
   // where it went.
   reorder(row, delta) {
+    if (row.el.parentElement?.dataset?.topicGroup === 'done') {
+      this.tree.say('Done topics are sorted by completion time.');
+      return;
+    }
     if (row.folder && this.folderMoves.waitingForProjection(row.outcome)) {
       this.tree.say('Wait for the folder move to finish.');
       return;

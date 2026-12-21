@@ -1355,7 +1355,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         return _bounded_page({"instance_id": self.instance_id}, topics, len(topics), first_pages, "topic_id")
 
     def _view_workspace_topics(self, db, actor, args, *, move_context=None):
-        """One page of an outcome's topics, newest stable position first (docs/topic-list.md).
+        """One page of an outcome's topics in the requested list's order (docs/topic-list.md).
 
         Flat, root and folder scopes each have open, done and archived lists.
         The archived list carries both states, the done ones after the rest."""
@@ -1404,6 +1404,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             if not root or after is not None or archived or done:
                 raise Refusal("INVALID_ARGUMENT", "Select a topic on the first open root page")
             selected = _identifier(args["selected_topic_id"], "selected_topic_id")
+        # Only the unarchived Done list uses completion time. The archived
+        # list includes done rows but keeps both groups in creation order.
+        position = "coalesce(t.state_ms,0)" if done else "t.list_position"
+        order = f" ORDER BY {position} DESC,t.id DESC"
         rows = []
         for flag in ((0, 1) if archived else (int(done),)):
             if after is not None and flag < after[0]:
@@ -1412,18 +1416,17 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             where = " WHERE " + place + " AND t.archived=? AND (t.state='done')=?"
             # The open list leaves out the Conversation, which has its own row.
             where += " AND t.kind='topic'" if not archived and not flag else homes
-            where += apart + (" AND (t.list_position,t.id)<(?,?)" if keyset else "")
-            order = " ORDER BY t.list_position DESC,t.id DESC"
+            where += apart + (f" AND ({position},t.id)<(?,?)" if keyset else "")
             values = (scope_values + (int(archived), flag) + ((json.dumps(sorted(builds)),) if apart else ()) +
                       (after[1:] if keyset else ()) + (limit + 1 - len(rows),))
             select = "SELECT t.*,s.message_count,m.seq AS latest_seq FROM "
-            if in_folder:
-                # Order and cap the folder's topic keys before reading their summary rows.
+            if in_folder or done:
+                # Sort and cap just the matching keys before joining summaries.
+                # The workspace index narrows Done but does not order its times.
                 page = "(SELECT t.id FROM " + source + where + order + " LIMIT ?) page"
                 query = select + page + " CROSS JOIN topics t ON t.id=page.id " + _TOPIC_SUMMARY + order
             else:
-                query = (select + source + " " + _TOPIC_SUMMARY + where +
-                         " ORDER BY t.list_position DESC,t.id DESC LIMIT ?")
+                query = select + source + " " + _TOPIC_SUMMARY + where + order + " LIMIT ?"
             rows += db.execute(query, values).fetchall()
             if len(rows) > limit:
                 break
@@ -1449,7 +1452,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             groups = {"done": db.execute(count + " AND t.archived=0 AND (t.state='done')=1", scope_values).fetchone()[0],
                       "archived": db.execute(count + " AND t.archived=1", scope_values).fetchone()[0]}
         answer = {"instance_id": self.instance_id, "items": items, "groups": groups,
-                  "next_cursor": order_cursor(last["state"] == "done", last["list_position"], last["id"]) if len(rows) > limit else None,
+                  "next_cursor": order_cursor(last) if len(rows) > limit else None,
                   "order": (self._outline_level_order(db, actor, workspace_id, folder_id) if level_order
                             else self._outline_order(db, actor, workspace_id)),
                   "relevant_versions": {"workspace": workspace["version"]}}
@@ -1500,7 +1503,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         while available < 0 and len(items) > 1:
             available += len(_json(message_edit.plain(items.pop())).encode("utf-8")) + 1  # The row and its comma.
             last = items[-1]
-            cursor = order_cursor(last["state"] == "done", last["list_position"], last["id"])
+            cursor = order_cursor(last)
             available += len(_json(answer["next_cursor"]).encode("utf-8")) - len(_json(cursor).encode("utf-8"))
             answer["next_cursor"] = cursor
         if available < 0 and items:
