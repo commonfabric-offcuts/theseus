@@ -10738,8 +10738,8 @@ async function pausePeopleSession(reason) {
   closeOutsideInvite();
   imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
   if (reader?.pendingSource) reader.finishClose();
-  stopPeopleAdminSessionCheck?.();
-  peopleAdminPage?.leave();
+  closeSettingsPeople();
+  deviceSettings.signedOut();
   // A signed-out answer during an identity check cannot confirm the prior writer.
   showPeopleSignedOut(document, api.peopleChecking ? 'other-person' : reason,
     () => peopleWriting('keepPeopleWriting'), location);
@@ -10999,7 +10999,7 @@ async function initialize() {
     live.listen(event => {
       if (refreshesContent(event) || refreshesReading(event)) api.invalidateViews?.();
       if (event.kind === 'refused') {
-        if (asked.kind === 'people' && bootstrap.people_admin === true && bootstrap.person) return;
+        if (peopleAdminPage?.current() && bootstrap.person) return;
         run(reconnect);
       } else if (event.state === 'down') {
         connectionDown(event.stopped === true);
@@ -11021,6 +11021,11 @@ async function initialize() {
       people: bootstrap.people_admin === true ? routeHref({ kind: 'people' }) : null,
       permission: () => attention.notifications?.permission,
       request: () => run(() => attention.ask()),
+      views: {
+        show: (name, person) => name === 'Health' ? showSettingsHealth() : showSettingsPeople(person),
+        keepOpen: dismissForm => peopleAdminPage?.keepOpen(dismissForm),
+        close: closeSettingsPeople,
+      },
     });
     live?.listen(event => {
       if (refreshesContent(event)) attention.refresh('commit');
@@ -11072,6 +11077,19 @@ async function initialize() {
     if (list === 'addressable-names') refreshMembers();
   });
   let route = asked;
+  if (route.kind === 'health' || route.kind === 'people') {
+    // Legacy links open over Outcomes. Keep the deep link through reload,
+    // and replace this same history entry on a section change or dismissal.
+    route = { kind: 'root' };
+    const rename = (name, person) => {
+      if (retired) return;
+      const target = name === 'People' ? { kind: 'people', ...(person && { person }) }
+        : name === 'Health' ? { kind: 'health' } : route;
+      shell.rename(target);
+    };
+    await deviceSettings.openPage(asked.kind === 'people' ? 'People' : 'Health', asked.person, rename);
+    if (retired) return;
+  }
   let openingId = openingTopic(route);
   const arrivalNavigation = landingSerial, quotedNotebook = notebookQuoteRoute(route);
   let initialNote = preparedOpening?.note(bootstrap) ?? null;
@@ -12799,6 +12817,7 @@ function composeFromTopic(target, opener) {
 function readyRails(workspaceId, handles = {}, options = {}) {
   shell.ready({ api, bootstrap, live, beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     followingChanged: () => { attention?.refresh(); forYouWindow?.refresh(0); },
+    forYouDismissals, openRailForYou: bootstrap.actor_kind === 'human' ? opener => run(() => openRailForYou(opener)) : null,
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
@@ -13516,9 +13535,7 @@ async function initializeOutcomePage(route) {
   if(route.kind==='create')return initializeCreationPage(route);
   if(route.kind==='opening')return initializeOpeningPage(route);
   if(route.kind==='pipeline'||route.kind==='item')return initializePipelinePage(route);
-  if(route.kind==='health')return initializeHealthPage();
   if(route.kind==='team')return initializeTeamPage(route);
-  if(route.kind==='people')return initializePeopleAdminPage(route);
   if(route.kind==='work-through')return initializeWorkThroughPage();
   if(route.kind==='measurements')return initializeMeasurementsPage(route);
   if(route.kind==='tool')return initializeToolPage(route);
@@ -13829,24 +13846,12 @@ async function initializePipelinePage(route) {
   await followCommits(async()=>(await Promise.all([outcomeScope.load(),page.load()])).every(read=>read!==false))();
   document.body.dataset.ready='true';
 }
-// The instance's Health page (docs/health.md): no rail, the logo block and
-// "← Outcomes" head it; it reads the health view again on every commit and
-// says at once when the live feed drops.
-async function initializeHealthPage() {
-  status('');
-  drawFeed(false,'topic-pending','inline-composer');
-  document.querySelector('.rail').hidden=true;
-  $('main').prepend($('outcomes-home'));placeBrand($('main'));
-  $('health-link').setAttribute('aria-current','page');
-  $('topic-title').textContent='Health';$('topic-description').textContent='Read live from Theseus; it follows every change.';
-  const work=document.createElement('a');
-  work.className='work-through-link';
-  work.href=routeHref({kind:'work-through'});
-  work.textContent='Work through Theseus';
-  const ways = document.createElement('div');
-  ways.className = 'health-ways';
-  ways.append(work);
-  $('topic-description').after(ways);
+// Mount Health once per shell run. Its live and timer refreshes only read
+// while the section is visible, independently of the always-on rail light.
+let refreshSettingsHealth;
+function showSettingsHealth() {
+  if (refreshSettingsHealth) return refreshSettingsHealth();
+  const ways = $('settings-dialog').querySelector('.health-ways');
   const team = new HealthTeamLink({ host: ways, instanceId: bootstrap.instance_id,
     key: () => live?.state === 'live' ? live.outcomes ?? null : null,
     read: async args => checkedView(await api.view('workspaces', args, { readClass: 'foreground' }), bootstrap.instance_id) });
@@ -13855,26 +13860,31 @@ async function initializeHealthPage() {
     people.className = 'work-through-link';
     people.href = routeHref({kind: 'people'});
     people.textContent = 'People';
+    people.setAttribute('aria-label', 'Open People settings');
+    people.onclick = event => followPlainLink(event, () => $('settings-people').click());
     team.toggle.after(people);
   }
-  const page=new HealthPage({host:$('health-page'),feed:()=>live?.state??null,current:()=>!retired,
+  const current = () => !retired && !api.signedOut && deviceSettings.showing('Health');
+  const page = new HealthPage({host:$('health-page'),feed:()=>live?.state??null,current,
     control:(actor_id,desired,revision)=>api.command({v:1,instance_id:bootstrap.instance_id,operation_id:crypto.randomUUID(),
       kind:'agent.execution',target:{actor_id},args:{desired},expected:{execution_revision:revision,authority:{authority_id:bootstrap.authority.authority_id,authority_epoch:bootstrap.authority.authority_epoch}}}),
     read:async()=>checkedView(await api.view('health',{},{readClass:'foreground'}),bootstrap.instance_id)});
-  $('health-page').hidden=false;
+  page.refresh = reloader(() => page.load());
+  refreshSettingsHealth = () => {
+    void team.refresh();
+    return page.refresh();
+  };
+  const refresh = () => {
+    if (current() && document.visibilityState === 'visible') run(refreshSettingsHealth);
+  };
   live?.listen(event => {
+    if (!current()) return;
     page.heard(event);
-    if ((event.kind === 'commit' || event.state === 'live' || event.state === 'down') && document.visibilityState === 'visible') void team.refresh();
+    if (refreshesContent(event) || refreshesReading(event)) refresh();
+    else if (event.state === 'down' && document.visibilityState === 'visible') void team.refresh();
   });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void team.refresh();
-  });
-  page.refresh=followCommits(()=>page.load());
-  if (!live) document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') run(page.refresh);
-  });
-  await page.refresh();
-  document.body.dataset.ready='true';
+  document.addEventListener('visibilitychange', refresh);
+  return page.refresh();
 }
 async function initializeWorkThroughPage() {
   status('');
@@ -13898,36 +13908,37 @@ async function initializeWorkThroughPage() {
   document.body.dataset.ready='true';
 }
 
-async function initializePeopleAdminPage({ person }) {
-  if (bootstrap.people_admin !== true) return initializeHealthPage();
-  status('');
-  drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
-  document.querySelector('.rail').hidden = true;
-  $('topic-people').hidden = true;
-  $('topic-title').textContent = 'People';
-  document.body.dataset.teamPage = '';
-  document.body.dataset.peoplePage = '';
-  const header = $('topic-title').closest('.topic-header');
-  const back = document.createElement('a');
-  back.className = 'team-back';
-  back.href = routeHref({ kind: 'health' });
-  back.textContent = '← Health';
-  header.before(back);
-  const add = document.createElement('button');
-  add.type = 'button';
-  add.className = 'primary';
-  add.textContent = '+ Add a person';
+function closeSettingsPeople() {
+  if (!peopleAdminPage) return;
+  stopPeopleAdminSessionCheck?.();
+  stopPeopleAdminSessionCheck = null;
+  peopleAdminPage.leave();
+  peopleAdminPage = null;
+  const host = $('settings-directory'), add = $('settings-add-person');
+  host.replaceChildren();
+  // Remove the temporary renewal cover only after clearing private rows.
+  // The next dialog can then search the standard titles before loading People.
+  host.hidden = add.hidden = false;
+  add.onclick = null;
   add.setAttribute('aria-expanded', 'false');
-  header.querySelector('.title-row').append(add);
-  const host = $('team-page');
-  host.hidden = false;
-  let visible = true;
+}
+
+function showSettingsPeople(person) {
+  if (bootstrap.people_admin !== true || api.signedOut) return;
+  if (peopleAdminPage) return peopleAdminPage.ready;
+  const host = $('settings-directory'), add = $('settings-add-person');
+  host.hidden = add.hidden = false;
   const page = peopleAdminPage = new PeopleAdminPage({
     host, add, person, instanceId: bootstrap.instance_id, read: pipelineView,
     readReceipt: operation_id => api.view('operation', { operation_id }, { readClass: 'foreground' }),
     send: (kind, target, args, operation) => pipelineSend(kind, target, args, {}, operation),
-    current: () => visible && !retired && !api.signedOut,
+    current: () => peopleAdminPage === page && $('settings-dialog').open && !retired && !api.signedOut,
   });
+  const cover = hidden => {
+    if (!page.current()) return;
+    host.hidden = add.hidden = hidden;
+    deviceSettings.refreshSearch();
+  };
   let stopListening, timer, checking;
   const needsCheck = () => page.current() && document.visibilityState === 'visible' && (!live?.connected || host.hidden);
   async function checkSession() {
@@ -13937,9 +13948,9 @@ async function initializePeopleAdminPage({ person }) {
       // A refused bearer can also mean the listener restarted. Keep the
       // roster covered while renewal determines whether the session ended.
       const options = { passiveSession: true, signal: controller.signal,
-        onRefused: () => { if (page.current()) host.hidden = add.hidden = true; } };
+        onRefused: () => cover(true) };
       const result = api.peopleChecking ? await checkPeopleIdentity('passive', options) : await renewal.renew(options);
-      if (result && page.current() && !api.peopleChecking) host.hidden = add.hidden = false;
+      if (result && !api.peopleChecking && host.hidden) cover(false);
     } finally {
       checking = null;
       scheduleCheck();
@@ -13963,12 +13974,8 @@ async function initializePeopleAdminPage({ person }) {
       document.removeEventListener('visibilitychange', scheduleCheck);
     };
   }
-  window.addEventListener('pagehide', () => { visible = false; stopPeopleAdminSessionCheck?.(); page.leave(); });
-  window.addEventListener('pageshow', event => {
-    if (event.persisted) { visible = true; void page.load(); }
-  });
-  await page.load();
-  document.body.dataset.ready = 'true';
+  page.ready = page.load();
+  return page.ready;
 }
 
 function agentCardMessageActions(workspace, current, topicId = null) {
@@ -15392,6 +15399,22 @@ function paintPhoneForYou() {
   forYouWindow?.paintChipArrival(tally, count);
 }
 
+async function openRailForYou(opener) {
+  const current = () => imageWindowsCurrent() && opener.isConnected && shell.drawer?.isOpen();
+  if (!current()) return;
+  const panel = await openForYouWindow({ rail: true });
+  if (!current() || !panel?.phone.matches || panel.fenced) return;
+  const top = $('rail').scrollTop;
+  const resume = () => {
+    if (!imageWindowsCurrent() || !opener.isConnected) return;
+    shell.drawer.resume(opener, top);
+    panes.outline?.forYou?.refresh();
+  };
+  shell.drawer.close();
+  if (!panel.openRail(opener, resume)) return resume();
+  panel.releaseRailStep = shell.railSheetHistory(() => panel.closeSheet(true).catch(status));
+}
+
 async function openPhoneForYou(opener) {
   const record = topic, landing = landingSerial;
   if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasChecking && !forYouWindow?.hasDeadlines)) return;
@@ -15413,13 +15436,17 @@ function syncForYouDossier(root = openDossiers?.current ?? null) {
   forYouWindow?.setCurrent(topicKnowledgeHost || topicAgents ? null : root);
 }
 
-async function openForYouWindow({ teamWorkspace = null } = {}) {
-  const current = () => imageWindowsCurrent() && !outcomeReached && !freshness?.stopped && shell.page === thisRun;
+async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
+  const pageCurrent = () => imageWindowsCurrent() && !freshness?.stopped && shell.page === thisRun;
+  // A kept outcome has no local window, but the drawer still leads to waits elsewhere.
+  const current = ({ leavingRail = false } = {}) => pageCurrent() &&
+    (!outcomeReached || leavingRail || Boolean(forYouWindow?.resumeRail));
+  const canStart = () => pageCurrent() && (rail || !outcomeReached);
   const team = teamWorkspace && shell.route()?.kind === 'team' && shell.route().id === teamWorkspace;
-  if (bootstrap.actor_kind !== 'human' || !(team || forYouViewport()?.matches) || !current()) return;
+  if (bootstrap.actor_kind !== 'human' || !(team || rail || forYouViewport()?.matches) || !canStart()) return;
   if (forYouWindow) return forYouWindow;
   const { ForYouWindow } = await import('./for-you-window.mjs');
-  if (!current()) return;
+  if (!canStart()) return;
   if (forYouWindow) return forYouWindow;
   const layer = $('message-windows'), composer = $('new-message-sheet');
   const read = async (name, args, signal, foreground, owns) => checkedView(await api.view(name, args, {
@@ -15428,7 +15455,11 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
   const sourceOf = item => item.wait.ask_id ?? item.wait.message_id;
   const route = shell.route();
   const workspace = topic?.workspace_id ?? (team ? teamWorkspace : route?.kind === 'workspace' ? route.id : null);
-  const openWait = (item, opener) => openDestination({
+  const followReply = async (target, title, opener) => {
+    if (forYouWindow?.sheet?.open && !await forYouWindow.closeSheet()) return;
+    if (pageCurrent() && !forYouWindow?.fenced) return openDestination(target, title, opener);
+  };
+  const openWait = (item, opener) => followReply({
     ...topicTarget(item.topic_id, sourceOf(item)), land: item.wait.ask_id ? 'question' : true,
   }, item.title, opener);
   const changeAskCheck = async (action, askId, operation, expected = {}) => {
@@ -15459,7 +15490,7 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
   };
   let readingFrame;
   forYouWindow = new ForYouWindow({
-    layer, workspace, phoneChip: topic || team ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou,
+    layer, workspace, phoneChip: topic || team || route?.kind === 'workspace' ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou,
     live, current, reader: bootstrap.actor,
     heightKey: 'theseus-for-you-height:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]),
     nameOf: displayActor, colorOf: colorShown, outsidePerson, notice: status,
@@ -15485,7 +15516,7 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
     },
     thumbAsk: sendForYouThumb,
     replyToAnswer: async (item, host, opener) => {
-      if (!topic) return openDestination({ kind: 'topic', id: item.topic_id, message: item.message_id,
+      if (!topic) return followReply({ kind: 'topic', id: item.topic_id, message: item.message_id,
         land: true, act: 'ui', choice: 'reply' }, item.topic_title, opener);
       return openScopedCardReply(item.message_id, item.topic_id, item.workspace_id, host, opener, current);
     },
@@ -16512,7 +16543,12 @@ async function initializeCreationPage(route) {
   shell.guard(()=>outcomeCreation.writable&&Boolean(outcomeCreation.pending||outcomeCreation.dirty||outcomeCreation.storageError));
   await reload();document.body.dataset.ready='true';
 }
-window.addEventListener('pageshow', event => { if (event.persisted && !bootstrap?.person) shell.leave(); });
+window.addEventListener('pagehide', closeSettingsPeople);
+window.addEventListener('pageshow', event => {
+  if (!event.persisted) return;
+  if (!bootstrap?.person) return shell.leave();
+  if (!retired && deviceSettings.showing('People')) void showSettingsPeople();
+});
 // The feed and the pencil sheet share one hold, even when the sheet moves out
 // of the feed. Its capture handler consumes the hold's click before either tap.
 const cancelThumbHold = menuDoor($('main'), target => target.closest('[data-thumb-chip]'), chip => {

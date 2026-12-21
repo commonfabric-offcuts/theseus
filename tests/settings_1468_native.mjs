@@ -18,7 +18,7 @@ async function exercise(page, origin, control, run) {
   const press = locator => phone ? locator.tap() : locator.click();
   const panel = page.locator('#settings-dialog'), start = page.locator('#settings-open');
   const search = panel.locator('input'), back = panel.locator('.settings-back');
-  const heading = panel.locator('.settings-pane h2');
+  const heading = panel.locator('.settings-pane > .settings-heading h2');
   const shot = async name => {
     // Let the browser's native touch highlight fade before recording the page.
     if (phone) await page.waitForTimeout(300);
@@ -245,26 +245,16 @@ async function exercise(page, origin, control, run) {
     await page.waitForFunction(() => document.activeElement.id === 'settings-open');
   }
   await press(start);
-  // Each link leaves the current document. Finish the synced Dim change
-  // before leaving, and check the real destination after each click.
+  // Both sections leave the topic mounted, including a synced Dim change.
   await page.waitForFunction(() => document.querySelector('.rail-dim')?.getAttribute('aria-description')?.includes('kept in Core'));
-  const visit = async (selector, destination) => {
-    run.leaving = selector;
-    await press(panel.locator(selector));
-    await page.locator(destination).waitFor();
-    await ready();
-    delete run.leaving;
-  };
-  await visit('#health-link', '#health-page');
-  await page.keyboard.press(shortcut);
-  await visit('#settings-people', 'body[data-people-page]');
-  assert.equal(await page.locator('#topic-title').textContent(), 'People');
+  await choose('Health');
+  await panel.locator('#health-page .health-top').waitFor();
+  await choose('People');
+  await panel.locator('#settings-add-person:enabled').waitFor();
+  assert.equal(new URL(page.url()).search, '?topic=t1');
+  await close();
+  await panel.waitFor({ state: 'hidden' });
   if (!phone) {
-    // Test an open reply separately from leaving for Health or People.
-    run.leaving = 'people';
-    await page.goto(origin + '/?topic=t1');
-    await ready();
-    delete run.leaving;
     // Use the live feed's Reply action and keep its composer mounted.
     const card = page.locator('#messages .message-card:not(.stack-head-card):visible').last();
     await card.hover();

@@ -1,3 +1,4 @@
+import { RailForYou } from './rail-for-you.mjs';
 import { SoftMonograms } from './soft-monograms.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { validWaitCounts, waitTotal, waitWords } from './dossier-waits.mjs';
@@ -266,6 +267,8 @@ export class OutlineRail {
     this.topicRename = new RailTopicRename(this);
     this.renameClick = new RailRenameClick(doc, target => this.topicRename.cancelPending(target));
     this.phoneMedia = doc.defaultView.matchMedia('(max-width: 760px)');
+    this.drawerMedia = doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)');
+    this.drawerMedia.addEventListener?.('change', () => { this.syncForYou(); this.paint(); });
     this.folderMoves = new FolderMoves(this);
     this.folderDrag = new FolderDrag(this);
     this.listen = listen;
@@ -349,6 +352,8 @@ export class OutlineRail {
   // a topic and a Conversation, and stays put while the run reads. The place
   // before is no longer current; its loaded rows stay while the next run reads.
   begin(feed) {
+    this.forYou?.dispose();
+    this.forYou = null;
     this.topicRename?.begin(feed);
     if (!feed) {
       this.renameClick?.clear();
@@ -391,6 +396,7 @@ export class OutlineRail {
   ready(handles) {
     if (!['topic', 'conversation', 'workspace'].includes(handles.route?.kind)) return;
     this.handles = handles;
+    this.syncForYou();
     this.starsPaused = Boolean(handles.deferOutlineStars);
     this.outcomesKey = handles.live?.outcomes ?? null; this.readOutcomesKey = null;
     this.starting = handles.route?.kind === 'workspace';
@@ -570,6 +576,7 @@ export class OutlineRail {
     this.savedProjection = saved;
   }
   clearSnapshot() {
+    this.forYou?.clear();
     clearOutlineSnapshot(this.tabStorage);
     this.paintWaitingFavicon?.(false);
     this.snapshotKey = null;
@@ -772,6 +779,7 @@ export class OutlineRail {
     const starReads = new Set([...this.dossiers.states.values(), ...this.notebookStars.states.values(), ...this.imageStars.states.values()].map(state => state.busy).filter(Boolean));
     const view = this.own(handles), read = args => view('workspaces', args), here = handles.workspaceId, max = handles.pageMax ?? PAGE;
     const wants = key => !dirty || dirty.has(key);
+    const previewVersion = this.forYou?.version;
     // Keep the card list on the outcome home even when the rail is folded.
     const wantsHere = wants('topics') && (!dirty?.topicWorkspaces || dirty.topicWorkspaces.has(here)) &&
       handles.route?.kind === 'workspace';
@@ -852,6 +860,9 @@ export class OutlineRail {
     if (landing) await landing;
     if (!mine()) return true;
     this.paint();
+    // A changed count already requested a fresh preview during paint.
+    if (this.forYou && this.forYou.version === previewVersion &&
+        (wants('counts') || wants('outcomes') || wants('topics'))) this.forYou.refresh();
     // Reuse the invalidation window. An ordinary in-place navigation can
     // keep the already drawn folder projection and does not start these reads.
     for (const outcome of this.outcomes.values()) {
@@ -1649,6 +1660,7 @@ export class OutlineRail {
   }
   // The drawer restores the outline's place, keeping taps free of keyboard rings.
   drawerOpened(pointer) {
+    this.forYou?.refresh();
     if (!this.tree.show(pointer)) return false;
     const row = this.doc.activeElement;
     if (row?.matches('.ol-footer-control')) row.toggleAttribute('data-pointer-focus', pointer === true);
@@ -2325,6 +2337,14 @@ export class OutlineRail {
     this.restoreSnapshotScroll();
     this.scheduleSnapshot();
   }
+  syncForYou() {
+    if (this.drawerMedia?.matches && this.handles?.openRailForYou) {
+      this.forYou ??= new RailForYou(this);
+    } else {
+      this.forYou?.dispose();
+      this.forYou = null;
+    }
+  }
   waitingCountFor(items) {
     const total = totals(items).waiting;
     const topic = this.handles?.currentTopic?.() ?? this.handles?.topic;
@@ -2345,6 +2365,7 @@ export class OutlineRail {
 
   paintWaitingCount() {
     const items = this.followedItems(), waiting = this.waitingCountFor(items);
+    this.forYou?.count(waiting);
     const sum = totals(items);
     const topic = this.handles?.currentTopic?.() ?? this.handles?.topic;
     for (const outcome of this.outcomes.values()) {

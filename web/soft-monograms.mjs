@@ -67,8 +67,10 @@ export class SoftMonograms {
       event.preventDefault();
       event.stopPropagation();
       const next = event.key === 'ArrowDown' ? event.target.nextElementSibling : event.target.previousElementSibling;
-      if (next) {
+      if (next && (next !== this.plus || next.getClientRects().length)) {
         if (this.strip.clientHeight) reveal(this.strip, next);
+        // Before the row sticks, the strip may extend below the drawer.
+        if (outline.forYou && this.rail.classList.contains('open')) next.scrollIntoView({ block: 'nearest' });
         next.focus({ preventScroll: true });
       }
     };
@@ -402,6 +404,26 @@ export class SoftMonograms {
       if (this.tipped === button || this.hovered === button) this.hideTip();
       if (this.holdButton === button) this.cancelHold();
       this.tiles.delete(id);
+    }
+    // The last control is a shortcut to the outline's own title field.
+    // It has no outcome ID, selection state or place in the saved order.
+    if (this.outline.forYou) {
+      if (!this.plus) {
+        const plus = this.plus = doc.createElement('button');
+        plus.type = 'button';
+        plus.className = 'ol-tile ol-plus';
+        plus.setAttribute('aria-label', 'New outcome');
+        const face = doc.createElement('span');
+        face.textContent = '+';
+        plus.append(face);
+        plus.onclick = () => {
+          const { newOutcome, outcomeNameLine } = this.outline;
+          if (!outcomeNameLine.root.isConnected) newOutcome.click();
+          else outcomeNameLine.focus();
+          outcomeNameLine.input.scrollIntoView({ block: 'center' });
+        };
+      }
+      buttons.push(this.plus);
     }
     arrange(this.strip, buttons, doc.activeElement);
   }

@@ -128,7 +128,8 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
     const verify = async (...ids) => {
       for (const id of ids) await page.locator(tile(id) + '[aria-pressed=true]').waitFor();
       assert.deepEqual(await active.evaluateAll(rows => rows.map(row => row.dataset.workspaceId)), ids);
-      assert.equal(await page.locator('.ol-tile').count(), size);
+      assert.equal(await page.locator('.ol-tile[aria-controls]').count(), size);
+      assert.equal(await page.locator('.ol-plus').count(), Number(phone));
       assert.equal(await page.locator('.ol-tile[aria-pressed=true]').count(), ids.length);
       assert.equal(await page.locator('.ol-tile[aria-pressed=true][data-dot], .ol-tile[aria-current]').count(), 0);
     };
@@ -228,7 +229,8 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
     assert.equal(result.metrics.strip.width, phone ? 52 : 40);
     assert.equal(result.metrics.tile.height, phone ? 44 : 28);
     assert.equal(result.metrics.face.width, 28);
-    assert.ok(Math.abs(result.metrics.tree.bottom - (phone ? 844 : 900)) < 2);
+    if (phone) assert.equal(await tree.evaluate(el => getComputedStyle(el).overflowY), 'visible');
+    else assert.ok(Math.abs(result.metrics.tree.bottom - 900) < 2);
     assert.ok(result.metrics.keys.top >= result.metrics.tree.bottom);
     assert.notEqual(await page.locator(tile('garden-1')).textContent(), await page.locator(tile('garden-6')).textContent());
     assert.equal(await page.locator(tile('garden-1')).getAttribute('data-color'), 'green');
@@ -260,18 +262,19 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
     await active.locator('.ol-folder-name').filter({ hasText: 'Weekdays' }).waitFor();
     await top();
     const outer = page.locator('#rail');
-    await tree.evaluate(el => { el.scrollTop = 80; });
+    const scrollport = phone ? outer : tree;
+    await scrollport.evaluate(el => { el.scrollTop = 80; });
     await frames(page);
-    const position = await tree.evaluate(el => el.scrollTop);
+    const position = await scrollport.evaluate(el => el.scrollTop);
     assert.ok(position > 0);
-    assert.equal(await outer.evaluate(el => el.scrollTop), 0);
-    assert.ok(await tree.evaluate(el => el.hasAttribute('data-scrolled')));
+    assert.equal(await (phone ? tree : outer).evaluate(el => el.scrollTop), 0);
+    assert.equal(await tree.evaluate(el => el.hasAttribute('data-scrolled')), !phone);
     await page.locator(tile('garden-1')).click();
     await verify('garden-1');
     await page.locator(tile('garden-3')).click();
     await verify('garden-3');
     await frames(page);
-    assert.equal(await tree.evaluate(el => el.scrollTop), position);
+    assert.equal(await tree.evaluate(el => el.scrollTop), phone ? 0 : position);
     await active.locator('.ol-folder-name').filter({ hasText: 'Weekdays' }).waitFor();
     result.restored = position;
     if (size === 20) {
@@ -289,12 +292,13 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
           if (id !== 'garden-3') await quiet(box.locator('.ol-core-more'));
           assert.ok(await box.evaluate(el => el.clientHeight > 600 && el.scrollHeight <= el.clientHeight + 1));
         }
-        await shared.evaluate(el => { el.scrollTop = el.querySelector('[data-workspace-id="garden-4"]').offsetTop -
-          el.querySelector('[data-workspace-id="garden-3"]').offsetTop - 135; });
         await top();
+        const port = phone ? outer : shared;
+        await port.evaluate(el => { el.scrollTop = el.querySelector('[data-workspace-id="garden-4"]').offsetTop -
+          el.querySelector('[data-workspace-id="garden-3"]').offsetTop - 135; });
         await frames(page);
-        assert.ok(await shared.evaluate(el => el.scrollTop > 0 && el.scrollHeight > 2 * el.clientHeight));
-        assert.equal(await outer.evaluate(el => el.scrollTop), 0);
+        assert.ok(await port.evaluate(el => el.scrollTop > 0 && el.scrollHeight > 2 * el.clientHeight));
+        assert.equal(await (phone ? shared : outer).evaluate(el => el.scrollTop), 0);
         assert.equal(await strip.locator('[aria-pressed=true]').evaluateAll(tiles =>
           tiles.every(el => getComputedStyle(el.firstChild).boxShadow.endsWith(' 2px'))), true);
         await capture(suffix);
@@ -360,16 +364,27 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
       result.stacked = [2, 3, 5];
     }
     if (size === 20) {
-      const last = strip.locator('button').last();
+      const last = strip.locator('button[aria-controls]').last();
       // Drive the actual arrow sequence, including rows outside the strip.
       await page.locator(tile('garden-3')).focus();
       await top();
-      for (let step = 3; step < size; step++) await page.keyboard.press('ArrowDown');
+      const remaining = await last.evaluate(el => {
+        const siblings = [...el.parentElement.children];
+        return siblings.indexOf(el) - siblings.indexOf(document.activeElement);
+      });
+      assert.ok(remaining > 0);
+      for (let step = 0; step < remaining; step++) await page.keyboard.press('ArrowDown');
       assert.ok(await last.evaluate(el => el.matches(':focus')));
       await page.keyboard.press('Enter');
       assert.equal(await last.getAttribute('aria-pressed'), 'true');
       assert.ok(await strip.evaluate(el => el.scrollTop > 0));
-      assert.equal(await outer.evaluate(el => el.scrollTop), 0);
+      if (phone) {
+        await page.keyboard.press('ArrowDown');
+        const plus = strip.locator('.ol-plus');
+        assert.ok(await plus.evaluate(el => el.matches(':focus') && el.getBoundingClientRect().bottom <= innerHeight + 1));
+        await page.keyboard.press('ArrowUp');
+        assert.ok(await last.evaluate(el => el.matches(':focus')));
+      } else assert.equal(await outer.evaluate(el => el.scrollTop), 0);
       await capture('last');
       await page.locator(tile('garden-3')).click();
     }

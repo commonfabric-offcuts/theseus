@@ -46,7 +46,11 @@ try {
   await page.locator('#settings-dialog input').focus();
   await page.keyboard.press('Alt+Digit2');assert.ok(await page.locator('#settings-dialog').isVisible());
   await page.keyboard.press('Escape');
-  await page.keyboard.press('Alt+Digit2');await page.waitForURL(url=>url.searchParams.has('health'));await page.locator('body[data-ready=true]').waitFor();
+  await page.keyboard.press('Alt+Digit2');
+  await page.locator('#settings-dialog[open] #health-page .health-top').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('topic'),'t1');
+  await page.keyboard.press('Escape');
+  await page.locator('#settings-dialog').waitFor({state:'hidden'});
   await page.keyboard.press('Alt+Digit1');await arrived('t1');checks.push('reassignment across Health and topic; shortcut returns from Health');
   await assign(target(),'2');await assign(target(),null);assert.equal(await target().locator('.rail-hotkeycap').count(),0);
   const before=page.url();await page.keyboard.press('Alt+Digit2');assert.equal(page.url(),before);checks.push('clear removes cap and leaves unassigned Option key alone');
