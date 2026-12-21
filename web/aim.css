@@ -2872,6 +2872,7 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 .rail-profile{display:contents}
 #outline[data-single]:not([hidden])~.rail-foot{display:flex;flex-direction:column;}
 @media(max-width:760px),(pointer:coarse){
-  #rail:not(:has(>#outline[data-single]:not([hidden])))>.rail-foot{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem;row-gap:.3rem}.rail-foot>.rail-profile{display:flex;gap:.8rem}
+  #rail:not(:has(>#outline[data-single]:not([hidden])))>.rail-foot{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem;row-gap:.3rem}.rail-foot #instance-label{grid-column:1/-1;min-width:0}
+  .rail-foot>.rail-profile{display:grid;grid-template-columns:auto;grid-auto-flow:column;gap:.8rem}
   #outline[data-single]:not([hidden])~.rail-foot>.rail-profile{display:contents}
 }
