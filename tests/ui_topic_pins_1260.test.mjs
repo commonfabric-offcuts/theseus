@@ -97,9 +97,31 @@ test('restored panels and reduced motion hide the tile immediately without anima
   await row.button.onclick();
   assert.equal(row.line.hidden, true);
   assert.equal(pins.doc.activeElement, row.fold);
+});
+
+test('a lost snapshot clears the pin but leaves Fold available even if the summary fails', async t => {
+  const { pins } = setup(t, [source('one')]);
+  await pins.start();
+  const [row] = pins.rows.values();
+  await row.button.onclick();
+  row.fold.focus();
+  const read = pins.read;
+  pins.read = async () => { throw Error('Read unavailable'); };
   pins.changed();
-  assert.equal(pins.doc.activeElement, row.panel);
-  assert.equal(row.panel.children.length, 0);
+  assert.equal(await pins.refresh(), false);
+  assert.equal(pins.doc.activeElement, row.fold);
+  assert.deepEqual(row.panel.children, [row.head]);
+  assert.deepEqual(row.head.children, [row.fold]);
+  pins.read = read;
+  await pins.refresh();
+  assert.equal(row.panel.contains(row.heading), true);
+  assert.equal(pins.doc.activeElement, row.fold);
+  pins.changed();
+  await row.fold.onclick();
+  assert.equal(row.line.hidden, false);
+  assert.equal(pins.doc.activeElement, row.button);
+  await row.button.onclick();
+  assert.equal(row.panel.contains(row.heading), true);
 });
 
 test('a pin left by a move has one generic label without access and Delete can remove it', async t => {

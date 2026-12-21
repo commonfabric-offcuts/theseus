@@ -155,10 +155,16 @@ export class TopicPins {
       row.refreshPanel = true;
       if (!item || lostContent.has(item.resource_kind)) {
         row.read++;
-        if (row.panel.contains(this.doc.activeElement)) row.panel.focus({ preventScroll: true });
         row.items.clear();
         row.nodes.clear();
-        this.hold(() => row.panel.replaceChildren());
+        // Even if the summary read fails, Fold must remain available while
+        // the tile is hidden. Remove all unverified content and actions.
+        this.hold(() => {
+          const focused = row.panel.contains(this.doc.activeElement);
+          for (const part of row.details) part.remove();
+          this.panelBody(row);
+          if (focused) this.focusPin(row);
+        });
       }
     }
     // A page can return from Trash or the last picture from an edit hold.
@@ -357,8 +363,8 @@ export class TopicPins {
     const launch = this.control('topic-pin-launch', 'Open in window', 'copy', anchor => this.launch(row, anchor));
     const more = this.control('topic-pin-menu', 'Pin actions', null, menu);
     more.setAttribute('aria-haspopup', 'menu');
-    panel.tabIndex = -1; // Keep focus here if a removal clears the body pending a refresh.
     row.fold = this.control('topic-pin-fold', 'Fold', 'chevdown', () => this.toggle(row));
+    row.details = [row.headIcon, row.heading, launch, more];
     row.head.append(launch, more, row.fold);
     host.append(line, panel);
     return row;
@@ -466,8 +472,7 @@ export class TopicPins {
   }
 
   focusPin(row) {
-    const target = row.open ? (row.panel.contains(row.fold) ? row.fold : row.panel) : row.button;
-    target.focus({ preventScroll: true });
+    (row.open ? row.fold : row.button).focus({ preventScroll: true });
   }
 
   close(row) {
@@ -601,6 +606,9 @@ export class TopicPins {
 
   async load(row, cursor, still, pageCount = 1, readClass = 'foreground') {
     const { pin } = row;
+    if (!row.head.contains(row.heading)) {
+      for (const part of row.details) row.head.insertBefore(part, row.fold);
+    }
     const request = ++row.read;
     const current = () => still() && row.read === request;
     try {
