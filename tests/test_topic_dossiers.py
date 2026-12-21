@@ -3,6 +3,8 @@ from __future__ import annotations
 import sqlite3
 import json
 import unittest
+from hashlib import sha256
+from io import BytesIO
 from unittest.mock import patch
 
 from aim_next.contract import LIMITS, Refusal, _json
@@ -326,6 +328,41 @@ class TopicDossiersCase(StackCase):
         self.assertTrue(set([root, *recent]).issubset(by_id))
         self.assertLess(len(by_id), len(self.page(limit=1)["items"]))
         self.assertEqual(feed["dossiers"][0]["message_cursor"], by_id[recent[0]]["seq"])
+        self.assertLessEqual(len(_json(opening).encode("utf-8")), LIMITS["summary_utf8_bytes"])
+
+    def test_attachment_annotation_still_leaves_room_for_the_saved_draft(self):
+        self.archive(self.opening["id"])
+        root = self.post("Dossier with an attachment", actor="owner")
+        media = {"media_id": "preview-file"}
+        body = b"fixture attachment"
+        self.committed(self.command("media.begin", {
+            "name": "preview.txt", "content_type": "text/plain", "size_bytes": len(body),
+            "sha256": sha256(body).hexdigest(), "publish_operation_id": "publish-preview-file",
+        }, media, {"media_revision": 0}, actor="agent-a"))
+        publish = self.envelope("media.publish", media, {}, {"media_revision": 1}, op="publish-preview-file")
+        self.committed(self.store.publish_media("agent-a", publish, BytesIO(body)))
+        attached = self.post("Older attachment", reply_to=root, addressees=["owner"], intent="tell",
+                             attachments=[{"id": media["media_id"]}])
+        self.sql("INSERT INTO attachment_removals VALUES (?, ?, ?, ?)",
+                 (media["media_id"], "owner", 1234, "remove-preview-file"))
+        for index in range(9):
+            self.post("Older unread %d " % index + "é" * 900, reply_to=root, addressees=["owner"], intent="tell")
+        recent = [self.post("New reply", actor="owner", reply_to=root) for _ in range(2)]
+
+        source = {"kind": "topic", "id": "t1"}
+        self.committed(self.save_draft("near-limit-draft", source, "t1", "a" * 90000))
+        with patch("aim_next.media_removal.project"):
+            without_annotation = self.store.view("owner", "topic_opening", {"topic_id": "t1"})
+        size = len(_json(without_annotation).encode("utf-8"))
+        draft = "a" * (90000 + LIMITS["summary_utf8_bytes"] - size - 2)
+        self.committed(self.save_draft("near-limit-draft", source, "t1", draft, revision=1))
+        opening = self.store.view("owner", "topic_opening", {"topic_id": "t1"})
+        self.assertNotIn("error", opening, opening)
+        self.assertIsNotNone(opening["editor"])
+        self.assertEqual(opening["editor"]["draft"]["body"], draft)
+        cards = {row["id"]: row for row in opening["feed"]["items"]}
+        self.assertEqual(cards[attached]["attachments"][0]["removal"]["at_ms"], 1234)
+        self.assertEqual(opening["feed"]["dossiers"][0]["message_cursor"], cards[recent[0]]["seq"])
         self.assertLessEqual(len(_json(opening).encode("utf-8")), LIMITS["summary_utf8_bytes"])
 
     def test_combined_opening_fits_the_browser_card_limit_with_eight_dossiers(self):

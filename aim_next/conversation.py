@@ -3,7 +3,7 @@ from __future__ import annotations
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
-from . import delegation, dossier_exchanges, mail_delivery, message_design
+from . import delegation, dossier_exchanges, mail_delivery, media_removal, message_design
 from . import agent_tldr, reply_passages
 from . import addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
@@ -1387,6 +1387,7 @@ class Conversation:
             if exc.code != "VIEW_TOO_LARGE":
                 raise
         if attention_bytes:
+            media_removal.project(db, answer["editor"])
             over = _json_bytes(plain(answer["editor"])) - len("null") - left
             if 0 < over <= optional_bytes:
                 # Preserve the combined editor when the ordinary feed left
@@ -1462,6 +1463,10 @@ class Conversation:
         ]
         answer = self._view_topic_messages(db, actor, {"topic_id": topic["id"]}, dossier_preview_ids=expanded_ids,
                                            dossier_context=context, dossier_layouts=layouts, opening_budget=opening_budget)
+        if attention_ids:
+            # Final handover adds removal annotations. Include them in the
+            # optional rows' serialized sizes before using those sizes as budgets.
+            media_removal.project(db, answer["items"])
         handed = {item["id"]: item for item in answer["items"]}
         complete_extras, partial = set(), set()
         for extras, _ in layouts.values():
