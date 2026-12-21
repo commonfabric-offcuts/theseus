@@ -365,6 +365,14 @@ try {
         await page.keyboard.press('Shift+Tab');
         assert.ok(await targetStar.evaluate(el => el === document.activeElement));
         await page.screenshot({ path: join(out, key + '-pending.png') });
+        // The other notice's More menu still works, but it must not offer
+        // normal dossier placement while this archive is awaiting a receipt.
+        await press(action(first, 'More for this message'));
+        const more = page.getByRole('menu', { name: 'This message', exact: true });
+        await more.locator('[data-menu-key="open-reader"]').waitFor();
+        assert.equal(await more.locator('[data-menu-key="keep-dossier"]').count(), 0);
+        await page.keyboard.press('Escape');
+        await more.waitFor({ state: 'detached' });
       } finally { release(); }
       const archived = await pending;
       assert.equal(archived.args.act, 'stack.aside');

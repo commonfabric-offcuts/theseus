@@ -6550,18 +6550,18 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('890 Build2
     } finally { f.runObservation('messageEdit?.writing.close()'); }
   }
 });
-test('890 Build2 a late outcome_light answer removes the stale pencil when its shared Edit recheck refuses', async () => {
+test('890 Build2 a late outcome_light answer blocks Edit when its shared recheck refuses', async () => {
   const light = defer();
   const x = await editClick890({ beforeInitialize(f) {
     const read = f.api.view; f.api.view = (name, args, options) => name === 'outcome_light' ? light.promise : read(name, args, options);
   } }), { f } = x, menu = f.runObservation('menu');
   try {
-    menu.lit = x.card; menu.paintBar(); assert.equal(menu.buttons.edit.hidden, false);
+    menu.lit = x.card; menu.paintBar(); assert.ok(menu.editChoice(x.item, x.card));
     light.resolve({ instance_id: 'fixture', lead: { kind: 'reached' } }); await settle();
     assert.equal(f.runObservation('outcomeReached'), true, 'actual background read changed shared rights');
-    assert.equal(menu.buttons.edit.hidden, false, 'no background repaint: this is the stale control');
-    await menu.buttons.edit.onclick(); await settle();
-    assert.equal(x.edits.length, 0); assert.equal(menu.buttons.edit.hidden, true, 'the rejected stale press repaints the bar');
+    await menu.act('edit'); await settle();
+    assert.equal(x.edits.length, 0); assert.equal(x.cardEdits.length, 0);
+    assert.ok(!menu.editChoice(x.item, x.card));
   } finally { light.resolve({ instance_id: 'fixture' }); }
 });
 
@@ -7103,7 +7103,8 @@ for (const kind of ['note-card']) test(`894 ${kind} sends only memory.create and
   assert.deepEqual(Object.keys(request.args).sort(), ['attachments', 'body', 'references', 'title']);
   assert.equal(f.editor.draft.body, ''); assert.deepEqual(f.saved, ['']); assert.equal(f.sheet.open, false);
   assert.equal(f.opened.length, 1); assert.equal(f.opened[0].id, request.target.item_id);
-  assert.equal(f.opened[0].options.mode, kind === 'note-card' ? 'cards' : 'text'); assert.equal(f.opened[0].options.beside, true);
+  assert.equal(f.opened[0].options.mode, undefined); assert.equal(f.opened[0].options.write, 'first');
+  assert.equal(f.opened[0].options.beside, true);
 });
 
 for (const kind of ['note-card']) test(`894 empty ${kind} starts Notebook page`, async () => {
@@ -7111,6 +7112,50 @@ for (const kind of ['note-card']) test(`894 empty ${kind} starts Notebook page`,
   assert.equal(f.get('inline-send').disabled, false);
   await f.inline.send(); assert.equal(f.requests.length, 1); assert.equal(f.requests[0].args.title, 'Notebook page');
   assert.equal(f.requests[0].args.body, kind === 'note-card' ? '## Notebook page\n' : '');
+});
+
+async function commandReturn1507(f) {
+  const { pencilKey } = await import('../web/pencil-keys.mjs');
+  const query = f.document.querySelector;
+  f.document.querySelector = selector =>
+    selector === 'dialog[open]:not(#new-message-sheet):not(.notebook-docked)' ? null : query(selector);
+  const send = f.inline.sendFromPencil.bind(f.inline);
+  let saving;
+  f.inline.sendFromPencil = () => { saving = send(); };
+  const field = f.inline.field;
+  field.focus();
+  assert.equal(pencilKey({
+    key: 'Enter', metaKey: true, target: field, preventDefault() {}, stopPropagation() {},
+  }, f.inline), true);
+  await saving;
+}
+
+test('1507 Command-Return uses the page default and focuses the editor for an untargeted Note', async () => {
+  for (const body of ['Title\nBody', '']) {
+    const f = pencil894();
+    f.inline.callbacks.notebook.start = () => assert.fail('Command-Return must save directly with the naming draft available');
+    f.write(body); f.choose('note-card');
+    await commandReturn1507(f);
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].kind, 'memory.create');
+    assert.equal(f.requests[0].args.title, body ? 'Title' : 'Notebook page');
+    assert.equal(f.opened[0].id, f.requests[0].target.item_id);
+    assert.equal(f.opened[0].options.mode, undefined);
+    assert.equal(f.opened[0].options.write, 'first');
+    assert.equal(f.opened[0].options.card, undefined);
+  }
+});
+test('1507 Command-Return with an existing destination opens the added card in Cards', async () => {
+  const f = pencil894(), added = destinations911(f);
+  f.inline.callbacks.notebook.start = () => assert.fail('Add card must keep its selected destination');
+  f.choose('note-card'); await drain(); target911(f, 'n-older');
+  await commandReturn1507(f);
+  assert.equal(f.requests.length, 0);
+  assert.equal(added.length, 1);
+  assert.equal(f.opened[0].id, 'n-older');
+  assert.equal(f.opened[0].options.mode, 'cards');
+  assert.equal(f.opened[0].options.card, 'c-added');
+  assert.equal(f.opened[0].options.write, undefined);
 });
 
 test('894 Notebook recipient controls stay hidden; 926 image controls remain available', async () => {
@@ -7430,7 +7475,9 @@ test('925 resting composer starts on Message; a press on Note starts a new page 
   await f.get('inline-send').onclick();
   assert.equal(f.requests.length, 1); assert.equal(f.requests[0].kind, 'memory.create');
   assert.equal(f.requests[0].args.body, '## Title\n\nBody\n');
-  assert.equal(f.opened.length, 1); assert.equal(f.opened[0].options.mode, 'cards');
+  // The full-suite comparison uses this case's original name. The new page now uses its default view.
+  assert.equal(f.opened.length, 1); assert.equal(f.opened[0].options.mode, undefined);
+  assert.equal(f.opened[0].options.write, 'first');
   assert.equal(f.editor.draft.body, '');
 });
 
@@ -7816,7 +7863,7 @@ for (const popped of [false, true]) test(`926 Note paste creates the first card 
   assert.equal(cards.length, 2); assert.equal(cards[0].title, 'First card');
   assert.deepEqual(cardImages(cards[0].words).images.map(image => image.id), [media]);
   assert.deepEqual(cardImages(cards[1].words).images, []);
-  assert.equal(f.opened[0].options.mode, 'cards');
+  assert.equal(f.opened[0].options.mode, undefined); assert.equal(f.opened[0].options.write, 'first');
   assert.equal(f.editor.draft.body, ''); assert.deepEqual(f.editor.draft.attachments, []); assert.equal(f.uploads.current().length, 0);
 });
 
