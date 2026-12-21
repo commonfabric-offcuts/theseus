@@ -674,7 +674,11 @@ export class NotebookPage extends DeckPage {
     for(const id of this.namedImages(body))if(this.images.released.has(id))
       this.images.restore(id).catch(error=>{this.imageError=error.message;this.writingChanged();});
   }
-  editorField() { return notebookField(this, 'deck-editor', {cardTitle: true}); }
+  editorField({restingActions}) {
+    const field = notebookField(this, 'deck-editor', {cardTitle: true});
+    if (restingActions) field.style.setProperty('--deck-rest-actions-height', `${restingActions.height}px`);
+    return field;
+  }
   finishCard(discard) {
     if (this.editing?.field.composing || this.readOnly || this.writing?.conflict) return;
     const split = this.editing?.selectionSplit;
@@ -694,6 +698,13 @@ export class NotebookPage extends DeckPage {
     this.cardImages?.close();this.cardImages?.list?.remove();
     // A refusal said for the card before goes as another opens.
     if(this.imageError){this.imageError=null;this.writingChanged();}
+    // Editing drops the reply bubbles. Keep the space the resting controls
+    // used so opening a card does not move its title or the body below it.
+    const controls = !editing.fresh && this.list.querySelector(`.deck-card[data-index="${editing.near}"] > .notebook-card-actions`);
+    if (controls) {
+      const {width, height} = controls.getBoundingClientRect();
+      editing = {...editing, restingActions: {width, height}};
+    }
     super.open(editing);
     if(!this.editing)return;
     this.writing.active=true;
@@ -802,7 +813,10 @@ export class NotebookPage extends DeckPage {
     return this.cardActions(super.bubbles(index, stacks), index);
   }
   editingControls(index) {
-    return this.cardActions(super.editingControls(index), index);
+    const controls = this.cardActions(super.editingControls(index), index);
+    const resting = this.editing?.restingActions;
+    if (resting) controls.style.setProperty('--deck-rest-actions-width', `${resting.width}px`);
+    return controls;
   }
   cardActions(controls, index) {
     const ref = this.cardRef(index);

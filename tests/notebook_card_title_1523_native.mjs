@@ -17,7 +17,15 @@ let browser;
 try {
   const facts = await control({method: 'ready'});
   browser = await browserType.launch(engine === 'chromium' ? {executablePath: process.env.AIM_CHROME} : {});
+  const cases = [];
   for (const width of [1440, 390]) for (const look of ['black', 'paper']) for (const kind of ['page', 'note']) for (const shape of ['leaf', 'parent']) {
+    cases.push({width, look, kind, shape});
+  }
+  cases.push(
+    {width: 1440, look: 'black', kind: 'page', shape: 'reply'},
+    {width: 1024, look: 'black', kind: 'page', shape: 'wide-touch'},
+  );
+  for (const {width, look, kind, shape} of cases) {
     const key = [engine, width, look, kind, shape].join('-');
     if (!filter.test(key)) continue;
     let context, rest, edit;
@@ -26,7 +34,10 @@ try {
       const title = width === 390 ? 'Morning walk along the waterfront before breakfast' : 'Morning walk';
       const words = 'Bring **water** and comfortable shoes.';
       const child = shape === 'parent' ? '\n\n### Lunch\n\nBring lunch.' : '';
-      const original = '## ' + title + '\n\n' + words + child + '\n\n## Meeting point\n\nWait by the *east* gate.';
+      const reply = shape === 'reply'
+        ? '\n\n[Reply stack](' + facts.origin + '/?topic=' + facts.topic_id + '&message=' + facts.sources[0].id + ')'
+        : '';
+      const original = '## ' + title + '\n\n' + words + reply + child + '\n\n## Meeting point\n\nWait by the *east* gate.';
       const created = await control({...(kind === 'page' ? {method: 'outcome_reference'} : {method: 'agent_page', topic_id: 't1'}),
         item_id: item, operation_id: item, title: kind === 'page' ? 'Harbor walk' : 'Tide notes', body: original});
       assert.equal(created.status, 'committed', JSON.stringify(created));
@@ -41,7 +52,7 @@ try {
 
       context = await browser.newContext({viewport: {width, height: width === 390 ? 844 : 900},
         colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce',
-        isMobile: width === 390, hasTouch: width === 390});
+        isMobile: width === 390, hasTouch: width === 390 || shape === 'wide-touch'});
       await context.addInitScript(({look, type}) => {
         localStorage.setItem('theseus-look', look);
         localStorage.setItem('theseus-type', type);
@@ -92,11 +103,20 @@ try {
       await row.locator('.deck-title').waitFor();
       assert.equal(await page.locator('html').getAttribute('data-type') ?? '', type);
       await page.evaluate(() => document.fonts.ready);
+      if (shape === 'wide-touch') {
+        assert.ok(await page.evaluate(() => matchMedia('(pointer: coarse)').matches));
+      }
+      if (reply) {
+        await row.locator('.notebook-card-actions > a').waitFor({state: 'attached'});
+        const height = await row.locator('.notebook-card-actions').evaluate(el => el.getBoundingClientRect().height);
+        assert.ok(height >= 64, 'The resting actions wrap before editing');
+      }
       rest = await measure();
       await shot('rest');
       await open();
       edit = await measure();
       await shot('editing');
+      if (reply) assert.equal(await row.locator('.notebook-card-actions > a').count(), 0);
       assert.deepEqual(edit.titleFont, rest.titleFont, 'Title typography');
       assert.equal(edit.bodyFont[2], rest.bodyFont[2], 'The title weight stays on the title');
       assert.equal(edit.titleLines, rest.titleLines, 'Wrapped title lines');

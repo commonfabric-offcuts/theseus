@@ -1706,7 +1706,7 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .notebook-rendered[contenteditable=true]{cursor:text}
 .notebook-rendered>.md-block~.md-block{text-indent:0}
 .deck-writing>.deck-editor.notebook-rendered:has(>.deck-editor-title){margin-block:0;padding-block-start:0}
-.deck-editor-title{min-block-size:var(--deck-title-row,0px);white-space:pre-wrap}
+.deck-editor-title{min-block-size:max(var(--deck-title-row,0px),var(--deck-rest-actions-height,0px));white-space:pre-wrap}
 .deck-editor-title+.md-block{margin-block-start:var(--deck-body-gap,.3rem)}
 /* The editing chevron sits outside the field. Reserve the same first-line room as at rest. */
 .deck-parent>.notebook-rendered>.deck-editor-title{text-indent:0}
@@ -2523,6 +2523,7 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 .deck-card:has(>.notebook-card-actions)>.deck-title:not(.deck-chevron){grid-column:1;grid-row:1;padding-right:0}
 .deck-card:has(>.notebook-card-actions)>:not(.deck-title):not(.deck-editor):not(.notebook-card-actions){grid-column:1/-1}
 .notebook-card-actions{position:static;grid-column:2;grid-row:1;align-self:start;justify-content:flex-end;flex-wrap:wrap;max-width:10rem}
+.deck-writing>.notebook-card-actions{min-inline-size:var(--deck-rest-actions-width,0px)}
 .deck-writing:has(>.notebook-card-actions)>.deck-editor{grid-column:1;grid-row:1;min-width:0;padding-inline-end:0}
 .notebook-card-copy,.notebook-card-add{min-width:32px;padding:0 .3rem}
 .notebook-card-copy{position:relative}
@@ -2538,8 +2539,9 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 @media(max-width:760px){
   .deck-card:has(>.notebook-card-actions){--deck-title-row:44px}
   .deck-card:has(>.notebook-card-actions)>.deck-title:not(.deck-chevron){grid-column:1/-1;min-height:var(--deck-title-row);padding-inline-end:2.75rem}
-  .deck-card:has(>.notebook-card-actions) .deck-editor-title{padding-inline-end:2.75rem}
+  .deck-card:has(>.notebook-card-actions) .deck-editor-title{min-block-size:var(--deck-title-row);padding-inline-end:2.75rem}
   .notebook-card-actions{grid-column:1/-1;grid-row:auto;max-width:none}
+  .deck-writing>.notebook-card-actions{min-inline-size:0}
   .notebook-card-actions>.deck-menu{position:absolute;inset-block-start:.75rem;inset-inline-end:.95rem}
   .deck-writing:has(>.notebook-card-actions)>.deck-editor{grid-column:1/-1}
   .deck-writing>.notebook-card-actions>.deck-menu{position:static}

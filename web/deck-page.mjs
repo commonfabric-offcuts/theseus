@@ -734,7 +734,7 @@ export class DeckPage {
     const putBack = !this.keyed ? this.holdPage() : () => {};
     if (this.editing) this.finish();
     this.selected = new Set(); this.anchor = null;
-    const field = this.editorField();
+    const field = this.editorField(editing);
     field.rows = 1;
     field.setAttribute('autocomplete', 'off');
     field.value = editing.shown ?? editing.text;
