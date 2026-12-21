@@ -35,7 +35,7 @@ async function check(width, look) {
     return { x: box.x, top: box.top - line.top, width: box.width, height: box.height, glyph: button.textContent };
   });
   try {
-    const { origin, token, instance_id } = await control({ method: 'ready' });
+    const { origin, token, instance_id, agent } = await control({ method: 'ready' });
     const api = new Api(token, (path, init) => fetch(new URL(path, origin),
       { ...init, headers: { ...init.headers, Origin: origin } }));
     const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
@@ -44,6 +44,12 @@ async function check(width, look) {
     const { conversation: { topic_id } } = await api.view('conversation', target);
     committed(await control({ method: 'agent_message', operation_id: crypto.randomUUID(), topic_id, sender: 'person',
       source: 'topic', body: 'Where should we meet for the coastal walk?' }));
+    // A different outcome has unread mail. New can hide the current row
+    // even though its Conversation is still the page being read.
+    await control({ method: 'navigation_workspaces', workspaces: [{ id: 'other-walk', title: 'Other walks', team: [agent] }] });
+    await control({ method: 'navigation_topics', topics: [{ id: 'garden', title: 'Garden gate', workspace_id: 'other-walk' }] });
+    committed(await control({ method: 'agent_message', whole_topic: true, topic_id: 'garden', join: true,
+      operation_id: 'other-place', body: 'The gate opens at nine.', post_args: { divergence_reason: 'Separate gate hours' } }));
     await context.addInitScript(value => {
       localStorage.setItem('theseus-look', value);
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } });
@@ -122,11 +128,20 @@ async function check(width, look) {
       await page.locator('.ol-outcome[data-workspace-id="w1"][data-dimmed=' + dim + ']').waitFor({ state: 'attached' });
     }
     for (const key of ['new-topic', 'new-folder']) {
+      if (phone) await press(page.locator('#rail-open'));
+      await press(page.locator('#outline-only-new'));
+      await rail.waitFor({ state: 'hidden' });
+      if (phone) {
+        await page.keyboard.press('Escape');
+        await page.locator('#rail.open').waitFor({ state: 'hidden' });
+      }
       if (key === 'new-folder') committed(await command('folder.create', () => choose(key)));
       else await choose(key);
       if (phone) await page.locator('#rail.open').waitFor();
       const editor = rail.getByRole('textbox', { name: key === 'new-topic' ? /^Title of the new topic/ : 'Folder name' });
       await editor.waitFor();
+      assert.equal(await editor.evaluate(node => node === document.activeElement), true);
+      assert.equal(await page.locator('#outline-only-new').getAttribute('aria-pressed'), 'false');
       await snap(key);
       await editor.press('Escape');
       await editor.waitFor({ state: 'hidden' });

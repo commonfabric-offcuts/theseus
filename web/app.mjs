@@ -7917,19 +7917,26 @@ function makeOutcomeTitle(options) {
 }
 
 // The two page headers share the rail's choices, without installing its row shortcuts.
-function outcomeHeaderChoices(workspace, { newTopic, onboarding, end, reorder = true, current = () => !retired }) {
+function outcomeHeaderChoices(workspace, { conversation = false, onboarding, end, current = () => !retired }) {
   const outline = panes.outline;
   return outcomeMenuItems(workspace, {
-    following: outline?.following, actor: bootstrap.actor, dimmed: outline?.dimming?.dimmedOutcome(workspace?.id), reorder,
+    following: outline?.following, actor: bootstrap.actor, dimmed: outline?.dimming?.dimmedOutcome(workspace?.id), reorder: !conversation,
     act: (key, revision) => {
       if (!current()) return;
       if (key === 'rename') {
         if (shell.drawer?.isOpen()) shell.drawer.close();
         return outcomeTitle.edit();
       }
-      if (key === 'new-topic') return newTopic();
-      if (key === 'new-folder') {
+      if (key === 'new-topic' && !conversation) return $('new-topic').click();
+      if (key === 'new-topic' || key === 'new-folder') {
         if (outline?.phone) shell.drawer?.open();
+        if (conversation) {
+          const row = outline?.outcomes.get(workspace.id);
+          if (!row?.li.isConnected) return status('This outcome is still loading. Try again in a moment.');
+          // New and One outcome at a time can hide the page's own row.
+          outline.setOpen(row, true);
+          if (key === 'new-topic') return row.newTopic.click();
+        }
         return outline?.createFolder(workspace.id);
       }
       if (key === 'dim') return outline?.dimming?.toggleOutcome(workspace.id);
@@ -11644,6 +11651,16 @@ async function initialize() {
       if (workspace?.id !== id || !Number.isInteger(workspace.version)) throw Error('The outcome could not be confirmed.');
       return workspace;
     };
+    const syncOutcome = async (workspace, force = false) => {
+      if (outcomeTitle.workspace?.version > workspace.version) return;
+      const renamed = topic.outcome_title !== workspace.title || here.title !== workspace.title;
+      outcomeTitle.paint(workspace, organises(workspace, bootstrap.actor));
+      if (!force && !renamed) return;
+      // Header repaints read the topic projection as well as the editor.
+      topic.outcome_title = workspace.title;
+      paintWorkspace(workspace);
+      await panes.outline?.reload();
+    };
     const changed = async () => {
       if (!current()) return;
       const access = listAccessEpoch;
@@ -11651,9 +11668,7 @@ async function initialize() {
       freshness?.request({ refresh: true });
       const workspace = await readOutcome();
       if (!current() || access !== listAccessEpoch) return;
-      outcomeTitle.paint(workspace, organises(workspace, bootstrap.actor));
-      paintWorkspace(workspace);
-      panes.outline?.reload();
+      await syncOutcome(workspace, true);
     };
     outcomeTitle = makeOutcomeTitle({ menuButton: button, current, changed: () => run(changed) });
     // Opening the Conversation needn't wait for a workspace read. Check its
@@ -11671,16 +11686,15 @@ async function initialize() {
       try {
         const workspace = await readOutcome();
         if (pending.signal.aborted || !valid()) return;
-        outcomeTitle.paint(workspace, organises(workspace, bootstrap.actor));
+        await syncOutcome(workspace);
+        if (pending.signal.aborted || !valid() || outcomeTitle.workspace.version > workspace.version) return;
         const items = outcomeHeaderChoices(workspace, {
-          reorder: false, current: valid,
-          newTopic: () => {
-            if (panes.outline?.phone) shell.drawer?.open();
-            panes.outline?.outcomes.get(id)?.newTopic.click();
-          },
+          conversation: true, current: valid,
           onboarding: () => openDestination({ kind: 'workspace', id, act: 'onboarding' }, workspace.title),
           end: async key => {
-            await panes.outline.menus.commands.end(handles, workspace, key);
+            const commands = panes.outline?.menus?.commands;
+            if (!commands || !handles) return status('Outcome actions are still loading. Try again in a moment.');
+            await commands.end(handles, workspace, key);
             if (valid()) await changed();
           },
         });
@@ -13718,7 +13732,7 @@ async function initializeOutcomePage(route) {
     $('outcomes-status').hidden = true; $('retry-workspaces').hidden = true;
     // Where it stands, read with the page and again on every commit.
     const outcomeChoices = workspace => outcomeHeaderChoices(workspace, {
-      newTopic: () => $('new-topic').click(), onboarding: () => onboarding.open(), end: key => targets.endAs(key),
+      onboarding: () => onboarding.open(), end: key => targets.endAs(key),
     });
     const onboarding=new OnboardingPrompt({button:$('outcome-menu'),reader:bootstrap.actor,read:pipelineView,menuItems:outcomeChoices});
     let standingSerial=0;
