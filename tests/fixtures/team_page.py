@@ -342,6 +342,7 @@ def main():
                                   {"actor_id": "owner", "text": words, "options": ["Yes", "Later"],
                                    "default": "Later", "reason": None}]})
             if "--topic-agent-tiles" in sys.argv:
+                case.sql("UPDATE topics SET title='Workshop coordination' WHERE id='t1'")
                 workspace = {"workspace_id": "w1"}
                 version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
                 case.committed(case.command("workspace.member_set", {"actor_id": "visitor-person", "present": True},

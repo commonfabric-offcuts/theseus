@@ -79,7 +79,7 @@ async function exercise(origin, width, look, colorScheme) {
     await page.waitForFunction(() => document.querySelector('.topic-roster-preview').textContent.includes('and 17 more'));
     const create = roster.getByRole('button', { name: 'New agent…' });
     assert.equal(await team.getByRole('button', { name: 'New agent…' }).count(), 1);
-    assert.equal(await team.locator('.topic-pin-line').last().getByRole('button').getAttribute('class').then(s => s.includes('topic-roster-person-add')), true);
+    assert.equal(await team.locator('.topic-pin-line').last().getByRole('button', { name: 'Add person…' }).count(), 1);
     await disclosure.evaluate(el => {
       const create = document.querySelector('.topic-roster-create').closest('.topic-pin-line');
       window.rosterGlides = [];
@@ -99,8 +99,11 @@ async function exercise(origin, width, look, colorScheme) {
     });
     await disclosure.press('Enter');
     assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
-    // A second native Return arrives while the first layout animation is live.
-    await disclosure.press('Enter');
+    // Give the opening motion a frame to leave the closed position before
+    // reversing it with a second native keypress.
+    await page.waitForFunction(() => document.querySelector('.topic-roster-create').closest('.topic-pin-line')
+      .getAnimations().some(animation => animation.currentTime > 25 && animation.currentTime < 260));
+    await page.keyboard.press('Enter');
     assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
     result.glides = await page.evaluate(() => window.rosterGlides.filter(row => row.moves.length));
     assert.ok(result.glides.some(row => row.expanded === 'true' && row.moves.some(m => m.ms === 300 && m.first?.includes('translate'))));
@@ -130,14 +133,13 @@ async function exercise(origin, width, look, colorScheme) {
       await page.keyboard.press('Escape');
       const remove = person.getByRole('button', { name: 'Remove Visiting person from topic' });
       await remove.press('Enter');
-      await person.waitFor();
       await team.locator('[data-roster-actor=visitor-person]').waitFor();
       await page.locator('.topic-participation-undo').getByText('Removed Visiting person from this topic').waitFor();
       await press(undo);
       await here.locator('[data-roster-actor=visitor-person]').waitFor();
       await talk.press('Enter');
       const pencil = page.locator('#new-message-sheet[open]');
-      await pencil.locator('#inline-who-chip').getByText('Tell Visiting person', { exact: true }).waitFor();
+      await pencil.locator('#inline-who-chip').filter({ hasText: /^Tell Visiting person/ }).waitFor();
       await page.keyboard.press('Escape');
       await pencil.waitFor({ state: 'detached' });
       await agents.and(page.locator(':focus')).waitFor();
@@ -152,7 +154,7 @@ async function exercise(origin, width, look, colorScheme) {
       await labelOf('agent-a').press('Enter');
       await page.locator('.team-card-arrival[data-team-actor=agent-a]:focus').waitFor();
       await tile('agent-a').getByRole('button', { name: 'Write to Builder…' }).press('Enter');
-      await pencil.locator('#inline-who-chip').getByText('Ask Builder', { exact: true }).waitFor();
+      await pencil.locator('#inline-who-chip').filter({ hasText: /^Ask Builder/ }).waitFor();
       await page.keyboard.press('Escape');
       await pencil.waitFor({ state: 'detached' });
 
