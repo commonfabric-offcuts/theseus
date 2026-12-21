@@ -9751,3 +9751,28 @@ for (const source of ['participants', 'team']) {
     assert.equal(field.value, '@cy');
   });
 }
+
+test('1526 a waiting Ask uses the current topic’s message pin and drops stale actions', () => {
+  const menus = [], writes = [];
+  const f = fixture(undefined, { openMessageMenu: menu => menus.push(menu),
+    pinHost: { topicId: 't1', directItems: pin => [{ glyph: 'pin', act: () => writes.push([pin.kind, pin.id]) }] } });
+  f.topic.kind = 'topic';
+  const menuFor = f.runObservation('waitingAskMenu');
+  assert.equal(menuFor('other', 'ask'), null);
+  const open = menuFor('t1', 'ask');
+  const anchor = { isConnected: true };
+  open(anchor);
+  assert.equal(menus.length, 0);
+  f.runObservation('topicPins = pinHost');
+  open(anchor);
+  assert.equal(menus[0].items[0].label, 'Pin');
+  menus[0].items[0].act();
+  assert.deepEqual(writes, [['message', 'ask']]);
+  open(anchor);
+  f.views.messages.set('ask', { topic_id: 'other' });
+  menus[1].items[0].act();
+  open(anchor);
+  assert.equal(menuFor('t1', 'ask'), null);
+  assert.equal(menus.length, 2);
+  assert.equal(writes.length, 1);
+});
