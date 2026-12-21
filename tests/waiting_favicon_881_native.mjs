@@ -84,7 +84,8 @@ for (const { name, engine, width, scheme } of cases.filter(item => item.name.inc
     const titleBeforeColors = await page.title();
     const highlight = page.locator('.look-switch[data-switch="highlight"]');
     if (phone) await press(page.locator('#rail-open'));
-    if (!await highlight.isVisible()) await press(page.locator('#rail .rail-prefs > summary'));
+    await press(page.locator('#settings-open'));
+    await press(page.locator('#settings-dialog [data-section=Appearance]'));
     await press(highlight.getByRole('button', { name: 'White', exact: true }));
     const white = await checkTint('#ededed', '#45c08a');
     await press(highlight.getByRole('button', { name: 'Green', exact: true }));
@@ -108,6 +109,7 @@ for (const { name, engine, width, scheme } of cases.filter(item => item.name.inc
     await checkStatic();
     assert.equal(await page.title(), titleBeforeColors);
 
+    await press(page.locator('#settings-dialog .settings-close:visible'));
     // Keep a second tab open on Health. Both icons follow the same live feed.
     const health = await context.newPage();
     health.setDefaultTimeout(12000);

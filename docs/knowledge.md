@@ -104,15 +104,16 @@ records the fields for one option together and offers its own Undo.
 
 ## Ask before recording
 
-A current Wiki can set `approve_first` (**Ask before recording**). An
-agent makes a sourced offer with `aim-next know propose WIKI TOPIC` and
-the person decides whether to record it. Use `--new-page` for a page the
-offer needs and `--answers QUESTION` for an answer. Core applies the setting
+When a Wiki has **Ask before recording** enabled (`approve_first`), an agent
+uses `aim-next know propose WIKI TOPIC` and checks the returned state.
+A person decides whether to record any offer still in Proposed.
+Use `--new-page NAME --page-kind KIND` for a
+page the offer needs and `--answers QUESTION` for an answer. Core applies the setting
 whenever any current Wiki containing the page asks first, including shared pages.
 
-Core refuses direct agent changes that place, correct, or remove facts,
-add tasks or starting questions, link or unlink answers or page facts,
-or create, rename, or delete pages. The setting covers facts displayed as
+With this setting on, Core refuses direct agent changes that place, correct,
+or remove facts, add tasks or starting questions, link or unlink answers or
+page facts, or create, rename, or delete pages. The setting covers facts displayed as
 answers or in Linked from even when those facts have no placement of their
 own. Ask a person to change the page’s fact links or to rename or remove
 an existing page or fact. Agents can still save unfiled facts, make offers,
@@ -121,7 +122,7 @@ Only a person can turn the setting off or archive a Wiki with it enabled.
 People can continue to record directly and use Record all.
 
 `aim-next wiki show WIKI` reports the setting and `aim-next wiki guide`
-explains how to offer changes. On a Research Wiki, `aim-next wiki check WIKI`
+explains both recording modes. On a Research Wiki, `aim-next wiki check WIKI`
 counts the Unicode characters on the opening answer’s first line against the
 160-character limit. It chooses a pinned opening question or the oldest
 saved one, keeping a reworded question in its original position.
@@ -262,14 +263,16 @@ with its page links on the first line, for example
 
 1. Start each wake with `aim-next wiki mine`. Follow the cursors as
    needed. Choose the Keeps Wiki and origin topic from that read. Use
-   `wiki show WIKI` to read its Keeps instructions and cadence.
+   `aim-next wiki show WIKI` to read the Keeps instructions and check
+   **Ask before recording**. In JSON, `wiki.approve_first` gives the setting.
+   Check the cadence in `wiki mine`.
 2. Choose the reading scope for this wake. For an Ask to read a dossier or
    a Tell archivist request, read the named dossier and its sources. For a
    Notebook pause Tell or @mention, open the saved note and the relevant
    passage. For Tell about a page, reply in the request's dossier first.
    Say what you found and link the original message or note. Use the
-   reply's message ID as the source of each fact, move or question so the
-   offers appear on the page. For a Mark done notice, read the completed dossier. On the
+   reply's message ID for the requested offers so they appear on the page.
+   For a Mark done notice, read the completed dossier. On the
    nightly run, read new work from your Nightly topics since the last run.
    Use Live topics for their directed deliveries. A paused Wiki waits for a
    cadence change.
@@ -277,14 +280,54 @@ with its page links on the first line, for example
    for their facts, and `wiki proposed WIKI` and `wiki proposed WIKI --set-aside`
    to check what has already been offered. Follow each continuation
    before deciding a fact or page is new.
-4. Use `know propose WIKI TOPIC --why REASON --subject SUBJECT --message MESSAGE --words TEXT`
-   to offer a fact. Give a short reason grounded in the Wiki's Keeps
-   instructions. To cite a saved Notebook passage, replace `--message MESSAGE`
-   with `--note ITEM --quote 'exact words'`. Paste enough of the saved
-   passage to make it unique. For a fact that answers a specific open
-   question, add `--answers QUESTION`. Sharing the page and field leaves
-   the question open. Use `--aside REASON` for a sourced offer that belongs
-   in Set aside. Leave Record to the person reviewing the offers.
+4. Follow the recording mode for each claim.
+
+   **`Recording: the keeper records directly`**
+
+   File sourced facts directly, especially facts the owner stated or asked
+   you to file. If the page is missing, create it with
+   `aim-next page new --wiki WIKI --name NAME --kind KIND`
+   and check Contents again. Use the Wiki's owning topic for TOPIC. Cite the
+   owner's message for their facts and requests. If the request alone does
+   not support the claim, include the supporting source too.
+
+   ```sh
+   aim-next know add TOPIC --subject SUBJECT --sources '[{"kind":"message","ref":"MESSAGE"}]' WORDS
+   aim-next fact place FACT --page PAGE --section SECTION --field FIELD --value VALUE --expected REVISION
+   aim-next page show PAGE
+   ```
+
+   Use the fact ID and revision returned by `know add`. For a Notebook entry,
+   read `aim-next note read ITEM` and cite it with
+   `--sources '[{"kind":"page","ref":"ITEM"}]'`. Omit `--value VALUE` to show
+   the whole sentence. If placement fails, check the page and reuse the
+   unfiled fact instead of adding a second copy.
+
+   **`Recording: ask first`**
+
+   Use `know propose` even when the owner supplied the fact.
+   Also use this path when another Wiki sharing the page asks first or
+   the offer needs approval, such as a speculative suggestion, an open
+   question or an explicit request for review.
+
+   ```sh
+   aim-next know propose WIKI TOPIC --why REASON --subject SUBJECT --message MESSAGE --words WORDS --page PAGE --section SECTION --field FIELD
+   ```
+
+   For a message offer, use the public source message's topic in the Wiki's
+   outcome for TOPIC. Ground the reason in the Keeps instructions.
+   For a new page replace `--page PAGE` with `--new-page NAME --page-kind KIND`.
+   For a saved passage
+   replace `--message MESSAGE` with `--note ITEM --quote 'exact words'`,
+   using enough text to make the quote unique. Add `--question` for an open
+   question or `--answers QUESTION` for its answer. Sharing a page and field
+   alone leaves the question open. Use `--aside REASON` for Set aside.
+
+   Check the state returned by `know propose`. If it is `proposed`, leave
+   Record to the person. Check outstanding offers with `aim-next wiki proposed WIKI`.
+   Never post a plain Ask choice saying “Recorded” for a fact still in Proposed.
+   For any `current` fact, verify the fact and its source on the intended page
+   with `aim-next page show PAGE` before saying it is recorded.
 5. At the end of a nightly pass, call `wiki ran WIKI --operation RUN-ID`
    to record when you finished. Use the saved operation to retry if the
    confirmation was lost.
@@ -296,8 +339,8 @@ On each wake, read its Home with `aim-next --json know research WIKI`.
 Check that you are a member and the header's `research_agent_id` is your
 actor ID. If the Wiki is paused, wait for its cadence to resume.
 Otherwise read `aim-next --json wiki show WIKI`
-and use the optional research instructions in its `keeps` field to guide
-the run. While a section is partial, read on with its `next_cursor` until
+and check `wiki.approve_first` and the optional research instructions in
+`wiki.keeps`. While a section is partial, read on with its `next_cursor` until
 the section is complete.
 
 For an open question without a Find out link, check whether a person
@@ -314,11 +357,13 @@ Notebook page with the findings.” People can still use Research to ask
 you for a dossier.
 
 Work the open questions from sources such as web pages, files or
-dossiers. Record sourced facts on Concept pages or Home. If the Wiki
-asks for approval first, use `know propose --answers QUESTION` when the
-proposal answers a specific open question. For an already current answer, use
-`know link ANSWER --answers QUESTION`. Propose new questions with a
-short reason for Frontier.
+dossiers. Follow step 4 of the Keeper runbook for Concept pages or Home.
+When direct recording is allowed, add, place and verify sourced facts,
+then link a current answer with `know link ANSWER --answers QUESTION`.
+When approval is required, offer the answer with `know propose` and
+`--answers QUESTION`. Check the returned state as in step 4. Propose new
+questions for Frontier with `--question` and a short reason. Omit the
+placement flags for Frontier questions.
 
 Use `wiki ran WIKI` at the end of the run. The runner schedules wakes
 for nightly and weekly Wikis at 3 AM Pacific. For the weekly digest, Ask in the Wiki
@@ -970,7 +1015,7 @@ state changes. A proposed fact enters normal fact search only when recorded.
 | --- | --- | --- |
 | `knowledge.propose` | `{wiki_id, topic_id}` | `why` and `source` with `subject` and `words` or a `move` reference. Optional `kind`, `placement`, `date_ms`, `task`, `names`, `aside` reason, `answers`, `offered_for`, and `new_wiki` follow the rules below. |
 | `knowledge.record_proposed` | `{wiki_id}` | `facts`, a list of `{fact_id, fact_revision}` for up to 25 selections |
-| `knowledge.record_undo` | `{wiki_id, operation_id}` | None. The operation must be the reader's committed Record batch. |
+| `knowledge.record_undo` | `{wiki_id, operation_id}` | None. Use the reader's committed Record batch or the `message.choose` operation that recorded the proposal. |
 | `knowledge.dismiss_proposed` | `{wiki_id, fact_id}` | A nonblank `reason` |
 | `knowledge.keep_set_aside` | `{wiki_id, fact_id}` | None |
 
@@ -993,6 +1038,34 @@ rows with dates expose `date_ms`, and Record and Undo preserve it. For
 tasks, give the due date inside `task`.
 The proposal's Wiki relation and proposed page are stored separately
 from page membership.
+
+### Recording a keeper's fact
+
+When the assigned keeper proposes an ordinary fact with a destination,
+Core records it in the same operation if the Wiki records directly. On
+an Ask before recording Wiki, the fact and any display value must each
+match the owner's entire current public statement after trimming whitespace.
+Quoted lines and keeper-supplied dates stay in Proposed for a person to
+review. Unplaced facts, questions, tasks, moves, research
+offers and answers keep their review paths. Read the returned `state` and
+`fact_revision` before reporting a result. A recorded fact is `current`.
+
+For a placed fact still in Proposed, an agent can send a choice Ask with
+`--subject wiki:WIKI_ID,fact:FACT_ID --option Record --option "Leave proposed" --default Record`.
+When the Wiki lives in another topic, use `--subject fact:FACT_ID` in the
+fact's origin topic. Core resolves the Wiki from the proposal. The Record
+option can also say “Recorded”, “Record in Wiki name” or “Recorded in Wiki name”.
+Core binds one fact revision and one option when the Ask is sent.
+
+An addressed person choosing that option uses `message.choose`. It records
+the proposal and sends the reply together. Its `wiki_record` result contains
+the Record batch. Undo with the same person's choice operation ID restores
+the proposal, retracts the generated reply and reopens that person's question
+at the restored revision. If the answer or question changed, Undo refuses
+the entire operation. Other Asks retain their original revisions.
+A stale, dismissed or already recorded offer cannot send a
+success reply. Choosing a different option leaves the proposal alone.
+Ordinary replies, thumbs and untagged choices do not record facts.
 
 For an option found through Table Research, `offered_for: {page_id, section}`
 names the originating Table. The origin is a current Table in that Wiki.
@@ -1353,6 +1426,11 @@ the original card for reading and revision-checked actions. Opening a
 topic makes no Knowledge reads.
 
 ## All facts in the topic
+
+The Knowledge tab links to `?topic=TOPIC&view=knowledge`. Selecting it
+opens the current topic’s overview after any unsaved writing check, including
+when a Wiki, All facts or a file discussion is open. Wiki and Wiki page links
+retain their own addresses and remain available in browser history.
 
 The Knowledge tab reads the first `knowledge` page when selected. Until that
 read succeeds the tab has no count. **More facts** advances the existing cursor

@@ -44,6 +44,19 @@ for clients that keep private drafts. A prepared message to someone carries
 `intent` in its saved writing the same way: an agent's without one is refused
 at preparation with `INTENT_REQUIRED`, and a person's is frozen as a tell.
 
+For the same actor, source and destination, the last committed save wins.
+A concurrent first save can return the existing draft or note ID. Use the ID,
+revision and draft generation in the receipt for later writes. Revision numbers
+can advance by more than one. A sent draft changes generation, so its earlier
+saves cannot replace the next reply.
+
+An ID-only preparation requires the exact saved revision. If another writer
+has replaced it, read the draft again before choosing what to send. Fields
+echoed at the top level of the request must match that revision. Human editors
+send the writing visible at Send with `visible_reply` and `expected.reply_through` for messages
+and topics. In other reply boxes they use `saved_reply` with the exact source
+and generation after saving. A later private save cannot change that submission.
+
 ### Which message a reply answers
 
 A message's `reply_to` names the message it answers, in the same topic, or is
