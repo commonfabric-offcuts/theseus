@@ -24,7 +24,8 @@ async function check(height, look, key) {
   page.setDefaultTimeout(7000);
   const sheet = page.locator('#for-you-sheet[open]');
   const handle = sheet.locator('.for-you-sheet-handle');
-  const chip = page.locator('#phone-for-you');
+  // Before the sheet loads, the chip jumps straight to the first wait.
+  const chip = page.locator('#phone-for-you[aria-haspopup=dialog]');
   const shot = label => page.screenshot({ path: join(out, key + '-' + label + '.png') });
   const measure = () => sheet.evaluate(async el => {
     const motions = el.getAnimations();
