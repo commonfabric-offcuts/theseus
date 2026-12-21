@@ -1093,7 +1093,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     const inBlock = !met && isReaderWait(wait);
     const order = sourceOrder(wait, waitSource(wait, index));
     if (inBlock && waitState.settled.has(order.sourceId)) continue;
-    const key = [written, cover.owner, quote ? index : null, destination];
+    const menu = !met && !ctx.readOnly && wait.ask_id && coverActions?.waitingAskMenu?.(ctx.topicId, wait.ask_id);
+    const key = [written, cover.owner, quote ? index : null, destination, Boolean(menu)];
     const row = inBlock ? element(doc, 'span', 'cover-wait cover-reader-wait') : line('cover-wait', key);
     row.dataset.waitMet = row.dataset.waitRecorded = String(met === true);
     if (!met && isReaderWait(wait)) {
@@ -1126,6 +1127,18 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.append(waitByline(doc, row, wait, null, cover, ctx));
       words.classList.add('cover-wait-question');
     } else row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx));
+    if (menu) {
+      const button = element(doc, 'button', 'stack-tool cover-wait-menu', '⋯');
+      button.type = 'button';
+      button.setAttribute('aria-label', 'More for this question');
+      button.setAttribute('aria-haspopup', 'menu');
+      button.setAttribute('aria-expanded', 'false');
+      button.onclick = event => {
+        event.stopPropagation();
+        menu(button);
+      };
+      (inBlock ? row.children[0] : row).append(markSourceDecoration(button));
+    }
     if (ask) {
       row.append(' ', quotable(words, `wait.${index}`, wait.text));
       drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id, { cover: true });

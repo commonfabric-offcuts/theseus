@@ -1880,6 +1880,10 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .cover-reader-waits .cover-payload{grid-template-columns:minmax(0,1fr)}
 .cover-reader-waits .cover-payload > *{grid-area:auto;justify-self:start;max-width:100%;min-width:0}
 .cover-wait-byline{color:var(--muted);font-size:.75rem}
+.cover-wait .cover-wait-menu{margin-inline-start:auto;margin-block:-4px;color:var(--muted)}
+.cover-line>.cover-wait-menu{float:inline-end;margin-inline-start:.35rem}
+.cover-wait .cover-wait-menu:is(:hover,[aria-expanded=true]){background:var(--row-hover);color:var(--ink)}
+.cover-wait .cover-wait-menu:focus-visible{outline-color:var(--focus)}
 .cover-wait-author{
   display:inline-flex;align-items:center;min-height:20px;padding-inline:.35rem;
   border-radius:.35rem;background:var(--cover-wait-tag);

@@ -10907,7 +10907,7 @@ async function initialize() {
       // Keep a post-edit read independent of any pre-edit answer still in flight.
       readReply: async (ref, whileBusy) => checkedView(await api.view('source', { source_ref: ref },
         { readClass: 'foreground', whileBusy }), bootstrap.instance_id) }),
-    colorOf: id => colorShown(id), outsidePerson, canReply: coverWritingAvailable,
+    colorOf: id => colorShown(id), outsidePerson, canReply: coverWritingAvailable, waitingAskMenu,
     reply: (...args) => run(() => replyBelowCover(...args)),
     replyToChoice: (...args) => run(() => replyToChoice(...args)),
     sharedLinks: (root, topicId) => topicSharedLinks?.topicId === topicId && topicSharedLinks.current()
@@ -15588,6 +15588,25 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
   if (!team) forYouWindow.refresh(0);
   window.addEventListener('pagehide', () => forYouWindow?.dispose(), { once: true });
   return forYouWindow;
+}
+
+function waitingAskMenu(topicId, id) {
+  const available = () => {
+    // A paged-out reply is still identified by its current-topic cover.
+    const item = views?.messages.get(id);
+    return !item || (item.topic_id === topicId && !item.removal && !item.withdrawal && !item.withheld && !item.acts?.trashed);
+  };
+  if (bootstrap.actor_kind !== 'human' || topic?.kind !== 'topic' || topic.id !== topicId || !available()) return null;
+  // The cover may paint before Pins starts. Look up the current state on each
+  // press, including for an Ask whose message is also the dossier root.
+  return anchor => {
+    if (topicPins?.topicId !== topicId || !available()) return;
+    const [choice] = topicPins.directItems({ kind: 'message', id });
+    if (!choice) return;
+    openMessageMenu({ anchor, label: 'This question', sheet: true, fit: true,
+      items: [{ ...choice, label: choice.glyph === 'pin' ? 'Pin' : 'Unpin',
+        act: () => anchor.isConnected && available() && choice.act() }] });
+  };
 }
 
 function pagePinItems(id, scope) {
