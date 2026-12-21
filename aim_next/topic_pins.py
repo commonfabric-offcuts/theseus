@@ -152,8 +152,8 @@ class TopicPins:
         if self._actor(db, actor)["kind"] != "human":
             raise Refusal("FORBIDDEN", "Only a signed-in person can keep topic pins")
         topic = self._topic(db, actor, topic_id)
-        if topic["kind"] != "topic":
-            raise Refusal("INVALID_ARGUMENT", "Pin from a topic's feed")
+        if topic["kind"] not in ("topic", "conversation"):
+            raise Refusal("INVALID_ARGUMENT", "Pin from a topic or Conversation feed")
         return topic
 
     def _pin_pages(self, db, actor, topic, pins):

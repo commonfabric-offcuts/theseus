@@ -467,11 +467,14 @@ answer changes the exchange's state or label. New replies join the same block
 in send order. An exchange that settles stays open until the dossier closes
 and reopens. Fold all and Open all change the visit alone.
 
-## Personal pins in a topic
+## Personal pins in a topic or Conversation
 
 A signed-in person can pin a dossier, its cover, an opening card or reply,
-a picture, or a Notebook page to the top of a topic. Each reader has a
-separate list. Changes leave stars, feed order and other readers’ pins alone.
+a picture, or a Notebook page to the top of a topic or an outcome’s
+Conversation. Each reader has a separate list for each feed. Pinning and
+unpinning leave stars, feed order, unread counts and other readers’ pins
+alone. They never answer a Conversation item or change who can answer it,
+so the New count stays the same.
 
 `topic_pin.set` takes the current authority, `args {kind, pinned}` and a
 target chosen by kind. The result repeats the target, kind and pinned
