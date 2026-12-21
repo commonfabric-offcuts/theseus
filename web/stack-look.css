@@ -3297,6 +3297,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   display: none;
 }
 .topic-pins-lead { position: absolute; top: 2.35rem; display: flex; color: var(--muted); }
+/* When the last tile opens, give the pin glyph its own line above the panels. */
+.topic-pins:not(:has(.topic-pin:not([hidden]) > .topic-pin-line:not([hidden]))) .topic-pins-lead { position: static; }
 .topic-pins-lead > .glyph { width: 13px; height: 13px; }
 /* Keep each panel with its own button in keyboard order, below all the icons visually. */
 .topic-pins-list {
