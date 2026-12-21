@@ -35,14 +35,14 @@ export class OneDossierQueue {
     };
   }
 
-  choose(topic, rows, current = null) {
+  choose(topic, rows, current = null, departing = null) {
     const saved = this.putAwayByTopic.get(topic);
     let question = null, unread = null;
     const passed = [];
     // The rows are in Dock order, including when choosing from a prefix.
     // A starred archived row can remain here without reopening.
     for (const row of rows) {
-      if (row.kept || row.root_id === current) continue;
+      if (row.kept || row.root_id === current || row.root_id === departing) continue;
       const through = saved?.get(row.root_id);
       if (hasQuestion(row)) {
         if (through === undefined) question ??= row;
@@ -56,14 +56,15 @@ export class OneDossierQueue {
 }
 
 export class OneDossierWorkflow {
-  constructor({ view, topic, queue, clearNew, archive, undo, leaving, trashedRoots, resumeSelection, arrived = () => {},
+  constructor({ view, topic, queue, clearNew, archive, prepareArchive, undo, leaving, trashedRoots, resumeSelection, arrived = () => {},
     preloaded = () => false, prepareLayout = () => {}, sameInteraction = () => () => true,
-    sameSelection = () => () => true, cancelLanding = () => {}, onChange, failed }) {
+    sameSelection = () => () => true, cancelLanding = () => {}, cancelled = () => {}, onChange, failed }) {
     this.view = view;
     this.topic = topic;
     this.queue = queue;
     this.clearNew = clearNew;
     this.archive = archive;
+    this.prepareArchive = prepareArchive;
     this.trashedRoots = trashedRoots;
     this.resumeSelection = resumeSelection;
     this.undo = undo;
@@ -74,6 +75,7 @@ export class OneDossierWorkflow {
     this.sameInteraction = sameInteraction;
     this.sameSelection = sameSelection;
     this.cancelLanding = cancelLanding;
+    this.cancelled = cancelled;
     this.dismissed = new Map();
     this.onChange = onChange;
     this.failed = failed;
@@ -108,8 +110,8 @@ export class OneDossierWorkflow {
     return visible;
   }
 
-  choices() {
-    return this.queue.choose(this.topic, this.rows(), this.view.root);
+  choices(departing = this.swipes ? this.pendingRoot : null) {
+    return this.queue.choose(this.topic, this.rows(), this.view.root, departing);
   }
 
   // Scroll, intersection observers and live reads can all request the
@@ -176,7 +178,7 @@ export class OneDossierWorkflow {
   get pending() { return Boolean(this.pendingRoot); }
 
   get pendingDeparture() {
-    return this.pending || Boolean(this.advancing && this.centered(this.advancing.root) && this.advancing.still());
+    return this.pending || Boolean(this.swipes) || Boolean(this.advancing && this.centered(this.advancing.root) && this.advancing.still());
   }
 
   // Capture the selection at the press, before the write or choice feedback.
@@ -188,7 +190,9 @@ export class OneDossierWorkflow {
     let result, destination, still, preview, cleared;
     const selectNext = async departure => {
       if (!current() || !this.centered(root)) return this.view.notify();
-      destination = this.choices().next?.root_id ?? null;
+      // A second swipe can leave its preview while the preceding Dock
+      // clear is pending. Skip that root without committing its queue entry.
+      destination = this.choices(this.pendingRoot).next?.root_id ?? null;
       if (!destination) {
         // A held center can leave before its original address finishes.
         if (this.view.arriving?.()) this.cancelLanding();
@@ -230,7 +234,11 @@ export class OneDossierWorkflow {
         }
       }
     };
+    const release = () => {
+      if (this.dismissed.get(root) === result) this.dismissed.delete(root);
+    };
     return {
+      release,
       // Archive starts the same navigation as a committed dismissal. The
       // receipt only fences stale rows, even if a newer selection now owns the page.
       preview: departure => {
@@ -253,7 +261,7 @@ export class OneDossierWorkflow {
       },
       restored: () => {
         if (this.disposed) return;
-        if (this.dismissed.get(root) === result) this.dismissed.delete(root);
+        release();
         if (still?.() && (this.centered(destination) || this.centered(root) || cleared && this.centered(null))) {
           // Opening the original also supersedes an unfinished advance.
           void Promise.resolve(this.view.open(root, { allowKept })).catch(this.failed);
@@ -291,11 +299,160 @@ export class OneDossierWorkflow {
     this.followUp = null;
   }
 
-  async putAway({ archived = false, trash = null, advance = true, departure = null, observedMessage } = {}) {
+  // Each gesture selects at lift. Only the head of the line can write,
+  // and only while the reader is still following these automatic advances.
+  queueSwipe({ root, through, departure, archived, archiveChoice, trash, allowKept }) {
+    this.discardFollowUp();
+    const line = this.swipes ??= { waiting: [] };
+    // A new swipe replaces an unsent Close on this same visible dossier.
+    if (line.close) this.view.putAwayRoot = line.close = null;
+    const center = this.dismissal(root);
+    const landing = this.leaving(root, departure, { archived, trash: Boolean(trash) });
+    this.holdFlight(landing);
+    line.waiting.push({ root, through, center, archived, archiveChoice, trash, allowKept, landing });
+    center.preview(departure);
+    line.still = this.sameSelection();
+    this.reserveSwipeUndo(line);
+  }
+
+  // A write reserves its own Undo synchronously. Keep the latest unsent
+  // gesture above it, even as earlier writes begin in the background.
+  reserveSwipeUndo(line) {
+    line.undo?.discard?.();
+    if (line.close) {
+      line.undo = this.undo(() => {
+        this.view.putAwayRoot = line.close = null;
+        this.reserveSwipeUndo(line);
+      });
+      return;
+    }
+    const last = line.waiting.at(-1);
+    line.undo = last && this.undo(() => {
+      if (line.waiting.at(-1) !== last) return;
+      line.waiting.pop();
+      last.center.release();
+      if (line.still() && this.view.enabled && !this.disposed) {
+        void Promise.resolve(this.view.open(last.root, { allowKept: last.allowKept })).catch(this.failed);
+        line.still = this.sameSelection();
+      } else this.view.notify();
+      this.reserveSwipeUndo(line);
+    });
+  }
+
+  async saveQueuedClose({ root, through, center, allowKept }) {
+    let restore;
+    const undo = this.undo(() => {
+      restore();
+      return this.view.open(root, { allowKept });
+    }, () => Boolean(restore));
+    try {
+      const observed = await this.clearNew(root, through);
+      if (!Number.isSafeInteger(observed) || observed < 1)
+        throw Error('Putting this dossier away was not confirmed. Try again.');
+      restore = this.queue.putAway(this.topic, root, observed);
+      center.release();
+      return true;
+    } catch (error) {
+      undo?.discard?.();
+      if (!this.disposed && this.view.enabled) this.failed(error);
+      return false;
+    }
+  }
+
+  async finishSwipes(confirmed, previous) {
+    const line = this.swipes;
+    if (line.draining) return;
+    line.draining = true;
+    const current = () => !this.disposed && this.view.enabled && line.still();
+    while (confirmed && line.waiting.length && current()) {
+      previous = line.waiting.shift();
+      const saving = previous.archived || previous.trash ?
+        this.saveDismissal(previous) : this.saveQueuedClose(previous);
+      this.reserveSwipeUndo(line);
+      confirmed = await saving;
+    }
+    // A refusal unwinds the failed act and every unsent advance together.
+    // A later manual selection keeps its center even if the write failed.
+    if (!confirmed && this.flight) await this.flight;
+    line.undo?.discard?.();
+    this.swipes = null;
+    if (line.close) this.view.putAwayRoot = null;
+    for (const item of line.waiting) item.center.release();
+    if (!confirmed) {
+      previous.center?.release();
+      // Never reopen the parent of a dossier joined while Archive waited.
+      const stale = previous.archiveChoice?.stale;
+      if (!stale && current()) {
+        void Promise.resolve(this.view.open(previous.root, { allowKept: previous.allowKept })).catch(this.failed);
+      }
+      if (!this.disposed && (stale || line.waiting.length || line.close)) this.cancelled(previous.root);
+    } else if (line.close?.still() && this.centered(line.close.root)) {
+      void this.putAway(line.close);
+    }
+    if (!this.disposed) this.view.notify();
+  }
+
+  async saveDismissal({ root, departure, archiveChoice, trash, center: previous, landing }) {
+    const center = previous ?? this.dismissal(root);
+    let confirmed;
+    try {
+      // A queued swipe has already flown and selected its destination.
+      // Start only its write, with the same selection owning Undo.
+      const copy = previous ? { flown: true } : departure;
+      const saving = trash ? trash(center) : archiveChoice ? archiveChoice.save(copy, center.restored) :
+        this.archive(root, copy, center.restored);
+      if (!saving) return false;
+      if (!previous) {
+        if (trash) {
+          landing = this.leaving(root, departure, { trash: true });
+          this.holdFlight(landing);
+        }
+        center.preview(departure);
+      }
+      confirmed = await saving;
+      if (!confirmed) return false;
+      if (!trash) await center.commit(confirmed);
+      return true;
+    } catch (error) {
+      if (!this.disposed && this.view.enabled) this.failed(error);
+      return false;
+    } finally {
+      if (!confirmed) {
+        if (landing) await landing;
+        if (!previous && archiveChoice?.stale) {
+          center.release();
+          if (!this.disposed) this.cancelled(root);
+        } else if (!previous) center.restored();
+      }
+    }
+  }
+
+  async putAway({ archived = false, archiveChoice, trash = null, advance = true, departure = null, observedMessage } = {}) {
     const { view } = this;
     const allowKept = view.inspectingKept;
     const root = view.root, through = observedMessage ?? view.lastMessage();
     if (!root || !through || !this.centered(root)) return false;
+    // A pending Dock clear can defer both animated and reduced-motion
+    // Archives. Capture the numeric read boundary before leaving the center.
+    if (archived && !archiveChoice && (this.pending || this.swipes) && this.prepareArchive) {
+      archiveChoice = this.prepareArchive(root);
+      if (!archiveChoice) return false;
+    }
+    if (!advance && this.swipes?.still()) {
+      // Explicit Close stops on this dossier. Keep its read boundary
+      // behind every swipe, even if the first clear has already settled.
+      this.cancelLanding();
+      this.swipes.still = this.sameSelection();
+      view.putAwayRoot = root;
+      this.swipes.close = { root, advance, departure, observedMessage: through, still: this.sameInteraction() };
+      this.reserveSwipeUndo(this.swipes);
+      return false;
+    }
+    if (advance && departure?.swipe &&
+        (this.swipes ? this.swipes.still() : this.pending && root === this.pendingPreview)) {
+      this.queueSwipe({ root, through, departure, archived, archiveChoice, trash, allowKept });
+      return false;
+    }
     if (!advance) {
       // A Close can supersede a swipe while its clear is still pending.
       // Reuse that receipt only for the same displayed message boundary.
@@ -314,7 +471,7 @@ export class OneDossierWorkflow {
         this.discardFollowUp();
         view.putAwayRoot = root;
         const queued = this.followUp = {
-          root, archived, trash, advance, departure, observedMessage: through, still: this.sameInteraction(),
+          root, archived, archiveChoice, trash, advance, departure, observedMessage: through, still: this.sameInteraction(),
         };
         // Until this Close starts saving, Undo cancels just the queued act.
         if (!advance) queued.undo = this.undo(() => {
@@ -326,28 +483,12 @@ export class OneDossierWorkflow {
       }
       return false;
     }
-    // Archive owns a reversible selection and a revision-fenced write.
-    // Keep the next dossier interactive while that write is in flight.
-    if (archived) {
+    // A previewed dismissal owns its own reversible selection and revision.
+    // Leave the next dossier interactive even if this write needs replay.
+    if (archived || trash && departure?.swipe) {
       if (this.pendingDeparture) return false;
-      const dismissal = this.dismissal(root);
-      let receipt;
-      try {
-        const saving = this.archive(root, departure, dismissal.restored);
-        if (!saving) return false;
-        dismissal.preview(departure);
-        receipt = await saving;
-        if (!receipt) return false;
-        await dismissal.commit(receipt);
-        return true;
-      } catch (error) {
-        if (!this.disposed && view.enabled) this.failed(error);
-        return false;
-      } finally {
-        if (!receipt) dismissal.restored();
-      }
+      return this.saveDismissal({ root, departure, archiveChoice, trash });
     }
-    const removed = Boolean(trash);
     // A topic switch can happen before the receipt. A later open,
     // even of this same root, supersedes the intention to put it away.
     view.putAwayRoot = this.pendingRoot = root;
@@ -360,10 +501,10 @@ export class OneDossierWorkflow {
     };
     try {
       if (trash) {
-        // A swipe waits on setTrash's own receipt and Undo. Only the
-        // shared put-away step below should advance this selection.
-        if (!await trash()) return false;
-        confirmed = true;
+        // With no motion the current dossier stays put until confirmation.
+        // The same durable Trash receipt owns both selection and Undo.
+        confirmed = await trash(this.dismissal(root));
+        return confirmed;
       } else {
         const saving = this.clearNew(root, through);
         // Reserve Undo before another act can claim it. An early Undo keeps
@@ -462,11 +603,11 @@ export class OneDossierWorkflow {
       }
       if (!this.centered(root)) return true;
       const next = advance && this.choices().next;
-      if (next) await this.advance(root, next.root_id, departure, removed);
+      if (next) await this.advance(root, next.root_id, departure, false);
       else {
         if (advance && view.arriving?.()) this.cancelLanding();
         view.clear();
-        if (!removed && !departure?.swipe) this.leaving(root, departure);
+        if (!departure?.swipe) this.leaving(root, departure);
         if (advance && view.dock?.hasFullRows === false) await this.resumeSelection();
       }
       return true;
@@ -474,7 +615,7 @@ export class OneDossierWorkflow {
       if (!confirmed) pendingUndo?.discard?.();
       // A fresh trackpad swipe can commit on the preview without changing
       // the pointer or keyboard reading-intent counter.
-      if (preview && this.centered(preview) && stillPreviewing() && !this.followUp?.still()) {
+      if (!this.swipes && preview && this.centered(preview) && stillPreviewing() && !this.followUp?.still()) {
         try { await view.open(root, { focus: false, allowKept }); }
         catch { /* The failed clear still needs its own notice. */ }
       }
@@ -490,6 +631,7 @@ export class OneDossierWorkflow {
       this.pendingRoot = this.pendingClear = null;
       this.discardFollowUp();
       this.pendingPreview = null;
+      if (this.swipes) void this.finishSwipes(confirmed, { root, allowKept }).catch(this.failed);
       if (confirmed && followUp && followUp.still() && this.centered(followUp.root)) {
         void this.putAway(followUp);
       } else if (preview && this.centered(preview)) {

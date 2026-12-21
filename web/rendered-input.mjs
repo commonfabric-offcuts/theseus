@@ -191,7 +191,7 @@ function inlineEdit(field, {start, end}, text, continuing) {
 const sameRange = (a, b) => a && b && a.startContainer === b.startContainer &&
   a.startOffset === b.startOffset && a.endContainer === b.endContainer && a.endOffset === b.endOffset;
 
-export function renderedInput(field, {body = '', caret} = {}) {
+export function renderedInput(field, {body = '', caret, normalizePaste} = {}) {
   const doc = field.ownerDocument, view = doc.defaultView;
   const controller = new view.AbortController(), signal = controller.signal;
   field.contentEditable = 'true';
@@ -332,6 +332,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
     setSelectionRange: {value: setSelectionRange},
     setReadOnlyCheck: {value: check => { surfaceReadOnly = check; }},
     composing: {get: () => Boolean(composing)},
+    clearHistory: {value: () => history.clear()},
     canUndo: {get: () => history.position > 0},
     canRedo: {get: () => history.position < history.entries.length},
     undo: {value: () => replay('historyUndo')},
@@ -358,6 +359,8 @@ export function renderedInput(field, {body = '', caret} = {}) {
 
   function apply(type, text, range) {
     if (!range || locked()) return;
+    // Apply the field's newline convention before recording the undo step.
+    if (type === 'insertFromPaste' && normalizePaste) text = normalizePaste(text);
     const before = snapshot();
     editRange(text, range);
     history.record(before, {body: field.value, caret: saved}, type, text);
