@@ -702,7 +702,7 @@ export class InlineComposer {
     if (canWait && conversing && !selected && this.conversation.loading && this.conversation.destinationRead &&
         (imageWork || this.editor.draft.attachments.length && !imageBarrier(this.editor))) {
       const { destinationRead } = this.conversation;
-      imageWork = { selections: currentImages(this.editor), destinationRead,
+      imageWork = { ...imageWork, selections: currentImages(this.editor), destinationRead,
         tasks: [...(imageWork?.tasks ?? []), destinationRead] };
     }
     const state = writingState(this.editor, { active, writable, note, imageWork: Boolean(imageWork),
@@ -1869,10 +1869,9 @@ export class InlineComposer {
     try {
       const refusal = pasteImageError(editor, 'reply', !this.admits(p, editor) || this.state().readOnly);
       if (refusal) throw Error(refusal);
-      if (files.some(file => !file)) throw Error('Could not read the pasted image. Try Add image to choose the file.');
       const uploads = this.callbacks.uploads(editor);
       const results = await Promise.allSettled(files.map(file => {
-        try { return uploads.choose(this.reserveFiles(uploads, p, editor), namedPastedImage(file)); } catch (error) { return Promise.reject(error); }
+        try { return uploads.choose(this.reserveFiles(uploads, p, editor), file && namedPastedImage(file), { pasted: true }); } catch (error) { return Promise.reject(error); }
       }));
       const errors = results.filter(result => result.status === 'rejected');
       if (errors.length) this.notice(errors.map(result => result.reason), p, editor);
@@ -2016,6 +2015,11 @@ export class InlineComposer {
     if (this.mode === 'search' || this.mode === 'dossier-reply' || editor?.peopleSignedOut || !this.admits(p, editor)) return;
     const openSent = this.popSent;
     const { sendDisabled, imageWork } = this.state();
+    // A paste registers its selections synchronously. The sheet button can
+    // still show the empty draft until the upload notification paints it.
+    // Recompute its recipient guard too, before admitting the shortcut.
+    if (pencilCurrent && !sendDisabled && (imageWork || editor.draft.attachments.length) && this.$('send').disabled)
+      this.paintStatus();
     if (sendDisabled || pencilCurrent && this.$('send').disabled) return;
     this.dismissMove?.();
     if (imageWork) {
