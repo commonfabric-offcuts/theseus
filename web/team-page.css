@@ -1097,7 +1097,14 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   display: grid;
   grid-template-columns: minmax(0, max-content) max-content max-content;
   align-items: last baseline;
-  > #topic-title { min-inline-size: 0; max-inline-size: 100%; }
+  /* WebKit exposes the last hidden line as the grid baseline. Align the
+     clamped box to the count instead. The pencil still shares its baseline. */
+  > #topic-title { min-inline-size: 0; max-inline-size: 100%; align-self: end; }
+  @media (max-width: 760px), (pointer: coarse) {
+    /* Match the 44px count target to the final 30px line. Borders keep the
+       target tappable without exposing another line inside the clamp. */
+    > #topic-title { border-block: solid transparent; border-block-width: 2px 12px; }
+  }
   > .operator-writing-button { grid-column: 1 / -1; justify-self: start; margin-block-start: max(.45rem, 16px); }
 }
 .topic-header[data-topic-header-layout="phone"] .topic-title-area:has(> #topic-title:not([hidden]) + .open-dossiers-count:not([hidden])) {
