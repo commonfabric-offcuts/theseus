@@ -16,7 +16,7 @@ const move = { label: 'Move dossier to', glyph: 'movetopic', choices: new Map([
 ]) };
 
 const pin = { label: 'Pin to top', glyph: 'pin', choices: new Map([
-  ['pin-dossier', 'Whole dossier'], ['pin-cover', 'Cover card'],
+  ['pin-dossier', 'Whole dossier'], ['pin-cover', 'Cover card'], ['pin-message', 'This card'],
 ]) };
 const readerPin = { ...pin, choices: new Map([['pin-message', 'This message']]) };
 const layout = { label: 'Layout', glyph: 'layout', choices: new Map([
@@ -47,6 +47,7 @@ function groupRows(rows, families) {
 export function cardPaletteParts(items, { reader = false } = {}) {
   const byKey = new Map(items.map(item => [keyOf(item), item]));
   const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
+  const opening = byKey.get('pin-message')?.openingPin;
   return {
     leading: pick(['reply']),
     retract: byKey.get('retract-message'),
@@ -58,7 +59,9 @@ export function cardPaletteParts(items, { reader = false } = {}) {
       pick(['Quote selection', 'Withdraw question']),
     ] : [
       groupRows(pick(['open-reader']), [open]),
-      groupRows(pick(['File to wiki…', 'pin-message', ...quote.choices.keys(), 'split']), [quote]),
+      pick(['keep-dossier']),
+      groupRows(pick(['File to wiki…', ...(opening ? pin.choices.keys() : ['pin-message']), ...quote.choices.keys(), 'split']),
+        opening ? [pin, quote] : [quote]),
       pick(['Show full message', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
     ],
     keys: reader ? pick(readerKeys.flatMap(([, keys]) => keys)) : [], link: null, danger: [],
@@ -105,7 +108,7 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
   rows.sort((a,b)=>rank(a)-rank(b));
   return {marks:['star','read','aside'].flatMap(key=>marks.has(key)?[marks.get(key)]:[]),link,keys,danger,
     leading:reply?[reply,...leading]:leading,
-    rows: groupRows(rows, [pin, quote, move])};
+    rows: groupRows(rows, rows.some(item => keyOf(item) === 'pin-dossier') ? [pin, quote, move] : [quote, move])};
 }
 
 export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false,reader=false}) {
@@ -154,7 +157,9 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
       const pair=element('div','palette-pair'),words=element('span','palette-pair-words'),choices=element('span','palette-seg');
       const { group, entries } = entry;
       const isPin = group === pin || group === readerPin;
-      const unpin = isPin && entries.every(item => item.glyph === 'unpin');
+      const opening = group === pin && entries.some(item => item.openingPin);
+      if (opening) choices.classList.add('palette-pin-choices');
+      const unpin = isPin && !opening && entries.every(item => item.glyph === 'unpin');
       const groupLabel = unpin ? 'Unpin' : group.label;
       pair.setAttribute('role','group');pair.setAttribute('aria-label',groupLabel);words.textContent=groupLabel;
       words.append(glyph(group.glyph,doc));

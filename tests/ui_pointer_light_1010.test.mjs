@@ -126,3 +126,22 @@ test('1281 Fold on swipe is opt-in on this device, survives a rail swap and tole
   assert.equal(local.root.dataset.foldOnSwipe, 'on');
   assert.equal(switches(saved).root.dataset.foldOnSwipe, undefined);
 });
+
+test('1505 One outcome at a time is an opt-in device choice, including with a remounted footer or blocked storage', () => {
+  const saved = new Map([['theseus-one-outcome', 'unknown']]);
+  const choose = (f, label) => f.root.querySelector('.look-switch[data-switch="oneOutcome"]')
+    .querySelectorAll('button').find(button => button.textContent === label);
+  const first = switches(saved);
+  assert.equal(choose(first, 'Off').getAttribute('aria-pressed'), 'true');
+  choose(first, 'On').click();
+  const next = switches(saved);
+  next.replaceFoot();
+  assert.equal(next.root.dataset.oneOutcome, 'on');
+  assert.equal(choose(next, 'On').getAttribute('aria-pressed'), 'true');
+  choose(next, 'Off').click();
+  assert.equal(saved.has('theseus-one-outcome'), false);
+  const blocked = switches(saved, true);
+  choose(blocked, 'On').click();
+  assert.equal(blocked.root.dataset.oneOutcome, 'on');
+  assert.equal(switches(saved).root.dataset.oneOutcome, undefined);
+});

@@ -13,7 +13,7 @@
 // (CSS.highlights), so the card's nodes and what it stores stay as they are.
 // The highlight supplies the ink. A background layer spans the visual line
 // behind that ink without changing layout or source offsets.
-import { drawnDisplayRules, drawnRevision, drawnText, listItemSourceSpan, passageSpans, rangeOf, sourcePosition } from './message-format.mjs';
+import { copyDrawnPassage, drawnDisplayRules, drawnRevision, drawnText, listItemSourceSpan, passageSpans, rangeOf, sourcePosition } from './message-format.mjs';
 import { LightTableRows, rowAnchor, tableRowAt } from './light-table-rows.mjs';
 import { cardIn } from './fold.mjs';
 import { clearLitField, lineDistance, litFieldLayers } from './lit-field.mjs';
@@ -271,14 +271,15 @@ export class FeedPassages {
 
   // Words selected wholly inside the entry's words: {start, end, text}, the
   // author's own words for them (as the Reader quotes a selection), or null.
-  selected(entry) {
+  selected(entry, { copy = false } = {}) {
     const selection = this.doc.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed) return null;
     const range = selection.getRangeAt(0);
     const words = this.wordsOf(entry, range.startContainer), text = words && drawnText(words);
-    if (text === undefined || !words.contains(range.startContainer) || !words.contains(range.endContainer)) return null;
+    if (!words || text === undefined || !words.contains(range.startContainer) || !words.contains(range.endContainer)) return null;
     const start = sourcePosition(range.startContainer, range.startOffset), end = sourcePosition(range.endContainer, range.endOffset, true);
-    return start === null || end === null || end <= start ? null : { start, end, text: text.slice(start, end) };
+    if (start === null || end === null || end <= start) return null;
+    return { start, end, text: copy ? copyDrawnPassage(words, start, end) : text.slice(start, end) };
   }
   // What Return quotes on the lit entry: the words selected in it, else its
   // lit passages; null when neither, and Return replies with nothing quoted.
@@ -303,7 +304,7 @@ export class FeedPassages {
     if (!pointerLight(this.doc)) return null;
     const lit = this.lit;
     if (!entry || !lit || lit.entry !== entry || !lit.words.isConnected) return null;
-    const text = drawnText(lit.words);
-    return text === undefined ? null : this.tableLight.copied() ?? (text.slice(lit.start, lit.end).trimEnd() || null);
+    if (drawnText(lit.words) === undefined) return null;
+    return this.tableLight.copied() ?? copyDrawnPassage(lit.words, lit.start, lit.end).trimEnd();
   }
 }
