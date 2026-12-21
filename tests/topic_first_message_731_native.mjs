@@ -36,6 +36,11 @@ async function check(phone) {
     const composer = sheet.locator('#inline-composer');
     const openSheet = page.locator('#new-message-sheet[open]');
     const field = sheet.locator('#inline-writing-body');
+    const openFeedPencil = async () => {
+      const button = page.locator('#new-message');
+      if (phone && !await button.isVisible()) await press(page.locator('#things-open'));
+      await press(button);
+    };
     const close = sheet.locator('#new-message-close');
     const who = sheet.locator('#inline-who-chip');
     const intent = value => sheet.locator(`#inline-intent-row [data-intent=${value}]`);
@@ -71,7 +76,7 @@ async function check(phone) {
     await openSheet.waitFor({ state: 'detached' });
     // The empty opening keeps no recipient choice in the regular pencil.
     await press(feed);
-    await press(page.locator('#new-message'));
+    await openFeedPencil();
     await who.filter({ hasText: /^Everyone here$/ }).waitFor();
     await press(who);
     if (phone) assert.equal(await sheet.locator('#inline-recipient-named .chip').count(), 0);
@@ -223,7 +228,7 @@ async function check(phone) {
       report.draftRelease = await fixture.control({ method: 'publish-web-build' });
     } else {
       await press(feed);
-      await press(page.locator('#new-message'));
+      await openFeedPencil();
       await field.fill(prior);
       await press(who);
       if (phone) await press(sheet.locator('#inline-recipient-open'));
