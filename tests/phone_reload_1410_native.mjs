@@ -53,7 +53,7 @@ try {
       assert.equal(ask.status, 'committed');
     }
     await page.goto(origin + '/?topic=' + topic);
-    const last = page.locator(!phone ? '.for-you-window' : wheelhouse ? '#messages .wh-next' : '#messages .one-dossier-caught-up');
+    const last = page.locator(!phone ? '.for-you-window' : wheelhouse ? '#messages .wh-next' : '#messages .wh-more');
     await last.waitFor();
     await verifyPencilBuild(page, build);
     const notice = page.locator('.connection-toast');
@@ -136,11 +136,13 @@ try {
       await measure('resize', true, width);
       if (width === 320) await shot('narrow');
     }
-    await page.locator('#phone-note').tap();
+    await page.locator('#things-open').tap();
+    await page.locator('html[data-things-open] #things #new-message').tap();
     await page.locator('#new-message-sheet[open] .connection-toast').waitFor();
     await bottom();
     await measure('open', true);
-    await sheet.locator('#inline-writing-body').fill('The footbridge is open.\nBring the map.\nMeet by the gate.');
+    const draft = 'The footbridge is open.\nBring the map.\nMeet by the gate.';
+    await sheet.locator('#inline-writing-body').fill(draft);
     await bottom();
     await measure('taller', true);
     // Pan twice at the bottom of the feed. The shorter scroll range can
@@ -177,6 +179,7 @@ try {
         assert.ok((await last.boundingBox()).y >= top, 'footer clears the pinned header');
       }
       await measure('keyboard-' + height + '-' + offsetTop, height !== 220);
+      assert.equal(await sheet.locator('#inline-writing-body').inputValue(), draft);
       if (height === 220) {
         assert.ok(await notice.isHidden(), 'the update waits while writing needs the space');
         assert.equal(await sheet.getByRole('button', { name: 'Reload', exact: true }).count(), 0);
