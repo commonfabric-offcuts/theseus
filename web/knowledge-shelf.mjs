@@ -90,7 +90,7 @@ export class KnowledgeShelf {
     this.more.hidden = this.older.hidden = this.shelf.hidden = true;
     resources.append(this.shelf, this.more, this.older);
     this.cancelDoor = menuDoor(this.grid, target => target.closest('[data-resource-menu]'),
-      (anchor, at) => anchor.showMenu(at), { clearSecondarySelection: true });
+      (anchor, at) => anchor.showMenu(at), { clearSecondarySelection: true, guardSheetRelease: true });
     // Selection and the hold guard run first. Plain presses fold a panel,
     // while modifier presses and explicit Open actions keep the rail route.
     this.grid.addEventListener('click', event => {
@@ -344,7 +344,7 @@ export class KnowledgeShelf {
       anchor.showMenu = at => rail.imageMenus.open(anchor, at);
     } else {
       anchor = rail.links.anchor(item);
-      if (anchor.linkRecord) anchor.showMenu = at => rail.links.menu(anchor, at);
+      anchor.showMenu = at => rail.links.menu(anchor, at);
     }
     row.anchor = anchor;
     anchor.className = page && owner.outcomeSections ? 'outcome-knowledge-page-row' : '';

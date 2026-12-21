@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {Element} from './fixtures/mini_dom.mjs';
 import {NotebookWriting,NOTEBOOK_UNDO_MS} from '../web/notebook-writing.mjs';
 const copy=structuredClone;
 async function fixture(t){
@@ -19,6 +21,122 @@ async function fixture(t){
  return {api,store,bootstrap,calls,history,held:()=>copy(held),source:()=>copy(source),fail:v=>fail=v,make,remote:()=>{source.source_ref.revision++;}};
 }
 const context={title:'Page',scope:{kind:'topic',id:'t'},mode:'cards'};
+
+// Keep the actual document owners, toast and writer. Only the shared storage
+// boundary is in memory, as in the Notebook receipt tests.
+async function shelfOwners(t) {
+  const f = await fixture(t);
+  let locked = false;
+  async function acquire() {
+    assert.equal(locked, false);
+    locked = true;
+    return { ...f.store, close() { locked = false; } };
+  }
+  const url = new URL('../web/notebook-delete-ui.mjs', import.meta.url);
+  const source = (await readFile(url, 'utf8'))
+    .replace("import { NotebookWriting, notebookStore, notebookDeleted } from './notebook-writing.mjs';",
+      'const {NotebookWriting, notebookStore, notebookDeleted} = globalThis.shelfJournal1510;')
+    .replace('./dossier-undo-notice.mjs', new URL('./dossier-undo-notice.mjs', url).href);
+  globalThis.shelfJournal1510 = { NotebookWriting, notebookStore: acquire, notebookDeleted: async () => {
+    const saved = f.held();
+    return { rows: saved?.deleteUndo ? [{binding:saved.binding, undo:saved.deleteUndo}] : [] };
+  }};
+  let notebookDeleteUI;
+  try {
+    ({notebookDeleteUI} = await import('data:text/javascript;base64,' +
+      Buffer.from(source + '\n// ' + t.name).toString('base64')));
+  } finally { delete globalThis.shelfJournal1510; }
+  async function owner() {
+    const doc = new EventTarget(), opened = [];
+    doc.defaultView = new EventTarget();
+    doc.body = new Element('body', doc);
+    doc.createElement = tag => Object.assign(new Element(tag, doc), {ownerDocument:doc});
+    doc.querySelector = selector => selector === 'dialog:modal' ? null : doc.body.querySelector(selector);
+    doc.getElementById = id => id === 'main' ? doc.body : doc.querySelector('#' + id);
+    const ui = await notebookDeleteUI({doc, api:f.api, bootstrap:f.bootstrap, current:()=>true, open:id=>opened.push(id)});
+    t.after(() => doc.defaultView.dispatchEvent(new Event('pagehide')));
+    return { opened,
+      async settled() {
+        await ui.beforeOpen('n');
+        // The restored page opens after the writer releases its lock.
+        await new Promise(resolve => setImmediate(resolve));
+      },
+      async remove() {
+        const store = await acquire();
+        const writing = new NotebookWriting({item:'n', store, bootstrap:f.bootstrap, api:f.api, changed:w=>ui.changed(w)});
+        await writing.open();
+        const page = {item:'n', writing, store, mode:'cards'};
+        await ui.register(page);
+        await ui.remove(page, () => { page.detached = true; });
+        assert.equal(locked, false);
+        ui.offerUndo(writing);
+        return doc.querySelector('.release-toast')?.querySelector('button');
+      },
+      key() {
+        const event = Object.assign(new Event('keydown', {cancelable:true}), {key:'z', metaKey:true});
+        doc.dispatchEvent(event);
+        assert.ok(event.defaultPrevented);
+      },
+    };
+  }
+  return {f, owner};
+}
+
+for (const join of [false,true]) test('1510 shelf Undo restores its own closed writer deletion at revision 2' +
+  (join ? ' when joining an opening writer' : ''), async t => {
+  const {f, owner} = await shelfOwners(t), a = await owner();
+  const button = await a.remove();
+  if (join) a.key();
+  button.onclick();
+  await a.settled();
+  assert.deepEqual(f.calls.map(e=>[e.args.deleted, e.expected.item_revision]), [[true,1],[false,2]]);
+  assert.equal(f.source().deleted, false);
+  assert.deepEqual(a.opened, ['n']);
+});
+
+for (const join of [false,true]) test('1510 old shelf Undo leaves the other document’s deletion untouched' +
+  (join ? ' when joining an opening writer' : ''), async t => {
+  const {f, owner} = await shelfOwners(t), a = await owner();
+  const stale = await a.remove();
+  const b = await owner();
+  b.key();
+  await b.settled();
+  assert.equal(f.source().deleted, false);
+  const fresh = await b.remove();
+  const newer = f.held();
+  assert.equal(newer.deleteUndo.revision, 4);
+  assert.notEqual(newer.deleteUndo.operation, f.calls[0].operation_id);
+  if (join) a.key();
+  stale.onclick();
+  await a.settled();
+  assert.deepEqual(f.calls.map(e=>e.expected.item_revision), [1,2,3]);
+  assert.deepEqual(f.held(), newer);
+  assert.deepEqual(a.opened, []);
+  assert.equal(f.source().deleted, true);
+  fresh.onclick();
+  await b.settled();
+  assert.equal(f.calls.at(-1).expected.item_revision, 4);
+  assert.equal(f.source().deleted, false);
+});
+
+test('1510 stale Undo cannot replay a different pending deletion', async t => {
+  const {f, owner} = await shelfOwners(t), a = await owner();
+  const stale = await a.remove();
+  const b = await owner();
+  b.key();
+  await b.settled();
+  const send = f.api.command;
+  f.api.command = async envelope => { await send(envelope); throw Error('Lost confirmation'); };
+  await b.remove();
+  f.api.command = send;
+  const pending = f.held();
+  assert.equal(pending.deleteUndo.phase, 'pending');
+  stale.onclick();
+  await a.settled();
+  assert.deepEqual(f.calls.map(e=>e.expected.item_revision), [1,2,3]);
+  assert.deepEqual(f.held(), pending);
+  assert.equal(f.source().deleted, true);
+});
 test('1051 durable close precedes transport, confirmed deletion retains Undo target and all history',async t=>{
  const f=await fixture(t),w=await f.make();let kept=0;w.actionKept=()=>{assert.equal(f.calls.length,0);assert.deepEqual(f.held().deleteUndo.scope,context.scope);kept++;};
  await w.action('memory.delete',{deleted:true},context);assert.equal(kept,1);assert.equal(w.deleteUndo.phase,'committed');assert.equal(f.held().deleteUndo.revision,2);assert.equal(w.deleteUndo.expires-w.deleteUndo.at<=NOTEBOOK_UNDO_MS+1000,true);

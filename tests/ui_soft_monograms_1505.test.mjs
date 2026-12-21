@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SoftMonograms, monograms } from '../web/soft-monograms.mjs';
 import { OutlineRail, Opened } from '../web/outline-rail.mjs';
+import { RailDimming } from '../web/rail-dimming.mjs';
+import { DimChoices } from '../web/dim-choices.mjs';
 import { returnIntent } from '../web/pane-keys.mjs';
 import { Element, miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -228,4 +230,201 @@ test('1505 release and cancellation remove the touch movement listener', () => {
     button[end]();
     assert.equal(button.onpointermove, null);
   }
+});
+
+function interactive() {
+  const f = fixture(), { doc, strip, items, outcomes, outline } = f;
+  doc.defaultView.matchMedia = () => ({ matches: true });
+  strip.tip.style = {};
+  strip.tip.offsetHeight = 24;
+  strip.rail.clientHeight = 300;
+  strip.strip.getBoundingClientRect = () => ({ left: 0, right: 44, top: 0, bottom: 150 });
+  items.forEach((item, index) => {
+    const tile = strip.tiles.get(item.id), li = outcomes.get(item.id).li;
+    outcomes.get(item.id).item = item;
+    li.className = 'ol-outcome';
+    li.dataset.workspaceId = item.id;
+    li.hasAttribute = name => li.getAttribute(name) !== null;
+    outline.list.append(li);
+    tile.getBoundingClientRect = () => ({ top: index * 40, bottom: index * 40 + 30, right: 34, height: 30 });
+    tile.setPointerCapture = id => tile.captured = id;
+    tile.hasPointerCapture = id => tile.captured === id;
+    tile.releasePointerCapture = () => delete tile.captured;
+    strip.counts(item, 3, 1);
+  });
+  return { ...f, buttons: [...strip.strip.children] };
+}
+
+test('1534 title waits 1500 ms, follows renames and retains spoken counts and the wait dot', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { strip, buttons: [, b], items } = interactive();
+  b.onmouseenter({});
+  t.mock.timers.tick(1499);
+  assert.equal(strip.tip.hidden, true);
+  t.mock.timers.tick(1);
+  assert.equal(strip.tip.hidden, false);
+  assert.equal(strip.tip.textContent, 'Blue sky');
+  assert.equal(b.dataset.dot, 'waiting');
+  assert.equal(b.getAttribute('aria-label'), 'Blue sky · 3 new · 1 waiting on you');
+  strip.counts({ ...items[1], title: 'Blue · sky', title_truncated: true }, 4, 1);
+  assert.equal(strip.tip.textContent, 'Blue · sky…');
+  b.onmouseleave();
+  assert.equal(strip.tip.hidden, true);
+  b.onfocus();
+  assert.equal(strip.tip.hidden, false);
+  assert.equal(strip.tip.textContent, 'Blue · sky…');
+});
+
+test('1534 a retired hover never opens after cancellation, removal, navigation or disposal', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const cases = {
+    leave: (s, b) => b.onmouseleave(), down: (s, b) => b.onpointerdown({ altKey: true }),
+    click: (s, b) => b.onclick({ detail: 1 }), escape: s => s.escape({ key: 'Escape' }),
+    scroll: s => s.strip.onscroll(), rail: s => s.rail.listeners.scroll(),
+    arrive: s => s.arrive(), dispose: s => s.dispose(), remove: (s, b, items) => s.paint(items.slice(0, 1)),
+  };
+  for (const [name, cancel] of Object.entries(cases)) {
+    const { strip, buttons: [, b], items } = interactive();
+    b.onmouseenter({});
+    t.mock.timers.tick(1499);
+    cancel(strip, b, items);
+    t.mock.timers.tick(1500);
+    assert.equal(strip.tip.hidden, true, name);
+  }
+});
+
+test('1534 an uncaptured press cannot suppress the next keyboard tip', () => {
+  for (const [modifiers, end] of [
+    [{ button: 2 }, 'oncontextmenu'], [{ altKey: true }, 'onmouseleave'],
+    [{ metaKey: true }, 'onblur'], [{ shiftKey: true }, 'oncontextmenu'],
+  ]) {
+    const { strip, buttons: [, b] } = interactive();
+    b.onpointerdown({ button: 0, pointerType: 'mouse', isPrimary: true, ...modifiers });
+    assert.equal(b.captured, undefined);
+    b[end]({ preventDefault() {} });
+    b.onfocus();
+    assert.equal(strip.tip.hidden, false, end);
+    assert.equal(strip.tip.textContent, 'Blue sky');
+  }
+});
+
+test('1534 changing modifiers during an Option press uses the final Shift state', () => {
+  const { doc, outline: { host }, buttons: [, b] } = interactive();
+  const handlers = new Map();
+  doc.defaultView.MutationObserver = class { observe() {} };
+  doc.defaultView.addEventListener = doc.addEventListener = () => {};
+  host.addEventListener = (name, handler) => handlers.set(name, handler);
+  host.contains = node => node.closest('section') === host;
+  const dim = new RailDimming({ host, doc });
+  dim.paint = () => dim.paintRows();
+  dim.choices.bind('fixture', 'reader');
+  const press = { button: 0, detail: 1, altKey: true, target: b, preventDefault() {}, stopPropagation() {} };
+  handlers.get('pointerdown')(press);
+  for (const key of ['Alt', 'Shift']) handlers.get('keydown')({ key });
+  handlers.get('click')({ ...press, shiftKey: true });
+  assert.equal(dim.choices.dimmed('a'), true);
+  assert.equal(dim.choices.dimmed('b'), false);
+});
+
+test('1534 tiles and headings share Dim views, inverse and temporary waiting filter', () => {
+  const { outline, buttons: [a, b], outcomes, strip } = interactive();
+  const dim = Object.assign(Object.create(RailDimming.prototype), {
+    enabled: () => true, host: outline.host, choices: new DimChoices(null), paint() { this.paintRows(); },
+  });
+  outline.host.contains = node => node.closest('section') === outline.host;
+  dim.choices.bind('fixture', 'reader');
+  // Pressing Option after a plain pointerdown is not an Option-click.
+  dim.act({ target: b, shiftKey: false, preventDefault() {}, stopPropagation() {} });
+  assert.equal(dim.choices.selected, 0);
+  const matches = (tile, id, value) => {
+    assert.equal(tile.dataset.dimmed, String(value));
+    assert.equal(outcomes.get(id).li.dataset.dimmed, String(value));
+  };
+  assert.equal(dim.toggle(b.firstChild), true);
+  matches(b, 'b', true);
+  matches(a, 'a', false);
+  dim.choices.select(2);
+  dim.toggle(a, true);
+  matches(a, 'a', false);
+  matches(b, 'b', true);
+  dim.choices.select(0);
+  dim.paint();
+  matches(b, 'b', false);
+  outline.host.dataset.only = 'waiting';
+  outcomes.get('b').li.setAttribute('data-waiting', '');
+  dim.paint();
+  matches(a, 'a', true);
+  matches(b, 'b', false);
+  delete outline.host.dataset.only;
+  dim.choices.select(1);
+  dim.paint();
+  matches(b, 'b', true);
+  assert.deepEqual([...strip.open], ['a']);
+});
+
+test('1534 dropping uses outcome order, excludes provisional rows and never selects the dragged tile', () => {
+  const { buttons: [, b], outline, strip, outcomes } = interactive();
+  const calls = [];
+  outcomes.get('c').item = { provisional: true };
+  outline.reorderDrop = (...args) => calls.push(args);
+  const down = { button: 0, isPrimary: true, pointerType: 'mouse', pointerId: 4, clientX: 10, clientY: 50 };
+  const up = { ...down, clientY: 7 };
+  b.onpointerdown(down);
+  b.onpointermove(up);
+  assert.equal(strip.tiles.get('a').getAttribute('data-drop'), 'before');
+  b.onpointerup(up);
+  b.onclick({ detail: 1 });
+  assert.deepEqual(calls, [[null, ['a', 'b'], ['b'], 'a', true]]);
+  assert.deepEqual([...strip.open], ['a']);
+  assert.equal(strip.tiles.get('a').getAttribute('data-drop'), null);
+  assert.equal(b.captured, undefined);
+});
+
+test('1534 a drop in the original slot shows no marker and submits no move', () => {
+  for (const y of [24, 85]) {
+    const { buttons: [a, b, c], outline, strip } = interactive();
+    outline.reorderDrop = () => assert.fail('unchanged order');
+    const e = { pointerId: 4, pointerType: 'mouse', clientX: 10, clientY: y, isPrimary: true, button: 0 };
+    b.onpointerdown({ ...e, clientY: 55 });
+    b.onpointermove({ ...e, clientY: 8 });
+    assert.equal(a.getAttribute('data-drop'), 'before');
+    b.onpointermove(e);
+    for (const tile of [a, b, c]) assert.equal(tile.getAttribute('data-drop'), null);
+    b.onpointerup(e);
+    b.onclick({ detail: 1 });
+    assert.deepEqual([...strip.open], ['a']);
+  }
+});
+
+test('1534 leaving the strip, Escape or a changed outline cancels the drop and its trailing click', () => {
+  for (const cancel of ['outside', 'esc', 'order', 'arrive', 'lost']) {
+    const { buttons: [, b], outline, strip, items } = interactive();
+    outline.reorderDrop = () => assert.fail(cancel);
+    const e = { pointerId: 1, pointerType: 'mouse', clientX: 10, clientY: 9, isPrimary: true, button: 0 };
+    b.onpointerdown({ ...e, clientY: 52 });
+    b.onpointermove(e);
+    if (cancel === 'outside') e.clientX = 80;
+    if (cancel === 'esc') strip.escape({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    if (cancel === 'order') { items.reverse(); outline.paint(); }
+    if (cancel === 'arrive') strip.arrive();
+    if (cancel === 'lost') b.onlostpointercapture();
+    b.onpointerup(e);
+    b.onclick({ detail: 1 });
+    assert.deepEqual([...strip.open], ['a'], cancel);
+    assert.equal(b.captured, undefined);
+  }
+});
+
+test('1534 a filtered outcome drop keeps hidden slots and never sends provisional rows', async () => {
+  const { outline, outcomes } = interactive();
+  const writes = [];
+  outline.folderSelection = { admits: () => true };
+  outline.save = (scope, ids) => { writes.push({ scope, ids }); return { saved: false }; };
+  await outline.reorderDrop(null, ['a', 'c'], ['c'], 'a', true);
+  assert.deepEqual(writes, [{ scope: 'outcomes', ids: ['c', 'b', 'a'] }]);
+  await outline.reorderDrop(null, ['c', 'a'], ['a'], 'c', true);
+  assert.equal(writes.length, 1);
+  outcomes.get('c').item = { provisional: true };
+  await outline.reorderDrop(null, ['a', 'c'], ['c'], 'a', true);
+  assert.equal(writes.length, 1);
 });

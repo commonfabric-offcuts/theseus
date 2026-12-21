@@ -63,7 +63,12 @@ one tree. ⇧-click adds the range from the last press. At least one stays
 open. ↑ and ↓ move focus between initials. Return shows just that tree,
 and ⌘-Return or Space toggles it. Each open outcome has an ink ring.
 A dot on a closed outcome shows new activity and turns amber for a wait.
-Hover or focus for the full name and counts.
+Hover for 1.5 seconds to see just the full name. Keyboard focus shows it
+immediately. The accessible name still includes activity and wait counts.
+Option-click initials to dim or restore that outcome. Shift-Option-click
+keeps that outcome bright and dims the others. Both layouts use the same
+Dim views. Drag initials up or down with a mouse to change outcome order
+in both layouts. Escape cancels the drag.
 
 Each selected list starts unfolded. **Show fewer** folds it to the usual
 short list. **More topics** loads another page. The strip remembers these
