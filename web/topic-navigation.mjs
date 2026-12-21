@@ -190,11 +190,13 @@ const listOf = (item, apart = false) => item.archived === true ? 'archived' : it
 // What a list asks Core for: an open list kept apart from the Build topics leaves them out.
 export const listArgs = (list, apart = false) => list === 'active' && apart ? { build: false } : TOPIC_LISTS[list];
 const doneFlag = item => item.state === 'done' ? 1 : 0;
-const key = item => {
-  const value = listOf(item) === 'done' ? item.state_ms : item.list_position;
-  return [doneFlag(item), Number.isSafeInteger(value) ? value : 0, item.id];
-};
-export const topicPosition = item => key(item).join(':');
+// Open and Archived use their stable key even when the state or activity
+// timestamp changes. Only unarchived Done rows use the time of completion.
+const key = item => [doneFlag(item), Number.isSafeInteger(item.list_position) ? item.list_position : 0, item.id];
+const completionTime = item => Number.isSafeInteger(item.state_ms) ? item.state_ms : 0;
+const listKey = item => listOf(item) === 'done' ? [1, completionTime(item), item.id] : key(item);
+export const topicPosition = item => listOf(item) === 'done'
+  ? `1:${completionTime(item)}:${item.id}` : `${doneFlag(item)}:${item.list_position}:${item.id}`;
 function position(cursor) {
   const first = cursor.indexOf(':'), second = cursor.indexOf(':', first + 1);
   return [Number(cursor.slice(0, first)), Number(cursor.slice(first + 1, second)), cursor.slice(second + 1)];
@@ -285,7 +287,7 @@ export class TopicPages {
       const title = topicListTitle(item.title, this.titleLimit);
       return title === item.title ? item : { ...item, title, title_truncated: true };
     });
-    return projectClosingTopics(this.instanceId, this.workspaceId, projected.sort((a, b) => compare(key(a), key(b))));
+    return projectClosingTopics(this.instanceId, this.workspaceId, projected.sort((a, b) => compare(listKey(a), listKey(b))));
   }
   accept(answer, cursor = null) {
     if (cursor !== null && (!this.started || cursor !== this.next)) return false;
@@ -298,8 +300,8 @@ export class TopicPages {
     for (const item of answer.items) {
       if (!item || typeof item.id !== 'string' || !item.id || ids.has(item.id) || item.workspace_id !== this.workspaceId ||
           typeof item.title !== 'string' || !Number.isSafeInteger(item.list_position) || item.list_position < 0 || listOf(item, this.apart) !== this.list ||
-          previous !== null && compare(previous, key(item)) >= 0) fail();
-      previous = key(item); ids.add(item.id);
+          previous !== null && compare(previous, listKey(item)) >= 0) fail();
+      previous = listKey(item); ids.add(item.id);
     }
     if (answer.next_cursor !== null && (!answer.items.length || answer.next_cursor !== topicPosition(answer.items.at(-1)))) fail();
     // The person's own order of the outcome's topics, which every page carries (outline-order.mjs).

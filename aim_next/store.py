@@ -1407,7 +1407,6 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         # Only the unarchived Done list uses completion time. The archived
         # list includes done rows but keeps both groups in creation order.
         position = "coalesce(t.state_ms,0)" if done else "t.list_position"
-        order = f" ORDER BY {position} DESC,t.id DESC"
         rows = []
         for flag in ((0, 1) if archived else (int(done),)):
             if after is not None and flag < after[0]:
@@ -1423,10 +1422,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             if in_folder or done:
                 # Sort and cap just the matching keys before joining summaries.
                 # The workspace index narrows Done but does not order its times.
+                order = f" ORDER BY {position} DESC,t.id DESC"
                 page = "(SELECT t.id FROM " + source + where + order + " LIMIT ?) page"
                 query = select + page + " CROSS JOIN topics t ON t.id=page.id " + _TOPIC_SUMMARY + order
             else:
-                query = select + source + " " + _TOPIC_SUMMARY + where + order + " LIMIT ?"
+                query = (select + source + " " + _TOPIC_SUMMARY + where +
+                         " ORDER BY t.list_position DESC,t.id DESC LIMIT ?")
             rows += db.execute(query, values).fetchall()
             if len(rows) > limit:
                 break
