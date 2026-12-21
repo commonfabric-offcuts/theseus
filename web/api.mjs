@@ -495,8 +495,11 @@ export class Api {
         };
         return foreground ? foregroundRead(job, options?.signal) : job();
       }, options?.signal, reading);
+      // A rail turn covers one dispatch, including admission. Neither the
+      // reconnect wait nor a busy retry delay owns the shared rail queue.
+      const dispatch = read && !foreground ? () => backgroundRead(attempt, signal, options?.batch) : attempt;
       let answer;
-      try { answer = await (read && !foreground ? backgroundRead(attempt, signal, options?.batch) : attempt()); }
+      try { answer = await (read && options?.readTurn ? options.readTurn(dispatch) : dispatch()); }
       catch (error) {
         // The reply journal reconciles its own operations. Reconnecting
         // must not redeliver an interrupted publication behind its back.
@@ -638,7 +641,7 @@ export class Api {
     const data = { name, args: query };
     const observingTeam = name === 'workspace_team';
     // Keep busy ownership, Deadline's contact tracking and other individual timings.
-    const read = (timing && !observingTeam) || whileBusy || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
+    const read = (timing && !observingTeam) || whileBusy || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
       : this.shareView(data, readClass, signal, openingTrigger, timing);
     if (name === 'operation' && this.commandChecks) return read.then(answer => {

@@ -235,6 +235,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| clock PIECE | clock-record PIECE --expected N [--operation ID] FILE|- | predictions OUTCOME --pieces P,Q "
          "| clock-run PIECE --attempt ID --source MESSAGE --source-revision N --argv JSON [--phase test|command] [--timeout SECONDS] "
          "| pipeline-on OUTCOME [--title T] [--unit one,many] [--unsized] [--releases] [--off] "
+         "| move-approver OUTCOME [ACTOR | --clear | --day YYYY-MM-DD] [--because MSG] "
          "| stages OUTCOME [--set FILE] | add OUTCOME --title T [--size S] [--section S] [--group G] [--from m-…] [--note TEXT] TEXT|- "
          "| add-source OUTCOME N (--from m-… | --page ID | --note TEXT) | move OUTCOME N (--above M | --below M | --to SECTION [--note TEXT] | --undo EVENT) "
          "| freeze PIECE --repo ABSOLUTE_REPO --base FULL_SHA --head FULL_SHA [--check-design] "

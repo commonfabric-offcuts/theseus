@@ -7,10 +7,11 @@ export class NotebookCreate {
     button.type = 'button';
     button.className = 'notebook-create notebook-window-create';
     button.textContent = '+ New page';
+    this.open = opener => start(scope, { opener });
     button.onclick = event => {
       event.preventDefault();
       if (heading.localName === 'summary') heading.parentElement.open = true;
-      start(scope, { opener: button });
+      this.open(button);
     };
     heading.append(button);
     this.available = true;

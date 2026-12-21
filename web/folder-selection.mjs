@@ -255,7 +255,15 @@ export class FolderSelection {
       this.anchor = { outcome, link };
       this.paint();
     }
-    return { outcome, ids: [...this.ids] };
+    const ids = [...this.ids];
+    // A selection spanning lists cannot be reordered in just one of them.
+    // Count each selected topic once, even if it also appears as an alias.
+    if (ids.length > 1) {
+      const local = new Set();
+      for (const row of this.marked) if (row.parentElement === link.parentElement) local.add(row.dataset.topicId);
+      return { outcome, ids, mixed: ids.some(id => !local.has(id)) };
+    }
+    return { outcome, ids };
   }
 
   click(outcome, item, link, event, { surface = null, touch = false, hold = false, folder = false } = {}) {

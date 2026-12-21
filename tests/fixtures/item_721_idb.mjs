@@ -37,6 +37,8 @@ export function journalEnvironment(t) {
       put(row) { const cloned = structuredClone(row); schedule(() => changes.set(row.id, cloned)); return {}; },
       delete(id) { schedule(() => changes.set(id, undefined)); },
       index(name) {
+        if (name === 'editorKey') return { getAllKeys: key =>
+          result(() => [...rows.values()].filter(row => row.editorKey === key).map(row => row.id)) };
         if (name !== 'scopedActive') throw Error('Unexpected index');
         return { getAll(range, limit) {
           const [scope, key, active, cursor] = range.lower;
