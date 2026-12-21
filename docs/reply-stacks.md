@@ -370,10 +370,11 @@ The window holds the original card, replies to that card, and replies to
 the reader's own messages already in the window. Other replies stay as
 full cards in the dossier. One-line rows open the exact card in its window.
 The message menu, correction editor, reply composer, and read marking use
-their usual owners. The footer holds the message's thumbs-up and its Reply
-button. Reply focuses the inline composer and the two buttons return after
-sending or closing it. Earlier replies remains above them when more can
-load. A folded window counts newly arrived replies without reading them.
+their usual owners. With a mouse, the card's Reply button fits its arrow,
+label and R shortcut on one line. The footer keeps separate round buttons
+for thumbs-up and Reply. Reply focuses the inline composer. Both buttons
+return after sending or closing it. Earlier replies remains above them when
+more can load. A folded window counts new replies without reading them.
 The popped message shows its full words in the window's scrolling body.
 Bringing back a scroll-in-place card restores its feed height and scroll
 position. A long card can count as seen as it crosses the body's midpoint.

@@ -2257,6 +2257,10 @@ a.cover-wait-source:hover{text-decoration:underline}
 }
 #messages [data-reply-pill]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media(hover:hover) and (pointer:fine){
+  /* A card moved out of #messages can keep its labelled Reply button. */
+  .message-window[data-window-message] .message-card-reply[data-reply-pill]{
+    inline-size:max-content;padding-inline:.7rem;gap:.38rem;border-radius:.5rem;white-space:nowrap
+  }
   /* Leave gaps between reactions and give the pill the same inset on both sides. */
   #messages .message-reactions:has(>.message-reply-slot){column-gap:0}
   #messages .message-reactions:has(>.message-reply-slot)
