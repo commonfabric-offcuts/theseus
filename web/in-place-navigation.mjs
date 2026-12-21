@@ -197,6 +197,13 @@ export async function servedBuild(fetcher = (...args) => globalThis.fetch(...arg
   } catch { return undefined; }
 }
 
+function buildPause(ms, signal) {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+}
+
 export class Shell {
   // reads: { depart, stay }, the page asking Theseus nothing more while it
   // loads another, and again once it stays (api.mjs).
@@ -206,7 +213,7 @@ export class Shell {
   // check's own document), a move reads nothing first.
   constructor({ doc = globalThis.document, win = globalThis.window, load = (place, cached) => import(cached ? `./app.mjs#place=${place}` : `./app.mjs?place=${place}`), reads = { depart, stay },
     build = buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild,
-    pause = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+    pause = buildPause } = {}) {
     Object.assign(this, { doc, win, load, reads, build, served, pause });
     this.prefetchBuild = prefetchNewBuild(doc, win);
     // The run's guards on leaving (guard), and whether the page holds its
@@ -791,14 +798,12 @@ export class Shell {
       finally { ended?.(); }
       if (!current() || build !== undefined) break;
       interrupted();
-      if (!this.page?.connectionNotice) await this.pause(delay);
-      else {
-        // Try now can shorten the backoff. The normal loop still checks the
-        // request gate, current move and server build before continuing.
-        const retry = new Promise(resolve => { this.retryBuild = resolve; });
-        try { await Promise.race([this.pause(delay), retry]); }
-        finally { this.retryBuild = null; }
-      }
+      // Try now can shorten the backoff. The normal loop still checks the
+      // request gate, current move and server build before continuing.
+      const pause = new AbortController();
+      this.retryBuild = () => pause.abort();
+      try { await this.pause(delay, pause.signal); }
+      finally { this.retryBuild = null; }
     }
     if (wanted()) this.reconnecting(false);
     return build;

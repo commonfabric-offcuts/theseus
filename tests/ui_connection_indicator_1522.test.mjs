@@ -162,7 +162,7 @@ test('1522 startup keeps its notice, later page waits share the panel and retry 
   const status = doc.byId('topic-reconnecting');
   doc.getElementById = id => doc.byId(id);
   let reads = 0;
-  const shell = new Shell({ doc, win: null, build: 'old', pause: () => new Promise(() => {}),
+  const shell = new Shell({ doc, win: null, build: 'old', pause: (_, signal) => new Promise(resolve => signal.addEventListener('abort', resolve)),
     served: async () => ++reads === 1 ? undefined : 'new' });
   shell.reconnecting(true);
   assert.equal(status.hidden, false);
