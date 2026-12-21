@@ -235,8 +235,18 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     addEventListener(name, fn, options) { events.push(['document-handler', name, fn, options]); },
     removeEventListener(name, fn) { const at = events.findIndex(([kind, n, f]) => kind === 'document-handler' && n === name && f === fn); if (at >= 0) events.splice(at, 1); },
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
-    get defaultView() { return { ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
+    get defaultView() { return { navigator: { platform: 'MacIntel' }, ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
   }));
+  // Mount the actual Settings initializer against the parts of index.html
+  // it binds at startup. This fixture's default selector list is the inline
+  // composer, whose buttons must stay outside the dialog.
+  get('settings-open').append(document.createElement('kbd'));
+  const settings = get('settings-dialog');
+  const appearance = document.createElement('button');
+  appearance.dataset.section = 'Appearance';
+  settings.append(document.createElement('input'), appearance, get('health-link'), get('notify'));
+  get('notify').previousElementSibling = document.createElement('b');
+  settings.querySelectorAll = selector => selector === '[data-section]' ? [appearance] : [];
   const phoneForYou = get('phone-for-you');
   phoneForYou.hidden = true;
   phoneForYou.append(...Array.from({ length: 3 }, () => document.createElement('span')));
@@ -4468,10 +4478,15 @@ test('the version review closes on a press outside it, as Keep both for now does
   f.registry.recoveryCandidates = async (editor, options, shown) => { const page = { items: [], nextCursor: null }; shown(page, false); return page; };
   await f.showVersions(f.editor, f.get('opener'), f.p);
   assert.equal(review.open, true);
-  const listened = f.events.find(e => e[0] === 'window-handler' && e[1] === 'pointerdown');
-  assert.ok(listened, 'the page listens for a press outside the version review');
-  const [, , down] = listened;
-  const press = (x, y) => { const event = { target: review, clientX: x, clientY: y, button: 0, isPrimary: true }; down(event); review.handlers.click(event); };
+  // Settings and version review both listen on the window. Dispatch
+  // to all listeners as the browser does, regardless of mount order.
+  const listeners = f.events.filter(e => e[0] === 'window-handler' && e[1] === 'pointerdown');
+  assert.ok(listeners.length, 'the page listens for a press outside the version review');
+  const press = (x, y) => {
+    const event = { target: review, clientX: x, clientY: y, button: 0, isPrimary: true };
+    for (const [, , down] of listeners) down(event);
+    review.handlers.click(event);
+  };
   press(700, 400);
   assert.equal(review.open, true, 'a press inside keeps it open');
   press(50, 400);
