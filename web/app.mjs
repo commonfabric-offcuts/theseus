@@ -5128,7 +5128,8 @@ function feedOf() {
     earlierReplies: root => {
       const cursor = views?.dossierPaging?.replies.get(root);
       if (cursor) return {
-        cursor, load: () => run(() => loadDossierMembers(root, cursor)),
+        cursor, waiting: views.dossierPaging.waitingAsks?.get(root),
+        load: () => run(() => loadDossierMembers(root, cursor)),
         loadWaiting: (ids, current) => run(() => loadDossierMembers(root, null, ids, current)),
       };
     },
@@ -8651,7 +8652,7 @@ function validDossierCounts(answer, topicId) {
     throw Error('The dossier counts could not be confirmed.');
   return counts;
 }
-function paintDossierCounts(answer, paging, updateAnswers = true) {
+function paintDossierCounts(answer, paging, updateAnswers = true, repaintWaits = false) {
   const counts = validDossierCounts(answer, paging.topicId);
   if (answer.commit_seq < paging.countAt) return;
   paging.countAt = answer.commit_seq;
@@ -8661,12 +8662,12 @@ function paintDossierCounts(answer, paging, updateAnswers = true) {
     paging.answerCount = counts.answer_count ?? 0;
     if (topic && topicAnswerCount !== paging.answerCount) paintHeader(topic);
   }
-  paintAgentAttention(counts, paging, answer.commit_seq);
+  paintAgentAttention(counts, paging, answer.commit_seq, repaintWaits);
   openDossiers?.setCount(counts.open_dossiers ?? counts.open, answer.commit_seq);
   stackFeed?.shelf?.setDossierCount(counts.archived);
   paintWindowGaps();
 }
-function paintAgentAttention(counts, paging, commit) {
+function paintAgentAttention(counts, paging, commit, repaintWaits = true) {
   if (!counts?.unread_by_author || !counts?.waiting_by_author || commit < (paging.agentAttentionAt ?? -1)) return;
   const previous = paging.agentAttention;
   counts = retainWaitingRoots(previous, counts, commit === paging.agentAttentionAt);
@@ -8682,6 +8683,21 @@ function paintAgentAttention(counts, paging, commit) {
   const answerAdvanced = commit > (paging.agentAttentionAt ?? -1) && hasLocalWaitCountFeedback(document);
   paging.agentAttentionAt = commit;
   paging.agentAttention = counts;
+  // The optional count projection also names older Asks with no cover link.
+  // Index it once per response rather than scanning all roots per dossier.
+  if (previous?.waiting_roots !== counts.waiting_roots) {
+    const before = paging.waitingAsks, waiting = new Map();
+    for (const row of counts.waiting_roots ?? []) {
+      if (row.answers?.asks?.length) waiting.set(row.root_id, row.answers.asks);
+    }
+    paging.waitingAsks = waiting;
+    if (repaintWaits && stackFeed) {
+      const changed = root => paging.replies.get(root) &&
+        JSON.stringify(before?.get(root)) !== JSON.stringify(waiting.get(root));
+      if ([...waiting.keys()].some(changed) || before && [...before.keys()].some(changed))
+        stackFeed.arrange();
+    }
+  }
   if (topic && (headingChanged || countChanged || answerAdvanced || (waitsChanged && desktopTopicBar?.active))) paintHeader(topic);
   if (topic && headingChanged) topicRail?.updateCurrent(topicWithWaitCounts(topic));
   for (const name of topicTeamNames.values()) {
@@ -8769,7 +8785,7 @@ function refreshDossierCounts(scopeOnly = false) {
         if (stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
         if (!openDossierPage(paging, access)) return;
         keepListAnchor(() => {
-          paintDossierCounts(answer, paging);
+          paintDossierCounts(answer, paging, true, true);
           if (scope && answer.commit_seq >= paging.countAt && JSON.stringify(dossierWindow(paging)) === paging.countReadingWindow) {
             if (!Array.isArray(answer.gaps) || answer.gaps.some(gap => (gap.after !== null && !scope.root_ids.includes(gap.after)) ||
               !dossierCursor(gap.cursor) || !dossierCursor(gap.through) || gap.through === null ||

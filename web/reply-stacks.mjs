@@ -488,7 +488,7 @@ const waitingForReader = (item, viewer) => item.question?.state === 'waiting' &&
 
 // A wait is a live fact, not a visit hold. A read ask stops forcing a
 // whole card as soon as this reader's part of the question is settled.
-function foldedView(state, stack, unread) {
+function foldedView(state, stack, unread, covered) {
   const whole = new Set();
   for (const item of stack.replies) {
     if (item.withdrawal || item.removal || item.withheld) {
@@ -497,7 +497,7 @@ function foldedView(state, stack, unread) {
     }
     if (waitingForReader(item, state.viewer)) {
       state.unreadKept.delete(item.id);
-      whole.add(item.id);
+      if (!covered.has(item.id)) whole.add(item.id);
     } else {
       if (unread(item)) state.unreadKept.add(item.id);
       if (state.unreadKept.has(item.id)) whole.add(item.id);
@@ -2320,14 +2320,13 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
   return { ...fold, items };
 }
 
-// A cover can name questions beyond the first page. Read just those
+// The topic counts can name questions beyond the first page. Read just those
 // messages on demand, without advancing the ordinary history cursor.
-function moreWaitingLine(section, stack, cover, earlier, { state, doc, messages }) {
-  if (!earlier?.loadWaiting || !cover?.waiting?.length) return null;
+function moreWaitingLine(section, stack, covered, earlier, { state, doc, messages }) {
+  if (!earlier?.loadWaiting || !earlier.waiting?.length) return null;
   const missing = new Set();
-  for (const wait of cover.waiting) {
-    if (!wait.met && wait.actor_id === state.viewer && wait.ask_id && wait.ask_id !== stack.dossier &&
-        !messages.has(wait.ask_id)) missing.add(wait.ask_id);
+  for (const [id] of earlier.waiting) {
+    if (id && id !== stack.dossier && !covered.has(id) && !messages.has(id)) missing.add(id);
   }
   if (!missing.size) return null;
   const button = line(section, 'more-waiting', () => {
@@ -2390,7 +2389,15 @@ function paintStack(section, stack, byId, context) {
   const focusedSentAsk = active?.parentElement === section && active.dataset.pendingQuestion === sent;
   const coordination = state.coordination.has(stack.id);
   const drawnOpen = !single && level === 'open';
-  const folded = !state.only && !drawnOpen && !single ? foldedView(state, stack, state.headerUnread ?? unread) : null;
+  const cover = state.apart.has(stack.id) ? null : dossierCover;
+  // The cover already gives this reader the question and its answer controls.
+  // A second card in the folded preview would offer the same decision twice.
+  const covered = new Set();
+  if (!state.only && level !== 'open') for (const wait of cover?.waiting ?? []) {
+    if (!wait.met && wait.ask_id && (wait.actor_id ?? cover.owner) === state.viewer) covered.add(wait.ask_id);
+  }
+  const folded = !state.only && !drawnOpen && !single
+    ? foldedView(state, stack, state.headerUnread ?? unread, covered) : null;
   if (!prepareCenter) p.foldedView = folded;
   const wholeReply = item => folded?.whole.has(item.id) ?? false;
   // More appends earlier history newest first at its button. After an
@@ -2447,7 +2454,6 @@ function paintStack(section, stack, byId, context) {
   const separate = center || single || Boolean(state.only) || poppedHead;
   const showToggle = !separate || center && !state.only && (!single || Boolean(earlierReplies));
   if (separate) unhead(head);
-  const cover = state.apart.has(stack.id) ? null : dossierCover;
   const rootId = dossierOf(stack);
   const coverRecord = hasDossierRecord(state, stack, cover);
   const hasRecord = coverRecord || Boolean(arrival?.items.length);
@@ -2626,8 +2632,13 @@ function paintStack(section, stack, byId, context) {
       const extraClosed = !arrival && item.dossier_layout_extra && !drawnOpen && !state.only && !wholeReply(item) &&
         item.id !== sent && item.id !== state.heldReply &&
         !state.peeked.has(item.id) && !state.writing.has(item.id) && !item.yours?.note && !item.yours?.reply;
+      // A latest, starred, parent or arrival row may still have been selected.
+      // Explicit navigation and an active editor retain their message.
+      const onCover = !record && covered.has(item.id) && waitingForReader(item, state.viewer) &&
+        !state.writing.has(item.id) && !state.peeked.has(item.id) && item.id !== state.heldReply &&
+        !item.yours?.note && !item.yours?.reply;
       const hidden = !byId.get(item.id)?.dataset.windowReference &&
-        Boolean(row.arrivalHidden || row.exchangeHidden || extraClosed) && (drawnOpen || !state.landingPeeks.has(item.id));
+        Boolean(row.arrivalHidden || row.exchangeHidden || extraClosed || onCover) && (drawnOpen || !state.landingPeeks.has(item.id));
       const entry = exchangeEntryOf(byId, item, !hidden, context);
       entry.hidden = hidden;
       if (row.exchange) entry.dataset.dossierExchange = row.exchange;
@@ -2693,7 +2704,7 @@ function paintStack(section, stack, byId, context) {
       entry.hidden = !state.only?.(item); desired.push(entry); }
   }
   const moreWaiting = !state.only && level !== 'open' && !record &&
-    moreWaitingLine(section, stack, cover, earlierReplies, context);
+    moreWaitingLine(section, stack, covered, earlierReplies, context);
   if (moreWaiting && record === null) {
     const latest = desired.findLastIndex(node => node.dataset.id && !node.hidden);
     desired.splice(latest < 0 ? desired.length : latest, 0, moreWaiting);
@@ -2701,10 +2712,11 @@ function paintStack(section, stack, byId, context) {
   const openDecisions = new Set((cover?.waiting ?? [])
     .filter(wait => !wait.met && (wait.go_ahead || wait.options?.length)).map(wait => wait.ask_id));
   let newestRecord = arrival && record === false && level !== 'open'
-    ? arrival.items.reduce((latest, item) => !latest || item.seq > latest.seq ? item : latest, null)
+    ? arrival.items.reduce((latest, item) =>
+      !covered.has(item.id) && (!latest || item.seq > latest.seq) ? item : latest, null)
     : !arrival && record === false && !state.only
     ? [stack.head, ...stack.replies].reduce((latest, item) => {
-      if (folded?.shown.has(item.id) || item === stack.head && whole ||
+      if (folded?.shown.has(item.id) || covered.has(item.id) || item === stack.head && whole ||
           isReplySource(item) || openDecisions.has(item.id) || pendingPair && item.id === pending.id ||
           answerPair && (item.id === answer.id || item.id === answer.reply_to)) return latest;
       return latest && compareReplies(latest, item, stack.dossier) >= 0 ? latest : item;

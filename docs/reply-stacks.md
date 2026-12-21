@@ -734,7 +734,8 @@ their acts.
     runs of read replies in between (Open dossier layout, below).
 
   Under a closed chevron, every new reply and every Ask still waiting on
-  this reader shows whole, oldest first. This also applies under a cover,
+  this reader shows whole, oldest first. A question already shown on the
+  cover stays there, with no duplicate reply. This also applies under a cover,
   under a quiet agent header and in the center dossier. A personal fold
   stays saved and applies again when the reply no longer needs to show whole.
   A read Ask stops qualifying when this reader answers or the sender withdraws

@@ -558,11 +558,11 @@ for (const center of [false, true]) test(`1541 waiting beyond the preview reads 
   const items = sample();
   const wait = (ask_id, actor_id = 'reader') => ({ ask_id, actor_id, text: 'Reserve the room?', options: [] });
   items[0].acts.cover = { stands: 'Studio plans.', waiting: [
-    wait('m1'), wait('m2'), wait('m3'), wait('m3'), wait('m6'), wait('m7', 'other'), { ...wait('m8'), met: true },
+    wait('m1'), wait('m2'), wait('m9'), wait('m3', 'other'), { ...wait('m6'), met: true },
   ] };
   items[1].question = waiting('reader');
   const captures = [], focused = [];
-  const earlier = { cursor: 2, loadWaiting: async (ids, current) => {
+  const earlier = { cursor: 2, waiting: [['m1'], ['m2'], ['m3'], ['m3'], ['m6'], ['m9']], loadWaiting: async (ids, current) => {
     assert.equal(current(), true);
     captures.push(ids);
     for (const seq of [6, 3]) {
@@ -597,12 +597,10 @@ for (const center of [false, true]) test(`1541 waiting beyond the preview reads 
 
 test('1541 closing or leaving the view during a waiting read cancels its landing', async () => {
   const items = sample();
-  items[0].acts.cover = { stands: 'Studio plans.', waiting: [
-    { ask_id: 'm6', actor_id: 'reader', text: 'Reserve the room?', options: [] },
-  ] };
+  items[0].acts.cover = { stands: 'Studio plans.', waiting: [] };
   let attempts = 0;
   const f = fixture(items, [], {
-    earlierReplies: () => ({ loadWaiting: async (ids, current) => {
+    earlierReplies: () => ({ waiting: [['m6']], loadWaiting: async (ids, current) => {
       if (++attempts === 1) return false;
       f.state.singleDossierRoot = 'other';
       assert.equal(current(), false);
@@ -622,10 +620,8 @@ test('1541 closing or leaving the view during a waiting read cancels its landing
 
 test('1541 a folded center with only its root still offers waiting replies beyond the cursor', () => {
   const root = message(1);
-  root.acts.cover = { stands: 'Studio plans.', waiting: [
-    { ask_id: 'm6', actor_id: 'reader', text: 'Reserve the room?', options: [] },
-  ] };
-  const f = fixture([root], [], { earlierReplies: () => ({ cursor: 8, loadWaiting: async () => false }) },
+  root.acts.cover = { stands: 'Studio plans.', waiting: [] };
+  const f = fixture([root], [], { earlierReplies: () => ({ cursor: 8, waiting: [['m6']], loadWaiting: async () => false }) },
     { singleDossierRoot: 'm1' });
   f.state.centerFolds.add('m1');
   f.draw();
@@ -635,12 +631,10 @@ test('1541 a folded center with only its root still offers waiting replies beyon
 
 test('1541 opening Record cancels an outstanding jump to waiting replies', async () => {
   const items = sample();
-  items[0].acts.cover = { stands: 'Studio plans.', waiting: [
-    { ask_id: 'm6', actor_id: 'reader', text: 'Reserve the room?', options: [] },
-  ] };
+  items[0].acts.cover = { stands: 'Studio plans.', waiting: [] };
   let finish;
   const f = fixture(items, [], {
-    earlierReplies: () => ({ loadWaiting: (ids, current) => new Promise(resolve => {
+    earlierReplies: () => ({ waiting: [['m6']], loadWaiting: (ids, current) => new Promise(resolve => {
       finish = () => { assert.equal(current(), false); resolve(false); };
     }) }),
     landReply: () => assert.fail('the user moved on'),
@@ -654,4 +648,34 @@ test('1541 opening Record cancels an outstanding jump to waiting replies', async
   await pending;
   assert.equal(record.getAttribute('aria-expanded'), 'true');
   assert.equal(levelOf(f.state, 'm1'), 'folded');
+});
+
+for (const center of [false, true]) test(`1541 cover owns its Asks once, including unread, off-page and latest, center=${center}`, () => {
+  const items = sample();
+  const wait = ask_id => ({ ask_id, actor_id: 'reader', text: 'Reserve the room?', options: [] });
+  items[0].acts.cover = { stands: 'Studio plans.', waiting: [wait('m2'), wait('m5'), wait('m6')] };
+  for (const index of [1, 3, 4]) items[index].question = waiting('reader');
+  const f = fixture(items, ['m2', 'm3'], {
+    earlierReplies: () => ({ cursor: 8, waiting: [['m2'], ['m4'], ['m5'], ['m6']], loadWaiting: async () => false }),
+  }, { singleDossierRoot: center ? 'm1' : undefined, headerUnread: item => ['m2', 'm3'].includes(item.id) });
+  if (center) f.state.centerFolds.add('m1');
+  else f.state.levels.set('m1', 'folded');
+  f.draw();
+  const section = f.state.sections.get('m1');
+  const check = () => {
+    assert.equal(section.querySelector('.stack-more-waiting'), null);
+    for (const id of ['m2', 'm3', 'm4', 'm5']) {
+      assert.equal(drawn(f.list, id), id === 'm3' || id === 'm4', id);
+      assert.equal(!f.cards.get(id).hidden, drawn(f.list, id), id);
+    }
+    if (!center) assert.equal(section.querySelector('.stack-record-preview').dataset.messageId, 'm1');
+  };
+  check();
+  f.draw();
+  check();
+  items[0].acts.cover.waiting = [];
+  f.draw();
+  assert.equal(drawn(f.list, 'm2'), true);
+  assert.equal(drawn(f.list, 'm5'), true);
+  assert.equal(section.querySelector('.stack-more-waiting').textContent, '1 more waiting ›');
 });
