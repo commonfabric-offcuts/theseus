@@ -181,7 +181,7 @@ async function check(page, phone, setup, frame, result) {
     const words = 'A note about ' + kind;
     const label = kind === 'link' ? 'Pier guide' : 'Resource page 01';
     const target = kind === 'link' ? url : feed + '&page=knowledge-resource-t1-0';
-    const body = ids[kind] ? words : words + '\n[' + label + '](' + target.replace('@', '\\@') + ')';
+    const body = ids[kind] ? words : words + '\n\n[' + label + '](' + target.replace('@', '\\@') + ')';
     const refs = ids[kind] ? [{ id: ids[kind] }] : [];
     await discuss(kind, '', true);
     await Promise.all([saved(body, refs), field.fill(words)]);

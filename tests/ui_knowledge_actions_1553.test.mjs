@@ -40,11 +40,11 @@ test('a Knowledge chip is real writing, keeps To, and sends only the exact trail
   e.edit({ body: withLinks(words, knowledgeLinks(e)) });
   await c.popResource(link);
   assert.equal(writingWords(e), words);
-  assert.equal(e.draft.body, words + '\n' + pageLine + '\n' + linkLine);
+  assert.equal(e.draft.body, words + '\n\n' + pageLine + '\n' + linkLine);
   changeLinks(e, [link]);
   assert.equal(writingWords(e), words);
   const sent = e.beginPrepare({ prepareOperationId: 'prepare', sendOperationId: 'send', submissionId: 'submission' });
-  assert.equal(sent.snapshot.body, words + '\n' + linkLine);
+  assert.equal(sent.snapshot.body, words + '\n\n' + linkLine);
   assert.deepEqual(sent.snapshot.addressees, ['Finn']);
   assert.deepEqual(knowledgeLinks(e), []);
 });
@@ -67,6 +67,19 @@ test('a named chip renders one literal label and the original URL without adding
   assert.equal(host.querySelector('a').href, url);
   assert.equal(broadcasts(body), false);
   assert.deepEqual(addressedTo(body, [{ id: 'Finn' }], []), []);
+});
+
+test('a tile name cannot close unfinished inline code and hide a draft recipient', () => {
+  const words = 'Check `line @Finn', name = 'Use `x`', e = editor({ body: words });
+  const names = () => addressedTo(e.draft.body, [{ id: 'Finn' }], []);
+  assert.deepEqual(names(), ['Finn']);
+  changeLinks(e, [{ ...link, name }]);
+  assert.deepEqual(names(), ['Finn']);
+  const host = formatWords(document1178().createElement('div'), e.draft.body);
+  assert.equal(host.querySelector('a').textContent, name);
+  assert.equal(host.querySelector('a').href, link.url);
+  changeLinks(e, []);
+  assert.equal(e.draft.body, words);
 });
 
 test('reload matches only the original draft and URL, and Remove preserves all typed words', t => {

@@ -2,6 +2,9 @@
 // remembers which lines to draw as chips and where to read a shared thumbnail.
 // A missing or stale hint must never remove typed words.
 const hints = new WeakMap();
+// Keep inline code in typed prose from reaching into a tile name and
+// changing which @mentions count. Remove exactly this break with the chips.
+const linkBreak = '\n\n';
 
 // Keep a tile name literal even when it contains Markdown. Both the label
 // and the destination can contain @names, which must never change To.
@@ -48,18 +51,18 @@ export function knowledgeLinks(editor) {
   if (state.links.length) {
     const tail = withLinks('', state.links);
     const { body } = editor.draft;
-    if (body !== tail && !body.endsWith('\n' + tail)) state.links = [];
+    if (body !== tail && !body.endsWith(linkBreak + tail)) state.links = [];
   }
   return state.links;
 }
 
 export function writingWords(editor) {
   const links = knowledgeLinks(editor);
-  return links.length ? editor.draft.body.slice(0, -withLinks('', links).length - 1) : editor.draft.body;
+  return links.length ? editor.draft.body.slice(0, -withLinks('', links).length - linkBreak.length) : editor.draft.body;
 }
 
 export function withLinks(words, links) {
-  return [words, ...links.map(linkLine)].filter(Boolean).join('\n');
+  return [words, links.map(linkLine).join('\n')].filter(Boolean).join(linkBreak);
 }
 
 export function changeLinks(editor, links) {
