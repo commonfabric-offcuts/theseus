@@ -88,7 +88,8 @@ the usual marks and waits. Follow restores the global counts immediately.
 
 - **The light.** The message under the pointer lights, as a passage lights in
   the Reader. Its floating bar offers ✅ and 🚫 for a go-ahead, Ask for
-  update when available, Pin to top and ⋯. A reply pins or unpins directly.
+  update when available, Show full message on clipped cards, Pin to top and ⋯.
+  A reply pins or unpins directly.
   An opening offers Whole dossier, Cover card and This card from both
   the bar and ⋯. The pin stays pressed while any of the three is pinned.
   The Reader offers This message for the opening or a reply. Only the
