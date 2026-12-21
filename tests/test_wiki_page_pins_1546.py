@@ -27,17 +27,22 @@ class WikiPagePinsCase(ReaderCase):
         self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": present},
                                     {"workspace_id": "w1"}, {"workspace_revision": version}))
 
+    def wiki_page(self, name, photo=None):
+        wiki = self.committed(self.command("wiki.create", {"name": name, "purpose": "keeps"},
+                                           {"topic_id": "t1"}))["wiki_id"]
+        return self.committed(self.command("knowledge.wiki_page_create", {
+            "name": name, "kind": "Place", "instructions": "", "allow_duplicate": False,
+            "attachments": [{"id": photo}] if photo else [], "photo_ref": photo,
+        }, {"wiki_id": wiki}))
+
     def test_pages_from_two_wikis_and_notebook_notes_on_both_feed_types(self):
         self.member(True)
         self.ready("photo", "one.png")
-        pages = []
-        for name, photo in (("Harbor", "photo"), ("Island", None)):
-            wiki = self.committed(self.command("wiki.create", {"name": name, "purpose": "keeps"},
-                                               {"topic_id": "t1"}))["wiki_id"]
-            pages.append(self.committed(self.command("knowledge.wiki_page_create", {
-                "name": name, "kind": "Place", "instructions": "", "allow_duplicate": False,
-                "attachments": [{"id": photo}] if photo else [], "photo_ref": photo,
-            }, {"wiki_id": wiki})))
+        pages = [self.wiki_page("Harbor", "photo"), self.wiki_page("Island")]
+        hero = self.store.view("owner", "knowledge_page_photos", {
+            "wiki_id": pages[0]["wiki_id"], "page_id": pages[0]["page_id"],
+        })["hero"]
+        hero.pop("caption")
         conversation = self.sql("SELECT id FROM topics WHERE workspace_id='w1' AND kind='conversation'")[0][0]
         before = self.public_state()
         for topic in (conversation, "t1"):
@@ -56,13 +61,63 @@ class WikiPagePinsCase(ReaderCase):
             for i, page in enumerate(pages):
                 self.assertEqual(saved[i], dict(kind="wiki_page", id=page["page_id"], pinned_ms=rows[i]["pinned_ms"]))
                 self.assertEqual(rows[i], dict(saved[i], title=page["name"], title_cut=False,
-                                               page_kind="Place", photo_ref=page["photo_ref"], page_topic_id="t1"))
+                                               page_kind="Place", photo=hero if i == 0 else None, page_topic_id="t1"))
             self.assertEqual((rows[2]["kind"], rows[2]["id"], rows[2]["revision"]), ("page", notes, 1))
             self.assertEqual(self.pins("other-reader", topic), [])
             for changed in (True, False):
                 self.assertIs(self.committed(self.wiki_pin(pages[0]["page_id"], False, topic=topic))["changed"], changed)
                 self.assertEqual(self.pins(topic=topic), rows[1:])
         self.assertEqual(self.public_state(), before)
+
+    def test_photo_tracks_the_readable_current_notes_revision(self):
+        actor = "other-reader"
+        self.member(True)
+        self.ready("hero-image", "one.png")
+        page = self.wiki_page("Harbor", "hero-image")
+        note = page["notes_page_id"]
+        self.committed(self.wiki_pin(page["page_id"], actor=actor))
+
+        def photo():
+            row, = self.pins(actor)
+            self.assertNotIn("photo_ref", row)
+            return row["photo"]
+
+        live = photo()
+        self.assertEqual(live["source_ref"], self.memory_ref(note))
+        with self.store.open_media(actor, {"media_id": live["attachment"]["id"],
+                                           "source_ref": live["source_ref"]}) as resource:
+            self.assertEqual(resource.descriptor["media_id"], "hero-image")
+        self.committed(self.memory(note, actor="owner", revision=1, title="Harbor"))
+        self.assertIsNone(photo())
+        self.committed(self.memory(note, actor="owner", revision=2, title="Harbor", draft=True,
+                                   attachments=[{"id": "hero-image"}]))
+        self.assertEqual(photo(), dict(live, source_ref=self.memory_ref(note, 3)))
+        self.assertIsNone(self.store.view("agent-a", "knowledge_page_photos", {
+            "wiki_id": page["wiki_id"], "page_id": page["page_id"],
+        })["hero"])
+        self.rejected(self.store.view("agent-a", "topic_pins", {"topic_id": "t1"}), "FORBIDDEN")
+        self.committed(self.command("memory.delete", {"deleted": True}, {"item_id": note}, {"item_revision": 3}))
+        self.assertIsNone(photo())
+        self.assertFalse(self.committed(self.wiki_pin(page["page_id"], actor=actor))["changed"])
+
+    def test_out_of_scope_notes_and_removed_media_hide_only_the_photo(self):
+        self.member(True)
+        self.committed(self.command("workspace.create", {"id": "w2", "title": "Private", "team": []}))
+        for image in ("pier", "ferry"):
+            self.ready(image, "one.png")
+            page = self.wiki_page(image, image)
+            self.committed(self.wiki_pin(page["page_id"], actor="other-reader"))
+        before = self.pins("other-reader")
+        self.assertEqual([row["photo"]["attachment"]["id"] for row in before], ["pier", "ferry"])
+        note = page["notes_page_id"]
+        self.rejected(self.command("memory.move", {"owner_scope": {"kind": "workspace", "id": "w2"}},
+                                   {"item_id": note}, {"item_revision": 1}), "INVALID_ARGUMENT")
+        # Normal moves are refused. Also check a stale, out-of-scope link in storage.
+        self.committed(self.memory("private-note", actor="owner", scope={"kind": "workspace", "id": "w2"},
+                                   attachments=[{"id": "ferry"}]))
+        self.sql("UPDATE knowledge_pages SET notes_page_id='private-note' WHERE id=?", (page["page_id"],))
+        self.sql("INSERT INTO attachment_removals VALUES ('pier','owner',1,'remove-pier')")
+        self.assertEqual(self.pins("other-reader"), [dict(row, photo=None) for row in before])
 
     def test_topic_guest_loses_wiki_visibility_but_can_remove_pin(self):
         self.participation("other-reader", True)
@@ -135,7 +190,11 @@ class WikiPagePinsCase(ReaderCase):
             return len(calls), rows
 
         notebook("note")
-        pages = [self.page(str(i)) for i in range(50)]
+        pages = [self.page("First")]
+        for image in ("pier", "ferry"):
+            self.ready(image, "one.png")
+            pages.append(self.wiki_page(image, image)["page_id"])
+        pages.extend(self.page(str(i)) for i in range(47))
         for i, page in enumerate(pages[:-1]):
             self.committed(self.wiki_pin(page, actor=actor))
             if i == 0:
@@ -143,6 +202,7 @@ class WikiPagePinsCase(ReaderCase):
         full, rows = traced()
         self.assertEqual(small, full)
         self.assertEqual(len(rows), 50)
+        self.assertEqual([row["photo"]["attachment"]["id"] for row in rows[2:4]], ["pier", "ferry"])
         self.rejected(self.wiki_pin(pages[-1], actor=actor), "PIN_LIMIT")
         self.committed(self.command("knowledge.page_retire", {}, {"page_id": pages[0]}))
         self.assertEqual(self.pins(actor), rows[:1] + rows[2:])

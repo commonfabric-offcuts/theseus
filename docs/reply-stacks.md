@@ -523,8 +523,10 @@ as their title. A table line uses the words from its cells.
   two eligible scopes follows the page. Deleted pages, pages moved out
   of scope and pages the reader cannot read disappear.
 - Wiki pages give the current name in `title` (up to 512 characters), `title_cut`,
-  the kind label in `page_kind`, `photo_ref` and the page’s original topic in
-  `page_topic_id`. The summary omits the excerpt. The panel reads the page
+  the kind label in `page_kind` and the page’s original topic in `page_topic_id`.
+  For a readable hero picture, `photo` carries the `attachment` and the
+  `source_ref` of the current Notes revision in this outcome. Otherwise
+  `photo` is null. The summary omits the excerpt. The panel reads the page
   when opened. The outcome owner and members can pin a page from any wiki
   in that outcome. Topic-only guests cannot pin or see wiki pages. Retired,
   missing and unreadable pages disappear and their slots can be reclaimed.

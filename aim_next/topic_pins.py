@@ -13,6 +13,7 @@ from .message_edit import words
 from .stacks import ARCHIVE_RETURN, StackRoots, dossier_members, dossier_unread_for_roots, dossier_unread_rows
 from .topic_preview import opening
 from .whispers import VISIBLE
+from .wiki_photos import HERO_AVAILABLE
 
 MAX_PINS = 50
 MESSAGE_KINDS = {"dossier", "cover", "message"}
@@ -165,19 +166,31 @@ class TopicPins:
                 raise
             return None
 
-    def _pin_wiki_pages(self, db, actor, topic, pins):
+    def _pin_wiki_pages(self, db, actor, topic, pins, *, summary=False):
         ids = [p["id"] for p in pins if p["kind"] == "wiki_page"]
         if not ids:
             return {}
         workspace = self._pin_workspace(db, actor, topic)
         if workspace is None:
             return {}
-        # Wiki pages are shared across the outcome, including other topics' wikis.
-        return {row["id"]: row for row in db.execute(
-            "SELECT p.id,substr(p.name,1,513) AS title,p.kind AS page_kind,p.photo_ref,p.topic_id AS page_topic_id "
-            "FROM json_each(:ids) wanted CROSS JOIN knowledge_pages p ON p.id=wanted.value "
-            "WHERE p.workspace_id=:workspace AND p.state='current'",
-            {"ids": _json(ids), "workspace": workspace})}
+        # Eligibility never depends on a photo. Only the summary reads media.
+        fields = "p.id AS page_id"
+        joins = ""
+        if summary:
+            fields += """,substr(p.name,1,513) AS title,p.kind AS page_kind,p.topic_id AS page_topic_id,
+                         r.item_id,r.revision,i.id,i.name,i.content_type,i.size_bytes,i.sha256,i.inline"""
+            # _pin_topic admits only people. The workspace check above covers
+            # Notes in this outcome alone, even if the linked item later moves.
+            joins = f"""
+                LEFT JOIN memory_items n ON p.photo_ref IS NOT NULL AND n.id=p.notes_page_id
+                    AND n.scope_kind='workspace' AND n.scope_id=:workspace
+                LEFT JOIN memory_revisions r ON r.item_id=n.id AND r.revision=n.current_revision
+                LEFT JOIN media_intents i ON i.id=p.photo_ref AND {HERO_AVAILABLE}
+            """
+        return {row["page_id"]: row for row in db.execute(
+            f"SELECT {fields} FROM json_each(:ids) wanted CROSS JOIN knowledge_pages p ON p.id=wanted.value "
+            f"{joins} WHERE p.workspace_id=:workspace AND p.state='current'",
+            {"ids": _json(ids), "workspace": workspace, "agent": False})}
 
     def _pin_pages(self, db, actor, topic, pins):
         ids = [p["id"] for p in pins if p["kind"] == "page"]
@@ -277,7 +290,7 @@ class TopicPins:
         if not pins:
             return answer
         pages = self._pin_pages(db, actor, scope, pins)
-        wiki_pages = self._pin_wiki_pages(db, actor, scope, pins)
+        wiki_pages = self._pin_wiki_pages(db, actor, scope, pins, summary=True)
         pictures = _pictures(db, actor, pins)
         picture_ids = {mid for mid, _ in pictures}
         messages = {p["id"] for p in pins if p["kind"] in MESSAGE_KINDS}
@@ -302,8 +315,12 @@ class TopicPins:
             if kind == "wiki_page":
                 page = wiki_pages.get(mid)
                 if page is not None:
+                    photo = None
+                    if page["id"] is not None:
+                        photo = {"attachment": self._wiki_photo_attachment(page),
+                                 "source_ref": {"kind": "memory", "id": page["item_id"], "revision": page["revision"]}}
                     answer["pins"].append(dict(pin, title=page["title"][:512], title_cut=len(page["title"]) > 512,
-                                               page_kind=page["page_kind"], photo_ref=page["photo_ref"],
+                                               page_kind=page["page_kind"], photo=photo,
                                                page_topic_id=page["page_topic_id"]))
                 continue
             if kind == "page":
