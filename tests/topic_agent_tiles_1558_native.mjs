@@ -33,8 +33,11 @@ async function exercise(origin, width, look, colorScheme) {
   const labelOf = id => tile(id).locator('.topic-pin-open');
   const agents = page.locator('#topic-team-link');
   const open = async topic => {
-    if (page.url().startsWith(origin)) await page.waitForLoadState('networkidle');
-    await page.goto(origin + '/?topic=' + topic);
+    if (page.url().startsWith(origin)) {
+      if (phone) await press(page.locator('#rail-open'));
+      await press(page.locator(`#outline a[data-topic-id="${topic}"]`).first());
+      await page.waitForURL(url => url.searchParams.get('topic') === topic);
+    } else await page.goto(origin + '/?topic=' + topic);
     await page.locator('body[data-ready=true]').waitFor();
     await press(agents);
     await roster.getByRole('heading', { name: 'Agents and people' }).waitFor();
@@ -218,6 +221,34 @@ async function exercise(origin, width, look, colorScheme) {
       await press(feed);
       await roster.waitFor({ state: 'hidden' });
       await agents.and(page.locator(':focus')).waitFor();
+      const createdTopic = new URL(page.url()).searchParams.get('topic');
+      await press(agents);
+      await press(other.getByRole('button', { name: /^Other agents ·/ }));
+      await press(other.getByRole('button', { name: 'Add Builder', exact: true }));
+      const first = roster.getByRole('button', { name: /^Write the first message… to Builder/ });
+      await press(first);
+      const who = pencil.locator('#inline-who-chip');
+      await who.filter({ hasText: 'Builder' }).waitFor();
+      await press(who);
+      await press(pencil.locator('#inline-intent-row [data-intent=tell]'));
+      await press(pencil.locator('#inline-who-done'));
+      const words = `A first message from ${label}`;
+      await pencil.locator('#inline-writing-body').fill(words);
+      await pencil.locator('#inline-save-state[data-save=saved]').waitFor();
+      await press(pencil.locator('#new-message-close'));
+      await first.and(page.locator(':focus')).waitFor();
+      await press(first);
+      assert.equal(await pencil.locator('#inline-writing-body').inputValue(), words);
+      await who.filter({ hasText: /^Tell Builder/ }).waitFor();
+      await press(pencil.locator('#inline-send'));
+      await page.locator('#messages .md-p').getByText(words, { exact: true }).waitFor();
+      await roster.waitFor({ state: 'hidden' });
+      const posted = await fixture.control({ method: 'agent-day-composed', body: words });
+      assert.deepEqual(posted.map(({ topic_id, addressees, intent }) => [topic_id, addressees, intent]),
+        [[createdTopic, ['agent-a'], 'tell']]);
+      await press(agents);
+      await roster.getByRole('heading', { name: 'In this topic · 2' }).waitFor();
+      assert.equal(await first.isVisible(), false);
     }
     assert.deepEqual(result.errors, []);
     result.passed = true;
