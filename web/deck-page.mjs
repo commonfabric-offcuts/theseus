@@ -457,6 +457,9 @@ export class DeckPage {
     if (this.editing) {
       const field = this.editing.field, plain = !command && !event.shiftKey && !event.altKey;
       if (event.target !== field) return;
+      // The grid handles cell navigation. At either edge Tab belongs to
+      // browser focus, so it must never reach the card's indentation keys.
+      if (event.key === 'Tab' && !command && !event.altKey && field.inTableCell) return;
       const collapsed = field.selectionStart === field.selectionEnd, end = field.selectionEnd === field.value.length;
       if (event.key === 'Tab' && !command && !event.altKey && collapsed && (field.selectionStart === 0 || end)) {
         event.preventDefault();

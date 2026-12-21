@@ -109,7 +109,7 @@ export class RailDimming {
   }
   paint() {
     if (!this.enabled() || !this.choices.key) return;
-    const foot = this.doc.getElementById('rail')?.querySelector('.rail-foot');
+    const foot = this.doc.getElementById('settings-dialog') ?? this.doc.getElementById('rail')?.querySelector('.rail-foot');
     if (foot) {
       let group = foot.querySelector('.rail-dim');
       if (!group) {
@@ -125,7 +125,7 @@ export class RailDimming {
       const description = this.sync.key ? this.sync.status
         : this.choices.kept ? 'Dim views are kept in this browser' : 'This browser could not keep dim views; they last for this page';
       group.setAttribute('aria-description', description);
-      // In-place navigation restores listener-free footer copies (901).
+      // In-place navigation restores listener-free controls (901).
       for (const button of group.querySelectorAll('button[data-dim-set]')) {
         const choice = Number(button.dataset.dimSet);
         button.onclick = () => { this.choices.select(choice); this.paint(); };

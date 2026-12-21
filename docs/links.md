@@ -298,12 +298,12 @@ fail. A menu item that names no glyph, or one nothing draws, opens no menu.
 
 A click or tap outside a modal pop-up, on its backdrop, closes it the way its
 × and Escape do (`web/dismiss.mjs`). The Reader, Topic settings and the
-version review all close this way. For the Reader that close keeps the
+Check recovery dialog all close this way. For the Reader that close keeps the
 unsent writing, quotes and images, waits while a save is running, returns the
 focus to what opened it, and never sends; when the close is refused (an image
 still being chosen, or writing this device could not keep) the Reader stays
-open and says why. The version review closes as Keep both for now does, and
-Topic settings as its ✕ does, giving the focus back to the menu’s control. On a phone
+open and says why. Check recovery returns focus to its opener, just as Close
+does. Topic settings returns focus to the menu’s control. On a phone
 the Reader and Topic settings fill the screen, so nothing is outside them. The
 color picker, which is not modal, already closes on a press outside it.
 
