@@ -19,7 +19,7 @@ let browser;
 
 const sheet = page => page.locator('#notebook-sheet-dialog[open]');
 const windowFor = (page, id) => page.locator(`.notebook-window[data-notebook-page="${id}"]`);
-const textEditor = scope => scope.locator('textarea.notebook-text');
+const textEditor = scope => scope.locator('.notebook-text');
 const visibleCard = (scope, title) => scope.locator('.deck-title').getByText(title, { exact: true });
 const ready = page => page.locator('body[data-ready=true]').waitFor();
 
@@ -31,11 +31,13 @@ async function knowledge(page) {
 }
 
 async function openRow(page, id) {
-  const section = (await knowledge(page)).locator('.knowledge-resources [data-key="notebook"]');
+  const section = (await knowledge(page)).locator('.knowledge-resources');
   const row = section.locator(`a[data-page-id="${id}"]`);
-  await row.waitFor({ state: 'attached' });
+  await section.locator('[data-page-id]').first().waitFor();
   if (!await row.isVisible()) await section.locator('.knowledge-resource-more').click();
+  for (const open of await section.locator('[data-page-id][aria-expanded=true]').all()) await open.click();
   await row.click();
+  await section.getByRole('button', { name: 'Open page ›' }).click();
   return sheet(page);
 }
 
@@ -78,7 +80,10 @@ async function createPage(page, width, entry, actor) {
     await composer.getByRole('button', { name: 'Start page', exact: true }).click();
   } else {
     const point = entry === 'Knowledge' ? await knowledge(page) : page.locator('#outcome-references');
-    await point.getByRole('button', { name: '+ New page', exact: true }).click();
+    if (entry === 'Knowledge') {
+      await point.getByRole('button', { name: 'Add to notes, files and links', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'New page', exact: true }).click();
+    } else await point.getByRole('button', { name: '+ New page', exact: true }).click();
   }
   const draft = page.getByRole('textbox', { name: 'Page title', exact: true });
   await draft.fill(title);
@@ -88,14 +93,14 @@ async function createPage(page, width, entry, actor) {
   await scope.getByRole('button', { name: 'Edit page title: ' + title, exact: true }).waitFor();
   await expectView(scope, initialMode);
   if (!baseline) {
-    await scope.locator('textarea.notebook-text:focus').waitFor();
+    await scope.locator('.notebook-text:focus').waitFor();
     assert.equal(await textEditor(scope).evaluate(field => field.selectionStart), 0);
-    assert.equal(await scope.locator('textarea.deck-editor:visible').count(), 0);
+    assert.equal(await scope.locator('.deck-editor:visible').count(), 0);
     const writing = 'Text entered immediately after creation.';
     const saved = page.waitForResponse(response => response.url().endsWith('/api/command') &&
       response.request().postDataJSON()?.kind === 'memory.revise');
     await page.keyboard.insertText(writing);
-    assert.match(await textEditor(scope).inputValue(), /entered immediately/);
+    assert.match(await textEditor(scope).evaluate(field => field.value), /entered immediately/);
     const response = await (await saved).json();
     assert.equal(response.status, 'committed');
     const id = await scope.locator('[data-notebook-page-id]').getAttribute('data-notebook-page-id');
@@ -126,9 +131,9 @@ async function shortcutCreatesPage(page, width, actor, words, title, name) {
   await scope.getByRole('button', { name: 'Edit page title: ' + title, exact: true }).waitFor();
   await expectView(scope, initialMode);
   if (!baseline) {
-    await scope.locator('textarea.notebook-text:focus').waitFor();
+    await scope.locator('.notebook-text:focus').waitFor();
     assert.equal(await textEditor(scope).evaluate(field => field.selectionStart), '## '.length);
-    assert.equal(await scope.locator('textarea.deck-editor:visible').count(), 0);
+    assert.equal(await scope.locator('.deck-editor:visible').count(), 0);
   }
   const id = await scope.locator('[data-notebook-page-id]').getAttribute('data-notebook-page-id');
   const pageRecord = await control({ method: 'agent_view', actor, name: 'memory_current', args: { item_id: id } });
@@ -272,12 +277,12 @@ try {
     await page.goto(origin + `/?cards=${empty}&write=new`);
     await ready(page);
     await expectView(full, initialMode);
-    const firstEditor = full.locator(baseline ? 'textarea.deck-editor:focus' : 'textarea.notebook-text:focus');
+    const firstEditor = full.locator(baseline ? '.deck-editor:focus' : '.notebook-text:focus');
     await firstEditor.waitFor();
     await page.goto(origin + `/?cards=${empty}&view=cards&write=new`);
     await ready(page);
     await expectView(full, 'Cards');
-    await full.locator('textarea.deck-editor:focus').waitFor();
+    await full.locator('.deck-editor:focus').waitFor();
     report.push({ width, case: 'empty-writing-link-default-and-cards' });
     assert.deepEqual(faults, []);
     await context.close();
