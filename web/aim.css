@@ -764,6 +764,8 @@ textarea.pl-words-box{flex:1 1 30rem;width:100%;max-width:40rem;min-width:0;min-
 .message-bar button:hover,.message-bar button[aria-pressed=true]{background:var(--soft)}
 .message-bar button[aria-pressed=true]{font-weight:700}
 .message-bar button[aria-pressed=true],#thumb-source[aria-pressed=true]{box-shadow:var(--stack-cover-inset)}
+.message-bar button[data-act=pin][aria-pressed=true]{color:var(--highlight-text);background:var(--highlight-soft);box-shadow:none}
+.message-bar button[data-act=pin][aria-pressed=true] .glyph path{fill:var(--highlight)}
 .message-reactions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .45rem;margin-top:.55rem;font-size:.8rem}
 .reaction-count,.reaction-choice,.reaction-first{display:inline-flex;align-items:center;justify-content:center;gap:.25rem;padding:0 .55rem;border:1px solid color-mix(in srgb,currentColor 30%,transparent);border-radius:1rem;line-height:1.7rem;background:transparent;color:inherit;cursor:pointer;white-space:nowrap}
 .reaction-count:not(button):not([role=button]){cursor:default}
@@ -1731,7 +1733,6 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 }
 .notebook-editor-bar .message-edit-toolbar{max-width:100%}
 .notebook-editor-actions{display:flex;align-items:center;gap:.55rem;margin-inline-start:auto}
-.notebook-editor-bar .message-edit-link-error{width:100%}
 .notebook-editor-actions button{min-height:1.9rem;padding:0 .75rem;font-size:.8rem;font-weight:600;border-radius:.45rem}
 .notebook-editor-actions [data-act=done]{background:var(--accent);color:var(--on-accent);border-color:transparent}
 @media(max-width:760px),(pointer:coarse){
@@ -1916,18 +1917,21 @@ textarea.message-edit-field:focus-visible{outline:none}
   color:var(--on-accent);background:var(--accent)
 }
 .message-edit-link:not([hidden]){position:absolute;inset:0;display:flex;align-items:center;gap:.35rem}
-.message-edit-in-card .message-edit-link :is(input,button){
+.message-edit-in-card .message-edit-link :is(input,button),
+.notebook-editor-bar .message-edit-link input{
   box-sizing:border-box;height:min(100%,44px);min-height:0;padding-block:0
 }
 .message-edit-link-field{
   --link-alert:color-mix(in srgb,var(--alert) 60%,var(--ink));
   position:relative;flex:1;min-width:0;height:min(100%,44px)
 }
-.message-edit-in-card .message-edit-link-field input{
+.notebook-editor-bar .message-edit-link-field{display:flex}
+.notebook-editor-bar .message-edit-link-field input{flex:1 1 0;min-width:0}
+:is(.message-edit-in-card,.notebook-editor-bar) .message-edit-link-field input{
   display:block;width:100%;height:100%;padding-inline:.35rem;font-size:max(16px,1em);
   background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:.4rem
 }
-.message-edit-in-card .message-edit-link-field input[aria-invalid=true]{
+:is(.message-edit-in-card,.notebook-editor-bar) .message-edit-link-field input[aria-invalid=true]{
   padding-block-end:1.05rem;border-color:var(--link-alert);outline:1px solid var(--link-alert)
 }
 .message-edit-link-error:empty,
