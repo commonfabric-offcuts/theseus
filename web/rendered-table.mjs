@@ -269,6 +269,7 @@ export function renderedTables(field, locked, signal) {
     draw, move, caret,
     offsets: () => grids.map(grid => grid.port.scrollLeft),
     select: range => mark(locate(range)),
+    containsCell: range => Boolean(locate(range)),
     touches: ({start, end}) => grids.some(grid => start <= grid.end && end >= grid.start),
     canCreate: ({start, end}) => !grids.some(grid => start === end
       ? start >= grid.start && start <= grid.end

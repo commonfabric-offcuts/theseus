@@ -359,6 +359,7 @@ export function renderedInput(field, {body = '', caret, normalizePaste, cardTitl
     setSelectionRange: {value: setSelectionRange},
     setReadOnlyCheck: {value: check => { surfaceReadOnly = check; }},
     composing: {get: () => Boolean(composing)},
+    inTableCell: {get: () => tables.containsCell(read() ?? saved)},
     clearHistory: {value: () => history.clear()},
     canUndo: {get: () => history.position > 0},
     canRedo: {get: () => history.position < history.entries.length},

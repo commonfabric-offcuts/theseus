@@ -18,7 +18,7 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit, errors } = fixtureControl(fixture);
 const notes = [
   'Toolbar goes here.', 'Header goes here.', 'Clipboard goes here.',
-  '- Continue this list', 'Plain paste goes here.', 'Keep these final words.',
+  '- Parent item\n- Continue this list', 'Plain paste goes here.', 'Keep these final words.',
 ].join('\n\n');
 const header = '| State | ETA |';
 const clip = 'Name\tGroup\tTime\r\nA|B\tBlue\tNine\r\nC\tRed\t\r\n';
@@ -108,8 +108,8 @@ try {
         }, text);
         const grids = field.locator('.edit-grid');
         const models = body => parseBlocks(body).filter(block => block.kind === 'table').map(block => parseTable(body, block));
-        const active = async index => {
-          const grid = grids.nth(index), cell = grid.locator('tr').first().locator('td,th').first();
+        const active = async (index, row = 0, column = 0) => {
+          const grid = grids.nth(index), cell = grid.locator('tr').nth(row).locator('td,th').nth(column);
           await page.waitForFunction(el => el.hasAttribute('data-editing') &&
             el.contains(document.getSelection().focusNode) && getComputedStyle(el).outlineStyle === 'solid',
           await cell.elementHandle());
@@ -138,6 +138,11 @@ try {
         await keys.press('Enter');
         assert.equal(await value(), initial.replace('Continue this list', 'Continue this list\n- '));
         await undo();
+        assert.equal(await value(), initial);
+        await select('Continue this list');
+        await keys.press('Tab');
+        assert.equal(await value(), initial.replace('- Continue this list', '  - Continue this list'));
+        await keys.press('Shift+Tab');
         assert.equal(await value(), initial);
         await select('Plain paste goes here.', true);
         assert.ok(await paste('Use ordinary words.\nKeep both lines.'));
@@ -185,12 +190,31 @@ try {
           const final = await value();
           assert.equal(models(final).length, 3);
           assert.ok(final.includes('Keep these final words.'));
+          await select('Name');
+          await active(2);
+          for (let i = 0; i < 8; i++) await keys.press('Tab');
+          await active(2, 2, 2);
+          await keys.press('Tab');
+          assert.equal(await value(), final, 'Tab from the last cell keeps the source');
+          assert.equal(await field.evaluate(el => el === document.activeElement), false,
+            'Tab from the last cell leaves the editor');
+          await select('Name');
+          await active(2);
+          await keys.press('Shift+Tab');
+          assert.equal(await value(), final, 'Shift+Tab from the first cell keeps the source');
+          assert.equal(await field.evaluate(el => el === document.activeElement), false,
+            'Shift+Tab from the first cell leaves the editor');
+          await undo();
+          assert.equal(models(await value()).length, 2, 'Undo still reaches table creation');
+          await press(button('Redo'));
+          assert.equal(await value(), final, 'Redo restores the same table');
           await keys.press('Meta+Enter');
           const expected = surface === 'card' ? '## Shipping notes\n\n' + final.slice('Shipping notes\n'.length).trimStart() + '\n' : final;
           for (let n = 0; n < 80 && await source() !== expected; n++) await delay(100);
           assert.equal(await source(), expected);
           assert.deepEqual(problems, []);
           console.log(key, 'all three creation paths, focus, Undo, and Core readback passed');
+          console.log(key, 'both table-edge Tab directions and list indentation passed');
         }
       } catch (error) {
         await page.screenshot({ path: join(output, key + '-failure.png') });
