@@ -162,6 +162,13 @@ export function toggleMark(body, selection, kind, address = '') {
   if (kind === 'link') {
     address = address.trim();
     if (!address || /[\s<>\\]/.test(address)) return null;
+    const host = address.split(/[/?#]/, 1)[0].replace(/:\d{1,5}$/, '');
+    const labels = host.split('.');
+    const suffix = labels.at(-1).normalize('NFC');
+    if (labels.length > 1 && /^(?:\p{L}{2,}|xn--[a-z\d-]{2,})$/iu.test(suffix) &&
+        labels.every(label => /^[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]*[\p{L}\p{M}\p{N}])?$/u.test(label))) {
+      address = 'https://' + address;
+    }
     return wrap('[', '](' + address + ')');
   }
   if (kind === 'code') {

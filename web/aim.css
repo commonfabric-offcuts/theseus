@@ -1906,9 +1906,24 @@ textarea.message-edit-field:focus-visible{outline:none}
 .message-edit-in-card .message-edit-link :is(input,button){
   box-sizing:border-box;height:min(100%,44px);min-height:0;padding-block:0
 }
-.message-edit-link input{flex:1;min-width:0;padding-inline:.35rem;font-size:max(16px,1em);background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:.4rem}
-.message-edit-link-error:empty,.message-edit-link-error:not(:empty)+.message-edit-status{display:none}
-.message-edit-link-error{color:var(--ink)}
+.message-edit-link-field{
+  --link-alert:color-mix(in srgb,var(--alert) 60%,var(--ink));
+  position:relative;flex:1;min-width:0;height:min(100%,44px)
+}
+.message-edit-in-card .message-edit-link-field input{
+  display:block;width:100%;height:100%;padding-inline:.35rem;font-size:max(16px,1em);
+  background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:.4rem
+}
+.message-edit-in-card .message-edit-link-field input[aria-invalid=true]{
+  padding-block-end:1.05rem;border-color:var(--link-alert);outline:1px solid var(--link-alert)
+}
+.message-edit-link-error:empty,
+.message-edit-in-card:has(.message-edit-link input[aria-invalid=true]) .message-edit-status{display:none}
+.message-edit-link-error{
+  position:absolute;inset-inline:.35rem;inset-block-end:.15rem;pointer-events:none;
+  color:var(--link-alert);font-size:.75rem;font-weight:650;line-height:1.1;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
 .message-edit-tools .stack-tool:disabled{opacity:.38;cursor:default;background:transparent}
 .message-edit-body>.reply-echo-marker{
   position:absolute;left:var(--edit-marker-x);top:var(--edit-marker-y);z-index:1;margin:0

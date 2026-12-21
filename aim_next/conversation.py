@@ -748,7 +748,8 @@ class Conversation:
         # It is neither authored prose nor a take on the Conversation item.
         if run_notice and not (internal_notice and record_only and addressed_only and parent is not None):
             raise ValueError("A cover Run notice must be a generated, addressed-only reply")
-        basis = None if health_recovery or run_notice else reply_passages.validate(self, db, writer, snapshot)
+        basis = None if health_recovery or run_notice else reply_passages.validate(
+            self, db, writer, snapshot, decision_reply=decision_reply)
         intent = self._intent(db, actor, snapshot)
         ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
             snapshot["body"], snapshot["attachments"]) is None
