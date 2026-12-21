@@ -1152,6 +1152,11 @@ export class OutlineRail {
     for (const shown of this.single.open) {
       if (!previous.has(shown)) this.loadOpened(this.outcomes.get(shown));
     }
+    if (mode !== 'only') return;
+    ++this.badgeChoice;
+    const outcome = this.outcomes.get(id);
+    // The shell closes the drawer only when the writing guard allows the move.
+    if (!this.onOutcomePage(outcome)) return this.open(this.conversationTarget(outcome), outcome.item.title);
   }
   // Opens or folds one outcome, from its disclosure or the existing keys.
   setOpen(outcome, open, { load = true } = {}) {
@@ -2263,8 +2268,8 @@ export class OutlineRail {
       outcome.li.toggleAttribute('data-waiting', showActivity ? waitingIn(item) > 0 : unfollowed && count(item.uncovered_waiting) > 0);
       if (outcome.topics.hidden !== !open) outcome.topics.hidden = !open;
       outcome.disclosure.setAttribute('aria-expanded', String(open));
-      outcome.disclosure.disabled = Boolean(this.single);
-      outcome.disclosure.setAttribute('aria-label', this.single ? `Topics in ${item.title}` : `${open ? 'Fold' : 'Open'} topics in ${item.title}`);
+      outcome.disclosure.hidden = Boolean(this.single);
+      outcome.disclosure.setAttribute('aria-label', `${open ? 'Fold' : 'Open'} topics in ${item.title}`);
       // The same outline owner keeps these rows between topic and outcome pages.
       if (outcome.own.hidden) outcome.own.hidden = false;
       const topicLabel = `Topics in ${item.title}`;

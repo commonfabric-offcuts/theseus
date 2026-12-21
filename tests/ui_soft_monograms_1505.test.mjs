@@ -35,14 +35,14 @@ function fixture(storage = null) {
   host.append(list);
   host.style = { removeProperty() {} };
   const items = [{ id: 'a', title: 'School garden' }, { id: 'b', title: 'Blue sky' }, { id: 'c', title: 'Long ' + 'x'.repeat(295) }];
-  const outcomes = new Map(items.map(({ id }) => [id, { id, li: doc.createElement('li'),
-    topics: Object.assign(doc.createElement('div'), { id: 'topics-' + id }) }]));
+  const outcomes = new Map(items.map(item => [item.id, { id: item.id, item, li: doc.createElement('li'),
+    topics: Object.assign(doc.createElement('div'), { id: 'topics-' + item.id }) }]));
   outcomes.get('b').li.dataset.color = 'blue';
   const outline = Object.assign(Object.create(OutlineRail.prototype), {
     doc, list, host, outcomes, storage, bootstrap: { instance_id: 'i', actor: 'tony' }, handles: { workspaceId: 'a' }, opened: new Opened(), filter: null,
     setFilter(filter) { this.filter = filter; this.paint(); },
     paint() { this.single.prepare(items); this.single.paint(items); },
-    loadTopics() {}, refreshFolders() {},
+    open() {}, loadTopics() {}, refreshFolders() {},
   });
   outline.opened.set('a', true);
   outline.opened.set('c', true);

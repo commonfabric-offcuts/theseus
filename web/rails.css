@@ -994,7 +994,10 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   -webkit-mask-image:linear-gradient(transparent,#000 .5rem);mask-image:linear-gradient(transparent,#000 .5rem)
 }
 #outline[data-single] .ol-title{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#outline[data-single] .ol-disclosure:disabled{cursor:default;background:transparent;color:var(--muted);opacity:1}
+/* The strip replaces the outcome disclosure. Keep the name and waiting
+   line in column two and bring the topic tree in by the same amount. */
+#outline[data-single] .ol-outcome[data-open]>.ol-row{grid-template-columns:0 minmax(0,max-content) auto minmax(0,1fr) auto auto}
+#outline[data-single] .ol-outcome[data-open]>.ol-topics{margin-left:0}
 #outline[data-single]>.ol-strip{
   grid-column:1;width:var(--ol-strip-width);height:var(--ol-screen);margin-left:-.2rem;
   display:flex;flex-direction:column;align-items:center;gap:.7rem;padding:.45rem 0;

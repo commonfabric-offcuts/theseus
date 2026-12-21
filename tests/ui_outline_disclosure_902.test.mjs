@@ -909,6 +909,43 @@ test('1005 topic pages and outcome homes consume one persistent rail; clearing c
  await f.arrive('w2');assert.equal(f.outcome('w1').rail,rail);assert.deepEqual(outcome.parts.host.children,nodes);
 });
 
+test('1538 plain monogram presses use the name destination, even from a topic in the selected outcome', async t => {
+  const f = await fixture(t, { phone: true, monograms: { on: true },
+    outcomes: [item('w1', { conversation_id: 'home' }), item('w2')] });
+  const { outline, moves } = f;
+  const first = outline.single.tiles.get('w1'), legacy = outline.single.tiles.get('w2');
+  await f.arrive('w1', 'topic');
+  for (const detail of [1, 0]) {
+    f.click(first, { detail });
+    assert.deepEqual(moves.pop(), [{ kind: 'topic', id: 'home' }, 'Outcome w1']);
+  }
+  outline.handles.route.id = 'home';
+  f.click(legacy, { metaKey: true });
+  assert.deepEqual([...outline.single.open], ['w1', 'w2']);
+  f.click(first);
+  assert.deepEqual([...outline.single.open], ['w1']);
+  f.click(legacy, { shiftKey: true });
+  f.key(legacy, ' ');
+  assert.deepEqual(moves, [], 'already there, range and toggle only affect the list');
+  f.click(legacy);
+  assert.deepEqual(moves, [[{ kind: 'workspace', id: 'w2' }, 'Outcome w2']]);
+  assert.deepEqual([...outline.single.open], ['w2']);
+});
+
+test('1538 single and stacked trees hide outcome disclosures until the strip is turned off', async t => {
+  const f = await fixture(t, { monograms: { on: true } });
+  assert.equal(f.outcome('w1').disclosure.hidden, true);
+  f.outline.pressMonogram('w2', 'toggle');
+  assert.equal(f.outline.list.hasAttribute('data-stacked'), true);
+  for (const id of ['w1', 'w2']) assert.equal(f.outcome(id).disclosure.hidden, true);
+  f.doc.documentElement.dataset.oneOutcome = '';
+  f.outline.paint();
+  for (const id of ['w1', 'w2']) {
+    assert.equal(f.outcome(id).disclosure.hidden, false);
+    assert.equal(f.outcome(id).disclosure.disabled, false);
+  }
+});
+
 test('1505 clearing an empty New filter keeps the selected tree, scroll memory and range anchor', async t => {
   const f = await fixture(t, { outcomes: ['w1', 'w2', 'w3'].map(id => item(id, { unread: 0 })) });
   const { doc, outline, storage } = f;
