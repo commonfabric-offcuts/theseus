@@ -34,6 +34,7 @@
   <link rel="stylesheet" href="/wheelhouse.css">
   <link rel="stylesheet" href="/moved-dossiers.css">
   <link rel="stylesheet" href="/card-design-picker.css">
+  <link rel="stylesheet" href="/settings.css">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -46,7 +47,6 @@
       <div class="brand">
         <a class="wordmark" href="/" aria-label="Theseus Outcomes">Theseus<span class="presence-dot" aria-hidden="true"></span></a>
         <button id="rail-close" type="button" aria-label="Close">✕</button>
-        <button id="notify" type="button" hidden>Turn on notifications</button>
       </div>
       <div id="page-notices" class="page-notices">
       <div id="app-status" class="notice" role="status" hidden></div>
@@ -85,71 +85,9 @@
       </section>
       <div class="rail-foot">
         <span id="instance-label">Opening your workspace…</span>
-        <a id="health-link" class="health-link" href="?health">Health · checking</a>
-        <details class="rail-prefs">
-          <summary><span>Prefs</span><span class="prefs-summary"></span></summary>
-          <section class="prefs-group">
-            <h3>Layout</h3>
-            <div class="pref-row" data-pref="density">
-              <strong>Density</strong>
-              <span id="pref-density">How tightly the left rail lists your outcomes and topics.</span>
-            </div>
-            <div class="pref-row" data-pref="dim">
-              <strong>Dim view</strong>
-              <span id="pref-dim">Hides the topics you dimmed with ⌥-click. 0 shows everything; 1 and 2 are your saved views.</span>
-            </div>
-          </section>
-          <section class="prefs-group">
-            <h3>Colors</h3>
-            <div class="pref-row" data-pref="look">
-              <strong>Look</strong>
-              <span id="pref-look">The overall colors: dark rails around a lit middle, all paper, or all black.</span>
-            </div>
-            <div class="pref-row" data-pref="bench">
-              <strong>Middle colour</strong>
-              <span id="pref-bench">The tint behind the conversation.</span>
-            </div>
-            <div class="pref-row" data-pref="agentColors">
-              <strong>Agent colors</strong>
-              <span id="pref-agentColors">Deep, even agent tints, or lighter and brighter ones.</span>
-            </div>
-            <div class="pref-row" data-pref="agentPills">
-              <strong>Agent names</strong>
-              <span id="pref-agentPills">Show agent names in their own colors, or in grey.</span>
-            </div>
-            <div class="pref-row" data-pref="agentCards">
-              <strong>Agent cards and folders</strong>
-              <span id="pref-agentCards">Color agent cards and folders, or keep them grey.</span>
-            </div>
-            <div class="pref-row" data-pref="highlight">
-              <strong>Highlight</strong>
-              <span id="pref-highlight">The color that marks what is new or waiting for you.</span>
-            </div>
-          </section>
-          <section class="prefs-group">
-            <h3>Reading</h3>
-            <div class="pref-row" data-pref="type">
-              <strong>Type</strong>
-              <span id="pref-type">The typeface for words: the Mac's own, monospace, or a reading serif.</span>
-            </div>
-            <div class="pref-row" data-pref="paragraphs">
-              <strong>Paragraphs</strong>
-              <span id="pref-paragraphs">Read messages as written, or with long paragraphs broken up.</span>
-            </div>
-            <div class="pref-row" data-pref="pointerLight">
-              <strong>Passage lighting</strong>
-              <span id="pref-pointerLight">Lights the paragraph under your pointer, and how strongly.</span>
-            </div>
-          </section>
-          <section class="prefs-group">
-            <h3>Gestures</h3>
-            <div class="pref-row" data-pref="foldOnSwipe">
-              <strong>Fold on swipe</strong>
-              <span id="pref-foldOnSwipe">On: swipe a message to fold it, and swipe a dossier's name to move it. Off: swipe anywhere to move the dossier.</span>
-            </div>
-          </section>
-          <div class="prefs-footer"><span>Kept on this device</span><button type="button">Reset to defaults</button></div>
-        </details>
+        <button type="button" id="settings-open" aria-haspopup="dialog" aria-controls="settings-dialog">
+          <span aria-hidden="true">⚙</span> Settings <kbd aria-hidden="true"></kbd>
+        </button>
       </div>
     </nav>
     <div id="rail-backdrop" class="rail-backdrop" aria-hidden="true" hidden></div>
@@ -395,12 +333,115 @@
     </div>
   </dialog>
   <dialog id="version-review" aria-labelledby="review-title">
-    <header><h2 id="review-title" tabindex="-1">Review versions</h2><button id="review-close" type="button" aria-label="Close comparison">✕</button></header>
+    <header><h2 id="review-title" tabindex="-1">Check recovery</h2><button id="review-close" type="button" aria-label="Close recovery">✕</button></header>
     <div id="review-status" class="notice" role="status" hidden></div>
     <div id="review-content"></div>
-    <footer><button id="review-keep" type="button">Keep both for now</button><button id="review-retry" type="button">Retry</button><button id="review-save" class="primary" type="button" hidden>Save my current writing here</button></footer>
+    <footer><button id="review-keep" type="button">Close</button><button id="review-retry" type="button">Retry</button><button id="review-save" class="primary" type="button" hidden>Save my current writing here</button></footer>
   </dialog>
   <datalist id="directory-names"></datalist>
   <datalist id="addressable-names"></datalist>
+  <dialog id="settings-dialog" aria-label="Settings">
+    <div class="settings-sidebar">
+      <div class="settings-heading"><h2>Settings</h2><button type="button" class="settings-close" aria-label="Close Settings">×</button></div>
+      <label class="settings-search">
+        <span aria-hidden="true"></span>
+        <input type="search" placeholder="Search" aria-label="Search settings" autocomplete="off">
+      </label>
+      <nav aria-label="Settings sections">
+        <h3>This device</h3>
+        <button type="button" data-section="Appearance"><span aria-hidden="true">◐</span>Appearance</button>
+        <button type="button" data-section="Reading"><span aria-hidden="true">¶</span>Reading</button>
+        <button type="button" data-section="Side rail"><span aria-hidden="true">▤</span>Side rail</button>
+        <button type="button" data-section="Gestures"><span aria-hidden="true">↔</span>Gestures</button>
+        <button type="button" data-section="Notifications"><span aria-hidden="true">◔</span>Notifications</button>
+        <h3>This Theseus</h3>
+        <a id="settings-people" hidden><span aria-hidden="true">☺</span>People</a>
+        <a id="health-link" class="health-link" href="?health">Health · checking</a>
+      </nav>
+      <div class="prefs-footer">Kept on this device: Appearance, Reading, Side rail, Gestures.
+        <button type="button">Reset to defaults</button>
+      </div>
+    </div>
+    <div class="settings-pane">
+      <div class="settings-heading">
+        <button type="button" class="settings-back">‹ Settings</button>
+        <h2 tabindex="-1"></h2>
+        <button type="button" class="settings-close" aria-label="Close Settings">×</button>
+      </div>
+      <div class="settings-scroll">
+        <section class="prefs-group" aria-label="Appearance" hidden>
+          <div class="pref-row" data-pref="look">
+            <strong>Look</strong>
+            <span id="pref-look">The overall colors: dark rails around a lit middle, all paper, or all black.</span>
+          </div>
+          <div class="pref-row" data-pref="bench">
+            <strong>Middle colour</strong>
+            <span id="pref-bench">The tint behind the conversation.</span>
+          </div>
+          <div class="pref-row" data-pref="highlight">
+            <strong>Highlight</strong>
+            <span id="pref-highlight">The color that marks what is new or waiting for you.</span>
+          </div>
+          <div class="pref-row" data-pref="agentColors">
+            <strong>Agent colors</strong>
+            <span id="pref-agentColors">Deep, even agent tints, or lighter and brighter ones.</span>
+          </div>
+          <div class="pref-row" data-pref="agentPills">
+            <strong>Agent names</strong>
+            <span id="pref-agentPills">Show agent names in their own colors, or in grey.</span>
+          </div>
+          <div class="pref-row" data-pref="agentCards">
+            <strong>Agent cards and folders</strong>
+            <span id="pref-agentCards">Color agent cards and folders, or keep them grey.</span>
+          </div>
+        </section>
+        <section class="prefs-group" aria-label="Reading" hidden>
+          <div class="pref-row" data-pref="type">
+            <strong>Type</strong>
+            <span id="pref-type">The typeface for words: the Mac's own, monospace, or a reading serif.</span>
+          </div>
+          <div class="pref-row" data-pref="paragraphs">
+            <strong>Paragraphs</strong>
+            <span id="pref-paragraphs">Read messages as written, or with long paragraphs broken up.</span>
+          </div>
+          <div class="pref-row" data-pref="pointerLight">
+            <strong>Passage lighting</strong>
+            <span id="pref-pointerLight">Lights the paragraph under your pointer, and how strongly.</span>
+          </div>
+        </section>
+        <section class="prefs-group" aria-label="Side rail" hidden>
+          <div class="pref-row" data-pref="density">
+            <strong>Density</strong>
+            <span id="pref-density">How tightly the left rail lists your outcomes and topics.</span>
+          </div>
+          <div class="pref-row" data-pref="oneOutcome">
+            <strong>One outcome at a time</strong>
+            <span id="pref-oneOutcome">Press initials to switch. ⌘-click or hold to toggle, ⇧-click to add a range.</span>
+          </div>
+          <div class="pref-row" data-pref="dim">
+            <strong>Dim view</strong>
+            <span id="pref-dim">Hides the topics you dimmed with ⌥-click. 0 shows everything; 1 and 2 are your saved views.</span>
+          </div>
+        </section>
+        <section class="prefs-group" aria-label="Gestures" hidden>
+          <div class="pref-row" data-pref="foldOnSwipe">
+            <strong>Fold on swipe</strong>
+            <span id="pref-foldOnSwipe">On: swipe a message to fold it, and swipe a dossier's name to move it. Off: swipe anywhere to move the dossier.</span>
+          </div>
+        </section>
+        <section class="prefs-group" aria-label="Notifications" hidden>
+          <div class="pref-row" data-pref="notifications">
+            <strong>Notifications</strong>
+            <span id="pref-notifications"></span>
+            <span class="notification-choice">
+              <b role="status"></b>
+              <button id="notify" type="button" hidden>Turn on notifications</button>
+            </span>
+          </div>
+        </section>
+        <div class="settings-results" aria-live="polite" hidden></div>
+      </div>
+    </div>
+  </dialog>
 </body>
 </html>

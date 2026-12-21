@@ -904,9 +904,10 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 }
 
 /* A box that scrolls sideways fades at each edge with more beyond it (message-format.mjs sets the classes on scroll and resize). The mask takes away the box's own pixels, so the fade sits over whatever fill the card has. */
-.md-scrolls.md-more-right{-webkit-mask-image:linear-gradient(to left,transparent,#000 1.75rem);mask-image:linear-gradient(to left,transparent,#000 1.75rem)}
-.md-scrolls.md-more-left{-webkit-mask-image:linear-gradient(to right,transparent,#000 1.75rem);mask-image:linear-gradient(to right,transparent,#000 1.75rem)}
-.md-scrolls.md-more-left.md-more-right{-webkit-mask-image:linear-gradient(to right,transparent,#000 1.75rem,#000 calc(100% - 1.75rem),transparent);mask-image:linear-gradient(to right,transparent,#000 1.75rem,#000 calc(100% - 1.75rem),transparent)}
+.md-scrolls{--md-edge-fade:1.75rem}
+.md-scrolls.md-more-right{-webkit-mask-image:linear-gradient(to left,transparent,#000 var(--md-edge-fade));mask-image:linear-gradient(to left,transparent,#000 var(--md-edge-fade))}
+.md-scrolls.md-more-left{-webkit-mask-image:linear-gradient(to right,transparent,#000 var(--md-edge-fade));mask-image:linear-gradient(to right,transparent,#000 var(--md-edge-fade))}
+.md-scrolls.md-more-left.md-more-right{-webkit-mask-image:linear-gradient(to right,transparent,#000 var(--md-edge-fade),#000 calc(100% - var(--md-edge-fade)),transparent);mask-image:linear-gradient(to right,transparent,#000 var(--md-edge-fade),#000 calc(100% - var(--md-edge-fade)),transparent)}
 .reading-pane article .md-block{margin:.3em 0 .6em}
 .reading-pane article .md-quote>.md-block{margin:0}
 .reading-pane article .md-quote>.md-block+.md-block{margin-top:.35rem}
@@ -1699,6 +1700,31 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .notebook-draft-note{min-height:2.75rem;padding:0 .8rem;border-radius:.5rem}
 .draft-mark{border-radius:999px;margin-left:.4rem;padding:0 .4rem;font-size:.72rem;line-height:1.35;vertical-align:.08em}
 .notebook-text-panel{min-width:0}.notebook-text{width:100%;min-height:55dvh;resize:vertical;font:inherit;line-height:1.6}
+.notebook-rendered{
+  width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere;color:inherit;
+  -webkit-user-select:text;user-select:text;caret-color:var(--accent)
+}
+.notebook-rendered[contenteditable=true]{cursor:text}
+.notebook-rendered>.md-block~.md-block{text-indent:0}
+.notebook-text.notebook-rendered{
+  border:1px solid var(--line);border-radius:.6rem;padding:1rem;background:var(--panel);
+  min-height:clamp(11rem,30dvh,21rem);max-height:60dvh;overflow:auto;scrollbar-gutter:stable;resize:none
+}
+.notebook-text.notebook-rendered:focus{outline:2px solid var(--accent);outline-offset:2px}
+.notebook-text-panel{flex-direction:column}
+.notebook-editor-bar:not([hidden]){
+  grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;
+  padding-block:.6rem .15rem;min-width:0;max-width:100%
+}
+.notebook-editor-bar .message-edit-toolbar{max-width:100%}
+.notebook-editor-actions{display:flex;align-items:center;gap:.55rem;margin-inline-start:auto}
+.notebook-editor-bar .message-edit-link-error{width:100%}
+.notebook-editor-actions button{min-height:1.9rem;padding:0 .75rem;font-size:.8rem;font-weight:600;border-radius:.45rem}
+.notebook-editor-actions [data-act=done]{background:var(--accent);color:var(--on-accent);border-color:transparent}
+@media(max-width:760px),(pointer:coarse){
+  .notebook-editor-actions .message-edit-shortcut{display:none}
+  .notebook-editor-actions button,.notebook-editor-bar .message-edit-link button{min-height:44px}
+}
 .notebook-conflict{padding:1rem;border:1px solid var(--accent);border-radius:.8rem}
 .notebook-conflict h2{font-size:1rem}.notebook-conflict button{margin:.5rem .5rem 0 0}
 .notebook-latest{white-space:pre-wrap;overflow-wrap:anywhere;max-height:18rem;overflow:auto;font:inherit;padding:.75rem;background:var(--soft)}
@@ -1756,7 +1782,7 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
 .notebook-sheet-page>*{flex:none}
 .notebook-sheet-page>.deck-bar{padding:.55rem 0 .35rem}
 .notebook-sheet-page>.notebook-text-panel:not([hidden]){flex:1 1 auto;display:flex;min-height:10rem;padding-top:.75rem}
-.notebook-sheet-page .notebook-text{flex:1;min-height:0;height:auto;resize:none}
+.notebook-sheet-page .notebook-text{flex:1;min-height:0;height:auto;max-height:none;resize:none}
 .notebook-sheet-page>.notebook-images:has(.notebook-image-rows:empty){display:none}
 /* Docked Cards have their own black ground in Bookends. */
 .notebook-docked .notebook-sheet-page:has(>.deck-cards:not([hidden])){--paper:#000;--panel:#111;--ink:#fff;--muted:#b8c4c0;--line:#64756e;--accent:#86d4b7;--soft:#253c33;background:var(--paper);color:var(--ink)}
@@ -1771,7 +1797,7 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
      Only these minima win the cascade; the controls keep their own layout. */
   .notebook-sheet :is(button,input,textarea,select,a[href],summary,[role=button],[role=link],[tabindex]){min-width:2.75rem!important;min-height:2.75rem!important}
   /* Keep the larger minima already owned by writing and image controls. */
-  .notebook-sheet textarea.deck-editor{min-height:max(2.75rem,var(--kept,0px))!important}
+  .notebook-sheet .deck-editor{min-height:max(2.75rem,var(--kept,0px))!important}
   .notebook-sheet textarea.deck-ask-field{min-height:5rem!important}
   .notebook-sheet .deck-image>.image-thumb{min-width:3rem!important;min-height:3rem!important}
   @media(pointer:coarse){.notebook-sheet button.image-option{min-height:3rem!important}}
@@ -1816,6 +1842,34 @@ textarea.message-edit-field:focus-visible{outline:none}
   white-space:normal;caret-color:var(--accent);cursor:text;-webkit-user-select:text;user-select:text
 }
 .message-edit-body>.message-edit-field>.md-block~.md-block{text-indent:0}
+:is(.message-edit-field,.notebook-rendered)>.edit-grid{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.25rem;align-items:center;
+  width:100%;white-space:normal
+}
+/* Let the gradient reach into a clipped column even when its last
+   few characters are followed by an empty stretch of cell padding. */
+.edit-grid>.md-table-wrap{width:100%;min-width:0;margin:0;--md-edge-fade:min(56px,16%)}
+.edit-grid .md-table{width:max-content;min-width:100%;table-layout:auto}
+.edit-grid .md-table :is(th,td){min-width:5.5rem;padding:.4rem .65rem}
+.edit-grid .md-cell{display:inline-block;width:max-content;max-width:min(14rem,48vw);white-space:pre-wrap;overflow-wrap:anywhere}
+.edit-grid [data-editing]{outline:2px solid var(--accent);outline-offset:-2px}
+.edit-grid>button{
+  display:grid;place-items:center;width:2rem;height:2rem;padding:0;cursor:pointer;
+  background:none;border:0;color:inherit;font-size:1.15rem;line-height:1
+}
+.edit-grid>button::before{
+  content:'+';display:grid;place-items:center;width:1.6rem;height:1.6rem;
+  border:1px dashed var(--line);border-radius:.4rem
+}
+.edit-grid>button:is(:hover,:focus-visible)::before{border-color:var(--accent);background:var(--soft)}
+.edit-add-column{grid-area:1/2}
+.edit-add-row{grid-area:2/1;justify-self:center}
+.edit-grid-hint{
+  grid-column:1/-1;justify-self:start;padding:.25rem .6rem;border-radius:.8rem;
+  background:var(--soft);font-size:.8rem;line-height:1.4;-webkit-user-select:none;user-select:none
+}
+@media(max-width:760px){.edit-grid>button{width:44px;height:44px}}
+[contenteditable=false]>.edit-grid>:is(button,.edit-grid-hint){visibility:hidden}
 /* A selected named link paints its own highlight. WebKit also paints
    the text immediately before the noneditable link with ::selection. */
 #card-edit-field:has(.edit-link-selected) ::selection{background:transparent;color:inherit}
@@ -1828,12 +1882,22 @@ textarea.message-edit-field:focus-visible{outline:none}
   display:flex;flex-wrap:wrap;align-items:center;align-self:flex-start;gap:.2rem;max-width:100%;
   padding:.25rem;border:1px solid var(--line);border-radius:.55rem;background:var(--panel);color:var(--ink)
 }
+.message-edit-text-tools,.message-edit-tool-group{display:flex;align-items:center;gap:.2rem}
+.message-edit-text-tools{flex-wrap:wrap;max-width:100%}
 .message-edit-tools .stack-tool{color:inherit}
+.message-edit-block-mark{font:650 .95rem/1 ui-sans-serif,system-ui,sans-serif}
+:is(.message-edit-field,.notebook-rendered) .md-task-toggle{
+  align-self:start;display:grid;place-items:center;padding:0;border:0;border-radius:.3rem;
+  min-block-size:0;block-size:1lh;
+  background:transparent;color:inherit;font:inherit;cursor:pointer
+}
+:is(.message-edit-field,.notebook-rendered) .md-task-toggle:hover{background:var(--soft)}
+:is(.message-edit-field,.notebook-rendered) .md-task-toggle:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+:is(.message-edit-field,.notebook-rendered) .md-task-toggle:disabled{cursor:default}
 .message-edit-tools [data-act=em]{font-style:italic}
 .message-edit-tools [data-act=code]{font-size:.88rem}
-.message-edit-tools [data-act=link]{border-inline-start:1px solid var(--line)}
+.message-edit-tools :is([data-act=link],[data-act=undo],[data-act=bullet]){border-inline-start:1px solid var(--line)}
 .message-edit-tools [data-act=redo] svg{transform:scaleX(-1)}
-.message-edit-tools [data-act=undo]:not(:first-child){border-inline-start:1px solid var(--line)}
 .message-edit-tools .stack-tool:not(:disabled):hover{background:var(--soft)}
 .message-edit-tools .stack-tool[aria-pressed=true],.message-edit-tools .stack-tool[aria-pressed=true]:hover{
   color:var(--on-accent);background:var(--accent)
@@ -1842,9 +1906,24 @@ textarea.message-edit-field:focus-visible{outline:none}
 .message-edit-in-card .message-edit-link :is(input,button){
   box-sizing:border-box;height:min(100%,44px);min-height:0;padding-block:0
 }
-.message-edit-link input{flex:1;min-width:0;padding-inline:.35rem;font-size:max(16px,1em);background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:.4rem}
-.message-edit-link-error:empty,.message-edit-link-error:not(:empty)+.message-edit-status{display:none}
-.message-edit-link-error{color:var(--ink)}
+.message-edit-link-field{
+  --link-alert:color-mix(in srgb,var(--alert) 60%,var(--ink));
+  position:relative;flex:1;min-width:0;height:min(100%,44px)
+}
+.message-edit-in-card .message-edit-link-field input{
+  display:block;width:100%;height:100%;padding-inline:.35rem;font-size:max(16px,1em);
+  background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:.4rem
+}
+.message-edit-in-card .message-edit-link-field input[aria-invalid=true]{
+  padding-block-end:1.05rem;border-color:var(--link-alert);outline:1px solid var(--link-alert)
+}
+.message-edit-link-error:empty,
+.message-edit-in-card:has(.message-edit-link input[aria-invalid=true]) .message-edit-status{display:none}
+.message-edit-link-error{
+  position:absolute;inset-inline:.35rem;inset-block-end:.15rem;pointer-events:none;
+  color:var(--link-alert);font-size:.75rem;font-weight:650;line-height:1.1;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
 .message-edit-tools .stack-tool:disabled{opacity:.38;cursor:default;background:transparent}
 .message-edit-body>.reply-echo-marker{
   position:absolute;left:var(--edit-marker-x);top:var(--edit-marker-y);z-index:1;margin:0
@@ -1898,7 +1977,9 @@ textarea.message-edit-field:focus-visible{outline:none}
 .message-edit-in-card .message-edit-actions [data-act=save]{background:var(--accent);color:var(--on-accent);border-color:transparent}
 @media(max-width:760px),(pointer:coarse){
   .message-edit-tools .stack-tool,.message-edit-in-card .message-edit-actions button,
-  .message-edit-in-card .message-edit-link button{min-height:44px;min-width:44px}
+  .message-edit-in-card .message-edit-link button,
+  :is(.message-edit-field,.notebook-rendered) .md-task-toggle{min-height:44px;min-width:44px}
+  :is(.message-edit-field,.notebook-rendered) .md-task:has(>.md-task-toggle)>.md-item-words{padding-block:max(0px,calc((44px - 1lh) / 2))}
 }
 @media(pointer:coarse){
   .message-edit button{min-height:44px}

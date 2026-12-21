@@ -21,14 +21,19 @@ function swipe({ notices = false } = {}) {
   });
   let band;
   const section = Object.assign(new EventTarget(), {
-    ownerDocument: doc, dataset: {}, style: { setProperty() {}, removeProperty() {} },
+    ownerDocument: doc, dataset: {}, style: {
+      setProperty(key, value) { this[key] = value; }, removeProperty(key) { delete this[key]; },
+    },
     getBoundingClientRect: () => ({ top: 40, bottom: 500, left: 300 }),
     before(node) { band = node; node.isConnected = true; },
   });
   const prepare = desktop => () => oneDossierSwipe(section, {
-    desktop, prepareTrash: notices ? null : () => () => true, current: () => true, capture: () => 'departure',
+    desktop, prepareTrash: notices ? null : () => () => true, current: () => true,
+    capture: node => ({ swipe: node, shift: node.style['--one-dossier-swipe-x'] }),
     putAway: ({ archived, trash, departure }) => {
-      assert.equal(departure, archived || trash ? null : 'departure');
+      assert.equal(departure.swipe, section);
+      assert.equal(departure.shift, section.style['--one-dossier-swipe-x']);
+      if (band?.isConnected) assert.equal(departure.shift, band.style.width);
       actions.push(trash ? 'Trash' : archived ? 'Archive' : 'Dock');
     },
   });
@@ -145,7 +150,11 @@ test('1281 a queued Trash waits for confirmation and uses neither clear nor arch
     });
     const first = flow.putAway();
     assert.equal(view.root, 'b');
-    await flow.putAway({ trash: () => { trashed.push(view.root); return accepted; } });
+    await flow.putAway({ trash: async center => {
+      trashed.push(view.root);
+      if (accepted) await center.commit({ trashed: true, trash_revision: 1 });
+      return accepted;
+    } });
     assert.deepEqual(trashed, []);
     saving.resolve(1);
     await first;

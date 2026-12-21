@@ -80,7 +80,7 @@ async function setup(page, { retryEmpty = false, pdfHistory = false, longHistory
       filterBar: document.createElement('div'), createdHere: [], send: () => {}, current: () => true,
       filter: { id: 'everyone' }, retiredPage: { next: null }, note: document.createElement('p'),
       moreRetired: document.createElement('button'), filterButtons: Array.from({ length: 4 }, () => document.createElement('button')),
-      canEdit: () => false, color: () => '',
+      paintFilters() {}, canEdit: () => false, color: () => '',
     });
     state.paint();
     window.fixture = {

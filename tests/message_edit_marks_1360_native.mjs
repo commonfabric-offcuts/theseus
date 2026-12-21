@@ -245,7 +245,7 @@ try {
       }
       const address = card.getByRole('textbox', {name: 'Link address'});
       const status = card.locator('.message-edit-status');
-      const warning = card.getByText('Enter a valid link address.');
+      const warning = card.getByText('Enter a valid URL.');
       const highlight = () => field.evaluate(() => {
         const label = CSS.highlights.get('edit-link-label');
         return label ? [...label][0].toString() : null;

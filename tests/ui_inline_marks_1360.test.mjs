@@ -155,3 +155,39 @@ test('removing the outer mark splits an inner mark and keeps the selected words'
     assert.equal(runs(expected).filter(run => run.kind === 'em').length, (expected.split('_').length - 1) / 2);
   }
 });
+
+test('link entry completes a bare host and preserves the full validated target', () => {
+  const original = 'read the plan';
+  for (const [address, expected] of [
+    ['  example.com  ', 'https://example.com'],
+    ['www.example.com/a?view=one#part', 'https://www.example.com/a?view=one#part'],
+    ['sub.domain.co', 'https://sub.domain.co'],
+    ['example.com:8080/path', 'https://example.com:8080/path'],
+    ['example.xn--p1ai', 'https://example.xn--p1ai'],
+    ['münchen.example/route', 'https://münchen.example/route'],
+    ['https://en.wikipedia.org/wiki/Foo_(bar)', 'https://en.wikipedia.org/wiki/Foo_(bar)'],
+    ['http://example.com/route', 'http://example.com/route'],
+  ]) {
+    const edit = toggle(original, 9, 13, 'link', address);
+    assert.equal(edit?.body, 'read the [plan](' + expected + ')');
+    assert.deepEqual(toggle(edit.body, edit.caret.start, edit.caret.end, 'link'), {
+      body: original, caret: {start: 9, end: 13},
+    });
+  }
+  for (const address of ['not a url', 'docs', 'example..com', 'example.com.-test',
+    'name@example.com', '//example.com', 'mailto:name@example.com', 'data:text/plain,word',
+    'javascript:alert(1)', 'https://example.com/a b', 'e.g', 'example.com:65536']) {
+    assert.equal(toggle(original, 9, 13, 'link', address), null, address);
+  }
+});
+
+test('link entry keeps the existing policy for in-app query destinations', t => {
+  const previous = globalThis.location;
+  globalThis.location = new URL('https://theseus.example/');
+  t.after(() => { globalThis.location = previous; });
+  const topic = '?topic=t-14870000000000000000000000000001';
+  for (const address of [topic, '/' + topic]) {
+    assert.equal(toggle('read the plan', 9, 13, 'link', address)?.body, 'read the [plan](' + address + ')');
+  }
+  assert.equal(toggle('read the plan', 9, 13, 'link', '?unexpected=argument'), null);
+});
