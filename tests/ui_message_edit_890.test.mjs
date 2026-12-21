@@ -213,3 +213,30 @@ test('890 a stale Edit shortcut rechecks shared availability and current author 
     assert.equal(f.menu.editChoice(f.item, f.card), null);
   }
 });
+
+test('1550 the glyph dips on a pin press, never on an unpin, repaint or reduced motion press', () => {
+  const f = fixture(), motions = [], writes = [];
+  let reduce = false, pinned = false;
+  f.doc.defaultView = { matchMedia: query => {
+    assert.equal(query, '(prefers-reduced-motion: reduce)');
+    return { matches: reduce };
+  } };
+  const button = f.menu.buttons.pin;
+  button.querySelector('svg').animate = (frames, options) => { motions.push({ frames, options }); };
+  f.menu.pinChoices = () => [{ key: 'pin-message', glyph: pinned ? 'unpin' : 'pin', act: () => writes.push(!pinned) }];
+  f.menu.paintBar();
+  button.onclick();
+  assert.equal(motions.length, 1);
+  assert.equal(motions[0].options.duration, 200);
+  assert.deepEqual(motions[0].frames.map(step => step.transform),
+    ['translateY(0)', 'translateY(3px)', 'translateY(-1px)', 'translateY(0)']);
+  pinned = true;
+  f.menu.paintBar();
+  button.onclick();
+  pinned = false;
+  reduce = true;
+  f.menu.paintBar();
+  button.onclick();
+  assert.deepEqual(writes, [true, false, true]);
+  assert.equal(motions.length, 1);
+});
