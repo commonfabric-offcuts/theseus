@@ -80,7 +80,7 @@ try {
           el.value = original;
         }
       });
-      assert.deepEqual(counts, [1, 0]);
+      assert.deepEqual(counts, [1, 1]);
     };
     const select = (field, word) => field.evaluate((el, word) => {
       const start = el.value.indexOf(word);

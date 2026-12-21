@@ -1842,7 +1842,7 @@ textarea.message-edit-field:focus-visible{outline:none}
   white-space:normal;caret-color:var(--accent);cursor:text;-webkit-user-select:text;user-select:text
 }
 .message-edit-body>.message-edit-field>.md-block~.md-block{text-indent:0}
-.message-edit-field .edit-grid{
+:is(.message-edit-field,.notebook-rendered)>.edit-grid{
   display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.25rem;align-items:center;
   width:100%;white-space:normal
 }

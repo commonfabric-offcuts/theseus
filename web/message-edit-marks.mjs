@@ -203,6 +203,7 @@ export class RenderedTools {
       ['checklist', 'Checklist', '☐'], ['quote', 'Quote', '❝'],
     ].map(([act, name, mark]) => tool(blocks, act, name, node('span', 'message-edit-block-mark', mark),
       () => field.toggleBlock(act)));
+    this.blockTools.push(tool(blocks, 'table', 'Table', node('span', 'message-edit-block-mark', '▦'), field.insertTable));
   }
 }
 

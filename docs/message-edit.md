@@ -809,16 +809,25 @@ normal focus navigation. A cell editor can take its keys and prevent the
 corresponding input before the enclosing field handles it. Table and list
 commands both use `applySourceEdit` for a single undoable Markdown change.
 
-In the message card editor, click or tap a cell in a pipe table with a
-separator row to edit its formatted words. The outline follows the selection.
+In the message card and rendered Notebook editors, click or tap a cell in
+a pipe table with a separator row to edit its formatted words. The outline follows the selection.
 Tab and Shift-Tab move between cells in reading order and leave the grid at
 its ends. Return moves down a row. From the final row it adds a row and puts
 the caret in its first cell. The + at the right adds a column and the + below
 adds a row.
 Each addition takes one undo step. A storage-only empty heading stays
-hidden. Wide tables scroll inside the card. Cmd-Enter or Ctrl-Enter still
+hidden. Wide tables scroll inside the editor. Cmd-Enter or Ctrl-Enter still
 finishes the message. `tests/rendered_table_1365_native.mjs` checks these
 actions on a card and verifies the saved Markdown through Core.
+
+The Table tool inserts an empty 3×3 grid. Return at the end of a line such
+as `| a | b |` makes it a table heading and adds the separator. Pasting
+plain text with tab-separated cells outside a grid creates another table.
+Literal pipes in the clipboard become escaped pipes in Markdown. Each
+creation focuses the first cell and takes one undo step. In Notebook Cards,
+the toolbar inserts below the title when the caret is in the title. List Return,
+paste without tab-separated rows, and paste into a table cell continue
+to use their existing paths.
 
 Run `tests/rendered_input_native.mjs` in Chromium and WebKit to exercise the
 field without a live card or a server. During composition the browser owns

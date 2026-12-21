@@ -4,13 +4,13 @@ import { cardTextValue } from './notebook-card-text.mjs';
 import { renderedInput } from './rendered-input.mjs';
 import { RenderedTools, paintRenderedTools } from './message-edit-marks.mjs';
 
-export function notebookField(page, className) {
+export function notebookField(page, className, {cardTitle = false} = {}) {
   const doc = page.doc;
   const rendered = doc?.createRange && doc.getSelection && doc.defaultView?.AbortController;
   const field = page.node(rendered ? 'div' : 'textarea', className);
   if (!rendered) return field;
   field.classList.add('notebook-rendered');
-  return renderedInput(field, {normalizePaste: cardTextValue, editTables: false});
+  return renderedInput(field, {normalizePaste: cardTextValue, cardTitle});
 }
 
 export function notebookTools(page, field, finish) {

@@ -1,16 +1,66 @@
 // A grid is part of the one Markdown field. The mapped cells still own their
 // inline content. Only a structural edit serializes the table as a whole.
-import { caretRangeOf, inheritSourceSpan, markSourceDecoration, paintEdges, parseBlocks, sourceSpan } from './message-format.mjs';
+import { caretRangeOf, cells, inheritSourceSpan, markSourceDecoration, paintEdges, parseBlocks, sourceSpan } from './message-format.mjs';
 import { insertColumn, insertRow, parseTable, serializeTable, setCell } from './pipe-table.mjs';
 
-function rewrite(body, span, table, row, col) {
+function rewrite(body, span, table, row, col, newline = body.slice(span.start, span.end).includes('\r\n') ? '\r\n' : '\n') {
   const { start, end } = span;
   let text = serializeTable(table);
-  if (body.slice(start, end).includes('\r\n')) text = text.replaceAll('\n', '\r\n');
+  if (newline === '\r\n') text = text.replaceAll('\n', newline);
   const [block] = parseBlocks(text);
   const line = table.header && !row ? block.head : block.rows[row - Number(table.header)];
   const caret = start + (line?.cells[col]?.end() ?? line?.end ?? text.length);
   return { start, end, text, caret };
+}
+
+// Isolate the new block so a neighbouring pipe line stays in its own block.
+function createTable(body, range, rows, width, header) {
+  const { start, end } = range;
+  const before = body.slice(0, start), after = body.slice(end);
+  const newline = body.includes('\r\n') ? '\r\n' : '\n';
+  const left = before && !/\n[ \t]*\r?\n$/.test(before)
+    ? newline.repeat(before.endsWith('\n') ? 1 : 2) : '';
+  const right = after && !/^\r?\n(?:[ \t]*\r?\n|$)/.test(after)
+    ? newline.repeat(/^\r?\n/.test(after) ? 1 : 2) : '';
+  const table = { rows, aligns: Array(width).fill(''), header };
+  const edit = rewrite(body, range, table, 0, 0, newline);
+  const text = before + left + edit.text + right + after;
+  const blockStart = start + left.length;
+  // An insertion within fenced code can stay literal. Leave that input to
+  // the ordinary editor if Markdown cannot draw the new block at this spot.
+  if (!parseBlocks(text).some(block => block.kind === 'table' &&
+    block.start === blockStart && block.end === blockStart + edit.text.length)) return null;
+  const at = edit.caret + left.length;
+  return { body: text, caret: { start: at, end: at } };
+}
+
+export function insertEmptyTable(body, range) {
+  return createTable(body, range, Array.from({ length: 3 }, () => ['', '', '']), 3, false);
+}
+
+export function convertPipeHeader(body, range) {
+  const { start, end } = range;
+  if (start !== end) return null;
+  const from = body.slice(0, start).lastIndexOf('\n') + 1;
+  const newline = body.indexOf('\n', end);
+  const to = newline < 0 ? body.length : newline - Number(body[newline - 1] === '\r');
+  const line = body.slice(from, start).trim();
+  if (!line.startsWith('|') || !line.endsWith('|') || line.endsWith('\\|') ||
+    body.slice(start, to).trim()) return null;
+  const row = cells(line);
+  if (row.length < 2 || !row.some(Boolean)) return null;
+  return createTable(body, { start: from, end: to }, [row], row.length, true);
+}
+
+export function pasteTable(body, range, text) {
+  if (!text.includes('\t')) return null;
+  const rows = text.replace(/(?:\r\n?|\n)$/, '').split(/\r\n?|\n/)
+    .map(line => line.split('\t').map(cell => cell.trim()));
+  if (rows.some(row => row.length < 2) || !rows.some(row => row.some(Boolean))) return null;
+  const width = rows.reduce((count, row) => Math.max(count, row.length), 0);
+  const first = rows[0];
+  while (first.length < width) first.push('');
+  return createTable(body, range, rows, width, first.some(Boolean));
 }
 
 export function insertTableEdge(body, span, axis, row = 0) {
@@ -73,7 +123,7 @@ export function editCell(body, block, row, col, edit) {
   return { start: edge ? line.start : start, end, text, caret };
 }
 
-export function renderedTables(field, locked, signal, enabled = true) {
+export function renderedTables(field, locked, signal) {
   const doc = field.ownerDocument;
   let grids = [], active, destination;
 
@@ -150,7 +200,6 @@ export function renderedTables(field, locked, signal, enabled = true) {
   function draw(offsets) {
     grids = [];
     active = null;
-    if (!enabled) return;
     const ports = field.querySelectorAll(':scope > .md-table-wrap');
     if (!ports.length) return;
     const blocks = new Map(parseBlocks(field.value).map(block => [block.start, block]));
@@ -221,6 +270,9 @@ export function renderedTables(field, locked, signal, enabled = true) {
     offsets: () => grids.map(grid => grid.port.scrollLeft),
     select: range => mark(locate(range)),
     touches: ({start, end}) => grids.some(grid => start <= grid.end && end >= grid.start),
+    canCreate: ({start, end}) => !grids.some(grid => start === end
+      ? start >= grid.start && start <= grid.end
+      : start < grid.end && end > grid.start && (start > grid.start || end < grid.end)),
     inPadding(range) {
       const cell = locate(range);
       return cell && range.start > sourceSpan(cell.node).end;
