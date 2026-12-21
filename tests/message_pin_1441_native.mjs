@@ -99,8 +99,8 @@ try {
       const source = panel.locator(`[data-pin-message="${message}"]`);
       await source.waitFor();
       const inspect = async count => {
-        await page.waitForFunction(count => document.querySelector('.topic-pin-kind')?.textContent ===
-          'Message + ' + count + (count === 1 ? ' reply' : ' replies'), count);
+        await page.waitForFunction(count => document.querySelector('.topic-pin-open')?.getAttribute('aria-label')
+          ?.endsWith(count ? 'Message + ' + count + (count === 1 ? ' reply' : ' replies') : 'Message'), count);
         // On the control the summary paints before the branch read finishes.
         if (row.requests.some(args => args.dossier_branch)) await panel.locator('[data-pin-message]').nth(count).waitFor();
         await strip.scrollIntoViewIfNeeded();

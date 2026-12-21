@@ -118,6 +118,7 @@
 }
 .wh-heartbeat-menu small { display: block; color: var(--muted); font-size: .71875rem; line-height: 1.3; }
 .wh-cadence[aria-checked="true"] { background: var(--soft); }
+.wh-cadence[aria-checked="true"] small { color: color-mix(in srgb, var(--ink) 20%, var(--muted)); }
 .wh-cadence[aria-disabled="true"] { cursor: default; }
 .wh-cadence[aria-disabled="false"]:hover { background: var(--wh-start); }
 .wh-cadence .wh-check { color: var(--accent); font-weight: 700; }

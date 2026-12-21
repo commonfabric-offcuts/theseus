@@ -23,9 +23,9 @@ shell.extend((doc, win) => {
   if (left) {
     const hotkeys = new RailHotkeys({ root:left, doc, storage:storage(win), listen, open:(target,title)=>shell.open(target,title) });
     shell.follow(hotkeys);
-    // Outline rows keep their confirmed menus. Other rail links (Health,
-    // the home link and non-outline navigation) have this same Key row.
-    menuDoor(left,target=>{
+    // Health moved into Settings. It retains the same Key menu as the
+    // non-outline rail links, on each freshly mounted dialog.
+    const keyMenu = host => menuDoor(host,target=>{
       const row=target.closest?.('a[href]');
       return row && !row.closest('#outline') && hotkeys.describe(row) ? row : null;
     },(row,at)=>{
@@ -34,6 +34,11 @@ shell.extend((doc, win) => {
       hotkeys.menu=openMessageMenu({anchor:row,at,items,label:'Rail item',sheet:true,doc,win});
       hotkeys.decorateMenu(hotkeys.menu,items,at);
     }, { clearSecondarySelection: true });
+    keyMenu(left);
+    shell.follow({ begin() {
+      hotkeys.health = doc.getElementById('health-link');
+      if (hotkeys.health) keyMenu(hotkeys.health);
+    } });
   }
   const outline = doc.getElementById('outline'), things = doc.getElementById('things');
   if (outline) {

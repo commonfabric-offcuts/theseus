@@ -1827,7 +1827,7 @@ export class OpenDossiers {
     // the list's frame separately from the rows in the inner scrollport.
     const railTop = rail?.scrollTop ?? 0;
     const right = railTop ? holdScroll(rail, `.things-head, .things-sec > summary, .open-dossiers-list, .things-list > li,
-      .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-shelf details > summary`, null, guardScroll) : null;
+      .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-trash-action`, null, guardScroll) : null;
     let ports = [popup, rows, right].filter(Boolean);
     return {
       discardMovedPorts: () => { ports = ports.filter(port => port.stillAtMeasuredTop()); },

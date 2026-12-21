@@ -70,6 +70,15 @@ passages and Notebook Display pages/cards render these references. `~/` and
 `file:` destinations are copied as written, without resolving a filesystem
 path.
 
+## Links in Wiki facts
+
+Wiki fact text and values show bare web addresses and authored web and
+Theseus links. A link keeps its own label, even if the label or address
+contains a marked page name. Outside links, page names still work as before.
+Activate the surrounding text to inspect the fact. A fact made up entirely
+of links has a separate **View fact** button. The stored text keeps its
+original spelling for editing.
+
 ## Written query links and topic names
 
 Use `aim-next link ID` to copy Markdown for a message, topic, Notebook page,
@@ -224,7 +233,7 @@ message's words opens here as well.
 ## A message's menu
 
 Every message on the topic page has a ⋯ button on its bar, the one bar that
-shows over a lit message (docs/interaction.md), beside 👍 and Reply. It opens a
+shows over a lit message (docs/interaction.md), beside Pin when available. It opens a
 short menu, and a right-click anywhere on a message (its card, or a folded
 message's line) opens the same menu where the pointer is; on a link or a
 selection the browser's own menu stays. On a phone a tap lights the message
