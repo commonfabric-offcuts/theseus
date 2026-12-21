@@ -13393,6 +13393,9 @@ function topicName(id) {
 }
 nameTopicsWith(topicName);
 function navigateDestination(target, still, title, started, opening, depart) {
+  // The editor saves have settled. Check other writing before the drawer
+  // closes or the caller records a move. The shell checks again after I/O.
+  if (movesInPlace(shell.route(), target)) shell.checkWriting();
   if (opening?.confirm) {
     if (shell.go(target, still, title, started, { ...opening, depart })) return true;
     return opening.confirm(null, still).then(confirmed => {

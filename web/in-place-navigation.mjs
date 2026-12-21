@@ -837,9 +837,12 @@ export class Shell {
   }
   mayLeave(way) {
     if (!way.still()) return false;
-    // Notebook writing also registers here when there is no editor registry.
-    if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
+    this.checkWriting();
     return true;
+  }
+  checkWriting() {
+    // Cover Asks and Notebook writing can be held outside the editor registry.
+    if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
   }
   // The move in place, on this document's own build.
   proceed({ target, popped, landing, writing, timing }, cached) {
