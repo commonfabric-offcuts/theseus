@@ -184,7 +184,11 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 .ol-topics .nav-item[data-folder-alias] .topic-rail-title{color:var(--muted);font-style:italic}
 .ol-alias-arrow{color:var(--accent);font-size:.85em;font-style:normal}
 .outline[data-only=new] .ol-folder:not([data-folder-fresh]):has(>.ol-folder-body[hidden]){display:none}
-.outline[data-only=waiting] .ol-folder:not([data-folder-waiting])>.ol-folder-name[aria-expanded=false]:not([aria-selected=true]){opacity:.55}
+.outline[data-only=waiting] .ol-folder:not([data-folder-waiting])>.ol-folder-name[aria-expanded=false]:not([aria-selected=true]){
+  :root:not([data-look=paper]) &{opacity:.55}
+  /* Use Paper's dim ink once, even when the folder was already dimmed. */
+  :root[data-look=paper] &:not(:hover){--muted:var(--dim-ink)}
+}
 @media(max-width:760px),(pointer:coarse){.ol-folder-name{min-height:44px}}
 @media(max-width:760px){.ol-topics .topic-list .ol-folder-name{width:100%;max-width:none}}
 /* Where drawn, creation icons show with the pointer, keys or touch. */
