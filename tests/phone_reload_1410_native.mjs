@@ -85,6 +85,10 @@ try {
           return { left, right, width, height, mid: top + height / 2 };
         }));
         assert.equal(controls.length, 2);
+        if (width <= 760) {
+          const gap = await notice.evaluate(el => parseFloat(getComputedStyle(el).columnGap));
+          assert.ok(Math.abs(controls[1].left - controls[0].right - gap) < 1, 'Reload stays next to Dismiss');
+        }
         const label = await copy.boundingBox();
         assert.ok(label.x >= row.x);
         let previous = label.x + label.width;

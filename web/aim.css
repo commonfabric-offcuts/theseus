@@ -2538,6 +2538,7 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   .connection-phone-copy { display:inline; }
   .toast-tray > [data-reload] { gap:.4rem; padding-inline:.55rem; }
   .toast-tray > [data-reload] > button { padding-inline:.4rem; }
+  .toast-tray > [data-reload] > button + button { margin-left:0; }
 }
 @media (width < 420px) {
   .toast-tray > [data-reload] { gap:.25rem; padding-inline:.375rem; font-size:clamp(.8125rem,4vw,.9375rem); }
