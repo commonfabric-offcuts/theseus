@@ -56,3 +56,12 @@ test('Prefs leaves subsequent selections and controls without a current value al
   undo();
   assert.deepEqual(actions, [['look', 'paper'], ['highlight', '2'], ['look', 'black'], ['highlight', '0']]);
 });
+
+test('One outcome at a time resets to Off and participates in Undo', () => {
+  const { panel, actions, add } = fixture();
+  add('oneOutcome', 'on', '', 'on');
+  const undo = resetPrefs(panel);
+  assert.deepEqual(actions, [['oneOutcome', '']]);
+  undo();
+  assert.deepEqual(actions.at(-1), ['oneOutcome', 'on']);
+});

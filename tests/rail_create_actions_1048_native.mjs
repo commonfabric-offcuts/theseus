@@ -134,8 +134,12 @@ try {
           await count.waitFor();
         };
         const spacing = page.getByRole('group', { name: 'Rail spacing' });
-        if (!await spacing.isVisible()) await page.locator('#rail .rail-prefs > summary').click();
-        const choose = density => spacing.getByRole('button', { name: density, exact: true }).click();
+        const choose = async density => {
+          await page.locator('#settings-open').click();
+          await page.locator('#settings-dialog [data-section="Side rail"]').click();
+          await spacing.getByRole('button', { name: density, exact: true }).click();
+          await page.keyboard.press('Escape');
+        };
         run.spacing = [];
         for (const [density, width] of [['Compact', 264], ['Regular', 280]]) {
           await choose(density);

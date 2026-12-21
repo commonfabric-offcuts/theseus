@@ -104,6 +104,8 @@ class OutcomePulseCase(ReaderCase):
         self.assertEqual([r[:3] for r in rows], [("pulse-refresh:outcome:w1:1", "agent-b", self.conversation),
                                                   (f"pulse-refresh:{self.conversation}:1", "agent-b", self.conversation)])
         self.assertIn("aim-next outcome-pulse w1 --expected 1", rows[0][3])
+        self.assertNotIn("counts of open questions", rows[0][3])
+        self.assertIn("counts of open questions", rows[1][3])
         self.assertEqual(self.sql("SELECT recipient_id FROM deliveries WHERE message_id=?", (rows[0][4],)),
                          [("agent-b",)])
         self.assertNotIn(rows[0][4], json.dumps(self.store.view("owner", "topic_messages", self.chat)))
@@ -139,6 +141,8 @@ class OutcomePulseCase(ReaderCase):
             self.assertTrue(self.store.view("owner", "topic_pulse", target)["refresh"]["pending"])
 
     def legacy_request(self, target, *, save_mark=True):
+        # Keep the unrelated fixture opening out of these two-scope wake counts.
+        self.committed(self.command("topic.pulse_cadence", {"cadence": "hand"}, TOPIC, {"cadence_revision": 0}))
         # Release 1011 wrote the topic ID verbatim, even for custom IDs
         # beginning with "outcome:". Seed a real private message and delivery.
         connection, _ = _connect(self.path, write=True)
@@ -339,7 +343,8 @@ class OutcomePulseCase(ReaderCase):
             self.rejected(self.schedule("morning"), "REVISION_CONFLICT")
             self.assertEqual(self.read()["heartbeat"]["cadence"], "after_activity")
             self.assertFalse(self.read("agent-b")["heartbeat"]["can_change"])
-            self.assertEqual(self.store.view("owner", "topic_pulse", self.chat)["heartbeat"]["cadence"], "hand")
+            conversation = self.store.view("owner", "topic_pulse", self.chat)["heartbeat"]
+            self.assertEqual((conversation["cadence"], conversation["revision"]), ("after_activity", 0))
             self.post(whisper=True, addressees=["agent-b"])
             removed = self.post()
             self.committed(self.command("message.unsend", target={"message_id": removed}))

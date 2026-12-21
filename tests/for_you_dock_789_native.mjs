@@ -89,8 +89,16 @@ try {
       const resized = (await measure()).panel;
       near(resized.height, 368, 'grip changes height');
       await title.click();
+      const bar = (await measure()).panel;
+      near(bar.bottom, resized.bottom, 'the undocked window folds toward its bottom edge');
+      const foldedHandle = await title.boundingBox();
+      await drag(page, foldedHandle.x + 36, foldedHandle.y + 18, 0, -32);
+      const movedBar = (await measure()).panel;
+      near(movedBar.bottom, bar.bottom - 32, 'the folded bar follows the pointer');
       await title.click();
-      near((await measure()).panel.height, resized.height, 'floating reopens to dragged height');
+      const reopened = (await measure()).panel;
+      near(reopened.height, resized.height, 'floating reopens to dragged height');
+      near(reopened.bottom, movedBar.bottom, 'floating opens upward from the moved bar');
       await panel.getByRole('button', { name: 'For you window actions' }).click();
       await page.getByText('Snap back', { exact: true }).click();
       await title.click();
@@ -101,7 +109,8 @@ try {
       await page.reload();
       await title.click();
       near((await measure()).panel.height, resized.height, 'reopens to dragged height after reload');
-      results.wide = { folded: folded.panel, opened, typed: typed.panel, offscreen: offscreen.panel, sheet: sheet.panel, resized, snapped };
+      results.wide = { folded: folded.panel, opened, typed: typed.panel, offscreen: offscreen.panel, sheet: sheet.panel,
+        resized, bar, movedBar, reopened, snapped };
     } else {
       near(folded.panel.bottom, folded.composer.top - 8, 'narrow folded clearance');
       await title.click();

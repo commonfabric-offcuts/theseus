@@ -13,6 +13,7 @@ import { AGENT_PALETTE } from './author-colors.mjs';
 import { arrange, routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintWork } from './topic-state.mjs';
 import { TeamCardOutputs } from './team-agent-outputs.js';
+import { AgentWheelhouse } from './team-agent-wheelhouse.js';
 import { TeamCardMessages } from './team-agent-messages.js';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
@@ -104,7 +105,7 @@ function topicRow(doc, item, viewer, openPost = false) {
 export function makeAgentSetup(page, row, doc, entry = { row }) {
   const panel = entry.panel ??= element(doc, 'section', 'agent-card-setup');
   const children = [];
-  const coordinator = row.actor_id === page.answer.coordinator_id;
+  const coordinator = !entry.gallery && row.actor_id === page.answer.coordinator_id;
   const rolesKey = JSON.stringify([coordinator, row.roles]);
   if (rolesKey !== entry.rolesKey) {
     const roles = element(doc, 'div', 'team-roles');
@@ -170,14 +171,14 @@ export function mountAgentCardStyle(doc) {
 }
 
 export class TeamCardViews {
-  constructor({ host, workspace, reader, read, openPdf, readImage, messageActions }) {
+  constructor({ host, workspace, reader, read, openPdf, readImage, messageActions, wheelhouse = false }) {
     this.host = host;
     this.workspace = workspace;
     this.reader = reader;
     this.read = read;
     this.doc = host.ownerDocument;
     this.win = this.doc.defaultView;
-    this.outputs = new TeamCardOutputs({host, workspace, read, openPdf, readImage});
+    this.outputs = new TeamCardOutputs({host, workspace, read, openPdf, readImage, shareTeam: wheelhouse});
     this.nodes = new Map();
     this.mounts = new Map();
     this.observed = new Set();
@@ -195,6 +196,10 @@ export class TeamCardViews {
       renderTopic: item => topicRow(this.doc, item, this.reader, true),
       renderOutputs: (container, answer) => this.renderDayOutputs(container, answer),
     });
+    if (wheelhouse) {
+      this.wheelhouse = new AgentWheelhouse(this.doc, this.calendar, this.outputs);
+      this.calendar.teamUpdated = this.outputs.teamUpdated = () => this.wheelhouse.paint();
+    }
     this.observer = new this.win.IntersectionObserver(entries => {
       for (const entry of entries) {
         const actor = entry.target.dataset.teamActor;
@@ -210,13 +215,21 @@ export class TeamCardViews {
     this.style = mountAgentCardStyle(this.doc);
   }
 
+  setWheelhouse(members, waiting, page) {
+    const ids = members.map(member => member.actor_id);
+    this.calendar.setTeam(ids);
+    this.outputs.setTeam(ids);
+    this.wheelhouse.setTeam(members, waiting, page);
+    this.schedule();
+  }
+
   render(page, row) {
     const actor = row.actor_id;
     let entry = this.mounts.get(actor);
     if (entry && this.retiring.get(actor) === entry.card) return this.register(page, row, entry);
     const name = page.identityName?.(row) ?? actorName(row);
     const color = page.color(actor, row.kind === 'person' ? 'human' : 'agent');
-    const waiting = !page.topicAgents?.topicId && page.waitSummary?.(actor);
+    const waiting = page.workspaceWaits && page.waitSummary(actor);
     const signature = cardSignature(row, page, name, color, waiting);
     const mode = JSON.stringify([page.workspace, page.topicAgents?.topicId, row.kind, row.seat_state === 'ended',
       Boolean(row.retired), Boolean(page.send)]);
@@ -250,6 +263,7 @@ export class TeamCardViews {
   }
 
   register(page, row, entry) {
+    page.coordinator?.paint(entry);
     // Agent day temporarily registers its own queue openers for the same
     // actor. They must never replace the grid's retained controls.
     page.buttons.set(row.actor_id, new Map(entry.buttons));
@@ -274,7 +288,7 @@ export class TeamCardViews {
       card.dataset.cardLook = 'agent';
       const title = element(doc, 'h2', 'person-pill');
       title.append(page.button(row, 'agent', name, event => {
-        if (page.topicRoster && (event.metaKey || event.ctrlKey)) {
+        if (page.topicAgents?.topicId && (event.metaKey || event.ctrlKey)) {
           const href = routeHref({ kind: 'conversation', id: page.workspace, member: actor });
           this.win.open(href, '_blank', 'noopener,noreferrer');
           return;
@@ -297,7 +311,7 @@ export class TeamCardViews {
     entry.dot.dataset.teamIdentity = actor;
     entry.dot.dataset.teamIdentityKind = row.kind === 'person' ? 'human' : 'agent';
     card.append(header);
-    if (page.topicAgents?.topicId) {
+    if (page.topicAgents?.topicId && !page.workspaceWaits) {
       entry.waitHost = element(doc, 'section', 'agent-card-waits');
       entry.waitHost.hidden = true;
     }
@@ -389,7 +403,7 @@ export class TeamCardViews {
     if (Number.isFinite(activity.since)) {
       if (!entry.duration) {
         entry.duration = element(doc, 'span', 'agent-card-duration');
-        status.append(entry.duration);
+        label.after(entry.duration);
       }
       cardText(entry.duration, cardDuration(activity.since, Date.now()));
       cardAttribute(entry.duration, 'data-card-since', activity.since);
@@ -711,12 +725,14 @@ export class TeamCardViews {
       if (node.textContent !== words) node.textContent = words;
     }
     for (const view of this.nodes.values()) if (view.activity) this.paintLastWrote(view, now);
+    this.wheelhouse?.paint();
     this.schedule();
   }
 
   schedule() {
     this.messages?.schedule();
     void this.calendar.refresh();
+    if (this.wheelhouse) void this.outputs.refreshTeam();
     if (this.disposed || this.scheduled || this.reading || this.doc.visibilityState !== 'visible') return;
     this.scheduled = this.win.requestAnimationFrame(() => {
       this.scheduled = null;
@@ -744,7 +760,7 @@ export class TeamCardViews {
     } catch {
       // Keep the last good reading. The next interval can retry.
     } finally {
-      const visible = ids.filter(actor => this.visible.has(actor));
+      const visible = ids.filter(actor => this.visible.has(actor) && !this.outputs.team?.has(actor));
       if (!this.disposed && this.doc.visibilityState === 'visible' && visible.length) await this.outputs.load(visible);
       this.reading = false;
       this.schedule();
@@ -988,6 +1004,7 @@ export class TeamCardViews {
     this.disposed = true;
     this.messages?.dispose();
     this.waits.dispose();
+    this.wheelhouse?.dispose();
     this.calendar.dispose();
     this.observer.disconnect();
     this.win.clearInterval(this.tick);

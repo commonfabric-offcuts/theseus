@@ -148,11 +148,12 @@ class BoundaryCase(StoreCase):
     def test_expected_private_slot_collisions_are_recorded_business_refusals(self):
         source = self.create_topic()
         self.save_draft("d1", source, "t1", "Existing")
-        collision = self.save_draft("different-id", source, "t1", "Must not replace")
+        # First saves may join an existing box. A claimed existing ID cannot.
+        collision = self.save_draft("different-id", source, "t1", "Must not replace", revision=1)
         self.assertTrue(collision["recorded"], collision)
         self.assertEqual(collision["error"]["code"], "REVISION_CONFLICT")
         self.command("note.save", {"source_ref": source, "body": "Existing note"}, target={"note_id": "n1"}, expected={"note_revision": 0})
-        collision = self.command("note.save", {"source_ref": source, "body": "Other note"}, target={"note_id": "n2"}, expected={"note_revision": 0})
+        collision = self.command("note.save", {"source_ref": source, "body": "Other note"}, target={"note_id": "n2"}, expected={"note_revision": 1})
         self.assertTrue(collision["recorded"], collision)
         self.assertEqual(collision["error"]["code"], "REVISION_CONFLICT")
 

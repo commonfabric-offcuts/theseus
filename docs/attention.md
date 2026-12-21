@@ -129,6 +129,12 @@ effect uses one overlay with up to three reusable marks, and its visual count
 steps on contact. A wait that arrives after a fall begins goes into the next
 batch. The animation makes no additional reads and does not move the feed.
 
+On desktop, press the For you title to fold or reopen the window. The corner
+button and Escape minimize an open window and close a folded bar. After the
+last answer is saved, the window folds or the phone sheet closes in about
+600 ms. A new ask or an open reply keeps it open. The phone sheet still has
+its own Close button.
+
 In the For you window and phone sheet, each wait shows up to three distinct
 links, then up to three pictures, a count of any additional pictures, and
 named file pills. A payload's own link comes first. The strip uses the message

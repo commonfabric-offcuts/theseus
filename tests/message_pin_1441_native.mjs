@@ -99,8 +99,8 @@ try {
       const source = panel.locator(`[data-pin-message="${message}"]`);
       await source.waitFor();
       const inspect = async count => {
-        await page.waitForFunction(count => document.querySelector('.topic-pin-kind')?.textContent ===
-          'Message + ' + count + (count === 1 ? ' reply' : ' replies'), count);
+        await page.waitForFunction(count => document.querySelector('.topic-pin-open')?.getAttribute('aria-label')
+          ?.endsWith(count ? 'Message + ' + count + (count === 1 ? ' reply' : ' replies') : 'Message'), count);
         // On the control the summary paints before the branch read finishes.
         if (row.requests.some(args => args.dossier_branch)) await panel.locator('[data-pin-message]').nth(count).waitFor();
         await strip.scrollIntoViewIfNeeded();
@@ -127,7 +127,7 @@ try {
       await attachment.locator(`[data-pin-message="${map}"]`).waitFor();
       row.attachmentLinks = await attachment.locator('a').allTextContents();
       await screenshot('attachment');
-      await press(buttons.nth(1));
+      await press(attachment.locator('.topic-pin-fold'));
       const link = panel.getByRole('link', { name: '2 replies · Open in topic ›', exact: true });
       assert.deepEqual(row.states, ['Open in topic ›', '1 reply · Open in topic ›', '2 replies · Open in topic ›']
         .map((words, count) => ({ count, unread: count, cards: [message], links: [words], earlier: 0 })));

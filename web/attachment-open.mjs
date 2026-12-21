@@ -12,8 +12,11 @@ export function removedAttachmentText(attachment) {
 }
 
 const model = new WeakMap();
-let messageAttachmentActions = null, menuRevision = 0;
-export const configureAttachmentMenus = actions => { messageAttachmentActions = actions; };
+let messageAttachmentActions = null, picturePins = null, menuRevision = 0;
+export function configureAttachmentMenus(actions, pinItems) {
+  messageAttachmentActions = actions;
+  picturePins = pinItems;
+}
 
 export function bindAttachmentMenu(control, actions) {
   const bound = model.has(control);
@@ -39,7 +42,7 @@ export function bindAttachmentMenu(control, actions) {
       doc.removeEventListener('pointerdown', cancel, true);
     }
     if (!current()) return;
-    const items = [...attachmentMenuItems({ ...selected, doc, current }), ...(additional ?? [])];
+    const items = [...(selected.pinItems?.() ?? []), ...attachmentMenuItems({ ...selected, doc, current }), ...(additional ?? [])];
     openMessageMenu({ anchor, at, label: selected.label, items, sheet: true,
       requirePress: true, doc, win: doc.defaultView });
   }, { clearSecondarySelection: true });
@@ -60,7 +63,9 @@ export function attachmentActions({ attachment, source, topicId, scope, api, ins
   const label = inline ? 'Image' : fileKind(attachment) === 'PDF' ? 'PDF' : 'File';
   const additional = source?.kind === 'message' && topicId && messageAttachmentActions
     ? (anchor, active) => messageAttachmentActions({ attachment, source_ref: source, topic_id: topicId }, anchor, active, notice) : null;
-  return { inline, label, current, notice, address, read, additional };
+  const pinItems = inline && source?.kind === 'message' && topicId
+    ? () => picturePins?.({ attachment, source_ref: source, topic_id: topicId }) : null;
+  return { inline, label, current, notice, address, read, additional, pinItems };
 }
 
 export function wireFileOpen(control, options) {
