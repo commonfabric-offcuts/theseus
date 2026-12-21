@@ -9,7 +9,8 @@ from .contract import READABLE, Refusal, _identifier, _json
 from .delivery import _now_ms
 from .dossier_attachment_titles import IMAGE_TYPES
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
-from .message_edit import words
+from .message_edit import revision, words
+from .operation_records import NOT_RUN_NOTICE
 from .stacks import ARCHIVE_RETURN, StackRoots, dossier_members, dossier_unread_for_roots, dossier_unread_rows
 from .topic_preview import opening
 from .whispers import VISIBLE
@@ -50,6 +51,11 @@ def _saved(db, key):
             if pin["kind"] == "picture":
                 fields.add("attachment_id")
                 _identifier(pin.get("attachment_id"), "attachment_id")
+                # Older pins have no baseline. They always show the chosen image.
+                if "image_count_at_pin" in pin:
+                    fields.add("image_count_at_pin")
+                    if type(pin["image_count_at_pin"]) is not int or pin["image_count_at_pin"] < 1:
+                        raise ValueError()
             if set(pin) != fields:
                 raise ValueError()
             _identifier(pin["id"], "pin target")
@@ -78,6 +84,8 @@ def _targets(db, actor, topic, ids):
         "CASE WHEN m.topic_id=:topic OR " + READABLE + " THEN t.title END AS destination,"
         "CASE WHEN m.topic_id=:topic OR " + READABLE + " THEN t.workspace_id END AS destination_workspace,"
         "actors.name AS author_name,"
+        "(SELECT cw.actor_id FROM cover_writers cw JOIN actors writer ON writer.id=cw.actor_id "
+        "WHERE cw.message_id=m.id AND writer.kind='agent') AS agent_writer,"
         "json_extract(" + _act_value("name", "''") + ",'$.name') AS name,"
         "json_extract(" + _act_value("trash", ":actor") + ",'$.trashed') AS trashed,"
         "json_extract(" + _act_value("aside", ":actor") + ",'$.through') AS through_seq "
@@ -90,29 +98,47 @@ def _targets(db, actor, topic, ids):
 
 
 def _pictures(db, actor, pins, *, keep_held=False):
-    """Check both the live attachment list and the Files index, including moves."""
-    pairs = [(p["id"], p["attachment_id"]) for p in pins if p["kind"] == "picture"]
-    if not pairs:
+    """Verified images in message order, once per distinct picture carrier."""
+    ids = {p["id"] for p in pins if p["kind"] == "picture"}
+    if not ids:
         return {}
     # Editing temporarily hides a carrier in Files. Never evict it for that.
     visible = VISIBLE if keep_held else FILE_CARRIER_VISIBLE
     rows = db.execute(
-        "SELECT m.id,i.id,f.value FROM json_each(:pairs) wanted "
-        "CROSS JOIN messages m ON m.id=json_extract(wanted.value,'$[0]') "
+        "SELECT m.id,i.id,f.value FROM json_each(:ids) wanted "
+        "CROSS JOIN messages m ON m.id=wanted.value "
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
-        "JOIN media_intents i ON i.id=json_extract(wanted.value,'$[1]') "
+        "CROSS JOIN json_each(m.attachments) f "
+        "CROSS JOIN media_intents i ON i.id=json_extract(f.value,'$.id') "
         "JOIN message_file_carriers s ON s.media_id=i.id AND s.topic_id=m.topic_id AND s.message_id=m.id "
-        "CROSS JOIN json_each(m.attachments) f ON json_extract(f.value,'$.id')=i.id "
         "WHERE " + READABLE + " AND " + visible + " AND " + FILE_AVAILABLE +
         " AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
-        "AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id)",
-        {"pairs": _json(pairs), "actor": actor})
+        "AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id) "
+        "ORDER BY m.id,f.key",
+        {"ids": _json(sorted(ids)), "actor": actor})
     pictures = {}
     for mid, aid, raw in rows:
         file = json.loads(raw)
         if file.get("inline") is True and file.get("content_type") in IMAGE_TYPES:
-            pictures[mid, aid] = file
+            pictures.setdefault(mid, {})[aid] = file
     return pictures
+
+
+def _picture_updates(db, ids):
+    """Only the update controls for already admitted local images. Never fetch message bodies."""
+    if not ids:
+        return {}
+    rows = db.execute(
+        "SELECT m.id,m.author_id," + revision() + " AS revision,a.revision AS act_revision,a.value "
+        "FROM json_each(?) wanted CROSS JOIN messages m ON m.id=wanted.value "
+        "JOIN actors author ON author.id=m.author_id AND author.kind='agent' "
+        "LEFT JOIN message_acts a ON a.message_id=m.id AND a.kind='message_refresh' AND a.owner='' "
+        "AND a.revision=(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=m.id "
+        "AND b.kind='message_refresh' AND b.owner='') "
+        "WHERE " + NOT_RUN_NOTICE.format(m="m"), (_json(sorted(ids)),))
+    return {mid: dict(id=mid, author_id=author, author_kind="agent", revision=rev,
+                      acts=dict(message_refresh=json.loads(value), message_refresh_revision=act_rev) if value else {})
+            for mid, author, rev, act_rev, value in rows}
 
 
 def _kept_ids(db, actor, ids):
@@ -191,8 +217,10 @@ class TopicPins:
             raise Refusal("FORBIDDEN", "Pin a readable message in this topic")
         root = StackRoots(db, actor).root(mid)
         if kind == "picture":
-            if not _pictures(db, actor, [pin]):
+            images = _pictures(db, actor, [pin]).get(mid, {})
+            if pin["attachment_id"] not in images:
                 raise Refusal("FORBIDDEN", "No readable picture")
+            pin["image_count_at_pin"] = len(images)
         elif kind in ("dossier", "cover") and mid != root:
             raise Refusal("INVALID_ARGUMENT", "Pin a dossier or cover from its opening card")
         if (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
@@ -203,7 +231,7 @@ class TopicPins:
         pictures = _pictures(db, actor, pins, keep_held=True)
         pages = self._pin_pages(db, actor, topic, pins)
         return [p for p in pins if (p["kind"] in MESSAGE_KINDS and p["id"] in messages)
-                or (p["kind"] == "picture" and (p["id"], p["attachment_id"]) in pictures)
+                or (p["kind"] == "picture" and p["attachment_id"] in pictures.get(p["id"], {}))
                 or (p["kind"] == "page" and p["id"] in pages)]
 
     def _command_topic_pin_set(self, db, actor, envelope):
@@ -257,9 +285,11 @@ class TopicPins:
             return answer
         pages = self._pin_pages(db, actor, scope, pins)
         pictures = _pictures(db, actor, pins)
-        picture_ids = {mid for mid, _ in pictures}
+        picture_ids = {p["id"] for p in pins if p["kind"] == "picture"
+                       and p["attachment_id"] in pictures.get(p["id"], {})}
         messages = {p["id"] for p in pins if p["kind"] in MESSAGE_KINDS}
         targets = _targets(db, actor, topic, messages | picture_ids)
+        updates = _picture_updates(db, {mid for mid in picture_ids if mid in targets and targets[mid]["topic_id"] == topic})
         # Pictures share root resolution and Trash with message pins, but
         # need no unread counts or branch traversal, even after a move.
         local = {mid for mid in messages if mid in targets and targets[mid]["topic_id"] == topic}
@@ -285,7 +315,7 @@ class TopicPins:
                                                excerpt=page["excerpt"], edited_ms=page["edited_ms"],
                                                scope_kind=page["scope_kind"], scope_id=page["scope_id"]))
                 continue
-            if kind == "picture" and (mid, pin["attachment_id"]) not in pictures:
+            if kind == "picture" and pin["attachment_id"] not in pictures.get(mid, {}):
                 continue
             row = targets.get(mid)
             if row is None:
@@ -308,9 +338,15 @@ class TopicPins:
                 answer["pins"].append(dict(pin, moved=True, destination=destination))
                 continue
             if kind == "picture":
-                file = pictures[mid, pin["attachment_id"]]
-                answer["pins"].append(dict(pin, root_id=root, title=file["name"], mime_type=file["content_type"],
-                                           source_ref={"kind": "message", "id": mid}, attachment=file))
+                images = pictures[mid]
+                file = images[pin["attachment_id"]]
+                summary = dict(pin, root_id=root, title=file["name"], mime_type=file["content_type"],
+                               source_ref={"kind": "message", "id": mid}, attachment=file)
+                if mid in updates:
+                    summary["update_message"] = updates[mid]
+                if "image_count_at_pin" in pin and len(images) > pin["image_count_at_pin"]:
+                    summary["latest_attachment"] = next(reversed(images.values()))
+                answer["pins"].append(summary)
                 continue
             source = row if kind == "message" else root_row
             if source["removal"]:
@@ -324,6 +360,8 @@ class TopicPins:
             summary = dict(pin, root_id=root, title=title,
                            dimmed=root_row["through_seq"] is not None and not counts[root]["reopened"],
                            unread=counts[mid]["unread"] if kind == "message" else unread[root]["unread"])
+            if kind == "cover" and source["agent_writer"]:
+                summary["agent_writer"] = source["agent_writer"]
             if kind == "message":
                 summary.update(author_id=row["author_id"], author_name=row["author_name"], replies=counts[mid]["replies"])
             answer["pins"].append(summary)

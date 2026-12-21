@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { configureCoverRefresh } from '../web/cover-refresh.mjs';
+import { placeLink, shareLinksFrom } from '../web/links.mjs';
 import * as pinModule from '../web/topic-pins.mjs';
 import { notebookMenuItems } from '../web/notebook-page.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -305,4 +307,58 @@ test('the pin menu offers only distinct destinations after a move and on a Noteb
   assert.deepEqual(await actions(rows()[2]), ['Open in topic', 'Copy link', 'Unpin']);
   assert.deepEqual(opened, [['page', page.id], ['picture', destination.id, 'map'],
     ['topic', destination.id, 'plan'], ['topic', destination.id, 'former']]);
+});
+
+test('new pictures change the panel and its actions without moving the pin or changing its key', async t => {
+  const f = await fixture(t, [picture()]);
+  const [row] = f.rows(), key = f.pins.foldKey(row.pin);
+  let choices, copied;
+  f.pins.openMenu = ({ items }) => { choices = items; };
+  f.pins.copyLink = link => { copied = link; };
+  shareLinksFrom('https://example.test');
+  t.after(() => shareLinksFrom(null));
+  await row.button.onclick();
+  const menu = row.panel.querySelector('.topic-pin-menu');
+  await menu.onclick();
+  const stale = choices.find(item => item.label === 'Open in window');
+  for (const id of ['fourth', 'fifth']) {
+    // Equal bytes and filenames still have distinct attachment links.
+    f.records[0] = { ...picture(), latest_attachment: { id, sha256: 'hash', name: 'New.png' } };
+    await f.pins.refresh();
+    assert.equal(f.rows()[0], row);
+    assert.equal(row.title.textContent, 'map.png');
+    assert.equal(row.heading.textContent, 'New.png');
+    assert.equal(f.pins.foldKey(row.pin), key);
+    await stale.act();
+    await menu.onclick();
+    await choices.find(item => item.label === 'Copy link').act();
+    assert.equal(copied, placeLink({ kind: 'image', id, message: 'plan' }));
+    await choices.find(item => item.label === 'Open in window').act();
+    await row.panel.querySelector('.topic-pin-launch').onclick();
+  }
+  assert.deepEqual(f.opened.map(([ref]) => ref.attachment.id), ['fourth', 'fourth', 'fifth', 'fifth']);
+  assert.ok(f.reads.every(([name]) => name === 'topic_pins'));
+  await choices.find(item => item.label === 'Unpin').act();
+  assert.deepEqual(f.writes, [[{ topic_id, message_id: 'plan', attachment_id: 'map' }, { kind: 'picture', pinned: false }]]);
+});
+
+test('agent eligibility comes from the current author of the pinned content', async t => {
+  const { pins, rows } = await fixture(t, [picture()]);
+  const [row] = rows();
+  pins.bootstrap.actor = 'viewer';
+  pins.nameOf = name => name;
+  configureCoverRefresh(() => ({ bootstrap: pins.bootstrap }));
+  t.after(() => configureCoverRefresh(null));
+  let labels;
+  pins.openMenu = ({ items }) => { labels = items.map(item => item.label); };
+  const message = { id: 'plan', author_id: 'writer', author_kind: 'agent', revision: 1 };
+  await row.button.onclick();
+  const menu = row.panel.querySelector('.topic-pin-menu');
+  for (const [author_id, author_kind, eligible] of [['viewer', 'agent', false], ['person', 'human', false], ['writer', 'agent', true]]) {
+    row.pin.update_message = { ...message, author_id, author_kind };
+    await menu.onclick();
+    assert.equal(labels.includes('Ask for update'), eligible);
+    await row.host.querySelector('.topic-pin-actions').onclick();
+    assert.ok(!labels.includes('Ask for update'));
+  }
 });

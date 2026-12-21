@@ -134,6 +134,26 @@ function renderedPins(t, records, messages) {
   return f;
 }
 
+test('the cover update action follows its writer even when a person opened the dossier', async t => {
+  const cover = { writer: 'guide', by: 'guide', root_id: 'one', revision: 3, stands: 'Open at ten.', waiting: [] };
+  const item = { id: 'one', topic_id: topic, author_kind: 'human', author_id: 'reader',
+    stack_position: { root_id: 'one' }, acts: { cover } };
+  const f = renderedPins(t, [source('one', { kind: 'cover', agent_writer: 'guide' })], () => ({ items: [item] }));
+  await f.pins.start();
+  const [row] = f.pins.rows.values();
+  assert.equal(f.pins.updateTarget(row), null);
+  await row.button.onclick();
+  assert.equal(f.pins.updateTarget(row).revision, 3);
+  row.pin.agent_writer = 'other';
+  assert.equal(f.pins.updateTarget(row), null, 'an old summary cannot authorize the new writer');
+  delete row.pin.agent_writer;
+  assert.equal(f.pins.updateTarget(row), null, 'a person wrote the cover');
+  cover.writer = row.pin.agent_writer = 'reader';
+  assert.equal(f.pins.updateTarget(row), null, 'own cover');
+  row.items.clear();
+  assert.equal(f.pins.updateTarget(row), null, 'lost access');
+});
+
 test('a visible cover leaves the unseen opener unread and the whole dossier shows its attachment link', async t => {
   const opener = { id: 'one', seq: 4, revision: 2, topic_id: topic, author_id: 'writer', unread: true,
     stack_position: { root_id: 'one' }, body: 'Read the route in the attached map.', attachments: [{ id: 'map' }],

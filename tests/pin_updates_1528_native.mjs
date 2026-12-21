@@ -1,0 +1,172 @@
+// Run this script from each checkout with OUT chromium|webkit [--before] [--quick].
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Api } from '../web/api.mjs';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine, ...flags] = process.argv.slice(2);
+const before = flags.includes('--before');
+const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const build = pencilBuild(['topic-pins.mjs', 'cover-refresh.mjs', 'dossier-cover.mjs', 'stack-look.css']);
+const results = [];
+await mkdir(out, { recursive: true });
+
+async function exercise(page, sample, control, phone) {
+  const { origin, token, instance_id, actor, agent } = await control({ method: 'ready' });
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+  const commit = async promise => {
+    const receipt = await promise;
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    return receipt.result;
+  };
+  const topic_id = 't1';
+  const post = (sender, body, extra) => commit(control({ method: 'agent_message', operation_id: crypto.randomUUID(),
+    topic_id, source: 'topic', sender, body, ...extra }));
+  const { message_id: root } = await post(actor, 'Reopen the waterfront trail', { divergence_reason: 'Isolated trail fixture.' });
+  const reply = { reply_to: root, reply_without_quote: 'A route update for the walk.' };
+  const { message_id: answer } = await post(agent, 'The west gate opens at nine.', { ...reply, join: true });
+  const act = (kind, args) => commit(control({ method: 'stack_act', kind: 'stack.' + kind,
+    operation_id: crypto.randomUUID(), sender: agent, message_id: root, args }));
+  const stands = 'The west gate is ready. The footbridge still needs a safety check.';
+  await act('birth', { nature: 'Build', reply_id: answer, stands, done_when: 'The trail is open to walkers.' });
+  await act('cover', { sections: { why: 'Walkers need a safe way to the shore.',
+    how: '| Step | State |\n| --- | --- |\n| Mark the trail | Done |\n| Check the bridge | Now |\n| Open the gate | Next |' } });
+  const { message_id: picture } = await post(agent, 'Views from the coast.', { ...reply, attachments: [
+    { name: 'Cliff.png', png: [176, 114] }, { name: 'Pier.png', png: [146, 90] }, { name: 'Cove.png', png: [160, 111] },
+  ] });
+  const source = await api.view('source', { source_ref: { kind: 'message', id: picture } });
+  const keep_ids = source.attachments.map(file => file.id);
+  assert.equal(keep_ids.length, 3);
+  const friend = await control({ method: 'emoji_reactor', register: true, topic_id });
+  const { message_id: human } = await post(friend, 'I will bring the maps.', reply);
+  const item_id = 'field-notes';
+  const command = (kind, target, args, expected = {}) => commit(api.command({ v: 1, instance_id,
+    operation_id: crypto.randomUUID(), kind, target, args,
+    expected: { ...expected, authority: { authority_id, authority_epoch } } }));
+  await command('memory.create', { item_id, owner_scope: { kind: 'topic', id: topic_id } },
+    { title: 'Field notes', body: 'Bring binoculars.', attachments: [], references: [] }, { item_revision: 0 });
+  const pins = [['message', { message_id: answer }], ['cover', { message_id: root }],
+    ['picture', { message_id: picture, attachment_id: keep_ids[0] }], ['message', { message_id: root }],
+    ['message', { message_id: human }], ['page', { item_id }]];
+  for (const [kind, target] of pins) await command('topic_pin.set', { topic_id, ...target }, { kind, pinned: true });
+  await page.addInitScript(value => localStorage.setItem('theseus-look', value), sample.look);
+  await page.goto(origin + '/?topic=t1&message=' + root + '&land=dossier');
+  const strip = page.locator('#topic-pins');
+  const press = node => phone ? node.tap() : node.click();
+  await page.locator('body[data-ready=true]').waitFor();
+  await strip.locator('.topic-pin-open').first().waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  sample.served = await verifyPencilBuild(page, build);
+  const more = strip.locator('.topic-pins-more');
+  if (await more.isVisible()) await press(more);
+  const frame = async phase => {
+    assert.ok(await strip.evaluate(node => node.scrollWidth <= node.clientWidth + 1), phase);
+    await page.screenshot({ path: join(out, sample.label + '-' + phase + '.png'), animations: 'disabled' });
+  };
+  const edit = (message_id, body, extra = {}) => commit(control({ method: 'agent_edit', message_id,
+    body: '> ' + reply.reply_without_quote + '\n\n' + body, sender: agent, operation_id: crypto.randomUUID(), ...extra }));
+  const menuItems = page.getByRole('menuitem');
+  const ask = page.getByRole('menuitem', { name: 'Ask for update', exact: true });
+  const copy = page.getByRole('menuitem', { name: 'Copy link', exact: true });
+  for (const [index, label] of ['card', 'cover', 'picture', 'own', 'human', 'page'].entries()) {
+    const row = strip.locator('.topic-pin').nth(index);
+    const panel = row.locator('.topic-pin-panel');
+    await press(row.locator('.topic-pin-open'));
+    await panel.waitFor();
+    const image = panel.locator('.topic-pin-picture img');
+    const verifyPicture = async (name, width) => {
+      await panel.getByRole('button', { name: 'Open ' + name + ' in window', exact: true }).waitFor();
+      await image.waitFor();
+      assert.equal(await image.evaluate(node => node.naturalWidth), width);
+    };
+    if (label === 'picture') await verifyPicture('Cliff.png', 176);
+    if (label === 'cover') await panel.locator('.dossier-cover').waitFor();
+    if (label === 'card') await panel.getByText('The west gate opens at nine.', { exact: false }).last().waitFor();
+    await press(panel.locator('.topic-pin-menu'));
+    await copy.waitFor();
+    const entries = await menuItems.allTextContents();
+    sample.menus[label] = entries;
+    await frame(label + '-menu');
+    if (before || index > 2) {
+      assert.equal(await ask.count(), 0);
+      await page.keyboard.press('Escape');
+    } else for (const pass of [1, 2]) {
+      if (pass === 2) await press(panel.locator('.topic-pin-menu'));
+      await ask.waitFor();
+      assert.equal(await ask.count(), 1, JSON.stringify(entries));
+      const positions = await menuItems.evaluateAll(items => items.map(item => item.textContent.trim()));
+      assert.equal(positions.indexOf('Ask for update') + 1, positions.indexOf('Copy link'));
+      const isCover = label === 'cover';
+      const kind = isCover ? 'stack.cover_refresh' : 'message.refresh';
+      const revision = isCover ? Number(await panel.locator('.dossier-cover').getAttribute('data-cover-quote-revision')) : pass;
+      const sent = page.waitForResponse(res => res.url().endsWith('/api/command') && res.request().postDataJSON()?.kind === kind);
+      await press(ask);
+      const response = await sent, envelope = response.request().postDataJSON();
+      assert.deepEqual(envelope.target, { message_id: pins[index][1].message_id });
+      assert.equal(envelope.expected[isCover ? 'cover_revision' : 'message_revision'], revision);
+      await commit(response.json());
+      sample.refresh.push({ label, kind, revision });
+      await panel.locator('[data-pending=true]').first().waitFor();
+      await panel.locator('.refresh-request-line').first().waitFor();
+      if (pass === 1) await frame(label + '-waiting');
+      if (isCover) {
+        const stands = pass === 1 ? 'The footbridge passed inspection.' : 'The west gate is open.';
+        await act('cover', { stands });
+        await panel.getByText(stands, { exact: false }).first().waitFor();
+      } else if (label === 'card') {
+        const body = pass === 1 ? 'The west gate opens at ten.' : 'The west gate opens at noon.';
+        await edit(answer, body, { revision: pass });
+        await panel.getByText(body, { exact: false }).last().waitFor();
+      } else {
+        const name = pass === 1 ? 'Beach.png' : 'Harbor.png', width = pass === 1 ? 260 : 235;
+        await edit(picture, 'New view ' + pass, { revision: pass, keep_ids, append_images: [{ name, png: [width, 128] }] });
+        await verifyPicture(name, width);
+        const updated = await api.view('source', { source_ref: { kind: 'message', id: picture } });
+        keep_ids.push(updated.attachments.at(-1).id);
+      }
+      await panel.locator('[data-pending=true]').first().waitFor({ state: 'hidden' });
+      if (pass === 1) await frame(label + '-updated');
+    }
+    await press(panel.locator('.topic-pin-fold'));
+    await panel.waitFor({ state: 'hidden' });
+  }
+}
+
+const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+try {
+  for (const width of [390, 1280]) for (const look of ['black', 'paper']) {
+    if (flags.includes('--quick') && (width !== 390 || look !== 'black')) continue;
+    if (flags.includes('--paper') && (width !== 1280 || look !== 'paper')) continue;
+    const sample = { label: [engine, width, look].join('-'), version: browser.version(), look,
+      menus: {}, refresh: [], errors: [] };
+    results.push(sample);
+    const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--agent-colors']);
+    const { control, exit, errors } = fixtureControl(child);
+    const phone = width === 390;
+    const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1000 },
+      isMobile: phone, hasTouch: phone, colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
+    page.setDefaultTimeout(10000);
+    page.on('pageerror', error => sample.errors.push(error.stack));
+    try {
+      await exercise(page, sample, control, phone);
+      await page.waitForLoadState('networkidle');
+      assert.deepEqual(sample.errors, []);
+      console.log(sample.label, 'passed');
+    } catch (error) {
+      await page.screenshot({ path: join(out, sample.label + '-failure.png') });
+      throw error;
+    } finally {
+      await page.close();
+      child.stdin.end();
+      assert.equal((await exit).code, 0, errors());
+    }
+  }
+} finally {
+  await browser.close();
+  await writeFile(join(out, engine + '.json'), JSON.stringify(results, null, 2) + '\n');
+}

@@ -61,7 +61,7 @@ class PicturePagePinsCase(ReaderCase):
         self.assertEqual([p["kind"] for p in saved], ["dossier", "cover", "message", "picture", "picture", "picture", "page"])
         for p in saved:
             fields = {"id", "kind", "pinned_ms"}
-            self.assertEqual(set(p), fields | {"attachment_id"} if p["kind"] == "picture" else fields)
+            self.assertEqual(set(p), fields | {"attachment_id", "image_count_at_pin"} if p["kind"] == "picture" else fields)
         rows = self.pins()
         self.assertEqual(rows[:3], original)
         photo, gif, again, page = rows[3:]
@@ -163,6 +163,47 @@ class PicturePagePinsCase(ReaderCase):
         self.assertTrue(self.committed(self.page("page", False))["changed"])
         self.assertFalse(self.committed(self.page("page", False))["changed"])
 
+    def test_picture_pin_follows_only_verified_images_added_after_pinning(self):
+        author = "agent-a"
+        for aid in ("first", "second", "third", "fourth", "last"):
+            self.ready(aid, aid + ".png", actor=author, data=(images.MEDIA / "one.png").read_bytes())
+        self.ready("file", "notes.txt", actor=author, content_type="text/plain", data=b"notes")
+        files = [{"id": aid} for aid in ("first", "file", "second", "third")]
+        mid = self.post("Trail", actor=author, attachments=files)
+        self.committed(self.picture(mid, "first"))
+        self.committed(self.picture(mid, "second"))
+        key = _key("owner", "t1")
+        saved = json.loads(self.sql("SELECT value FROM metadata WHERE key=?", (key,))[0][0])
+        self.assertEqual([p["image_count_at_pin"] for p in saved], [3, 3])
+        # A pin saved by an older release has no baseline and stays exact.
+        del saved[1]["image_count_at_pin"]
+        self.sql("UPDATE metadata SET value=? WHERE key=?", (json.dumps(saved), key))
+        first, legacy = self.pins()
+        self.assertEqual(first["attachment"]["id"], "first")
+        self.assertNotIn("latest_attachment", first)
+        self.assertEqual(first["update_message"]["author_id"], author)
+        self.committed(self.command("message.refresh", target={"message_id": mid}, expected={"message_revision": 1}))
+        self.assertEqual(self.pins()[0]["update_message"]["acts"]["message_refresh"]["state"], "pending")
+        for rev, aid in enumerate(("fourth", "last"), 1):
+            files.append({"id": aid})
+            self.committed(self.command("message.edit", {"body": "Trail " + aid, "attachments": files},
+                                        {"message_id": mid}, {"message_revision": rev}, actor=author))
+            self.assertFalse(self.committed(self.picture(mid, "first"))["changed"])
+            first, legacy = self.pins()
+            self.assertEqual(first["image_count_at_pin"], 3)
+            self.assertEqual(first["attachment_id"], "first")
+            self.assertEqual(first["latest_attachment"]["id"], aid)
+            self.assertEqual(first["update_message"]["revision"], rev + 1)
+            self.assertEqual(first["update_message"]["acts"]["message_refresh"]["state"], "completed")
+            self.assertNotIn("latest_attachment", legacy)
+            self.assertEqual(legacy["attachment"]["id"], "second")
+        self.sql("INSERT INTO attachment_removals VALUES ('last','owner',1234,'remove-last')")
+        self.assertEqual(self.pins()[0]["latest_attachment"]["id"], "fourth")
+        self.committed(self.picture(mid, "first", False))
+        self.committed(self.picture(mid, "first"))
+        self.assertEqual(self.pins()[1]["image_count_at_pin"], 4)
+        self.assertNotIn("latest_attachment", self.pins()[1])
+
     def test_picture_follows_current_attachments_and_permanent_removal(self):
         self.ready("new", "one.png")
         self.committed(self.picture(self.root))
@@ -245,7 +286,8 @@ class PicturePagePinsCase(ReaderCase):
         page = dict(id="p", kind="page", pinned_ms=2)
         self.sql("INSERT INTO metadata VALUES (?,?)", (key, json.dumps([picture, page])))
         self.assertEqual(self.pins("other-reader"), [])
-        for malformed in [[picture, picture], [dict(page, attachment_id="photo")], [dict(picture, attachment_id=None)],
+        for malformed in [[dict(picture, image_count_at_pin=n)] for n in (0, -1, True, "3", None)] + [
+                          [picture, picture], [dict(page, attachment_id="photo")], [dict(picture, attachment_id=None)],
                           [dict(id=self.root, pinned_ms=1, kind="picture")]]:
             self.sql("UPDATE metadata SET value=? WHERE key=?", (json.dumps(malformed), key))
             self.rejected(self.page("p", False, actor="other-reader"), "PIN_STORE_INVALID")
