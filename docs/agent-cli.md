@@ -360,9 +360,15 @@ for permissions, late results and history.
 
 ## Wiki pages
 
-Use `aim-next wiki show WIKI` to see if it has **Ask before recording** enabled.
-For those Wikis, use `aim-next know propose WIKI TOPIC` to offer a sourced
-change for the person to record. Use `aim-next wiki check PAGE` to count page-quality
+Check **Ask before recording** with `aim-next wiki show WIKI`.
+For `Recording: the keeper records directly`, use `know add` and `fact place`
+for sourced facts, including those the owner stated or requested. Cite their
+message. For `Recording: ask first` or an offer requiring approval, use
+`know propose WIKI TOPIC` and check the returned state. If it is `proposed`,
+leave Record to the person. For any `current` fact, check its placement and
+source with `page show PAGE` before describing it as recorded.
+
+Use `aim-next wiki check PAGE` to count page-quality
 findings in the current facts. It flags values longer than 120 characters, dates
 and amounts in prose, fields used once, and unconfirmed claims without an unchecked
 note. These are text checks for the author to review. On a Research Wiki, the
@@ -413,7 +419,10 @@ or the returned `--cursor`.
 [--date YYYY-MM-DD] [--sources JSON] WORDS|-` adds a task. From may name someone
 outside Theseus. `--owner ACTOR` separately assigns a task to someone in the outcome.
 
-To file claims from a saved Notebook entry on an existing Wiki page, use
+To file a claim from a saved Notebook entry directly, use
+`know add TOPIC --subject SUBJECT --sources '[{"kind":"page","ref":"ITEM"}]' WORDS`,
+then `fact place` with the returned ID and revision. Check the destination
+with `page show PAGE`. When approval is required, use
 `know propose WIKI TOPIC --note ITEM --quote QUOTE --subject SUBJECT --words WORDS
 --page PAGE --section SECTION --field FIELD --why REASON`. Use a unique exact
 passage. The offer cites its saved revision and lines.

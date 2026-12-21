@@ -2468,6 +2468,7 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .toast-tray > .release-toast > .dossier-notice-with-title { white-space:pre; }
 .toast-tray:has(> .draft-move-notice) { max-width:min(40rem,var(--toast-width,calc(100vw - 2rem))); }
 .toast-tray > .draft-move-notice > span,
+.toast-tray > .wiki-record-notice > span,
 .toast-tray > .release-toast[data-tone=trouble] > span,
 .toast-tray > .connection-toast > span { display:block; white-space:normal; overflow-wrap:anywhere; }
 .toast-tray button {

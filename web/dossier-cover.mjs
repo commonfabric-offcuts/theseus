@@ -726,6 +726,7 @@ function commitWait(doc, state, source, focusWithin) {
     state.refresh();
     if (returnFocus) state.area?.focus?.({ preventScroll: true });
     clock.setTimeout(() => {
+      if (state.receipts.get(source.sourceId)?.node !== node) return;
       state.receipts.delete(source.sourceId);
       if (replyId) state.decisionsToOpen.add(replyId);
       const focusWasInBlock = doc.activeElement === state.area;
@@ -832,7 +833,8 @@ export function coverSheet(doc, cover, context, previous = null) {
   const waitState = sameScope ? kept.waitState
     : { receipts: new Map(), settled: new Map(), decisionsToOpen: new Set(), moved: new Set() };
   const readerWaits = [];
-  const sourceRevision = source => source.ask_context?.revision ?? source.choice_context?.revision ?? source.revision ?? 0;
+  const sourceRevision = source => source.record_undone ? 'undo:' + source.stale_generation :
+    source.ask_context?.revision ?? source.choice_context?.revision ?? source.revision ?? 0;
   const sourceOrder = (source, sourceId) => ({ sourceId, revision: sourceRevision(source),
     sent: source.sent_ms ?? cover.at_ms ?? Infinity, seq: source.source_seq ?? source.ask_seq ?? Infinity });
   const remember = (node, key) => { rows.set(node, JSON.stringify(key)); return node; };
@@ -856,7 +858,12 @@ export function coverSheet(doc, cover, context, previous = null) {
     // when the projection catches up, so a subsequent reopen can show again.
     const pending = new Map();
     for (const [index, wait] of waits.entries()) {
-      if (!wait.met && isReaderWait(wait)) pending.set(waitSource(wait, index), sourceRevision(wait));
+      if (!wait.met && isReaderWait(wait)) {
+        const id = waitSource(wait, index), revision = sourceRevision(wait);
+        pending.set(id, revision);
+        // Undo can arrive before the transient checkmark has timed out.
+        if (wait.record_undone && waitState.receipts.get(id)?.revision !== revision) waitState.receipts.delete(id);
+      }
     }
     if (canAccept) pending.set(payloadOrder.sourceId, payloadOrder.revision);
     for (const [id, revision] of waitState.settled) if (pending.get(id) !== revision) waitState.settled.delete(id);
