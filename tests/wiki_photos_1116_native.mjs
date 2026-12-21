@@ -33,13 +33,14 @@ function contrast(locator) {
 }
 
 const openPage = async (frame, title, width) => {
-  if (width < 760) await frame.getByRole('button', { name: /Contents/ }).click();
-  await frame.locator('.wiki-contents-row').filter({ has: frame.page().getByText(title, { exact: true }) }).click();
+  const row = frame.locator('.wiki-contents-row').filter({ has: frame.page().getByText(title, { exact: true }) });
+  await row.waitFor({ state: 'attached' });
+  if (width < 760 && !await row.isVisible()) await frame.getByRole('button', { name: /Contents/ }).click();
+  await row.click();
   await frame.getByRole('heading', { name: title, exact: true }).waitFor();
 };
 
-const mediaVisible = (page, selector) => page.waitForFunction(
-  selector => document.querySelector(selector)?.naturalWidth > 0, selector);
+const mediaVisible = (page, selector) => page.locator(selector + '[src]').first().evaluate(image => image.decode());
 
 function headingOffset(frame) {
   return frame.getByRole('heading', { name: 'West Pier', exact: true }).evaluate(

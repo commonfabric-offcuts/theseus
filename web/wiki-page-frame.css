@@ -1095,7 +1095,7 @@
   font-size: 12px;
   line-height: 1.35;
 }
-.wiki-document-size:not(:empty)::after {
+.wiki-document-size:not(:empty):has(+ button:not([hidden]))::after {
   content: " ·";
 }
 .wiki-document-discussions {

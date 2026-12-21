@@ -50,8 +50,10 @@ try {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     };
     const openPage = async name => {
-      if (phone) await press(frame.getByRole('button', { name: /Contents/ }));
-      await press(frame.locator('.wiki-contents-row').filter({ has: page.getByText(name, { exact: true }) }));
+      const row = frame.locator('.wiki-contents-row').filter({ has: page.getByText(name, { exact: true }) });
+      await row.waitFor({ state: 'attached' });
+      if (phone && !await row.isVisible()) await press(frame.getByRole('button', { name: /Contents/ }));
+      await press(row);
       await frame.getByRole('heading', { name, exact: true }).waitFor();
     };
     const select = async (kind, files) => {
