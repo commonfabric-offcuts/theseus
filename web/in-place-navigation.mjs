@@ -768,10 +768,14 @@ export class Shell {
   reconnecting(waiting, title) {
     const status = this.doc?.getElementById?.('topic-reconnecting');
     if (!status) return;
-    if (title) {
-      const words = 'Reconnecting… ' + title + ' opens when the server is back.';
-      if (status.textContent !== words) status.textContent = words;
+    this.waitingToOpen = waiting;
+    const words = title && 'Reconnecting… ' + title + ' opens when the server is back.';
+    // Keep the first-load line until the page can present its own warning.
+    if (this.page?.connectionNotice?.(waiting ? words || status.textContent : '')) {
+      status.hidden = true;
+      return;
     }
+    if (words && status.textContent !== words) status.textContent = words;
     status.hidden = !waiting;
   }
   async waitForBuild(interrupted = () => this.reconnecting(true), timing, wanted = () => true) {
@@ -787,7 +791,14 @@ export class Shell {
       finally { ended?.(); }
       if (!current() || build !== undefined) break;
       interrupted();
-      await this.pause(delay);
+      if (!this.page?.connectionNotice) await this.pause(delay);
+      else {
+        // Try now can shorten the backoff. The normal loop still checks the
+        // request gate, current move and server build before continuing.
+        const retry = new Promise(resolve => { this.retryBuild = resolve; });
+        try { await Promise.race([this.pause(delay), retry]); }
+        finally { this.retryBuild = null; }
+      }
     }
     if (wanted()) this.reconnecting(false);
     return build;
@@ -932,7 +943,7 @@ export class Shell {
     this.confirming?.abort();
     this.owed?.resolve?.(false);
     this.owed = ask;
-    if (this.checkingBuild && this.doc?.getElementById?.('topic-reconnecting')?.hidden === false) {
+    if (this.checkingBuild && this.waitingToOpen) {
       this.reconnectingTo(ask);
     }
   }

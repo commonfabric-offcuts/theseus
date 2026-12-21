@@ -16,8 +16,42 @@ export class ReadNotices {
   constructor(host, current) {
     this.host = host; this.current = current;
     this.rows = new Map();
+    this.groups = new Map();
+  }
+  connect(indicator) {
+    this.indicator = indicator;
+    for (const row of this.rows.values()) this.show(row);
+  }
+  show(row) {
+    if (this.indicator) {
+      row.line.remove();
+      // The Reader and the feed can be waiting for different cursors on
+      // the same view. One visible retry asks each still-current owner.
+      let group = this.groups.get(row.name);
+      if (!group) {
+        group = { rows: new Set(), button: row.button };
+        this.groups.set(row.name, group);
+        group.button.onclick = () => Promise.all([...group.rows].map(entry => entry.run()));
+        this.indicator.warning(group, readMessage(row.name), group.button);
+      }
+      group.rows.add(row);
+      row.group = group;
+      this.busy(row);
+    } else {
+      // An opening read can fail before the page has a connection indicator.
+      this.host.append(row.line);
+      showLine(row.line, [readMessage(row.name), row.button]);
+      finishPageNotice(row.line);
+    }
+  }
+  busy(row) {
+    const button = row.group?.button ?? row.button;
+    const waiting = row.group ? [...row.group.rows].every(entry => entry.busy) : row.busy;
+    if (waiting) button.setAttribute('aria-disabled', 'true');
+    else button.removeAttribute('aria-disabled');
   }
   place(host) {
+    if (this.indicator) return;
     if (this.host === host) return;
     this.host = host;
     for (const row of this.rows.values()) if (!row.line.hidden) host.append(row.line);
@@ -27,6 +61,15 @@ export class ReadNotices {
     if (!row) return;
     this.rows.delete(key);
     clearTimeout(row.timer);
+    if (row.group) {
+      row.group.rows.delete(row);
+      if (row.group.rows.size) this.busy(row);
+      else {
+        this.groups.delete(row.name);
+        this.indicator.warning(row.group, null);
+      }
+      return;
+    }
     const doc = row.line.ownerDocument, focused = doc.activeElement === row.button;
     row.line.remove();
     if (focused) doc.getElementById(this.host.id === 'reader-updates' ? 'source-body' : 'main')?.focus({ preventScroll: true });
@@ -40,21 +83,16 @@ export class ReadNotices {
     line.className = 'notice read-notice';
     line.setAttribute('role', 'status');
     button.type = 'button'; button.textContent = 'Try again';
-    const row = { line, button, cancel };
+    const row = { line, button, cancel, name };
     this.rows.set(key, row);
-    this.host.append(line);
-    showLine(line, [readMessage(name), button]);
     row.run = async () => {
       if (row.busy || this.rows.get(key) !== row || !this.current()) return;
-      row.busy = true;
-      button.setAttribute('aria-disabled', 'true');
+      row.busy = true; this.busy(row);
       try { await retry(); }
-      finally { row.busy = false; button.removeAttribute('aria-disabled'); }
+      finally { row.busy = false; this.busy(row); }
     };
     button.onclick = row.run;
-    // Closing the notice hides it for this outage. Do not turn dismissal
-    // into a renderer failure or interrupt automatic recovery.
-    finishPageNotice(line);
+    this.show(row);
     return row;
   }
 }

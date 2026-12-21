@@ -1593,16 +1593,17 @@ test('updates refused for the session say so, reconnect by themselves, and retry
   let before = requests();
   answers.push('renewed');
   f.updateStatus({ kind: 'reconnect' }); await drain();
-  assert.equal(f.get('updates-message').textContent, 'Reconnecting to Theseus. Your writing is kept. ');
-  assert.equal(f.get('updates-retry').textContent, 'Reconnect');
+  assert.equal(f.get('updates-message').textContent, '');
+  assert.equal(f.runObservation("releaseToasts.warnings.get('updates').text"), 'Reconnecting to Theseus');
+  assert.equal(f.runObservation('releaseToasts.updateAction.textContent'), 'Retry updates');
   assert.equal(requests() - before, 1, 'the stopped updates are tried again');
   // Refused again with the same session: not tried again by itself.
   before = requests(); answers.push('current');
   f.updateStatus({ kind: 'reconnect' }); await drain();
   assert.equal(requests() - before, 0);
-  // The Reconnect button tries again on demand.
+  // The panel's retry uses the same reconnect handler.
   before = requests(); answers.push('current');
-  await f.get('updates-retry').onclick(); await drain();
+  await f.runObservation('releaseToasts.updateAction.onclick()'); await drain();
   assert.equal(requests() - before, 1);
   // Once updates have run again, a later refusal of the same session is tried again once.
   f.updateStatus({ kind: 'current' });
@@ -9547,18 +9548,19 @@ test('1135 actual app background health read shows the phases and upgrades its l
   assert.equal(notices().length, 0);
   const writing = f.get('inline-body'); writing.value = 'newer unsent writing'; writing.focus();
   assert.equal(f.runObservation('releaseToasts.gap'), undefined, 'announcement alone starts no countdown');
-  f.runObservation('releaseToasts.start(false); releaseToasts.gap.began -= 3000; releaseToasts.paint();');
-  assert.equal(notices().length, 1); assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
+  f.runObservation('releaseToasts.start(true, true); releaseToasts.gap.began -= 3000; releaseToasts.paint();');
+  assert.equal(notices().length, 0);
+  assert.equal(f.runObservation('releaseToasts.panel.view.title'), 'Theseus is updating');
   f.runObservation("shell.confirmedBuild = 'e'.repeat(20); updatedNotice(() => {});");
   release = { ...release, phase: 'live', live_ms: 2000 }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
-  assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
+  assert.equal(f.runObservation('releaseToasts.panel.view.title'), 'Theseus is updating');
   f.runObservation('releaseToasts.recovered()');
-  const toast = notices()[0], link = toast.children[1];
+  const toast = f.runObservation('releaseToasts.info'), link = toast.children[1];
   assert.equal(link.textContent, 'What changed'); assert.equal(new URL(link.href, 'https://fixture').searchParams.has('message'), false);
   release = { ...release, dossier: 'm-' + 'c'.repeat(32) }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
-  assert.equal(notices()[0], toast); assert.equal(toast.children[1], link);
+  assert.equal(f.runObservation('releaseToasts.info'), toast); assert.equal(toast.children[1], link);
   assert.equal(new URL(link.href, 'https://fixture').searchParams.get('message'), release.dossier);
   assert.equal(writing.value, 'newer unsent writing'); assert.equal(f.document.activeElement, writing);
   assert.ok(reads.every(r => r.options.readClass === 'background')); assert.equal(reads.length, 3);
