@@ -179,6 +179,26 @@ class StoreCase(unittest.TestCase):
         self.assertEqual(foreign["error"]["code"], "FORBIDDEN")
         self.assertIsNone(self.store.view("agent-a", "editor_state", {"source_ref": source, "topic_id": "t1"})["note"])
 
+    def test_latest_save_wins_including_concurrent_first_ids_and_stale_prepare(self):
+        source = self.create_topic()
+        for index, (draft, note, revision, body) in enumerate([
+                ("d1", "n1", 0, "First"), ("d2", "n2", 0, "Second"), ("d1", "n1", 1, "Third")], 1):
+            saved = self.save_draft(draft, source, "t1", body, revision, "gB" if draft == "d2" else "gA")
+            self.assertEqual(saved["result"], {"draft_id": "d1", "generation": "gA", "draft_revision": index})
+            noted = self.command("note.save", {"source_ref": source, "body": body + " note"},
+                                 target={"note_id": note}, expected={"note_revision": revision})
+            self.assertEqual(noted["result"], {"note_id": "n1", "note_revision": index})
+        state = self.store.view("owner", "editor_state", {"source_ref": source, "topic_id": "t1"})
+        self.assertEqual((state["draft"]["body"], state["note"]["body"]), ("Third", "Third note"))
+        unsafe = self.prepare("d1", "t1", revision=1, submission="unsafe", send_op="unsafe-send")
+        self.assertEqual(unsafe["error"]["code"], "REVISION_CONFLICT")
+        prepared = self.command("submission.prepare", {
+            "draft_id": "d1", "submission_id": "s1", "send_operation_id": "send-one",
+            "saved_reply": {"source_ref": source, "body": "First", "generation": "gA"}},
+            target={"topic_id": "t1"}, expected={"draft_revision": 1})
+        self.assertEqual(prepared["status"], "committed", prepared)
+        self.assertEqual(self.store.view("owner", "submission", {"submission_id": "s1"})["body"], "First")
+
     def test_old_save_conflicts_and_preparation_retries_return_same_successor(self):
         source = self.create_topic()
         self.save_draft("d1", source, "t1", "A")
@@ -300,9 +320,9 @@ class StoreCase(unittest.TestCase):
         self.save_draft("d1", source, "t1", "First")
         self.save_draft("d1", source, "t1", "Second", revision=1)
         stale = self.save_draft("d1", source, "t1", "Old autosave", revision=1)
-        self.assertEqual(stale["status"], "rejected", stale)
-        self.assertEqual(stale["error"]["code"], "REVISION_CONFLICT")
-        self.assertEqual(self.store.view("owner", "editor_state", {"source_ref": source, "topic_id": "t1"})["draft"]["body"], "Second")
+        self.assertEqual(stale["status"], "committed", stale)
+        self.assertEqual(stale["result"]["draft_revision"], 3)
+        self.assertEqual(self.store.view("owner", "editor_state", {"source_ref": source, "topic_id": "t1"})["draft"]["body"], "Old autosave")
 
 
 if __name__ == "__main__":

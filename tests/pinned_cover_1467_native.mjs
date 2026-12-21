@@ -102,7 +102,7 @@ async function exercise(page, sample, control, phone) {
   const press = node => phone ? node.tap() : node.click();
   const ready = async () => {
     await page.locator('body[data-ready=true]').waitFor();
-    await other.waitFor();
+    await other.waitFor({ state: 'attached' });
     await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
     assert.equal(await page.evaluate(() => document.documentElement.dataset.look), sample.look);
   };
@@ -225,7 +225,7 @@ async function exercise(page, sample, control, phone) {
   await state(true, false);
   await press(other);
   await message.locator('[data-pin-message]').waitFor();
-  await press(title);
+  await press(cover.locator('.topic-pin-fold'));
   await state(false, true);
   await reload();
   await message.locator('[data-pin-message]').waitFor();
@@ -237,7 +237,7 @@ async function exercise(page, sample, control, phone) {
   await quiet();
   await state(false, true);
   assert.equal(await sheet.count(), 0);
-  await press(other);
+  await press(message.locator('.topic-pin-fold'));
   await press(title);
   await ask.waitFor();
   await state(true, false);
