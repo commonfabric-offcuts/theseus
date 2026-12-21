@@ -320,6 +320,14 @@ each other …", item 547). A reply whose send is not confirmed holds no move
 (`docs/replies-in-doubt.md`; "rail a reply whose send is not confirmed holds no
 move …").
 
+The page retries a lost display or live read quietly. A notice appears only
+if the read still fails after two retries and at least two seconds have
+passed, or three seconds during reconnection. **Try again** repeats the
+failed read. A failed retry leaves the control available. Closing the notice
+lets automatic retries continue quietly. Success clears it. A new load of
+the right rail cancels the previous load’s reads (`web/read-notices.mjs`,
+`web/things-rail.mjs`).
+
 When a command loses its reply, the page names the action in its own notice
 and offers **Check again**. A notice belongs to the original operation, so
 checking or dismissing one leaves the others alone. A matching recorded
@@ -855,9 +863,9 @@ move to another build is a load.
   priority while the notice is open. Reload continues to use the ordinary
   browser navigation if the background fetch is unavailable or incomplete.
   Reload goes through the browser's own ask while the guard holds, and the
-  words are kept as a load keeps them: words Theseus has come back in the
-  box, and words kept on this device only are offered under Review versions,
-  as after any load.
+  box reopens with its latest unsaved text on this device, or with the
+  saved writing if there is no local edit. An active tab keeps ownership
+  of its work. Interrupted sends and files keep their recovery controls.
 
 Native checks open a page on release 76 (`bb3a46da`), serve this build, move
 once, and Edit; they move on one build and on another at 320, 375 and 390 by

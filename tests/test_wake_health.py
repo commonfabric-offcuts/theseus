@@ -31,6 +31,13 @@ class Fixture(runner_tests.RunnerCase):
         patch.start()
         self.addCleanup(patch.stop)
         super().setUp()
+        # Count only the deliveries under test. A public opening and a
+        # later health notice in Conversation can each request a summary.
+        conversation = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+        for topic_id in ("t1", conversation):
+            schedule = self.command("topic.pulse_cadence", {"cadence": "hand"}, {"topic_id": topic_id},
+                                    {"cadence_revision": 0})
+            self.assertEqual(schedule["status"], "committed", schedule)
         self.runner_guard = self.guard()
         self.runner = self.token(self.runner_guard)
 
