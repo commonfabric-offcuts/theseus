@@ -23,7 +23,7 @@ async function check(width, look) {
     isMobile: phone, reducedMotion: 'reduce', colorScheme: look === 'black' ? 'dark' : 'light' });
   context.setDefaultTimeout(9000);
   context.on('weberror', error => row.errors.push(error.error().message));
-  await context.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+  await context.addInitScript(theme => { if (location.protocol === 'http:') localStorage.setItem('theseus-look', theme); }, look);
   const page = await context.newPage();
   const name = page.locator('#workspace-name'), link = name.locator('a.workspace-eyebrow-link');
   const snap = async (step, tab = page) => {
@@ -90,8 +90,8 @@ async function check(width, look) {
     await measure('hover');
     await page.mouse.move(width - 1, 1);
     await link.focus();
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+    await page.keyboard.press(engine === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab');
     assert.ok(await link.evaluate(el => el.matches(':focus-visible')));
     await measure('focus');
     assert.equal(row.focus.outline, 'solid');
@@ -149,6 +149,7 @@ async function check(width, look) {
     await snap('conversation');
 
     // A member's topic with a failed Ask save must stay put until a successful retry.
+    await control({ method: 'asks' });
     const member = await context.newPage();
     const memberUrl = origin + '/?topic=wide-topic';
     await member.goto(memberUrl);
@@ -160,11 +161,17 @@ async function check(width, look) {
     await ask.waitFor();
     await member.evaluate(() => {
       const put = IDBObjectStore.prototype.put;
+      let failed = false;
       IDBObjectStore.prototype.put = function (item, ...rest) {
         const result = put.call(this, item, ...rest);
         if (item?.snapshot?.context?.sourceRef?.kind === 'cover') {
-          IDBObjectStore.prototype.put = put;
-          this.transaction.abort();
+          if (!failed) {
+            failed = true;
+            this.transaction.abort();
+          } else {
+            IDBObjectStore.prototype.put = put;
+            this.transaction.addEventListener('complete', () => { document.documentElement.dataset.askSaved = ''; });
+          }
         }
         return result;
       };
@@ -182,6 +189,8 @@ async function check(width, look) {
     await snap('guard', member);
     await ask.fill(words + ' again');
     await failure.waitFor({ state: 'hidden' });
+    await member.locator('html[data-ask-saved]').waitFor({ state: 'attached' });
+    await frames(member);
     await memberLink.press('Enter');
     await member.waitForURL(next => next.searchParams.get('topic') === conversation);
     await ready(member);
@@ -192,6 +201,7 @@ async function check(width, look) {
     row.passed = true;
   } catch (error) {
     row.failure = error.stack;
+    row.actual = context.pages().at(-1).url();
     await snap('failure', context.pages().at(-1)).catch(() => {});
     throw error;
   } finally {
