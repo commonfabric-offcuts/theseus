@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Personal pins on the existing outcome Conversation feed."""
 
 from unittest.mock import patch

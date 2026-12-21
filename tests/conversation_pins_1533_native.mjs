@@ -33,12 +33,20 @@ async function check(width, look) {
   const snap = name => page.screenshot({ path: join(out, label + '-' + name + '.png'), animations: 'disabled' });
   const press = target => phone ? target.tap() : target.click();
   try {
-    const { origin, token, instance_id } = await control({ method: 'ready' });
+    const { origin, token, instance_id, agent } = await control({ method: 'ready' });
     const api = new Api(token, (path, init) => fetch(new URL(path, origin),
       { ...init, headers: { ...init.headers, Origin: origin } }));
     const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
     const { conversation: { topic_id } } = await api.view('conversation', { workspace_id: 'w1' });
     const item_id = 'field-notes';
+    // A quiet topic can have an empty summary even if its mount ran.
+    // Check the request as well as the rendered card, using a topic with a headline.
+    row.summaries = [];
+    context.on('request', request => {
+      if (request.url() !== origin + '/api/view' || request.method() !== 'POST') return;
+      const { name, args } = request.postDataJSON();
+      if (name === 'topic_pulse') row.summaries.push(args.topic_id);
+    });
     const root = committed(await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
       topic_id, sender: 'person', source: 'topic', body: 'Where should we meet for the coastal walk?',
       attachments: [{ name: 'Coast trail.png', png: [150, 105] }] })).message_id;
@@ -153,6 +161,19 @@ async function check(width, look) {
       await strip().waitFor({ state: 'hidden' });
       await snap('unpin');
     }
+    assert.deepEqual(row.summaries, []);
+    await page.close();
+    await control({ method: 'coordinator', coordinator: agent, operation_id: crypto.randomUUID() });
+    const [topic] = await control({ method: 'navigation_topics',
+      topics: [{ id: 'nearby', title: 'Harbor', participants: [agent] }] });
+    committed(topic);
+    const headline = 'The west trail is open.';
+    committed(await control({ method: 'agent_pulse', topic_id: 'nearby', sender: agent, revision: 0,
+      operation_id: crypto.randomUUID(), args: { headline } }));
+    page = await context.newPage();
+    await page.goto(origin + '/?topic=nearby');
+    await page.locator('#feed-wheelhouse .wh-topic').getByText(headline).waitFor();
+    assert.ok(row.summaries.includes('nearby'));
     assert.deepEqual(row.errors, []);
     console.log(label, row.writes.length, 'confirmed changes');
   } catch (error) {
