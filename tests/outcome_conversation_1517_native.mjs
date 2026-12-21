@@ -9,7 +9,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine, mode = 'candidate', filter = ''] = process.argv.slice(2);
 const engines = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['topic-navigation.mjs', 'outline-menus.mjs']);
+const build = pencilBuild(['topic-navigation.mjs', 'outline-menus.mjs', 'outline-rail.mjs', 'menu-route.mjs']);
 const fixturePath = fileURLToPath(new URL('./fixtures/outcome_conversation_1517.py', import.meta.url));
 const control = mode === 'control';
 await mkdir(out, { recursive: true });
@@ -214,13 +214,39 @@ async function exercise(browser, width, look, key) {
       await shot(id);
       report.checks.push(id);
     }
+    // Deep links show the old outcome page. A trip to a topic and Back
+    // must restore that host, and its name must follow its Conversation link.
+    const hostAddress = control ? bare : legacy;
+    const visitFromHost = async (label, address = hostAddress) => {
+      // Person links select the Agents tab on narrow screens.
+      if (phone) await press(page.locator('#outcome-tab-topics'));
+      await press(old.locator('a.outcome-topic-card[data-topic-id="t1"]'));
+      await ready('?topic=t1');
+      await message.waitFor();
+      await page.goBack();
+      await ready(address);
+      await old.waitFor();
+      assert.equal(new URL(page.url()).hash, '');
+      await shot(label + '-back');
+      report.checks.push(label + ' back');
+      if (control) return;
+      await openRail();
+      const name = row.locator('.ol-name');
+      assert.equal(new URL(await name.getAttribute('href'), origin).searchParams.get('topic'), conversation);
+      await press(name);
+      await landing(label + ' rail', true);
+      await page.goBack();
+      await ready(address);
+      await old.waitFor();
+    };
     await visit(bare + '&person=agent-a');
     await old.waitFor();
     await page.locator('button[data-actor-id="agent-a"]:focus').waitFor();
     report.checks.push('person');
     await shot('person');
+    await visitFromHost('person', bare + '&person=agent-a');
     for (const suffix of ['', '&revision=1']) {
-      await visit(bare + '&page=repair-notes' + suffix, bare);
+      await visit(bare + '&page=repair-notes' + suffix, hostAddress);
       const host = suffix ? '#page-here' : '.notebook-window[data-notebook-page="repair-notes"], .notebook-sheet-page';
       const panel = page.locator(host).filter({ visible: true }).first();
       await panel.waitFor();
@@ -233,6 +259,22 @@ async function exercise(browser, width, look, key) {
       assert.ok(await hasText(), 'the linked page is open with the expected text');
       await shot(suffix ? 'revision' : 'notebook');
       report.checks.push('page' + suffix);
+      if (suffix) await press(panel.getByRole('button', { name: 'Close page' }));
+      else await press(page.getByRole('button', { name: /^(Close|Back), keeping your writing$/ }).filter({ visible: true }).first());
+      await panel.waitFor({ state: 'hidden' });
+      await visitFromHost(suffix ? 'revision' : 'notebook');
+      assert.equal(await panel.isVisible(), false);
+    }
+    for (const act of ['outcome-rename', 'onboarding']) {
+      await visit(bare + '#act=' + act, hostAddress);
+      const ui = act === 'onboarding' ? page.locator('#onboarding-close') :
+        page.getByRole('textbox', { name: 'Outcome title' });
+      await ui.waitFor();
+      assert.equal(new URL(page.url()).hash, '');
+      await page.keyboard.press('Escape');
+      await ui.waitFor({ state: 'hidden' });
+      await visitFromHost(act);
+      assert.equal(await ui.isVisible(), false);
     }
     assert.deepEqual(report.errors, []);
     console.log(key, report.checks.join(', '));

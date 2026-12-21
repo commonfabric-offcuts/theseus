@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderer799 } from './fixtures/renderer799.mjs';
+import { consumeMenuRoute } from '../web/menu-route.mjs';
+import { OutlineRail } from '../web/outline-rail.mjs';
 import { OutlineMenus } from '../web/outline-menus.mjs';
 import * as navigation from '../web/topic-navigation.mjs';
 
@@ -117,4 +119,35 @@ test('only phone header creation opens the drawer before the topic or folder edi
     await action('new-folder');
     assert.deepEqual(steps, ['topic', 'folder w']);
   }
+});
+
+test('consuming an outcome action preserves its host for Back and cannot consume a newer destination', () => {
+  for (const act of ['outcome-rename', 'onboarding']) {
+    const url = new URL('?workspace=harbor#act=' + act, 'https://example.invalid/');
+    const state = { index: 3 };
+    const win = { location: url, history: { state, replaceState(kept, title, address) {
+      assert.equal(kept, state);
+      url.href = address;
+    } } };
+    const route = parseRoute(url);
+    assert.equal(consumeMenuRoute({ ...route, id: 'another' }, win), false);
+    assert.equal(consumeMenuRoute(route, win), true);
+    assert.equal(url.search + url.hash, '?workspace=harbor&legacy=1');
+    assert.equal(consumeMenuRoute(route, win), false);
+  }
+});
+
+test('outcome subpages navigate to Conversation while a fallback or Conversation itself can still fold', () => {
+  const rail = Object.create(OutlineRail.prototype);
+  rail.currentTopicIn = () => null;
+  const outcome = { id: 'harbor', item: { conversation_id: 'standing' } };
+  for (const suffix of ['&legacy=1', '&person=agent', '&page=notes', '&page=notes&revision=2', '#act=onboarding', '#act=outcome-rename']) {
+    rail.handles = { route: parse('?workspace=harbor' + suffix) };
+    assert.equal(rail.onOutcomePage(outcome), false, suffix);
+    for (const end of ['archived', 'completed'])
+      assert.equal(rail.onOutcomePage({ ...outcome, item: { ...outcome.item, end: { state: end } } }), true);
+    assert.equal(rail.onOutcomePage({ ...outcome, item: { conversation_id: null } }), true);
+  }
+  rail.handles = { route: parse('?topic=standing') };
+  assert.equal(rail.onOutcomePage(outcome), true);
 });

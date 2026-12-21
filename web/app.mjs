@@ -13483,10 +13483,10 @@ async function initializeOutcomePage(route, firstWorkspace = null) {
   if(route.kind==='cards')return initializeDeckPage(route);
   if(route.kind==='image')return initializeImagePage(route);
   if(!['root','workspace'].includes(route.kind))throw Error('This opening link is not available yet. Open Outcomes to choose a place.');
-  // A Notebook page's link opens the page in place once the outcome's lists are
-  // up; the address then names the outcome alone, as a message's link does.
+  // Consume the Notebook link once. Back must return to its host page,
+  // whereas a bare outcome URL would now open Conversation.
   const shown=route.page?{id:route.page,revision:route.revision??null}:null;
-  if(shown){route={kind:'workspace',id:route.id};shell.rename(route,location.hash);}
+  if(shown){route={kind:'workspace',id:route.id,legacy:'1'};shell.rename(route,location.hash);}
   status('');
   drawFeed(false,'topic-pending','inline-composer');
   $('outcome-page').hidden=false;
