@@ -364,6 +364,11 @@ export class SoftMonograms {
       event.stopPropagation();
       if (!event.repeat) press('toggle');
     };
+    button.onkeyup = event => {
+      // A button can still be active just after a touch. Space already
+      // toggled on keydown, so don't let its release also click the tile.
+      if (event.key === ' ' && !event.altKey && !event.ctrlKey && !event.shiftKey) event.preventDefault();
+    };
     button.onmouseenter = event => {
       if (event?.buttons || this.drag || !doc.defaultView.matchMedia('(hover: hover)').matches) return;
       this.hideTip();

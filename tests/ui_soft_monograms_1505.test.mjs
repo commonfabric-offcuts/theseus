@@ -363,6 +363,19 @@ test('1534 tiles and headings share Dim views, inverse and temporary waiting fil
   assert.deepEqual([...strip.open], ['a']);
 });
 
+test('1538 Space toggles once and cancels the native button click on release', () => {
+  const { buttons: [, b], outline } = interactive();
+  const modes = [];
+  outline.pressMonogram = (_, mode) => modes.push(mode);
+  for (const handler of [b.onkeydown, b.onkeyup]) {
+    let prevented = false;
+    handler({ key: ' ', preventDefault() { prevented = true; }, stopPropagation() {} });
+    assert.equal(prevented, true);
+  }
+  b.onkeyup({ key: 'Enter', preventDefault() { assert.fail('Return still opens the Conversation'); } });
+  assert.deepEqual(modes, ['toggle']);
+});
+
 test('1538 zero-detail clicks after a hold or drag stay in the strip, and a new Return still works', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const pointerType of ['touch', 'mouse']) for (const next of ['click', 'Enter', 'expiry']) {

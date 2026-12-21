@@ -186,8 +186,12 @@ async function run(width, look) {
       }
       await unchanged(start, 'long press');
       assert.deepEqual(await selected(), ['short', 'w1']);
+      // Release 1087 can emit a second click on Space-up while a touch
+      // is still active. Exercise that immediate sequence on the candidate.
+      if (before) await page.waitForFunction(node => !node.matches(':active'), await button.elementHandle());
       await button.press('Space');
       await unchanged(start, 'Space after hold');
+      assert.deepEqual(await selected(), ['w1']);
     }
     await page.mouse.move(...await center(tile('short')));
     await page.mouse.down();
