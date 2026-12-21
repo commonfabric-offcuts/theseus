@@ -240,7 +240,7 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
   // was granted. A write transaction made before close fails at its next
   // callback (see transact), so no write relies on a lock after close.
   const release = () => {
-    win.removeEventListener?.('pagehide', close);
+    if (listen) win.removeEventListener?.('pagehide', close);
     closed = true;
     for (const end of held.values()) end();
     for (const lease of leases.values()) lease.release?.();
@@ -256,7 +256,9 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
   // retires in place. Its host closes this journal after that write, while
   // the document's actual pagehide must still release the locks immediately.
   if (listen) listen(win, 'pagehide', close);
-  else win.addEventListener?.('pagehide', close);
+  else {
+    win.addEventListener?.('pagehide', () => { database?.close(); release(); });
+  }
   const lockDone = timingCall(timing, 'span', 'journal_lock');
   try {
     if (returning && !await lock(writerId)) writerId = crypto.randomUUID();
