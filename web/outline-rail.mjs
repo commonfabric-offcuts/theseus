@@ -373,6 +373,7 @@ export class OutlineRail {
     this.handover = null;
     this.folderDrag?.clear();
     this.single?.cancelGestures();
+    this.monogramChoice = null;
     this.folderSelection?.begin();
     this.host.hidden = !feed || !this.started;
     this.dossiers.begin();
@@ -1154,20 +1155,37 @@ export class OutlineRail {
     }
   }
   async pressMonogram(id, mode) {
-    const strip = this.single, choice = this.monogramChoice = {};
+    const strip = this.single;
+    let move = null;
     if (mode === 'only') {
       ++this.badgeChoice;
       const outcome = this.outcomes.get(id);
       if (!outcome || !strip.order.includes(id)) return;
       if (!this.onOutcomePage(outcome)) {
-        // Keep the previous selection until the page accepts the move.
-        // The shell closes the drawer only once navigation begins.
-        const moved = await this.open(this.conversationTarget(outcome), outcome.item.title);
-        if (!moved || this.monogramChoice !== choice || this.single !== strip) return;
+        // Another plain press may queue while the first move is waiting for
+        // its final guard. The selection it sees is still provisional. Only
+        // the newest move can restore the choice from before the first one.
+        const prior = this.monogramChoice;
+        move = this.monogramChoice = { strip, undo: prior?.strip === strip ? prior.undo : null };
+        const restore = () => {
+          if (this.monogramChoice !== move || this.single !== strip || this.sessionFenced()) return false;
+          this.monogramChoice = null;
+          move.undo?.();
+          return true;
+        };
+        const moved = await this.open(this.conversationTarget(outcome), outcome.item.title, restore);
+        if (!moved) { restore(); return; }
+        if (this.monogramChoice !== move || this.single !== strip) return;
+        if (!move.undo) {
+          const selection = strip.rememberSelection(), filter = this.filter;
+          move.undo = () => { selection(); this.setFilter(filter); };
+        }
       }
     }
     const previous = strip.open;
     if (!strip.select(id, mode)) return;
+    // A rail-only choice takes precedence only when the strip accepted it.
+    if (!move) this.monogramChoice = null;
     this.setFilter(null);
     for (const shown of strip.open) {
       if (!previous.has(shown)) this.loadOpened(this.outcomes.get(shown));
