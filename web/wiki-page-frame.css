@@ -1095,7 +1095,7 @@
   font-size: 12px;
   line-height: 1.35;
 }
-.wiki-document-size:not(:empty)::after {
+.wiki-document-size:not(:empty):has(+ button:not([hidden]))::after {
   content: " ·";
 }
 .wiki-document-discussions {
@@ -2437,3 +2437,48 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   .topic-knowledge .wiki-overview-tell { order: 2; margin-block-start: 0; margin-inline-end: auto; }
   .wiki-overview-header::after { content: ''; flex-basis: 100%; block-size: 0; order: 1; }
 }
+
+.topic-knowledge .wiki-add-photo {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  min-block-size: 110px;
+  min-inline-size: 0;
+  border: 1.5px dashed color-mix(in srgb, var(--knowledge-ink) 32%, transparent);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--knowledge-muted);
+  font: 500 .875rem/1.35 system-ui, sans-serif;
+}
+.topic-knowledge .wiki-add-photo:hover {
+  border-color: var(--knowledge-muted);
+  background: color-mix(in srgb, var(--knowledge-ink) 6%, transparent);
+  color: var(--knowledge-ink);
+}
+.wiki-add-photo .wiki-add-plus { font: 400 1.6rem/1 system-ui, sans-serif; }
+.topic-knowledge .wiki-add-file {
+  display: inline-flex;
+  align-items: center;
+  gap: .35em;
+  min-block-size: 44px;
+  padding-inline: 0 .5rem;
+  border: 0;
+  background: transparent;
+  color: var(--knowledge-accent);
+}
+.topic-knowledge .wiki-add-file:hover { text-decoration: underline; }
+.topic-knowledge :is(.wiki-add-photo, .wiki-add-file):focus-visible {
+  outline: 2px solid var(--knowledge-accent);
+  outline-offset: 2px;
+}
+.wiki-attachment-notice:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  color: var(--knowledge-ink);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.topic-knowledge .wiki-attachment-notice button { min-block-size: 44px; }

@@ -6,7 +6,8 @@ import { glyph } from './glyphs.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit, watchAskReviewAge } from './ask-check-age.mjs';
 import { prepareDetachedDone } from './mark-done.mjs';
-import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback,
+import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback, clearAnswerFeedbackReply,
   answerRefusal, paintAnswerMark, paintAnswerStatus, recordAnswerForWaitCount, watchAnswerFeedback } from './answer-feedback.mjs';
 
 const keyOf = row => JSON.stringify([row.ask_id, row.actor_id]);
@@ -117,6 +118,34 @@ export class AskChoices {
       return null;
     }
   }
+  recordedFact(doc, receipt, request, current) {
+    const batch = receipt.result.wiki_record;
+    if (!doc || !batch?.wiki_id || batch.facts?.length !== 1) return;
+    const command = { v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(),
+      kind: 'knowledge.record_undo', target: { wiki_id: batch.wiki_id, operation_id: request.operation_id },
+      args: {}, expected: { authority: request.expected.authority } };
+    const undo = async () => {
+      if (!current()) return;
+      let saved;
+      try { saved = await this.api.command(command); }
+      catch (error) { saved = attemptOf(error)?.details; }
+      if (!current()) return;
+      if (!exactOperation(saved, command) || saved.kind !== command.kind || !saved.recorded) {
+        showDossierUndo(doc, 'Undo was not confirmed.', undo, undefined, 'Retry Undo', { tone: 'trouble' });
+      } else if (saved.status !== 'committed') {
+        showDossierUndo(doc, saved.error?.message || 'Could not undo recording.', null, undefined, undefined, { tone: 'trouble' });
+      } else {
+        this.removeReply(receipt.result.choice.reply_id);
+        clearAnswerFeedbackReply(doc, receipt.result.choice.reply_id);
+        this.refresh(request.target.message_id);
+        showDossierUndo(doc, 'Undone · back in Proposed', null, undefined, undefined, { tone: 'done' });
+      }
+    };
+    const destination = [batch.wiki_name, batch.page_name].filter(Boolean).join(' › ');
+    showDossierUndo(doc, 'Recorded in ' + destination, undo, undefined, 'Undo', {
+      onNotice: notice => notice.classList.add('wiki-record-notice'),
+    });
+  }
   async choose(row, ordinal, changed, group, answered, committed) {
     const key = keyOf(row), previous = this.state(row), doc = group?.ownerDocument;
     const shared = answerFeedback(doc, row.ask_id, row.actor_id, row.revision);
@@ -174,7 +203,8 @@ export class AskChoices {
       catch (error) { failure = error; receipt = attemptOf(error)?.details; }
     }
     // A refused retry can leave the result of the earlier attempt unknown.
-    const recoverable = (pending.archive || followUp) && (!receipt?.operation_id || failure && unconfirmed(failure) ||
+    const recordOption = /^record(?:ed)?(?: in .+)?$/iu.test(row.options[ordinal].trim());
+    const recoverable = (pending.archive || followUp || recordOption) && (!receipt?.operation_id || failure && unconfirmed(failure) ||
       uncertain && !receipt.recorded);
     if (recoverable && current()) {
       const saved = await this.readChoiceReceipt(request);
@@ -189,6 +219,7 @@ export class AskChoices {
     const accepted = reply && !this.removed(reply) && (!pending.confirmedReply || pending.confirmedReply === reply);
     if (accepted) recordAnswerForWaitCount(pending.feedback, reply, receipt.result.reply_commit_seq);
     const confirmChoice = (saved = receipt) => {
+      if (saved.result.wiki_record) this.recordedFact(doc, saved, request, current);
       committed?.(saved);
       if (saved.result.archived) pending.archive?.(saved.result);
     };
@@ -749,7 +780,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     else if (Number.isSafeInteger(answer.at_ms)) attribution.append(' · ', timeNode(answer.at_ms, doc));
     group.append(attribution);
   } else {
-    const detail = [edited ? 'Edited after asking. Reply in words.' : '',
+    const detail = [row.record_undone ? 'Undone · back in Proposed' : '',
+      edited ? 'Edited after asking. Reply in words.' : '',
       row.default == null ? 'No default promised' : showLiteralDefault && defaultOrdinal < 0 ? 'Default: ' + row.default : '',
       showReason && row.reason].filter(Boolean);
     if (detail.length) group.append(text(doc, detail.join(' · '), 'ask-choice-detail'));

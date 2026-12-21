@@ -223,6 +223,8 @@ async function check(width, look, scheme, label) {
       if (i === 5) assert.deepEqual(size.slice(0, 2), shapes[j]);
       await capture('picture-' + j, panel(i));
     }
+    // Keep one title in the strip for the sticky header and panel ordering checks.
+    await press(panel(0).locator('.topic-pin-fold'));
     // The pin observer may not have run in the first sticky frame. Scroll a
     // name behind the tabs and check the paint order in the very same task.
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
@@ -239,6 +241,9 @@ async function check(width, look, scheme, label) {
     assert.ok(facts.header.overlap && facts.header.covered, JSON.stringify(facts.header));
     assert.doesNotMatch(facts.header.fill, /transparent|rgba.*,[ ]?0\)$/);
     await page.screenshot({ path: path('sticky.png'), animations: 'disabled' });
+    assert.ok(await icon(0).evaluate(el => el.getBoundingClientRect().bottom <=
+      document.querySelector('.topic-pin-panel:not([hidden])').getBoundingClientRect().top + 1));
+    await open(0);
     const panels = strip.locator('.topic-pin-panel:visible');
     const gap = () => page.locator('#messages > .reply-stack:visible').first().evaluate(stack =>
       stack.getBoundingClientRect().top - document.querySelector('#topic-pins').getBoundingClientRect().bottom);
@@ -246,15 +251,14 @@ async function check(width, look, scheme, label) {
     assert.equal(await panels.count(), 7);
     const order = await panels.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().top));
     assert.ok(order.every((y, i) => i === 0 || y > order[i - 1]));
-    assert.ok(await strip.evaluate(el => Math.max(...[...el.querySelectorAll('.topic-pin-line')].map(n =>
-      n.getBoundingClientRect().bottom)) <= el.querySelector('.topic-pin-panel').getBoundingClientRect().top + 1));
+    assert.equal(await strip.locator('.topic-pin-line:visible').count(), 0);
     await press(more);
     assert.equal(await panels.count(), 5);
     await press(more);
     await panel(5).locator('.topic-pin-picture img:visible').waitFor();
     assert.equal(await panels.count(), 7);
     await press(panel(0).locator('.topic-pin-fold'));
-    await press(icon(4));
+    await press(panel(4).locator('.topic-pin-fold'));
     assert.equal(await panels.count(), 5);
     await visit(5);
     await panel(1).locator('.topic-pin-picture img:visible').waitFor();
@@ -276,11 +280,14 @@ async function check(width, look, scheme, label) {
     assert.equal(queries.filter(name => name === 'memory_current').length, beforeReads);
     await command('memory.revise', { item_id }, { ...note, title: longName }, { item_revision: 1 });
     await panel(2).getByText(longName, { exact: true }).waitFor();
+    await press(panel(2).locator('.topic-pin-fold'));
     await tile.press('Shift+F10');
     assert.equal(await menu.locator('.menu-heading').textContent(), longName);
     await page.keyboard.press('Escape');
     facts.long = await measure();
     assert.ok(facts.long.overflow <= 1 && facts.long.lines <= 2.1, JSON.stringify(facts.long));
+    await open(2);
+    await panel(2).getByText(longName, { exact: true }).waitFor();
     await capture('long', panel(2));
     if (!phone) {
       const popout = page.locator(`[data-window-message="${reply}"]`);
@@ -304,6 +311,7 @@ async function check(width, look, scheme, label) {
     assert.equal(copied.searchParams.get('topic'), topic_id);
     assert.equal(copied.searchParams.get('page'), item_id);
     await press(more);
+    await press(panel(6).locator('.topic-pin-fold'));
     for (let attempt = 0; attempt < 2; attempt++) {
       await icon(6).press('Delete');
       await count(6);
