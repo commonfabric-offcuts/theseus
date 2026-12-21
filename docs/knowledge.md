@@ -559,10 +559,12 @@ message stays one source even when it carries several files. It includes an
 and removed files are excluded.
 
 `knowledge_page_photos` takes `wiki_id`, `page_id`, and optional `cursor` and
-`limit`. It returns the available pictures cited by current facts on that
-page, in media ID order. A picture appears once even when several facts or
-sources cite it. Each item includes an attachment descriptor, a caption, and a
-supporting `fact_id`. When the image needs a carrier, `source_ref` identifies
+`limit`. It returns inline pictures on the current, readable Notes revision
+(except the hero) followed by other pictures cited by current facts, each
+group in media ID order. A picture appears once. Each item includes an
+attachment descriptor, a caption and a supporting `fact_id` when cited.
+For an uncited Notes picture, `fact_id` is null, `from_you` identifies the
+uploader to themselves and `added_ms` dates the addition. When the image needs a carrier, `source_ref` identifies
 the readable message or exact Notebook revision.
 The first response also includes `hero`, the page’s photo if it is
 still attached to the current Notes revision, or `null`. Removing the
@@ -573,14 +575,26 @@ requests this view when it opens the corresponding page.
 
 Pass `documents: true` to list the page’s readable files, Notebook
 citations, and cited messages with available files. A cited message
-with multiple files remains one document. Documents are ordered by
-current fact count descending, then by display name, kind and reference.
+with multiple files remains one document. Available files on this page’s
+current Notes revision (except the hero) appear first with a memory
+`source_ref` and zero supporting facts unless already cited. The remaining
+documents are ordered by current fact count descending. Ties use display
+name, kind and reference.
 Each item includes `document_name`. Files and messages with a readable
 carrier also include its `source_ref` and `topic_id` for file opening and
 discussion.
 The response gives `document_count` and a cursor for this order. The Wiki
 reads this list only when a page is open and fetches its supporting facts
 when the reader opens them.
+
+The first full `knowledge_wiki_sections` result includes `page.can_attach`
+for writers of this page’s Notes in its own outcome. In Read mode an
+editor can start an empty Photos grid or Documents list. The picker,
+drop and paste publish media, opening Notes with `knowledge.page_notes_open`
+on first use. One `memory.revise` appends the selection to the current
+revision without posting a message. Undo restores the prior content only
+if that save is still current. A changed attachment list signals the Wiki
+page even when there is no hero or citation.
 
 `knowledge_page_source_facts` takes `page_id`, `kind`, and `ref` from a
 cited source, with optional `cursor` and `limit`. It returns current facts

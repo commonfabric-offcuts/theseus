@@ -11,10 +11,30 @@ from .wiki_notes import NOTES_PREFIX
 
 PHOTO_TYPES = ", ".join(f"'{kind}'" for kind in sorted(INLINE_TYPES))
 
+# The Wiki grants access to its own workspace, never to a moved Notebook.
+# Join only the linked current revision and its bounded attachment list.
+NOTES_MEDIA = f"""
+    SELECT DISTINCT i.id,i.name,i.content_type,i.size_bytes,i.inline,
+           r.item_id,r.revision,i.actor_id=:actor AS from_you,
+           CASE WHEN EXISTS (
+               SELECT 1 FROM memory_revisions prev CROSS JOIN json_each(prev.attachments) old
+               WHERE prev.item_id=r.item_id AND prev.revision=r.revision-1
+                 AND json_extract(old.value,'$.id')=i.id
+           ) THEN published.recorded_ms ELSE saved.recorded_ms END AS added_ms
+    FROM memory_items n
+    CROSS JOIN memory_revisions r ON r.item_id=n.id AND r.revision=n.current_revision
+    CROSS JOIN json_each(r.attachments) a
+    CROSS JOIN media_intents i ON i.id=json_extract(a.value,'$.id')
+    LEFT JOIN operations saved ON saved.actor_id=r.author_id AND saved.id=r.operation_id
+    LEFT JOIN operations published ON published.actor_id=i.actor_id AND published.id=i.publish_operation_id
+    WHERE n.id=:note AND n.scope_kind='workspace' AND n.scope_id=:workspace
+      AND NOT r.deleted AND (NOT :agent OR NOT r.draft) AND i.id IS NOT :hero AND {FILE_AVAILABLE}
+"""
+
 # Use the page's current facts and the same readable-source predicates as the
 # research Wiki. Keep the exact carrier alongside the descriptor for byte reads.
 ATTACHED = f"""
-    WITH citations AS MATERIALIZED (
+    WITH notes AS MATERIALIZED ({NOTES_MEDIA}), citations AS MATERIALIZED (
         SELECT s.kind,s.ref,s.revision,nullif(s.label,'') AS label,min(f.id) AS fact_id
         FROM knowledge_facts f INDEXED BY knowledge_page_facts
         CROSS JOIN knowledge_sources s ON s.fact_id=f.id
@@ -38,21 +58,26 @@ ATTACHED = f"""
         CROSS JOIN memory_revisions saved ON saved.item_id=n.id
           AND saved.revision=coalesce(s.revision,n.current_revision)
         CROSS JOIN json_each(saved.attachments) a WHERE s.kind='page'
+        UNION ALL
+        SELECT id,NULL,NULL,'memory',item_id,revision FROM notes WHERE inline
     ), pictures AS (
         SELECT i.id,i.name,i.content_type,i.size_bytes,i.sha256,i.inline,a.source_kind,a.source_id,
                a.revision,a.label,a.fact_id
         FROM attached a CROSS JOIN media_intents i ON i.id=a.media_id
-        WHERE a.media_id>:after AND i.content_type IN ({PHOTO_TYPES})
+        WHERE i.content_type IN ({PHOTO_TYPES})
           AND (i.inline OR (a.source_kind='message' AND a.source_id<>'')) AND {FILE_AVAILABLE}
     )
 """
 PHOTOS = ATTACHED + """
     , ranked AS (
-        SELECT *, row_number() OVER (PARTITION BY id ORDER BY label IS NULL,source_id='',
-            source_kind,source_id,revision DESC,label,fact_id) AS chosen
-        FROM pictures
+        SELECT p.*,n.from_you,n.added_ms,n.id IS NULL AS cited_only,
+            row_number() OVER (PARTITION BY p.id ORDER BY p.fact_id IS NULL,p.label IS NULL,p.source_id='',
+                p.source_kind,p.source_id,p.revision DESC,p.label,p.fact_id) AS chosen
+        FROM pictures p LEFT JOIN notes n ON n.id=p.id
     )
-    SELECT * FROM ranked WHERE chosen=1 ORDER BY id LIMIT :limit
+    SELECT * FROM ranked WHERE chosen=1 AND (
+        :after='' OR (cited_only,id) > (:after NOT IN (SELECT id FROM notes),:after)
+    ) ORDER BY cited_only,id LIMIT :limit
 """
 HAS_PHOTOS = ATTACHED + "SELECT EXISTS (SELECT 1 FROM pictures)"
 
@@ -72,11 +97,16 @@ CHANGED_NOTE_PAGES = """
     WHERE s.kind='page' AND s.ref=? AND f.state='current' AND f.about IS NOT NULL
     UNION
     SELECT id,workspace_id FROM knowledge_pages
-    WHERE id=? AND notes_page_id=? AND photo_ref IS NOT NULL AND state='current'
+    WHERE id=? AND notes_page_id=? AND state='current'
 """
 
 
 class WikiPhotos:
+    @staticmethod
+    def _wiki_media_params(page, actor, agent):
+        return {"actor": actor, "agent": agent, "workspace": page["workspace_id"],
+                "note": page["notes_page_id"] if page["state"] == "current" else None, "hero": page["photo_ref"]}
+
     def _signal_wiki_photo_notes(self, db, note_id, revision, *, moved=False):
         changed = moved or db.execute(
             "SELECT 1 FROM memory_revisions now JOIN memory_revisions old ON old.item_id=now.item_id"
@@ -120,8 +150,8 @@ class WikiPhotos:
         now = current.now if current else _now_ms()
         agent = self._actor_kind(db, actor) == "agent"
         params = {
-            "actor": actor, "agent": agent,
-            "hold_since": now - LIMITS["edit_hold_ms"], "workspace": page["workspace_id"],
+            **self._wiki_media_params(page, actor, agent),
+            "hold_since": now - LIMITS["edit_hold_ms"],
             "page": page["id"], "after": args.get("cursor", ""), "limit": limit + 1,
         }
         answer = {"instance_id": self.instance_id, "wiki_id": args["wiki_id"], "page_id": page["id"]}
@@ -135,6 +165,8 @@ class WikiPhotos:
         def photo(row):
             result = {"attachment": self._wiki_photo_attachment(row), "caption": row["label"] or row["name"],
                       "fact_id": row["fact_id"]}
+            if row["fact_id"] is None:
+                result.update(from_you=bool(row["from_you"]), added_ms=row["added_ms"])
             if row["source_id"]:
                 ref = {"kind": row["source_kind"], "id": row["source_id"]}
                 if row["revision"] is not None:
