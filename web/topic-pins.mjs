@@ -8,7 +8,6 @@ import { pinTile } from './pin-tile.mjs';
 import { glyph } from './glyphs.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { paintByline } from './message-attribution.mjs';
-import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 
@@ -54,12 +53,12 @@ const topicChanges = new Set(['acts', 'topic', 'dossier_move', 'whisper', 'sourc
 const summaryChanges = new Set([...topicChanges, 'delivery', 'mark', 'edit', 'removal', 'withdrawal',
   'memory', 'workspace', 'file_carriers', 'edit_session']);
 const lostContent = new Set(['whisper', 'removal', 'withdrawal', 'dossier_move']);
-const panelChanges = new Set([...lostContent, ...topicChanges, 'edit']);
+const panelChanges = new Set([...lostContent, ...topicChanges, 'edit', 'message_design', 'question', 'answered_in']);
 
 export class TopicPins {
-  constructor({ host, topicId, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview = openMessage,
+  constructor({ host, topicId, bootstrap, read, send, current, nameOf, paintCard, openTopic, openMessage, openPreview = openMessage,
     openPicture, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, hold = paint => paint() }) {
-    Object.assign(this, { host, topicId, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview,
+    Object.assign(this, { host, topicId, bootstrap, read, send, current, nameOf, paintCard, openTopic, openMessage, openPreview,
       openPicture, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, hold });
     this.doc = host.ownerDocument;
     this.rows = new Map();
@@ -117,6 +116,7 @@ export class TopicPins {
     clearTimeout(this.timer);
     this.host.hidden = true;
     this.host.replaceChildren();
+    for (const row of this.rows.values()) this.replaceCards(row);
     this.rows.clear();
     this.workspacePages.clear();
     this.pinsChanged?.();
@@ -135,7 +135,7 @@ export class TopicPins {
 
   // No item means the changes cursor expired. Recheck every open panel.
   changed(item) {
-    if (item && !summaryChanges.has(item.resource_kind)) return;
+    if (item && !summaryChanges.has(item.resource_kind) && !panelChanges.has(item.resource_kind)) return;
     if (item && topicChanges.has(item.resource_kind) && item.resource_id !== this.topicId) {
       // A second move names the previous and new topics, not the original one.
       if (item.resource_kind === 'dossier_move' && [...this.rows.values()].some(({ pin }) =>
@@ -157,7 +157,7 @@ export class TopicPins {
         row.read++;
         if (row.panel.contains(this.doc.activeElement)) row.button.focus({ preventScroll: true });
         row.items.clear();
-        row.nodes.clear();
+        this.replaceCards(row);
         this.hold(() => row.panel.replaceChildren());
       }
     }
@@ -471,7 +471,7 @@ export class TopicPins {
     row.refreshPanel = false;
     row.cover = row.more = row.footer = null;
     row.items.clear();
-    row.nodes.clear();
+    this.replaceCards(row);
     row.seen.clear();
     row.pages = 0;
     row.button.setAttribute('aria-expanded', 'false');
@@ -561,6 +561,7 @@ export class TopicPins {
 
   // Keep the head attached if a reader tabs to a control during a slow read.
   panelBody(row, ...nodes) {
+    this.replaceCards(row);
     for (const child of [...row.panel.children]) if (child !== row.head) child.remove();
     if (!row.panel.contains(row.head)) row.panel.append(row.head);
     row.panel.append(...nodes);
@@ -697,6 +698,19 @@ export class TopicPins {
     return null;
   }
 
+  forEachCard(visit) {
+    for (const row of this.rows.values()) for (const [id, { card }] of row.nodes) {
+      const item = row.items.get(id);
+      if (item && !item.removal && !item.withdrawal) visit(card, item);
+    }
+  }
+
+  // Each copy owns its downloads and image observers independently of the feed.
+  replaceCards(row, next = new Map()) {
+    for (const [id, prior] of row.nodes) if (next.get(id) !== prior) prior.release?.();
+    row.nodes = next;
+  }
+
   paintPanel(row, cursor, current) {
     const pin = row.pin;
     const root = row.items.get(pin.root_id);
@@ -722,7 +736,8 @@ export class TopicPins {
     }
     for (const item of [...row.items.values()].sort((a, b) => a.seq - b.seq)) {
       if (pin.kind === 'cover') continue;
-      const signature = JSON.stringify([revisionOf(item), item.removal, item.withdrawal, item.preview, item.attachments]);
+      const signature = JSON.stringify([revisionOf(item), item.removal, item.withdrawal, item.preview,
+        item.attachments, item.design, item.acts?.name, item.question, item.answered_in, item.subjects, item.replied]);
       const old = row.nodes.get(item.id);
       if (old?.signature === signature) {
         nodes.push(old.card);
@@ -733,21 +748,29 @@ export class TopicPins {
       // Only seeing a message card counts as reading its revision.
       card.dataset.pinMessage = item.id;
       const byline = this.node('header', 'message-author');
-      paintByline(byline, item, this.nameOf);
       card.append(byline);
-      if (item.removal || item.withdrawal) card.append(this.node('p', 'muted', item.removal ? 'Retracted message' : 'Withdrawn message'));
-      else paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), displayRules: this.displayRules() }));
+      let release;
+      if (item.removal || item.withdrawal) {
+        paintByline(byline, item, this.nameOf);
+        card.append(this.node('p', 'muted', item.removal ? 'Retracted message' : 'Withdrawn message'));
+      } else {
+        release = this.paintCard(card, item, () => current() && row.nodes.get(item.id)?.card === card && row.panel.contains(card));
+      }
+      // A later card may throw. Keep completed copies reachable for panelBody's cleanup.
+      old?.release?.();
+      const entry = { card, signature, release };
+      row.nodes.set(item.id, entry);
       if (pin.kind === 'dossier' && (item.preview || item.attachments?.length)) {
         card.append(this.sourceLink(item.id, 'Open message in topic ›', current, this.openPreview));
       }
       nodes.push(card);
-      keptCards.set(item.id, { card, signature });
+      keptCards.set(item.id, entry);
     }
     if (pin.kind === 'message' && keptCards.has(pin.id)) {
       row.footer ??= this.sourceLink(pin.id, footerText(pin.replies), current, this.openMessage);
       nodes.push(row.footer);
     }
-    row.nodes = keptCards;
+    this.replaceCards(row, keptCards);
     const wanted = new Set(nodes);
     for (const child of [...row.panel.children]) if (!wanted.has(child)) child.remove();
     for (const [index, node] of nodes.entries()) {
