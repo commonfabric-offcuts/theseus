@@ -2546,7 +2546,10 @@ dialog.for-you-sheet[open] {
   color: var(--ink);
 }
 .for-you-sheet::backdrop { background: rgb(0 0 0 / .38); }
-dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto; }
+dialog.for-you-sheet[data-empty-outcome][open] {
+  grid-template-rows: max-content 0 max-content;
+  align-content: space-between;
+}
 .for-you-sheet-head .for-you-sheet-handle {
   position: absolute;
   inset: 0 auto auto calc(50% - 22px);

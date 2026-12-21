@@ -7,12 +7,15 @@ export function resizeForYouSheet(sheet, header, handle, close, motion, signal) 
   const height = () => sheet.getBoundingClientRect().height;
   const size = px => sheet.style.setProperty('--for-you-sheet-height', Math.max(0, px) + 'px');
   const natural = () => sheet.style.removeProperty('--for-you-sheet-height');
-  let expanded = false, drag = null, animation, suppressClick = false;
+  let expanded = false, empty = false, drag = null, animation, suppressClick = false;
 
   function announce(tall) {
     expanded = tall;
     handle.setAttribute('aria-expanded', String(tall));
-    handle.setAttribute('aria-label', tall ? 'Make For you shorter' : 'Make For you taller');
+    handle.setAttribute('aria-label', empty ? 'Resize For you' : tall ? 'Make For you shorter' : 'Make For you taller');
+    // Keep pointer input for pull-down dismissal even without a taller view.
+    handle.setAttribute('aria-disabled', String(empty));
+    handle.tabIndex = empty ? -1 : 0;
   }
 
   function stopMotion() {
@@ -69,7 +72,7 @@ export function resizeForYouSheet(sheet, header, handle, close, motion, signal) 
       stopMotion();
       header.setPointerCapture(drag.id);
     }
-    size(drag.from - dy);
+    size(drag.from - (empty ? Math.max(0, dy) : dy));
     drag.samples.push(event);
     while (drag.samples[0].timeStamp < event.timeStamp - 100) drag.samples.shift();
   }
@@ -90,6 +93,7 @@ export function resizeForYouSheet(sheet, header, handle, close, motion, signal) 
       close();
       return;
     }
+    if (empty) return settle(false);
     natural();
     const opening = height();
     size(win.innerHeight);
@@ -113,16 +117,25 @@ export function resizeForYouSheet(sheet, header, handle, close, motion, signal) 
     if (expanded && !drag?.moving) size(win.innerHeight);
   }, { signal });
   handle.addEventListener('click', event => {
-    if (!sheet.open || (suppressClick && event.detail)) {
+    if (!sheet.open || empty || (suppressClick && event.detail)) {
       event.preventDefault();
       event.stopPropagation();
     } else settle(!expanded);
     suppressClick = false;
   }, { signal });
-  return () => {
-    release();
-    stopMotion();
-    natural();
-    announce(false);
+  return {
+    setEmpty(value) {
+      if (empty === value) return;
+      empty = value;
+      release();
+      settle(false);
+    },
+    reset() {
+      release();
+      stopMotion();
+      natural();
+      empty = false;
+      announce(false);
+    },
   };
 }

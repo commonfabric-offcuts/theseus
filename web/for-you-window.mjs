@@ -1368,7 +1368,7 @@ export class ForYouWindow {
     this.stopOutsideSheet = closeOnOutsideClick(sheet, close, this.win);
     const handle = node(this.doc, 'button', 'for-you-sheet-handle');
     header.append(handle, this.sheetTitle, this.sheetMore, closer);
-    this.resetSheetHeight = resizeForYouSheet(sheet, header, handle, close, this.motion, this.listeners.signal);
+    this.sheetResize = resizeForYouSheet(sheet, header, handle, close, this.motion, this.listeners.signal);
     this.sheetBody = node(this.doc, 'div', 'for-you-sheet-body');
     this.sheetBody.addEventListener('scroll', () => this.scheduleSourceReads(), { passive: true, signal: this.listeners.signal });
     this.sheetFooter = node(this.doc, 'footer', 'for-you-sheet-footer');
@@ -1430,7 +1430,7 @@ export class ForYouWindow {
     if (!this.sheet?.open) return;
     this.arrivals?.stop();
     this.resetEmpty();
-    this.resetSheetHeight?.();
+    this.sheetResize?.reset();
     this.sheet.close();
     this.resumeRail = null;
     this.releaseRailStep?.();
@@ -1472,7 +1472,9 @@ export class ForYouWindow {
     this.playTitleArrival(tally, count);
     const compactEmpty = emptyHere && Boolean(footer || this.hasChecking) && !this.empty.hidden;
     this.sheet.toggleAttribute('data-empty-outcome', compactEmpty);
+    const empty = !this.empty.hidden;
     if (compactEmpty) this.empty.hidden = true;
+    this.sheetResize.setEmpty(empty);
     this.updateEmptyTimer();
   }
 
@@ -2625,7 +2627,7 @@ export class ForYouWindow {
     this.stopOutsideSheet?.();
     this.menu?.close(false);
     this.frame?.panel.remove();
-    this.resetSheetHeight?.();
+    this.sheetResize?.reset();
     this.sheet?.remove();
     this.thumbAnswers.clear();
     this.sourceReads.clear();

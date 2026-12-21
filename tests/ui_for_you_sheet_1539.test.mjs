@@ -25,7 +25,7 @@ function setup(opening = 480) {
     hasPointerCapture: id => id === captured,
     releasePointerCapture: () => { captured = null; },
   });
-  const reset = resizeForYouSheet(sheet, header, handle, () => ++closes, { matches: true }, signal);
+  const { reset, setEmpty } = resizeForYouSheet(sheet, header, handle, () => ++closes, { matches: true }, signal);
   function send(target, type, y, time, detail) {
     const event = Object.assign(new Event(type, { cancelable: true }),
       { isPrimary: true, pointerId: 1, button: 0, clientY: y, detail });
@@ -38,7 +38,7 @@ function setup(opening = 480) {
     up: (y, time = 200) => send(win, 'pointerup', y, time),
     cancel: type => send(type === 'lostpointercapture' ? header : win, type),
     click: detail => send(handle, 'click', 0, 0, detail),
-    reset, closes: () => closes, captured: () => captured,
+    reset, setEmpty, closes: () => closes, captured: () => captured,
     height: () => sheet.getBoundingClientRect().height,
     expanded: () => attrs.get('aria-expanded'),
   };
@@ -83,4 +83,23 @@ test('capture starts at six pixels and cancellations never consume the next keyb
     assert.equal(s.expanded(), 'false');
     assert.equal(s.height(), 480);
   }
+});
+
+test('emptying while tall restores compact height and keeps only pull-down until content returns', () => {
+  const s = setup(160);
+  s.click(0);
+  assert.equal(s.height(), 659);
+  s.setEmpty(true);
+  assert.equal(s.height(), 160);
+  assert.equal(s.expanded(), 'false');
+  s.click(0);
+  s.down(); s.move(-310);
+  assert.equal(s.height(), 160);
+  s.up(-310);
+  assert.equal(s.height(), 160);
+  s.down(); s.move(50); s.up(50);
+  assert.equal(s.closes(), 1);
+  s.setEmpty(false);
+  s.click(0);
+  assert.equal(s.height(), 659);
 });
