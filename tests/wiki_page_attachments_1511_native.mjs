@@ -154,7 +154,10 @@ try {
         await other.getByRole('tab', { name: 'Photos', exact: true }).click();
         const cancel = other.locator('.wiki-attachment-notice').getByRole('button', { name: 'Cancel' });
         await cancel.click();
-        await cancel.waitFor({ state: 'detached' });
+        // The notice loses its buttons immediately. Wait for the device
+        // transaction to finish before closing this tab.
+        await other.locator('.wiki-add-photo:enabled').waitFor();
+        assert.equal(await cancel.count(), 0);
         await second.close();
         await press(retry);
         await notice.getByText(/handled in another tab/).waitFor();
