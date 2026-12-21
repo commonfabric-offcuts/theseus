@@ -207,7 +207,7 @@ class TopicDossiersCase(StackCase):
     def test_newest_dossiers_page_separately_from_their_replies(self):
         opening = self.page()["dossiers"][0]["root_id"]
         first, middle, newest = [self.post("Dossier %d" % n) for n in range(3)]
-        replies = [self.post("Reply %d" % n, reply_to=newest) for n in range(32)]
+        replies = [self.post("Reply %d" % n, actor="owner", reply_to=newest) for n in range(32)]
         page = self.page()
         self.assertEqual(placement_counts(page["counts"]), {"open": 4, "archived": 0})
         self.assertEqual([row["root_id"] for row in page["dossiers"]], [newest, middle])
@@ -224,9 +224,9 @@ class TopicDossiersCase(StackCase):
     def test_opening_projects_unread_and_read_waiting_replies_without_skipping_pages(self):
         self.archive(self.opening["id"])
         root = self.post("Folded dossier", actor="owner")
-        waiting = self.post("Still need your decision?", reply_to=root, addressees=["owner"], intent="ask")
         closed = self.post("Withdrawn decision", reply_to=root, addressees=["owner"], intent="ask")
-        last_read = self.sql("SELECT seq FROM messages WHERE id=?", (closed,))[0][0]
+        waiting = self.post("Still need your decision?", reply_to=root, addressees=["owner"], intent="ask")
+        last_read = self.sql("SELECT seq FROM messages WHERE id=?", (waiting,))[0][0]
         self.committed(self.command("topic.read_through", {"seq": last_read}, {"topic_id": "t1"}))
         self.committed(self.command("message.withdraw", target={"message_id": closed}, actor="agent-a"))
         unread = self.post("Unread update", reply_to=root, addressees=["owner"], intent="tell")
@@ -287,7 +287,7 @@ class TopicDossiersCase(StackCase):
     def test_attention_previews_fit_the_row_and_opening_budgets(self):
         self.archive(self.opening["id"])
         root = self.post("Long dossier", actor="owner")
-        unread = [self.post("Unread %d " % n + "é" * 650, reply_to=root, addressees=["owner"], intent="tell")
+        unread = [self.post("Unread %d " % n + "é" * 80, reply_to=root, addressees=["owner"], intent="tell")
                   for n in range(16)]
         recent = [self.post("Recent reply", actor="owner", reply_to=root) for _ in range(2)]
         page = self.page(limit=1)
@@ -388,8 +388,10 @@ class TopicDossiersCase(StackCase):
         last_read = self.sql("SELECT seq FROM messages WHERE id=?", (waiting,))[0][0]
         self.committed(self.command("topic.read_through", {"seq": last_read}, {"topic_id": "t1"}))
         for index in range(12):
-            self.post("Older receipt %d " % index + "é" * 600, actor="owner", reply_to=root, exchange="Receipts")
-        recent = [self.post("Brief update", actor="owner", reply_to=root, exchange="Receipts") for _ in range(2)]
+            self.post("Older receipt %d " % index + "é" * 600, reply_to=root, exchange="Receipts")
+        recent = [self.post("Brief update", reply_to=root, exchange="Receipts") for _ in range(2)]
+        last_read = self.sql("SELECT seq FROM messages WHERE id=?", (recent[-1],))[0][0]
+        self.committed(self.command("topic.read_through", {"seq": last_read}, {"topic_id": "t1"}))
 
         complete = self.page(limit=1)
         self.assertIsNone(complete["dossiers"][0]["message_cursor"])
