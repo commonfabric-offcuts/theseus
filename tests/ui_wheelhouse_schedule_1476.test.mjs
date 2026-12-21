@@ -3,25 +3,27 @@ import test from 'node:test';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { TopicWheelhouse } from '../web/wheelhouse.mjs';
 
-async function render({ cadence, canChange = true, readOnly = false, written = true }) {
+async function render({ cadence, canChange = true, readOnly = false, written = true,
+  outcome = false, writer = 'r', pending = false }) {
   const doc = miniDocument(), host = doc.byId('feed'), make = doc.createElement;
   doc.createElement = tag => Object.assign(make(tag), { ownerDocument: doc });
   Object.assign(host, { ownerDocument: doc, childNodes: [] });
   const authority = { authority_id: 'a', authority_epoch: 1 };
   const summary = new TopicWheelhouse({
-    topicId: 'trail', bootstrap: { authority }, authority: () => authority,
-    current: feed => feed, hold: paint => paint(), feedRows: async () => [],
+    ...(outcome ? { workspaceId: 'park' } : { topicId: 'trail' }), bootstrap: { authority }, authority: () => authority,
+    current: feed => outcome || feed, hold: paint => paint(), feedRows: async () => [],
     context: () => ({ readOnly, nameOf: () => 'Ranger' }),
     read: async () => ({
-      topic_id: 'trail', asks: [],
+      topic_id: 'trail', workspace_id: 'park', asks: [], refresh: { pending },
       pulse: written ? { writer_id: 'r', written_ms: Date.now(), headline: 'The trail is open.' } : null,
       activity: { start_ms: 0, end_ms: 86400000, buckets: Array(24).fill(0), dossier_births_ms: [] },
-      heartbeat: cadence && { cadence, can_change: canChange },
+      heartbeat: cadence && { cadence, can_change: canChange, writer_id: writer },
     }),
   });
-  summary.showFeed(host);
+  if (outcome) summary.show(host);
+  else summary.showFeed(host);
   await new Promise(resolve => setImmediate(resolve));
-  const line = host.querySelector(written ? '.wh-byline' : '.wh-first');
+  const line = host.querySelector(outcome ? '.wh-empty' : written ? '.wh-byline' : '.wh-first');
   assert.ok(line, host.text);
   summary.clear();
   return line;
@@ -53,4 +55,25 @@ test('read-only summaries omit both controls and missing schedules leave no sepa
     const noSchedule = await render({ written });
     assert.equal(noSchedule.children.at(-1), noSchedule.querySelector('.wh-update'));
   }
+});
+
+test('an empty summary explains when no writer is available and keeps a pending request visible', async () => {
+  const unavailable = "No writer available, so there's no summary yet.";
+  for (const [cadence, words] of [['hand', 'Press ↻ for a first summary.'],
+    ['morning', 'The first summary comes at 7 AM.'], ['after_activity', 'The first summary comes after new activity.']]) {
+    for (const outcome of [true, false]) {
+      const options = { cadence, outcome, written: false };
+      const line = await render({ ...options, writer: null });
+      assert.equal(outcome ? line.text : line.children[0].text, unavailable);
+      const ready = await render(options);
+      assert.equal(outcome ? ready.text : ready.children[0].text, outcome ? words : 'No summary of this topic yet');
+      const writing = await render({ ...options, writer: null, pending: true });
+      if (outcome) assert.equal(writing.text, 'Writing the first summary…');
+      else {
+        assert.equal(writing.children[0].text, 'No summary of this topic yet');
+        assert.equal(writing.querySelector('.wh-update').getAttribute('aria-disabled'), 'true');
+      }
+    }
+  }
+  assert.equal((await render({ written: false, outcome: true })).text, 'The first summary comes after new activity.');
 });

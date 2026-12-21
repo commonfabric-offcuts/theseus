@@ -341,7 +341,8 @@ class OutcomePulseCase(ReaderCase):
             self.rejected(self.schedule("morning"), "REVISION_CONFLICT")
             self.assertEqual(self.read()["heartbeat"]["cadence"], "after_activity")
             self.assertFalse(self.read("agent-b")["heartbeat"]["can_change"])
-            self.assertEqual(self.store.view("owner", "topic_pulse", self.chat)["heartbeat"]["cadence"], "hand")
+            conversation = self.store.view("owner", "topic_pulse", self.chat)["heartbeat"]
+            self.assertEqual((conversation["cadence"], conversation["revision"]), ("after_activity", 0))
             self.post(whisper=True, addressees=["agent-b"])
             removed = self.post()
             self.committed(self.command("message.unsend", target={"message_id": removed}))

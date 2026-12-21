@@ -167,7 +167,7 @@ function topicHeader(doc, node, card, data, context) {
   const { pulse, heartbeat } = data;
   const line = node('div', pulse ? 'wh-byline' : 'wh-first');
   if (pulse) line.append(context.nameOf(pulse.writer_id), ' · ', timeNode(pulse.written_ms, doc));
-  else line.append(node('span', '', 'No summary of this topic yet'));
+  else line.append(node('span', '', firstSummaryWords(data, true)));
   if (!context.readOnly) {
     const update = updateButton(doc, node, data, context);
     if (!pulse) {
@@ -191,7 +191,9 @@ function topicHeader(doc, node, card, data, context) {
   card.append(summary);
 }
 
-function firstSummaryWords({ refresh, heartbeat }) {
+function firstSummaryWords({ refresh, heartbeat }, topic = false) {
+  if (!refresh?.pending && heartbeat && !heartbeat.writer_id) return "No writer available, so there's no summary yet.";
+  if (topic) return 'No summary of this topic yet';
   if (refresh?.pending) return 'Writing the first summary…';
   if (heartbeat?.cadence === 'hand') return 'Press ↻ for a first summary.';
   if (heartbeat?.cadence === 'morning') return 'The first summary comes at 7 AM.';
@@ -544,7 +546,7 @@ export class TopicWheelhouse {
   async setCadence(value, heartbeat, current, pin) {
     const { authority, bootstrap, command, status } = this.options;
     if (this.savingCadence || !current() || !heartbeat.can_change || this.options.context().readOnly ||
-        value === heartbeat.cadence) return;
+        (value === heartbeat.cadence && (this.kind !== 'topic' || heartbeat.revision !== 0))) return;
     if (!samePin(pin, authority())) return this.refresh();
     const prior = this.cadenceRequest;
     if (!prior || prior.args.cadence !== value || prior.expected.cadence_revision !== heartbeat.revision ||
