@@ -33,6 +33,7 @@ async function exercise(origin, width, look, colorScheme) {
   const labelOf = id => tile(id).locator('.topic-pin-open');
   const agents = page.locator('#topic-team-link');
   const open = async topic => {
+    if (page.url().startsWith(origin)) await page.waitForLoadState('networkidle');
     await page.goto(origin + '/?topic=' + topic);
     await page.locator('body[data-ready=true]').waitFor();
     await press(agents);
@@ -98,6 +99,13 @@ async function exercise(origin, width, look, colorScheme) {
       await person.hover();
       await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-roster-actor=visitor-person] .topic-roster-talk')).opacity === '1');
     } else assert.equal(await talk.evaluate(el => getComputedStyle(el).opacity), '1');
+    const actions = await person.locator('.topic-roster-action').evaluateAll(buttons => buttons.map(button => {
+      const { width, height } = button.getBoundingClientRect();
+      return { width, height };
+    }));
+    assert.equal(actions.length, 2);
+    assert.ok(actions.every(({ width, height }) => Math.abs(width - height) < .5), JSON.stringify(actions));
+    result.actions = actions;
     await frame('here');
     const disclosure = other.getByRole('button', { name: /^Other agents · 21/ });
     await disclosure.waitFor();

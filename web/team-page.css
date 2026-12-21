@@ -1121,6 +1121,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   place-items: center;
   inline-size: 1.35rem;
   block-size: 1.35rem;
+  min-block-size: 0;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -1186,7 +1187,6 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   .topic-roster-tile .topic-roster-action {
     inline-size: 2.1rem;
     block-size: 2.1rem;
-    min-block-size: 0;
     padding: .25rem;
     background-clip: content-box;
     opacity: 1;
