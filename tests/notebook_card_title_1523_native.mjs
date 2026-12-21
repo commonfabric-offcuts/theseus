@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
 const engine = process.env.AIM_BROWSER ?? 'chromium';
+const type = process.env.AIM_TYPE ?? '';
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const out = process.argv[2], filter = new RegExp(process.env.AIM_FILTER ?? '');
 await mkdir(out, {recursive: true});
@@ -41,7 +42,10 @@ try {
       context = await browser.newContext({viewport: {width, height: width === 390 ? 844 : 900},
         colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce',
         isMobile: width === 390, hasTouch: width === 390});
-      await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+      await context.addInitScript(({look, type}) => {
+        localStorage.setItem('theseus-look', look);
+        localStorage.setItem('theseus-type', type);
+      }, {look, type});
       const page = await context.newPage();
       page.setDefaultTimeout(6000);
       const pending = new Set();
@@ -71,7 +75,8 @@ try {
             const rects = [...range.getClientRects()];
             if (!rects.length) continue;
             const {fontFamily, fontSize, fontWeight, lineHeight} = getComputedStyle(node.parentElement);
-            return {font: [fontFamily, fontSize, fontWeight, lineHeight], lines: rects.length,
+            const lines = new Set(rects.map(rect => rect.top)).size;
+            return {font: [fontFamily, fontSize, fontWeight, lineHeight], lines,
               top: rects[0].top, bottom: rects.at(-1).bottom, left: rects[0].left};
           }
           throw Error('Could not measure ' + word);
@@ -85,6 +90,7 @@ try {
       await page.goto(facts.origin + '/?cards=' + item + '&view=cards');
       await page.locator('body[data-ready=true]').waitFor();
       await row.locator('.deck-title').waitFor();
+      assert.equal(await page.locator('html').getAttribute('data-type') ?? '', type);
       await page.evaluate(() => document.fonts.ready);
       rest = await measure();
       await shot('rest');
@@ -117,6 +123,18 @@ try {
       await field.waitFor({state: 'hidden'});
       await saved(original);
       await open();
+      await field.evaluate(el => el.setSelectionRange(0, el.value.indexOf('\n')));
+      await page.keyboard.insertText('## ');
+      const heading = field.locator('.deck-editor-title');
+      assert.equal(await heading.textContent(), '## ');
+      await page.keyboard.press('Backspace');
+      assert.equal(await field.evaluate(el => el.value), '##\n' + words);
+      await page.keyboard.press('Backspace');
+      assert.equal(await field.evaluate(el => el.value), '#\n' + words);
+      await page.keyboard.press('Escape');
+      await field.waitFor({state: 'hidden'});
+      await saved(original);
+      await open();
       await selectWalk();
       await page.keyboard.insertText('hike');
       await toolbar.getByRole('button', {name: 'Done', exact: true}).click();
@@ -137,6 +155,6 @@ try {
   await browser?.close();
   fixture.stdin.end();
   await exit;
-  await writeFile(out + '/results.json', JSON.stringify({engine, errors: errors(), results}, null, 2));
+  await writeFile(out + '/results.json', JSON.stringify({engine, type: type || 'system', errors: errors(), results}, null, 2));
 }
 assert.ok(results.length && results.every(row => row.passed), 'The selected browser cases passed');

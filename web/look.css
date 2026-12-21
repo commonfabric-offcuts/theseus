@@ -519,7 +519,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 }
 
 :root[data-type=terminal] :is(h1, h2, h3, h4, h5, h6, b, strong, .md-heading, .stack-name,
-  .cover-nature, .cover-section-label, [data-cover-stands-title], .notebook-sheet-title, .deck-title, figcaption) {
+  .cover-nature, .cover-section-label, [data-cover-stands-title], .notebook-sheet-title, .deck-title, .deck-editor-title, figcaption) {
   --terminal-weight: 700;
 }
 

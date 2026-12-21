@@ -1137,10 +1137,8 @@ function cardEditorBlocks(text, partial, meter) {
   const start = source.text.lastIndexOf('\n', first - 1) + 1;
   const newline = source.text.indexOf('\n', first);
   const end = newline < 0 ? source.text.length : newline;
-  const line = source.text.slice(start, end), heading = HEADING.exec(line);
-  const title = heading ? headingWords({text: line}, heading[0].length) : {a: 0, b: line.length};
   return [
-    {kind: 'card-title', start: source.at(start), end: source.at(end), words: source.slice(start + title.a, start + title.b)},
+    {kind: 'card-title', start: source.at(start), end: source.at(end), words: source.slice(start, end)},
     ...blocksOf(source.slice(end + 1), partial, 0, meter),
   ];
 }
