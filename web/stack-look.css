@@ -2536,7 +2536,9 @@ a.cover-wait-source:hover{text-decoration:underline}
 dialog.for-you-sheet[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  max-block-size: min(80dvh, calc(var(--vv-height, 100dvh) - 1rem));
+  block-size: var(--for-you-sheet-height, auto);
+  max-block-size: min(var(--for-you-sheet-height, 72dvh),
+    calc(var(--vv-height, 100dvh) - env(safe-area-inset-top) - .5rem));
   margin: 0;
   border: solid var(--line);
   border-width: 1px 0 0;
@@ -2544,16 +2546,19 @@ dialog.for-you-sheet[open] {
   color: var(--ink);
 }
 .for-you-sheet::backdrop { background: rgb(0 0 0 / .38); }
-dialog.for-you-sheet[data-topic-scope][open] {
-  block-size: min(72dvh, calc(var(--vv-height, 100dvh) - 1rem));
+dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto; }
+.for-you-sheet-head .for-you-sheet-handle {
+  position: absolute;
+  inset: 0 auto auto calc(50% - 22px);
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: ns-resize;
+  outline-offset: -2px;
 }
-dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto; block-size: auto; }
-.for-you-sheet[data-topic-scope] .for-you-sheet-head {
-  position: relative;
-  min-block-size: 44px;
-  justify-content: flex-start;
-}
-.for-you-sheet[data-topic-scope] .for-you-sheet-head::before {
+.for-you-sheet-handle::before {
   content: "";
   position: absolute;
   inset: 0 auto auto calc(50% - 1rem);
@@ -2564,6 +2569,10 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 }
 .for-you-sheet-head h2 { margin-inline-end: auto; }
 .for-you-sheet-head {
+  position: relative;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   display: flex;
   align-items: center;
   justify-content: space-between;

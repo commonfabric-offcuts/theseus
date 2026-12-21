@@ -11,6 +11,7 @@ import { DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { ForYouArrivals } from './for-you-arrivals.mjs';
 import { forYouPayloadLink, forYouRow, forYouSourceLinks, forYouWords } from './for-you-row.mjs';
+import { resizeForYouSheet } from './for-you-sheet.mjs';
 import { glyph } from './glyphs.mjs';
 import { readFailure } from './freshness.mjs';
 import { holdInteraction, interactionTarget, watchReadingIntent } from './interaction-anchor.mjs';
@@ -1365,7 +1366,9 @@ export class ForYouWindow {
       close();
     });
     this.stopOutsideSheet = closeOnOutsideClick(sheet, close, this.win);
-    header.append(this.sheetTitle, this.sheetMore, closer);
+    const handle = node(this.doc, 'button', 'for-you-sheet-handle');
+    header.append(handle, this.sheetTitle, this.sheetMore, closer);
+    this.resetSheetHeight = resizeForYouSheet(sheet, header, handle, close, this.motion, this.listeners.signal);
     this.sheetBody = node(this.doc, 'div', 'for-you-sheet-body');
     this.sheetBody.addEventListener('scroll', () => this.scheduleSourceReads(), { passive: true, signal: this.listeners.signal });
     this.sheetFooter = node(this.doc, 'footer', 'for-you-sheet-footer');
@@ -1427,6 +1430,7 @@ export class ForYouWindow {
     if (!this.sheet?.open) return;
     this.arrivals?.stop();
     this.resetEmpty();
+    this.resetSheetHeight?.();
     this.sheet.close();
     this.resumeRail = null;
     this.releaseRailStep?.();
@@ -2621,6 +2625,7 @@ export class ForYouWindow {
     this.stopOutsideSheet?.();
     this.menu?.close(false);
     this.frame?.panel.remove();
+    this.resetSheetHeight?.();
     this.sheet?.remove();
     this.thumbAnswers.clear();
     this.sourceReads.clear();
