@@ -258,6 +258,29 @@ test('a visible cover leaves the unseen opener unread and the whole dossier show
   assert.deepEqual(sent, [[topic, { from_seq: 4, seq: 4, seen_revisions: { one: 2 } }]]);
 });
 
+test('an open message pin keeps its name and footer in sync when replies arrive or disappear', async t => {
+  const message = source('b', { kind: 'message', root_id: 'a', title: 'The route', unread: 2 });
+  const f = renderedPins(t, [message], () => ({ items: [
+    { id: 'b', topic_id: topic, author_id: 'writer', stack_position: { root_id: 'a' }, body: 'The route' },
+  ] }));
+  await f.pins.start();
+  const [row] = f.pins.rows.values();
+  await row.button.onclick();
+  const check = suffix => {
+    assert.equal(row.button.getAttribute('aria-label'), 'The route, 2 new, Message' + (suffix ? ' + ' + suffix : ''));
+    assert.equal(row.panel.querySelector('a').text, (suffix ? suffix + ' · ' : '') + 'Open in topic ›');
+  };
+  check('');
+  for (const [replies, suffix] of [[0, ''], [1, '1 reply'], [2, '2 replies'], [0, '']]) {
+    f.items.set('b', { ...message, replies });
+    await f.pins.refresh();
+    check(suffix);
+  }
+  await row.fold.onclick();
+  assert.equal(row.line.hidden, false);
+  assert.equal(row.button.getAttribute('aria-label'), 'The route, 2 new, Message');
+});
+
 test('a message pin reads and shows just its target before and after a split', async t => {
   const joined = source('b', { root_id: 'a', kind: 'message', replies: 125 });
   const pages = [], seen = [];

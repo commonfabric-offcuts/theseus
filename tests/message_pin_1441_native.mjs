@@ -62,6 +62,17 @@ try {
         if (name === 'topic_messages' && (args.dossier_branch === message || args.message_ids?.includes(message)))
           row.requests.push(args);
       });
+      // Keep real counts on the first pin. Exercise an omitted count on the second.
+      await page.route('**/api/view', async route => {
+        if (route.request().postDataJSON().name !== 'topic_pins') return route.continue();
+        const response = await route.fetch();
+        const summary = await response.json();
+        const pin = summary.pins.find(pin => pin.id === map);
+        assert.equal(pin.replies, 0);
+        delete pin.replies;
+        row.omittedCount = true;
+        return route.fulfill({ response, json: summary });
+      });
       await page.addInitScript(look => localStorage.setItem('theseus-look', look), look);
       await page.goto(origin + '/?topic=' + topic_id + '&message=' + other + '&land=dossier');
       await page.locator(`#messages [data-center-dossier][data-dossier="${other}"]`).waitFor();
@@ -69,40 +80,57 @@ try {
       const buttons = strip.locator('.topic-pin-open');
       const panel = strip.locator('.topic-pin-panel').first();
       // On a phone the initial dossier and the feed landing can still move the page.
-      // Let each target settle before sending a single native tap.
+      // Center the target first so WebKit focus scrolling cannot move it
+      // between touch and click. Let it settle before one native tap.
       const press = async node => {
         if (!phone) return node.click();
-        await node.scrollIntoViewIfNeeded();
-        await page.evaluate(() => { window.tapPosition = null; });
-        await page.waitForFunction(target => {
-          const rect = target.getBoundingClientRect();
-          const point = [rect.left + rect.width / 2, rect.top + rect.height / 2];
-          if (!target.contains(document.elementFromPoint(...point))) {
+        await node.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        const deadline = Date.now() + 10000;
+        let position, since;
+        while (true) {
+          const point = await node.evaluate(target => {
+            const rect = target.getBoundingClientRect();
+            const center = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+            if (target.contains(document.elementFromPoint(...center))) return center.join();
             target.scrollIntoView({ block: 'center', behavior: 'instant' });
-            window.tapPosition = null;
-            return false;
+            return null;
+          });
+          if (position !== point) {
+            position = point;
+            since = Date.now();
           }
-          if (window.tapPosition !== point.join()) {
-            window.tapPosition = point.join();
-            window.stillSince = performance.now();
-          }
-          return performance.now() - window.stillSince >= 350;
-        }, await node.elementHandle());
+          if (point && Date.now() - since >= 350) break;
+          assert.ok(Date.now() < deadline, 'tap target did not settle');
+          await page.waitForTimeout(50);
+        }
         await node.tap();
       };
       const screenshot = name => page.screenshot({ path: out + '/' + label + '-' + name + '.png' });
       await buttons.nth(1).waitFor();
       row.assets = await verifyPencilBuild(page, build);
       assert.equal(await page.evaluate(() => document.documentElement.dataset.look), look);
+      // The tile is hidden while its card is open. The visible footer and
+      // the same tile's accessible name should both follow arriving replies.
+      const checkLabel = async (button, expected) => {
+        const title = await button.locator('.topic-pin-title').textContent();
+        const unread = await button.locator('.topic-pin-unread').textContent();
+        const name = await button.getAttribute('aria-label');
+        assert.equal(name, [title, unread, expected].filter(Boolean).join(', '));
+        return name;
+      };
+      assert.ok(row.omittedCount);
+      row.missingCount = await checkLabel(buttons.nth(1), 'Message');
+      await checkLabel(buttons.first(), 'Message');
       row.requests.length = 0;
       await press(buttons.first());
       const source = panel.locator(`[data-pin-message="${message}"]`);
       await source.waitFor();
+      row.names = [];
+      const footers = ['Open in topic ›', '1 reply · Open in topic ›', '2 replies · Open in topic ›'];
       const inspect = async count => {
-        await page.waitForFunction(count => document.querySelector('.topic-pin-open')?.getAttribute('aria-label')
-          ?.endsWith(count ? 'Message + ' + count + (count === 1 ? ' reply' : ' replies') : 'Message'), count);
-        // On the control the summary paints before the branch read finishes.
-        if (row.requests.some(args => args.dossier_branch)) await panel.locator('[data-pin-message]').nth(count).waitFor();
+        await panel.getByRole('link', { name: footers[count], exact: true }).waitFor();
+        const expected = ['Message', 'Message + 1 reply', 'Message + 2 replies'][count];
+        row.names.push(await checkLabel(buttons.first(), expected));
         await strip.scrollIntoViewIfNeeded();
         await screenshot(String(count));
         const summary = await control({ method: 'agent_view', actor, name: 'topic_pins', args: { topic_id } });
@@ -128,8 +156,10 @@ try {
       row.attachmentLinks = await attachment.locator('a').allTextContents();
       await screenshot('attachment');
       await press(attachment.locator('.topic-pin-fold'));
+      await buttons.nth(1).waitFor();
+      await checkLabel(buttons.nth(1), 'Message');
       const link = panel.getByRole('link', { name: '2 replies · Open in topic ›', exact: true });
-      assert.deepEqual(row.states, ['Open in topic ›', '1 reply · Open in topic ›', '2 replies · Open in topic ›']
+      assert.deepEqual(row.states, footers
         .map((words, count) => ({ count, unread: count, cards: [message], links: [words], earlier: 0 })));
       assert.deepEqual(row.attachmentLinks, ['Open in topic ›']);
       assert.ok(row.requests.length > 0);
