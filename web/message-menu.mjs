@@ -588,6 +588,7 @@ export class MessageMenu {
       this.lit.classList.remove('lit'); cardIn(this.lit).classList.remove('lit');
       // "Link copied" was said of the message the light leaves.
       unsay(this.buttons.more);
+      this.pinDrop?.cancel();
       if (open?.anchor === this.buttons.pin) open.close(false);
     }
     this.lit = entry;
@@ -951,8 +952,22 @@ export class MessageMenu {
       const choices = this.pinChoices?.(item, card);
       if (!choices?.length || this.barless(entry)) { this.paintBar(); return; }
       this.acted(item.id);
-      if (choices.length === 1) return choices[0].act();
-      return openMessageMenu({ anchor: this.buttons.pin, label: 'Pin to top', items: choices,
+      // Animate the choice, never a repaint of the shared bar or the
+      // opening of a picker that may also offer Unpin.
+      const choose = choice => {
+        this.pinDrop?.cancel();
+        if (choice.glyph === 'pin' && this.lit === entry &&
+            !this.doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+          this.pinDrop = this.buttons.pin.querySelector('svg')?.animate?.([
+            { transform: 'translateY(0)' }, { transform: 'translateY(3px)', offset: 0.4 },
+            { transform: 'translateY(-1px)', offset: 0.75 }, { transform: 'translateY(0)' },
+          ], { duration: 200, easing: 'ease-out' });
+        }
+        return choice.act();
+      };
+      if (choices.length === 1) return choose(choices[0]);
+      const items = choices.map(choice => ({ ...choice, act: () => choose(choice) }));
+      return openMessageMenu({ anchor: this.buttons.pin, label: 'Pin to top', items,
         sheet: true, fit: true, doc: this.doc, win: this.doc.defaultView });
     }
     if (name === 'edit' || name === 'edit-pill') {
