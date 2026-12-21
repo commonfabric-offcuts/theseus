@@ -83,16 +83,21 @@ async function exercise(origin, width, look, colorScheme) {
     await disclosure.evaluate(el => {
       const create = document.querySelector('.topic-roster-create').closest('.topic-pin-line');
       window.rosterGlides = [];
+      const grid = create.closest('.knowledge-grid');
+      const position = () => {
+        const tile = create.getBoundingClientRect(), bench = grid.getBoundingClientRect();
+        return { x: tile.x - bench.x, y: tile.y - bench.y };
+      };
       let prior;
-      el.addEventListener('click', () => { prior = create.getBoundingClientRect(); }, { capture: true });
+      el.addEventListener('click', () => { prior = position(); }, { capture: true });
       new MutationObserver(() => {
         if (!prior) return;
-        const visible = create.getBoundingClientRect();
+        const visible = position();
         const moves = create.getAnimations().map(a => ({
           ms: a.effect.getTiming().duration, ease: a.effect.getTiming().easing,
-          first: a.effect.getKeyframes()[0].transform,
+          first: a.effect.getKeyframes()[0].transform, currentTime: a.currentTime,
         }));
-        window.rosterGlides.push({ moves, expanded: el.getAttribute('aria-expanded'),
+        window.rosterGlides.push({ moves, expanded: el.getAttribute('aria-expanded'), prior, visible,
           jump: Math.hypot(visible.x - prior.x, visible.y - prior.y) });
         prior = null;
       }).observe(el, { attributeFilter: ['aria-expanded'] });
