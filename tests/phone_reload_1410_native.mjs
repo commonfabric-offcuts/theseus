@@ -32,7 +32,7 @@ try {
     assert.equal(pulse.status, 'committed');
   }
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const [look, phone] of [['black', true], ['paper', true], ['black', false]]) {
+  for (const [look, phone] of [['black', true], ['paper', true], ['black', false], ['paper', false]]) {
     const page = await browser.newPage({ viewport: { width: phone ? 390 : 1440, height: 844 }, hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
     page.setDefaultTimeout(9000);
     const errors = [];
@@ -42,7 +42,7 @@ try {
       errors.push(error.message);
     });
     await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
-    if (!phone) {
+    if (!phone && look === 'black') {
       const text = 'Which trail should we mark first?';
       const ask = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
         topic_id: topic, sender: agent, body: text, whole_topic: true, read: false, at_ms: Date.now(),
@@ -64,7 +64,7 @@ try {
     const offer = () => page.evaluate(async ({ instance_id, actor }) => {
       const entry = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
       const { releaseToastsFor } = await import(new URL('release-toasts.mjs', entry).href);
-      releaseToastsFor(document, instance_id, actor, () => {}).offerReload(() => { window.reloaded = true; }, 'new-build');
+      releaseToastsFor(document, instance_id, actor, () => {}).offerReload(() => { window.reloaded = true; });
     }, { instance_id, actor });
     const shot = phase => page.screenshot({ path: join(out, [engine, look, phase].join('-') + '.png'), animations: 'disabled' });
     const measure = async (name, reload, width = 390) => {
@@ -74,17 +74,20 @@ try {
       console.log(look, phase, width, JSON.stringify({ writing, card, row }));
       assert.equal(!!row, reload);
       if (reload) {
-        const link = notice.getByRole('link', { name: width < 420 ? 'Updated. What changed' : 'What changed', exact: true });
-        assert.ok(await link.isVisible());
-        assert.ok(await link.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'link text fits its target');
+        assert.equal(await notice.getAttribute('data-reload'), '');
+        assert.equal(await notice.locator('a').count(), 0);
+        const copy = notice.locator('.connection-copy');
+        assert.ok(await copy.isVisible());
+        assert.equal((await copy.innerText()).trim(), width <= 760 ? 'Updated.' : 'Theseus is updated.');
         assert.ok(row.height < 70, 'compact single row');
-        assert.equal(await notice.locator('.connection-copy').isVisible(), width >= 420);
-        const controls = await notice.locator('a,button').evaluateAll(elements => elements.map(el => {
+        const controls = await notice.locator('button').evaluateAll(elements => elements.map(el => {
           const { left, right, width, height, top } = el.getBoundingClientRect();
           return { left, right, width, height, mid: top + height / 2 };
         }));
-        assert.equal(controls.length, 3);
-        let previous = row.x;
+        assert.equal(controls.length, 2);
+        const label = await copy.boundingBox();
+        assert.ok(label.x >= row.x);
+        let previous = label.x + label.width;
         for (const box of controls) {
           assert.ok(box.width >= 44 && box.height >= 44 && Math.abs(box.mid - row.y - row.height / 2) < 1, JSON.stringify(box));
           assert.ok(box.left >= previous && box.right <= row.x + row.width + 1, JSON.stringify(box));
@@ -127,15 +130,13 @@ try {
     await offer();
     await bottom();
     await measure('updated', true);
-    if (look === 'black') {
-      for (const width of [320, 375, 419, 420, 760, 1024, 390]) {
-        await page.setViewportSize({ width, height: 844 });
-        await bottom();
-        await measure('resize', true, width);
-      }
+    for (const width of [320, 375, 419, 420, 760, 1024, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await bottom();
+      await measure('resize', true, width);
+      if (width === 320) await shot('narrow');
     }
-    await page.locator('#things-open').tap();
-    await page.locator('html[data-things-open] #things #new-message').tap();
+    await page.locator('#phone-note').tap();
     await page.locator('#new-message-sheet[open] .connection-toast').waitFor();
     await bottom();
     await measure('open', true);
@@ -204,7 +205,7 @@ try {
         await undo.tap();
         assert.ok(await page.evaluate(() => window.undone));
       } else {
-        assert.ok(await notice.evaluate(el => [...el.querySelectorAll('a,button')].every(control => {
+        assert.ok(await notice.evaluate(el => [...el.querySelectorAll('button')].every(control => {
           const r = control.getBoundingClientRect();
           return [r.top + 1, r.bottom - 1].every(y =>
             control.contains(document.elementFromPoint(r.left + r.width / 2, y)));

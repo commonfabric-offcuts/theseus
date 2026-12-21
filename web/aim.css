@@ -2496,12 +2496,11 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .toast-tray > .connection-toast-fade { opacity:0; transition:opacity 180ms ease-out; pointer-events:none; }
 .connection-toast small { color:var(--muted); font-size:inherit; }
 .connection-toast button:last-child[aria-label="Dismiss update notice"] { border-color:transparent; }
-.connection-phone-copy, .connection-link-prefix { display:none; }
+.connection-phone-copy { display:none; }
 .toast-tray:has(> [data-reload]) { height:max-content; align-content:start; max-width:min(30rem,calc(100vw - 2rem)); }
 .toast-tray > [data-reload] { flex-wrap:nowrap; white-space:nowrap; }
 .toast-tray > [data-reload] > .connection-copy { flex:none; white-space:nowrap; }
-.toast-tray > [data-reload] > :is(button,a) { min-height:44px; min-width:44px; }
-.toast-tray > [data-reload] > a { display:inline-flex; align-items:center; }
+.toast-tray > [data-reload] > button { min-height:44px; min-width:44px; }
 @media (max-width:760px) {
   #messages > #new-message-sheet:not([open]):has(> #inline-composer:not([hidden])) {
     margin-top:calc(max(2rem,var(--phone-notice-room,0px)) + var(--arrival-room,0px));
@@ -2541,8 +2540,6 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   .toast-tray > [data-reload] > button { padding-inline:.4rem; }
 }
 @media (width < 420px) {
-  .toast-tray > [data-reload] > .connection-copy { display:none; }
-  .connection-link-prefix { display:inline; white-space:pre; }
   .toast-tray > [data-reload] { gap:.25rem; padding-inline:.375rem; font-size:clamp(.8125rem,4vw,.9375rem); }
 }
 @media (prefers-reduced-motion:reduce) {
