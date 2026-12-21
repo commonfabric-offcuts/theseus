@@ -220,6 +220,7 @@ class TopicDossiersCase(StackCase):
         self.assertIsNotNone(older_replies["next_cursor"])
 
     def test_opening_projects_unread_and_read_waiting_replies_without_skipping_pages(self):
+        self.archive(self.opening["id"])
         root = self.post("Folded dossier", actor="owner")
         waiting = self.post("Still need your decision?", reply_to=root, addressees=["owner"], intent="ask")
         closed = self.post("Withdrawn decision", reply_to=root, addressees=["owner"], intent="ask")
@@ -227,10 +228,12 @@ class TopicDossiersCase(StackCase):
         self.committed(self.command("topic.read_through", {"seq": last_read}, {"topic_id": "t1"}))
         self.committed(self.command("message.withdraw", target={"message_id": closed}, actor="agent-a"))
         unread = self.post("Unread update", reply_to=root, addressees=["owner"], intent="tell")
-        hidden = self.post("Private reply to another reader", reply_to=root, addressees=["agent-b"], whisper=True)
+        self.participation("other-reader", True)
+        hidden = self.post("Private reply to another reader", actor="other-reader", reply_to=root,
+                           addressees=["agent-a"], whisper=True)
         fillers = [self.post("Intervening reply %s" % n, actor="owner", reply_to=root) for n in range(4)]
 
-        opening = self.store.view("owner", "topic_opening", {"topic_id": "t1", "limit": 1})
+        opening = self.store.view("owner", "topic_opening", {"topic_id": "t1"})
         self.assertNotIn("error", opening, opening)
         page = opening["feed"]
         cards = {row["id"]: row for row in page["items"]}
@@ -280,6 +283,7 @@ class TopicDossiersCase(StackCase):
         self.assertNotIn(joined, [row["id"] for row in self.page()["items"]])
 
     def test_attention_previews_fit_the_row_and_opening_budgets(self):
+        self.archive(self.opening["id"])
         root = self.post("Long dossier", actor="owner")
         unread = [self.post("Unread %d " % n + "é" * 650, reply_to=root, addressees=["owner"], intent="tell")
                   for n in range(16)]
@@ -295,7 +299,7 @@ class TopicDossiersCase(StackCase):
             self.assertEqual(limited["dossiers"], page["dossiers"])
 
         with patch.dict(LIMITS, summary_utf8_bytes=16000):
-            opening = self.store.view("owner", "topic_opening", {"topic_id": "t1", "limit": 1})
+            opening = self.store.view("owner", "topic_opening", {"topic_id": "t1"})
             self.assertNotIn("error", opening, opening)
             self.assertLessEqual(len(_json(opening).encode("utf-8")), LIMITS["summary_utf8_bytes"])
         trimmed = opening["feed"]
@@ -304,6 +308,42 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(ids[0], root)
         self.assertEqual(ids[-2:], recent)
         self.assertEqual(trimmed["dossiers"], page["dossiers"])
+
+    def test_large_saved_draft_gets_space_before_sparse_reply_previews(self):
+        self.archive(self.opening["id"])
+        root = self.post("Dossier with saved writing", actor="owner")
+        for index in range(10):
+            self.post("Older unread %d " % index + "é" * 900, reply_to=root, addressees=["owner"], intent="tell")
+        recent = [self.post("New reply", actor="owner", reply_to=root) for _ in range(2)]
+        draft = "Saved topic draft " + "x" * 109983
+        self.committed(self.save_draft("long-topic-draft", {"kind": "topic", "id": "t1"}, "t1", draft))
+        opening = self.store.view("owner", "topic_opening", {"topic_id": "t1"})
+        self.assertNotIn("error", opening, opening)
+        self.assertIsNotNone(opening["editor"])
+        self.assertEqual(opening["editor"]["draft"]["body"], draft)
+        feed = opening["feed"]
+        by_id = {row["id"]: row for row in feed["items"]}
+        self.assertTrue(set([root, *recent]).issubset(by_id))
+        self.assertLess(len(by_id), len(self.page(limit=1)["items"]))
+        self.assertEqual(feed["dossiers"][0]["message_cursor"], by_id[recent[0]]["seq"])
+        self.assertLessEqual(len(_json(opening).encode("utf-8")), LIMITS["summary_utf8_bytes"])
+
+    def test_combined_opening_fits_the_browser_card_limit_with_eight_dossiers(self):
+        self.archive(self.opening["id"])
+        asks, roots = [], []
+        for index in range(8):
+            root = self.post("Dossier %d" % index, actor="owner")
+            roots.append(root)
+            asks.append(self.post("Still waiting?", reply_to=root, addressees=["owner"], intent="ask"))
+            self.post("Older unread reply", reply_to=root, addressees=["owner"], intent="tell")
+            self.post("Recent update", actor="owner", reply_to=root)
+            self.post("Latest update", actor="owner", reply_to=root)
+        opening = self.store.view("owner", "topic_opening", {"topic_id": "t1"})
+        self.assertNotIn("error", opening, opening)
+        cards = {row["id"] for row in opening["feed"]["items"]}
+        self.assertEqual(len(cards), 32)
+        self.assertTrue(set(roots + asks).issubset(cards))
+        self.assertEqual(len(self.page(limit=8)["items"]), 40)
 
     def test_waiting_preview_survives_a_truncated_exchange_layout(self):
         root = self.post("Labelled dossier", actor="owner")
@@ -316,7 +356,7 @@ class TopicDossiersCase(StackCase):
 
         complete = self.page(limit=1)
         self.assertIsNone(complete["dossiers"][0]["message_cursor"])
-        with patch.dict(LIMITS, summary_utf8_bytes=16000):
+        with patch.dict(LIMITS, summary_utf8_bytes=22000):
             partial = self.page(limit=1)
         cards = {row["id"]: row for row in partial["items"]}
         self.assertEqual(list(cards), [root, waiting, *recent])

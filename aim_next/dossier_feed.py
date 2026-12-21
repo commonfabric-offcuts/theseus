@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections import OrderedDict
 from heapq import nsmallest
-from itertools import islice
+from itertools import islice, zip_longest
 from threading import Lock
 
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
@@ -28,6 +28,8 @@ from .whispers import VISIBLE
 
 
 PAGE_SIZE = 8
+# Match the combined opening's admission bound in web/topic-opening.mjs.
+OPENING_CARDS = PAGE_SIZE * 4
 REPLIES = 2
 ATTENTION_REPLIES = 6
 ATTENTION_PREVIEW_BYTES = 16 * 1024
@@ -472,12 +474,17 @@ def collect_unread_preview(db, actor, topic_id, ancestry, known, preview):
 
 def attention_preview_ids(waiting, unread, known):
     """Give open Asks priority, then use the remaining slots for the oldest unread replies."""
+    waiting_ids, unread_ids = [], []
     for root, asks in waiting.items():
         oldest_asks = nsmallest(ATTENTION_REPLIES, {(seq, mid) for seq, mid in asks if mid not in known})
         shown = {mid for _, mid in oldest_asks}
-        yield from (mid for _, mid in oldest_asks)
-        yield from (mid for _, mid in nsmallest(
-            ATTENTION_REPLIES - len(shown), (row for row in unread[root] if row[1] not in shown)))
+        waiting_ids.append([mid for _, mid in oldest_asks])
+        unread_ids.append([mid for _, mid in nsmallest(
+            ATTENTION_REPLIES - len(shown), (row for row in unread[root] if row[1] not in shown))])
+    # Offer each dossier a row before spending a second slot on any one dossier.
+    for groups in (waiting_ids, unread_ids):
+        for layer in zip_longest(*groups):
+            yield from (mid for mid in layer if mid is not None)
 
 
 def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=None):

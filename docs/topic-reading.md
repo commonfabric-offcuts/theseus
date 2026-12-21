@@ -672,8 +672,9 @@ checkpoints bind the authenticated reader and authority. Core uses the same
 visibility, exposure and removal checks as the separate reads.
 
 `editor` is the topic composer's ordinary editor state with up to 20 unsent
-submissions, or null when it cannot fit. The complete projection has one
-128 KiB JSON limit. If the required views cannot fit, Core refuses the combined
+submissions, or null when it cannot fit. The bundled feed admits up to 32
+message rows. The complete projection has one 128 KiB JSON limit. Sparse replies
+use space left after the ordinary feed and editor. If the required views cannot fit, Core refuses the combined
 read and the browser uses the separate reads. Links that first resolve a
 message or Notebook page retain their own opening paths.
 

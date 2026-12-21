@@ -289,11 +289,11 @@ def _eligible(db, actor, root):
         """, {"actor": actor, "root": root}).fetchone() is not None
 
 
-def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids):
+def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids, row_limit):
     """Use spare rows in this feed page for complete, eligible dossiers."""
     if not roots or not _has_labels(db):
         return {}
-    remaining = LIMITS["page_max"] - len(preview_ids) - len(attention_ids)
+    remaining = row_limit - len(preview_ids) - len(attention_ids)
     known = set(preview_ids)
     layouts = {}
     for root in roots:

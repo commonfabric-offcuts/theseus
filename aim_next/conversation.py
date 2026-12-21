@@ -1368,21 +1368,36 @@ class Conversation:
             "editor": None,
         }
         feed_budget = LIMITS["summary_utf8_bytes"] - _json_bytes(plain(answer)) + len("null")
-        answer["feed"] = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget)
-        counts = answer["feed"]["counts"]
+        attention_bytes = {}
+        feed = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget, opening_attention=attention_bytes)
+        answer["feed"] = feed
+        counts = feed["counts"]
         # Pack the existing cards and editor before the optional waiting-root projection.
         waiting_roots = counts.pop("waiting_roots")
-        left = LIMITS["summary_utf8_bytes"] - len(_json(plain(answer)).encode("utf-8"))
-        if left < 0:
+        left = LIMITS["summary_utf8_bytes"] - _json_bytes(plain(answer))
+        optional_bytes = sum(attention_bytes.values())
+        if left + optional_bytes < 0:
             raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
         try:
             answer["editor"] = self._view_editor_state(db, actor, {
                 "source_ref": {"kind": "topic", "id": topic_id},
                 "topic_id": topic_id, "limit": 20, "unsent": True,
-            }, submission_budget=left + len("null"))
+            }, submission_budget=left + optional_bytes + len("null"))
         except Refusal as exc:
             if exc.code != "VIEW_TOO_LARGE":
                 raise
+        if attention_bytes:
+            over = _json_bytes(plain(answer["editor"])) - len("null") - left
+            if 0 < over <= optional_bytes:
+                # Preserve the combined editor when the ordinary feed left
+                # enough room. Discard sparse rows from the end of the preview.
+                drop = set()
+                for mid, size in reversed(attention_bytes.items()):
+                    drop.add(mid)
+                    over -= size
+                    if over <= 0:
+                        break
+                feed["items"] = [item for item in feed["items"] if item["id"] not in drop]
         counts["waiting_roots"] = waiting_roots
         return answer
 
@@ -1402,9 +1417,9 @@ class Conversation:
             result["gaps"] = gaps
         return result
 
-    def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None):
+    def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None, opening_attention=None):
         from .dossier_feed import (
-            ATTENTION_PREVIEW_BYTES, PAGE_SIZE, REPLIES, attention_preview_ids, collect_unread_preview,
+            ATTENTION_PREVIEW_BYTES, OPENING_CARDS, PAGE_SIZE, REPLIES, attention_preview_ids, collect_unread_preview,
             cursor_key, key, page_roots, recent_members,
         )
         from .edit_placement import latest_moved_reply
@@ -1436,9 +1451,11 @@ class Conversation:
                                                   preview_waits=preview_waits))
         # Keep the contiguous preview first, then attention rows even when
         # there is too little room to fit their full exchange layouts.
-        room = LIMITS["page_max"] - len(preview_ids)
+        row_limit = min(OPENING_CARDS, LIMITS["page_max"]) if opening_budget is not None else LIMITS["page_max"]
+        room = max(0, row_limit - len(preview_ids))
         attention_ids = dict.fromkeys(islice(attention_preview_ids(preview_waits, preview_unread, known), room))
-        layouts = (dossier_exchanges.feed_layouts(self, db, actor, topic, members, preview_ids, attention_ids)
+        layouts = (dossier_exchanges.feed_layouts(
+            self, db, actor, topic, members, preview_ids, attention_ids, row_limit)
                    if self._actor_kind(db, actor) == "human" else {})
         expanded_ids = preview_ids + list(attention_ids) + [
             mid for extras, _ in layouts.values() for mid in extras if mid not in attention_ids
@@ -1463,6 +1480,8 @@ class Conversation:
                     partial.add(mid)
                 else:
                     attention_bytes[root] += size
+                    if opening_attention is not None:
+                        opening_attention[mid] = size
         if partial:
             answer["items"] = [item for item in answer["items"] if item["id"] not in partial]
         dossiers = []
