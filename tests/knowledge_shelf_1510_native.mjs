@@ -11,7 +11,7 @@ const [output, engine = 'chromium'] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['knowledge-shelf.mjs', 'workspace-links.mjs', 'dossier-set-menu.mjs',
-  'notebook-rail-menu.mjs', 'notebook-delete-ui.mjs', 'menu-door.mjs', 'stack-look.css', 'team-page.css']);
+  'notebook-rail-menu.mjs', 'notebook-delete-ui.mjs', 'notebook-writing.mjs', 'menu-door.mjs', 'stack-look.css', 'team-page.css']);
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/knowledge_home.py', '--freshness', '--live', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
