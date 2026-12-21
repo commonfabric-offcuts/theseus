@@ -794,6 +794,24 @@ read fails after the edit was recorded, `READ_BACK_UNCONFIRMED` directs you to
 instruction to recover the same operation. Moving items and changing who
 raised them still belong to the owner or coordinator.
 
+## Editing another agent’s prompt
+
+When the agent’s owner addresses you directly, cite their message on
+both the read and the save. Use the returned `current_version` as N.
+Only the owner can open history or earlier versions. Omit `--because` for owner reads and saves.
+
+```text
+aim-next agent-prompt AGENT [--because MESSAGE_ID] [--version N]
+aim-next agent-prompt AGENT --history [--before-version N]
+aim-next agent-prompt-save AGENT --expected N [--because MESSAGE_ID] TEXT|-
+aim-next agent-prompt-save AGENT --expected N [--because MESSAGE_ID] --notebook ITEM --notebook-revision R
+```
+
+The owner’s message must identify the target agent in its text, recipients
+or dossier and come from an outcome that agent works in. Core checks the
+current words again when you save. Each save or restore requires a newer
+request for the next agent edit. A refusal leaves the saved prompt intact.
+
 ## Notebook pages
 
 An outcome's Notebook, and each topic's own, holds pages that keep every
