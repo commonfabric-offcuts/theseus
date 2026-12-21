@@ -6,7 +6,7 @@ import {
 } from './message-format.mjs';
 import { continueList, indentList, toggleBlock, toggleTask } from './rendered-blocks.mjs';
 import { afterMarks, inlineRuns, insertAfterMarks } from './inline-marks.mjs';
-import { renderedTables } from './rendered-table.mjs';
+import { convertPipeHeader, insertEmptyTable, pasteTable, renderedTables } from './rendered-table.mjs';
 import { RenderedHistory } from './rendered-history.mjs';
 import { commandLetter, onMac, selectAllKey } from './writing-input.mjs';
 
@@ -192,7 +192,7 @@ function inlineEdit(field, {start, end}, text, continuing) {
 const sameRange = (a, b) => a && b && a.startContainer === b.startContainer &&
   a.startOffset === b.startOffset && a.endContainer === b.endContainer && a.endOffset === b.endOffset;
 
-export function renderedInput(field, {body = '', caret, normalizePaste, editTables = true} = {}) {
+export function renderedInput(field, {body = '', caret, normalizePaste, cardTitle = false} = {}) {
   const doc = field.ownerDocument, view = doc.defaultView;
   const controller = new view.AbortController(), signal = controller.signal;
   field.contentEditable = 'true';
@@ -207,7 +207,7 @@ export function renderedInput(field, {body = '', caret, normalizePaste, editTabl
   let saved = bounds(body, units, caret?.start ?? body.length, caret?.end ?? body.length);
   let restored = null;
   let composing = null, pending = null;
-  const tables = renderedTables(field, () => locked() || pending || composing, signal, editTables);
+  const tables = renderedTables(field, () => locked() || pending || composing, signal);
 
   function redraw(body) {
     const offsets = tables.offsets();
@@ -331,6 +331,18 @@ export function renderedInput(field, {body = '', caret, normalizePaste, editTabl
     return true;
   }
 
+  // Notebook Cards stores the first line as its heading. The toolbar can
+  // insert just below it. A typed or pasted heading keeps its own editing path.
+  function tableRange(range, toolbar = false) {
+    if (!tables.canCreate(range)) return null;
+    if (!cardTitle) return range;
+    const newline = field.value.indexOf('\n');
+    const end = newline < 0 ? field.value.length : newline;
+    if (range.start > end) return range;
+    if (toolbar && range.end <= end && field.value.slice(0, end).trim()) return {start: end, end};
+    return null;
+  }
+
   Object.defineProperties(field, {
     value: {
       get: () => drawnText(field),
@@ -347,12 +359,20 @@ export function renderedInput(field, {body = '', caret, normalizePaste, editTabl
     setSelectionRange: {value: setSelectionRange},
     setReadOnlyCheck: {value: check => { surfaceReadOnly = check; }},
     composing: {get: () => Boolean(composing)},
+    inTableCell: {get: () => tables.containsCell(read() ?? saved)},
     clearHistory: {value: () => history.clear()},
     canUndo: {get: () => history.position > 0},
     canRedo: {get: () => history.position < history.entries.length},
     undo: {value: () => replay('historyUndo')},
     redo: {value: () => replay('historyRedo')},
     applySourceEdit: {value: applySourceEdit},
+    insertTable: {value: () => {
+      if (locked() || composing || pending) return;
+      const range = tableRange(read() ?? saved, true);
+      if (!range) return;
+      const edit = insertEmptyTable(field.value, range);
+      if (edit) applySourceEdit(edit);
+    }},
     toggleBlock: {value: kind => {
       if (locked() || composing) return;
       const edit = toggleBlock(field.value, read() ?? saved, kind);
@@ -378,6 +398,13 @@ export function renderedInput(field, {body = '', caret, normalizePaste, editTabl
     if (!range || locked()) return;
     // Apply the field's newline convention before recording the undo step.
     if (type === 'insertFromPaste' && normalizePaste) text = normalizePaste(text);
+    if (type === 'insertFromPaste' && text.includes('\t') && tableRange(range)) {
+      const edit = pasteTable(field.value, range, text);
+      if (edit) {
+        applySourceEdit(edit, type);
+        return;
+      }
+    }
     const before = snapshot();
     if (!editRange(text, range, before.caret)) return;
     history.record(before, {body: field.value, caret: saved}, type, text);
@@ -454,7 +481,8 @@ export function renderedInput(field, {body = '', caret, normalizePaste, editTabl
       } else if (text) apply(type, text, range);
     } else if (type === 'insertParagraph' || type === 'insertLineBreak') {
       if (!tables.move(current, 'Enter')) {
-        const edit = type === 'insertParagraph' && continueList(field.value, range);
+        const edit = type === 'insertParagraph' && (continueList(field.value, range) ??
+          (tableRange(range) ? convertPipeHeader(field.value, range) : null));
         if (edit) applySourceEdit(edit, type);
         else apply(type, '\n', range);
       }
