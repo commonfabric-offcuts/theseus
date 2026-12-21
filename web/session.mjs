@@ -436,7 +436,7 @@ export class EditorSession {
         !same(authorityPair(this.authority), authorityPair(this.runtime.current)) ||
         !same(item.sourceRef, editor.sourceRef) || item.topicId !== editor.context.topicId)) return;
     if (editor.restoreRefused(item)) {
-      this.uploads?.importRetained();
+      this.uploads?.importRetained(item);
       this.uploads?.validateRetained().catch(() => {});
     }
   }
