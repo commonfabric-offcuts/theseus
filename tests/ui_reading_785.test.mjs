@@ -13,7 +13,8 @@ import { reading785Checks, names785, withRestored785, moreLanding785, withDiagno
 import { readingChecks } from './topic_reading_native.mjs';
 import { traceInit785, sourceProbes785, installTrace785, traceBegin785, traceMark785, traceReceipt785, traceRead785, frontier785, landing785, settlement785, TRACE_LIMIT785, SETTLEMENT_FRAMES785, wheelSettlement785 } from './reading_785_trace.mjs';
 const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
-const cut=s=>s.slice(s.indexOf('let roomy = null, anchorDepth'),s.indexOf('// The New line, just below the oldest message'));
+const cut=s=>s.slice(s.indexOf('let roomy = null, anchorDepth'),s.indexOf('// The New line, just below the oldest message')) +
+  s.slice(s.indexOf('const feedAddresses ='),s.indexOf('function lightWaitingCard('));
 const sha=s=>createHash('sha256').update(s).digest('hex');
 function model(s=source) {
  const events=new Map(), listeners=new Set(),frames=new Map(),observers=[],nodes=[],scrolls=[];let serial=0;
