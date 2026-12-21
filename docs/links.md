@@ -195,6 +195,17 @@ reader (item 613): a press on a topic row's unread count goes there, in place
 refused as incomplete or ambiguous. A topic with nothing unread opens as it
 always does.
 
+## An outcome's link
+
+`?workspace=W` opens the outcome's Conversation and replaces the address with
+`?topic=T` for its standing topic. An archived or completed outcome opens
+on its old page so its owner can bring it back. An outcome created before
+Conversations existed also opens there until it has a Conversation.
+
+The last choice in the Conversation header's ⋯ menu, **Legacy outcome page ›**,
+opens `?workspace=W&legacy=1` in place. Back returns to the Conversation.
+Links to a person, Notebook page, tool or opening keep their own destination.
+
 ## A Notebook page's link
 
 A Notebook page has a link of the same family, naming its Notebook's place

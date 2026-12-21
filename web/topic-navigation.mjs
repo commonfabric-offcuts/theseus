@@ -26,7 +26,7 @@ const badRoute = () => { throw Error('This destination link is incomplete or amb
 // that it opens at the reader's oldest unread, latest message, or current wait;
 // a topic or an outcome can name a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice','view','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait','act','choice']};
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice','view','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person','legacy'],people:['person'],team:['member','newAgent'],conversation:['member','wait','act','choice']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
 export const isKnowledgeRoute = route => route?.kind === 'topic' && Boolean(route.knowledge || route.wiki);
 export function followPlainLink(event, open) {
@@ -39,6 +39,16 @@ export const topicWikiTarget = (id, wiki = null, page = null, section = null) =>
   kind: 'topic', id, ...(wiki === null ? { knowledge: '1' } : { wiki, ...(page === null ? {} : { wikiPage: page }) }),
   ...(section === null ? {} : { wikiSection: section }),
 });
+// Preserve the distinction between an outcome link and a specific destination
+// inside that outcome, even when the caller passes a route without a URL.
+export const isBareOutcome = route => route.kind === 'workspace' && Object.keys(route).length === 2;
+
+export function outcomeConversationId(workspace, id) {
+  if (workspace?.id !== id || (workspace.conversation_id != null && !validId(workspace.conversation_id)))
+    throw Error('The outcome could not be confirmed.');
+  return workspace.end ? null : workspace.conversation_id ?? null;
+}
+
 export function routeKey(route) {
   const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
@@ -65,6 +75,7 @@ export function routeKey(route) {
   if (route.newAgent !== undefined && (route.newAgent !== '1' || route.member)) badRoute();
   if (route.wait && !route.member) badRoute();
   if (route.person && (route.page || route.act)) badRoute();
+  if ('legacy' in route && (route.legacy !== '1' || optional.length !== 1)) badRoute();
   if (route.kind === 'cards' && route.write !== undefined && route.write !== 'new') badRoute();
   if (route.kind === 'cards' && route.view !== undefined && !['text','cards'].includes(route.view)) badRoute();
   if ('card' in route && (!validCardId(route.card) || route.write || route.view === 'text')) badRoute();
@@ -88,7 +99,7 @@ export function routeHref(route) {
       ...(route.wikiSection ? { section: route.wikiSection } : {}) } : { view: 'knowledge' }),
   });
   const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === true ? 'only' : route.land}:{}),...(route.at?{at:route.at}:{}),...page} :
-    route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
+    route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{}),...(route.legacy?{legacy:route.legacy}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
     route.kind === 'item' ? {pipeline:route.id,item:route.item} : route.kind === 'phone-check' ? {'phone-check':route.id} : route.kind === 'create' ? {new:'outcome',intent:route.intent} :
       {workspace:route.workspace,opening:route.opening,opening_topic:route.topic,...(route.from?{opening_from:route.from}:{})};
   return (params ? '?' + new URLSearchParams(params) : '/') + menuRouteHash(route);
@@ -129,6 +140,7 @@ export function parseRoute(url) {
     route={kind:p.has('topic')?'topic':'workspace',id:p.get('topic') ?? p.get('workspace'),page:p.get('page'),...(p.has('revision')?{revision:p.get('revision')}:{})};
   }
   else if (keys.length===1 && p.has('workspace')) route={kind:'workspace',id:p.get('workspace')};
+  else if (keys.length===2 && p.has('workspace') && p.get('legacy')==='1') route={kind:'workspace',id:p.get('workspace'),legacy:'1'};
   else if (keys.length===2 && p.has('workspace') && p.has('person')) route={kind:'workspace',id:p.get('workspace'),person:p.get('person')};
   else if (p.has('conversation') && keys.every(key => ['conversation', 'member', 'wait'].includes(key)))
     route={kind:'conversation',id:p.get('conversation'),...(p.has('member')?{member:p.get('member')}:{}),

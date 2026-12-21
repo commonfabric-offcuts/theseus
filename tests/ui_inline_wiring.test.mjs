@@ -8572,7 +8572,8 @@ for (const answer of ['refused', 'unreached']) test(`891 B3 ${answer} split-out 
 });
 
 function outcomeReads923({ conversation = false } = {}) {
-  const f = fixture('https://fixture/?workspace=w1');
+  // Measure the outcome page's topic cards even when a Conversation exists.
+  const f = fixture('https://fixture/?workspace=w1&legacy=1');
   const outline = mountOutcomeOutline(f), calls = [], original = f.api.view;
   const conversationTopic = { ...f.topic, id: 'conversation-923', kind: 'conversation', version: 1, activity_ms: 1, list_position: 1 };
   f.api.view = async (name, args) => {

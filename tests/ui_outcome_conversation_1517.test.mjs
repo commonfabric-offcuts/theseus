@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { renderer799 } from './fixtures/renderer799.mjs';
+import { OutlineMenus } from '../web/outline-menus.mjs';
+import * as navigation from '../web/topic-navigation.mjs';
+
+const { parseRoute, routeKey, routeHref, isBareOutcome, outcomeConversationId } = navigation;
+const parse = search => parseRoute(new URL(search, 'https://example.invalid/'));
+
+test('only the bare outcome route selects a standing Conversation', () => {
+  const bare = { kind: 'workspace', id: 'harbor' };
+  const legacy = { ...bare, legacy: '1' };
+  assert.deepEqual(parse('?workspace=harbor'), bare);
+  assert.deepEqual(parse('?workspace=harbor&legacy=1'), legacy);
+  assert.equal(routeHref(legacy), '?workspace=harbor&legacy=1');
+  assert.notEqual(routeKey(bare), routeKey(legacy));
+  assert.equal(isBareOutcome(bare), true);
+  for (const search of ['?workspace=harbor&legacy=1', '?workspace=harbor&person=a', '?workspace=harbor&page=notes',
+    '?workspace=harbor&page=notes&revision=3', '?workspace=harbor&tool=help',
+    '?workspace=harbor&opening=sample&opening_topic=pier', '?workspace=harbor#act=onboarding',
+    '?workspace=harbor#act=outcome-rename', '?conversation=harbor', '?topic=harbor']) {
+    const route = parse(search);
+    assert.equal(isBareOutcome(route), false, search);
+    assert.deepEqual(parse(routeHref(route)), route);
+  }
+});
+
+test('the legacy switch accepts just one value and cannot mask other destinations', () => {
+  for (const suffix of ['0', '', 'yes', '1&legacy=1', '1&page=p', '1&person=x', '1&tool=y', '1#act=onboarding'])
+    assert.throws(() => parse('?workspace=harbor&legacy=' + suffix), suffix);
+  for (const extra of [{ person: 'x' }, { page: 'notes' }, { act: 'outcome-rename' }, { legacy: 1 }, { legacy: '2' }])
+    assert.throws(() => routeKey({ kind: 'workspace', id: 'harbor', legacy: '1', ...extra }));
+});
+
+test('only a confirmed active outcome with a Conversation resolves to a topic', () => {
+  const workspace = { id: 'w', conversation_id: 't', end: null };
+  assert.equal(outcomeConversationId(workspace, 'w'), 't');
+  for (const state of ['completed', 'archived'])
+    assert.equal(outcomeConversationId({ ...workspace, end: { state } }, 'w'), null);
+  assert.equal(outcomeConversationId({ ...workspace, conversation_id: null }, 'w'), null);
+  assert.throws(() => outcomeConversationId(workspace, 'other'));
+  assert.throws(() => outcomeConversationId({ ...workspace, conversation_id: [] }, 'w'));
+});
+
+test('the header alone offers the legacy page last, and a stale menu cannot navigate', async () => {
+  const { list } = renderer799(), doc = list.ownerDocument, opened = [];
+  doc.addEventListener = () => {};
+  const workspace = { id: 'w', title: 'Harbor', owner_id: 'reader' };
+  const handles = { bootstrap: { actor: 'reader', instance_id: 'i' },
+    view: async () => ({ instance_id: 'i', workspace }) };
+  const outline = { doc, list, handles, outcomes: new Map(), open: (...args) => opened.push(args) };
+  let menu;
+  const menus = new OutlineMenus(outline, { show: options => { menu = options; return { close() {} }; } });
+  const row = doc.createElement('button');
+  row.dataset.workspaceId = 'w';
+  list.append(row);
+  await menus.open(row);
+  assert.ok(menu.items.some(item => item.key === 'copy'));
+  assert.ok(!menu.items.some(item => item.key === 'legacy-outcome'));
+  row.id = 'outcome-menu';
+  await menus.open(row);
+  assert.equal(menu.sheet, true);
+  const { act, ...last } = menu.items.at(-1);
+  assert.deepEqual(last, { key: 'legacy-outcome', label: 'Legacy outcome page ›', separator: true, glyph: 'openpage' });
+  act();
+  assert.deepEqual(opened, [[{ kind: 'workspace', id: 'w', legacy: '1' }, 'Harbor']]);
+  outline.handles = null;
+  act();
+  assert.equal(opened.length, 1);
+});

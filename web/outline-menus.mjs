@@ -378,6 +378,10 @@ export class OutlineMenus {
         items = outcomeMenuItems(answer.workspace, { actor: handles.bootstrap.actor, dimmed: outline.dimming?.dimmed(row),
           following: outline.following,
           act: (key, revision) => this.perform(handles, () => this.outcomeAction(answer.workspace, key, row, handles, revision)) });
+        if (row.id === 'outcome-menu') {
+          items.push({ key: 'legacy-outcome', label: 'Legacy outcome page ›', glyph: 'openpage', separator: true,
+            act: () => current() && outline.open({ kind: 'workspace', id: workspaceId, legacy: '1' }, answer.workspace.title) });
+        }
       } else if (topicId) {
         const cached = outline.loadedTopic?.(row);
         if (cached?.id === topicId && cached.kind !== 'conversation') {
@@ -414,7 +418,7 @@ export class OutlineMenus {
         items = handles.dossierMenu(item, row, (key, label) => this.perform(handles, () => this.dossierAction(item, key, label, row, handles)), words => this.notice(words));
       }
       if (!current()) return;
-      withRailActions(items);
+      if (row.id !== 'outcome-menu') withRailActions(items);
       if (provisional) provisional.settle(items);
       else if (items.length) this.menu = show(items);
     } catch (error) {

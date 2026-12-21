@@ -1202,6 +1202,9 @@ export class OutlineRail {
     const route = this.handles?.route;
     if (route?.kind === 'topic') return this.currentTopicIn(outcome.id)?.kind === 'conversation' ||
       route.id === this.conversationTopicId(outcome);
+    // On the legacy page the name still links to Conversation. Only a
+    // second press on the destination itself should fold the tree.
+    if (route?.kind === 'workspace' && route.legacy && this.conversationTopicId(outcome)) return false;
     return (route?.kind === 'workspace' || route?.kind === 'conversation') && route.id === outcome.id;
   }
   paintConversation(outcome) {
