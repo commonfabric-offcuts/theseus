@@ -83,12 +83,18 @@ async function exercise(origin, width, look, colorScheme) {
     await disclosure.evaluate(el => {
       const create = document.querySelector('.topic-roster-create').closest('.topic-pin-line');
       window.rosterGlides = [];
+      let prior;
+      el.addEventListener('click', () => { prior = create.getBoundingClientRect(); }, { capture: true });
       new MutationObserver(() => {
+        if (!prior) return;
+        const visible = create.getBoundingClientRect();
         const moves = create.getAnimations().map(a => ({
           ms: a.effect.getTiming().duration, ease: a.effect.getTiming().easing,
           first: a.effect.getKeyframes()[0].transform,
         }));
-        window.rosterGlides.push({ moves, expanded: el.getAttribute('aria-expanded') });
+        window.rosterGlides.push({ moves, expanded: el.getAttribute('aria-expanded'),
+          jump: Math.hypot(visible.x - prior.x, visible.y - prior.y) });
+        prior = null;
       }).observe(el, { attributeFilter: ['aria-expanded'] });
     });
     await disclosure.press('Enter');
@@ -99,6 +105,7 @@ async function exercise(origin, width, look, colorScheme) {
     result.glides = await page.evaluate(() => window.rosterGlides.filter(row => row.moves.length));
     assert.ok(result.glides.some(row => row.expanded === 'true' && row.moves.some(m => m.ms === 300 && m.first?.includes('translate'))));
     assert.ok(result.glides.some(row => row.expanded === 'false' && row.moves.some(m => m.ms === 300 && m.first?.includes('translate'))));
+    assert.ok(result.glides.every(row => row.jump < 2), JSON.stringify(result.glides));
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await disclosure.press('Enter');
     await other.locator('[data-outside]:not([data-departing])').nth(20).waitFor();
@@ -138,8 +145,10 @@ async function exercise(origin, width, look, colorScheme) {
       await team.getByRole('button', { name: 'Add person…', exact: true }).waitFor();
       await press(team.getByRole('button', { name: 'Add person…', exact: true }));
       await page.locator('#topic-add-people:visible').waitFor();
-      await page.keyboard.press('Escape');
+      await press(page.locator('#topic-add-people').getByRole('button', { name: 'Someone else? All agents ›' }));
       await page.locator('#topic-add-people:visible').waitFor({ state: 'hidden' });
+      const openedFromPicker = other.getByRole('button', { expanded: true });
+      await openedFromPicker.and(page.locator(':focus')).waitFor();
       await labelOf('agent-a').press('Enter');
       await page.locator('.team-card-arrival[data-team-actor=agent-a]:focus').waitFor();
       await tile('agent-a').getByRole('button', { name: 'Write to Builder…' }).press('Enter');
