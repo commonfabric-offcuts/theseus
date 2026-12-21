@@ -65,31 +65,34 @@ test('1337 another hosted Reply, Search, composition and other dialogs retain ow
 });
 
 test('1337 Conversation waits for the empty successor and leaves later edits or openings alone', async () => {
-  for (const after of ['unchanged', 'reopen', 'type', 'failed save', 'button']) {
+  for (const after of ['unchanged', 'reopen', 'type', 'failed save', 'button', 'away']) {
     const { pencil } = fixture('conversation');
     const editor = {
       context: { kind: 'reply' }, draft: { body: 'Question' }, clientCycleId: 'one', localVersion: 0,
       edit(change) { Object.assign(this.draft, change); ++this.localVersion; },
     };
-    const closed = [];
+    const closed = [], opened = [];
     const opening = pencil.opening;
     const keepDraft = async () => {
       assert.equal(editor.draft.body, '');
       assert.equal(closed.length, 0);
+      if (after === 'away') pencil.admits = () => false;
       if (after === 'reopen') pencil.opening = Symbol();
       if (after === 'type') editor.edit({ body: 'Second question' });
       return after !== 'failed save';
     };
     Object.assign(pencil, {
-      callbacks: { conversation: { ownsDraft: () => true, keepDraft } },
-      conversation: { send: async () => ({ message_id: 'posted' }), holdsDraft: d => d.body === 'Question', remember() {} },
+      callbacks: { conversation: { ownsDraft: () => true, keepDraft, open: (target, direct) => opened.push({ target, direct }) } },
+      conversation: { send: async () => ({ topic: { id: 'room' }, message_id: 'posted' }), holdsDraft: d => d.body === 'Question', remember() {} },
       bar: { fold() {} }, paintStatus() {}, drawEditor() {}, destinationMode: () => true,
       notice(error) { throw error; },
     });
     pencil.sheet.close = () => { closed.push(pencil.opening); pencil.sheet.open = false; };
     const options = after === 'button' ? undefined : { pencilCurrent: () => pencil.opening === opening };
     await InlineComposer.prototype.sendToConversation.call(pencil, {}, editor, options);
-    assert.deepEqual(closed, after === 'unchanged' ? [opening] : [], after);
+    const direct = ['button', 'unchanged'].includes(after);
+    assert.deepEqual(closed, direct ? [opening] : [], after);
+    assert.deepEqual(opened, [{ target: { kind: 'topic', id: 'room', message: 'posted', land: 'dossier' }, direct }], after);
     assert.equal(editor.draft.body, after === 'type' ? 'Second question' : '');
   }
 });

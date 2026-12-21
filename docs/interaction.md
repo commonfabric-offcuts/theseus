@@ -525,8 +525,10 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   and searches across outcomes. Command-Return opens the selected search
   result in a new tab. A screen reader
   announces the selected mode when it changes.
-  Conversation keeps the writing until Theseus confirms the post. The sheet then
-  offers Open in Conversation and New question.
+  Conversation keeps the writing until Theseus confirms the post. Send and
+  Command-Return close the sheet and open the new dossier. Back returns to
+  the starting page. If you’ve moved on before confirmation, use Open in the
+  “Sent to Conversation” notice to visit the dossier when you’re ready.
   The shortcuts use physical KeyD, KeyN, KeyS, KeyC and KeyM with Alt. The Mac's dead key,
   ∂, ß, ç and µ stay out of the pencil's text even when a guard holds the mode change.
   These keys type as usual in editors outside the pencil.

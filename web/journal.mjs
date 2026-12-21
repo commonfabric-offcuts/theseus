@@ -161,7 +161,7 @@ export class RecoveryJournal {
   close() { return this.backend.close?.(); }
 }
 
-export async function openJournal({ instanceId, actor, person = false, win = globalThis, timing = null } = {}) {
+export async function openJournal({ instanceId, actor, person = false, win = globalThis, timing = null, listen } = {}) {
   if (!instanceId || !actor) throw Error('Recovery needs the confirmed instance and actor.');
   if (!navigator.locks?.request) throw Error('Recovery ownership is unavailable in this browser. Keep this page open.');
   const scope = JSON.stringify([instanceId, actor]);
@@ -240,6 +240,7 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
   // was granted. A write transaction made before close fails at its next
   // callback (see transact), so no write relies on a lock after close.
   const release = () => {
+    if (listen) win.removeEventListener?.('pagehide', close);
     closed = true;
     for (const end of held.values()) end();
     for (const lease of leases.values()) lease.release?.();
@@ -250,7 +251,14 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
   // a page in the back/forward cache is not open to write, and another tab's
   // free() must not read its writer as held (item 67). Such a page reloads
   // when it is shown again (app.mjs), so nothing needs the locks back.
-  win.addEventListener?.('pagehide', () => { database?.close(); release(); });
+  const close = () => { database?.close(); release(); };
+  // A pencil can still be reconciling a confirmed post when its page
+  // retires in place. Its host closes this journal after that write, while
+  // the document's actual pagehide must still release the locks immediately.
+  if (listen) listen(win, 'pagehide', close);
+  else {
+    win.addEventListener?.('pagehide', () => { database?.close(); release(); });
+  }
   const lockDone = timingCall(timing, 'span', 'journal_lock');
   try {
     if (returning && !await lock(writerId)) writerId = crypto.randomUUID();
@@ -636,7 +644,7 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
       }));
       });
     },
-    close: () => { database.close(); release(); },
+    close,
   }, writerId);
   journal.previousWriter = previousWriter;
   // A reload continues this tab's interrupted send only. The tab hint is

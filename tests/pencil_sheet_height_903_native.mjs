@@ -77,14 +77,14 @@ try {
       await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
       run.served = await verifyPencilBuild(page, build);
-      const open = page.locator('#new-message');
+      const open = () => page.keyboard.press('Alt+d');
       const sheet = page.locator('#new-message-sheet');
       const editor = sheet.locator('#inline-writing-body');
       const tab = name => sheet.getByRole('tab', { name, exact: true });
       const press = locator => width === 390 ? locator.tap() : locator.click();
       const draft = 'Keep this draft through the mode switches.';
 
-      await press(open);
+      await open();
       await editor.fill(draft);
       const first = await bounds(sheet, sheet);
       const fieldFirst = await bounds(editor, sheet);
@@ -105,7 +105,7 @@ try {
         if (cycle === 0) await page.screenshot({ path: `${out}/dossier-${width}-${theme}.png` });
       }
       await press(sheet.locator('#new-message-close'));
-      await press(open);
+      await open();
       same(first, await bounds(sheet, sheet), 'fresh Dossier opening');
       assert.equal(await editor.inputValue(), draft);
 
@@ -113,11 +113,9 @@ try {
       const note = await bounds(sheet, sheet);
       await press(tab('Conversation'));
       await editor.fill('A question from the isolated height test.');
-      await press(sheet.getByRole('button', { name: 'Send', exact: true }));
-      await sheet.locator('#inline-sheet-dossier [data-dossier-cards] article').first().waitFor();
       const conversation = await bounds(sheet, sheet);
-      assert.ok(conversation.height > note.height, 'the Conversation thread can grow the sheet');
-      assert.ok(Math.abs(conversation.bottom - note.bottom) <= 1, 'the thread keeps the same bottom edge');
+      assert.ok(conversation.height >= note.height - 1, 'Conversation keeps the held room');
+      assert.ok(Math.abs(conversation.bottom - note.bottom) <= 1, 'the editor keeps the same bottom edge');
       await press(tab('Note'));
       same(conversation, await bounds(sheet, sheet), 'Conversation → Note');
       await page.screenshot({ path: `${out}/note-${width}-${theme}.png` });

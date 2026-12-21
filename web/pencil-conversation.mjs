@@ -3,6 +3,10 @@ import { sent } from './quick-create.mjs';
 import { routeHref } from './topic-navigation.mjs';
 import { same } from './cleanup.mjs';
 
+// A fast Back can return to the source before the old page has cleared
+// its writing. Only that same actor's source editor waits for the save.
+const departing = new Map();
+
 const AGAIN = ' Choose Send to try the same post again.';
 const sourceWriting = ({ body, attachments, quotes, addressees, intent, whisper, pencil_destination, mention_exclusions }) =>
   ({ body, attachments, quotes, addressees, intent: intent ?? null, whisper: whisper ?? null,
@@ -14,9 +18,28 @@ export class PencilConversation {
     this.key = JSON.stringify(['pencil-conversation', bootstrap.instance_id, bootstrap.actor, sourceTopicId]);
     this.selectedKey = this.key + '.selected';
     this.destination = null;
-    this.result = null;
     this.words = '';
     this.loading = this.sending = this.checking = false;
+    this.settling = departing.get(this.key);
+    if (!this.settling) this.restore();
+  }
+
+  finishOnDeparture(post, close) {
+    // A returning page may already have prefetched the old editor. Keep the
+    // barrier until the source opens, even if the post finishes first.
+    departing.set(this.key, post.then(close, close));
+  }
+
+  async settleEarlier(current) {
+    const earlier = this.settling;
+    await earlier;
+    if (!current()) return;
+    if (departing.get(this.key) === earlier) departing.delete(this.key);
+    this.restore();
+  }
+
+  restore() {
+    this.settling = null;
     try {
       this.pending = this.savedPost();
     } catch {
@@ -64,7 +87,7 @@ export class PencilConversation {
   }
 
   async load() {
-    if (this.loading || this.sending || this.result) return;
+    if (this.loading || this.sending) return;
     this.loading = true;
     this.words = '';
     this.changed();
@@ -95,19 +118,13 @@ export class PencilConversation {
   published(answer, pending, { keepForRecovery = false } = {}) {
     const { id: topicId } = answer.topic, { message_id: rootId } = answer;
     const href = routeHref({ kind: 'topic', id: topicId, message: rootId, land: 'dossier' });
-    // A route belongs to one message. Only the Conversation tab hosts
-    // a dossier in place of the editor until the next question.
-    if (pending.target) {
-      if (!keepForRecovery) this.remember(null);
-      return { target: pending.target, href };
-    }
-    this.result = { topicId, rootId, href };
-    this.words = 'Sent';
+    if (!keepForRecovery) this.remember(null);
+    return { target: pending.target, href };
   }
 
   async checkSelected(current, settle) {
     const pending = this.pending;
-    if (!pending?.target || this.sending || this.result || this.checking) return;
+    if (!pending?.target || this.sending || this.checking) return;
     this.checking = true;
     this.changed();
     try {
@@ -127,7 +144,7 @@ export class PencilConversation {
   }
 
   async send(draft, { target = this.pending?.target, addressing = {}, historyScope = null } = {}) {
-    if (this.sending || this.checking || this.result || !target && (this.loading || !this.destination && !this.pending)) return null;
+    if (this.sending || this.checking || !target && (this.loading || !this.destination && !this.pending)) return null;
     this.sending = true;
     this.words = 'Sending…';
     this.changed();
@@ -162,7 +179,6 @@ export class PencilConversation {
         uncertain = true;
         throw Error('The posted message could not be confirmed.' + AGAIN);
       }
-      if (!dispatched.target) this.published(answer, dispatched);
       return answer;
     } catch (error) {
       if (!uncertain && dispatched && this.pending === dispatched) this.remember(null);
@@ -170,15 +186,9 @@ export class PencilConversation {
         throw Error('This destination is unavailable. Your draft is kept.', { cause: error });
       throw error;
     } finally {
-      if (!this.result) this.words = '';
+      this.words = '';
       this.sending = false;
       this.changed();
     }
-  }
-
-  newQuestion() {
-    this.result = null;
-    this.words = '';
-    return this.load();
   }
 }

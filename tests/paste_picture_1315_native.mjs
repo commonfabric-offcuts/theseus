@@ -4,17 +4,18 @@ import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Api } from '../web/api.mjs';
+import { watchPencilLanding } from './fixtures/pencil_landing.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium', filter = ''] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
 const { [engine]: driver } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
-const build = pencilBuild(['inline-composer.mjs', 'cover-ask.mjs', 'sheet-dossier-reply.mjs',
+const build = pencilBuild(['inline-composer.mjs', 'cover-ask.mjs',
   'pencil-conversation.mjs', 'writing-helpers.mjs']);
 const browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 const surfaces = ['dossier', 'reply', 'conversation', 'destination', 'outcome', 'inline',
-  'for-you', 'agent', 'agent-ask', 'pop-out', 'cover', 'posted'];
+  'for-you', 'agent', 'agent-ask', 'pop-out', 'cover'];
 const teamPage = name => ['agent', 'agent-ask', 'for-you'].includes(name);
 const committed = answer => {
   assert.equal(answer.status, 'committed', JSON.stringify(answer.error));
@@ -52,7 +53,7 @@ async function open(page, control, name, destinationGate) {
     v: 1, instance_id, operation_id: randomUUID(), kind, target, args,
     expected: { authority: { authority_id, authority_epoch }, ...expected },
   }));
-  if (['conversation', 'outcome', 'posted'].includes(name) || destinationGate) {
+  if (['conversation', 'outcome'].includes(name) || destinationGate) {
     const target = { workspace_id: 'w1' };
     const { workspace } = await api.view('workspace', target);
     const member = await command('workspace.member_set', target, { actor_id: agent, present: true }, { workspace_revision: workspace.version });
@@ -98,15 +99,10 @@ async function open(page, control, name, destinationGate) {
     await page.locator('#new-message').click();
     return page.locator('#new-message-sheet[open] #inline-center-dossier-reply').locator(replyField);
   }
-  if (['conversation', 'outcome', 'posted'].includes(name) || destinationGate) await page.keyboard.press('Alt+c');
+  if (['conversation', 'outcome'].includes(name) || destinationGate) await page.keyboard.press('Alt+c');
   else await page.locator('#new-message').click();
   const field = page.locator('#new-message-sheet[open] #inline-writing-body');
   if (destinationGate) await page.getByText('Reading Conversation…', { exact: true }).waitFor();
-  if (name === 'posted') {
-    await field.fill('What is the forecast?');
-    await page.locator('#inline-send:enabled').click();
-    return page.locator('.sheet-dossier-reply textarea');
-  }
   if (name === 'destination') {
     await field.fill('#trellis');
     await field.press('End');
@@ -131,8 +127,8 @@ async function paste(field) {
   }), 'the editor accepted the picture paste');
 }
 
-async function check(name, held, { reopen = false, slow = false } = {}) {
-  const label = name + (slow ? '-slow-' : '-') + (reopen ? 'reopen' : held ? 'uploading' : 'ready');
+async function check(name, held, { slow = false } = {}) {
+  const label = name + (slow ? '-slow-' : '-') + (held ? 'uploading' : 'ready');
   const child = spawn('/usr/bin/python3', teamPage(name) ? ['-IB', 'tests/fixtures/team_page.py', '--long-agent']
     : ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
   const { control, exit } = fixtureControl(child);
@@ -168,31 +164,24 @@ async function check(name, held, { reopen = false, slow = false } = {}) {
       ['message.send', 'message.post'].includes(response.request().postDataJSON().kind)).catch(() => null);
     const lookup = slow && name === 'destination' && page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/view' && response.request().postDataJSON().name === 'conversation');
+    const landed = ['conversation', 'outcome'].includes(name) && watchPencilLanding(page);
     await page.keyboard.press('Meta+Enter');
     resolveDestination();
     if (lookup) await (await lookup).finished();
     if (held) {
       assert.equal(sends().length, 0, 'no premature send');
-      if (reopen) {
-        const sheet = page.locator('#new-message-sheet[open]');
-        await page.keyboard.press('Escape');
-        await sheet.waitFor({ state: 'hidden' });
-        await page.keyboard.press('Alt+c');
-        await field.waitFor();
-      }
       release();
     }
     const media = committed(await (await published).json());
-    if (reopen) {
-      await page.locator('.sheet-dossier-reply .image-choice').filter({ hasText: /station.png · Ready/ }).waitFor();
-      await page.locator('.sheet-dossier-reply button[type=submit]:enabled').waitFor();
-      assert.equal(sends().length, 0, 'closing cancelled the queued send and kept the picture');
-      await field.press('Meta+Enter');
-    }
     const response = await sent;
     assert.ok(response, 'single Cmd-Return did not send');
     const receipt = committed(await response.json());
     assert.ok(receipt.message_id);
+    if (landed) {
+      const { id, root } = await landed();
+      assert.equal(id, receipt.message_id);
+      await root.locator('.card-image img').first().waitFor();
+    }
     await page.screenshot({ path: out + '/' + engine + '-' + label + '.png', animations: 'disabled' });
     assert.equal(sends().length, 1);
     assert.ok(media.media_id);
@@ -242,7 +231,6 @@ async function check(name, held, { reopen = false, slow = false } = {}) {
 try {
   for (const held of [true, false]) for (const name of surfaces)
     if ((name + '-' + (held ? 'uploading' : 'ready')).match(filter)) await check(name, held);
-  if ('posted-reopen'.match(filter)) await check('posted', true, { reopen: true });
   if ('destination-slow-uploading'.match(filter)) await check('destination', true, { slow: true });
   for (const held of [true, false])
     if (('conversation-slow-' + (held ? 'uploading' : 'ready')).match(filter))

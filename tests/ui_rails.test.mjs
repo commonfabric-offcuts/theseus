@@ -164,6 +164,74 @@ function shellAt(href, { guard = () => true, build = null, served = undefined } 
   return { shell, win, h, moves, page, goTo, moving, started, up };
 }
 
+test('1520 a late receipt waits for the next ready page or a refused Back, once', async () => {
+  const { shell, moving, started } = shellAt('?topic=t1');
+  const shown = [];
+  const show = () => shown.push(shell.page);
+  moving();
+  shell.afterNavigation(show);
+  started();
+  shell.ready({}, { deferNavigation: true });
+  assert.deepEqual(shown, []);
+  shell.finishReady(shell.page);
+  shell.finishReady(shell.page);
+  assert.deepEqual(shown, [shell.page]);
+
+  shell.places.push('?topic=t2');
+  const back = shell.places.popped({ aimPlace: 0 });
+  shell.moving = true;
+  shell.afterNavigation(show);
+  shell.stay({ popped: back });
+  assert.equal(shown.length, 1, 'wait for the browser to restore the refused address');
+  await shell.popstate({ state: { aimPlace: 1 } });
+  assert.deepEqual(shown, [shell.page, shell.page]);
+});
+
+test('1520 a late receipt waits for the current link guard to save writing before a move', async () => {
+  const { shell, moving, started, up } = shellAt('?topic=t1');
+  const stale = Promise.withResolvers(), saving = Promise.withResolvers();
+  shell.trackNavigation(stale.promise);
+  shell.trackNavigation(saving.promise);
+  const seen = [];
+  shell.afterNavigation(() => seen.push(shell.page));
+  stale.resolve(false);
+  await stale.promise;
+  assert.deepEqual(seen, []);
+  moving();
+  saving.resolve(true);
+  await saving.promise;
+  assert.deepEqual(seen, []);
+  started();
+  await up();
+  assert.deepEqual(seen, [shell.page]);
+});
+
+test('1520 a receipt neither replaces a queued choice nor crosses an account change', async () => {
+  const { shell, moving, started, up } = shellAt('?topic=t1');
+  const seen = [];
+  moving();
+  const choice = shell.open({ kind: 'topic', id: 't3' }, 'Third');
+  shell.afterNavigation(() => seen.push(shell.page));
+  started();
+  const guard = Promise.withResolvers();
+  shell.page.open = async target => {
+    assert.equal(target.id, 't3');
+    return guard.promise;
+  };
+  await up();
+  assert.deepEqual(seen, []);
+  guard.resolve(false);
+  assert.equal(await choice, false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(seen, [shell.page]);
+  moving();
+  shell.afterNavigation(() => seen.push(shell.page));
+  shell.pausePeopleMoves();
+  started();
+  await up();
+  assert.equal(seen.length, 1);
+});
+
 test('901 a link between supported places moves in place with a new entry; other routes load', () => {
   const { shell, h, moves } = shellAt('?topic=t1');
   assert.equal(shell.go({ kind: 'topic', id: 't2' }), true);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { Api } from '../web/api.mjs';
+import { watchPencilLanding } from './fixtures/pencil_landing.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, widthText = '1280', colorScheme = 'light'] = process.argv.slice(2);
@@ -101,9 +102,11 @@ try {
   const ready = async () => {
     await page.locator('body[data-ready=true]').waitFor();
   };
-  const pencil = () => page.getByRole('button', { name: 'New message', exact: true }).click();
+  const pencil = () => page.keyboard.press('Alt+d');
+  // The desktop resize grip overlaps the middle of the docked button.
+  const openPlus = plus => phone ? plus.tap() : plus.press('Space');
   const choose = async (scope, plus) => {
-    await press(plus);
+    await openPlus(plus);
     const add = scope.getByRole('button', { name: 'Add file', exact: true });
     await add.waitFor();
     const box = await add.boundingBox();
@@ -148,7 +151,7 @@ try {
   const exercise = async ({ scope, plus, field, label }) => {
     await field.fill(`Writing in the ${label} with attachments.`);
     if (!phone) {
-      await press(plus);
+      await openPlus(plus);
       const paste = scope.getByRole('button', { name: 'Paste image', exact: true });
       await paste.waitFor();
       await scope.getByRole('button', { name: 'Add file', exact: true }).waitFor();
@@ -295,16 +298,17 @@ try {
   await pencil();
   await press(sheet.getByRole('tab', { name: 'Conversation', exact: true }));
   await pencilField.fill('Can you review the harbor attachments?');
+  const landed = watchPencilLanding(page);
   await press(pencilScope.locator('#inline-send'));
-  const dossier = sheet.getByRole('region', { name: 'Posted dossier' });
-  const reply = dossier.getByRole('textbox', { name: 'Reply', exact: true });
-  await reply.waitFor();
-  await exercise({ scope: dossier, plus: dossier.getByRole('button', { name: 'Add to this message', exact: true }), field: reply, label: 'Dossier' });
-  await press(dossier.getByRole('button', { name: 'Send reply', exact: true }));
-  const sheetFile = await openZip(dossier.getByRole('button', { name: `Open ${zipName} in a new tab`, exact: true }));
-  await press(sheet.locator('#new-message-close'));
-  await verifyRetired(sheetFile);
-  checks.push('SheetDossier reply downloads the original ZIP and releases its link when the sheet closes');
+  const { id, reply } = await landed();
+  const dossier = page.locator('#reply-' + id + '-composer');
+  await exercise({ scope: dossier, plus: dossier.locator('.plus-button'), field: reply, label: 'Dossier' });
+  await press(dossier.locator('.compose-send'));
+  const postedFile = await openZip(page.locator('#messages').getByRole('button', { name: `Open ${zipName} in a new tab`, exact: true }));
+  await page.goBack();
+  await page.waitForURL(url => url.searchParams.get('workspace') === 'w1');
+  await verifyRetired(postedFile);
+  checks.push('Conversation dossier reply downloads the original ZIP and releases its link on Back');
   assert.deepEqual(pageErrors, []);
 } catch (error) {
   if (page) checks.push(await page.locator('#inline-composer').evaluate(node => ({

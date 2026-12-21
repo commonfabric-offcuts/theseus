@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Api } from '../web/api.mjs';
+import { watchPencilLanding } from './fixtures/pencil_landing.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
@@ -94,7 +95,6 @@ async function check({ width, look, place, id, narrow }, { origin, api }) {
     assert.equal(await sheet.count(), Number(place === 'sheet'));
     assert.equal(await root.getAttribute('data-conversation-sent'), null);
     assert.equal(await chip.isVisible(), false);
-    assert.equal(await get('conversation-new').isVisible(), false);
     assert.equal(await get('review-versions').isVisible(), false);
     assert.ok(await get('plus-button').isVisible() && await get('plus-button').isEnabled() && await send.isVisible());
     assert.match(await get('who-chip').textContent(), /Everyone here/);
@@ -166,6 +166,8 @@ async function check({ width, look, place, id, narrow }, { origin, api }) {
     assert.ok(await send.isEnabled());
     const second = 'The east quay is clear.';
     await address(second);
+    await root.locator('#inline-send:enabled').waitFor();
+    await root.locator('#inline-save-state[data-save="saved"]').waitFor({ state: 'attached' });
     await field.press('Meta+Enter');
     state.second = await verifyPost(second);
     assert.notEqual(first, state.second);
@@ -182,13 +184,13 @@ async function check({ width, look, place, id, narrow }, { origin, api }) {
       assert.equal(await field.inputValue(), '');
       await activate(get('kind-conversation'));
       await field.fill('Where is the next inspection?');
+      const landed = watchPencilLanding(page);
       await activate(send);
-      await get('conversation-new').waitFor();
-      assert.equal(await get('conversation-new').textContent(), 'New question');
-      assert.equal(await get('conversation-status').textContent(), 'Sent');
-      await get('conversation-open').waitFor();
-      await activate(get('conversation-new'));
-      await root.locator('#inline-writing-body:focus:not([readonly])').waitFor();
+      const { route, root: question } = await landed();
+      assert.equal(route.searchParams.get('topic'), posts[2]);
+      assert.match(await question.innerText(), /Where is the next inspection/);
+      assert.equal(posts.length, 3);
+      assert.notEqual(posts[2], target);
     } else if (look === 'paper') {
       if (!touch) {
         for (const key of ['Shift', 'Meta', 'Control', 'Alt', 'ArrowLeft']) await page.keyboard.press(key);

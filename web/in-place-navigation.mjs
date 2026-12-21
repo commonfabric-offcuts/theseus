@@ -218,6 +218,7 @@ export class Shell {
     this.tagReader = null; this.tagPicks = new Map();
     // What was asked while no run was up to take it (a back, a forward, a
     // place chosen): the run on its way takes it up as soon as it is up.
+    this.afterMoves = []; this.pendingMove = null;
     this.owed = null; this.checkingBuild = false; this.begun = null; this.placeOfRun = 0; this.up = null;
     this.confirmedBuild = build;
     this.queuedBeforeReady = false;
@@ -561,6 +562,7 @@ export class Shell {
   pausePeopleMoves() {
     this.outline?.clearSnapshot?.();
     this.peopleMoveEpoch++;
+    this.afterMoves.length = 0; this.pendingMove = null;
     this.confirming?.abort();
     this.dropOpening();
     const owed = this.owed;
@@ -826,7 +828,8 @@ export class Shell {
     return true;
   }
   // The move in place, on this document's own build.
-  proceed({ target, popped, landing, writing, timing }, cached) {
+  proceed({ target, popped, landing, writing, timing, noteOpening }, cached) {
+    this.conversationPost = noteOpening?.conversationPost;
     this.enteringTiming = timing;
     if (!popped) this.places.push(routeHref(target));
     this.landing = landing; this.writing = writing;
@@ -872,11 +875,12 @@ export class Shell {
   // A place chosen from what the shell keeps (the outline, the right rail):
   // through the page's own guard, as a link on the page goes. Chosen while a
   // run is on its way, it waits for that run; with no feed page, it loads.
-  open(target, title) {
+  open(target, title, options) {
     if (this.peopleFenced) return Promise.resolve(false);
     if (this.page && this.handles && !this.moving && !this.restoringHistory && !this.deferredNavigation)
-      return Promise.resolve(this.page.open(target, title));
+      return Promise.resolve(this.page.open(target, title, options));
     if (!this.between) { this.leave(routeHref(target)); return Promise.resolve(false); }
+    if (options) return new Promise(resolve => this.owe({ open: target, title, options, resolve }));
     return new Promise(resolve => this.owe({ open: target, title, resolve }));
   }
   // The run's guard on leaving: while holds() is true (writing not yet
@@ -936,20 +940,44 @@ export class Shell {
       this.reconnectingTo(ask);
     }
   }
+  // A foreground link may still be saving writing before go() begins.
+  // Only the latest choice can move the page, including a queued choice.
+  trackNavigation(pending) {
+    this.pendingMove = pending;
+    const finish = () => {
+      if (this.pendingMove !== pending) return;
+      this.pendingMove = null;
+      this.finishMoves();
+    };
+    pending.then(finish, finish);
+  }
+  // A receipt belongs on the page that survives the move. It must neither
+  // replace a queued navigation nor mount on a body about to be restored.
+  afterNavigation(show) {
+    if (this.peopleFenced) return;
+    this.afterMoves.push(show);
+    this.finishMoves();
+  }
+  finishMoves() {
+    if (!this.afterMoves.length || this.between || this.popping || this.owed || this.pendingMove) return;
+    const waiting = this.afterMoves.splice(0);
+    if (!this.peopleFenced) for (const show of waiting) show();
+  }
   // Wait for the browser's own history correction before taking the queue.
   settleOwed() {
     const owed = this.owed;
-    if (!owed || this.restoringHistory || this.deferredNavigation) return;
+    if (!owed) { this.finishMoves(); return; }
+    if (this.restoringHistory || this.deferredNavigation) return;
     this.places?.restore(owed.index ?? this.placeOfRun);
     if (this.restoringHistory) return;
     this.owed = null;
-    Promise.resolve().then(() => this.settle(owed));
+    this.trackNavigation(Promise.resolve().then(() => this.settle(owed)));
   }
   // The run is up: what was asked meanwhile is done now, through its guard.
   async settle(owed) {
     if (this.peopleFenced) { owed.resolve?.(false); return; }
     if (owed.go) { this.go(owed.go, owed.still, owed.title, owed.started, owed.noteOpening); return; }
-    if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
+    if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title, owed.options)); return; }
     if (owed.topicView) {
       const { route, ...options } = owed.topicView;
       this.rememberTopicView(route, options);
@@ -987,6 +1015,7 @@ export class Shell {
         // The same traversal stayed here, so its address returns too.
         if (this.page === page && !this.moving && this.at !== routeKey(to)) this.refuse(said);
       }
+      this.finishMoves();
     }
   }
   // The run that was the page goes as an unload ends it; the page's parts
@@ -1014,7 +1043,10 @@ export class Shell {
     this.win.scrollTo(0, 0);
     this.cachedRun = cached;
     this.inPlaceRun = true;
-    this.load(++this.runs, cached).then(() => { this.moving = false; }, () => this.recoverLoad());
+    this.load(++this.runs, cached).then(() => {
+      this.moving = false;
+      this.finishMoves();
+    }, () => this.recoverLoad());
   }
 }
 
