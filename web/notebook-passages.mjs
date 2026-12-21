@@ -69,7 +69,9 @@ export async function notebookCitation(anchor, current, read) {
   let line = 1, start = 0, end = body.length;
   for (const br of body.matchAll(/\r\n|[\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/gu)) {
     if (line === last) { end = br.index; break; }
-    if (++line === first) start = br.index + br[0].length;
+    const next = br.index + br[0].length;
+    if (next === body.length) return null; // A terminal break adds no line to splitlines().
+    if (++line === first) start = next;
   }
   if (line !== last) return null;
   // Project the raw offsets exactly as the Text editor does. A hidden card

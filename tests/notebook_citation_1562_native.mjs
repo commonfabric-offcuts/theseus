@@ -11,7 +11,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine, flag] = process.argv.slice(2);
 const before = flag === '--before';
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['notebook-page.mjs', 'notebook-passages.mjs', 'aim.css', 'wiki-proposed.mjs', 'topic-knowledge.mjs']);
+const build = pencilBuild(['notebook-windows.mjs', 'notebook-page.mjs', 'notebook-passages.mjs', 'aim.css', 'wiki-proposed.mjs', 'topic-knowledge.mjs']);
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
   '--wiki-proposed-fixture', '--wiki-checklist-fixture']);
@@ -46,10 +46,13 @@ try {
   const revise = (item_id, item_revision, title, body) => commit('memory.revise', 'edit-' + item_id + '-' + item_revision,
     { item_id }, { title, body, attachments: [], references: [] }, { item_revision });
   await record(checklist.wiki, checklist.offer);
-  await revise(checklist.note, 2, 'Harbor project', intro + '\n\nCheck the west pier.' + end);
+  const { fact: lantern } = await api.view('knowledge_fact', { fact_id: checklist.other });
+  await commit('knowledge.place', 'notes-lantern', { fact_id: checklist.other },
+    { page_id: checklist.page, section: 'Notes', field: 'Lantern' }, { fact_revision: lantern.fact_revision });
+  await revise(checklist.note, 2, 'Harbor project', intro + '\n\nCheck the west pier.\n\nThe lantern is amber.' + end);
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.version = browser.version();
-  for (const step of ['proposal', 'moved', 'research', 'missing', 'checklist', 'deck']) {
+  for (const step of ['proposal', 'moved', 'research', 'missing', 'checklist', 'deck', 'inline', 'folded', 'removed']) {
     if (step === 'moved') {
       await record(wiki, facts.earlier);
       await revise(notebook, 1, 'Travel notes', 'Plans changed.\nNew second line.\n\n' + intro + '\n\n' + quote + end);
@@ -65,7 +68,8 @@ try {
         { rel: 'answers', target_kind: 'fact', target_id: questions.facts[0].fact_id }, { fact_revision: fact.fact_revision });
     }
     if (step === 'missing') await revise(notebook, 3, 'Travel notes', 'Revised itinerary\nVisit the east pier instead.\n\n' + intro + end);
-    for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
+    if (step === 'removed') await revise(checklist.note, 3, 'Harbor project', intro + end);
+    for (const width of step === 'folded' ? [1440] : [1440, 390]) for (const look of ['black', 'paper']) {
       const phone = width === 390, key = [engine, width, look, step].join('-');
       const reduced = step === 'moved';
       page = await browser.newPage({ viewport: { width, height: phone ? 844 : 960 },
@@ -91,14 +95,30 @@ try {
         await shot('');
       } else {
         await press(page.getByRole('tab', { name: /^Knowledge/ }));
-        const task = step === 'checklist', research = step === 'research';
+        const mounted = ['inline', 'folded', 'removed'].includes(step);
+        const task = mounted || step === 'checklist', research = step === 'research';
         await press(page.locator('.topic-wiki-choice').filter({ hasText: task ? 'Project log' : research ? 'Harbor research' : 'Rivera household' }));
         const frame = page.locator('.wiki-page-frame');
         const toggle = frame.locator('.wiki-contents-toggle');
         await frame.locator('button.wiki-search:enabled').waitFor();
         if (!research && phone && await toggle.getAttribute('aria-expanded') !== 'true') await press(toggle);
-        let citation;
-        if (step === 'proposal') {
+        let citation, sheet = page.locator('#notebook-sheet-dialog[open]');
+        if (mounted) {
+          await press(frame.getByRole('link', { name: /^Harbor project/ }));
+          await press(frame.getByRole('tab', { name: 'Notes', exact: true }));
+          sheet = frame.locator('.wiki-notes-editor');
+          await sheet.locator('.notebook-text').waitFor();
+          if (step === 'folded') {
+            await press(sheet.getByRole('button', { name: 'Pop out into a window' }));
+            sheet = page.locator('.notebook-window[data-notebook-page]');
+            await sheet.locator('.notebook-text').waitFor();
+            await press(sheet.locator('.notebook-window-saved'));
+            await page.locator('.notebook-window[data-folded="true"]').waitFor();
+          }
+          const placed = frame.locator('.wiki-notes-placed-list');
+          await press(placed.getByRole('button', { name: 'The lantern is amber.', exact: true }));
+          citation = frame.getByRole('dialog', { name: 'Fact card' }).locator('button.knowledge-source');
+        } else if (step === 'proposal') {
           await press(frame.locator('button.wiki-proposed'));
           const queue = frame.locator('.wiki-proposal-queue');
           await press(queue.getByRole('button', { name: 'All', exact: true }));
@@ -114,38 +134,53 @@ try {
           await press(frame.getByRole('button', { name: 'The earlier trip took a train.', exact: true }));
           citation = frame.getByRole('dialog', { name: 'Fact card' }).locator('button.knowledge-source');
         }
-        const sheet = page.locator('#notebook-sheet-dialog[open]');
-        const editor = sheet.locator('.notebook-text:focus');
+        const editor = sheet.locator(mounted ? '.notebook-text' : '.notebook-text:focus');
+        const missing = step === 'missing' || step === 'removed';
         const url = page.url();
         for (let attempt = 0; attempt < (['proposal', 'missing'].includes(step) ? 2 : 1); attempt++) {
           const history = !before && step !== 'proposal' && page.waitForResponse(r => r.url().endsWith('/api/view') &&
             r.request().postDataJSON().name === 'source' && r.request().postDataJSON().args.id === (task ? checklist.note : notebook));
           await press(citation);
-          await editor.waitFor();
+          await editor.waitFor({ state: before && step === 'folded' ? 'hidden' : 'visible' });
           if (history) assert.equal((await history).status(), 200);
-          if (!before && step !== 'missing') await page.waitForFunction(() => CSS.highlights.has('notebook-citation'));
+          if (!before && !missing) await page.waitForFunction(() => CSS.highlights.has('notebook-citation'));
+          if (!before && step === 'removed') await page.waitForFunction(() =>
+            document.querySelector('.wiki-notes-editor .notebook-text').getBoundingClientRect().top >= 0);
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           const evidence = await editor.evaluate(field => {
             const range = CSS.highlights.get('notebook-citation')?.values().next().value;
             const area = field.getBoundingClientRect(), rect = range?.getBoundingClientRect();
+            const host = field.closest('.notebook-sheet-page').getBoundingClientRect();
             return { top: field.scrollTop, host: field.closest('.notebook-sheet-page').scrollTop,
               text: range?.toString() ?? null, selected: getSelection().toString(),
-              inView: Boolean(rect && field.contains(range.startContainer) && rect.top >= Math.max(0, area.top) &&
-                rect.bottom <= Math.min(innerHeight, area.bottom)), editable: field.isContentEditable,
+              folded: field.closest('.notebook-window')?.dataset.folded, fieldTop: area.top,
+              pageScroll: scrollY, expanded: field.scrollHeight === field.clientHeight,
+              inView: Boolean(rect && field.contains(range.startContainer) && rect.top >= Math.max(0, area.top, host.top) &&
+                rect.bottom <= Math.min(innerHeight, area.bottom, host.bottom)), editable: field.isContentEditable,
               revised: field.value.startsWith('Revised itinerary') };
           });
           (row.attempts ??= []).push(evidence);
           assert.equal(page.url(), url);
-          assert.ok(evidence.editable);
+          if (mounted && step !== 'folded') {
+            row.cardOpen = await frame.locator('dialog.wiki-fact-card-host[open]').count() > 0;
+            row.focused = await editor.evaluate(field => field === document.activeElement);
+            if (!before) assert.ok(row.focused && !row.cardOpen);
+          }
+          // The original phone card is modal. A folded control window is hidden.
+          if (!before || !mounted || !phone && step !== 'folded') assert.ok(evidence.editable);
           assert.equal(evidence.selected, '');
-          if (before || step === 'missing') {
+          if (step === 'folded') assert.equal(evidence.folded, String(before));
+          if (before || missing) {
             assert.equal(evidence.text, null);
             // Control WebKit may reveal its own caret. Only a citation landing controls scroll.
             if (!before) assert.equal(evidence.top, 0);
             if (step === 'missing') assert.ok(evidence.revised);
+            if (!before && step === 'removed') assert.ok(evidence.fieldTop >= 0 && evidence.fieldTop < 420);
           } else {
-            assert.equal(evidence.text, task ? 'Check the west pier.' : quote.replaceAll('**', ''));
-            assert.ok(evidence.top > 0 && evidence.inView, JSON.stringify(evidence));
+            assert.equal(evidence.text, mounted ? 'The lantern is amber.' : task ? 'Check the west pier.' : quote.replaceAll('**', ''));
+            assert.ok(evidence.inView, JSON.stringify(evidence));
+            if (step === 'inline') assert.ok(evidence.expanded && evidence.pageScroll > 0);
+            else assert.ok(evidence.top > 0);
           }
           await shot(attempt ? '-repeat' : '');
           if (!attempt && step === 'missing') {

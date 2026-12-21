@@ -16294,6 +16294,13 @@ async function showNotebook(id, options) {
     const page = inline.current;
     if (page.openingLoad) await page.openingLoad;
     if (inline.current !== page || !inline.showing) return false;
+    // On phones the fact card makes the inline editor inert. Its normal
+    // close path can refuse to leave an unfinished discussion.
+    if (options.passage && !options.card) {
+      const card = options.opener?.closest('dialog.wiki-fact-card-host[open]');
+      card?.requestClose();
+      if (card?.open) return false;
+    }
     if (options.mode) page.switchView(options.mode);
     if (options.card) page.pickCardId(options.card);
     if (options.write === 'first') page.focusAfterRename();

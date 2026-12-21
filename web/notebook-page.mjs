@@ -482,11 +482,19 @@ export class NotebookPage extends DeckPage {
     const range = citationRange(field, passage, revision);
     if (!range?.getClientRects().length) {
       this.host.scrollTop = field.scrollTop = 0;
+      // Inline Notes grow with the text. Their beginning can be offscreen
+      // even when both the editor and its sheet are at scrollTop zero.
+      const { top } = field.getBoundingClientRect();
+      revealSelection(field, { selectionRect: { top, bottom: top }, margin: .2 });
       return cancel();
     }
-    // Scroll the editor itself. Let the user keep their selection and undo
-    // history, including in an already open Notebook window.
-    revealSelection(field, { scroller: field, selectionRect: range.getBoundingClientRect(), margin: .32 });
+    // The editor and its container can scroll independently. Read the range
+    // again after moving the field, without touching the user's selection.
+    if (field.scrollHeight > field.clientHeight) {
+      revealSelection(field, { onlyOffscreen: true });
+      revealSelection(field, { scroller: field, selectionRect: range.getBoundingClientRect(), margin: .32 });
+    }
+    revealSelection(field, { selectionRect: range.getBoundingClientRect(), margin: .32 });
     const lights = win.CSS?.highlights;
     if (!lights || !win.Highlight) return cancel();
     const name = 'notebook-citation', light = new win.Highlight(range);

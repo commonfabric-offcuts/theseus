@@ -4,6 +4,7 @@ import test from 'node:test';
 import * as passages from '../web/notebook-passages.mjs';
 import { detailsLine } from '../web/card-details.mjs';
 import { NotebookPage } from '../web/notebook-page.mjs';
+import { NotebookWindows } from '../web/notebook-windows.mjs';
 
 const source = { kind: 'page', ref: 'pier', revision: 3, line_start: 3, line_end: 4 };
 const saved = body => ({ source_ref: { kind: 'memory', id: 'pier', revision: 3 }, body });
@@ -80,7 +81,47 @@ test('1562 an existing Notebook receives the passage after load, explicit deck c
   await open('pier', { card: 'target', passage });
   await open('pier');
   assert.deepEqual(calls, ['focus', passage, 'target', 'focus', 'focus']);
+  const card = { open: true, requestClose() { calls.push('close'); } };
+  const opener = { closest: () => card };
+  assert.equal(await open('pier', { passage, opener }), false);
+  assert.deepEqual(calls.slice(5), ['close']);
+  card.requestClose = () => { card.open = false; calls.push('closed'); };
+  assert.equal(await open('pier', { passage, opener }), true);
+  assert.deepEqual(calls.slice(6), ['closed', 'focus', passage]);
   sheet.showing = false;
   assert.equal(await open('pier', { passage }), false);
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 9);
+});
+
+test('1562 the last break terminates the last line without adding another one', async () => {
+  for (const br of ['\n', '\r\n', '\u2028']) {
+    const body = saved('Pier' + br + 'Dock' + br);
+    const first = { ...source, line_start: 1, line_end: 2 };
+    assert.equal((await passages.notebookCitation(first, body, unused)).text, 'Pier' + br.replace('\r\n', '\n') + 'Dock');
+    assert.equal(await passages.notebookCitation({ ...first, line_end: 3 }, body, unused), null);
+  }
+});
+
+test('1562 a citation unfolds the same window before focus and waits for its refreshed text', async () => {
+  const calls = [], state = { folded: true };
+  let refreshed;
+  const entry = {
+    current: () => true, loading: Promise.resolve(true),
+    frame: { state, place: () => {
+      calls.push('place');
+      entry.refreshing = new Promise(resolve => { refreshed = resolve; });
+    } },
+    focus: () => calls.push(state.folded ? 'title' : 'editor'),
+  };
+  const windows = Object.assign(Object.create(NotebookWindows.prototype), {
+    canOpen: () => true, windows: new Map([['pier', entry]]),
+  });
+  await windows.open('pier');
+  assert.deepEqual(calls, ['title']);
+  const opening = windows.open('pier', { passage: source }).then(ok => calls.push(ok));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['title', 'place', 'editor']);
+  refreshed();
+  await opening;
+  assert.equal(calls.at(-1), true);
 });
