@@ -847,7 +847,12 @@ def _view_arguments(name, args):
         elif name in ("knowledge_page_note_facts", "knowledge_page_linked_from"):
             _identifier(cursor, "fact cursor")
         elif name == "knowledge_page_photos":
-            _identifier(cursor, "photo cursor")
+            if isinstance(cursor, list):
+                if len(cursor) != 2 or type(cursor[0]) is not int or not 0 < cursor[0] < 2**63:
+                    raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding Wiki photos response")
+                _identifier(cursor[1], "photo cursor")
+            else:
+                _identifier(cursor, "photo cursor")
         elif type(cursor) is not int or not 0 <= cursor <= 9223372036854775807:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
     return args
