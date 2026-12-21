@@ -778,6 +778,7 @@ export class OutlineRail {
     const starReads = new Set([...this.dossiers.states.values(), ...this.notebookStars.states.values(), ...this.imageStars.states.values()].map(state => state.busy).filter(Boolean));
     const view = this.own(handles), read = args => view('workspaces', args), here = handles.workspaceId, max = handles.pageMax ?? PAGE;
     const wants = key => !dirty || dirty.has(key);
+    const previewVersion = this.forYou?.version;
     // Keep the card list on the outcome home even when the rail is folded.
     const wantsHere = wants('topics') && (!dirty?.topicWorkspaces || dirty.topicWorkspaces.has(here)) &&
       handles.route?.kind === 'workspace';
@@ -858,7 +859,9 @@ export class OutlineRail {
     if (landing) await landing;
     if (!mine()) return true;
     this.paint();
-    if (wants('counts') || wants('outcomes') || wants('topics')) this.forYou?.refresh();
+    // A changed count already requested a fresh preview during paint.
+    if (this.forYou && this.forYou.version === previewVersion &&
+        (wants('counts') || wants('outcomes') || wants('topics'))) this.forYou.refresh();
     // Reuse the invalidation window. An ordinary in-place navigation can
     // keep the already drawn folder projection and does not start these reads.
     for (const outcome of this.outcomes.values()) {

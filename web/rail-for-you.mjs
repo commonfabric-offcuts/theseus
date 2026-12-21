@@ -65,6 +65,7 @@ export class RailForYou {
     this.tally.textContent = waiting ? String(waiting) : '';
     this.row.toggleAttribute('data-empty', !waiting);
     this.clear();
+    if (waiting) this.refresh();
   }
 
   paint(sender, words) {

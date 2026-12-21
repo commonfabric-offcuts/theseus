@@ -281,6 +281,24 @@ try {
     await page.locator('#for-you-sheet[open] .for-you-list-row').filter({ hasText: 'Can we review the east pier?' }).waitFor();
     await page.keyboard.press('Escape');
     await page.locator('#rail.open .ol-for-you:focus').waitFor();
+    const place = () => page.evaluate(() => history.state.aimPlace);
+    async function follow(selector, from) {
+      const start = await place();
+      await page.locator('.ol-for-you').tap();
+      await page.locator('#for-you-sheet[open] ' + selector).first().tap();
+      await page.waitForURL(url => url.searchParams.get('topic') === 'map-0-0');
+      await page.locator('body[data-ready=true]').waitFor();
+      assert.equal(await place(), start + 1, 'following a link consumes the drawer step');
+      await page.goBack();
+      await page.waitForURL(url => url.searchParams.get(from[0]) === from[1]);
+      await page.locator('body[data-ready=true]').waitFor();
+      assert.equal(await place(), start);
+      assert.equal(await page.locator('#for-you-sheet[open]').count(), 0);
+    }
+    await follow('a.for-you-dossier:visible', ['topic', 't1']);
+    await page.goto(origin + '/?workspace=w1');
+    await page.locator('body[data-ready=true] #rail-open').tap();
+    await follow('.for-you-list-row button:text-is("Reply…")', ['workspace', 'w1']);
     await page.close();
     const reopened = await control({ method: 'item_738_end', operation_id: 'reopen-trail', state: 'open' });
     assert.equal(reopened.status, 'committed');

@@ -317,9 +317,18 @@ export class ForYouWindow {
     }
   }
 
-  available() {
+  available({ leavingRail = false } = {}) {
     return !this.listeners.signal.aborted && (this.phone.matches || this.desktop.matches) &&
-      this.current() && this.doc.visibilityState === 'visible';
+      this.current({ leavingRail }) && this.doc.visibilityState === 'visible';
+  }
+
+  async followLink(target, title, opener, currentRow) {
+    if (!this.available() || this.fenced || !currentRow()) return;
+    // Closing clears resumeRail. On a kept outcome only this navigation
+    // can outlive that sheet. Background reads must stay stopped.
+    const leavingRail = Boolean(this.resumeRail);
+    if (this.sheet?.open && !await this.closeSheet()) return;
+    if (this.available({ leavingRail }) && !this.fenced && currentRow()) this.navigate(target, title, opener);
   }
 
   answerTopic() {
@@ -2238,15 +2247,7 @@ export class ForYouWindow {
     cue.setAttribute('aria-hidden', 'true');
     link.append(glyph('dossier', doc, 15), node(doc, 'span', 'for-you-dossier-name', title), cue);
     link.href = href;
-    const followDossier = async opener => {
-      if (!context.current()) return;
-      try {
-        if (this.sheet?.open && !await this.closeSheet()) return;
-        if (context.current()) this.navigate(target, title, opener);
-      } catch (error) {
-        this.notice(error);
-      }
-    };
+    const followDossier = opener => this.followLink(target, title, opener, currentRow).catch(error => this.notice(error));
     link.onclick = dossierName.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault();
@@ -2328,12 +2329,12 @@ export class ForYouWindow {
     const status = node(doc, 'span', 'cover-answer-status');
     status.setAttribute('role', 'status');
     const entry = { item, element, actions, status, result: false, checkTier: null };
-    const current = () => element.isConnected && this.available() && !this.fenced &&
-      !entry.result && !entry.superseded && this.rows.get(id) === entry;
-    link.onclick = async event => {
+    const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(id) === entry;
+    const current = () => this.available() && !this.fenced && currentRow();
+    link.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault();
-      if (current() && (!this.sheet?.open || await this.closeSheet()) && current()) this.navigate(target, item.title, link);
+      return this.followLink(target, item.title, link, currentRow).catch(error => this.notice(error));
     };
     thumb.onclick = async () => {
       if (!current() || thumb.disabled) return;

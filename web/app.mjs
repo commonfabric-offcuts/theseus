@@ -15377,7 +15377,8 @@ function syncForYouDossier(root = openDossiers?.current ?? null) {
 async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
   const pageCurrent = () => imageWindowsCurrent() && !freshness?.stopped && shell.page === thisRun;
   // A kept outcome has no local window, but the drawer still leads to waits elsewhere.
-  const current = () => pageCurrent() && (!outcomeReached || Boolean(forYouWindow?.resumeRail));
+  const current = ({ leavingRail = false } = {}) => pageCurrent() &&
+    (!outcomeReached || leavingRail || Boolean(forYouWindow?.resumeRail));
   const canStart = () => pageCurrent() && (rail || !outcomeReached);
   const team = teamWorkspace && shell.route()?.kind === 'team' && shell.route().id === teamWorkspace;
   if (bootstrap.actor_kind !== 'human' || !(team || rail || forYouViewport()?.matches) || !canStart()) return;
@@ -15392,7 +15393,11 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
   const sourceOf = item => item.wait.ask_id ?? item.wait.message_id;
   const route = shell.route();
   const workspace = topic?.workspace_id ?? (team ? teamWorkspace : route?.kind === 'workspace' ? route.id : null);
-  const openWait = (item, opener) => openDestination({
+  const followReply = async (target, title, opener) => {
+    if (forYouWindow?.sheet?.open && !await forYouWindow.closeSheet()) return;
+    if (pageCurrent() && !forYouWindow?.fenced) return openDestination(target, title, opener);
+  };
+  const openWait = (item, opener) => followReply({
     ...topicTarget(item.topic_id, sourceOf(item)), land: item.wait.ask_id ? 'question' : true,
   }, item.title, opener);
   const changeAskCheck = async (action, askId, operation, expected = {}) => {
@@ -15449,7 +15454,7 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
     },
     thumbAsk: sendForYouThumb,
     replyToAnswer: async (item, host, opener) => {
-      if (!topic) return openDestination({ kind: 'topic', id: item.topic_id, message: item.message_id,
+      if (!topic) return followReply({ kind: 'topic', id: item.topic_id, message: item.message_id,
         land: true, act: 'ui', choice: 'reply' }, item.topic_title, opener);
       return openScopedCardReply(item.message_id, item.topic_id, item.workspace_id, host, opener, current);
     },
