@@ -21,6 +21,15 @@
 .topic-knowledge .wiki-record-list-row:hover {
   background: color-mix(in srgb, var(--knowledge-accent) 5%, var(--knowledge-paper));
 }
+.topic-knowledge .wiki-record-title-opener {
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+.wiki-record-list-detail:has(a) { white-space: normal; overflow-wrap: anywhere; }
 .wiki-record-list-title {
   display: flex;
   align-items: baseline;
@@ -101,6 +110,8 @@
   font: inherit;
   text-align: start;
 }
+/* An expanded button hit area must not cover a neighboring fact link. */
+.topic-knowledge .wiki-table-view .wiki-fact-words button::after { content: none; }
 /* A short row stays short. The press area still reaches 44 px on touch. */
 @media (max-width: 760px), (pointer: coarse) {
   .wiki-table-view .wiki-table-values { row-gap: 1.3rem; }

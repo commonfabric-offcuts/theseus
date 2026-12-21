@@ -110,25 +110,36 @@ export class MessageEdit {
       this.tools = node('div', 'message-edit-tools');
       this.tools.setAttribute('role', 'group');
       this.tools.setAttribute('aria-label', 'Edit tools');
-      const historyTool = (act, name, shortcut) => {
+      const tool = (group, act, name, icon, action, shortcut = '') => {
         const button = control('', act, 'stack-tool');
-        button.append(glyph('undo', doc));
-        button.title = name + ' ' + shortcut;
+        button.append(icon);
+        button.title = shortcut ? name + ' ' + shortcut : name;
         button.setAttribute('aria-label', name);
         button.onmousedown = event => event.preventDefault();
         button.onclick = () => {
           field.focus({ preventScroll: true });
-          field[act]();
+          action();
         };
-        this.tools.append(button);
+        group.append(button);
         return button;
       };
       const mac = onMac();
-      this.marks = markTools({field, tools: this.tools, node, control, mac});
+      const textTools = node('div', 'message-edit-text-tools');
+      const marks = node('div', 'message-edit-tool-group');
+      const history = node('div', 'message-edit-tool-group');
+      const blocks = node('div', 'message-edit-tool-group');
+      textTools.append(marks, history);
+      this.tools.append(textTools, blocks);
+      this.marks = markTools({field, tools: marks, node, control, mac});
       this.toolbar = node('div', 'message-edit-toolbar');
       this.toolbar.append(this.tools, this.marks.form);
-      this.undo = historyTool('undo', 'Undo', mac ? '⌘Z' : 'Ctrl+Z');
-      this.redo = historyTool('redo', 'Redo', mac ? '⇧⌘Z' : 'Ctrl+Shift+Z');
+      this.undo = tool(history, 'undo', 'Undo', glyph('undo', doc), field.undo, mac ? '⌘Z' : 'Ctrl+Z');
+      this.redo = tool(history, 'redo', 'Redo', glyph('undo', doc), field.redo, mac ? '⇧⌘Z' : 'Ctrl+Shift+Z');
+      this.blockTools = [
+        ['bullet', 'Bulleted list', '•'], ['numbered', 'Numbered list', '1.'],
+        ['checklist', 'Checklist', '☐'], ['quote', 'Quote', '❝'],
+      ].map(([act, name, mark]) => tool(blocks, act, name, node('span', 'message-edit-block-mark', mark),
+        () => field.toggleBlock(act)));
       const input = new WritingInput({ field });
       this.mentions = new MentionPick({ field, members: cardMembers,
         admits: () => !input.readOnly(), insert: text => input.insertText(text) });
@@ -254,6 +265,8 @@ export class MessageEdit {
       const editable = String(!field.readOnly);
       if (field.contentEditable !== editable) field.contentEditable = editable;
       if (field.readOnly) this.mentions.close();
+      for (const button of this.blockTools) button.disabled = field.readOnly;
+      for (const button of field.querySelectorAll('.md-task-toggle')) button.disabled = field.readOnly;
       this.marks.paint();
       this.undo.disabled = field.readOnly || !field.canUndo;
       this.redo.disabled = field.readOnly || !field.canRedo;

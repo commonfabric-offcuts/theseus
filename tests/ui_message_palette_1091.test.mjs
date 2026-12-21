@@ -222,3 +222,21 @@ test('1307 a first cover request stays distinct from the Reader message update',
     assert.deepEqual(calls, ['message']);
   }
 });
+
+test('1495 the opening card and dossier palettes offer three ordered pin choices, even when all pinned', t => {
+  for (const options of [{ card: true }, { label: 'This dossier' }, { label: 'This message' }]) {
+    for (const pinned of [false, true]) {
+      const calls = [];
+      const labels = pinned ? ['Unpin whole dossier', 'Unpin cover card', 'Unpin this card'] :
+        ['Whole dossier', 'Cover card', 'This card'];
+      const items = ['dossier', 'cover', 'message'].map((kind, i) => item('pin-' + kind, labels[i],
+        pinned ? 'unpin' : 'pin', { openingPin: true, act: () => calls.push(kind) }));
+      const { menu } = opening(t, { ...options, items: items.reverse() });
+      const group = menu.root.querySelector('.palette-pair');
+      assert.equal(group?.getAttribute('aria-label'), 'Pin to top');
+      assert.deepEqual(names(group), labels);
+      press(buttons(group)[2]);
+      assert.deepEqual(calls, ['message']);
+    }
+  }
+});

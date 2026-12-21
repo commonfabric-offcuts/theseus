@@ -959,6 +959,7 @@ export class NotebookPage extends DeckPage {
     if(this.textInput)this.textInput.moves={done:[],at:0};
     this.mode=mode; this.sync(true); this.drawView();
     this.viewPreference.set(this.item, mode);
+    this.viewChanged?.();
     if(mode==='text')this.text.focus(); else this.paint();
   }
   drawView() {

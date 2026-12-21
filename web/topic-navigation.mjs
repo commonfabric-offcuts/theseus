@@ -550,19 +550,31 @@ export function topicBehindPencil(doc, event) {
   }
 }
 
+// Look only at siblings. Folded topics may be interleaved with folders,
+// and the last visible topic may still have its own star rows after it.
+export function topicFoldIndex(rows) {
+  let index = rows.length;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (!row.hidden && row.matches?.('a[data-topic-id]')) break;
+    if (row.dataset.folderId) index = i;
+  }
+  return index;
+}
+
 // The topic list: the topics neither done nor archived, then a "Done (N)" line
 // and an "Archived (N)" line that each open to list theirs. Whether each line
 // is open is kept per person on this browser; a closed one is not read.
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, activateTopic = null, compose = null, canCompose = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
+  constructor({ pages, host, more, foldButton = null, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, activateTopic = null, compose = null, canCompose = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
     Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, compose, canCompose, levelOrder, foldersAtLevel });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
     this.denied = false; this.loading = null; this.queued = null; this.queuedAsked = false; this.failedMore = false; this.serial = 0;
-    this.lists = [{ name: 'active', pages, host, more }];
+    this.lists = [{ name: 'active', pages, host, more, foldButton }];
     const kept = this.kept();
     for (const [name, parts] of [['done', done], ['archived', archived]]) {
       if (!parts) continue;
@@ -893,7 +905,7 @@ export class TopicRail {
     }
     if (!hold) {
       // The focused row stays in the list that holds it, where it is, until focus moves on.
-      const kept = this.lists.find(list => !list.moved?.has(focused?.dataset?.topicId) &&
+      const kept = this.lists.find(list => list.foldButton !== focused && !list.moved?.has(focused?.dataset?.topicId) &&
         [...list.host.children].includes(focused));
       this.lists.forEach((list, index) => {
         let nodes = rows[index];
@@ -933,6 +945,11 @@ export class TopicRail {
           }
           return group;
         });
+        // Once the fold is among the rows, keep it in the projection so
+        // a refresh never removes it or treats it as a saved topic.
+        if (list.foldButton?.parentElement === list.host) {
+          children.splice(topicFoldIndex(children), 0, list.foldButton);
+        }
         const focusedStars = focused?.closest?.('.ol-dossiers');
         const fixedFolder = focused && folders.find(({ box }) => box.contains(focused))?.box;
         let fixed = focusedStars && children.includes(focusedStars) ? focusedStars : focused;

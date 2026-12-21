@@ -4,6 +4,7 @@ import {
   atomicLinkSpan, caretPosition, caretRangeOf, drawnText, formatWords, literalTextAt,
   markSourceDecoration, sourceSpan,
 } from './message-format.mjs';
+import { continueList, indentList, toggleBlock, toggleTask } from './rendered-blocks.mjs';
 import { afterMarks, inlineRuns, insertAfterMarks } from './inline-marks.mjs';
 import { RenderedHistory } from './rendered-history.mjs';
 import { commandLetter, onMac, selectAllKey } from './writing-input.mjs';
@@ -116,6 +117,22 @@ function draw(field, value) {
     from = end + (value.startsWith('\r\n', end) ? 2 : 1);
   }
   blanks(value.length + 1, null);
+  for (const words of field.querySelectorAll('.md-item-words:empty, .md-quote:empty')) {
+    words.append(markSourceDecoration(doc.createElement('br'), sourceSpan(words).end));
+  }
+  for (const marker of field.querySelectorAll('.md-task > .md-marker')) {
+    const button = doc.createElement('button');
+    const checked = marker.parentElement.classList.contains('md-done');
+    button.type = 'button';
+    button.className = 'md-marker md-task-toggle';
+    button.contentEditable = 'false';
+    button.setAttribute('role', 'checkbox');
+    button.setAttribute('aria-label', 'Complete checklist item');
+    button.setAttribute('aria-checked', String(checked));
+    button.textContent = marker.textContent;
+    button.disabled = Boolean(field.readOnly);
+    marker.replaceWith(markSourceDecoration(button, sourceSpan(marker).start));
+  }
   for (const link of field.querySelectorAll('.words-link')) {
     link.removeAttribute('href');
     link.draggable = false;
@@ -320,6 +337,11 @@ export function renderedInput(field, {body = '', caret} = {}) {
     undo: {value: () => replay('historyUndo')},
     redo: {value: () => replay('historyRedo')},
     applySourceEdit: {value: applySourceEdit},
+    toggleBlock: {value: kind => {
+      if (locked() || composing) return;
+      const edit = toggleBlock(field.value, read() ?? saved, kind);
+      if (edit) applySourceEdit(edit);
+    }},
     // The range a command replaces need not be the user's selection.
     applyRangeEdit: {value: (text, start, end) => {
       if (!composing && (text || start !== end)) apply('insertReplacementText', text, {start, end});
@@ -356,6 +378,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   }
 
   field.addEventListener('beforeinput', event => {
+    if (event.defaultPrevented) return;
     if (composing) {
       // A menu Undo must not touch the browser's provisional text either.
       if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
@@ -404,7 +427,9 @@ export function renderedInput(field, {body = '', caret} = {}) {
         pending = {type, range, text};
       } else if (text) apply(type, text, range);
     } else if (type === 'insertParagraph' || type === 'insertLineBreak') {
-      apply(type, '\n', range);
+      const edit = type === 'insertParagraph' && continueList(field.value, range);
+      if (edit) applySourceEdit(edit, type);
+      else apply(type, '\n', range);
     } else if (type.startsWith('delete')) {
       if (range.start !== range.end) {
         // Some keyboards target only the combining accent in a grapheme.
@@ -468,11 +493,37 @@ export function renderedInput(field, {body = '', caret} = {}) {
       event.stopPropagation();
     }
   }
+  const taskButton = event => event.target.closest('button.md-task-toggle');
+  field.addEventListener('mousedown', event => {
+    if (event.button === 0 && taskButton(event)) event.preventDefault();
+  }, {signal});
+  field.addEventListener('click', event => {
+    const button = taskButton(event);
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (locked() || composing) return;
+    const row = sourceSpan(button.parentElement);
+    const edit = row && toggleTask(field.value, read() ?? saved, row.start);
+    if (!edit) return;
+    field.focus({preventScroll: true});
+    applySourceEdit(edit);
+  }, {signal});
   field.addEventListener('mousedown', placeLink, {capture: true, signal});
   field.addEventListener('click', placeLink, {capture: true, signal});
   field.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || composing) return;
     const {key, code, ctrlKey, metaKey, altKey, shiftKey} = event;
+    // A list claims Tab only with an item edit. Table cell keys and normal
+    // focus navigation can use the events left outside list context.
+    if (key === 'Tab' && !ctrlKey && !metaKey && !altKey && !locked() && event.target === field) {
+      const edit = indentList(field.value, read() ?? saved, shiftKey);
+      if (!edit) return;
+      event.preventDefault();
+      event.stopPropagation();
+      applySourceEdit(edit);
+      return;
+    }
     if (/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(key)) breakTyping();
     // Match either command modifier. Shift changes the direction for Z.
     const z = commandLetter({key, code, ctrlKey, metaKey, altKey}, 'z', metaKey);

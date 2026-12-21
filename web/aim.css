@@ -1828,12 +1828,22 @@ textarea.message-edit-field:focus-visible{outline:none}
   display:flex;flex-wrap:wrap;align-items:center;align-self:flex-start;gap:.2rem;max-width:100%;
   padding:.25rem;border:1px solid var(--line);border-radius:.55rem;background:var(--panel);color:var(--ink)
 }
+.message-edit-text-tools,.message-edit-tool-group{display:flex;align-items:center;gap:.2rem}
+.message-edit-text-tools{flex-wrap:wrap;max-width:100%}
 .message-edit-tools .stack-tool{color:inherit}
+.message-edit-block-mark{font:650 .95rem/1 ui-sans-serif,system-ui,sans-serif}
+.message-edit-field .md-task-toggle{
+  align-self:start;display:grid;place-items:center;padding:0;border:0;border-radius:.3rem;
+  min-block-size:0;block-size:1lh;
+  background:transparent;color:inherit;font:inherit;cursor:pointer
+}
+.message-edit-field .md-task-toggle:hover{background:var(--soft)}
+.message-edit-field .md-task-toggle:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.message-edit-field .md-task-toggle:disabled{cursor:default}
 .message-edit-tools [data-act=em]{font-style:italic}
 .message-edit-tools [data-act=code]{font-size:.88rem}
-.message-edit-tools [data-act=link]{border-inline-start:1px solid var(--line)}
+.message-edit-tools :is([data-act=link],[data-act=undo],[data-act=bullet]){border-inline-start:1px solid var(--line)}
 .message-edit-tools [data-act=redo] svg{transform:scaleX(-1)}
-.message-edit-tools [data-act=undo]:not(:first-child){border-inline-start:1px solid var(--line)}
 .message-edit-tools .stack-tool:not(:disabled):hover{background:var(--soft)}
 .message-edit-tools .stack-tool[aria-pressed=true],.message-edit-tools .stack-tool[aria-pressed=true]:hover{
   color:var(--on-accent);background:var(--accent)
@@ -1898,7 +1908,9 @@ textarea.message-edit-field:focus-visible{outline:none}
 .message-edit-in-card .message-edit-actions [data-act=save]{background:var(--accent);color:var(--on-accent);border-color:transparent}
 @media(max-width:760px),(pointer:coarse){
   .message-edit-tools .stack-tool,.message-edit-in-card .message-edit-actions button,
-  .message-edit-in-card .message-edit-link button{min-height:44px;min-width:44px}
+  .message-edit-in-card .message-edit-link button,
+  .message-edit-field .md-task-toggle{min-height:44px;min-width:44px}
+  .message-edit-field .md-task:has(>.md-task-toggle)>.md-item-words{padding-block:max(0px,calc((44px - 1lh) / 2))}
 }
 @media(pointer:coarse){
   .message-edit button{min-height:44px}

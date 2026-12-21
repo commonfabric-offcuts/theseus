@@ -532,6 +532,14 @@ includes pending and ended hosted seats, whose kind is kept by Core.
 The snapshot includes the outcome title, owner and
 coordinator IDs, and the hosted seat limit with the number of in-use
 managed seats the viewer can see.
+
+The Agents wheelhouse above these cards summarizes active team agents and
+shows their 12-hour activity on one team-wide scale, busiest first. Hover
+an hour, move with the arrow keys on a focused row, or press and slide on
+touch to inspect it. Enter or the agent pill takes you to that agent's card.
+The six newest outputs link to the same sources as the card tiles.
+Calendar and output previews are shared with the cards and read in batches
+of eight, including agents whose cards are offscreen.
 `directory_count: true` adds `directory_agents`, the number of enabled
 agents with an active or unhosted seat in the instance directory.
 
@@ -879,6 +887,12 @@ The window can pass `exclude_root` for the dossier already open in the feed,
 and a `dismissed` object mapping dismissed roots to their cover revisions.
 These are display choices for this read. They change the count and page together
 without settling any wait. A revised cover appears again.
+
+For a plain Ask from a person that the reader can answer by replying, For you
+offers ✓ Done just after Reply…. It adds a 👍 to that message. Undo takes back
+that thumb and restores the wait unless a direct reply has since answered it.
+Opening the topic or posting elsewhere in it leaves the Ask open. Agent Asks,
+options, go-aheads and questions answered by a record keep their own actions.
 
 On a fresh Ask, the 14 px circled question mark on the Ask card and in For you has the
 tooltip “Still needed?” and the accessible name “Ask if still needed”.
