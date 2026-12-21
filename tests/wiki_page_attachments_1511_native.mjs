@@ -35,8 +35,9 @@ try {
     const key = look + '-' + width;
     const checked = { key };
     report.cases.push(checked);
-    page = await browser.newPage({ viewport: { width, height: phone ? 844 : 960 },
+    const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 960 },
       isMobile: phone, hasTouch: phone, colorScheme: look === 'black' ? 'dark' : 'light' });
+    page = await context.newPage();
     page.setDefaultTimeout(12000);
     page.on('pageerror', error => report.errors.push(error.message));
     const press = locator => phone ? locator.tap() : locator.click();
@@ -65,7 +66,10 @@ try {
       await frame.getByText('Addition undone.', { exact: true }).waitFor();
     };
     const photos = async count => {
-      await page.waitForFunction(n => document.querySelectorAll('.wiki-photo-grid .wiki-photo').length === n, count);
+      const tiles = grid.locator('.wiki-photo');
+      if (count) await tiles.nth(count - 1).waitFor();
+      await tiles.nth(count).waitFor({ state: 'detached' });
+      if (!baseline) await button('Add photo').waitFor();
       await grid.locator('button:last-child').scrollIntoViewIfNeeded();
       const bounds = await grid.evaluate(host => Array.from(host.children).map(node => {
         const box = node.getBoundingClientRect();
@@ -136,6 +140,27 @@ try {
         assert.deepEqual(restored[field], initial[field]);
       checked.retriedSameUpload = true;
       checked.undone = true;
+      if (!phone && look === 'paper') {
+        requests.length = 0;
+        await page.route('**/api/media/upload', intercept);
+        await select('photo', [photo('Cancelled.png')]);
+        await retry.waitFor();
+        const second = await context.newPage();
+        second.setDefaultTimeout(12000);
+        await second.goto(await frame.locator('.wiki-contents-row[aria-current=page]').evaluate(link => link.href));
+        const other = second.locator('.wiki-page-frame');
+        await other.getByRole('tab', { name: 'Photos', exact: true }).click();
+        const cancel = other.locator('.wiki-attachment-notice').getByRole('button', { name: 'Cancel' });
+        await cancel.click();
+        await cancel.waitFor({ state: 'detached' });
+        await second.close();
+        await press(retry);
+        await notice.getByText(/handled in another tab/).waitFor();
+        await page.unroute('**/api/media/upload', intercept);
+        assert.equal(requests.length, 1);
+        assert.deepEqual((await note()).attachments, initial.attachments);
+        checked.cancelInAnotherTab = true;
+      }
     }
     await openPage('Mira Wang');
     await frame.locator('.wiki-page-avatar img[src]').waitFor();
@@ -145,7 +170,7 @@ try {
       await photos(0);
       await select('photo', [photo('First visit.png')]);
       await photos(1);
-      await page.waitForFunction(() => document.querySelector('.wiki-photo img')?.naturalWidth > 0);
+      await grid.locator('.wiki-photo img[src]').first().evaluate(image => image.decode());
       await capture('one');
       await press(button('Fields'));
       await button('Add photo').waitFor({ state: 'detached' });
@@ -194,7 +219,7 @@ try {
       checked.reader = true;
     }
     console.log(JSON.stringify(checked));
-    await page.close();
+    await context.close();
   }
   assert.deepEqual(report.errors, []);
 } catch (error) {

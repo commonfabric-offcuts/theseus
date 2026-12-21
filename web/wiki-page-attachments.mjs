@@ -170,7 +170,17 @@ export class WikiPageAttachments {
       if (!this.current()) return;
       // Another tab may have advanced the journal since this tab last tried.
       const operation = batch => batch?.open?.operation_id ?? batch?.save?.operation_id;
+      if (!saved && this.persisted) {
+        // A different tab has already cancelled or completed this operation.
+        // A stale Retry must not re-attach a cancelled file.
+        this.pending = null;
+        this.persisted = false;
+        this.words = 'The earlier change was handled in another tab.';
+        await this.frame.refresh();
+        return;
+      }
       if (saved && operation(saved) !== operation(this.pending)) {
+        this.persisted = true;
         this.pending = saved;
         this.kind = saved.kind;
         this.words = 'An earlier change is ready to retry.';
@@ -180,6 +190,7 @@ export class WikiPageAttachments {
       if (saved) this.pending = saved;
       if (verb === 'cancel' && !this.pending.save) {
         await store.delete();
+        this.persisted = false;
         this.pending = this.words = null;
         return;
       }
@@ -192,6 +203,7 @@ export class WikiPageAttachments {
       this.words = batch.open ? 'Adding…' : 'Undoing…';
       this.sync();
       await store.put(batch);
+      this.persisted = true;
       if (!batch.save) await this.append(batch, store);
       if (!this.current()) return;
       await store.put(batch);
@@ -200,6 +212,7 @@ export class WikiPageAttachments {
       if (result.item_id !== save.target.item_id || result.revision !== save.expected.item_revision + 1)
         throw Error('The saved Notes revision could not be confirmed.');
       await store.delete();
+      this.persisted = false;
       this.pending = null;
       this.undo = batch.undo;
       this.words = batch.undo ? (batch.images.length === 1 ? 'Added to Notes.' : 'Added ' + batch.images.length + ' to Notes.')
@@ -213,6 +226,7 @@ export class WikiPageAttachments {
       this.words = error.message;
       if (error.recorded) {
         if (error.code === 'REVISION_CONFLICT') this.words = 'Notes changed. Your newer writing was kept.';
+        this.persisted = false;
         this.pending = this.undo = null;
         await store.delete().catch(() => { this.words += ' The device copy could not be cleared.'; });
       }
