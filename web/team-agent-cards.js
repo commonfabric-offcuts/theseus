@@ -13,6 +13,7 @@ import { AGENT_PALETTE } from './author-colors.mjs';
 import { arrange, routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintWork } from './topic-state.mjs';
 import { TeamCardOutputs } from './team-agent-outputs.js';
+import { AgentWheelhouse } from './team-agent-wheelhouse.js';
 import { TeamCardMessages } from './team-agent-messages.js';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
@@ -170,14 +171,14 @@ export function mountAgentCardStyle(doc) {
 }
 
 export class TeamCardViews {
-  constructor({ host, workspace, reader, read, openPdf, readImage, messageActions }) {
+  constructor({ host, workspace, reader, read, openPdf, readImage, messageActions, wheelhouse = false }) {
     this.host = host;
     this.workspace = workspace;
     this.reader = reader;
     this.read = read;
     this.doc = host.ownerDocument;
     this.win = this.doc.defaultView;
-    this.outputs = new TeamCardOutputs({host, workspace, read, openPdf, readImage});
+    this.outputs = new TeamCardOutputs({host, workspace, read, openPdf, readImage, shareTeam: wheelhouse});
     this.nodes = new Map();
     this.mounts = new Map();
     this.observed = new Set();
@@ -195,6 +196,10 @@ export class TeamCardViews {
       renderTopic: item => topicRow(this.doc, item, this.reader, true),
       renderOutputs: (container, answer) => this.renderDayOutputs(container, answer),
     });
+    if (wheelhouse) {
+      this.wheelhouse = new AgentWheelhouse(this.doc, this.calendar, this.outputs);
+      this.calendar.teamUpdated = this.outputs.teamUpdated = () => this.wheelhouse.paint();
+    }
     this.observer = new this.win.IntersectionObserver(entries => {
       for (const entry of entries) {
         const actor = entry.target.dataset.teamActor;
@@ -208,6 +213,14 @@ export class TeamCardViews {
     this.visibility = () => this.refresh();
     this.doc.addEventListener('visibilitychange', this.visibility);
     this.style = mountAgentCardStyle(this.doc);
+  }
+
+  setWheelhouse(members, waiting, page) {
+    const ids = members.map(member => member.actor_id);
+    this.calendar.setTeam(ids);
+    this.outputs.setTeam(ids);
+    this.wheelhouse.setTeam(members, waiting, page);
+    this.schedule();
   }
 
   render(page, row) {
@@ -712,12 +725,14 @@ export class TeamCardViews {
       if (node.textContent !== words) node.textContent = words;
     }
     for (const view of this.nodes.values()) if (view.activity) this.paintLastWrote(view, now);
+    this.wheelhouse?.paint();
     this.schedule();
   }
 
   schedule() {
     this.messages?.schedule();
     void this.calendar.refresh();
+    if (this.wheelhouse) void this.outputs.refreshTeam();
     if (this.disposed || this.scheduled || this.reading || this.doc.visibilityState !== 'visible') return;
     this.scheduled = this.win.requestAnimationFrame(() => {
       this.scheduled = null;
@@ -745,7 +760,7 @@ export class TeamCardViews {
     } catch {
       // Keep the last good reading. The next interval can retry.
     } finally {
-      const visible = ids.filter(actor => this.visible.has(actor));
+      const visible = ids.filter(actor => this.visible.has(actor) && !this.outputs.team?.has(actor));
       if (!this.disposed && this.doc.visibilityState === 'visible' && visible.length) await this.outputs.load(visible);
       this.reading = false;
       this.schedule();
@@ -989,6 +1004,7 @@ export class TeamCardViews {
     this.disposed = true;
     this.messages?.dispose();
     this.waits.dispose();
+    this.wheelhouse?.dispose();
     this.calendar.dispose();
     this.observer.disconnect();
     this.win.clearInterval(this.tick);

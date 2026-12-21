@@ -23,7 +23,7 @@ import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { WritingInput, onMac, selectAllKey, copyKey } from './writing-input.mjs';
 import { paintChanges } from './page-changes.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
-import { drawPassages, drawnDisplayRules, drawnText, passageSpans, sourcePosition, rangeOf, hasTextDisplayRules, inlineNodes } from './message-format.mjs';
+import { copyDrawnPassage, drawPassages, drawnDisplayRules, drawnText, passageSpans, sourcePosition, rangeOf, hasTextDisplayRules, inlineNodes } from './message-format.mjs';
 import { paintLitField, passageAt } from './feed-passages.mjs';
 import { focusMessageEdit } from './message-edit.mjs';
 import { pageImages } from './page-image.mjs';
@@ -939,10 +939,9 @@ export class Reader {
     if (!selection?.rangeCount || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
     if (!this.sourceBody.contains(range.startContainer) || !this.sourceBody.contains(range.endContainer)) return;
-    // This is the selection branch of the existing quote projection, with no
-    // trim or hover/whole-message fallback. Native Copy keeps its selection.
-    const excerpt = this.selectedPassage();
-    if (excerpt) {
+    // Use the selected source range without trimming. Native Copy keeps its selection.
+    const excerpt = this.copiedPassage();
+    if (excerpt !== null) {
       if (!copySelectedText(event, excerpt)) this.notice(SELECTION_COPY_REFUSED);
     } else if (this.designFrameIn(range)) {
       event.preventDefault();
@@ -953,6 +952,13 @@ export class Reader {
     if (!this.sourceBody.dataset?.designed) return null;
     const frame = this.sourceBody.querySelector(':scope > .designed-card');
     return frame && range.intersectsNode(frame) ? frame : null;
+  }
+
+  copiedPassage() {
+    if (!this.source) return null;
+    if (this.card) return this.callbacks.cardCopySelection?.(this.card) ?? null;
+    const range = this.selectedRange();
+    return range ? copyDrawnPassage(this.sourceBody, range.start, range.end) : null;
   }
 
   // The source's own words a selection covers, never what the page shows for
@@ -1527,7 +1533,8 @@ export class Reader {
     const host = this.$('reader-cover'), line = this.$('reader-cover-line');
     const dossier = found?.rootId ?? null;
     if (dossier !== (this.coverDossier ?? null)) { host.open = false; this.coverDossier = dossier; }
-    const context = found ? { viewer: this.callbacks.actor?.() ?? null, nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: found.topicId, rootId: dossier, namer: found.namer,
+    const context = found ? { viewer: this.callbacks.actor?.() ?? null, nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: found.topicId, rootId: dossier,
+      namer: found.namer, dossierName: found.dossierName || this.callbacks.dossierName?.(source),
       privateRoot: found.privateRoot || source.source_ref.id === dossier && source.whisper === true,
       // An unchanged cover can keep its buttons when Reader moves within the
       // dossier. Capture the presentation at the press, not at this paint.
@@ -1551,7 +1558,7 @@ export class Reader {
     const waitSummary = cover.waiting.length
       ? `${cover.waiting.length === 1 ? 'Something waits' : `${cover.waiting.length} things wait`} on ${waitingOn}`
       : null;
-    if (!lead) words.textContent = coverSummary(cover, document) ?? criterionWords ?? waitSummary ?? 'View cover';
+    if (!lead) words.textContent = coverSummary(cover, document, shown) ?? criterionWords ?? waitSummary ?? 'View cover';
     const label = document.createElement('span'); label.className = 'cover-label'; label.textContent = summary ? summary.label ?? '' : 'Cover';
     const status = document.createElement('span'); status.className = 'reader-cover-status'; status.textContent = summary?.status ?? '';
     line.replaceChildren(...(label.textContent ? [label, ' '] : []), words, ...(cover.payload ? [' ', payloadPill(document, cover.payload, shown)]
@@ -1942,9 +1949,14 @@ export class Reader {
     }
     const inEditor = target === this.field;
     // ⌘C with a passage lit and no words selected copies the passage's words,
-    // as Return would quote them, as on the topic page (message-menu.mjs).
+    // as on the topic page (message-menu.mjs).
     if (!inEditor && copyKey(event, this.mac) && this.hover && window.getSelection()?.isCollapsed !== false && this.source) {
-      event.preventDefault(); copyText(this.tableLight?.copied() ?? this.passageParts(this.selectedPassage()).join('').trimEnd()).then(copied => { if (!copied) this.notice(COPY_REFUSED); }); return;
+      event.preventDefault();
+      const words = this.tableLight?.copied() ?? this.copiedPassage()?.trimEnd();
+      if (words) copyText(words).then(copied => {
+        if (!copied) this.notice(COPY_REFUSED);
+      });
+      return;
     }
     if (!inEditor && event.metaKey && event.shiftKey && event.code === 'KeyC' && this.source?.source_ref.kind === 'message') {
       event.preventDefault(); copyText(this.source.body).then(copied => { if (!copied) this.notice(COPY_REFUSED); }); return;

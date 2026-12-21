@@ -10,6 +10,42 @@ import { asksIn, rowCount, totals, elsewhere, elsewhereWords, shownUnder, Opened
 import { movesInPlace, hasRails, Places, Scope, Shell, Superseded, oneAtATime, buildOf, servedBuild } from '../web/in-place-navigation.mjs';
 import { linksIn, pullRequest, isPreview, thingsIn, waitingFor, SectionFolds } from '../web/things-rail.mjs';
 
+import { RailForYou } from '../web/rail-for-you.mjs';
+import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
+
+test('the open drawer replaces outdated previews when counts arrive or change mid-read', async () => {
+  const doc = escapeDocument(), rail = doc.createElement('div'), chips = doc.createElement('div');
+  doc.defaultView.ResizeObserver = class { observe() {} disconnect() {} };
+  doc.body.append(rail);
+  rail.className = 'rail open';
+  rail.append(chips);
+  const onlyWaiting = doc.createElement('button');
+  chips.append(onlyWaiting);
+  const reads = [];
+  const handles = {
+    forYouDismissals: () => new Map(), displayPerson: id => id,
+    view: () => new Promise(resolve => reads.push(text => resolve({ items: [{ wait: { author_id: 'Desk', text } }] }))),
+  };
+  const row = new RailForYou({ doc, host: chips, handles, onlyWaiting, sessionFenced: () => false });
+  await row.refresh(); // Drawer opens before the outline has a count.
+  assert.equal(reads.length, 0);
+  row.count(2);
+  assert.equal(reads.length, 1);
+  row.count(1);
+  reads[0]('Already handled');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(row.preview.textContent, '');
+  assert.equal(reads.length, 2);
+  reads[1]('Still waiting');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(row.preview.textContent, 'Desk: Still waiting');
+  row.count(0);
+  assert.equal(row.preview.textContent, '');
+  rail.classList.remove('open');
+  row.count(3);
+  assert.equal(reads.length, 2);
+});
+
 const asks = n => ({ light: 'waiting', short: { kind: 'asks', count: n } });
 
 test('a folded outcome counts everything new inside it; an open one leaves the conversation count on its topic row', () => {
@@ -163,6 +199,40 @@ function shellAt(href, { guard = () => true, build = null, served = undefined } 
   const up = async () => { shell.ready({ view: async () => ({}) }); await Promise.resolve(); await Promise.resolve(); };
   return { shell, win, h, moves, page, goTo, moving, started, up };
 }
+
+test('the drawer sheet takes one Back, including a refused dismissal, without moving the page', async () => {
+  const { shell, h, win, moves } = shellAt('?topic=t1');
+  let canLeave = false;
+  const release = shell.railSheetHistory(async () => {
+    if (!canLeave) return false;
+    release();
+    return true;
+  });
+  assert.deepEqual(h.entries, [win.location.href]);
+  await shell.popstate({ state: { aimPlace: 0 } });
+  assert.deepEqual(h.went, [1], 'restore the sheet entry while its draft needs attention');
+  await shell.popstate({ state: { aimPlace: 1 } });
+  canLeave = true;
+  await shell.popstate({ state: { aimPlace: 0 } });
+  assert.equal(shell.railSheet, null);
+  assert.deepEqual(h.went, [1]);
+  assert.deepEqual(moves, []);
+  assert.equal(shell.places.index, 0);
+});
+
+test('closing the drawer sheet unwinds its entry before proceeding to a dossier', async () => {
+  const { shell, h, moves } = shellAt('?topic=t1');
+  const release = shell.railSheetHistory(() => assert.fail('already closed'));
+  release();
+  release();
+  assert.deepEqual(h.went, [-1]);
+  shell.go({ kind: 'topic', id: 't2' });
+  assert.equal(moves.length, 0);
+  await shell.popstate({ state: { aimPlace: 0 } });
+  await Promise.resolve();
+  assert.equal(moves.length, 1);
+  assert.equal(h.entries.at(-1), '?topic=t2');
+});
 
 test('901 a link between supported places moves in place with a new entry; other routes load', () => {
   const { shell, h, moves } = shellAt('?topic=t1');

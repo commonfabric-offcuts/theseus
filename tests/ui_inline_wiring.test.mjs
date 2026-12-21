@@ -236,8 +236,18 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     addEventListener(name, fn, options) { events.push(['document-handler', name, fn, options]); },
     removeEventListener(name, fn) { const at = events.findIndex(([kind, n, f]) => kind === 'document-handler' && n === name && f === fn); if (at >= 0) events.splice(at, 1); },
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
-    get defaultView() { return { ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
+    get defaultView() { return { navigator: { platform: 'MacIntel' }, ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
   }));
+  // Mount the actual Settings initializer against the parts of index.html
+  // it binds at startup. This fixture's default selector list is the inline
+  // composer, whose buttons must stay outside the dialog.
+  get('settings-open').append(document.createElement('kbd'));
+  const settings = get('settings-dialog');
+  const appearance = document.createElement('button');
+  appearance.dataset.section = 'Appearance';
+  settings.append(document.createElement('input'), appearance, get('health-link'), get('notify'));
+  get('notify').previousElementSibling = document.createElement('b');
+  settings.querySelectorAll = selector => selector === '[data-section]' ? [appearance] : [];
   const phoneForYou = get('phone-for-you');
   phoneForYou.hidden = true;
   phoneForYou.append(...Array.from({ length: 3 }, () => document.createElement('span')));
@@ -722,9 +732,9 @@ test('More versions adds its page to the listed copies, and a fresh discovery re
   await f.showVersions(f.editor,f.get('opener'),f.p);
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a')],nextCursor:'c1'});
   const find=(element,text)=>element.textContent===text?element:element.children.map(child=>find(child,text)).find(Boolean);
-  await find(f.get('review-content'),'More versions').onclick();
+  await find(f.get('review-content'),'More recovery actions').onclick();
   assert.deepEqual(asked,[null,'c1']);
-  assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a'),row('b')],nextCursor:null},'the first page stays listed after More versions');
+  assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a'),row('b')],nextCursor:null},'the first page stays listed after More recovery actions');
   await f.discover(f.p,f.editor);
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('c')],nextCursor:null},'a fresh discovery replaces the list');
 });
@@ -732,26 +742,26 @@ test('a refused More versions page is reported in the review, keeps the list, an
   const f=fixture(),{candidates}=f.owners(),row=id=>({id,stamp:id});let refuse=true;
   f.get('version-review').showModal=function(){this.open=true;};
   f.registry.recoveryCandidates=async(editor,options,shown)=>{
-    if(options.cursor&&refuse)throw Error('These saved versions changed. Review versions again.');
+    if(options.cursor&&refuse)throw Error('These saved versions changed. Try again.');
     const page=options.cursor?{items:[row('b')],nextCursor:null}:{items:[row('a')],nextCursor:'c1'};
     shown(page,Boolean(options.cursor));return page;
   };
   await f.showVersions(f.editor,f.get('opener'),f.p);
   f.get('review-retry').hidden=true;
   const find=(element,text)=>element.textContent===text?element:element.children.map(child=>find(child,text)).find(Boolean);
-  const more=find(f.get('review-content'),'More versions');
+  const more=find(f.get('review-content'),'More recovery actions');
   await more.onclick();
-  assert.equal(f.get('review-status').textContent,'These saved versions changed. Review versions again.');
+  assert.equal(f.get('review-status').textContent,'These saved versions changed. Try again.');
   assert.equal(f.get('review-status').hidden,false);assert.equal(f.get('review-retry').hidden,false);
-  assert.equal(more.disabled,false,'More versions can be tried again');
-  assert.ok(find(f.get('review-content'),'More versions'),'the button stays in the list');
+  assert.equal(more.disabled,false,'More recovery actions can be tried again');
+  assert.ok(find(f.get('review-content'),'More recovery actions'),'the button stays in the list');
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a')],nextCursor:'c1'},'the listed copies are unchanged');
   refuse=false;await more.onclick();
-  assert.equal(find(f.get('review-content'),'More versions'),undefined,'a page with no further cursor removes the button');
+  assert.equal(find(f.get('review-content'),'More recovery actions'),undefined,'a page with no further cursor removes the button');
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a'),row('b')],nextCursor:null});
 });
 test('a More versions page the registry applied is drawn even when its settle fails, and its button is spent',async()=>{
-  const f=fixture(),{candidates}=f.owners(),asked=[],row=id=>({id,stamp:id,availability:'open-in-another-tab'});
+  const f=fixture(),{candidates}=f.owners(),asked=[],row=id=>({id,stamp:id,availability:'open-in-another-tab',uploadPresent:true});
   f.get('version-review').showModal=function(){this.open=true;};
   f.registry.recoveryCandidates=async(editor,options,shown)=>{
     asked.push(options.cursor);
@@ -763,18 +773,18 @@ test('a More versions page the registry applied is drawn even when its settle fa
   await f.showVersions(f.editor,f.get('opener'),f.p);
   f.get('review-retry').hidden=true;
   const all=(element,text)=>[...(element.textContent===text?[element]:[]),...element.children.flatMap(child=>all(child,text))];
-  const first=all(f.get('review-content'),'More versions')[0];
+  const first=all(f.get('review-content'),'More recovery actions')[0];
   await first.onclick();
   assert.equal(f.get('review-status').textContent,'editor_state read failed');assert.equal(f.get('review-retry').hidden,false);
   assert.equal(all(f.get('review-content'),'Kept in another tab').length,2,'the applied page is drawn');
-  const more=all(f.get('review-content'),'More versions');
+  const more=all(f.get('review-content'),'More recovery actions');
   assert.equal(more.length,1,'the spent button is replaced by the next page\'s');assert.notEqual(more[0],first);
   await more[0].onclick();
   assert.deepEqual(asked,[null,'c1','c2'],'the next page continues from the applied page\'s cursor');
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))).items.map(item=>item.id),['a','b','c']);
 });
 test('a More versions page that fails after its review was replaced leaves the new review alone',async()=>{
-  const f=fixture(),row=id=>({id,stamp:id,availability:'open-in-another-tab'});let fail;
+  const f=fixture(),row=id=>({id,stamp:id,availability:'open-in-another-tab',uploadPresent:true});let fail;
   f.get('version-review').showModal=function(){this.open=true;};
   f.registry.recoveryCandidates=async(editor,options,shown)=>{
     if(options.cursor)return new Promise((_resolve,reject)=>{fail=reject;});
@@ -782,7 +792,7 @@ test('a More versions page that fails after its review was replaced leaves the n
   };
   await f.showVersions(f.editor,f.get('opener'),f.p);
   const find=(element,text)=>element.textContent===text?element:element.children.map(child=>find(child,text)).find(Boolean);
-  const pending=find(f.get('review-content'),'More versions').onclick();
+  const pending=find(f.get('review-content'),'More recovery actions').onclick();
   await f.showVersions(f.editor,f.get('opener'),f.p);
   f.get('review-retry').hidden=true;
   fail(Error('old page failed'));await pending;
@@ -806,14 +816,14 @@ test('a runtime review shows the saved version it read, ready or blocked, and ca
   }
 });
 test('the first page of a review is drawn when the registry applied it and its settle then failed',async()=>{
-  const f=fixture(),row=id=>({id,stamp:id,availability:'open-in-another-tab'});
+  const f=fixture(),row=id=>({id,stamp:id,availability:'open-in-another-tab',uploadPresent:true});
   f.get('version-review').showModal=function(){this.open=true;};
   f.registry.recoveryCandidates=async(editor,options,shown)=>{shown({items:[row('a')],nextCursor:'c1'},false);throw Error('editor_state read failed');};
   await f.showVersions(f.editor,f.get('opener'),f.p);
   const all=(element,text)=>[...(element.textContent===text?[element]:[]),...element.children.flatMap(child=>all(child,text))];
   assert.equal(f.get('review-status').textContent,'editor_state read failed');
   assert.equal(all(f.get('review-content'),'Kept in another tab').length,1,'the applied page is drawn');
-  assert.equal(all(f.get('review-content'),'More versions').length,1,'with its More versions');
+  assert.equal(all(f.get('review-content'),'More recovery actions').length,1,'with its More recovery actions');
   assert.equal(f.get('review-retry').hidden,false);
 });
 test('actual home wordmark, Outcomes and topic links preserve dirty writing before same-tab departure',async()=>{
@@ -1741,11 +1751,14 @@ test('preparing a reply again keeps its confirmation through busy destination re
     assert.equal(options.replyArchiveConfirmed, false);
     throw rawBusy;
   } });
+  const recipient = 'p-' + '3'.repeat(32);
+  f.views.participants = [{ actor_id: recipient, kind: 'human', name: 'Sam' }];
   await f.runObservation(`showCorrection(registry.inline.editors.reply, {
     sourceRef: registry.inline.editors.reply.sourceRef, topicId: topic.id,
-    snapshot: { body: 'Earlier reply', attachments: [] }
+    snapshot: { body: 'Earlier reply', attachments: [], addressees: ['${recipient}'] }
   }, $('review-versions'), registry.inline)`);
   const controls = f.get('review-content').children;
+  assert.match(controls[0].querySelector('p').textContent, /Addressed to Sam ·/);
   const prepare = controls.find(node => node.textContent === 'Prepare this reply again');
   const acknowledgement = controls.find(node => node.tagName === 'LABEL').children[0];
   assert.equal(prepare.disabled, true);
@@ -3486,6 +3499,7 @@ test('a message between others is one quiet line that opens and folds its card; 
   const f = fixture();
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
   await f.initialize();
+  f.views.participants = ['aim-core', 'aim-ux', 'warp'].map(actor_id => ({ actor_id, name: actor_id, kind: 'agent' }));
   const me = f.bootstrap.actor, say = (id, seq, more) => f.views.messages.set(id, { id, seq, author_id: 'aim-core', author_kind: 'agent', body: 'Body', topic_id: 't1', addressees: [], ...more });
   say('m1', 1, { addressees: ['aim-ux', 'warp'], body: '\n  the wake check fails on\nthe second line' });
   say('m2', 2, { addressees: [me] });
@@ -3510,6 +3524,32 @@ test('a message between others is one quiet line that opens and folds its card; 
   assert.equal(f.observers[0].targets.includes(fold), true, 'the fold is what is seen on screen');
   f.paintViews('messages');
   assert.equal(entries(f.get('messages')).filter(child => child.dataset.id === 'm1').length, 1, 'a repaint keeps one fold');
+});
+
+test('a late team and directory update rename both sides of an existing fold in place', async () => {
+  const f = fixture();
+  pickerApi(f);
+  Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
+  await f.initialize(); await drain();
+  const author = 'p-' + '1'.repeat(32), recipient = 'p-' + '2'.repeat(32);
+  f.views.messages.set('m1', { id: 'm1', seq: 1, author_id: author, author_kind: 'human',
+    body: 'See you soon.', topic_id: 't1', addressees: [recipient] });
+  f.paintViews('messages');
+  const entry = entryIn(f, 'm1'), [line, card] = entry.children;
+  const text = node => typeof node === 'string' ? node : node.textContent || node.children.map(text).join('');
+  assert.equal(text(line), 'Person to Person: See you soon.');
+  line.onclick();
+  f.pickers.members.push({ actor_id: author, kind: 'human', name: 'Lee', enabled: true },
+    { actor_id: recipient, kind: 'human', name: 'Sam', enabled: true });
+  await f.runObservation('refreshMembers()');
+  assert.equal(text(line), 'Lee to Sam: See you soon.');
+  for (const name of ['Alex', 'Jo']) {
+    f.pickers.actors = [{ id: author, kind: 'human', name: 'Leslie' }, { id: recipient, kind: 'human', name }];
+    await f.runObservation('refreshDirectory(true)');
+    assert.equal(text(line), 'Leslie to ' + name + ': See you soon.');
+    assert.equal(entryIn(f, 'm1'), entry);
+    assert.equal(card.hidden, false);
+  }
 });
 
 // Core settles a message between others only for a person; for an agent it is
@@ -4442,10 +4482,15 @@ test('the version review closes on a press outside it, as Keep both for now does
   f.registry.recoveryCandidates = async (editor, options, shown) => { const page = { items: [], nextCursor: null }; shown(page, false); return page; };
   await f.showVersions(f.editor, f.get('opener'), f.p);
   assert.equal(review.open, true);
-  const listened = f.events.find(e => e[0] === 'window-handler' && e[1] === 'pointerdown');
-  assert.ok(listened, 'the page listens for a press outside the version review');
-  const [, , down] = listened;
-  const press = (x, y) => { const event = { target: review, clientX: x, clientY: y, button: 0, isPrimary: true }; down(event); review.handlers.click(event); };
+  // Settings and version review both listen on the window. Dispatch
+  // to all listeners as the browser does, regardless of mount order.
+  const listeners = f.events.filter(e => e[0] === 'window-handler' && e[1] === 'pointerdown');
+  assert.ok(listeners.length, 'the page listens for a press outside the version review');
+  const press = (x, y) => {
+    const event = { target: review, clientX: x, clientY: y, button: 0, isPrimary: true };
+    for (const [, , down] of listeners) down(event);
+    review.handlers.click(event);
+  };
   press(700, 400);
   assert.equal(review.open, true, 'a press inside keeps it open');
   press(50, 400);
@@ -7272,7 +7317,8 @@ for (const kind of ['note-card']) test(`894 ${kind} sends only memory.create and
   assert.deepEqual(Object.keys(request.args).sort(), ['attachments', 'body', 'references', 'title']);
   assert.equal(f.editor.draft.body, ''); assert.deepEqual(f.saved, ['']); assert.equal(f.sheet.open, false);
   assert.equal(f.opened.length, 1); assert.equal(f.opened[0].id, request.target.item_id);
-  assert.equal(f.opened[0].options.mode, kind === 'note-card' ? 'cards' : 'text'); assert.equal(f.opened[0].options.beside, true);
+  assert.equal(f.opened[0].options.mode, undefined); assert.equal(f.opened[0].options.write, 'first');
+  assert.equal(f.opened[0].options.beside, true);
 });
 
 for (const kind of ['note-card']) test(`894 empty ${kind} starts Notebook page`, async () => {
@@ -7280,6 +7326,50 @@ for (const kind of ['note-card']) test(`894 empty ${kind} starts Notebook page`,
   assert.equal(f.get('inline-send').disabled, false);
   await f.inline.send(); assert.equal(f.requests.length, 1); assert.equal(f.requests[0].args.title, 'Notebook page');
   assert.equal(f.requests[0].args.body, kind === 'note-card' ? '## Notebook page\n' : '');
+});
+
+async function commandReturn1507(f) {
+  const { pencilKey } = await import('../web/pencil-keys.mjs');
+  const query = f.document.querySelector;
+  f.document.querySelector = selector =>
+    selector === 'dialog[open]:not(#new-message-sheet):not(.notebook-docked)' ? null : query(selector);
+  const send = f.inline.sendFromPencil.bind(f.inline);
+  let saving;
+  f.inline.sendFromPencil = () => { saving = send(); };
+  const field = f.inline.field;
+  field.focus();
+  assert.equal(pencilKey({
+    key: 'Enter', metaKey: true, target: field, preventDefault() {}, stopPropagation() {},
+  }, f.inline), true);
+  await saving;
+}
+
+test('1507 Command-Return uses the page default and focuses the editor for an untargeted Note', async () => {
+  for (const body of ['Title\nBody', '']) {
+    const f = pencil894();
+    f.inline.callbacks.notebook.start = () => assert.fail('Command-Return must save directly with the naming draft available');
+    f.write(body); f.choose('note-card');
+    await commandReturn1507(f);
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].kind, 'memory.create');
+    assert.equal(f.requests[0].args.title, body ? 'Title' : 'Notebook page');
+    assert.equal(f.opened[0].id, f.requests[0].target.item_id);
+    assert.equal(f.opened[0].options.mode, undefined);
+    assert.equal(f.opened[0].options.write, 'first');
+    assert.equal(f.opened[0].options.card, undefined);
+  }
+});
+test('1507 Command-Return with an existing destination opens the added card in Cards', async () => {
+  const f = pencil894(), added = destinations911(f);
+  f.inline.callbacks.notebook.start = () => assert.fail('Add card must keep its selected destination');
+  f.choose('note-card'); await drain(); target911(f, 'n-older');
+  await commandReturn1507(f);
+  assert.equal(f.requests.length, 0);
+  assert.equal(added.length, 1);
+  assert.equal(f.opened[0].id, 'n-older');
+  assert.equal(f.opened[0].options.mode, 'cards');
+  assert.equal(f.opened[0].options.card, 'c-added');
+  assert.equal(f.opened[0].options.write, undefined);
 });
 
 test('894 Notebook recipient controls stay hidden; 926 image controls remain available', async () => {
@@ -7599,7 +7689,9 @@ test('925 resting composer starts on Message; a press on Note starts a new page 
   await f.get('inline-send').onclick();
   assert.equal(f.requests.length, 1); assert.equal(f.requests[0].kind, 'memory.create');
   assert.equal(f.requests[0].args.body, '## Title\n\nBody\n');
-  assert.equal(f.opened.length, 1); assert.equal(f.opened[0].options.mode, 'cards');
+  // The full-suite comparison uses this case's original name. The new page now uses its default view.
+  assert.equal(f.opened.length, 1); assert.equal(f.opened[0].options.mode, undefined);
+  assert.equal(f.opened[0].options.write, 'first');
   assert.equal(f.editor.draft.body, '');
 });
 
@@ -7939,7 +8031,7 @@ for (const popped of [false, true]) test(`926 Note paste creates the first card 
   assert.equal(cards.length, 2); assert.equal(cards[0].title, 'First card');
   assert.deepEqual(cardImages(cards[0].words).images.map(image => image.id), [media]);
   assert.deepEqual(cardImages(cards[1].words).images, []);
-  assert.equal(f.opened[0].options.mode, 'cards');
+  assert.equal(f.opened[0].options.mode, undefined); assert.equal(f.opened[0].options.write, 'first');
   assert.equal(f.editor.draft.body, ''); assert.deepEqual(f.editor.draft.attachments, []); assert.equal(f.uploads.current().length, 0);
 });
 
@@ -9190,7 +9282,7 @@ test('1458 background discovery is quiet while a separate saved copy or image ne
   f.editor.imageCopiesNext = null;
   f.editor.recoveryDiscovery = false;
   list([{ id: 'elsewhere', active: 1, availability: 'open-in-another-tab' }]);
-  assert.equal(warning(), 'Saved writing needs review');
+  assert.equal(warning(), '', 'a plain open tab needs no recovery action');
   list([]);
   assert.equal(warning(), '');
 });
@@ -9205,16 +9297,13 @@ test('1044 Check recovery keeps saved text readable after typing or quoting disa
   };
   f.get('version-review').showModal = function() { this.open = true; };
   const descendants = node => [node, ...node.children.flatMap(descendants)];
-  const recover = () => descendants(f.get('review-content')).find(node => node.textContent === 'Recover this version');
-  await f.showVersions(f.editor, f.get('opener'), f.p);
-  assert.equal(recover().disabled, false, 'untouched writing offers explicit adoption');
-  for (const change of ['typed character', 'quoted passage']) {
-    f.editor.localVersion++;
-    f.editor.draft.body += ` ${change}`;
+  for (const change of ['', 'typed character', 'quoted passage']) {
+    f.editor.draft.body += change;
     await f.showVersions(f.editor, f.get('opener'), f.p);
-    assert.equal(recover().disabled, true, 'changed current writing cannot be replaced');
-    assert.ok(descendants(f.get('review-content')).some(node => node.tagName === 'PRE' && node.textContent === saved.snapshot.draft.body), 'the actual dialog renders selectable saved text for manual copying');
-    assert.equal(f.editor.draft.body.endsWith(change), true, 'review preserves current writing');
+    const nodes = descendants(f.get('review-content'));
+    assert.ok(!nodes.some(node => ['Recover this version', 'More versions', 'Earlier recovery history',
+      saved.snapshot.draft.body].includes(node.textContent)), 'no old text or chooser');
+    assert.ok(f.editor.draft.body.endsWith(change));
   }
 });
 test('510 shared saved-copy cards show provenance and local save time without writer IDs', () => {
@@ -9225,7 +9314,7 @@ test('510 shared saved-copy cards show provenance and local save time without wr
   const render = (row, options = {}) => f.runObservation(`savedWritingVersion(${JSON.stringify(row)}, ${JSON.stringify(options)})`);
   const open = render({ writerId: copy.writerId, availability: 'open-in-another-tab', saved_ms: today });
   const closed = render({ ...copy, availability: 'available', saved_ms: previous }, { destination: 'Ask from the cover' });
-  const prior = render({ ...copy, availability: 'available', saved_ms: previous }, { recovered: true });
+  const file = render({ ...copy, availability: 'available', saved_ms: previous }, { destination: 'Reply draft' });
   const legacy = render({ availability: 'unreadable', saved_ms: Number.MAX_SAFE_INTEGER });
   const damaged = render({ availability: 'unreadable', snapshot: { format: 1 }, saved_ms: previous });
 
@@ -9234,9 +9323,9 @@ test('510 shared saved-copy cards show provenance and local save time without wr
   assert.equal(closed.firstElementChild.textContent, 'From a closed tab');
   assert.equal(closed.querySelector('time').textContent, '11:52 PM Tue Nov 3');
   assert.equal(closed.querySelector('p').textContent, 'Ask from the cover');
-  assert.equal(prior.firstElementChild.textContent, 'Earlier version · already recovered');
-  assert.equal(prior.querySelector('p').textContent, 'From a closed tab');
-  assert.equal(prior.querySelector('time').dateTime, new Date(previous).toISOString());
+  assert.equal(file.firstElementChild.textContent, 'From a closed tab');
+  assert.equal(file.querySelector('p').textContent, 'Reply draft');
+  assert.equal(file.querySelector('time').dateTime, new Date(previous).toISOString());
   assert.equal(legacy.firstElementChild.textContent, 'Kept on this device');
   assert.equal(legacy.querySelector('time'), null);
   assert.equal(damaged.querySelector('pre').textContent, 'Saved writing is unavailable.');
@@ -9259,7 +9348,7 @@ test('931 unreadable copies and unloaded pages do not claim a known writing diff
 test('931 a different unsaved copy asks for a decision while an identical unsaved copy does not', () => {
   const { row, list, needs } = review931(); const saved = row(); saved.snapshot.localVersion = 5;
   list([saved]); assert.equal(needs(), false);
-  saved.snapshot.draft.body = 'Other words'; assert.equal(needs(), true);
+  saved.snapshot.draft.body = 'Other words'; assert.equal(needs(), false, 'ordinary drafts need no version choice');
 });
 test('931 the frozen refused writing is compared even when its successor draft matches', () => {
   const { f, row, list, needs } = review931(); const saved = row();
@@ -9270,7 +9359,7 @@ test('931 the frozen refused writing is compared even when its successor draft m
 
 test('931 the pill names the actual refused difference and opens with it first', async () => {
   const { f, row, list } = review931(); const saved = row(); saved.snapshot.localVersion++;
-  saved.snapshot.draft.body = 'The different saved words'; list([saved]);
+  saved.snapshot.draft.body = 'The different saved words'; saved.snapshot.submissions = [{ status: 'prepared' }]; list([saved]);
   const state = f.runObservation('reviewState(registry.inline.editors.reply)');
   assert.equal(state.text, 'Check recovery'); assert.match(state.title, /copy.*differs from this field/);
   f.registry.recoveryCandidates = async (_editor, _options, shown) => { const page = { items: [], nextCursor: null }; shown(page, false); return page; };
@@ -9296,7 +9385,7 @@ test('931 R2 a plain other-tab journal row without snapshot keeps the recovery d
   assert.equal(Object.hasOwn(held, 'snapshot'), false);
   list([held]); assert.equal(needs(), false);
   let state = f.runObservation('reviewState(registry.inline.editors.reply)');
-  assert.equal(state.hidden, false); assert.equal(state.text, 'Check recovery');
+  assert.equal(state.hidden, true, 'a live peer alone is not recovery');
   list([{ ...held, availability: 'unreadable' }]);
   assert.equal(f.runObservation('reviewState(registry.inline.editors.reply)').hidden, false);
   list([{ ...held, active: 0, superseded_by: 'new-writer' }]);
@@ -9785,3 +9874,28 @@ for (const source of ['participants', 'team']) {
     assert.equal(field.value, '@cy');
   });
 }
+
+test('1526 a waiting Ask uses the current topic’s message pin and drops stale actions', () => {
+  const menus = [], writes = [];
+  const f = fixture(undefined, { openMessageMenu: menu => menus.push(menu),
+    pinHost: { topicId: 't1', directItems: pin => [{ glyph: 'pin', act: () => writes.push([pin.kind, pin.id]) }] } });
+  f.topic.kind = 'topic';
+  const menuFor = f.runObservation('waitingAskMenu');
+  assert.equal(menuFor('other', 'ask'), null);
+  const open = menuFor('t1', 'ask');
+  const anchor = { isConnected: true };
+  open(anchor);
+  assert.equal(menus.length, 0);
+  f.runObservation('topicPins = pinHost');
+  open(anchor);
+  assert.equal(menus[0].items[0].label, 'Pin');
+  menus[0].items[0].act();
+  assert.deepEqual(writes, [['message', 'ask']]);
+  open(anchor);
+  f.views.messages.set('ask', { topic_id: 'other' });
+  menus[1].items[0].act();
+  open(anchor);
+  assert.equal(menuFor('t1', 'ask'), null);
+  assert.equal(menus.length, 2);
+  assert.equal(writes.length, 1);
+});

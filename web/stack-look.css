@@ -1880,6 +1880,10 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .cover-reader-waits .cover-payload{grid-template-columns:minmax(0,1fr)}
 .cover-reader-waits .cover-payload > *{grid-area:auto;justify-self:start;max-width:100%;min-width:0}
 .cover-wait-byline{color:var(--muted);font-size:.75rem}
+.cover-wait .cover-wait-menu{margin-inline-start:auto;margin-block:-4px;color:var(--muted)}
+.cover-line>.cover-wait-menu{float:inline-end;margin-inline-start:.35rem}
+.cover-wait .cover-wait-menu:is(:hover,[aria-expanded=true]){background:var(--row-hover);color:var(--ink)}
+.cover-wait .cover-wait-menu:focus-visible{outline-color:var(--focus)}
 .cover-wait-author{
   display:inline-flex;align-items:center;min-height:20px;padding-inline:.35rem;
   border-radius:.35rem;background:var(--cover-wait-tag);
@@ -2238,6 +2242,8 @@ a.cover-wait-source:hover{text-decoration:underline}
   visibility:hidden;opacity:0
 }
 #messages .message-reply-label{position:relative}
+#messages [data-reply-pill][data-edit-pill] .message-reply-label::after{display:none}
+#messages [data-reply-pill][data-edit-pill]>[data-glyph=pencil]{transform:translateY(-1px)}
 #messages .message-card-reply[data-reply-pill] kbd:not([hidden]){
   display:grid;place-items:center;width:1rem;height:1rem;border:1px solid #455052;border-radius:.2rem;
   font:inherit;font-size:.64rem
@@ -2934,6 +2940,8 @@ button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;paddi
 .for-you-list-row.for-you-settled{grid-template-rows:0fr;opacity:0}
 .for-you-result,.for-you-empty{margin:0;padding:.65rem .7rem;color:var(--muted)}
 .for-you-result{display:flex;align-items:center;box-sizing:border-box;min-block-size:2.5rem;padding-block:.45rem;line-height:1.35;overflow-wrap:anywhere}
+.for-you-result .for-you-undo{flex:none;min-inline-size:44px;color:var(--ink);text-decoration:underline}
+.for-you-sheet-body .for-you-undo{min-block-size:44px}
 .for-you-reply:empty{display:none}
 .for-you-reply .card-reply-composer>.who-panel{
   position:static;grid-area:panel;width:auto;max-width:none;box-shadow:none
@@ -3265,106 +3273,226 @@ main:has(#messages[data-notices-page]) .new-above,
   text-align: start;
 }
 
-.topic-pins {
-  margin-block: 1.5rem 2.75rem;
-  border: 1px solid var(--line);
-  border-radius: .65rem;
-  background: var(--panel);
+/* Sticky positioning can precede the observer setting data-pinned. Keep
+   the desktop tabs opaque during that frame, just as the phone tabs are. */
+#main:has(> .topic-pins:not([hidden])) > .topic-header-bar:not([data-phone], [data-pinned]) {
+  background-color: var(--look-bench, var(--panel));
+}
+:root[data-look=paper] #main:has(> .topic-pins:not([hidden])) > .topic-header-bar:not([data-phone], [data-pinned]) {
+  background-color: var(--look-floor);
+}
+:is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {
+  isolation: isolate;
+  --pin-icon: 64px;
+  --pin-ground: var(--look-bench, var(--paper));
+  --pin-fill: color-mix(in srgb, var(--pin-ground) 82%, black);
+  position: relative;
+  border: 0;
+  border-radius: .9rem;
+  background: var(--pin-fill);
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / .55), inset 0 1px 1px rgb(0 0 0 / .5), inset 0 -1px 0 rgb(255 255 255 / .05);
+}
+.topic-pins { margin-block: 1.5rem 2.75rem; padding: .8rem 1rem .7rem; }
+:root[data-look=paper] :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {
+  --pin-ground: var(--look-floor);
+  --pin-fill: color-mix(in srgb, var(--pin-ground) 93%, #6b6250);
+  box-shadow: inset 0 2px 4px rgb(60 50 30 / .18), inset 0 1px 1px rgb(60 50 30 / .14), inset 0 -1px 0 rgb(255 255 255 / .9);
 }
 .topic-pins[hidden],
 body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .topic-pins {
   display: none;
 }
-.topic-pins-heading {
-  margin: 0;
-  padding: .4rem .75rem;
-  color: var(--muted);
-  font-size: .68rem;
-  font-weight: 650;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-.topic-pin-line {
+.topic-pins-lead { position: absolute; top: 2.35rem; display: flex; color: var(--muted); }
+/* When the last tile opens, give the pin glyph its own line above the panels. */
+.topic-pins:not(:has(.topic-pin:not([hidden]) > .topic-pin-line:not([hidden]))) .topic-pins-lead { position: static; }
+.topic-pins-lead > .glyph { width: 13px; height: 13px; }
+/* Keep each panel with its own button in keyboard order, below all the icons visually. */
+.topic-pins-list {
+  --lead: calc(13px + .9rem);
   display: flex;
-  box-shadow: inset 0 1px var(--line);
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: .35rem .5rem;
+  padding-inline-start: var(--lead);
 }
-.topic-pin-line:focus-within,
-.topic-pin-line:hover { background: var(--row-hover); }
-.topic-pin-open,
-.topic-pin-remove,
-.topic-pins-more {
-  min-height: 2rem;
-  padding: .28rem .7rem;
-  border: 0;
-  background: transparent;
-  color: inherit;
-}
+.topic-pin:not([hidden]) { display: contents; }
+.topic-pin-line { position: relative; width: 6.4rem; min-width: 0; }
 .topic-pin-open {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: .55rem;
-  flex: 1;
-  min-width: 0;
+  gap: .3rem;
+  width: 100%;
+  padding: .35rem .2rem .3rem;
+  border: 0;
+  border-radius: .55rem;
+  background: transparent;
+  color: var(--ink);
+  cursor: default;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.topic-pins .topic-pin-open:hover { background: transparent; }
+.topic-pin-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--pin-icon);
+  height: var(--pin-icon);
+  border-radius: .5rem;
+  color: color-mix(in srgb, var(--ink) 58%, var(--pin-ground));
+}
+.topic-pin-icon > .glyph {
+  width: 88%;
+  height: 88%;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / .25));
+}
+.topic-pin-line:is(:hover, :focus-within) .topic-pin-icon { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.topic-pin-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.topic-pin-open[aria-expanded=true] .topic-pin-icon { background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.topic-pin-open[aria-expanded=true] .topic-pin-name { background: color-mix(in srgb, var(--ink) 20%, transparent); }
+.topic-pin-name { max-width: 100%; padding: .05rem .35rem; border-radius: .3rem; font-size: .75rem; line-height: 1.25; }
+.topic-pin-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  text-align: center;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.topic-pin[data-dimmed] .topic-pin-title { color: color-mix(in srgb, var(--ink) 82%, var(--pin-fill)); }
+.topic-pin[data-dimmed] .topic-pin-icon > .glyph { opacity: .65; }
+.topic-pin-icon:has(.topic-pin-thumbnail:not([hidden])) > .glyph { display: none; }
+.topic-pin-thumbnail:not([hidden]) { display: grid; place-items: center; position: absolute; inset: .2rem; }
+.topic-pin-thumbnail > .glyph { grid-area: 1 / 1; width: 1rem; height: 1rem; }
+.topic-pin-thumbnail:has(img[data-pin-picture-ready]) > .glyph { display: none; }
+.topic-pin-thumbnail > img:not([data-pin-picture-ready]) { visibility: hidden; }
+.topic-pin-thumbnail > img.image-thumb:not([hidden]) {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent), 0 1px 3px rgb(0 0 0 / .25);
+}
+.topic-pin-sheet {
+  position: relative;
+  width: calc(var(--pin-icon) * .7);
+  height: calc(var(--pin-icon) * .9);
+  padding: calc(var(--pin-icon) * .08) calc(var(--pin-icon) * .07);
+  overflow: hidden;
+  background: #f6f4ef;
+  color: #4a4f4c;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / .14), 0 1px 3px rgb(0 0 0 / .3);
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 0 100%);
+  font: calc(var(--pin-icon) * .056)/1.25 system-ui, sans-serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   text-align: start;
 }
-.topic-pin-open > .glyph,
-.topic-pin-remove > .glyph {
-  width: .9rem;
-  height: .9rem;
-  flex: none;
-  color: var(--muted);
+.topic-pin-sheet::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 9px;
+  height: 9px;
+  background: linear-gradient(225deg, transparent 50%, #d9d5cc 50%);
 }
-.topic-pin-thumbnail:not([hidden]) {
+.topic-pin-sheet b { display: block; margin-bottom: 1.5px; max-height: 3.75em; overflow: hidden; font-size: 1.22em; color: #1f2422; }
+.topic-pin-unread:not([hidden]) {
+  position: absolute;
+  inset: auto -.35rem .05rem auto;
+  padding: .08rem .35rem;
+  border-radius: 1rem;
+  background: var(--count-bg);
+  color: var(--count-ink);
+  font-size: .68rem;
+  white-space: nowrap;
+  box-shadow: 0 0 0 1px var(--pin-fill);
+}
+.topic-pin-line :is(.topic-pin-remove,.topic-pin-actions) {
+  position: absolute;
+  top: .05rem;
+  display: grid;
+  place-items: center;
+  width: 1.3rem;
+  height: 1.3rem;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--pin-ground);
+  background: color-mix(in srgb, var(--ink) 82%, transparent);
+  line-height: 1;
+  opacity: 0;
+}
+.topic-pin-remove { left: .6rem; }
+.topic-pin-actions { right: .6rem; }
+.topic-pin-line:is(:hover, :focus-within) :is(.topic-pin-remove, .topic-pin-actions) { opacity: 1; }
+.topic-pin-panel {
+  order: 1;
+  flex: 0 0 calc(100% + var(--lead));
+  min-width: 0;
+  margin: .35rem 0 .05rem;
+  margin-inline-start: calc(-1 * var(--lead));
+  padding: .1rem .55rem .55rem;
+  border-radius: .6rem;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.topic-pin[data-kind=cover] .topic-pin-panel { box-shadow: none; padding: 0; }
+.topic-pin[data-kind=picture] .topic-pin-panel { background: color-mix(in srgb, var(--pin-ground) 70%, black); }
+:root[data-look=paper] .topic-pin[data-kind=picture] .topic-pin-panel { background: color-mix(in srgb, var(--pin-ground) 90%, #6b6250); }
+.topic-pin-head {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 2.1rem;
+  padding: .2rem 0;
+  font-size: .82rem;
+  color: var(--ink);
+}
+.topic-pin-head-icon { display: grid; place-items: center; flex: none; color: var(--muted); }
+.topic-pin-head-icon > img.image-thumb { width: 1.1rem; height: 1.1rem; object-fit: cover; border-radius: 3px; }
+.topic-pin-heading { flex: 1; min-width: 0; max-height: 12rem; overflow: auto; overflow-wrap: anywhere; font-weight: 600; }
+.topic-pin-head > .topic-pin-fold:only-child { margin-inline-start: auto; }
+.topic-pin-head button {
   display: grid;
   place-items: center;
   flex: none;
-  width: 1.55rem;
-  height: 1.55rem;
-  overflow: hidden;
-  border-radius: .3rem;
-  color: var(--muted);
-  background: var(--soft);
-}
-.topic-pin-thumbnail > .glyph { width: 1rem; height: 1rem; }
-.topic-pin-thumbnail:has(img:not([hidden])) > .glyph { display: none; }
-.topic-pin-thumbnail > img.image-thumb:not([hidden]) {
-  width: 100%;
-  height: 100%;
-  min-width: 0;
+  width: 1.9rem;
+  height: 1.9rem;
   min-height: 0;
-  object-fit: cover;
+  padding: 0;
   border: 0;
+  border-radius: .4rem;
+  background: transparent;
+  color: var(--muted);
 }
-.topic-pin-title {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.topic-pin-head button:hover { background: var(--row-hover); color: var(--ink); }
+.topic-pin-fold .glyph { transform: rotate(180deg); }
+.message-menu-list[aria-label="Pin actions"] > .menu-heading { max-height: 28dvh; overflow: auto; overflow-wrap: anywhere; white-space: normal; }
+.topic-pin-picture:not([hidden]) { display: block; width: 100%; border: 0; padding: 0; background: transparent; }
+.topic-pin-picture[data-loading] { height: 0; min-height: 0; overflow: hidden; visibility: hidden; }
+.topic-pin-picture img.image-thumb:not([hidden]) {
+  display: block;
+  width: var(--picture-source-width, auto);
+  height: auto;
+  max-width: min(100%, calc(26rem * var(--picture-source-ratio, 1000)));
+  max-height: 26rem;
+  margin: 0 auto;
+  border: 0;
+  object-fit: contain;
 }
-.topic-pin[data-dimmed] .topic-pin-title,
-.topic-pin-kind,
-.topic-pins-more { color: var(--muted); }
-.topic-pin-unread:not([hidden]) {
-  flex: none;
-  padding: .08rem .45rem;
-  border-radius: 1rem;
-  background: var(--line);
-  font-size: .72rem;
-}
-.topic-pin-kind {
-  flex: none;
-  font-size: .66rem;
-  letter-spacing: .055em;
-  text-transform: uppercase;
-}
-.topic-pin-remove { opacity: 0; }
-.topic-pin-line:hover .topic-pin-remove,
-.topic-pin-line:focus-within .topic-pin-remove { opacity: 1; }
-.topic-pin-panel {
-  padding: .55rem;
-  border-top: 1px solid var(--line);
-}
+.topic-pin-preview { max-height: 15.5rem; overflow: hidden; padding: .1rem .55rem 0; font-size: .92rem; line-height: 1.5; overflow-wrap: anywhere; }
+.topic-pin-preview[data-fade] { mask-image: linear-gradient(black calc(100% - 3rem), transparent); }
+.topic-pin-page-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .3rem; padding: .35rem .55rem 0; font-size: .8rem; }
+.topic-pin-page-foot button { background: transparent; border: 0; padding: .2rem 0; color: var(--accent); font: inherit; font-weight: 600; }
 .topic-pin-panel > .message-card + .message-card { margin-top: .35rem; }
 .topic-pin-panel > .topic-pin-cover { padding: 0; }
 .topic-pin-cover > .dossier-cover { padding: .7rem .9rem .75rem; border-radius: inherit; }
@@ -3378,9 +3506,37 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   text-decoration: none;
 }
 .topic-pin-panel > .topic-pin-source:is(:hover, :focus-visible) { text-decoration: underline; }
-.topic-pins-more:not([hidden]) { width: 100%; border-top: 1px solid var(--line); text-align: start; }
+.topic-pins-more:not([hidden]) {
+  min-height: 2rem;
+  width: 100%;
+  margin-top: .25rem;
+  padding: .28rem .7rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  text-align: start;
+}
+.topic-pins .topic-pins-more:hover { background: var(--row-hover); }
+@media (max-width: 760px), (hover: none) {
+  .topic-pin-line .topic-pin-actions { display: none; }
+  .topic-pin-line .topic-pin-remove {
+    left: auto;
+    right: calc(50% - var(--pin-icon) / 2 - .35rem);
+    opacity: 1;
+    width: 1.15rem;
+    height: 1.15rem;
+    background: color-mix(in srgb, var(--ink) 55%, var(--pin-ground));
+  }
+  .topic-pin-remove::before { content: ''; position: absolute; inset: -14px; }
+  .topic-pin-head button { width: 44px; height: 44px; }
+  .topic-pins-more:not([hidden]), .topic-pin-panel > .topic-pin-source, .topic-pin-page-foot button { min-height: 44px; }
+}
 @media (max-width: 760px) {
-  .topic-pin-open, .topic-pin-remove, .topic-pins-more, .topic-pin-panel > .topic-pin-source { min-height: 44px; }
-  .topic-pin-remove { min-width: 44px; opacity: 1; }
-  .topic-pin-kind { display: none; }
+  :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) { --pin-icon: 54px; }
+  .topic-pins { padding: .65rem .5rem .55rem; }
+  .topic-pins-lead { position: static; padding-inline-start: .3rem; margin-bottom: .2rem; }
+  .topic-pins-list { --lead: 0px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
+  .topic-pin-line { width: auto; }
+  .topic-pin-panel { grid-column: 1 / -1; }
+  .topic-pin-head { gap: .2rem; }
 }

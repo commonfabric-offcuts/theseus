@@ -48,7 +48,7 @@ the same type sizes as on desktop with 44 px rows for outcomes, folders,
 topics and stars. The light's halo and the waiting total show when a question
 is waiting. Roomy keeps its second line for status and actions on phones.
 
-Each outcome has a disclosure chevron, its light and name, and a speech balloon
+By default, each outcome has a disclosure chevron, its light and name, and a speech balloon
 beside the name. Pressing the name opens the same page as the balloon and unfolds
 the topics. On that page, pressing the name folds or unfolds the topics in place.
 On a phone, navigation closes the rail and folding leaves it open. The chevron
@@ -56,6 +56,42 @@ always toggles the topics in place. The balloon opens the Conversation, or the
 existing page for a legacy outcome. It carries the number of items waiting
 on you in that outcome when the number is positive. On a phone it has a 44 px
 target and stays beside the shortened name.
+
+With **One outcome at a time** on in Prefs, a reader with multiple outcomes
+can press initials to show just that tree. ⌘-click or a long touch toggles
+one tree. ⇧-click adds the range from the last press. At least one stays
+open. ↑ and ↓ move focus between initials. Return shows just that tree,
+and ⌘-Return or Space toggles it. Each open outcome has an ink ring.
+A dot on a closed outcome shows new activity and turns amber for a wait.
+Hover for 1.5 seconds to see just the full name. Keyboard focus shows it
+immediately. The accessible name still includes activity and wait counts.
+Option-click initials to dim or restore that outcome. Shift-Option-click
+keeps that outcome bright and dims the others. Both layouts use the same
+Dim views. Drag initials up or down with a mouse to change outcome order
+in both layouts. Escape cancels the drag.
+
+Each selected list starts unfolded. **Show fewer** folds it to the usual
+short list. **More topics** loads another page. The strip remembers these
+fold choices separately from the ordinary outline.
+
+In the phone drawer, **For you** sits below the totals and stays at the top
+as they scroll away. Its count matches **waiting on you** across outcomes.
+It previews the newest wait and opens the sheet across all outcomes, with
+the current topic first. Close, Escape and Back return to the same rail
+position. The header chip still opens the current topic alone.
+
+The phone drawer scrolls as one list with either setting. Initials stay
+beside the trees, above Keys. Only a strip too tall to fit scrolls on its
+own. The last **+** opens the same New outcome field as the pencil.
+
+On desktop, selected trees share one scroll in outcome order. The strip
+scrolls separately. Each tree keeps its own place when shown alone until reload.
+Scroll the rail past the trees for Keys, the account line and Prefs.
+Opening a topic elsewhere adds its outcome to the selection.
+
+The switch defaults to Off on this device (`theseus-one-outcome`). The
+device remembers the selected outcomes separately for each person and
+instance. Turning the switch off restores the usual disclosures.
 
 Outcome and folder rows reveal New folder and New topic on hover or keyboard
 focus. On a phone both controls show on an open outcome. Right from an open
@@ -299,6 +335,14 @@ each other …", item 547). A reply whose send is not confirmed holds no move
 (`docs/replies-in-doubt.md`; "rail a reply whose send is not confirmed holds no
 move …").
 
+The page retries a lost display or live read quietly. A notice appears only
+if the read still fails after two retries and at least two seconds have
+passed, or three seconds during reconnection. **Try again** repeats the
+failed read. A failed retry leaves the control available. Closing the notice
+lets automatic retries continue quietly. Success clears it. A new load of
+the right rail cancels the previous load’s reads (`web/read-notices.mjs`,
+`web/things-rail.mjs`).
+
 When a command loses its reply, the page names the action in its own notice
 and offers **Check again**. A notice belongs to the original operation, so
 checking or dismissing one leaves the others alone. A matching recorded
@@ -316,28 +360,18 @@ existing editor and recovery controls (`web/command-checks.mjs`,
 
 ### The rail's foot
 
-The side rail ends with its foot (item 628): who you are on which instance,
-the guide's "? Pointer, keys and taps" under it, and Health, below the rail's
-last section (the outline on a topic and a Conversation, Skills and tools on a
-page whose rail lists the outcome's sections), with the looks they had at its
-top: one under the other on a laptop, and on a phone the name on its own line
-with the guide's ? and Health side by side under it; the name and the guide's ? in
-the quiet colour, Health in its own, lit in the alert colour while something
-needs attention, and opening Health. The logo block, the wordmark with its
-presence dot and Turn on notifications, stays at the top, and no section
-moves. In the phone's drawer the foot ends the drawer; on a page with no rail
-(the Outcomes home, an outcome's own page, Health) it ends the page. The keys
-reach it last in the rail: Tab after the outline's Keys, and ↓ below Keys
-(docs/interaction.md). `index.html` draws it last in the rail; the shell puts
-the outline above it (`in-place-navigation.mjs`), and `placeBrand`
-(`outcome-scope.mjs`) moves it to the end of the main column where the page
-has no rail. Checks: `outcome_rail_native.mjs` (`native-rail`,
-`native-webkit-rail`), "rail the rail's foot: who you are on which instance,
-the guide's ? and Health sit below the side rail's last section …", at 320,
-375, 390 and a laptop, light and dark, on a topic, a tool's page, an
-outcome's page, the Outcomes home and a Notebook page's cards, where ↓ below
-the last card goes on to the guide's ?; `health_native.mjs` (`native-health`,
-`native-webkit-health`), "health lit at the foot of the side rail …".
+The foot shows the current person and instance, the guide and **Settings**.
+It sits below the last section in the rail and at the end of the phone
+drawer. On pages without a rail, such as Outcomes, it sits at the end of
+the main column. The shell keeps one copy as the reader moves between
+pages (`in-place-navigation.mjs` and `placeBrand` in `outcome-scope.mjs`).
+
+The Settings button and the Health entry inside it share the same alert
+dot. [Health](health.md#where-it-is) opens inside Settings. Operators can
+also open [People](passkeys.md) there. On a phone, **‹ Settings** returns
+to the section list. The Health browser check covers the alert and the
+position of the foot at 320, 375 and 390 pixels and on a laptop, in light
+and dark looks (`health_native.mjs`, “health lit at the foot of the side rail …”).
 Every page's run moves the foot to the end of the rail again, so a drawn page
 never shows where the shell put the outline; what that placement holds is the
 move in place itself, where the rail is put back in the order the shell first
@@ -834,9 +868,9 @@ move to another build is a load.
   priority while the notice is open. Reload continues to use the ordinary
   browser navigation if the background fetch is unavailable or incomplete.
   Reload goes through the browser's own ask while the guard holds, and the
-  words are kept as a load keeps them: words Theseus has come back in the
-  box, and words kept on this device only are offered under Review versions,
-  as after any load.
+  box reopens with its latest unsaved text on this device, or with the
+  saved writing if there is no local edit. An active tab keeps ownership
+  of its work. Interrupted sends and files keep their recovery controls.
 
 Native checks open a page on release 76 (`bb3a46da`), serve this build, move
 once, and Edit; they move on one build and on another at 320, 375 and 390 by

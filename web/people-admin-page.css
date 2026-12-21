@@ -1,10 +1,3 @@
-[data-people-page] #main {
-  width: min(100%, 50rem);
-  padding-inline: 1rem;
-}
-[data-people-page] .title-row { justify-content: space-between; gap: .5rem; }
-[data-people-page] .title-row button { font-size: .9rem; }
-[data-people-page] #topic-description:empty { display: none; }
 [data-people-page] :is(h3, p) { margin: 0; }
 [data-people-page] .team-summary { margin-bottom: 1rem; }
 [data-people-page] .team-summary:empty { display: none; }
