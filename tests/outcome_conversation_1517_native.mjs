@@ -26,7 +26,15 @@ async function exercise(browser, width, look, key) {
     page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, isMobile: phone,
       hasTouch: phone, colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
     page.setDefaultTimeout(7000);
-    page.on('pageerror', error => report.errors.push(error.message));
+    let leaving = false;
+    report.departureCancellations = [];
+    page.on('pageerror', error => {
+      // WebKit reports cancelled fetches from the outgoing document on a
+      // cold navigation. In-place clicks, Back and Forward get no exception.
+      if (leaving && engine === 'webkit' && /\/api\/(view|command) due to access control checks\.$/.test(error.message))
+        report.departureCancellations.push(error.message);
+      else report.errors.push(error.message);
+    });
     await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     const press = loc => phone ? loc.tap() : loc.click();
     const shot = label => page.screenshot({ path: path(label + '.png'), animations: 'disabled' });
@@ -39,7 +47,9 @@ async function exercise(browser, width, look, key) {
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
     };
     const visit = async (search, expected = search) => {
-      await page.goto(origin + '/' + search);
+      leaving = true;
+      try { await page.goto(origin + '/' + search); }
+      finally { leaving = false; }
       await ready(expected);
     };
     const landing = async (label, rail = false) => {
@@ -173,13 +183,16 @@ async function exercise(browser, width, look, key) {
     await shot('person');
     for (const suffix of ['', '&revision=1']) {
       await visit(bare + '&page=repair-notes' + suffix, bare);
-      const host = suffix ? '#page-here' : phone ? '.notebook-sheet-page' :
-        '.notebook-window[data-notebook-page="repair-notes"]';
-      await page.waitForFunction(selector => [...document.querySelectorAll(selector)].some(panel => {
+      const host = suffix ? '#page-here' : '.notebook-window[data-notebook-page="repair-notes"], .notebook-sheet-page';
+      const panel = page.locator(host).filter({ visible: true }).first();
+      await panel.waitFor();
+      const hasText = () => panel.evaluate(el => {
         const body = 'The launch ramp reopens in May.';
-        return panel.getClientRects().length && (panel.innerText.includes(body) ||
-          [...panel.querySelectorAll('textarea')].some(field => field.getClientRects().length && field.value === body));
-      }), host);
+        return el.innerText.includes(body) ||
+          [...el.querySelectorAll('textarea')].some(field => field.getClientRects().length && field.value === body);
+      });
+      for (let i = 0; i < 70 && !await hasText(); i++) await page.waitForTimeout(80);
+      assert.ok(await hasText(), 'the linked page is open with the expected text');
       await shot(suffix ? 'revision' : 'notebook');
       report.checks.push('page' + suffix);
     }
