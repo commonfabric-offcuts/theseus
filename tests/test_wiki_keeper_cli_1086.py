@@ -11,10 +11,10 @@ from test_agent_verbs import AgentVerbCase
 
 
 class WikiKeeperCLICase(AgentVerbCase):
-    def wiki(self, keeper="agent-a", *, topic="t1", name="Field journal", purpose="keeps"):
+    def wiki(self, keeper="agent-a", *, topic="t1", name="Field journal", purpose="keeps", approve_first=False):
         return self.committed(self.command("wiki.create", {
             "name": name, "keeper_id": keeper, "purpose": purpose, "keeps": "Read sourced field notes",
-            "cadence": "nightly",
+            "cadence": "nightly", "approve_first": approve_first,
         }, {"topic_id": topic}))["wiki_id"]
 
     def wiki_page(self, wiki):
@@ -167,7 +167,7 @@ class WikiKeeperCLICase(AgentVerbCase):
             self.assertLessEqual(used_steps(db), before + 100)
 
     def test_proposes_all_offer_shapes_and_reads_the_queues(self):
-        wiki = self.wiki()
+        wiki = self.wiki(approve_first=True)
         page = self.wiki_page(wiki)
         origin = self.committed(self.command("knowledge.add", {
             "subject": "Travel account", "words": "Active in Portland.", "sources": [],
