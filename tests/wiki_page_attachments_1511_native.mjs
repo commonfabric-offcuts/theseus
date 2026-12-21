@@ -39,7 +39,8 @@ try {
       isMobile: phone, hasTouch: phone, colorScheme: look === 'black' ? 'dark' : 'light' });
     page = await context.newPage();
     page.setDefaultTimeout(12000);
-    page.on('pageerror', error => report.errors.push(error.message));
+    const onError = error => report.errors.push({ key, message: error.message });
+    page.on('pageerror', onError);
     const press = locator => phone ? locator.tap() : locator.click();
     const frame = page.locator('.wiki-page-frame');
     const tab = name => frame.getByRole('tab', { name, exact: true });
@@ -222,15 +223,19 @@ try {
       await frame.getByText(/Notes changed/).waitFor();
       assert.equal((await note()).version, latest.version + 1);
       checked.protectedLaterEdit = true;
+      const pageLink = await frame.locator('.wiki-contents-row[aria-current=page]').evaluate(link => link.href);
       const result = await control({ method: 'item_738_end', state: 'completed', operation_id: crypto.randomUUID() });
       assert.equal(result.status, 'committed');
-      await page.reload();
-      await page.locator('body[data-ready=true]').waitFor();
-      if (!await frame.isVisible()) await press(page.getByRole('tab', { name: /^Knowledge/ }));
-      if (!await frame.isVisible()) await press(page.getByRole('button', { name: 'Photo Field Guide', exact: true }));
-      await openPage('West Pier');
-      await press(tab('Photos'));
-      await photosForReader(frame);
+      // Check a fresh reader without cancelling the writer’s in-flight
+      // refresh when the outcome is completed.
+      page = await context.newPage();
+      page.setDefaultTimeout(12000);
+      page.on('pageerror', onError);
+      await page.goto(pageLink);
+      const reader = page.locator('.wiki-page-frame');
+      await reader.getByRole('heading', { name: 'West Pier', exact: true }).waitFor();
+      await press(reader.getByRole('tab', { name: 'Photos', exact: true }));
+      await photosForReader(reader);
       await capture('reader');
       checked.reader = true;
     }
