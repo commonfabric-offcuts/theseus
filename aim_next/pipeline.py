@@ -27,7 +27,7 @@ import uuid
 from bisect import bisect_left, bisect_right
 from itertools import islice
 
-from . import delegation
+from . import delegation, pulse_cadence
 from .contract import LIMITS, PIPELINE_ITEM_TITLE_BYTES, Refusal, _body, _identifier, _json, _page_size, _prefix
 from .delivery import _now_ms
 from . import builder_wake, checks_watch, outcome_rules, owner_signal, pipeline_slices, pipeline_state
@@ -1422,6 +1422,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         ms = _now_ms()
         # A topic's first piece makes it a Build topic (item 297).
         if not db.execute("SELECT 1 FROM pipeline_pieces WHERE topic_id=?", (topic["id"],)).fetchone():
+            pulse_cadence.piece_changed(db, topic["id"])
             self._build_moved(db, [topic["id"]])
         db.execute("INSERT INTO pipeline_pieces VALUES (?,?,?,?,NULL,NULL,1)", (piece_id, workspace["id"], "piece", topic["id"]))
         self._enter(db, actor, {"id": piece_id, "workspace_id": workspace["id"]}, stage, round_number, size, ms, args.get("ask_message_id"))
@@ -1473,6 +1474,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         if self._open_entry(db, piece["id"]) is not None:
             self._open_build_topic(db, topic["id"])
         self._sync_build_lane_handoff(db, workspace["id"], piece["id"])
+        pulse_cadence.piece_changed(db, before)
+        pulse_cadence.piece_changed(db, topic["id"])
         self._build_moved(db, {before, topic["id"]})
         version = self._bump(db, workspace["id"], piece["id"])
         return {"piece_id": piece["id"], "from_topic_id": before, "topic_id": topic["id"],
@@ -1797,6 +1800,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         release_id = "p-" + uuid.uuid4().hex[:24]
         # A topic's first piece makes it a Build topic (item 297).
         if not db.execute("SELECT 1 FROM pipeline_pieces WHERE topic_id=?", (topic["id"],)).fetchone():
+            pulse_cadence.piece_changed(db, topic["id"])
             self._build_moved(db, [topic["id"]])
         # No number is stored: the release's number is _next_release's while it is the release (3.4).
         db.execute("INSERT INTO pipeline_pieces VALUES (?,?,'release',?,NULL,?,1)",
