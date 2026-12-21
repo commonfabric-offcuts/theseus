@@ -28,6 +28,13 @@ and writing keeps Return. Hidden, clipped or unringed focus cannot take it.
 The row-activation rules below apply when the row shows its focus ring.
 (`web/pane-keys.mjs`, `web/message-menu.mjs`, item 784)
 
+In a Conversation, **More for this outcome** (⋯) occupies the topic menu's
+place beside the title. It offers the outcome row's actions in the same order,
+excluding Move up, Move down and their shortcuts. Rename… edits the outcome
+title in place. Enter saves against the revision that opened the editor and
+Escape cancels. On a phone, New topic and New folder open the outline first.
+(`tests/conversation_outcome_menu_1537_native.mjs`, item 1537)
+
 On a phone, a topic or Conversation starts with one row of round controls.
 Outcomes and topics opens the outline and carries the unread total and waiting
 light. The pencil opens the existing writing sheet. Note opens that sheet on
