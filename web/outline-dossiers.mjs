@@ -276,6 +276,9 @@ export class OutlineDossiers {
         state.parentVisible = state.boxVisible = false;
         state.inViewport = !this.viewport;
         this.viewport?.observe(parent);
+        // A failed continuation waits for contact instead of starting a
+        // fresh first page on reveal. Restore its manual retry as well.
+        if (returned && state.error && this.recoveries?.get(state)?.more) this.paint(state);
       }
       if (saved) this.paint(state);
       if (state.inViewport || state.pendingMore) this.reveal(state);

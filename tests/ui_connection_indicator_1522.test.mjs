@@ -248,13 +248,26 @@ test('1522 one starred retry keeps the visible topics and cursor, and leaves acc
   await button.onclick();
   assert.equal(calls.length, 3);
   assert.equal(calls.at(-1)[0], 'second');
+  // Folding the outcome removes the warning. Reopening must restore the
+  // pending More action even before contact resumes.
+  stars.parents = () => [];
+  stars.sync();
+  assert.equal(owner.panel.view.tone, 'good');
+  const parent = doc.createElement('a');
+  parent.dataset.topicId = second.id;
+  stars.parents = () => [parent];
+  stars.place = () => {};
+  stars.sync();
+  const restored = owner.panel.view.rows[0].querySelector('button');
+  await restored.onclick();
+  assert.deepEqual(calls[3], ['second', true, pending.current]);
   second.error = null;
   stars.paint(second);
   assert.equal(owner.panel.view.tone, 'good');
   add('leaving');
   stars.reset();
   assert.equal(readNotices.rows.size, 0);
-  await button.onclick();
-  assert.equal(calls.length, 3);
+  await restored.onclick();
+  assert.equal(calls.length, 4);
   owner.dispose();
 });

@@ -9557,11 +9557,11 @@ test('1135 actual app background health read shows the phases and upgrades its l
   await f.runObservation('healthLight.load()'); await drain();
   assert.equal(f.runObservation('releaseToasts.panel.view.title'), 'Theseus is updating');
   f.runObservation('releaseToasts.recovered()');
-  const toast = f.runObservation('releaseToasts.info'), link = toast.children[1];
+  const toast = f.runObservation('releaseToasts.info'), link = toast.querySelector('a');
   assert.equal(link.textContent, 'What changed'); assert.equal(new URL(link.href, 'https://fixture').searchParams.has('message'), false);
   release = { ...release, dossier: 'm-' + 'c'.repeat(32) }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
-  assert.equal(f.runObservation('releaseToasts.info'), toast); assert.equal(toast.children[1], link);
+  assert.equal(f.runObservation('releaseToasts.info'), toast); assert.equal(toast.querySelector('a'), link);
   assert.equal(new URL(link.href, 'https://fixture').searchParams.get('message'), release.dossier);
   assert.equal(writing.value, 'newer unsent writing'); assert.equal(f.document.activeElement, writing);
   assert.ok(reads.every(r => r.options.readClass === 'background')); assert.equal(reads.length, 3);
