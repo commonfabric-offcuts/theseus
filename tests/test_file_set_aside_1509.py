@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from aim_next.migrations import MigrationError, migrate
+from aim_next.file_tags import FILE_SET_ASIDE_UP
+from aim_next.migrations import MigrationError, STEPS, migrate
 from reader_fixture import ReaderCase
 import test_file_tags_253
 import test_topic_images
+
+
+BEFORE, AFTER = next(step[:2] for step in STEPS if step[2] is FILE_SET_ASIDE_UP)
 
 
 class FileSetAsideCase(ReaderCase):
@@ -184,11 +188,11 @@ class FileSetAsideCase(ReaderCase):
         target = self.target(self.carrier(media="one"))
         schema = "SELECT type,name,sql FROM sqlite_schema ORDER BY name"
         fresh = self.sql(schema)
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, "107")["schema_version"], "107")
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, BEFORE)["schema_version"], BEFORE)
         self.assertEqual(self.sql(schema), [entry for entry in fresh if entry[1] != "file_set_asides"])
         messages = self.sql("SELECT * FROM messages ORDER BY seq")
         carriers = self.sql("SELECT * FROM message_file_carriers")
-        self.assertEqual(migrate(self.path, "test-instance", self.binding)["schema_version"], "108")
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, AFTER)["schema_version"], AFTER)
         self.assertEqual(self.sql(schema), fresh)
         self.assertEqual(self.sql("SELECT * FROM messages ORDER BY seq"), messages)
         self.assertEqual(self.sql("SELECT * FROM message_file_carriers"), carriers)
@@ -196,10 +200,10 @@ class FileSetAsideCase(ReaderCase):
         self.assertEqual(self.files()["total"], 1)
         mark = self.committed(self.set_aside(target))["set_aside"]
         with self.assertRaises(MigrationError) as blocked:
-            migrate(self.path, "test-instance", self.binding, "107")
+            migrate(self.path, "test-instance", self.binding, BEFORE)
         self.assertEqual(blocked.exception.code, "RECORDS_WOULD_BE_LOST")
         self.assertEqual(self.files()["total"], 0)
         self.committed(self.restore(target, mark))
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, "107")["schema_version"], "107")
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, BEFORE)["schema_version"], BEFORE)
         self.assertEqual(self.sql("SELECT * FROM messages ORDER BY seq"), messages)
         self.assertEqual(self.sql("SELECT * FROM message_file_carriers"), carriers)
