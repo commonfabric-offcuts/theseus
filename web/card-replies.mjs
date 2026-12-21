@@ -223,8 +223,11 @@ export class CardReplies {
         if (other !== row && other.clickOpened && !other.keepOpen && !other.p.hidden && !keepsReply(editor))
           await this.close(otherId, { focus: false });
       }
-      row.coverOnly = false;
-    } else if (coverOnly && row.p.hidden) row.coverOnly = true;
+    }
+    // Centering a dossier can reuse an editor prepared by a cover transfer.
+    // Expose that editor even when its host mounts without taking focus.
+    if (focus || keepOpen) row.coverOnly = false;
+    else if (coverOnly && row.p.hidden) row.coverOnly = true;
     if (this.closed.has(id)) return row.p;
     this.mount(() => { row.p.hidden = false; this.paint(); });
     if (recipientScope) {
@@ -377,12 +380,13 @@ export class CardReplies {
       !this.registry.current && !this.registry.pendingOpen && !holdsWriting(p.editors.reply.draft) &&
       (!doc.activeElement || doc.activeElement === doc.body || doc.activeElement === returnedFocus || row.ui.root.contains(doc.activeElement)), row.card);
   }
-  sharedSent(p) {
+  sharedSent(p, saved = false) {
     const id = p?.source?.source_ref?.id, row = this.rows.get(id), editor = p?.editors.reply;
     if (!row || row.p !== p || p.hidden || editor.dirty || this.registry.current || this.registry.pendingOpen) return;
     // The exact sent generation has been replaced and kept by its session.
     // Draw even a focused old field before hiding; later input was fenced out.
     row.ui.drawEditor();
+    if (saved) return;
     const imageWork = editor.visibleReply ? imageBarrier(editor) : uploadWork(editor);
     if (!row.keepOpen && !holdsWriting(editor.draft) && !imageWork && !this.registry.doubt(editor, { localOnly: true }).count)
       this.hide(id, row, { focus: false });

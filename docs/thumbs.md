@@ -42,12 +42,13 @@ timestamps count as current.
 
 Both reach a message the way reading it does (a topic the actor reads, or a
 message sent to them by name; a whisper only its two people). A thumb is for
-someone else's message. Only a person a go-ahead ask names can answer it
-(`NOT_ASKED`), and only a message that asks for one can be answered
+someone else's message. A Go ahead Ask takes an answer from a person it
+names or, for [one proposed move](pipeline.md#the-owners-go-ahead), the
+named move approver. Others receive `NOT_ASKED`. Only a message that asks for one can be answered
 (`NOT_A_GO_AHEAD`).
 
 A thumbs-up given and an answer read the message for the actor, as opening it
-does, wherever they are pressed (the card's bar or 👍 count as well as the
+does, wherever they are pressed (the go-ahead buttons or 👍 count as well as the
 Reader): in the same act they settle the actor's own pending delivery of it
 and clear the actor's mark on it (docs/attention.md: unread is a pending
 delivery or a mark), with the next mark revision and a `mark` change, as
@@ -56,7 +57,7 @@ thumbs-up changes a wait only when it answers an ask (below). A person's
 thumbs-up leaves their fold choice unchanged (1244). Replies and manual
 `message.fold` keep their existing behavior. Giving or taking back a thumb
 neither folds nor unfolds the message. On the page a folded message's row keeps its 👍, the same
-thumbs-up as the bar's. A thumb's
+thumbs-up as the card’s. A thumb's
 result says whether it read the message (`settled`: it was unread for the
 actor, by a pending delivery or a mark, and is read now; false for a thumb
 taken back, one that changed nothing, and one on a message already read).

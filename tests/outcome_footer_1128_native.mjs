@@ -324,7 +324,7 @@ try {
         }
         if (phone) {
           await archived.tap();
-          await page.locator('#rail-backdrop').tap({ position: { x: width - 4, y: 300 } });
+          await page.locator('#rail-close').tap();
           await page.locator('#rail-open[aria-expanded=false]').tap();
           assert.equal(await archived.evaluate(el => document.activeElement === el), true, 'the drawer restores the footer position');
           assert.equal((await archived.evaluate(colors)).ring, false, 'a touch reopen adds no keyboard ring');

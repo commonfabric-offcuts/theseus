@@ -192,7 +192,9 @@ waits and messages. It sends no deliveries and leaves activity alone.
 Send `topic.pulse` with target `{topic_id}`, `expected.pulse_revision`
 (zero for the first write) and arguments `{headline, moves}`. The headline
 is one nonempty line of at most 140 Unicode characters and one sentence.
-Final punctuation is optional. The ordered list of up to three moves
+Final punctuation is optional. Leave counts of open questions and waits
+out of the headline. The status line shows the reader’s current count.
+The ordered list of up to three moves
 defaults to empty. Each move is `{root_id, words}`, where the words occupy
 one nonempty line of at most 100 characters. The root must be a current
 public dossier opening in that topic. Even a whisper to the writer is
@@ -224,12 +226,19 @@ Topic managers can set the shared schedule
 on an open topic with `topic.pulse_cadence`, target `{topic_id}`, arguments
 `{cadence}` and `expected.cadence_revision` from the card. The command returns
 `{topic_id, cadence, revision, changed}`. The schedule has its own revision,
-starting at zero. Choosing the same setting leaves its revision alone.
+starting at zero. The first explicit topic choice sets revision one even
+when it matches the default. Repeating that choice leaves its revision alone.
 
-- **By hand** (`hand`, the default) leaves updates to **Update now**.
+Topics, including Conversation, default to **After activity**. A topic
+holding a pipeline piece or release defaults to **By hand**. Existing
+summaries without an explicit schedule follow these defaults. Changing the
+default leaves quiet topics asleep until someone posts.
+
+- **By hand** (`hand`) leaves updates to **Update now**.
 - **After activity** (`after_activity`) requests an update on new public
   writing, at least an hour after the last changed summary. Further messages
-  share that deadline. An idle topic waits for new writing.
+  share that deadline. An idle topic or one without an available writer
+  waits for new public writing before checking again.
 - **Every morning** (`morning`) checks at 7 AM Pacific local time, including
   across daylight saving changes. A late check covers missed mornings once.
 
@@ -289,13 +298,28 @@ can change without a new summary revision.
   notice stays in place. Each entry gives `root_id`, visible `replies`,
   the latest visible message time `last_ms` (null if untimed), and the
   cover’s `now` text (null if absent). A held root has no detail entry.
-  The map matches by ID and keeps stage and unread for unmatched rows,
-  so neither the rail nor a separate request needs to count replies.
 
-In One dossier at a time, the Wheelhouse card shows Course between
-Waiting on you and Log. A dot marks a wait and the text names who can
-answer it. Open a step to bring its dossier to the center. Press the
-count of dossiers without a next step to open the Dock.
+The topic summary shows the headline, writer, time and 24-hour sparkline.
+The schedule follows Start before the first summary and the refresh button
+in the byline afterward. Topic managers can open the schedule menu. Other
+readers see the current schedule as text. Read-only topics omit both the
+schedule and refresh controls. Questions and Moving are available even
+before the first write.
+
+The status line shows how many questions need the reader’s answer, or
+**All clear**. In both topic layouts, a question card shows the writer,
+time, question and available answers. **Reply…** opens a written reply to
+that question. **More** reads the individual message to show the explanation,
+links, attachments and a link to its dossier. **Less** closes the details.
+A summary refresh uses the viewer’s named waiting messages and keeps open
+details for unchanged questions without reading their full text again.
+Moving lists dossiers with unread news first, each with a dot, then other
+Working dossiers. Each group keeps Dossiers order. Show all reveals any
+titles beyond the first six. In Feed, a live refresh of an expanded list
+keeps up to 40 current titles open. If more remain, **+ N more** opens
+the complete list again. Only an explicit expansion loads continuation
+pages for Moving. The footer opens Dossiers and counts
+the other open dossiers, excluding closed stars and the Notices group.
 
 ### Outcome Wheelhouse
 
@@ -332,4 +356,6 @@ itself and supplies public dossier openings from this outcome. Only the
 owner or a coordinator with read access can change the schedule. Update now
 and the heartbeat share one private notice per outcome revision, delivered
 in Conversation to a writer or coordinator who can still read the outcome.
-Conversation's own Wheelhouse has a separate revision, schedule and request.
+The outcome schedule still defaults to **By hand**. Choosing its current
+setting leaves the revision alone. Conversation's own Wheelhouse has a
+separate revision, schedule and request.

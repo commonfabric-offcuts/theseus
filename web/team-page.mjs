@@ -4,7 +4,7 @@ import { spokenTime } from './times.mjs';
 import { AGENT_PALETTE, defaultColor } from './author-colors.mjs';
 import { TeamAdditions } from './team-additions.mjs';
 import { retiredName } from './retired-actors.mjs';
-import { TopicAgentRoster, lightRosterTarget } from './topic-agent-roster.mjs';
+import { TopicAgentRoster, lightRosterTarget, topicWorker } from './topic-agent-roster.mjs';
 import { TeamManagement } from './team-management.mjs';
 import { TeamAgentEditor } from './team-agent-editor.mjs';
 import { finishPaint, finishUnpainted } from './action-timing.mjs';
@@ -113,12 +113,15 @@ export function teamStatus(item, now = Date.now()) {
   return { tone: 'idle', main: 'Idle' + since(turn?.since_ms, now), detail: lastWrote };
 }
 
-export function teamSummary(answer) {
-  const people = answer.items;
-  const owner = people.find(item => item.actor_id === answer.owner_id && item.kind === 'person');
-  const agents = plural(people.filter(item => item.kind !== 'person').length, 'agent');
+export function teamSummary(answer, nameOf = actorName) {
+  const owner = answer.items.find(item => item.actor_id === answer.owner_id);
+  const agents = plural(answer.items.filter(item => item.kind !== 'person').length, 'agent');
   const seats = answer.hosted_seats;
-  return `${agents}${owner ? ` and ${actorName(owner)}` : ''} · ${seats.in_use} of ${seats.limit} hosted seats in use`;
+  return {
+    team: !owner ? agents : owner.kind === 'person' ? `${agents} and ${nameOf(owner)}`
+      : `${agents} including ${nameOf(owner)} (owner)`,
+    seats: `${seats.in_use} of ${seats.limit} hosted seats in use`,
+  };
 }
 
 export function teamOrder(items, ownerId) {
@@ -224,21 +227,6 @@ const el = (doc, tag, cls, words) => {
   return element;
 };
 
-function scopeLabel(doc, button, label, short, count = null) {
-  const compact = el(doc, 'span', 'topic-agents-short', short);
-  const wide = el(doc, 'span', 'topic-agents-wide', label);
-  const counted = Number.isSafeInteger(count);
-  button.setAttribute('aria-label', counted ? `${label} · ${count}` : label);
-  compact.setAttribute('aria-hidden', 'true');
-  wide.setAttribute('aria-hidden', 'true');
-  button.replaceChildren(wide, compact);
-  if (counted) {
-    const badge = el(doc, 'span', 'topic-agents-count', String(count));
-    badge.setAttribute('aria-hidden', 'true');
-    button.append(badge);
-  }
-}
-
 const topicAgent = row => row.kind !== 'person' && !row.retired && row.seat_state !== 'ended';
 const activityRank = row => row.now?.state === 'working' ? 0 : ['pending', 'preparing'].includes(row.seat_state) ? 2 : 1;
 
@@ -267,45 +255,245 @@ export function topicAgentWaitSummary(detail, latest, detailAt, latestAt) {
   return { count: latest.count, wait_counts: latest.wait_counts, first: sameSource ? first : null };
 }
 
-export class TeamPage {
-  identityName(row) {
-    return opaquePersonId(row.actor_id) ? this.personChoice(row, this.answer?.items ?? []) : actorName(row);
+// The cards above the directory fill in independently as they scroll into
+// view. Keep the pressed button in place without capturing the pointer:
+// dragging away must still cancel the click.
+function holdTeamGrid(grid, event) {
+  if (!event.isPrimary || event.button !== 0 || !event.target.closest('button') || grid.style.blockSize) return;
+  const win = grid.ownerDocument.defaultView;
+  const controller = new AbortController();
+  grid.style.blockSize = grid.getBoundingClientRect().height + 'px';
+  grid.style.overflow = 'clip';
+  const release = end => {
+    if (end.type !== 'blur' && end.pointerId !== event.pointerId) return;
+    controller.abort();
+    grid.style.blockSize = grid.style.overflow = '';
+  };
+  for (const name of ['pointerup', 'pointercancel', 'blur'])
+    win.addEventListener(name, release, { capture: name !== 'blur', signal: controller.signal });
+}
+
+// The team snapshot supplies both eligibility and the write fence. A topic
+// may also display a visitor who has never joined this outcome.
+class TeamCoordinator {
+  constructor(page, bootstrap) {
+    this.page = page;
+    this.bootstrap = bootstrap;
+    this.empty = el(page.doc, 'p', 'team-coordinator-empty',
+      "Nobody answers the conversation yet. Pick a coordinator on an agent's card.");
+    this.notice = el(page.doc, 'p', 'team-note team-coordinator-notice');
+    this.notice.setAttribute('role', 'status');
+    this.update(null);
   }
 
-  constructor({ host, workspace, member, read, reload, add, send, cards, current = () => true, doc = host.ownerDocument,
+  binding() {
+    const { instance_id, actor, authority } = this.bootstrap;
+    return JSON.stringify([instance_id, actor, authority]);
+  }
+
+  update(answer) {
+    const binding = this.binding();
+    if (binding !== this.bound) {
+      this.bound = binding;
+      this.pending = this.saving = null;
+      this.say('');
+    }
+    // A later switch back to this agent is a new choice, even if the
+    // original write was confirmed only by the roster after a lost reply.
+    if (this.pending && answer && (answer.coordinator_id === this.pending.id ||
+        answer.workspace_revision > this.pending.revision)) this.pending = null;
+    this.answer = answer;
+    this.eligible = new Set();
+    for (const row of answer?.items ?? []) {
+      if (topicAgent(row) && row.enabled === true) this.eligible.add(row.actor_id);
+    }
+    this.empty.hidden = Boolean(this.page.topicRoster) || answer?.coordinator_id !== null;
+  }
+
+  say(words) {
+    this.notice.textContent = words;
+    this.notice.hidden = !words;
+  }
+
+  paint(entry) {
+    const { row, status, buttons } = entry, id = row.actor_id;
+    const name = this.eligible.has(id) ? entry.name : null;
+    const role = !name ? null : this.answer.coordinator_id === id ? 'current' : 'choice';
+    // Don't mutate retained controls for unrelated roster updates.
+    if (entry.coordination === role && entry.coordinatorName === name &&
+        (role !== 'choice' || buttons.get('coordinator').getAttribute('aria-disabled') === String(Boolean(this.saving)))) return;
+    entry.coordinatorName = name;
+    if (entry.coordination !== role) {
+      entry.mark?.remove();
+      entry.description?.remove();
+      buttons.get('coordinator')?.remove();
+      buttons.delete('coordinator');
+      entry.coordination = role;
+      if (role === 'current') {
+        entry.mark = el(this.page.doc, 'span', 'agent-card-coordinator', 'Coordinator');
+        entry.description = el(this.page.doc, 'span', 'agent-card-duty', "Answers the conversation · picks up what isn't named");
+        status.prepend(entry.mark);
+        status.append(entry.description);
+      } else if (role === 'choice') {
+        const button = el(this.page.doc, 'button', 'agent-card-coordinate', 'Make coordinator');
+        button.type = 'button';
+        button.dataset.teamMember = id;
+        button.dataset.teamAction = 'coordinator';
+        button.onclick = () => this.choose(id, button);
+        buttons.set('coordinator', button);
+        status.append(button);
+      }
+    }
+    const button = buttons.get('coordinator');
+    if (role === 'current') entry.mark.setAttribute('aria-label', `Coordinator · ${name}`);
+    if (button) {
+      button.setAttribute('aria-label', `Make coordinator · ${name}`);
+      button.setAttribute('aria-disabled', String(Boolean(this.saving)));
+    }
+  }
+
+  busy(request) {
+    this.saving = request;
+    // Keep keyboard focus while blocking concurrent clicks across the grid.
+    for (const entry of this.page.cards.mounts.values())
+      entry.buttons.get('coordinator')?.setAttribute('aria-disabled', String(Boolean(request)));
+  }
+
+  result(request, receipt) {
+    const exact = receipt?.instance_id === this.bootstrap.instance_id && receipt.operation_id === request.operation &&
+      receipt.kind === 'workspace.coordinator_set' && receipt.recorded === true;
+    const saved = exact && receipt.status === 'committed' && receipt.result?.workspace_id === this.page.workspace &&
+      receipt.result.coordinator_id === request.id && Number.isSafeInteger(receipt.result.version);
+    const refused = exact && receipt.status === 'rejected';
+    if (saved || refused) this.pending = null;
+    if (saved) return '';
+    if (refused && receipt.error?.code === 'REVISION_CONFLICT') return 'Someone else changed this at the same moment. Try again.';
+    return refused && receipt.error?.message || 'The coordinator change was not confirmed. Choose again to retry.';
+  }
+
+  async choose(id, button) {
+    const { page, answer } = this;
+    if (this.saving || !page.current() || this.binding() !== this.bound || !this.eligible.has(id) ||
+        answer.coordinator_id === id || !Number.isSafeInteger(answer.workspace_revision)) return;
+    if (this.pending?.id !== id) this.pending = { id, revision: answer.workspace_revision, operation: crypto.randomUUID() };
+    const request = this.pending;
+    const current = () => page.current() && this.saving === request && this.bound === this.binding();
+    const held = page.doc.activeElement === button;
+    this.busy(request);
+    this.say('Changing coordinator…');
+    try {
+      let words;
+      try {
+        const receipt = await page.send('workspace.coordinator_set', { workspace_id: page.workspace }, { actor_id: id },
+          { workspace_revision: request.revision }, request.operation);
+        if (!current()) return;
+        words = this.result(request, receipt);
+      } catch (error) {
+        if (!current()) return;
+        words = `The coordinator change was not confirmed: ${error.message}`;
+      }
+      // Only the roster decides which card wears the mark.
+      try {
+        if (await page.reload() === false) words += ' The current coordinator could not be read.';
+      } catch (error) { words += ` The current coordinator could not be read: ${error.message}`; }
+      if (!current()) return;
+      this.say(words.trim());
+      if (held && page.doc.activeElement === page.doc.body) {
+        const controls = page.buttons.get(id);
+        (controls?.get('coordinator') ?? controls?.get('agent'))?.focus({ preventScroll: true });
+      }
+    } finally {
+      // A temporary identity check can suspend this same page during either
+      // await. Release only our own controls, even if a result was discarded.
+      if (this.saving === request) {
+        if (!current()) this.say('');
+        this.busy(null);
+      }
+    }
+  }
+}
+
+// Team rows describe where agents run. The shared name resolver needs
+// directory kinds so that even the first paint uses the right palette.
+const teamPerson = ({ actor_id, name, kind }) => ({ actor_id, name, kind: kind === 'person' ? 'human' : 'agent' });
+
+export class TeamPage {
+  identityName(row) {
+    if (row.kind === 'person' && !opaquePersonId(row.actor_id)) return actorName(row);
+    return this.personChoice(teamPerson(row), this.people ?? []);
+  }
+
+  constructor({ host, workspace, member, read, reload, add, send, cards, bootstrap, current = () => true, doc = host.ownerDocument,
     backHost = host, color = defaultColor, agentColors = null, topicAgents = null, undoCurrent = current, createAgent = null,
     shell = null, reloadAfterUpdate = null, personChoice = actorChoice, openAgentDay = null, changeAgentTopic = null }) {
     Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors,
       topicAgents, createAgent, shell, reloadAfterUpdate, personChoice, openAgentDay, changeAgentTopic });
+    // The Conversation grid has Team's outcome-wide shortcut. Only an
+    // ordinary topic roster mixes in the topic's local attention snapshot.
+    this.workspaceWaits = Boolean(openAgentDay || (topicAgents && !topicAgents.roster));
     this.back = topicAgents ? el(doc, 'button', 'team-back', topicAgents.backLabel ?? '‹ Feed') : el(doc, 'a', 'team-back', '← Outcome');
     if (topicAgents) {
       this.back.type = 'button';
       this.back.onclick = topicAgents.back;
       if (topicAgents.feedBack) this.back.dataset.topicFeedBack = '';
     } else this.back.href = routeHref({ kind: 'workspace', id: workspace });
-    this.summary = el(doc, 'p', 'team-summary');
     this.filter = filters[0];
     this.retiredPage = { items: [], next: null, request: 0, revision: null, loading: false, error: '' };
     this.filterBar = el(doc, 'div', 'team-filters');
-    this.filterBar.setAttribute('role', 'group');
-    this.filterBar.setAttribute('aria-label', 'Filter Team');
     this.filterBar.hidden = true;
+    const filterRow = el(doc, 'div', 'team-filter-row');
+    this.filterTabs = el(doc, 'div', 'team-filter-tabs');
+    this.filterTabs.setAttribute('role', 'tablist');
+    this.filterTabs.setAttribute('aria-label', 'Filter Team');
+    filterRow.append(this.filterTabs);
+    this.filterBar.append(filterRow);
     this.filterButtons = filters.map(filter => {
-      const button = el(doc, 'button', 'team-filter', filter.label);
+      const button = el(doc, 'button', 'team-filter topic-header-tab', filter.label);
       button.type = 'button';
+      button.id = 'team-filter-' + filter.id;
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-controls', 'team-filter-panel');
+      const count = el(doc, 'span', 'topic-knowledge-count');
+      count.hidden = true;
+      button.append(' ', count);
       button.addEventListener('click', () => {
         this.filter = filter;
         this.paint();
+        this.revealSelectedFilter();
         void this.refreshRetired({ retry: true });
       });
-      this.filterBar.append(button);
+      this.filterTabs.append(button);
       return button;
+    });
+    this.filterTabs.addEventListener('keydown', event => {
+      const index = this.filterButtons.indexOf(event.target);
+      if (index < 0 || event.defaultPrevented || event.isComposing ||
+          event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const last = this.filterButtons.length - 1;
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? last
+        : event.key === 'ArrowLeft' ? (index === 0 ? last : index - 1)
+        : event.key === 'ArrowRight' ? (index === last ? 0 : index + 1) : null;
+      if (next === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const button = this.filterButtons[next];
+      button.focus({ preventScroll: true });
+      button.click();
     });
     this.note = el(doc, 'p', 'team-note', 'Opening Team…');
     this.note.setAttribute('role', 'status');
     this.creationFailure = el(doc, 'div');
     this.creationFailure.hidden = true;
     this.grid = el(doc, 'div', 'team-grid');
+    if (!topicAgents?.roster) {
+      this.filterPanel = el(doc, 'div', 'team-filter-panel');
+      this.filterPanel.id = 'team-filter-panel';
+      const Resize = doc.defaultView?.ResizeObserver;
+      if (Resize) {
+        this.filterResize = new Resize(() => this.revealSelectedFilter());
+        this.filterResize.observe(this.filterTabs);
+      }
+    }
     this.createdHere = [];
     if (topicAgents?.topicId || openAgentDay) {
       const repaintOrder = () => queueMicrotask(() => {
@@ -346,55 +534,44 @@ export class TeamPage {
     this.editAttempts = new Map();
     this.setupAttempts = new Map();
     const controls = el(doc, 'div', 'team-management-controls');
-    this.outside = Boolean(topicAgents?.outside);
     if (topicAgents) {
       controls.classList.add('topic-agents-controls');
       controls.append(this.back);
-    } else {
-      backHost.append(this.back);
-      controls.append(this.summary);
+    } else backHost.append(this.back);
+    if (!topicAgents?.roster) {
+      this.overview = el(doc, 'div', 'team-overview');
+      this.overview.hidden = true;
+      this.heading = el(doc, 'h2', 'team-heading');
+      this.explanation = el(doc, 'p', 'team-explanation');
+      this.overview.append(this.heading, this.explanation);
+      controls.append(this.overview);
+      this.seats = el(doc, 'span', 'team-seat-count');
+      filterRow.append(this.seats);
     }
-    const scope = this.scope = el(doc, 'div', 'topic-agents-scope');
-    scope.setAttribute('role', 'radiogroup');
-    scope.setAttribute('aria-label', 'Agents shown');
-    scope.hidden = true;
-    this.thisTeam = el(doc, 'button', 'topic-agents-tab', 'This team');
-    this.allAgents = el(doc, 'button', 'topic-agents-tab', 'All agents');
-    for (const button of [this.thisTeam, this.allAgents]) {
-      button.type = 'button';
-      button.setAttribute('role', 'radio');
-      button.onclick = () => {
-        this.showOutside(button === this.allAgents);
-        void this.refreshRetired({ retry: true });
-      };
-      scope.append(button);
-    }
-    this.selectScope(this.outside);
-    scope.addEventListener('keydown', event => {
-      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-      const other = event.target === this.thisTeam ? this.allAgents : this.thisTeam;
-      event.preventDefault();
-      other.focus();
-      other.click();
-    });
-    if (topicAgents && !topicAgents.roster) controls.append(scope);
     if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current, undoCurrent, createAgent});
-    if (this.management) {
-      if (topicAgents && !topicAgents.roster) scopeLabel(doc, this.management.add, '+ New agent', '+ New');
-      this.management.add.onclick = () => void this.openCreation();
-    }
+    if (this.management) this.management.add.onclick = () => void this.openCreation();
     host.append(controls);
-    if (!topicAgents) host.append(scope);
     if (topicAgents?.roster) {
       this.topicRoster = new TopicAgentRoster(this);
       this.topicRoster.host.hidden = true;
       host.append(this.topicRoster.host);
     }
-    host.append(this.filterBar, this.note, this.creationFailure, this.grid, this.moreRetired);
+    if (this.cards?.wheelhouse) host.append(this.cards.wheelhouse.root);
+    host.append(this.filterBar);
+    const panelContents = [this.note, this.creationFailure];
+    if (bootstrap && cards && send) {
+      this.coordinator = new TeamCoordinator(this, bootstrap);
+      panelContents.push(this.coordinator.notice, this.coordinator.empty);
+    }
+    panelContents.push(this.grid, this.moreRetired);
+    if (this.filterPanel) {
+      this.filterPanel.append(...panelContents);
+      host.append(this.filterPanel);
+    } else host.append(...panelContents);
     if (!this.topicRoster) this.additions = new TeamAdditions({ host, workspace, read, reload, add, current,
       focusMember: id => this.buttons.get(id)?.get('more'),
-      focusScope: () => this.allAgents,
-      exclude: id => this.outside && (this.arrival?.agent.id === id || this.draft?.confirmed?.agent.id === id) });
+      exclude: id => this.arrival?.agent.id === id || this.draft?.confirmed?.agent.id === id });
+    this.additions?.section.addEventListener('pointerdown', event => holdTeamGrid(this.grid, event));
     host.append(this.sheet);
   }
 
@@ -402,21 +579,80 @@ export class TeamPage {
     return this.topicAgents?.backFocus?.() ?? this.back;
   }
 
-  selectScope(outside) {
-    for (const button of [this.thisTeam, this.allAgents]) {
-      const selected = (button === this.allAgents) === outside;
-      button.setAttribute('aria-checked', String(selected));
-      button.tabIndex = selected ? 0 : -1;
-    }
+  stopFilterResize() {
+    this.filterResize?.disconnect();
   }
 
-  showOutside(outside) {
-    this.outside = outside;
-    if (this.topicRoster) return this.topicRoster.showOther(outside);
-    this.selectScope(outside);
-    this.paint();
-    this.additions.paint(this.answer);
-    this.additions.show(outside);
+  revealSelectedFilter() {
+    const strip = this.filterTabs;
+    if (this.filterBar.hidden || !(strip.scrollWidth > strip.clientWidth)) return;
+    const selected = this.filterButtons[filters.indexOf(this.filter)].getBoundingClientRect();
+    const bounds = strip.getBoundingClientRect();
+    const style = this.doc.defaultView.getComputedStyle(strip);
+    const start = bounds.left + parseFloat(style.paddingLeft);
+    const end = bounds.right - parseFloat(style.paddingRight);
+    const left = selected.left < start ? selected.left - start : selected.right > end ? selected.right - end : 0;
+    if (left) strip.scrollBy({ left, behavior: 'instant' });
+  }
+
+  paintFilterCount(index, count) {
+    const badge = this.filterButtons[index].querySelector('.topic-knowledge-count');
+    const words = count?.toLocaleString() ?? '';
+    if (badge.textContent === words) return false;
+    badge.textContent = words;
+    badge.hidden = count == null;
+    return true;
+  }
+
+  retiredFilterCount() {
+    const page = this.retiredPage;
+    if (page.revision != null && page.revision === this.answer?.retired_revision &&
+        !page.loading && !page.error && page.next === null) return page.items.length;
+    return null;
+  }
+
+  paintFilters(roster) {
+    this.filterBar.hidden = !this.answer || Boolean(this.topicRoster);
+    if (this.filterBar.hidden) return;
+    let changed = false;
+    for (const [index, filter] of filters.entries()) {
+      const count = filter.id === 'retired' ? this.retiredFilterCount() : teamFilterRows(roster, filter.id).length;
+      if (this.paintFilterCount(index, count)) changed = true;
+      const button = this.filterButtons[index];
+      const selected = filter === this.filter;
+      if (button.getAttribute('aria-selected') !== String(selected)) {
+        button.setAttribute('aria-selected', String(selected));
+        button.tabIndex = selected ? 0 : -1;
+        changed = true;
+      }
+    }
+    const tab = this.filterButtons[filters.indexOf(this.filter)];
+    if (this.filterPanel.getAttribute('aria-labelledby') !== tab.id) {
+      this.filterPanel.setAttribute('aria-labelledby', tab.id);
+      this.filterPanel.setAttribute('role', 'tabpanel');
+      this.filterPanel.tabIndex = 0;
+    }
+    if (changed) this.revealSelectedFilter();
+  }
+
+  paintOverview(answer) {
+    if (!this.overview) return;
+    if (this.overview.hidden !== !answer) this.overview.hidden = !answer;
+    if (!answer) {
+      this.heading.textContent = this.explanation.textContent = this.seats.textContent = '';
+      return;
+    }
+    const summary = teamSummary(answer, row => this.identityName(row));
+    const heading = `${answer.title || 'Outcome'} team · ${summary.team}`;
+    if (this.heading.textContent !== heading) this.heading.textContent = heading;
+    if (this.seats.textContent !== summary.seats) this.seats.textContent = summary.seats;
+    const coordinator = answer.items.find(row => row.actor_id === answer.coordinator_id &&
+      !row.retired && row.seat_state !== 'ended' && row.enabled !== false);
+    const guidance = coordinator
+      ? `${this.identityName(coordinator)} answers here; the others answer when named`
+      : 'Name an agent to get an answer';
+    const explanation = this.topicAgents ? `The conversation follows the team · ${guidance}` : '';
+    if (this.explanation.textContent !== explanation) this.explanation.textContent = explanation;
   }
 
   clearCreationFailure() {
@@ -435,7 +671,6 @@ export class TeamPage {
     this.openingCreation = true;
     const current = this.topicAgents?.startCreation?.() ?? this.current;
     this.clearCreationFailure();
-    const outside = !this.topicRoster && Boolean(this.outside);
     let code;
     try {
       code = await loadTeamModule('./agent-creation.mjs', this.shell, current);
@@ -456,7 +691,7 @@ export class TeamPage {
         colors: this.agentColors, topicId: this.topicRoster ? this.topicAgents.topicId : null });
       if (resume && !confirmedAgent(creation.record)) return;
       const draft = this.draft = new AgentDraft({ doc: this.doc, workspace: this.workspace, answer: this.answer,
-        outside: creation.record?.form.outside ?? outside, color: this.color, creation, read: this.read,
+        outside: creation.record?.form.outside ?? false, color: this.color, creation, read: this.read,
         current: () => this.current() && this.draft === draft, refresh: this.reload,
         repaint: () => {
           if (draft.confirmed && !draft.setupCard) {
@@ -533,24 +768,32 @@ export class TeamPage {
     return true;
   }
 
+  revealWheelhouseAgent(member) {
+    if (this.focusAgent(member) || this.filter === filters[0]) return;
+    this.filter = filters[0];
+    this.paint();
+    this.focusAgent(member);
+  }
+
   async load(timing) {
     try {
       if (!this.current()) return false;
-      const topicId = this.topicAgents?.topicId;
+      const topicId = this.topicRoster && this.topicAgents.topicId;
       const answer = await this.read('workspace_team', { workspace_id: this.workspace, directory_count: true,
         ...(this.cards && { card_locations: true }), ...(topicId && { topic_id: topicId }),
-        ...(this.openAgentDay && { workspace_waits: true }) }, timing);
+        ...(this.workspaceWaits && { workspace_waits: true }) }, timing);
       if (!this.current()) return false;
       if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items) || !answer.hosted_seats ||
           topicId && answer.topic_id !== topicId) {
         throw Error('Team could not be confirmed.');
       }
       this.answer = answer;
+      this.people = answer.items.map(teamPerson);
+      this.coordinator?.update(answer);
       this.management?.paint(answer);
       if (this.management && !this.createAgent) this.management.add.hidden = true;
       void this.draft?.observe(answer);
       if (!this.topicAgents) this.back.textContent = answer.title ? `← ${answer.title}` : '← Outcome';
-      this.summary.textContent = teamSummary(answer);
       if (this.createAgent && answer.can_add_agent && !this.checkedCreation) {
         this.checkedCreation = true;
         let saved;
@@ -563,14 +806,8 @@ export class TeamPage {
           if (!this.current()) return false;
         }
       }
-      if (this.topicRoster) this.paint();
-      else {
-        this.scope.hidden = false;
-        const teamCount = answer.items.filter(topicAgent).length;
-        scopeLabel(this.doc, this.thisTeam, 'This team', 'Team', teamCount);
-        scopeLabel(this.doc, this.allAgents, 'All agents', 'All', answer.directory_agents);
-        this.showOutside(this.outside);
-      }
+      this.paint();
+      this.additions?.paint(answer);
       if (this.member) {
         if (this.topicAgents) {
           const row = answer.items.find(item => item.actor_id === this.member && topicAgent(item));
@@ -602,7 +839,7 @@ export class TeamPage {
           if (!this.canEdit(row)) this.closeSheet();
           else {
             this.editor.showTeamRead('');
-            this.editor.showApplied(row.prompt?.applied_version);
+            this.editor.showUpdates(row);
           }
         } else if (category) this.openList(row, category, action);
         else this.menu(row);
@@ -610,6 +847,10 @@ export class TeamPage {
       return true;
     } catch (error) {
       if (!this.current()) return false;
+      this.coordinator?.update(null);
+      if (this.coordinator) {
+        for (const entry of this.cards.mounts.values()) this.coordinator.paint(entry);
+      }
       const code = error?.details?.error?.code ?? error?.code;
       if (!['FORBIDDEN', 'NOT_FOUND', 'INVALID_ACTOR'].includes(code)) {
         if (this.cards?.reportRetirementReadFailure?.() || this.topicAgents?.reportRetirementReadFailure?.()) return false;
@@ -620,20 +861,26 @@ export class TeamPage {
       }
       this.closeSheet();
       this.answer = null;
+      this.people = [];
       this.visitingAuthor?.remove();
       this.visitingAuthor = null;
       this.management?.paint(null);
       Object.assign(this.retiredPage, { request: this.retiredPage.request + 1, items: [], next: null, revision: null, loading: false, error: '' });
       this.filterBar.hidden = true;
+      if (this.filterPanel) {
+        this.filterPanel.removeAttribute('role');
+        this.filterPanel.removeAttribute('aria-labelledby');
+        this.filterPanel.removeAttribute('tabindex');
+      }
       if (!this.topicAgents) this.back.textContent = '← Outcome';
       this.buttons.clear();
       this.grid.replaceChildren();
       this.cards?.observe(this.grid);
+      if (this.cards?.wheelhouse) this.cards.setWheelhouse([], null, this);
       this.additions?.paint(null);
       this.topicRoster?.paint(null);
-      this.scope.hidden = true;
       this.moreRetired.hidden = true;
-      this.summary.textContent = '';
+      this.paintOverview(null);
       this.note.hidden = false;
       this.note.textContent = error?.message || 'Team could not be read.';
       return false;
@@ -643,8 +890,9 @@ export class TeamPage {
   }
 
   refreshRetired({ retry = false } = {}) {
-    if (!this.answer || this.outside || this.filter.id !== 'retired') return;
+    if (!this.answer || this.filter.id !== 'retired') return;
     const page = this.retiredPage;
+    if (page.loading && page.loadingRevision === this.answer.retired_revision) return;
     if (page.revision !== this.answer.retired_revision || (retry && page.error)) return this.loadRetired(true);
   }
 
@@ -653,6 +901,7 @@ export class TeamPage {
     if (!first && (page.loading || page.next === null)) return;
     const request = ++page.request;
     page.loading = true;
+    page.loadingRevision = this.answer?.retired_revision;
     page.error = '';
     const cursor = first ? null : page.next;
     this.paint();
@@ -677,11 +926,13 @@ export class TeamPage {
       if (this.current() && page.request === request) {
         page.loading = false;
         if (this.filter.id === 'retired') this.paint();
+        else if (this.paintFilterCount(filters.length - 1, this.retiredFilterCount())) this.revealSelectedFilter();
       }
     }
   }
 
   waitSummary(actor) {
+    if (this.workspaceWaits) return this.answer?.waiting_on_you?.[actor];
     return topicAgentWaitSummary(this.answer?.waiting_on_you?.[actor], this.topicAgents?.waiting?.(actor),
       this.answer?.commit_seq, this.topicAgents?.waitingAt?.());
   }
@@ -691,16 +942,12 @@ export class TeamPage {
   }
 
   paint() {
+    this.paintOverview(this.answer);
     const roster = this.answer?.items ?? [];
     this.topicRoster?.paint(this.answer);
-    const all = this.topicRoster && this.answer ? this.topicRoster.rows(roster) : this.topicAgents ? roster.filter(topicAgent) : roster;
-    this.filterBar.hidden = !this.answer || Boolean(this.topicAgents) || this.outside;
-    const selected = this.outside ? filters[0] : this.filter;
-    for (const [index, filter] of filters.entries()) {
-      const button = this.filterButtons[index];
-      button.textContent = filter.id === 'retired' ? filter.label : `${filter.label} · ${teamFilterRows(all, filter.id).length}`;
-      button.setAttribute('aria-pressed', String(filter === selected));
-    }
+    const all = this.topicRoster && this.answer ? this.topicRoster.rows(roster) : roster;
+    this.paintFilters(all);
+    const selected = this.filter;
     const retired = selected.id === 'retired';
     const page = this.retiredPage;
     const visible = this.draft && !this.topicRoster ? all.filter(row => !this.draft.pendingMember(row.actor_id)) : all;
@@ -748,7 +995,7 @@ export class TeamPage {
         if (entry) cards.push(this.cards.register(this, entry.row, entry));
       }
     }
-    if (!this.topicRoster && this.arrival && (this.outside || !this.arrival.onTeam) &&
+    if (!this.topicRoster && this.arrival && !this.arrival.onTeam &&
         !roster.some(row => row.actor_id === this.arrival.agent.id)) {
       const arrival = this.arrival;
       if (!arrival.outsideCard) {
@@ -772,9 +1019,13 @@ export class TeamPage {
     if (this.cards) arrange(this.grid, cards, focusedCard);
     else this.grid.replaceChildren(...cards);
     this.cards?.observe(this.grid);
+    if (this.cards?.wheelhouse) {
+      const members = all.filter(row => !row.topicOnly && topicWorker(row));
+      this.cards.setWheelhouse(teamOrder(members, this.answer?.owner_id), this.answer?.waiting_on_you, this);
+    }
     this.topicRoster?.painted(rows, cards);
     this.paintCreationArrival();
-    this.note.textContent = this.topicAgents ? (rows.length || this.draft ? '' : this.topicRoster ? 'No agents in this topic yet.' : this.outside ? '' : 'No agents on this team.')
+    this.note.textContent = this.topicRoster ? (rows.length || this.draft ? '' : 'No agents in this topic yet.')
       : retired && page.error ? page.error : rows.length ? ''
       : retired && page.loading ? 'Reading retired agents…' : retired && page.next ? '' : selected.empty;
     this.note.hidden = !this.note.textContent;
@@ -807,7 +1058,16 @@ export class TeamPage {
     }
   }
 
+  refreshIdentityNames() {
+    if (!this.answer) return;
+    // Directory entries or saved colors may arrive after the roster.
+    if (this.cards?.mounts && [...this.cards.mounts.values()].some(entry =>
+      entry.name !== this.identityName(entry.row))) this.paint();
+    else this.paintOverview(this.answer);
+  }
+
   paintIdentityColors() {
+    this.refreshIdentityNames();
     if (this.draft?.current()) this.draft.creation.keepLatestColor();
     for (const dot of this.host.querySelectorAll('[data-team-identity], [data-team-agent]')) {
       const id = dot.dataset.teamIdentity ?? dot.dataset.teamAgent;
@@ -815,6 +1075,7 @@ export class TeamPage {
         this.color(id, dot.dataset.teamIdentityKind ?? 'agent');
       for (const name of AGENT_PALETTE) dot.classList.toggle(`agent-${name}`, name === color);
     }
+    this.cards?.wheelhouse?.paint();
   }
 
   button(row, action, words, onClick, cls = 'team-link') {

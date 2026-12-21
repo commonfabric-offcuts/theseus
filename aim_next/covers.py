@@ -23,11 +23,17 @@ from . import cover_echo
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
-from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_pictures, cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait, pending_preview, section_written_times, stored_value, written
+from .cover_runs import CoverRuns
+from .cover_values import (
+    COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_actions, cover_nature, cover_pictures,
+    cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait,
+    pending_preview, section_written_times, stored_value, written,
+)
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
 from .for_you_checks import pending_checks
 from .message_edit import revision, withheld
+from .operation_records import NOT_RUN_NOTICE
 from .prediction_miss import remember_cover
 from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, dossier_unread_by_author, first_public_agent_reply
 from .standing_conversation import is_conversation
@@ -77,7 +83,7 @@ def dossier_wait_kind(authors):
     return "questions" if next(dossier_question_ids(authors), None) is not None else "to_accept"
 
 
-class Covers(VisualParts):
+class Covers(VisualParts, CoverRuns):
     def _validate_cover_quote(self, db, actor, topic_id, reply_to, quote, private_to):
         from .whispers import quote_allowed
 
@@ -687,7 +693,8 @@ class Covers(VisualParts):
         if payload["done_by"] is None:
             return
         word = owners_word(db, owner, payload["message_id"], payload["done_by"])
-        seen = word is not None and db.execute("SELECT 1 FROM messages m WHERE m.id=:id AND " + VISIBLE,
+        seen = word is not None and db.execute("SELECT 1 FROM messages m WHERE m.id=:id AND " + VISIBLE
+                                               + " AND " + NOT_RUN_NOTICE.format(m="m"),
                                                {"id": word["id"], "actor": actor}).fetchone()
         if not seen:
             raise Refusal("DONE_BY_OWNER", DONE_REFUSED)
@@ -710,8 +717,10 @@ class Covers(VisualParts):
         return (ask_waits(db, topic, ask, ref["actor_id"])
                 and chart_ask_matches_item(db, workspace, ask["id"], ref["number"], release_by_workspace))
 
-    def _record_cover(self, db, actor, message, before, value, revision, note=None, *, tell=True, section_patch=None):
+    def _record_cover(self, db, actor, message, before, value, revision, note=None, *, tell=True, section_patch=None, credit=None):
         entry = {"changed_fields": changed_cover_fields(before, value)}
+        if credit:
+            entry["credit"] = credit
         if note is not None:
             entry["note"] = note
         if section_patch:
@@ -862,6 +871,11 @@ class Covers(VisualParts):
             fields["chart_asks"] = [ref for ref in fields["chart_asks"]
                                     if self._chart_ask_ref(db, actor, ref, release_by_workspace)]
         value = dict(before, **fields)
+        if "actions" in fields:
+            if fields["actions"]:
+                value["actions"] = cover_actions(db, fields["actions"], before.get("actions", ()))
+            else:
+                value.pop("actions", None)
         if "hero_from" in fields:
             source_id = value.pop("hero_from")
             if source_id is None:
@@ -1078,6 +1092,8 @@ class Covers(VisualParts):
             return {
                 "stands": value["stands"],
                 "waiting": "\n\n".join(waits) or None,
+                "actions": "\n\n".join("\n".join(filter(None, (a["text"], a.get("risky"))))
+                                        for a in value.get("actions", ())) or None,
                 "payload": (value["payload"] or {}).get("text"),
                 **{key: birth.get(key) for key in ("nature", "done_when")},
                 **{"section." + key: sections.get(key) for key in COVER_SECTIONS},

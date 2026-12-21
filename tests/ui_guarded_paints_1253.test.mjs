@@ -5,9 +5,10 @@ import { HealthLight, CHECKING_WORDS, UNREAD_WORDS, LIT_WORDS } from '../web/hea
 import { OutlineRail } from '../web/outline-rail.mjs';
 import { validWaitCounts, waitTotal, waitWords } from '../web/dossier-waits.mjs';
 import { renderer799 } from './fixtures/renderer799.mjs';
-const app=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8'),outline=readFileSync(new URL('../web/outline-rail.mjs',import.meta.url),'utf8');
+const app=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
 const from=app.indexOf('function paintStarredStatus()'),until=app.indexOf('// The fallback is a real canonical dossier route',from);assert.ok(from>=0&&until>from);const starredCode=app.slice(from,until);
-const a=outline.indexOf('  paint() {'),b=outline.indexOf('  waitingCountFor(items)',a);assert.ok(a>=0&&b>a);const outlineCode='function paint()'+outline.slice(a+'  paint()'.length,b);
+// Isolate paint itself, regardless of which method follows it in the class.
+const outlineCode='function '+OutlineRail.prototype.paint.toString();
 // Count requested setters, not style recalculation, exact pixels or native focus.
 function target(text=''){
  let words=text,hidden=false;const writes=[],attrs=new Map(),classes=new Set();

@@ -22,7 +22,7 @@ from .search_query import _words
 from .wiki_fact_links import PAGE_HAS_FACT_LINK, WikiFactLinks, resolve_fact_names
 from .wiki_fields import fields_cursor, fields_options, matching_citation, read_fields
 from .wiki_notes import NOTES_PREFIX, WikiNotes
-from .wiki_photos import WikiPhotos
+from .wiki_photos import NOTES_MEDIA, WikiPhotos
 from .wiki_recording import require_page_recording, require_wiki_recording
 
 
@@ -161,7 +161,7 @@ def _document_cursor(row):
 
 def _document_order(cursor):
     count, name, kind, ref = cursor
-    return count, name.casefold(), kind, ref
+    return count != 0, count, name.casefold(), kind, ref
 
 
 def page_cursor(view, cursor, *, documents=False):
@@ -170,7 +170,8 @@ def page_cursor(view, cursor, *, documents=False):
     if view == "knowledge_page_sources":
         if documents:
             if (not isinstance(cursor, list) or len(cursor) != 4
-                    or type(cursor[0]) is not int or not -(2**63) < cursor[0] < 0
+                    or type(cursor[0]) is not int or not -(2**63) < cursor[0] <= 0
+                    or (cursor[0] == 0 and cursor[2] != "file")
                     or not isinstance(cursor[1], str) or not 0 < len(cursor[1]) <= DOCUMENT_NAME_LIMIT
                     or cursor[2] not in DOCUMENT_KINDS):
                 raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding Wiki documents response")
@@ -791,6 +792,16 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
                     break
         answer = {"instance_id": self.instance_id, "page_id": page["id"]}
         if documents:
+            if page["notes_page_id"]:
+                cited = {doc["ref"] for doc in sources if doc["kind"] == "file"}
+                params = self._wiki_media_params(page, actor, actor_kind == "agent")
+                for row in db.execute(NOTES_MEDIA, params):
+                    if row["id"] not in cited:
+                        sources.append(dict(kind="file", ref=row["id"], name=row["name"], label=row["name"],
+                                            document_name=row["name"], count=0, content_type=row["content_type"],
+                                            size_bytes=row["size_bytes"], source_ref={
+                                                "kind": "memory", "id": row["item_id"], "revision": row["revision"],
+                                            }))
             answer["document_count"] = len(sources)
             sources.sort(key=lambda source: _document_order(_document_cursor(source)))
             if cursor is not None:

@@ -93,7 +93,8 @@ try {
         const body = page.locator('body');
         const home = page.locator('.topic-knowledge-home');
         const files = home.locator('.knowledge-resources [data-rail-image]');
-        const links = home.locator('a[data-outcome-link="' + url + '"]');
+        const linkFor = value => home.locator('a[data-outcome-link="' + value + '"]');
+        const links = linkFor(url), second = linkFor(url + '/second');
         const title = page.getByRole('textbox', {name: 'Page title', exact: true});
         const notice = words => page.locator('.release-toast').filter({has: page.getByText(words, {exact: true})});
         const undo = async words => {
@@ -124,11 +125,13 @@ try {
           await page.locator('body[data-ready=true]').waitFor();
           assert.equal(await paste(body, 'outside Knowledge'), false);
           await press(page.getByRole('tab', {name: /^Knowledge/}));
-          await home.locator('.file-create').waitFor();
-          await home.locator('.link-create').waitFor();
-          await home.locator('.notebook-window-create').waitFor();
+          await home.getByRole('button', {name: 'Add to notes, files and links'}).waitFor();
+          if (!before) await home.getByText(hint, {exact: true}).waitFor();
           if (before) {
             assert.equal(await paste(body, url), false);
+            assert.equal(await paste(body, url + '/second'), false);
+            assert.equal(await links.count() + await second.count(), 0);
+            assert.equal(calls('workspace.link_set').length, 0);
             assert.equal(await home.getByText(hint, {exact: true}).count(), 0);
             await shot('before');
             console.log(key, 'control paste left alone');
@@ -158,9 +161,24 @@ try {
           await links.waitFor();
           assert.equal(await links.getAttribute('aria-label'), 'example.org');
           await shot('links');
+          // Each notice must undo its own paste, even when two are visible.
+          assert.equal(await paste(body, url + '/second'), true);
+          await second.waitFor();
+          const later = notice('Added to Links').nth(1);
+          await later.waitFor();
+          await shot('successive');
+          await press(later.getByRole('button', {name: 'Undo', exact: true}));
+          await second.waitFor({state: 'detached'});
+          await links.waitFor();
+          await shot('undo-second');
           await undo('Added to Links');
           await links.waitFor({state: 'detached'});
-          const [saved, removed] = calls('workspace.link_set');
+          const [saved, addedSecond, removedSecond, removed] = calls('workspace.link_set');
+          assert.equal(addedSecond.args.url, url + '/second');
+          assert.equal(removedSecond.args.url, addedSecond.args.url);
+          assert.equal(removedSecond.args.removed, true);
+          assert.equal(removedSecond.expected.link_revision, addedSecond.expected.link_revision + 1);
+          assert.equal(removed.args.url, url);
           assert.equal(saved.args.url, url);
           assert.equal(removed.args.removed, true);
           assert.equal(removed.expected.link_revision, saved.expected.link_revision + 1);
@@ -170,10 +188,10 @@ try {
           const duplicate = notice('Already in Links');
           await duplicate.waitFor();
           assert.equal(await duplicate.getByRole('button').count(), 0);
-          assert.equal(calls('workspace.link_set').length, 3);
+          assert.equal(calls('workspace.link_set').length, 5);
           await undo('Added to Links');
           await links.waitFor({state: 'detached'});
-          assert.deepEqual(calls('workspace.link_set').map(r => r.expected.link_revision), [0, 1, 2, 3]);
+          assert.deepEqual(calls('workspace.link_set').map(r => r.expected.link_revision), [0, 0, 1, 1, 2, 3]);
           const search = home.getByRole('textbox', {name: 'Search facts and pages'}).or(home.getByRole('searchbox'));
           await keyboardPaste(page, url, search);
           assert.equal(await search.inputValue(), url);
@@ -236,7 +254,7 @@ try {
             assert.equal(calls('memory.delete').at(-1).target.item_id, made.target.item_id);
           }
           assert.equal(calls('memory.create').length, 2);
-          const writes = phone ? 4 : 6;
+          const writes = phone ? 6 : 8;
           assert.equal(calls('workspace.link_set').length, writes);
           for (const [kind, text, images] of [['media.begin', '', 1], ['workspace.link_set', url, 0], ['memory.create', 'Try a new page', 0]]) {
             refuse = kind;
@@ -263,12 +281,26 @@ try {
           assert.equal(await links.count(), 0);
           assert.equal(await title.count(), 0);
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+          // Remove uses the live menu's batch command and its own inverse.
+          const menuURL = url + '/menu', menuLink = linkFor(menuURL);
+          assert.equal(await paste(body, menuURL), true);
+          await menuLink.waitFor();
+          await menuLink.click({button: 'right'});
+          await press(page.getByRole('menuitem', {name: 'Remove', exact: true}));
+          await menuLink.waitFor({state: 'detached'});
+          const [removal] = calls('workspace.link_batch_remove');
+          assert.deepEqual(removal.args.targets, [{url: menuURL, revision: 1}]);
+          await undo('Removed 1 link.');
+          await menuLink.waitFor();
+          assert.equal(calls('workspace.link_batch_undo').at(-1).target.operation_id, removal.operation_id);
+          await shot('restored');
+          console.log(key, 'successive URLs, both targeted Undos, pasted link Remove and menu Undo passed');
           const archived = await control({method: 'topic_state', topic_id: topic, operation_id: topic + '-archive', args: {archived: true}});
           assert.equal(archived.status, 'committed');
           await home.getByText(hint, {exact: true}).waitFor({state: 'hidden'});
           await home.waitFor();
           assert.equal(await paste(body, url), false);
-          assert.equal(calls('workspace.link_set').length, writes + 1);
+          assert.equal(calls('workspace.link_set').length, writes + 2);
           assert.deepEqual(problems, []);
           console.log(key, 'image and upload recovery, URL and preview, search, Page title, Undo, field and archive guards, three refusals passed');
         } catch (error) {

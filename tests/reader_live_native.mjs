@@ -140,6 +140,8 @@ export async function liveChecks({ check, page, until, control, observations, or
   await check('live turning on notifications hides the button once the person allows them', async () => {
     const p = await page('live-notify', null, true, { url: origin + '/' });
     await until(() => p.evaluate("document.querySelector('#notify').hidden === false"), 'the button is offered');
+    await p.point('#settings-open');
+    await p.point('#settings-dialog [data-section=Notifications]');
     assert.equal(await p.evaluate('Notification.permission'), 'default');
     await cdp('Browser.setPermission', { permission: { name: 'notifications' }, setting: 'granted', origin });
     try {

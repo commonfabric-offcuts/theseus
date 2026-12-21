@@ -87,11 +87,16 @@ the usual marks and waits. Follow restores the global counts immediately.
 ## The topic page
 
 - **The light.** The message under the pointer lights, as a passage lights in
-  the Reader, and a bar sits over its top corner: 👍, ✅ and 🚫 when it asks you
-  for a go-ahead, Reply, and ⋯, the message's menu (Copy Link, Mark read or
-  unread; docs/links.md; in the Reader also Start a topic from this and Add to
-  pipeline, as a sheet from the bottom on a phone), which a right-click on the
-  message also opens. The bar is only as wide as its buttons (one taking more
+  the Reader. Its floating bar offers ✅ and 🚫 for a go-ahead, Ask for
+  update when available, Pin to top and ⋯. A reply pins or unpins directly.
+  An opening offers Whole dossier, Cover card and This card from both
+  the bar and ⋯. The pin stays pressed while any of the three is pinned.
+  The Reader offers This message for the opening or a reply. Only the
+  opening of a thread with replies gets a Close shortcut on the bar.
+  Where available, Close or Put away is also
+  in ⋯ on standalone cards and replies. Right-click opens the message menu
+  where the pointer is (docs/links.md). On a phone the menu opens as a
+  sheet from the bottom. The bar is only as wide as its buttons (one taking more
   than half its card, as on a phone, sits flush with the card's end), and never
   wider than the window less 8px each side. The ⋯ menu offers Open in Reader
   and Show full message where available. The bar keeps clear of
@@ -111,7 +116,7 @@ the usual marks and waits. Follow restores the global counts immediately.
   the card to open the inline reply. Escape and × fold it and keep drafts.
   A closed draft shows as Draft and the add panel offers Clear reply.
   In Single Dossier the centered card’s pill and strip offer the same
-  pencil and Edit action as the bar when you can edit your message.
+  pencil and Edit action as ⋯ when you can edit your message.
   R still replies. The pill keeps its width and holds its label under
   the pointer. If Edit becomes unavailable, pressing it replies.
   Reply on the opening message brings the existing docked sheet into
@@ -140,8 +145,8 @@ the usual marks and waits. Follow restores the global counts immediately.
   card's own words (`web/feed-passages.mjs`), so nothing on the card, and
   nothing stored, changes for it; the keys lighting a message light no
   passage of it, and a passage lights only where Return would quote it: the
-  focus moving where Return does something else (the message's ☆, its bar's
-  👍, Reply and ⋯, writing, a pop-up, the Reader) puts the light out, as in
+  focus moving where Return does something else (the message's ☆, Pin,
+  ⋯, Reply, writing, a pop-up, the Reader) puts the light out, as in
   the Reader, and back on the card the pointer resting on the words lights a
   passage again.
 
@@ -204,16 +209,19 @@ the usual marks and waits. Follow restores the global counts immediately.
   selected copies the lit message's words as written: the message the pointer
   or the keys lit last, the one Return answers, and a cut-off message whole.
   They are the words the Reader's ⇧⌘C copies of the message it shows. While a
-  passage of it is lit, ⌘C copies exactly that passage's words as written (the
+  passage of it is lit, ⌘C copies that passage's words (the
   passages lit, when Shift grew the light), as ⌘C does in the Reader on a lit
   passage. Words
   selected anywhere copy as the browser copies them, and in writing or a
   pop-up ⌘C is theirs; with nothing lit it does nothing of the page's. Nothing
   is said when it copies, as in the Reader; a refusal says how else to copy.
   Source-only text-display preview exception: a selection wholly inside a
-  message drawn with a display rule on copies the exact existing quote projection
-  at its mapped ends; the rule's layout adds no characters. Off restores native
+  message drawn with a display rule on copies the source passage at its
+  mapped ends. The rule's layout adds no characters. Off restores native
   selected Copy. See [the preview contract](text-display-rules-preview.md).
+  Clipboard copies of a selected or lit blockquote omit its Markdown quote
+  prefixes. Literal comparison signs and code stay as written. Return uses
+  the exact source passage and its original coordinates.
 - **A cut-off message** (the first 1,024 bytes are shown) reads on in place:
   once the pointer rests on it, the keys light it or a finger taps it, the whole
   card scrolls under the wheel, trackpad or a finger, keeping its height (a
@@ -585,10 +593,14 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   Hold ⌘ while swiping to archive it or ⇧⌘ to move it to Trash.
   Swiping right on a starred message also closes
   its dossier. Swiping right on a closed row in Dossiers flashes that row.
-  The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
+  The dossier contains Archive and Bring back in its ⋯ menu.
+  On the opening message of a dossier with replies,
   ✕ Close is the last control in the dossier tools and on the message hover
   bar, with or without a star. It is also available in the dossier's ⋯ menu.
-  On the Notices page, Dossier closes just that notice into Dossiers.
+  On the Notices page, each card has Dossier, Archive and ⋯ in its corner.
+  The card lights without a floating toolbar. Open ⋯ for the message menu
+  with a click, a tap or the keyboard. 👍 and Reply stay below the post.
+  Dossier closes just that notice into Dossiers.
   Archive moves it straight to Archived and offers Undo, even after you
   clear the last notice. Remove a notice’s star first if you want to archive
   it individually. While Archive is pending, that notice’s star is disabled.
@@ -689,15 +701,14 @@ rule above. (`web/arrow-reach.mjs`)
   leaves the message where it was read to. The arrows reach such a control
   from the box: the box scrolls, and → goes to the link once it shows. A box
   that takes no focus is no such way in, so what it has scrolled out of sight
-  lies where it is drawn, and is scrolled toward: in a reply's review, with
-  versions taller than its box, ↓ from Keep both for now below scrolls the
-  versions toward the acknowledgement and Prepare this reply again, and ↑
-  then reaches them. From a control
+  lies where it is drawn. In a tall Check recovery dialog, ↓ from Close
+  scrolls toward the acknowledgement and Prepare this reply again. Then ↑
+  reaches them. From a control
   in a box that scrolls, the box scrolls toward the next one out of sight in
   it, and the focus scrolled out of the box meanwhile is where it went out, on
   the box's edge, never over what lies past it.
 - **A control pressed, not typed in.** A checkbox ("Mark it reached anyway"
-  in the reach box, the acknowledgement in a reply's review) holds no arrow,
+  in the reach box, the acknowledgement in Check recovery) holds no arrow,
   as a button holds none: each goes on to the control that way. A select (the
   agent a card's ask goes to) keeps ↑ and ↓, which choose among its options;
   ← and → go on along its line. A radio group and a slider keep their own.

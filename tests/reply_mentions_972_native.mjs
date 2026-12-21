@@ -454,7 +454,7 @@ try {
         await page.locator('#team-page').getByText('Cynthia', { exact: true }).first().waitFor();
         await visibleNames('team');
         await ready('/?people');
-        await page.locator('#team-page').getByRole('heading', { name: 'Cynthia', exact: true }).waitFor();
+        await page.locator('#settings-directory').getByRole('heading', { name: 'Cynthia', exact: true }).waitFor();
         await visibleNames('people');
         await ready('/?topic=t1');
         const field = page.locator('#inline-writing-body');

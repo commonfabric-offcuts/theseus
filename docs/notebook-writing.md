@@ -13,8 +13,23 @@ composer's close keeps the page and its unfinished writing for its next
 opening; a page closed there goes on saving what is not yet confirmed but is
 not read again until it opens.
 
-Cards uses the laptop card editor on phones by default for now (item 652,
-[decks.md](decks.md#default-on-phones-item-652)), in both writing places.
+New and never-opened pages open in Text. A page in Cards uses the laptop
+card editor on phones too (item 652, [decks.md](decks.md#card-editor-on-phones-item-652)).
+
+Pages and notes show formatted words while you edit in either view. Select
+words to use the message editor’s bold, italic, link and inline code tools.
+Lists, checklists, quotes, Undo and Redo work in the same toolbar. Done or
+Command-Return finishes editing. With words selected in a card, Command-Return
+still moves that selection into a new card below. The Done button keeps the
+selection in the current card. Switching views keeps the words.
+
+Escape or Cancel restores the body from the start of this edit. If an
+autosave has already landed, restoring it creates a revision with the same
+revision checks. An unresolved conflict keeps both versions for an explicit
+choice. If another writer links or colors a card while Text is open,
+Undo, Redo and Cancel keep those newer details. If the card cannot be
+matched safely, both versions stay available for review.
+Closing the sheet or switching views keeps unfinished writing.
 
 Both views save while writing, including an unfinished card. Each confirmed
 save is a normal `memory.revise` revision, immediately readable by agents.

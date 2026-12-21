@@ -331,6 +331,7 @@ export class NotebookSheet {
     page.starReadDeferred = () => !this.showing || this.current !== page;
     page.menuExtras = position => notebookSheetMenuItems(this, position, page);
     page.surfaceChanged = () => this.paintHeader(page);
+    page.viewChanged = null;
     page.presentStatus = (...args) => this.presentStatus(page, ...args);
     page.revisionShown = () => this.revised(page);
     page.retryPageRead = () => this.readPage(page, this.serial);
@@ -381,7 +382,7 @@ export class NotebookSheet {
     }
   }
 
-  // opener: what takes the focus back on close. write: 'new' opens the first card of an empty page.
+  // opener takes focus back on close. write: 'new' focuses the editor of an empty page.
   async open(id, { opener = null, write = null, mode = null, beside = false, card = null,
     initialSource = null, fullScreen = false, adopted = null } = {}) {
     if (!this.dialog) return false;
@@ -451,7 +452,7 @@ export class NotebookSheet {
     if (card && loaded) page.pickCardId(card);
     if (kept && page.reopen?.(kept)) { /* the card box it had open, open again */ }
     else if (write === 'first' && loaded) page.focusAfterRename();
-    else if (write === 'new' && page.base && !page.base.body && !page.readOnly && !page.editing) page.start();
+    else if (write === 'new' && page.base && !page.base.body && !page.readOnly && !page.editing) page.focusAfterRename();
     else this.focus(page, first);
     if (loaded) this.readPage(page, serial);
     return loaded;
@@ -698,6 +699,9 @@ export class NotebookSheet {
     const editor = page?.editing;
     // Swipes bypass the input method, so settle any composition before finishing the card.
     if (editor?.history?.composing && target === editor.field) target.blur();
+    // A swipe finishes writing. Only an explicit Cancel or Escape discards it.
+    if (editor?.tools && target === editor.field) { target.blur(); page.finishCard(false); return; }
+    if (page?.textTools && target === page.text) { target.blur(); page.finishText(false); return; }
     if (!page?.handleEscape(target)) this.close();
   }
   close() {
