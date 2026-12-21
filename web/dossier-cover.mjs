@@ -106,10 +106,16 @@ function standLead(doc, text) {
   return lead.slice(0, firstSentenceEnd(lead) ?? lead.length);
 }
 
-function coverLead(doc, cover, sections = writtenSections(cover)) {
+// A name belongs to the dossier, not to the authored Stands text. Keep it
+// literal and out of the cover's quote ranges, including after a rename.
+function dossierHeadline(context, sections) {
+  return context?.dossierName?.trim() || (sections[0]?.key === 'how' ? 'Untitled dossier' : '');
+}
+
+function coverLead(doc, cover, context, sections) {
   return cover.stands?.trim()
     ? standLead(doc, cover.stands)
-    : sectionPeek(sections.find(section => section.key === 'settled'), doc);
+    : sectionPeek(sections.find(section => section.key === 'settled'), doc) || dossierHeadline(context, sections);
 }
 
 function leadCut(text) {
@@ -229,7 +235,7 @@ export function payloadPill(doc, payload, context) {
 
 export function coverPreview(doc, cover, context, { leadOnly = false } = {}) {
   const sections = writtenSections(cover);
-  const summary = coverLead(doc, cover, sections);
+  const summary = coverLead(doc, cover, context, sections);
   if (leadOnly) return summary ? leadSnippet(doc, 'stack-cover-lead', summary) : null;
   const { label, next, phase } = presentation(cover, sections, doc);
   const preview = element(doc, 'span', 'stack-cover-preview');
@@ -726,6 +732,7 @@ function commitWait(doc, state, source, focusWithin) {
     state.refresh();
     if (returnFocus) state.area?.focus?.({ preventScroll: true });
     clock.setTimeout(() => {
+      if (state.receipts.get(source.sourceId)?.node !== node) return;
       state.receipts.delete(source.sourceId);
       if (replyId) state.decisionsToOpen.add(replyId);
       const focusWasInBlock = doc.activeElement === state.area;
@@ -832,7 +839,8 @@ export function coverSheet(doc, cover, context, previous = null) {
   const waitState = sameScope ? kept.waitState
     : { receipts: new Map(), settled: new Map(), decisionsToOpen: new Set(), moved: new Set() };
   const readerWaits = [];
-  const sourceRevision = source => source.ask_context?.revision ?? source.choice_context?.revision ?? source.revision ?? 0;
+  const sourceRevision = source => source.record_undone ? 'undo:' + source.stale_generation :
+    source.ask_context?.revision ?? source.choice_context?.revision ?? source.revision ?? 0;
   const sourceOrder = (source, sourceId) => ({ sourceId, revision: sourceRevision(source),
     sent: source.sent_ms ?? cover.at_ms ?? Infinity, seq: source.source_seq ?? source.ask_seq ?? Infinity });
   const remember = (node, key) => { rows.set(node, JSON.stringify(key)); return node; };
@@ -856,7 +864,12 @@ export function coverSheet(doc, cover, context, previous = null) {
     // when the projection catches up, so a subsequent reopen can show again.
     const pending = new Map();
     for (const [index, wait] of waits.entries()) {
-      if (!wait.met && isReaderWait(wait)) pending.set(waitSource(wait, index), sourceRevision(wait));
+      if (!wait.met && isReaderWait(wait)) {
+        const id = waitSource(wait, index), revision = sourceRevision(wait);
+        pending.set(id, revision);
+        // Undo can arrive before the transient checkmark has timed out.
+        if (wait.record_undone && waitState.receipts.get(id)?.revision !== revision) waitState.receipts.delete(id);
+      }
     }
     if (canAccept) pending.set(payloadOrder.sourceId, payloadOrder.revision);
     for (const [id, revision] of waitState.settled) if (pending.get(id) !== revision) waitState.settled.delete(id);
@@ -1009,6 +1022,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       line('cover-full-status', cover.stands).append(
         element(doc, 'span', 'cover-label', 'Where it stands'), stands);
     }
+  } else if (dossierHeadline(ctx, sections)) {
+    const lead = coverLead(doc, cover, ctx, sections);
+    line('cover-heading', ['lead', lead], sheet).append(element(doc, 'div', 'cover-brief', lead));
   }
   if (cover.birth?.done_when?.trim()) {
     const label = 'Done when';
@@ -1439,11 +1455,12 @@ export function itemRow(doc, item) {
   return row;
 }
 
-export function coverSummary(cover, doc) {
-  const lead = coverLead(doc, cover);
+export function coverSummary(cover, doc, context) {
+  const sections = writtenSections(cover);
+  const lead = coverLead(doc, cover, context, sections);
   if (lead) return clippedLead(lead);
   if (cover.payload?.text) return inlineText(cover.payload.text, doc);
-  return sectionPeek(writtenSections(cover)[0], doc) ||
+  return sectionPeek(sections[0], doc) ||
     (cover.items?.length ? inlineText(cover.items.map(item => `${item.title} · ${item.state}`).join('; '), doc) : null);
 }
 
@@ -1521,6 +1538,7 @@ export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover
   cover.closed_asks?.map(entry => [entry, clock.now() - entry.check.closed_ms >= checkDayLimit]),
   cover.by, cover.at_ms, cover.owner, cover.owner_name, cover.accepted_by_name, cover.root_id, cover.revision,
   cover.writer, cover.refresh, cover.refresh_revision, sharedLinks(cover, context), context.viewer, context.topicId, context.rootId, context.readOnly, context.privateRoot, context.namer,
+  context.dossierName,
 ]) : '');
 
 const pillRows = new WeakMap();

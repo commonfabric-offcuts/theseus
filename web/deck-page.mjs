@@ -87,7 +87,8 @@ export class DeckPage {
     const button = (label, act) => { const node = this.node('button', '', label); node.type = 'button'; node.onclick = () => { act(); if (!this.editing) this.show(true); }; return node; };
     this.editButton = button('Edit', () => (this.editing ? this.finish() : this.edit()));
     this.bar = this.node('div', 'deck-bar');
-    this.bar.append(this.count, this.editButton, button('New card', () => this.start()), button('Undo', () => this.undo()));
+    this.undoButton = button('Undo', () => this.undo());
+    this.bar.append(this.count, this.editButton, button('New card', () => this.start()), this.undoButton);
     // The lines of keys for the cards, for a card being written and for an ask stand in one place, all but the one
     // that applies hidden, so the line keeps the height of the longest and the cards below it stay where they are.
     this.keys = this.node('p', 'deck-keys muted');
@@ -456,6 +457,9 @@ export class DeckPage {
     if (this.editing) {
       const field = this.editing.field, plain = !command && !event.shiftKey && !event.altKey;
       if (event.target !== field) return;
+      // The grid handles cell navigation. At either edge Tab belongs to
+      // browser focus, so it must never reach the card's indentation keys.
+      if (event.key === 'Tab' && !command && !event.altKey && field.inTableCell) return;
       const collapsed = field.selectionStart === field.selectionEnd, end = field.selectionEnd === field.value.length;
       if (event.key === 'Tab' && !command && !event.altKey && collapsed && (field.selectionStart === 0 || end)) {
         event.preventDefault();
@@ -728,11 +732,12 @@ export class DeckPage {
     const card = this.deck.cards[this.picked], last = !card ? -1 : above ? this.picked - 1 : groupEnd(this.deck.cards, this.picked) - 1;
     this.open({ text: '', after: last >= 0 ? cardText(this.deck.cards[last]) : null, depth: card?.depth ?? 0, near: last, fresh: true });
   }
+  editorField() { return this.node('textarea', 'deck-editor'); }
   open(editing) {
     const putBack = !this.keyed ? this.holdPage() : () => {};
     if (this.editing) this.finish();
     this.selected = new Set(); this.anchor = null;
-    const field = this.node('textarea', 'deck-editor');
+    const field = this.editorField();
     field.rows = 1;
     field.setAttribute('autocomplete', 'off');
     field.value = editing.shown ?? editing.text;
@@ -1293,6 +1298,7 @@ export class DeckPage {
       const chevron = parent ? this.node('span', 'deck-title deck-chevron') : null;
       if (chevron) { chevron.append(this.foldButton(at)); holder.append(chevron); }
       holder.append(editing.field);
+      if (editing.bar) holder.append(editing.bar);
       if (!editing.fresh && at >= 0) holder.append(this.editingControls(at));
       if (editing.images?.length) holder.append(this.pictures(editing.images.map(line => cardImages(line).images[0]), editing));
       holder.addEventListener('mousedown', event => { if (event.target === holder) event.preventDefault(); });
@@ -1311,6 +1317,9 @@ export class DeckPage {
     this.list.classList.toggle('deck-editing', Boolean(editing || asking));
     this.keyLines.forEach((line, i) => { line.style.visibility = i === (asking ? 2 : editing ? 1 : 0) ? '' : 'hidden'; });
     this.editButton.textContent = editing ? 'Done' : 'Edit';
+    // The rendered editor has its own Done and writing history.
+    this.editButton.hidden = Boolean(editing?.field.applySourceEdit);
+    if (this.undoButton) this.undoButton.hidden = this.editButton.hidden;
     this.mark();
     if (editing) {
       if (refocus) {
