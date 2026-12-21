@@ -16,7 +16,7 @@ await mkdir(output, { recursive: true });
 
 // WebKit can report the right title height but align the count to a hidden line.
 // Read the visible text fragments independently of the surrounding grid.
-function measure() {
+function measure(pending = false) {
   const rect = node => {
     if (!node?.getClientRects().length) return null;
     const { left, right, top, bottom, height } = node.getBoundingClientRect();
@@ -29,12 +29,20 @@ function measure() {
     return [...new Set(centers.filter(y => y > box.top && y < box.bottom))];
   };
   const title = document.querySelector('#topic-title'), count = document.querySelector('#open-dossiers-count');
-  return {
-    title: rect(title), count: rect(count), pencil: rect(document.querySelector('#topic-title-rename')),
-    titleLines: lines(title), countLines: rect(count) ? lines(count) : [], row: rect(title.closest('.title-row')),
-    lineHeight: parseFloat(getComputedStyle(title).lineHeight),
-    clamp: getComputedStyle(title).webkitLineClamp, overflow: document.documentElement.scrollWidth - innerWidth,
-  };
+  // A count of zero still renders (0). Reproduce the separate pending
+  // state in one task so a live count refresh cannot race the measurement.
+  const wasHidden = count.hidden;
+  if (pending) count.hidden = true;
+  try {
+    return {
+      title: rect(title), count: rect(count), pencil: rect(document.querySelector('#topic-title-rename')),
+      titleLines: lines(title), countLines: rect(count) ? lines(count) : [], row: rect(title.closest('.title-row')),
+      lineHeight: parseFloat(getComputedStyle(title).lineHeight),
+      clamp: getComputedStyle(title).webkitLineClamp, overflow: document.documentElement.scrollWidth - innerWidth,
+    };
+  } finally {
+    if (pending) count.hidden = wasHidden;
+  }
 }
 
 function check(layout, long, key) {
@@ -107,12 +115,10 @@ try {
         if (!phone && topic) await title.hover();
         const initial = await sample('reading');
         assert.ok(initial.count, key);
-        // A count of zero still renders (0). Exercise the separate state used
-        // while the count is pending, and restore the live button for input.
-        await count.evaluate(node => { node.hidden = true; });
-        const hidden = await sample('pending');
-        assert.equal(hidden.count, null, key);
-        await count.evaluate(node => { node.hidden = false; });
+        const pending = await page.evaluate(measure, true);
+        cases.push({ key, state: 'pending', layout: pending });
+        assert.equal(pending.count, null, key);
+        check(pending, long, key);
         if (topic && width === 600) {
           await title.focus();
           await page.keyboard.press('Tab');
