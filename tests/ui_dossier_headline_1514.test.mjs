@@ -40,7 +40,9 @@ test('1514 an unnamed How table has a clean heading with or without a current st
 });
 
 test('1514 authored Stands keeps its formatted first sentence and full detail', () => {
-  const sheet = check({ ...cover, stands: 'The **map** is ready. Check the legend.' }, name, 'The map is ready.');
+  check({ ...cover, stands: 'The map is ready. Check the legend.' }, name, 'The map is ready.');
+  const sheet = coverSheet(miniDocument(), { ...cover, stands: 'The **map** is ready. Check the legend.' },
+    { ...context, dossierName: name });
   assert.equal(sheet.querySelector('.cover-brief').querySelector('strong').text, 'map');
   assert.equal(sheet.querySelector('.cover-stands').text, 'The map is ready. Check the legend.');
 });
