@@ -42,9 +42,14 @@ class FileSetAsideCase(ReaderCase):
         attachments = self.source(ref)["attachments"]
         self.committed(self.command("stack.tag", {"name": "Keep", "applied": True},
                                     {"media_id": "one", "topic_id": "t1"}, {"tag_revision": 0}))
+        self.participation("other-reader", True)
+        before = self.sql("SELECT max(seq) FROM changes")[0][0]
         self.assertEqual(self.files()["total"], 2)
         self.assertEqual(self.sources(self.images(include_files=True)), {"one": message, "plan": message})
         mark = self.committed(self.set_aside(self.target(message), actor="agent-a"))["set_aside"]
+        self.assertEqual(self.sql("SELECT scope_id,resource_kind FROM changes WHERE seq>? AND resource_id='t1'"
+                                  " AND resource_kind IN ('file_tags','file_carriers') ORDER BY scope_id", (before,)),
+                         [("other-reader", "file_carriers"), ("owner", "file_tags")])
         pdf = self.committed(self.set_aside(self.target(message, "plan")))["set_aside"]
         self.assertEqual(self.files()["total"], 0)
         self.assertEqual(self.sources(self.files()), {})
