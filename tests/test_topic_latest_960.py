@@ -24,6 +24,19 @@ class OpeningFormats(unittest.TestCase):
         self.assertEqual(opening(text), ("Plan_A now Bring water | snacks", False))
         self.assertEqual(opening("| Tide | Time |", limit=4), ("Tide", True))
 
+    def test_openings_follow_tables_without_a_dash_row(self):
+        for gap in ("\n", "\n\n"):
+            with self.subTest(gap=gap):
+                table_and_prose = f"Tide | Time | Place{gap}High | Nine | Pier\nWater | snacks"
+                self.assertEqual(opening(table_and_prose, first_line=True), ("Tide Time Place", False))
+                self.assertEqual(opening(table_and_prose), ("Tide Time Place High Nine Pier Water | snacks", False))
+        self.assertEqual(opening("Tide | Time | Place\n\n\nHigh | Nine | Pier"),
+                         ("Tide | Time | Place High | Nine | Pier", False))
+        self.assertEqual(opening("Tide | Time | Place\nHigh | Nine"),
+                         ("Tide | Time | Place High | Nine", False))
+        self.assertEqual(opening("## Tide | Time | Place\nHigh | Nine | Pier"),
+                         ("Tide | Time | Place High | Nine | Pier", False))
+
 
 class LatestTopicCase(fixtures.ReaderCase):
     def post(self, body, actor="owner", **extra):

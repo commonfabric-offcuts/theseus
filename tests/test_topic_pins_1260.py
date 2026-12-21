@@ -84,6 +84,13 @@ class TopicPinsCase(reader_fixture.ReaderCase):
             self.committed(self.set_pin(root, kind))
         self.assertEqual([pin["title"] for pin in self.pins()], ["Message", "Untitled dossier", "Untitled dossier"])
 
+    def test_table_without_a_dash_row_supplies_pin_titles(self):
+        root = self.post("Tide | Time | Place\n\nHigh | Nine | Pier")
+        for kind in ("message", "dossier", "cover"):
+            self.committed(self.set_pin(root, kind))
+        for _ in range(2):
+            self.assertEqual([pin["title"] for pin in self.pins()], ["Tide Time Place"] * 3)
+
     def test_opening_card_reply_counts_preserve_aside_and_reopening(self):
         root = self.post("Departure time")
         self.committed(self.set_pin(root, "message"))

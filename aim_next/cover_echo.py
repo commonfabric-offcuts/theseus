@@ -6,6 +6,7 @@ import math
 import re
 
 from .topic_preview import TABLE_WHITESPACE as _TABLE_WHITESPACE
+from .topic_preview import next_loose_table_row
 from .topic_preview import opening
 from .topic_preview import table_cells as _cells
 from .topic_preview import table_delimiter as _delimiter
@@ -114,12 +115,6 @@ def _heading_labels(words, *, keep_fold_marker=False):
     return label, None
 
 
-def _loose_row(line):
-    if line and "|" in line and not _delimiter(line):
-        return _cells(line)
-    return []
-
-
 def _table_at(lines, index):
     """Return the end, header and numbered rows of a table starting here."""
     line = lines[index]
@@ -140,15 +135,9 @@ def _table_at(lines, index):
 
     rows = []
     end = index
-    while end + 1 < len(lines):
-        next_row = end + 1
-        if not lines[next_row].strip(_TABLE_WHITESPACE):
-            next_row += 1
-        cells = _loose_row(lines[next_row]) if next_row < len(lines) else []
-        if len(cells) != width:
-            break
-        rows.append((next_row + 1, cells))
-        end = next_row
+    while (next_row := next_loose_table_row(lines, end, width)) is not None:
+        end, cells = next_row
+        rows.append((end + 1, cells))
     return (end + 1, header, rows) if rows else None
 
 
