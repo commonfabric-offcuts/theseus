@@ -114,7 +114,7 @@ function check(data, single, look) {
     }
   }
   assert.deepEqual([rows.yesterday.color, rows.yesterday.pip, rows.yesterday.count], [muted, null, null]);
-  assert.equal(outcomes.w1.balloon, '24');
+  assert.equal(outcomes.w1.balloon, single ? '' : '24');
   assert.deepEqual(outcomes.w1.old, []);
   if (single) assert.equal(outcomes.w1.pip, null);
   else pip(outcomes.w1.pip, 'open outcome');

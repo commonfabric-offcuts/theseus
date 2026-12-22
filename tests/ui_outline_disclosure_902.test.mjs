@@ -937,6 +937,72 @@ test('1005 topic pages and outcome homes consume one persistent rail; clearing c
  await f.arrive('w2');assert.equal(f.outcome('w1').rail,rail);assert.deepEqual(outcome.parts.host.children,nodes);
 });
 
+function conversationBadge(row, text) {
+  assert.equal(row.waitingBadge.textContent, text);
+  assert.equal(row.waitingBadge.hidden, !text);
+  assert.equal(row.balloon.getAttribute('aria-label'),
+    'Outcome w1, its page' + (text ? ', ' + text + (text === '1' ? ' needs you' : ' need you') : ''));
+}
+
+test('1648 Monograms keeps other topics on the tile while the Conversation loads and repaints', async t => {
+  const f = await fixture(t, { monograms: { on: true }, outcomes: [
+    item('w1', { conversation_id: 'chat', needs_you: 5, wait_counts: { questions: 3, to_accept: 1 } }),
+    item('w2', { needs_you: 6 }),
+  ] });
+  const row = f.outcome('w1'), owner = f.outline.ownRail(row), strip = f.outline.single;
+  const reads = f.reads.length;
+  const refresh = facts => {
+    owner.pages.accept({ instance_id: 'fixture-902', items: [], next_cursor: null,
+      conversation_topic: facts && { id: 'chat', workspace_id: 'w1', title: 'Conversation',
+        list_position: 1, kind: 'conversation', ...facts } });
+    owner.paint(); // The topic response can arrive after the outcome header.
+  };
+  conversationBadge(row, '');
+  for (let cycle = 0; cycle < 2; cycle++) {
+    refresh({ unread: 2, addressed: 0, needs_you: 1, wait_counts: { questions: 0, to_accept: 1 } });
+    conversationBadge(row, '');
+    assert.equal(row.balloon.href, '?topic=chat&at=unread');
+    refresh({ unread: 2, addressed: 2, needs_you: 3, wait_counts: { questions: 1, to_accept: 1 } });
+    conversationBadge(row, '2'); // One named Tell and one unread Ask, which counts only once.
+    f.outline.paintWaitingCount();
+    conversationBadge(row, '2');
+    refresh({ unread: 0, addressed: 0, needs_you: 1, wait_counts: { questions: 1, to_accept: 0 } });
+    conversationBadge(row, '1');
+    assert.equal(row.balloon.href, '?topic=chat&at=waiting');
+    refresh(null);
+    conversationBadge(row, '');
+  }
+  assert.match(strip.tiles.get('w1').getAttribute('aria-label'), /5 need you$/);
+  assert.equal(strip.tiles.get('w2').firstChild.dataset.needs, '6');
+  assert.equal(f.reads.length, reads);
+});
+
+test('1648 Monograms respects quiet outcomes, older counts and the ordinary rail on mode change', async t => {
+  const f = await fixture(t, { monograms: { on: true },
+    outcomes: [item('w1', { needs_you: 4 }), item('w2')] });
+  const row = f.outcome('w1'), owner = f.outline.ownRail(row);
+  owner.pages.conversation = { id: 'chat', kind: 'conversation', unread: 4,
+    wait_counts: { questions: 1, to_accept: 2 } };
+  f.outline.paintWaitingCount();
+  conversationBadge(row, '1');
+  owner.pages.conversation.needs_you = 0;
+  f.outline.paintWaitingCount();
+  conversationBadge(row, '');
+  owner.pages.conversation.needs_you = 3;
+  const following = f.outline.following;
+  f.outline.following = new Set(['w1']);
+  owner.paint();
+  conversationBadge(row, '');
+  f.outline.following = following;
+  f.outline.paintWaitingCount();
+  conversationBadge(row, '1');
+  f.doc.documentElement.dataset.oneOutcome = '';
+  f.outline.paint();
+  conversationBadge(row, '4');
+  owner.paint();
+  conversationBadge(row, '4');
+});
+
 test('1538 plain monogram presses use the name destination, even from a topic in the selected outcome', async t => {
   const f = await fixture(t, { phone: true, monograms: { on: true },
     outcomes: [item('w1', { conversation_id: 'home' }), item('w2')] });

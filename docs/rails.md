@@ -73,6 +73,13 @@ count on the initials shows how many items need you. Open initials and
 the New outcome tile have neither mark. Hover for 1.5 seconds to see just
 the full name. Keyboard focus shows it immediately. The accessible name
 includes the new and needs-you counts.
+
+With initials showing, the speech balloon counts only the Conversation’s
+unread messages sent to you by name and open questions for you. An unread
+question counts once. Accept cards add nothing. The balloon shows no count
+until the Conversation loads or when the count is zero. The initials still
+cover the whole outcome.
+
 Option-click initials to dim or restore that outcome. Shift-Option-click
 keeps that outcome bright and dims the others. Both layouts use the same
 Dim views. Drag initials up or down with a mouse to change outcome order
