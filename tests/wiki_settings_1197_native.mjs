@@ -120,6 +120,45 @@ try {
   await openSettings();
   await saveCadence(learns, 'Weekly', 'weekly');
   await saveCadence(learns, 'Unscheduled', null);
+  // The CLI can save a daily schedule before the picker offers one.
+  // Changing only the description, then Undo, must leave that plan intact.
+  const schedule = { at: '07:15', timezone: 'Asia/Tokyo', aim: 'ready', days: [1, 3, 5] };
+  const daily = await (await fetch(origin + '/api/command', {
+    method: 'POST', headers, body: JSON.stringify({
+      v: 1, instance_id, operation_id: '1602-daily', kind: 'wiki.update',
+      target: { wiki_id: learns }, args: { cadence: 'daily', schedule },
+      expected: { topic_revision: (await readWiki(learns)).topic_revision, authority: { authority_id, authority_epoch } },
+    }),
+  })).json();
+  assert.equal(daily.status, 'committed', JSON.stringify(daily));
+  const original = await wiki(learns);
+  const checkPlan = async description => {
+    const current = await wiki(learns);
+    assert.equal(current.keeps, description);
+    assert.equal(current.cadence, 'daily');
+    assert.deepEqual(current.schedule, schedule);
+    assert.equal(current.next_due_ms, original.next_due_ms);
+    assert.equal(current.ready_by_ms, original.ready_by_ms);
+  };
+  await openWiki(learns);
+  await openSettings();
+  assert.equal(await cadence.inputValue(), 'daily');
+  await settings.screenshot({ path: join(output, 'daily.png') });
+  await settings.getByLabel('What is this Wiki for?').fill('Coastal observations');
+  await save();
+  await checkPlan('Coastal observations');
+  const undo = page.locator('.kept-dossier-toast').filter({ hasText: 'Wiki settings saved.' })
+    .getByRole('button', { name: 'Undo', exact: true }).last();
+  await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+      response.request().postDataJSON().kind === 'wiki.update'),
+    undo.click(),
+  ]);
+  await checkPlan(original.keeps);
+  await openSettings();
+  assert.equal(await cadence.inputValue(), 'daily');
+  await settings.screenshot({ path: join(output, 'daily-after-undo.png') });
+  console.log(engine + ': daily cadence, schedule and both deadlines survived Save and Undo.');
   assert.deepEqual(pageErrors, []);
   console.log(engine + ': Records cadence display, quiet Save, all schedule changes, and Learns Unscheduled passed.');
 } finally {

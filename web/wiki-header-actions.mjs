@@ -343,7 +343,9 @@ export class WikiHeaderActions {
       this.control(form, 'Ask before recording', approval);
       // A Records wiki with no schedule saved still runs nightly, so it never says Unscheduled.
       const learns = wiki.purpose === 'learns', nightly = [learns || wiki.cadence === 'nightly' ? 'nightly' : null, 'Nightly'];
-      cadence = this.select(form, 'How often', [...(learns ? [[null, 'Unscheduled']] : []), nightly,
+      // Preserve the current CLI schedule when saving unrelated settings or undoing them.
+      const daily = wiki.cadence === 'daily' ? [['daily', 'Daily']] : [];
+      cadence = this.select(form, 'How often', [...(learns ? [[null, 'Unscheduled']] : []), ...daily, nightly,
         ['weekly', 'Weekly'], ['on_request', 'When I ask'], ['paused', 'Paused']], wiki.cadence);
       keeper = this.select(form, wiki.purpose === 'learns' ? 'Who researches' : 'Who keeps this Wiki',
         [[null, 'No one'], ...choices], wiki.keeper_id);
