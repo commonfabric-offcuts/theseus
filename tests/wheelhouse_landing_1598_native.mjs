@@ -1,4 +1,4 @@
-// Run from either checkout with OUTPUT, chromium|webkit and optionally "control".
+// Run from either checkout with OUTPUT, chromium|webkit and optionally "control" or "fresh".
 // Each visit uses the real API, the reader's own Dock and the served startup bundle.
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
@@ -9,7 +9,7 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium', mode] = process.argv.slice(2);
-const before = mode === 'control';
+const before = mode === 'control', fresh = mode === 'fresh';
 await mkdir(out, { recursive: true });
 const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse.css', 'fold-motion.mjs', 'pane-keys.mjs']);
 const { [engine]: driver } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -51,9 +51,9 @@ try {
       ask_wait: { root_id: null, cover_revision: 0, questions: [
         { actor_id: actor, text, options: ['North', 'South'], default: 'North', reason: null }] } } });
   const moves = [{ root_id: message_id, words: 'Rangers reopened the footbridge.' }];
-  await commit({ method: 'agent_pulse', sender: agent, topic_id,
+  if (!fresh) await commit({ method: 'agent_pulse', sender: agent, topic_id,
     args: { headline: 'The west trail is open and the footbridge is ready for inspection.', moves } });
-  await commit({ method: 'agent_outcome_pulse', sender: agent, args: { headline: 'The ridge has reopened.', moves } });
+  if (!fresh) await commit({ method: 'agent_outcome_pulse', sender: agent, args: { headline: 'The ridge has reopened.', moves } });
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const widths = engine === 'webkit' ? [1440, 390] : [390, 1440];
   for (const width of widths) for (const look of ['paper', 'black']) {
@@ -105,7 +105,7 @@ try {
       const landing = page.locator('#messages .wheelhouse');
       await close.or(landing).first().waitFor();
       if (await close.isVisible()) await press(close);
-      await landing.locator('.wh-headline').waitFor();
+      await landing.locator(fresh ? '.wh-first' : '.wh-headline').waitFor();
       await settle();
       await shot('landing-light');
       if (before) {
@@ -125,7 +125,9 @@ try {
             assert.equal(await actions.count(), 1);
             for (const selector of ['[data-option="North"]', '[data-option="South"]', '.ask-choice-other:not(.ask-snooze)', '.ask-snooze'])
               assert.ok(await actions.locator(selector).isVisible(), selector);
-            if (rich) {
+            if (fresh) {
+              await card.locator(rich ? '.wh-empty' : '.wh-first').waitFor();
+            } else if (rich) {
               await caught.locator('button').first().waitFor();
               for (const part of ['.wh-step', '.wh-move', '.wh-people']) await card.locator(part).first().waitFor();
             }
@@ -151,7 +153,7 @@ try {
             await settle();
             assert.ok(await old.evaluate(el => el.isConnected));
             assert.ok(await depth.evaluate((el, parent) => document.activeElement === el && el.closest(parent) !== null,
-              rich ? '.wh-top' : '.wh-byline'));
+              rich ? '.wh-top' : fresh ? '.wh-first' : '.wh-byline'));
             assert.deepEqual(await prefs(), saved);
             assert.equal(await page.locator('.toast-tray :visible').count(), 0);
             await check();
@@ -166,7 +168,7 @@ try {
           if (!retry && scope === 'landing') {
             const next = await depth.boundingBox();
             const x = prior.x + prior.width / 2, y = prior.y + prior.height / 2;
-            assert.ok(x >= next.x && x <= next.x + next.width && y >= next.y && y <= next.y + next.height,
+            assert.ok(await depth.evaluate((el, { x, y }) => el === document.elementFromPoint(x, y), { x, y }),
               JSON.stringify({ prior, next }));
           }
           if (!retry) await shot(scope + (rich ? '-rich' : '-light-return'));
@@ -197,13 +199,15 @@ try {
       await landing.locator('.wh-waits').scrollIntoViewIfNeeded();
       await settle();
       await shot('landing-actions');
-      await page.goto('about:blank');
-      revision = await setOrder(false, revision);
-      const feed = page.locator('#feed-wheelhouse .wheelhouse');
-      await open(topic_id);
-      await exercise('feed', feed, true);
-      await open(conversation.topic_id);
-      await exercise('conversation', feed, true);
+      if (!fresh) {
+        await page.goto('about:blank');
+        revision = await setOrder(false, revision);
+        const feed = page.locator('#feed-wheelhouse .wheelhouse');
+        await open(topic_id);
+        await exercise('feed', feed, true);
+        await open(conversation.topic_id);
+        await exercise('conversation', feed, true);
+      }
       // The scenes share one question. Answer it last, by touch in WebKit and mouse in Chromium.
       if (width === widths.at(-1) && look === 'black') {
         await page.goto('about:blank');

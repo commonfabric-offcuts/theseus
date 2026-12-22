@@ -149,16 +149,16 @@ try {
       assert.ok(!calls.includes('releases'));
       assert.equal(snapshot.status.replace(/\s+/g, ' '), state === 'busy' ? '2 questions for you' : '✓ All clear');
       assert.equal(await card.locator('.wh-depth').innerText(), 'Dive deeper ›');
-      const depthSuffix = phone ? ' · Dive deeper ›' : ' Dive deeper ›';
+      const firstLine = async () => (await card.locator('.wh-first').innerText()).replace(/\s+/g, ' ').replace(/\s*Dive deeper ›$/, '');
       if (state === 'archive') {
         assert.equal(await card.locator('.wh-update, .wh-heartbeat').count(), 0);
-        assert.equal((await card.locator('.wh-first').innerText()).replace(/\s+/g, ' '), 'No summary of this topic yet' + depthSuffix);
+        assert.equal(await firstLine(), 'No summary of this topic yet');
         return;
       }
       if (phone) assert.ok(snapshot.update.height >= 44 && snapshot.update.width >= 44);
       assert.ok((await row.allTextContents()).every(title => titles.includes(title)));
       if (state === 'fresh') {
-        assert.equal((await card.locator('.wh-first').innerText()).replace(/\s+/g, ' '), 'No summary of this topic yet · Start · After activity · hourly' + depthSuffix);
+        assert.equal(await firstLine(), 'No summary of this topic yet · Start · After activity · hourly');
         for (let i = 0; i < 2; i++) {
           await press(card.getByRole('button', { name: 'Summary updates · After activity · hourly' }));
           await card.getByRole('menuitemradio', { name: /By hand/ }).waitFor();

@@ -1,5 +1,6 @@
 /* The ordinary caught-up controls remain a fallback if the read fails. */
 #messages > .one-dossier-caught-up:has(+ .wh-topic),
+#messages > .one-dossier-caught-up:has(+ .wheelhouse > .wh-empty),
 #messages[data-notices-page] > .wheelhouse { display: none; }
 
 /* The question list now shares the page with the full Wheelhouse.
@@ -396,6 +397,17 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
 .wh-dive:has(.wh-depth-retry) { max-width: 100%; }
 .wh-dive:has(.wh-depth-retry) .wh-depth-separator { display: none; }
 .wh-top:has(.wh-depth-retry) { flex-wrap: wrap; }
+/* Before the first summary both depths start at the same height. Reserve
+   the end of the first line for the switch even when the schedule wraps. */
+@container (max-width: 450px) {
+  #messages > .wh-topic .wh-first:not(:has(.wh-depth-retry)) { padding-inline-end: 6rem; }
+  #messages > .wh-topic .wh-first .wh-dive:not(:has(.wh-depth-retry)) {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 6px;
+  }
+  #messages > .wh-topic .wh-first .wh-depth-separator { display: none; }
+}
 /* On wide landings let the byline reach the same edge as Lighter.
    The sparkline shares the headline row. */
 @container (min-width: 451px) {
