@@ -591,6 +591,9 @@ default replies become Asks that a named agent can close for themselves with
 - `know add TOPIC --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` adds a fact. Sources default to an empty list and may be given as a JSON array of source pointers.
 - `know supersede FACT --expected REVISION --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` replaces a fact in its topic.
 - `know retire FACT --expected REVISION [--operation ID]` retires a fact.
+  Use the same command to withdraw your own pending Wiki offer, even when
+  the Wiki asks before recording. The offer leaves `wiki proposed WIKI`.
+  Only a person can record or dismiss an offer.
 - `know search QUERY [--outcome OUTCOME | --all] [--limit N] [--operation ID]` searches current facts and records a use for each result. The default scope is the agent's working outcome. This command returns the recall receipt and reads its results back under current membership.
 
 Use `work-context --topic TOPIC` or `work-context --piece PIECE` for up to
