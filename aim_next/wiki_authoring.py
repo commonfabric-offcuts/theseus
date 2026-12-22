@@ -96,9 +96,9 @@ and its source with page show PAGE before saying it was recorded.
    labels such as Status, Cost, or Opens. Keep the person's categories,
    such as have, sold, and want. Attribute estimates with --unchecked
    "Owner's estimate" and use --date YYYY-MM-DD only for a known date.
-   For a known time, use --date YYYY-MM-DDTHH:MM on fact place, task add
-   or know propose. Give the 24-hour clock time at the place without seconds
-   or a zone. Midnight reads back as the day alone.
+   For a known time on fact place or task add, use --date YYYY-MM-DDTHH:MM.
+   Give the 24-hour clock time at the place without seconds or a zone.
+   Midnight reads back as the day alone.
 4. Put work on the page for the thing it belongs to, in a section such
    as Someday.
    task add PAGE --section Someday --subject SUBJECT --sources JSON WORDS

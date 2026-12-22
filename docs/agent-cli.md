@@ -404,12 +404,13 @@ a distinct name.
 `fact place FACT --page PAGE --field FIELD --section SECTION --expected REVISION`
 places or moves the same fact. Use `--cardinality one` when first defining a
 one-value field. `--value VALUE` supplies its short display value, and
-`--clear-value` clears it. On `fact place`, `task add` and `know propose`, give
+`--clear-value` clears it. On `fact place` or `task add`, give
 `--date YYYY-MM-DD` for a whole day or `--date YYYY-MM-DDTHH:MM` for a local
 clock time at the place. Use a 24-hour time without seconds, a zone or an
 offset. For example, `--date 2027-06-11T08:10` reads back as `2027-06-11 08:10`
-in `page show`. Midnight reads back as a whole day. For `know propose`, the
-alternative `--date-ms` takes the same calendar fields encoded as UTC milliseconds.
+in `page show`. Midnight reads back as a whole day.
+`know propose` accepts the same date flag or `--date-ms`.
+The millisecond value encodes the same calendar fields in UTC.
 
 `page view PAGE --section SECTION` reads the saved view setting. Use
 `--kind timeline|table|checklist|chart` to set it and read it back, with

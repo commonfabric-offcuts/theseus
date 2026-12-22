@@ -1579,9 +1579,9 @@ authorises its Wiki and checks each member's origin outcome before paging.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
 Wiki dates use UTC calendar fields to carry the local day and clock time
-at the place. Readers in other time zones see the same clock time. On
-`fact place`, `task add` and `know propose`, `--date` accepts `YYYY-MM-DD`
-or `YYYY-MM-DDTHH:MM` from 1970 onward, without seconds, zones or offsets.
+at the place. Readers in other time zones see the same clock time.
+The `--date` flag accepts `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` from 1970
+onward, without seconds, zones or offsets.
 Page facts and dated section rows include `date_precision: "minute"` when
 `date_ms` has a nonzero remainder after division by 86,400,000. Midnight
 represents an all-day entry, which sorts first in chronological order.
