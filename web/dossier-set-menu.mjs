@@ -254,6 +254,9 @@ export class DossierSetMenu {
       this.batch(session, act, options, state.items.map(targets), key, retained);
     };
     const items = [{
+      key: 'mark-done', label: 'Mark done', glyph: 'seat-done',
+      act: () => this.changeDossiers(session, state.items, 'mark-done'),
+    }, {
       key: 'star', label: `${starred ? 'Star' : 'Unstar'} ${size}`, glyph: starred ? 'star' : 'starred',
       act: run('message.star', { starred }, item => batchTarget(item, item.star_revision, {
         stars: item.stars, ...(starred ? { fold_revision: item.fold_revision } : {}),
@@ -374,9 +377,10 @@ export class DossierSetMenu {
   }
 
   changeDossiers(session, items, key) {
-    const archive = key === 'aside';
-    return this.batch(session, archive ? 'stack.aside' : 'stack.trash',
-      archive ? { clear_new: true } : { trashed: true },
+    const archive = key === 'aside' || key === 'mark-done';
+    const options = archive ? { clear_new: true } : { trashed: true };
+    if (key === 'mark-done') options.done = true;
+    return this.batch(session, archive ? 'stack.aside' : 'stack.trash', options,
       items.map(item => batchTarget(item, item[archive ? 'aside_revision' : 'trash_revision'], { through: item.through })), key);
   }
 
@@ -471,6 +475,12 @@ export class DossierSetMenu {
     Object.assign(entry, { operationId: operation_id, words: undoWords, title: undoTitle });
     const { undo } = entry;
     if (entry.used) return;
+    if (action === 'mark-done') {
+      // Starred dossiers stay visible. Count completions, not rows that moved.
+      this.message(`Marked ${dossierCount(count)} done`, undo && { label: 'Undo', act: undo }, '');
+      entry.notice = this.notice;
+      return;
+    }
     if (action === 'stack.aside' || action === 'stack.trash' || action === 'unstar-kept') {
       if (moved === 0 && action !== 'unstar-kept') {
         if (this.notice && this.notice === retryNotice) {
@@ -521,6 +531,7 @@ export class DossierSetMenu {
     }
     if (retained?.running) return;
     const { kind, target, args, rowUndo } = operation;
+    const markDone = kind === 'stack.batch' && args.act === 'stack.aside' && args.done === true;
     const { instance_id, authority: { authority_id, authority_epoch } } = handles.bootstrap;
     const request = operation.request ??= { v: 1, instance_id, operation_id: crypto.randomUUID(), kind, target, args,
       expected: { authority: { authority_id, authority_epoch } } };
@@ -552,7 +563,8 @@ export class DossierSetMenu {
       return;
     }
     if (receipt.status === 'committed' && (quietHide && !quietHideConfirmed(receipt, request) ||
-        (rowArchive || fileArchive) && !archiveBatchConfirmed(receipt, request) ||
+        (rowArchive || fileArchive || markDone) && !archiveBatchConfirmed(receipt, request) ||
+        markDone && !doneBatchConfirmed(receipt.result, args.targets) ||
         rowArchive && !rowArchiveConfirmed(receipt.result, request.args.targets[0]) ||
         rowUndo && !rowUndoConfirmed(receipt, target, rowUndo.root) ||
         linkRemoval && !removedLinksConfirmed(receipt, request) ||
@@ -636,7 +648,7 @@ export class DossierSetMenu {
       const undoWords = fileArchive ? null : args.act === 'stack.trash' ? `Took ${who} out of Trash` :
         operation.unstarKept ? `Restored stars to ${who}` : null;
       const action = fileArchive || session?.shortcut?.key === 'trash' ? null :
-        operation.unstarKept ? 'unstar-kept' : args.act;
+        operation.unstarKept ? 'unstar-kept' : markDone ? 'mark-done' : args.act;
       // The committed write makes its Undo available even while the rail
       // checks which of the changed dossiers actually left the Dock.
       if (dossierUndo) Object.assign(dossierUndo, {
@@ -738,6 +750,19 @@ function archiveBatchConfirmed(receipt, request) {
     return row?.through === through && Number.isSafeInteger(row.deliveries) && row.deliveries >= 0 &&
       Number.isSafeInteger(row.marks) && row.marks >= 0;
   });
+}
+
+function doneBatchConfirmed(result, targets) {
+  if (!Array.isArray(result.changes) || !Array.isArray(result.unchanged) ||
+      result.changed !== Boolean(result.changes.length)) return false;
+  const pending = new Map(targets.map(target => [target.message_id, target.revision]));
+  for (const row of result.changes) {
+    const act = row?.acts?.[0];
+    if (row?.acts?.length !== 1 || act?.kind !== 'stack.aside' || act.message_id !== row.message_id ||
+        act.before_revision !== pending.get(row.message_id) || act.after_revision !== act.before_revision + 1 ||
+        !pending.delete(row.message_id)) return false;
+  }
+  return result.unchanged.every(id => pending.delete(id)) && !pending.size;
 }
 
 function rowArchiveConfirmed(result, target) {

@@ -586,9 +586,13 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             if isinstance(args, dict) and args.get("chart") is True:
                 return self._refresh_day_cover_with_chart(actor, envelope)
         receipt = self._execute_command(actor, envelope)
-        offer = (receipt.get("result") or {}).get("wiki_offer")
-        if offer is not None and not defer_wiki_notice:
-            self._publish_wiki_done_offer(offer)
+        if not defer_wiki_notice:
+            result = receipt.get("result") or {}
+            if result.get("wiki_offer") is not None:
+                self._publish_wiki_done_offer(result["wiki_offer"])
+            if receipt.get("kind") == "stack.batch":
+                for offer in result.get("wiki_offers", {}).values():
+                    self._publish_wiki_done_offer(offer)
         return receipt
 
     def _execute_command(self, actor, envelope, preflight=None, effect=None):

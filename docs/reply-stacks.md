@@ -82,7 +82,7 @@ another revised act, the root's `revision`. The other args and target fields are
 | `message.star` | `starred: true` | `stars` and `fold_revision` on the root |
 | `message.star` | `starred: false` | `stars` |
 | `stack.tag` | `name`, `applied` | none. `revision` is for this normalized tag, including a previously cleared assignment |
-| `stack.aside` | optional `clear_new: true` and `notices_only: true` | `through`, the observed message sequence through which to move this dossier below More |
+| `stack.aside` | optional `clear_new: true`, `notices_only: true` and `done: true` | `through`, the observed message sequence through which to move this dossier below More |
 | `stack.clear_new` | none | `through`, the opening message's sequence. Omit `revision`. |
 | `stack.trash` | `trashed: true` | `through`, the observed message sequence through which to clear New |
 
@@ -97,6 +97,13 @@ targets pass preflight. This includes targets whose aside placement stays
 the same. The receipt's top-level `cleared_new` list gives each target's
 `message_id`, `through`, `deliveries` and `marks`. As in the single
 action, reading does not form part of positional Undo.
+Mark done requires literal `done: true` and the same observed boundary on
+each target. It records a personal manual completion with the batch operation
+ID, including on a previously archived dossier. A manual completion at the
+same boundary keeps its earlier operation. A dossier in Trash refuses the set.
+One Undo restores the changed dossiers together. For each eligible public
+dossier, the receipt maps its root ID to its [Wiki filing offer](knowledge.md)
+in `wiki_offers`. Roots without an offer are omitted.
 The Notices archive uses `notices_only` to require the same lone public
 agent openings Core lists in the Dock. A reply that arrived before the
 batch is recorded refuses the batch without moving any dossier.
