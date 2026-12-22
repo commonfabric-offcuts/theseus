@@ -402,12 +402,16 @@ export class KnowledgeShelf {
       return button;
     };
     if (shareable && owner.discussResource) {
-      const discuss = () => {
+      const discuss = opener => {
         if (!owner.active() || !anchor.isConnected) return;
         owner.discussResource(file ? { kind, name, attachment: item.attachment, source: item.source_ref }
-          : { kind, name, url: page ? anchor.href : item.url });
+          : { kind, name, url: page ? anchor.href : item.url }, opener);
       };
-      const balloon = () => control('topic-pin-discuss', 'Discuss ' + name + ' in the Feed', 'conversation', discuss);
+      const balloon = () => {
+        const button = control('topic-pin-discuss', 'Discuss ' + name, 'conversation', () => discuss(button));
+        button.title = 'Discuss';
+        return button;
+      };
       line.append(balloon());
       head.append(balloon());
     }

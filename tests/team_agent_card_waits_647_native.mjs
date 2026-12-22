@@ -38,6 +38,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         const order = () => grid.locator(':scope > [data-team-actor]').evaluateAll(nodes => nodes.map(node => node.dataset.teamActor));
         await prose.filter({ hasText: 'When should this ship?' }).waitFor();
         const addReviewer = page.getByRole('button', { name: 'Add Reviewer', exact: true });
+        await press(page.locator('.topic-roster-toggle[aria-expanded=false]'));
         await addReviewer.waitFor();
         const headerPeople = page.locator('#participants .chips, .topic-header-folded-pills');
         const reviewerVisitor = headerPeople.locator('[data-topic-team="agent-b"][data-visiting][data-agent-waiting="1"]');

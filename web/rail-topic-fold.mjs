@@ -11,7 +11,7 @@ export const foldButtonWords = (foldedCount, expanded) =>
 export const needsReader = row =>
   row.getAttribute('aria-current') === 'page' ||
   row.hasAttribute('data-cover-waiting') ||
-  Boolean(row.querySelector?.('.topic-state.mine, .unread-count'));
+  Boolean(row.querySelector?.('.rail-pip, .topic-state.mine, .unread-count'));
 
 export function chooseVisibleTopics(rows, limit = TOPICS_AT_REST) {
   const needed = rows.filter(needsReader);

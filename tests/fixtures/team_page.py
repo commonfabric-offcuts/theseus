@@ -16,7 +16,7 @@ import time
 from unittest.mock import patch
 
 # Run the identical coordinator scenario against either checkout's Core and Web.
-ROOT = Path.cwd() if "--coordinator-cards" in sys.argv else Path(__file__).resolve().parents[2]
+ROOT = Path.cwd() if "--coordinator-cards" in sys.argv or "--agents-shelf" in sys.argv else Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from aim_next import delegation, media_removal, reply_passages, stale_asks
@@ -292,6 +292,9 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
+            if "--single-dossier" in sys.argv:
+                case.committed(case.command("dossier_order.set", {"enabled": True},
+                                            {}, {"order_revision": 0}, actor="owner"))
             if "--topic-pill-actions" in sys.argv or "--topic-pill-menu" in sys.argv:
                 case.sql("UPDATE actors SET name='carbon' WHERE id='agent-a'")
                 case.sql("UPDATE actors SET name='Lin' WHERE id='visitor-person'")

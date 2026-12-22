@@ -943,6 +943,43 @@ test('item 643 B1 Team dismissal uses both pointer endpoints, not the common-anc
   assert.deepEqual(sent, [], 'no endpoint gesture submits the filter');
 });
 
+test('Pencil dismisses the participant notice and suppresses receipts while open', t => {
+  dom(t);
+  const host = new Element('div'), person = { id: 'relay', name: 'Relay' };
+  host.classList.toggle = () => {};
+  const sheet = { open: false };
+  const watching = new Set();
+  document.getElementById = id => id === 'new-message-sheet' ? sheet : null;
+  document.defaultView = { MutationObserver: class {
+    constructor(fn) { this.fn = fn; }
+    observe(node, options) {
+      assert.equal(node, sheet);
+      assert.deepEqual(options.attributeFilter, ['open']);
+      watching.add(this.fn);
+    }
+    disconnect() { watching.delete(this.fn); }
+  } };
+  const panel = new PeoplePanel({ host, label: 'Add to topic', candidates: () => [person],
+    topicAdd: { title: () => 'First outcome', showAll() {} } });
+  t.after(() => panel.clearTopicUndo());
+  panel.paint([], true, 1);
+  panel.showTopicUndo(person, true);
+  panel.showTopicUndo(person, false);
+  assert.equal(watching.size, 1);
+  sheet.open = true;
+  for (const changed of watching) changed();
+  assert.equal(watching.size, 0);
+  assert.equal(panel.topicUndo, null);
+  panel.showTopicUndo(person, true);
+  assert.equal(panel.topicUndo, null);
+  assert.equal(watching.size, 0);
+  sheet.open = false;
+  panel.showTopicUndo(person, false);
+  assert.equal(watching.size, 1);
+  panel.clearTopicUndo();
+  assert.equal(watching.size, 0);
+});
+
 test('Undo pressed during a second topic add applies to the first add when the second settles', async t => {
   let panel;
   t.after(() => panel?.clearTopicUndo());

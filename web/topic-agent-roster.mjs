@@ -36,6 +36,12 @@ const words = (node, value) => { if (node.textContent !== value) node.textConten
 const agent = row => row.kind !== 'person' && row.kind !== 'human';
 export const topicWorker = row => agent(row) && row.enabled !== false && !row.retired && !row.seat_ended && row.seat_state !== 'ended';
 
+// A closed or archived dossier need not have a message in the loaded Feed window.
+export function topicHasNoDossiers(views) {
+  const counts = views.dossierPaging?.counts;
+  return views.messageTarget === null && !views.messages.size && !(counts?.open_dossiers ?? counts?.open) && !counts?.archived;
+}
+
 export class TopicAgentRoster {
   constructor(page, activity) {
     Object.assign(this, { page, activity, doc: page.doc, ...page.topicAgents.roster });
@@ -43,7 +49,24 @@ export class TopicAgentRoster {
     this.backHost = page.back.parentElement;
     this.backLabel = page.back.textContent;
     this.hint = this.node('span', 'knowledge-resource-count');
-    this.sectionHeader.append(this.node('h2', 'knowledge-small-caps', 'Agents and people'), this.hint);
+    const heading = this.node('h2');
+    const arrow = this.node('span', 'topic-roster-chevron', '›');
+    arrow.setAttribute('aria-hidden', 'true');
+    this.toggle = this.button('', 'topic-roster-toggle');
+    this.toggle.append(arrow, this.node('span', 'knowledge-small-caps', 'Agents and people'), this.hint);
+    heading.append(this.toggle);
+    this.sectionHeader.append(heading);
+    this.foldKey = 'theseus-topic-roster:' + JSON.stringify([this.instanceId, this.reader, page.topicAgents.topicId]);
+    try {
+      const saved = this.doc.defaultView.localStorage.getItem(this.foldKey);
+      if (saved === 'open' || saved === 'closed') this.choice = saved === 'open';
+    } catch { /* Device storage is optional. */ }
+    this.toggle.onclick = () => {
+      this.choice = !this.shelfOpen;
+      this.showShelf(this.choice, true);
+      try { this.doc.defaultView.localStorage.setItem(this.foldKey, this.choice ? 'open' : 'closed'); }
+      catch { /* Keep the choice for this visit. */ }
+    };
 
     this.firstButton = this.button('', 'topic-first-message');
     this.firstButton.hidden = true;
@@ -77,8 +100,10 @@ export class TopicAgentRoster {
     this.grid.append(this.here, this.team, this.others);
     const shelf = this.node('div', 'knowledge-shelf');
     shelf.append(this.grid);
+    this.fold = this.node('div', 'topic-roster-fold');
+    this.fold.append(shelf);
     this.host = this.node('section', 'topic-agent-roster');
-    this.host.append(this.sectionHeader, shelf, this.error, this.firstButton);
+    this.host.append(this.sectionHeader, this.fold, this.error, this.firstButton);
     if (page.management) this.newAgent = this.addTile('New agent…', 'topic-roster-create team-add-agent', page.management.add);
     this.newPerson = this.addTile('Add person…', 'topic-roster-person-add');
     this.newPerson.firstElementChild.onclick = () => this.openPeople(this.newPerson.firstElementChild);
@@ -133,7 +158,36 @@ export class TopicAgentRoster {
     return line;
   }
 
+  showShelf(open, animate = false) {
+    const { fold, toggle } = this;
+    const glide = animate && fold.animate && !this.doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const from = glide && fold.getBoundingClientRect().height;
+    this.folding?.cancel();
+    this.folding = null;
+    this.shelfOpen = open;
+    this.paintCount();
+    toggle.setAttribute('aria-expanded', String(open));
+    if (!open && fold.contains(this.doc.activeElement)) toggle.focus({ preventScroll: true });
+    fold.inert = !open;
+    fold.hidden = !open && !glide;
+    if (!glide) return;
+    const to = open ? fold.getBoundingClientRect().height : 0;
+    const motion = this.folding = fold.animate([{ height: from + 'px', overflow: 'clip' },
+      { height: to + 'px', overflow: 'clip' }], unfoldMotion);
+    motion.onfinish = () => {
+      if (this.folding !== motion) return;
+      fold.hidden = !open;
+      this.folding = null;
+    };
+  }
+
+  // A link reveals its destination immediately, without changing the reader's preference.
+  reveal() {
+    if (!this.shelfOpen || this.folding) this.showShelf(true);
+  }
+
   async showOther(expanded) {
+    if (expanded) this.reveal();
     this.expanded = this.page.outside = expanded;
     this.paint(this.page.answer);
     if (!expanded || this.readingDirectory) return;
@@ -150,12 +204,14 @@ export class TopicAgentRoster {
   }
 
   focus() {
+    this.reveal();
     (this.others.hidden ? this.page.backTarget() : this.other).focus({ preventScroll: true });
   }
 
   focusChoice(member) {
     const choice = this.tiles.get(member)?.button;
     if (!choice) return false;
+    this.reveal();
     lightRosterTarget(choice);
     return true;
   }
@@ -215,19 +271,15 @@ export class TopicAgentRoster {
     else paint();
     this.layout = layout;
 
-    const picking = Boolean(this.firstMessage?.empty());
-    words(this.hint, `· ${here.length ? `${here.length} here · ` : ''}they get this topic's messages`);
-    const back = this.page.back;
-    if (picking !== this.sectionHeader.hasAttribute('data-pick-topic-agents')) {
-      const focus = this.doc.activeElement === back;
-      this.sectionHeader.toggleAttribute('data-pick-topic-agents', picking);
-      back.textContent = picking ? 'Go to the feed ›' : this.backLabel;
-      (picking ? this.sectionHeader : this.backHost).append(back);
-      if (focus) back.focus({ preventScroll: true });
-    }
+    this.hereCount = here.length;
+    this.paintCount();
     words(this.error, error || (expanded ? this.directoryError : '') || '');
     this.error.hidden = !this.error.textContent;
     this.paintFirst();
+  }
+
+  paintCount() {
+    words(this.hint, `· ${this.hereCount ?? 0} here` + (this.shelfOpen ? " · they get this topic's messages" : ''));
   }
 
   firstAddressees() {
@@ -236,6 +288,23 @@ export class TopicAgentRoster {
   }
 
   paintFirst() {
+    const empty = this.empty();
+    if (this.wasEmpty !== empty) {
+      // A live first post must leave the balloon available for the open pencil's Cancel.
+      if (!this.fold.contains(this.pencilOpener?.())) {
+        this.showShelf(this.choice ?? empty, this.wasEmpty !== undefined && this.choice === undefined);
+      }
+      this.wasEmpty = empty;
+    }
+    const picking = Boolean(this.firstMessage?.empty());
+    const back = this.page.back;
+    if (picking !== this.sectionHeader.hasAttribute('data-pick-topic-agents')) {
+      const focus = this.doc.activeElement === back;
+      this.sectionHeader.toggleAttribute('data-pick-topic-agents', picking);
+      back.textContent = picking ? 'Go to the feed ›' : this.backLabel;
+      (picking ? this.sectionHeader : this.backHost).append(back);
+      if (focus) back.focus({ preventScroll: true });
+    }
     const first = this.firstMessage, people = this.firstAddressees();
     this.firstButton.hidden = !first?.available() || !people.length;
     if (!this.firstButton.hidden) {
@@ -307,7 +376,8 @@ export class TopicAgentRoster {
     talk.hidden = !here || self || row.enabled === false || row.seat_ended || row.receiving === false;
     talk.title = `Write to ${label}…`;
     talk.setAttribute('aria-label', talk.title);
-    talk.onclick = () => this.address(person);
+    talk.setAttribute('aria-haspopup', 'dialog');
+    talk.onclick = () => this.address(person, talk);
     remove.hidden = !canRemove;
     remove.title = 'Remove from topic';
     remove.setAttribute('aria-label', `Remove ${label} from topic`);

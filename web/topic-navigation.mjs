@@ -1,4 +1,4 @@
-import { waitTotal, validWaitCounts } from './dossier-waits.mjs';
+import { waitTotal, validWaitCounts, needsYou, needWords } from './dossier-waits.mjs';
 import { closingTopics, projectClosingTopics } from './topic-close-projection.mjs';
 import { validCardId } from './card-details.mjs';
 import { currentImages, imageBarrier, uploadWork } from './upload-state.mjs';
@@ -532,25 +532,38 @@ export function pencilTarget(workspace, item) {
     outcome: label(workspace.title), topic: conversation ? 'Conversation' : label(item.title) };
 }
 
+const pencilSelector = 'a.nav-item[data-topic-id], a.ol-conversation-control, a.outcome-topic-card';
+const pencilLinks = new WeakMap();
+export function bindPencilLink(link, compose, canCompose) {
+  if (compose) pencilLinks.set(link, { compose, canCompose });
+  else pencilLinks.delete(link);
+}
+
+// Read the live hover and availability at keydown. A retained rail can
+// outlive the page that supplied its composer.
+export function hoveredPencil(doc) {
+  for (const link of doc.querySelectorAll(`:is(${pencilSelector}):hover`)) {
+    const binding = pencilLinks.get(link);
+    if (!binding || binding.canCompose?.() === false || link.closest('[inert], [hidden]') || !link.getClientRects().length) continue;
+    const focus = doc.activeElement;
+    return () => binding.compose(focus?.isConnected && focus !== doc.body ? focus : link);
+  }
+}
+
 // Modal dialogs make the links below them inert. Remember the pressed
 // link by geometry, then check the real hit after the backdrop drops.
 // Never replay a click or follow a link that moved under the pointer.
-const pencilLinks = new WeakMap();
-export function bindPencilLink(link, compose) {
-  if (compose) pencilLinks.set(link, compose);
-}
 export function topicBehindPencil(doc, event) {
   if (!isPencilClick(event)) return;
-  const selector = 'a.nav-item[data-topic-id], a.ol-conversation-control, a.outcome-topic-card';
-  for (const link of doc.querySelectorAll(selector)) {
+  for (const link of doc.querySelectorAll(pencilSelector)) {
     if (!pencilLinks.has(link)) continue;
     const rect = link.getBoundingClientRect();
     if (event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) continue;
     const href = link.href;
     return click => {
       if (!isPencilClick(click) || link.href !== href ||
-          doc.elementFromPoint(click.clientX, click.clientY)?.closest(selector) !== link) return;
-      pencilLinks.get(link)(link);
+          doc.elementFromPoint(click.clientX, click.clientY)?.closest(pencilSelector) !== link) return;
+      pencilLinks.get(link)?.compose(link);
     };
   }
 }
@@ -750,7 +763,7 @@ export class TopicRail {
       // The row and its unread count share the oldest-unread destination (1174).
       // Without unread, a topic waiting on the reader lands on its question in the feed.
       link.onclick = event => this.activate(item.id, event);
-      if (this.compose) bindPencilLink(link, opener => this.compose(this.rowItems.get(link), opener));
+      if (this.compose) bindPencilLink(link, opener => this.compose(this.rowItems.get(link), opener), this.canCompose);
       this.links.set(item.id, link);
     }
     // A row drawn again with what it already shows is left alone, so the
@@ -759,10 +772,12 @@ export class TopicRail {
     const worker = item.work?.by ? this.nameOf?.(item.work.by) : null;
     const alias = this.aliasOf?.(item);
     const aliasesTruncated = this.outline && item.aliases_truncated === true && hasPlacement(item);
-    const shows = JSON.stringify([alias, aliasesTruncated, item.title, item.unread, item.addressed, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts, standing, worker]);
+    const showWaitBadge = hasReaderWait(item, this.reader);
+    const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
+    const shows = JSON.stringify([alias, aliasesTruncated, item.title, item.unread, item.addressed,
+      item.needs_you, waiting, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts, standing, worker]);
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
-      const showWaitBadge = hasReaderWait(item, this.reader);
       if (this.outline || showWaitBadge || alias || aliasesTruncated) {
         const title = document.createElement('span');
         title.className = 'topic-rail-title';
@@ -779,18 +794,20 @@ export class TopicRail {
           title.append(more);
         }
       } else link.textContent = item.title;
-      paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
+      if (this.outline) {
+        const fallback = Number.isSafeInteger(waiting) && waiting > 0 ? waiting : Number(showWaitBadge);
+        paintRailMarks(link, item, needsYou(item, fallback), showWaitBadge);
+      } else paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
       if (alias) link.setAttribute('data-folder-alias', '');
       else if (this.aliasOf) link.removeAttribute('data-folder-alias');
     }
     if (this.selectTopic) link.draggable = hasPlacement(item);
-    const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
-    if (Number.isSafeInteger(waiting) && waiting > 0) link.setAttribute('data-cover-waiting', '');
+    if ((Number.isSafeInteger(waiting) && waiting > 0) || (this.outline && showWaitBadge)) link.setAttribute('data-cover-waiting', '');
     else link.removeAttribute('data-cover-waiting');
     const question = questionOf(item, this.reader);
     link.href = routeHref(hasUnread(item)
       ? topicTarget(item.id, null, 'unread')
-      : topicTarget(item.id, question, question || hasReaderWait(item, this.reader) ? 'waiting' : null));
+      : topicTarget(item.id, question, question || showWaitBadge ? 'waiting' : null));
     if (!labelsOnly) {
       // A newly created link can outlive its root placement until the
       // post-publish read settles. Its confirmed folder owns the bar.
@@ -886,7 +903,7 @@ export class TopicRail {
         more: list.more.hidden || list.details && !list.details.open ? null : () => this.load(list),
         rows: (list.details && !list.details.open ? [] : this.rows(list)).map(({ item, link }) => ({
           item: structuredClone(item), href: link.href, activate: event => this.activate(item.id, event),
-          compose: pencilLinks.get(link),
+          ...pencilLinks.get(link),
         })),
       })),
     };
@@ -1178,10 +1195,46 @@ export const UNREAD_TIP = 'Show the oldest unread message';
 // Return activates the row's existing keyboard stop (click detail 0), rather
 // than adding an interactive child inside its link/treeitem. A pointer keeps
 // the row's ordinary destination and chooses unread by pressing its count.
-export const landsOnUnread = (target, event = null) => Boolean(target?.closest?.('.unread-count[data-lands]') ||
+export const landsOnUnread = (target, event = null) => Boolean(
+  target?.closest?.('.rail-pip[data-lands]') || target?.closest?.('.unread-count[data-lands]') ||
+  event?.detail === 0 && target?.querySelector?.('.rail-pip[data-lands]') ||
   event?.detail === 0 && target?.querySelector?.('.unread-count[data-lands]'));
-export const landsOnWaiting = target => Boolean(target?.closest?.('.topic-state[data-lands]'));
+export const landsOnWaiting = target => Boolean(target?.closest?.('.rail-need[data-lands]') || target?.closest?.('.topic-state[data-lands]'));
 export const hasReaderWait = (item, reader) => waitTotal(item?.wait_counts) > 0 || waitsOn(item).includes(reader);
+// Only the left outline uses the three states. Keep the unread destination
+// separate from the question destination, even when they share one row.
+export function paintRailPip(host, item) {
+  const doc = host.ownerDocument, pip = doc.createElement('span');
+  pip.className = 'rail-pip';
+  pip.setAttribute('aria-hidden', 'true');
+  host.append(pip);
+  if (hasUnread(item)) {
+    pip.dataset.lands = 'unread';
+    const words = doc.createElement('span');
+    words.className = 'sr-only';
+    words.textContent = `, ${item.unread} unread` + (item.addressed ? `, ${item.addressed} sent to you by name` : '');
+    host.append(words);
+  }
+}
+
+export function paintRailMarks(host, item, number, waiting = false) {
+  if (number || hasUnread(item)) paintRailPip(host, item);
+  if (hasUnread(item) && host.tagName === 'A') {
+    const keys = host.ownerDocument.createElement('span');
+    keys.className = 'sr-only';
+    keys.textContent = '. Return shows the oldest unread message';
+    host.append(keys);
+  }
+  if (!number) return;
+  const badge = host.ownerDocument.createElement('span');
+  badge.className = 'rail-need';
+  badge.textContent = String(number);
+  badge.setAttribute('role', 'img');
+  badge.setAttribute('aria-label', needWords(number));
+  if (waiting) badge.dataset.lands = 'waiting';
+  host.append(badge);
+}
+
 export function paintMarks(host, item, reader, nameOf, showWaitBadge = false) {
   const count = paintUnread(host, item);
   if (count) {

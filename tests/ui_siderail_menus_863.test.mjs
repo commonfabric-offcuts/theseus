@@ -458,6 +458,71 @@ test('168 a rail menu clears a selection made by the secondary click and preserv
   assert.equal(opened.length, 2);
 });
 
+test('1575 topic secondary press distinguishes existing row text from Feed text and WebKit selection', () => {
+  const { doc, list, menus, row: dossier } = railFixture();
+  const row = doc.createElement('a'), title = doc.createElement('span');
+  row.dataset.topicId = 'target';
+  row.append(title);
+  list.append(row);
+  const opened = [];
+  menus.open = (target, at) => opened.push([target, at]);
+  let selected;
+  doc.getSelection = () => ({
+    isCollapsed: !selected,
+    rangeCount: selected ? 1 : 0,
+    getRangeAt(index) {
+      assert.equal(index, 0);
+      return { intersectsNode: node => node.contains(selected) };
+    },
+    removeAllRanges() { selected = null; },
+  });
+  const press = (type, target, options = {}) => {
+    const e = { type, target, pointerType: 'mouse', button: 2, pointerId: 1, clientX: 9, clientY: 13,
+      preventDefault() { this.prevented = true; }, stopPropagation() {}, ...options };
+    list.listeners[type](e);
+    return e.prevented;
+  };
+  const feed = doc.createElement('p');
+  for (const transient of [false, true]) {
+    selected = feed;
+    press('pointerdown', title);
+    if (transient) selected = title;
+    assert.equal(press('contextmenu', title), true);
+    assert.equal(selected, transient ? null : feed, 'only the transient link selection is cleared');
+  }
+  assert.deepEqual(opened, [[row, { x: 9, y: 13 }], [row, { x: 9, y: 13 }]]);
+
+  for (const target of [title, dossier]) {
+    selected = target === title ? title : feed;
+    press('pointerdown', target);
+    assert.equal(press('contextmenu', target), undefined);
+    assert.equal(selected, target === title ? title : feed);
+  }
+  selected = title;
+  press('pointerdown', title);
+  selected = null;
+  assert.equal(press('contextmenu', title), undefined, 'the press began in a deliberate selection');
+  for (const tag of ['input', 'textarea', 'div']) {
+    const field = doc.createElement(tag);
+    if (tag === 'div') field.setAttribute('contenteditable', 'true');
+    row.append(field);
+    selected = field;
+    press('pointerdown', field);
+    assert.equal(press('contextmenu', field), undefined);
+    assert.equal(selected, field);
+  }
+  selected = feed;
+  press('pointerdown', title);
+  assert.equal(press('contextmenu', title, { clientX: 30 }), undefined);
+  assert.equal(press('contextmenu', title, { pointerId: 2 }), undefined);
+  assert.equal(opened.length, 2);
+  press('pointerdown', title, { button: 0, ctrlKey: true });
+  assert.equal(press('contextmenu', title), true);
+  assert.equal(press('click', title, { button: 0, detail: 1 }), true);
+  assert.equal(press('click', title, { button: 0, detail: 1 }), undefined);
+  assert.equal(opened.length, 3);
+});
+
 test('218 a secondary press consumes its trailing click without blocking the next activation', () => {
   const { list, row } = railFixture();
   const other = row.ownerDocument.createElement('a');

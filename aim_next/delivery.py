@@ -483,7 +483,8 @@ class Delivery:
             self._change(db, "actor", actor, "delivery", row["id"], 2)
         return [row["id"] for row in rows]
 
-    def _unread(self, db, actor, topics=None, workspaces=None, *, quiet=(), exceptions=()):
+    def _unread(self, db, actor, topics=None, workspaces=None, *, quiet=(), exceptions=(),
+                counted_asks=(), overlap=None):
         """{topic_id: [unread, addressed, workspace_id]} for this actor's pending deliveries and marks.
 
         Unread is what has not been acknowledged, which for a person means not
@@ -586,12 +587,20 @@ class Delivery:
         for row in subscriptions:
             entry = counts.setdefault(row["topic_id"], [0, 0, row["workspace_id"]])
             entry[0] += row["pending"]
-        for row in db.execute("SELECT m.topic_id,t.workspace_id,COUNT(*) AS pending FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 "
+        # Count the intersection in the same scoped pass over named deliveries.
+        # One JSON parameter avoids a variable per Ask or a query per dossier.
+        intersection, parameters = "", (actor,) + values
+        if counted_asks:
+            intersection = ",COUNT(*) FILTER (WHERE m.id IN (SELECT value FROM json_each(?))) AS overlap"
+            parameters = (_json(sorted(counted_asks)),) + parameters
+        for row in db.execute("SELECT m.topic_id,t.workspace_id,COUNT(*) AS pending" + intersection +
+                              " FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 "
                               "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending' "
                               "CROSS JOIN messages m ON m.id=d.message_id CROSS JOIN topics t ON t.id=m.topic_id "
                               "WHERE " + ADDRESSED + " AND g.pending_count>0"
-                              + direct_scope + " GROUP BY m.topic_id",
-                              (actor,) + values):
+                              + direct_scope + " GROUP BY m.topic_id", parameters):
+            if counted_asks and row["overlap"]:
+                overlap[row["topic_id"]] = row["overlap"]
             entry = counts.setdefault(row["topic_id"], [0, 0, row["workspace_id"]])
             entry[0] += row["pending"]
             entry[1] += row["pending"]

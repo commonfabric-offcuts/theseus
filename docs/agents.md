@@ -1387,7 +1387,7 @@ CLI checks the broker's capability over the original actor binding.
 The board's operator can also grant their own work for the person who owns a
 shared outcome. In `workspace.delegation_set`, the operator supplies that
 person's `principal_id` and their own `writer_id`. The outcome owner can end the
-grant in the account menu or by setting `present` to false with the operator
+grant in Settings under You or by setting `present` to false with the operator
 as writer. Pass the active grant's `grant_seq` to ensure a delayed end
 applies only to the grant the owner selected. The operator reads the grant
 with `operator_delegation {workspace_id}`. Owners read their active operator

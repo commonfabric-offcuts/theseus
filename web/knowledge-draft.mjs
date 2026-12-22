@@ -56,6 +56,22 @@ export function knowledgeLinks(editor) {
   return state.links;
 }
 
+// The successor draft is drawn empty while the receipt is in flight.
+// Keep chip metadata on this submission only, outside the saved payload.
+const submittedLinks = new WeakMap();
+export function freezeKnowledgeLinks(editor, item) {
+  const links = hints.get(editor.draft)?.links;
+  if (links?.length) submittedLinks.set(item, links);
+}
+
+export function restoreKnowledgeLinks(editor, item) {
+  const links = submittedLinks.get(item);
+  if (!links) return;
+  const state = presentation(editor);
+  state.links = links;
+  if (knowledgeLinks(editor).length) remember(editor, state);
+}
+
 export function writingWords(editor) {
   const links = knowledgeLinks(editor);
   return links.length ? editor.draft.body.slice(0, -withLinks('', links).length - linkBreak.length) : editor.draft.body;
