@@ -91,6 +91,14 @@ async function check(width, look, strip) {
     await page.locator('.person-tell').first().waitFor({ state:'attached' });
     if (phone) assert.equal(await page.locator('.person-bar .topic-header-tab svg:visible').count(), 0);
     await page.evaluate(() => window.scrollTo({top:0, behavior:'instant'}));
+    if (!phone) {
+      const spacing = await page.locator('.person-message').evaluate(button => {
+        const count = document.querySelector('.topic-title-area .open-dossiers-count');
+        return (button.getBoundingClientRect().left - count.getBoundingClientRect().right) /
+          parseFloat(getComputedStyle(document.documentElement).fontSize);
+      });
+      assert.ok(Math.abs(spacing - 1) < .1, 'Message button gap in rem: ' + spacing);
+    }
     await shot('messages');
     if (phone) {
       await drawer();
@@ -99,9 +107,21 @@ async function check(width, look, strip) {
     }
     await press(tab('activity'));
     await page.locator('.person-activity').first().waitFor();
+    const rows = await page.locator('.person-activity').evaluateAll(entries => entries.map(entry => {
+      const excerpt = entry.querySelector('.person-excerpt'), box = excerpt.getBoundingClientRect();
+      const time = entry.querySelector('time').getBoundingClientRect();
+      return { text:excerpt.textContent, gap:box.left - time.right, overflow:excerpt.scrollWidth - excerpt.clientWidth,
+        lines:Math.round(box.height / parseFloat(getComputedStyle(excerpt).lineHeight)) };
+    }));
+    assert.ok(rows.every(r => r.gap > 0 && r.overflow <= 1 && r.lines > 0), JSON.stringify(rows));
+    if (phone && !report.synthetic) assert.equal(rows.find(r => r.text.includes('artwork by Thursday'))?.lines, 2);
     await shot('activity');
     await press(tab('shared'));
     await page.locator('.person-topics .person-shared-row').first().waitFor();
+    if (!report.synthetic) {
+      assert.equal(await page.locator('.person-wikis, .person-dossiers').count(), 0);
+      assert.doesNotMatch(await page.locator('#person-content h3').first().innerText(), /0 wikis/i);
+    }
     await shot('shared');
     await press(tab('waiting'));
     await page.locator('.person-waiting.outgoing .wh-wait').first().waitFor();
@@ -120,6 +140,9 @@ async function check(width, look, strip) {
       await press(tab('shared'));
       await press(tab('waiting'));
       assert.equal(await field.inputValue(), 'Yes, the garden needs it.');
+      const label = await entry.locator('.reply-target:visible').innerText();
+      assert.match(label, /Reply in Signage/);
+      assert.match(label, partner === 'Maya Chen' ? /Can we use blue/ : /Can I order/);
       await shot('reply-' + partner);
       await press(entry.locator('.who-chip'));
       await press(entry.locator('[data-intent="tell"]:visible'));

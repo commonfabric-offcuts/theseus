@@ -63,6 +63,11 @@ body[data-person-page]:not([data-person-tab=messages]) :is(#feed-wheelhouse,#top
   appearance:none; border:0; background:none; color:inherit; font:inherit; cursor:pointer;
   padding:0; text-align:start; border-radius:0; min-height:0
 }
+@media (min-width:761px) {
+  body[data-person-page] .title-row { gap:0; align-items:center }
+  body[data-person-page] .topic-title-area { flex:0 1 auto }
+  body[data-person-page] .open-dossiers-count { margin-inline-end:0 }
+}
 .person-eyebrow { color:var(--muted); font-size:.8rem }
 .person-message.chip { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; font-size:.78rem; font-weight:600; padding:.3rem .73rem; margin-left:1rem; min-width:0; max-width:100% }
 .person-message span { overflow:hidden; text-overflow:ellipsis }
@@ -81,10 +86,10 @@ body[data-person-page]:not([data-person-tab=messages]) :is(#feed-wheelhouse,#top
   gap:.2rem .65rem; align-items:start; min-height:44px; padding:.8rem .35rem; border-bottom:1px solid var(--line)
 }
 .person-activity:hover, .person-shared-row:hover, .person-tell:hover { background:var(--row-hover) }
-.person-activity time { font:.75rem/1.25rem ui-monospace,monospace; font-variant-numeric:tabular-nums; color:var(--muted); text-align:right; white-space:nowrap }
-.person-excerpt { font-size:.875rem; line-height:1.25rem; font-weight:500; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.person-activity time { grid-row:1; grid-column:2; font:.75rem/1.25rem ui-monospace,monospace; font-variant-numeric:tabular-nums; color:var(--muted); text-align:right; white-space:nowrap }
+.person-excerpt { grid-row:1; grid-column:3; min-width:0; white-space:normal; overflow-wrap:anywhere; font-size:.875rem; line-height:1.25rem; font-weight:500; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
 .person-excerpt strong { font-weight:650 }
-.person-activity .open-dossier-unread { align-self:center }
+.person-activity .open-dossier-unread { grid-row:1; grid-column:1; align-self:center }
 .person-activity .topic-state { grid-row:1; grid-column:4; max-width:10rem; overflow:hidden; text-overflow:ellipsis }
 .person-place { grid-column:3; grid-row:2 }
 .person-waiting .wh-status { display:flex; align-items:center; gap:.5rem }

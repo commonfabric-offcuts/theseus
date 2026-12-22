@@ -344,8 +344,9 @@ export class OutlineRail {
     this.more.onclick = () => this.loadMore();
     const key = element(doc, 'p', { className: 'topics-key muted ol-key' }, element(doc, 'span', { className: 'topic-work' }), ' Posted in or worked on in the last hour, or waiting on an answer');
     key.setAttribute('aria-hidden', 'true');
-    this.host.replaceChildren(sums, heading, this.list, this.empty, this.message, this.retry, this.more, key);
-    this.peopleRail = new PeopleRail(this, heading);
+    this.peopleRail = new PeopleRail(this);
+    this.host.replaceChildren(sums, this.peopleRail.wide, heading, this.peopleRail.column,
+      this.list, this.empty, this.message, this.retry, this.more, key);
     this.host.hidden = true;
   }
   // A run of the page starts (in-place-navigation.mjs): the outline shows on

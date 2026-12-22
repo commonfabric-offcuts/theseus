@@ -1773,9 +1773,11 @@ function sourceAttachments(presentation) {
 
 function paintComposerTarget(host, editor, presentation) {
   const topicId = editor?.context.topicId;
-  const destination = topic?.id === topicId ? topic
-    : presentation?.replyDestination ?? { title: conversationPlace(topicId)?.name ?? topicRail?.title(topicId) };
-  paintReplyTarget(host, replyTarget(presentation, { sourceRef: editor?.sourceRef, topicId }, destination));
+  const destination = topic?.id === topicId ? topic : presentation?.replyDestination ??
+    (personPage && presentation?.topic?.id === topicId ? presentation.topic
+      : { title: conversationPlace(topicId)?.name ?? topicRail?.title(topicId) });
+  const target = replyTarget(presentation, { sourceRef: editor?.sourceRef, topicId }, destination);
+  paintReplyTarget(host, target, target && personPage?.replyDossier(editor.sourceRef.id, topicId));
 }
 
 let checkingReplyTarget = null;
@@ -1801,7 +1803,7 @@ async function checkReplyTarget(editor, presentation, host,
     if (!target) throw Error('The reply’s source could not be confirmed. Your writing is kept.');
     if (host) {
       presentation.replyDestination = destination;
-      paintReplyTarget(host, target);
+      paintReplyTarget(host, target, personPage?.replyDossier(sourceRef.id, topicId));
     }
     const different = topicId !== shown?.id;
     if ((different || target.archived) &&
@@ -6137,7 +6139,7 @@ function paintHeader(current) {
   // ✅ Done on a topic Ready for review, for a reader who may say where it stands: the Done chip's tap.
   const shown = withTopicDisplayTitle(topicWithWaitCounts(current));
   paintTopicHeader({ title: $('topic-title'), subtitle: $('topic-description'), pencil: $('topic-title-rename') }, shown, bootstrap.actor,
-    { settings: current.kind !== 'conversation' && !personPage, nameOf: displayActor, done: current.kind !== 'conversation' && topicState?.says ? () => topicState.markDone() : null,
+    { settings: current.kind !== 'conversation' && current.workspace_id !== 'w-people', nameOf: displayActor, done: current.kind !== 'conversation' && topicState?.says ? () => topicState.markDone() : null,
       revisionOfAsk: askRevision, dossierForAsk: askDossier, question: id => run(() => openDestination(topicTarget(current.id, id), shown.title)),
       paintBar: (record, canDone) => {
         const waiting = topicForYouCount(record);
@@ -6152,7 +6154,7 @@ function paintHeader(current) {
       } });
   $('outcome-menu').hidden = current.kind !== 'conversation' || topicUnavailable;
   const menu = $('topic-menu');
-  menu.hidden = current.kind === 'conversation' || Boolean(personPage) || topicUnavailable; menu.dataset.topicId = current.id;
+  menu.hidden = current.kind === 'conversation' || current.workspace_id === 'w-people' || topicUnavailable; menu.dataset.topicId = current.id;
   menu.onclick = () => {
     if (!retired && !topicUnavailable && shell.handles?.route?.kind === 'topic' && shell.handles.route.id === current.id) panes.outline?.menus.open(menu);
   };
@@ -13073,7 +13075,7 @@ async function initialize() {
 // One handoff to the shell-owned outline, things rail and phone drawers for
 // both topic and outcome pages. The shell owns their lifetime and read queue.
 function runTopicMenuAction(current, key, opener) {
-  if (personPage || retired || topicUnavailable || topicState?.topic?.id !== current.id) return false;
+  if (current.workspace_id === 'w-people' || retired || topicUnavailable || topicState?.topic?.id !== current.id) return false;
   if (key === 'state') {
     if (!topicState.says) throw Error('You can no longer change this topic.');
     return topicState.tap('state', () => current.state === 'done' ? 'active' : 'done', true);
@@ -13615,8 +13617,10 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   const landing = ++landingSerial;
   const wikiRoute = isKnowledgeRoute(target);
   if (target.kind === 'topic' && target.id === topic?.id && views) {
-    if (personPage && target.view === 'agents') return false;
-    if (personPage && target.message) personPage.show('messages');
+    if (topic.workspace_id === 'w-people') {
+      if (target.view === 'agents') return false;
+      if (target.message) personPage?.show('messages');
+    }
     if (target.view === 'agents') {
       if (reader?.dialog.open) {
         topicNavigation?.cancelPending();

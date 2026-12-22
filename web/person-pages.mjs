@@ -112,17 +112,15 @@ export class PersonReads {
 
 // Retained by the outline. Never include a reader's people in its local snapshot.
 export class PeopleRail {
-  constructor(outline, heading) {
+  constructor(outline) {
     this.outline = outline;
     this.doc = outline.doc;
     this.buttons = new Map();
     this.items = [];
     this.wide = node(this.doc, 'section', 'people-wide');
     this.wide.hidden = true;
-    heading.before(this.wide);
     this.column = node(this.doc, 'section', 'person-column');
     this.column.hidden = true;
-    outline.list.before(this.column);
   }
   clear() {
     this.cancel?.();
@@ -520,6 +518,10 @@ export class PersonPage {
     if (!page.items.length && page.next_cursor == null) tells.append(node(doc,'p','muted','No messages yet.'));
     tells.append(...this.more('tells','Older messages'));
   }
+  replyDossier(messageId, topicId) {
+    return this.reads.pages.get('waiting_on_me')?.items.find(row =>
+      row.message_id === messageId && row.topic_id === topicId)?.dossier_title;
+  }
   waiting(part, page, previous) {
     const { doc, viewer, name } = this, incoming = part === 'waiting_on_me';
     const section = previous ?? node(doc, 'section', 'wheelhouse wh-topic person-waiting');
@@ -622,14 +624,15 @@ export class PersonPage {
     panel.replaceChildren();
     if (!data) return;
     const { totals } = data;
-    panel.append(node(doc,'h3','wh-label person-heading','Shared with ' + name + ' · ' +
-      ['topics','outcomes','wikis'].map(key => number(totals[key],key.slice(0,-1))).join(' · ')));
+    const counts = ['topics','outcomes','wikis'].filter(key => data[key].length)
+      .map(key => number(totals[key],key.slice(0,-1)));
+    panel.append(node(doc,'h3','wh-label person-heading',['Shared with ' + name, ...counts].join(' · ')));
     const group = (key, title, draw) => {
       const shelf = node(doc,'section','person-shelf person-' + key, node(doc,'h4','wh-label person-heading',title + ' · ' + totals[key]));
       shelf.append(node(doc,'div','knowledge-shelf',...data[key].map(draw)));
       return shelf;
     };
-    panel.append(group('topics','Topics', t => {
+    if (data.topics.length) panel.append(group('topics','Topics', t => {
       const waits = t.wait_counts?.questions ?? t.needs_you;
       const state = waits ? waits + ' waiting on you' : t.unread ? t.unread + ' new' :
         t.keeper?.name ? first(t.keeper.name) + ' keeps it' : '';
@@ -637,13 +640,17 @@ export class PersonPage {
         node(doc,'span','muted','#'),node(doc,'span','',t.title,node(doc,'small','',t.workspace_title)),
         node(doc,'small',waits ? 'person-gold' : '',state));
     }));
-    panel.append(node(doc,'div','person-shelves',
-      group('outcomes','Outcomes', w => button(doc,'person-shared-row',() => this.open({kind:'workspace',id:w.id},w.title),
-        node(doc,'span','person-monogram',personInitials({name:w.title})),w.title)),
-      group('wikis','Wikis', w => button(doc,'person-shared-row',() => this.open(topicWikiTarget(w.topic_id,w.id), w.name),
+    const shelves = [];
+    if (data.outcomes.length) shelves.push(group('outcomes','Outcomes', w =>
+      button(doc,'person-shared-row',() => this.open({kind:'workspace',id:w.id},w.title),
+        node(doc,'span','person-monogram',personInitials({name:w.title})),w.title)));
+    if (data.wikis.length) shelves.push(group('wikis','Wikis', w =>
+      button(doc,'person-shared-row',() => this.open(topicWikiTarget(w.topic_id,w.id), w.name),
         glyph('knowledge',doc,22),node(doc,'span','',w.name, node(doc,'small','',
-          [w.editor?.name,w.edited_ms && 'edited ' + personDay(w.edited_ms).toLowerCase()].filter(Boolean).join(' · ')))))));
-    panel.append(group('dossiers','Recent dossiers together', row =>
+          [w.editor?.name,w.edited_ms && 'edited ' + personDay(w.edited_ms).toLowerCase()].filter(Boolean).join(' · '))))));
+    if (shelves.length === 2) panel.append(node(doc,'div','person-shelves',...shelves));
+    else panel.append(...shelves);
+    if (data.dossiers.length) panel.append(group('dossiers','Recent dossiers together', row =>
       button(doc, 'person-shared-row', () => this.open({kind:'topic',id:row.topic_id,message:row.id,land:'dossier'},row.topic_title),
         glyph('dossier-open',doc,16),node(doc,'span','',row.title,node(doc,'small','',place(row))),node(doc,'small','',clock(row.sent_ms)))));
   }

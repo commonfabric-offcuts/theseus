@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { paintReplyTarget } from '../web/reply-target.mjs';
 import { parseRoute, routeHref } from '../web/topic-navigation.mjs';
 import { personTarget, personBadge, personInitials, privatePartner, PersonReads, personAudience, personDay, personNudge } from '../web/person-pages.mjs';
 
@@ -268,4 +269,33 @@ test('A waiting Older request cannot revive a forgotten feed or append after a f
     assert.equal(calls,2);
     assert.deepEqual(reads.pages.get('activity')?.items, dropped ? undefined : ['first']);
   }
+});
+
+test('Shared hides empty shelves and counts, including when no work remains', () => {
+  const page = pageForTest({});
+  const empty = { topics:[], outcomes:[], wikis:[], dossiers:[], totals:{topics:0,outcomes:0,wikis:0,dossiers:0} };
+  page.renderShared({ ...empty, outcomes:[{id:'garden',title:'Garden'}], totals:{...empty.totals,outcomes:1} });
+  assert.equal(page.panel.querySelectorAll('.person-shelf').length, 1);
+  assert.equal(page.panel.querySelector('.person-heading').text, 'Shared with Maya · 1 outcome');
+  assert.match(page.panel.text, /Garden/);
+  page.renderShared(empty);
+  assert.equal(page.panel.querySelectorAll('.person-shelf').length, 0);
+  assert.equal(page.panel.text, 'Shared with Maya');
+});
+
+test('Waiting names only the dossier matching the reply source and topic', () => {
+  const page = pageForTest({});
+  page.reads.pages.set('waiting_on_me', {items:[
+    {message_id:'question',topic_id:'t1',dossier_title:'Green paint',topic_title:'Signage'},
+  ]});
+  const host = Object.assign(page.doc.createElement('div'), {ownerDocument:page.doc});
+  const target = {title:'Signage',excerpt:'May I order it?'};
+  paintReplyTarget(host, target, page.replyDossier('question','t1'));
+  assert.equal(host.text, 'Reply in Signage › Green paint · “May I order it?”');
+  paintReplyTarget(host, target, target.excerpt);
+  assert.equal(host.text, 'Reply in Signage · “May I order it?”');
+  assert.equal(page.replyDossier('other','t1'), undefined);
+  assert.equal(page.replyDossier('question','t2'), undefined);
+  page.reads.pages.clear();
+  assert.equal(page.replyDossier('question','t1'), undefined);
 });
