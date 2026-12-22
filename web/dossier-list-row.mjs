@@ -67,7 +67,8 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   const hideDetail = !provenance && !words;
   if (detail.hidden !== hideDetail) detail.hidden = hideDetail;
   const waiting = (row.wait_counts?.questions ?? 0) + (row.wait_counts?.to_accept ?? 0);
-  const badge = singleDossier && row.waits ? Math.max(1, waiting) : row.unread;
+  // A read dossier can still be waiting. Older rows may carry only the waits flag.
+  const badge = row.waits ? Math.max(1, waiting) : row.unread;
   const count = badge ? String(badge) : '';
   const signal = !count ? '' : row.waits ? 'waiting' : 'new';
   if (unread.dataset.signal !== signal) unread.dataset.signal = signal;
