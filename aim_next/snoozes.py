@@ -157,7 +157,7 @@ def settle_due(store, db, now):
         topic = message and db.execute(
             "SELECT t.* FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=:topic AND " + READABLE,
             {"actor": reader, "topic": message["topic_id"]}).fetchone()
-        if not topic or not store._ask_waits(db, topic, message, reader):
+        if not topic or message["private_to"] is not None or not store._ask_waits(db, topic, message, reader):
             db.execute("DELETE FROM metadata WHERE key=?", (key,))
             continue
         db.execute("UPDATE metadata SET value=? WHERE key=?", (_json(dict(timer, woke_ms=now)), key))

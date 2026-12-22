@@ -183,10 +183,11 @@ class Blocking:
             "substr(CAST(w.title AS BLOB),1,1025) AS workspace_title_prefix "
             "FROM topic_waiting INDEXED BY reader_waiting CROSS JOIN message_blocks b INDEXED BY topic_blocks ON b.topic_id=topic_waiting.topic_id "
             "CROSS JOIN messages m ON m.id=b.message_id CROSS JOIN topics t ON t.id=b.topic_id JOIN workspaces w ON w.id=t.workspace_id "
+            "LEFT JOIN metadata z ON z.key=?||m.id "
             "WHERE topic_waiting.actor_id=? AND " + WAITS_FROM_AN_ASK +
-            " AND NOT EXISTS (SELECT 1 FROM metadata z WHERE z.key=?||m.id AND json_extract(z.value,'$.until_ms')>?)"
+            " AND coalesce(json_extract(z.value,'$.until_ms'),0)<=?"
             + (" AND b.workspace_id=?" if workspace_id is not None else ""),
-            (actor, record_key(actor, ""), _now_ms()) + ((workspace_id,) if workspace_id is not None else ())).fetchall()
+            (record_key(actor, ""), actor, _now_ms()) + ((workspace_id,) if workspace_id is not None else ())).fetchall()
         from .dossier_feed import VisibleWaitDossiers
         from .unfollow import Routes
 

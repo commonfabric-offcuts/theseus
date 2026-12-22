@@ -10,6 +10,7 @@ from aim_next import builder_wake, owner_signal, queue_wake, store as storage
 from aim_next.delivery import _now_ms
 from reader_fixture import ReaderCase
 import test_agent_verbs as verbs
+import test_blocking_asks as blocking
 import test_for_you_721 as inbox
 import test_message_edit as edits
 import test_needs_you_1567 as counts
@@ -290,6 +291,22 @@ class SnoozeCase(ReaderCase):
                     plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + ranges[0])]
                     self.assertTrue(any("SEARCH metadata" in item and "key>?" in item for item in plan), plan)
                     self.assertFalse(any("SCAN metadata" in item for item in plan), plan)
+
+
+class SnoozeBlocker(blocking.BlockingCase):
+    ask = questions.QuestionResolution932.ask
+
+    def test_hiding_a_blocker_preserves_the_underlying_hold(self):
+        self.build_topic("piece-work")
+        piece = self.committed(self.start(topic="piece-work"))["piece_id"]
+        ask = self.ask(blocks={"kind": "piece", "ref": piece})
+        self.assertEqual(self.blocking()[0][0], ask)
+        self.committed(self.command("ask.snooze", {"until_ms": _now_ms() + DAY}, {"message_id": ask}))
+        self.assertEqual(self.blocking(), [])
+        self.assertNotEqual(self.light()["light"]["light"], "waiting")
+        self.assertEqual(self.held(piece)[0][0], ask)
+        self.committed(self.command("ask.unsnooze", {}, {"message_id": ask}))
+        self.assertEqual(self.blocking()[0][0], ask)
 
 
 class SnoozeCLI(verbs.AgentVerbCase):
