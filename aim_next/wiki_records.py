@@ -321,7 +321,7 @@ class WikiRecords:
         now = _now_ms()
         schedule = wiki_cadence.checked_schedule(args, wiki_cadence.effective_cadence(current), now, prior)
         schedule_changed = schedule is not None and schedule != prior.get('schedule')
-        if not schedule_changed and all(wiki[key] == value for key, value in values.items()):
+        if restore_plan is None and not schedule_changed and all(wiki[key] == value for key, value in values.items()):
             return {'wiki_id': wiki['id'], 'topic_revision': topic['version']}, []
         if not wiki["approve_first"] and values["approve_first"]:
             require_person_to_enable(db, actor)
@@ -340,7 +340,7 @@ class WikiRecords:
             wiki_cadence.configure(self, db, current, now, previous=wiki, resume=resume, schedule=schedule,
                                    restore_plan=restore_plan)
         receipt = {'wiki_id': wiki['id']}
-        if switching:
+        if switching or schedule_changed:
             receipt['previous_plan'] = wiki_cadence.saved_plan(wiki, prior)
         if keeper_changed:
             pending = self._wiki_tell_record(db, wiki['id']).get('waiting_for_questions', False)
