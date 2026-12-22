@@ -650,6 +650,10 @@ class TopicFolders:
         homes, folders = self._folder_selection_rows(db, workspace, args)
         if not homes and not folders:
             raise Refusal("INVALID_ARGUMENT", "Choose at least one topic or folder")
+        if "folder_revision" in expected:
+            if homes or len(folders) != 1:
+                raise Refusal("INVALID_ARGUMENT", "A folder revision applies to a move of one folder")
+            _revision(expected, "folder_revision", folders[0]["revision"])
         if position:
             side, = position
             key = args[side]

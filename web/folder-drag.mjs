@@ -93,7 +93,7 @@ export class FolderDrag {
       if (folder.button !== row || !outline.folderMoves.ready(outcome, handles)) return;
       const targets = outline.folderMoves.targets(outcome, folder);
       if (!targets) return;
-      held = { outcome, folder, targets, rows: outcome.folders.rows, handles };
+      held = { outcome, folder, folderRevision: folder.folder.revision, targets, rows: outcome.folders.rows, handles };
     } else {
       const selection = outline.folderSelection.selectForDrag(outcome, outline.loadedTopic(row), row);
       if (!selection) return;
@@ -418,7 +418,8 @@ export class FolderDrag {
     this.clear();
     if (!to || to.mode === 'noop' || event.dataTransfer.getData(TYPE) !== (held.folder ? 'folder' : 'topics')) return;
     if (to.place) {
-      const selection = held.folder ? { outcome: held.outcome, ids: [], folderIds: [held.folder.folder.id] } : held;
+      const selection = held.folder ? { outcome: held.outcome, ids: [], folderIds: [held.folder.folder.id],
+        folderRevision: held.folderRevision } : held;
       this.outline.folderSelection.place(to.mode, to.folder?.folder.id ?? null,
         to.folder?.folder.name ?? 'top level', selection, to.position);
     } else if (to.level) {

@@ -290,6 +290,36 @@ class OutlineOrderCase(fixtures.StoreCase):
         self.assertEqual({row["id"] for row in self.topics(**scope)["items"]}, {"t2", "t3"})
         self.assertEqual(self.topics(**scope)["order"]["entries"], entries)
 
+    def test_stale_positioned_folder_drag_preserves_the_new_parent_and_destination_order(self):
+        self.world()
+        moving = self.folder("Moving folder", topic_ids=["t3"])
+        child = self.folder("Subfolder", parent_id=moving["id"])["id"]
+        dest = self.folder("Destination", topic_ids=["t1", "t2"])["id"]
+        other = self.folder("New parent")["id"]
+        initial = [topic_entry("t1"), topic_entry("t2")]
+        self.committed(self.place_level(initial, 0, folder=dest))
+        target = {"workspace_id": "w1"}
+        scope = {"folder_id": dest, "order_scope": "level"}
+        stale = {"folder_revision": moving["revision"], "order_revision": 1}
+        drop = {"folder_ids": [moving["id"]], "dest": dest, "mode": "move", "before": "topic:t1"}
+        self.committed(self.command("folder.move", {"parent_id": other},
+                                    dict(target, folder_id=moving["id"]),
+                                    {"folder_revision": moving["revision"]}, actor="agent-a"))
+
+        self.refused(self.command("folder.place", drop, target, stale), "REVISION_CONFLICT")
+        self.assertEqual(self.topics(**scope)["order"], {"entries": initial, "revision": 1})
+        self.assertEqual(self.sql("SELECT parent_id FROM topic_folders WHERE id=?", (moving["id"],)), [(other,)])
+        self.assertEqual(self.sql("SELECT parent_id FROM topic_folders WHERE id=?", (child,)), [(moving["id"],)])
+        self.assertEqual([row["id"] for row in self.topics(folder_id=moving["id"])["items"]], ["t3"])
+
+        fresh = dict(stale, folder_revision=moving["revision"] + 1)
+        moved = self.committed(self.command("folder.place", drop, target, fresh))
+        self.assertEqual(moved["order"]["entries"], [folder_entry(moving["id"])] + initial)
+        undo = dict(target, operation_id=moved["undo"]["operation_id"])
+        restored = self.committed(self.command("folder.place_undo", {}, undo))
+        self.assertEqual(restored["order"]["entries"], initial)
+        self.assertEqual(self.sql("SELECT parent_id FROM topic_folders WHERE id=?", (moving["id"],)), [(other,)])
+
     def test_mixed_levels_have_personal_orders_and_independent_revisions(self):
         self.world()
         home = self.folder("Home", topic_ids=["t2"])["id"]

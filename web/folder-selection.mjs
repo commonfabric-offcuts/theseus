@@ -528,9 +528,11 @@ export class FolderSelection {
       return;
     }
     const entries = folder_ids.length ? { topic_ids, folder_ids } : { topic_ids };
+    const expected = position ? { order_revision: position.revision } : {};
+    if (selection?.folderRevision !== undefined) expected.folder_revision = selection.folderRevision;
     const envelope = this.envelope(handles, kindOf(mode), { workspace_id: outcome.id },
       mode === 'create' ? { name: 'New folder', ...entries } : { mode, dest, ...entries, ...position?.args },
-      position ? { order_revision: position.revision } : {});
+      expected);
     const anchors = mode === 'create' ? this.outline.creationAnchors(outcome, selection?.source ?? this.anchor?.link) : undefined;
     void this.submit({ outcome, envelope, mode, name, anchors, orderScope });
   }

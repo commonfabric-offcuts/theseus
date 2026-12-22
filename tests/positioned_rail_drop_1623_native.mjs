@@ -47,8 +47,8 @@ try {
     if (!request.url().endsWith('/api/command')) return;
     const write = request.postDataJSON();
     if (write.kind.startsWith('folder.') || write.kind === 'outline.order_set') {
-      const { kind, args, operation_id, target, expected: { order_revision } } = write;
-      writes.push({ kind, args, operation_id, target, order_revision });
+      const { kind, args, operation_id, target, expected: { folder_revision, order_revision } } = write;
+      writes.push({ kind, args, operation_id, target, folder_revision, order_revision });
     }
   });
   const receipts = report.receipts = [];
@@ -139,6 +139,7 @@ try {
     assert.deepEqual(write.args, args, label);
     if (args.before || args.after) assert(Number.isSafeInteger(write.order_revision));
     else assert.equal(write.order_revision, undefined);
+    assert.equal(write.folder_revision, args.folder_ids?.length === 1 ? 1 : undefined, label);
     await undo.click();
     await expectOrder(list, original);
     await expectOrder(rootRows, restore);

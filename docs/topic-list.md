@@ -64,7 +64,7 @@ and delete take the last known folder revision with `--expected`.
 | `folder.edit_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
 | `folder.move` | `{workspace_id, folder_id}` | `{parent_id, before_id?}` | `folder_revision` |
 | `folder.move_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
-| `folder.place` | `{workspace_id}` | `{topic_ids?, folder_ids?, dest, mode, before?, after?}` | Optional `order_revision` for positioned placement |
+| `folder.place` | `{workspace_id}` | `{topic_ids?, folder_ids?, dest, mode, before?, after?}` | Optional `order_revision` for positioned placement and `folder_revision` for a single-folder move |
 | `folder.place_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
 
 A name is trimmed, must be nonempty, and can take up to 4,096 UTF-8 bytes.
@@ -158,6 +158,9 @@ drop keeps the reader's personal mixed order and changes it in the same
 transaction as the placement. The destination must contain the anchor, and
 its order must fit the mixed-order limits. When supplied, the
 `order_revision` must match the destination's current order revision.
+A rail drag of one folder sends the `folder_revision` observed at drag start.
+If the folder changed before the drop, Core refuses before changing membership
+or the destination order.
 Done and Archived topics can still be filed or aliased. They keep any
 existing rank and add no rank among the open siblings.
 Omitting both keys keeps the usual placement behavior.
