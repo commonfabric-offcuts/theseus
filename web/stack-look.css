@@ -3516,6 +3516,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 .topic-pin-page-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .3rem; padding: .35rem .55rem 0; font-size: .8rem; }
 .topic-pin-page-foot button { background: transparent; border: 0; padding: .2rem 0; color: var(--accent); font: inherit; font-weight: 600; }
 .topic-pin-panel > .message-card + .message-card { margin-top: .35rem; }
+/* Let long answer labels shrink before the timestamp leaves a narrow pin. */
+.topic-pin-panel .message-answered-in { grid-template-columns: minmax(0, 1fr); }
 .topic-pin-panel > .topic-pin-cover { padding: 0; }
 .topic-pin-cover > .dossier-cover { padding: .7rem .9rem .75rem; border-radius: inherit; }
 .topic-pin-panel .topic-pin-source { display: block; margin-top: .35rem; }
