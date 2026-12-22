@@ -2534,8 +2534,12 @@ def main():
                         if request.get("legacy_ask_revision"):
                             from unittest.mock import patch
                             edit = patch.object(Store, "_revise_linked_ask", return_value=[])
+                        changes = {"body": request["body"]}
+                        if "append_images" in request:
+                            images = published(request["operation_id"], request["append_images"], request["sender"])
+                            changes["attachments"] = [{"id": aid} for aid in request["keep_ids"]] + images
                         with edit:
-                            answer = command("message.edit", request["operation_id"], {"body": request["body"]}, {"message_id": request["message_id"]},
+                            answer = command("message.edit", request["operation_id"], changes, {"message_id": request["message_id"]},
                                              {"message_revision": request.get("revision", 1)}, sender=request["sender"], refusable=True)
                     elif freshness and request["method"] == "emoji_reactor":
                         person = "p-94600f084ee9445bbd3bb383f82399f1"

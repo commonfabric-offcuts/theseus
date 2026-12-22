@@ -511,11 +511,19 @@ as their title. A table line uses the words from its cells.
   and `unread`. An opening card, its dossier and its cover can be pinned
   independently on the same ID. Message rows use the card’s first readable line as
   the title and give `author_id`, `author_name` and `replies`. Their reply
-  and unread counts include only visible descendants.
+  and unread counts include only visible descendants. A cover row gives
+  `agent_writer` when an agent wrote the current cover, even if a person
+  opened the dossier.
 - Local pictures and files give `root_id`, filename as `title`, `mime_type` and the
   `source_ref` and `attachment` descriptor used to open the attachment.
   Files also give `size_bytes`. Core checks the current message attachment
   list and skips removed, withdrawn or unavailable attachments.
+- New picture pins store the number of verified pictures on the message
+  in `image_count_at_pin`. When the current count exceeds that number,
+  the summary adds `latest_attachment`, the last verified image in message
+  order. Older pins without this count keep their chosen picture. For a picture
+  on an agent message, `update_message` supplies the author, current revision
+  and update activity without the message body.
 - Moved messages give `moved` and a `destination` with id, workspace_id
   and title when readable, otherwise null. Moved pictures and files appear only
   for a readable destination and carry no attachment name, size or content.
@@ -562,7 +570,14 @@ and ×. On touch, hold the icon for the menu. Delete on a focused icon also
 unpins. Undo pins the item again at the end of the list if its kind and
 topic still permit it. A moved item cannot be pinned in its old topic.
 
-Pictures load when visible. The panel shows the whole picture and opens
+On a card, cover or picture written by another agent, the open panel’s
+**⋯** menu offers **Ask for update** above **Copy link**. A card or picture
+requests an edit to its message. A cover uses the same request as its
+footer. The panel shows the request status and updates in place.
+
+Pictures load when visible. When a newer image qualifies, the open panel,
+its viewer and **Copy link** follow it. The tile and **Unpin** still refer
+to the original attachment. The panel shows the whole picture and opens
 the viewer when pressed. After a move the viewer rechecks the source
 message in its new topic. A Notebook panel reads `memory_current` for the
 same page, scope and revision to show the opening lines, length and time

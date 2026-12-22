@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { attachmentActions, configureAttachmentMenus } from '../web/attachment-open.mjs';
+import { configureCoverRefresh } from '../web/cover-refresh.mjs';
+import { placeLink, shareLinksFrom } from '../web/links.mjs';
 import * as pinModule from '../web/topic-pins.mjs';
 import { notebookMenuItems } from '../web/notebook-page.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -370,4 +372,115 @@ test('1582 message menus pin only current message files and keep inline image ac
     [{ topic_id, message_id: 'reply', attachment_id: 'notes' }, { kind: 'file', pinned: true }],
     [{ topic_id, message_id: 'reply', attachment_id: 'west' }, { kind: 'file', pinned: false }],
   ]);
+});
+
+test('new pictures change the panel and its actions without moving the pin or changing its key', async t => {
+  const f = await fixture(t, [picture()]);
+  const [row] = f.rows(), key = f.pins.foldKey(row.pin);
+  let choices, copied;
+  f.pins.openMenu = ({ items }) => { choices = items; };
+  f.pins.copyLink = link => { copied = link; };
+  shareLinksFrom('https://example.test');
+  t.after(() => shareLinksFrom(null));
+  await row.button.onclick();
+  const menu = row.panel.querySelector('.topic-pin-menu');
+  await menu.onclick();
+  const stale = choices.find(item => item.label === 'Open in window');
+  for (const id of ['fourth', 'fifth']) {
+    // Equal bytes and filenames still have distinct attachment links.
+    f.records[0] = { ...picture(), latest_attachment: { id, sha256: 'hash', name: 'New.png' } };
+    await f.pins.refresh();
+    assert.equal(f.rows()[0], row);
+    assert.equal(row.title.textContent, 'map.png');
+    assert.equal(row.heading.textContent, 'New.png');
+    assert.equal(f.pins.foldKey(row.pin), key);
+    await stale.act();
+    await menu.onclick();
+    await choices.find(item => item.label === 'Copy link').act();
+    assert.equal(copied, placeLink({ kind: 'image', id, message: 'plan' }));
+    await choices.find(item => item.label === 'Open in window').act();
+    await row.panel.querySelector('.topic-pin-launch').onclick();
+  }
+  assert.deepEqual(f.opened.map(([ref]) => ref.attachment.id), ['fourth', 'fourth', 'fifth', 'fifth']);
+  assert.ok(f.reads.every(([name]) => name === 'topic_pins'));
+  await choices.find(item => item.label === 'Unpin').act();
+  assert.deepEqual(f.writes, [[{ topic_id, message_id: 'plan', attachment_id: 'map' }, { kind: 'picture', pinned: false }]]);
+});
+
+test('agent eligibility comes from the current author of the pinned content', async t => {
+  const { pins, rows } = await fixture(t, [picture()]);
+  const [row] = rows();
+  pins.bootstrap.actor = 'viewer';
+  pins.nameOf = name => name;
+  configureCoverRefresh(() => ({ bootstrap: pins.bootstrap }));
+  t.after(() => configureCoverRefresh(null));
+  let labels;
+  pins.openMenu = ({ items }) => { labels = items.map(item => item.label); };
+  const message = { id: 'plan', author_id: 'writer', author_kind: 'agent', revision: 1 };
+  await row.button.onclick();
+  const menu = row.panel.querySelector('.topic-pin-menu');
+  for (const [author_id, author_kind, eligible] of [['viewer', 'agent', false], ['person', 'human', false], ['writer', 'agent', true]]) {
+    row.pin.update_message = { ...message, author_id, author_kind };
+    await menu.onclick();
+    assert.equal(labels.includes('Ask for update'), eligible);
+    await row.host.querySelector('.topic-pin-actions').onclick();
+    assert.ok(!labels.includes('Ask for update'));
+  }
+});
+
+test('the open picture menu mutes an in-flight update and rechecks the outcome on activation', async t => {
+  const message = { id: 'plan', author_id: 'guide', author_kind: 'agent', revision: 1 };
+  const f = await fixture(t, [{ ...picture(), update_message: message }]);
+  const [row] = f.rows();
+  let choices, finish, open = true;
+  const sent = [];
+  f.pins.nameOf = id => id;
+  f.pins.canUpdate = () => open;
+  f.pins.openMenu = ({ items }) => { choices = items; };
+  f.doc.defaultView.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  f.doc.querySelectorAll = selector => row.panel.querySelectorAll(selector);
+  configureCoverRefresh(() => ({ bootstrap: { actor: 'reader', instance_id: 'pin-1528', authority: {} },
+    api: { command: envelope => new Promise(resolve => { sent.push(envelope); finish = resolve; }) }, changed() {} }));
+  t.after(() => configureCoverRefresh(null));
+  await row.button.onclick();
+  const ask = () => {
+    row.panel.querySelector('.topic-pin-menu').onclick();
+    return choices.find(item => item.label === 'Ask for update');
+  };
+  const stale = ask();
+  open = false;
+  assert.equal(ask(), undefined);
+  await stale.act();
+  assert.equal(sent.length, 0);
+  open = true;
+  const sending = ask().act();
+  assert.equal(sent.length, 1);
+  assert.equal(ask().awaiting, true);
+  finish({ ...sent[0], status: 'rejected', recorded: true, error: { message: 'The outcome is closed.' } });
+  await sending;
+  assert.equal(ask().awaiting, false);
+});
+
+test('a failed picture reread keeps only Fold through a repaint and restores actions on recovery', async t => {
+  const message = { id: 'plan', author_id: 'guide', author_kind: 'agent', revision: 1 };
+  const { pins, rows } = await fixture(t, [{ ...picture(), update_message: message }]);
+  pins.bootstrap.actor = 'viewer';
+  pins.nameOf = id => id;
+  configureCoverRefresh(() => ({ bootstrap: pins.bootstrap }));
+  t.after(() => configureCoverRefresh(null));
+  const [row] = rows();
+  await row.button.onclick();
+  assert.ok(row.activity && row.panel.contains(row.activity));
+  const read = pins.read;
+  pins.read = async () => { throw Error('Read unavailable'); };
+  pins.changed();
+  assert.equal(await pins.refresh(), false);
+  pins.paint();
+  assert.equal(row.panel.contains(row.activity), false);
+  assert.deepEqual(row.head.children, [row.fold]);
+  pins.read = read;
+  await pins.refresh();
+  assert.ok(row.panel.contains(row.heading));
+  assert.ok(row.panel.contains(row.activity));
+  assert.ok(row.panel.querySelector('.topic-pin-menu'));
 });
