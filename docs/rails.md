@@ -52,16 +52,15 @@ the earlier setting keeps Roomy until a choice is saved under
 `theseus-rail-spacing`. A dragged width takes precedence in all three
 spacings on desktop. On phones and touch screens, Compact and Regular use
 the same type sizes as on desktop with 44 px rows for outcomes, folders,
-topics and stars. The light's halo and the waiting total show when a question
-is waiting. Roomy keeps its second line for status and actions on phones.
+topics and stars. Roomy keeps its second line for status and actions on phones.
 
-By default, each outcome has a disclosure chevron, its light and name, and a speech balloon
+By default, each outcome has a disclosure chevron, a name and a speech balloon
 beside the name. Pressing the name opens the same page as the balloon and unfolds
 the topics. On that page, pressing the name folds or unfolds the topics in place.
 On a phone, navigation closes the rail and folding leaves it open. The chevron
 always toggles the topics in place. The balloon opens the Conversation, or the
-existing page for a legacy outcome. It carries the number of items waiting
-on you in that outcome when the number is positive. On a phone it has a 44 px
+existing page for a legacy outcome. Its gold count shows how many items
+need you in that outcome and disappears at zero. On a phone it has a 44 px
 target and stays beside the shortened name.
 
 With **One outcome at a time** on in Prefs, a reader with multiple outcomes
@@ -69,9 +68,11 @@ can press initials to show just that tree. ⌘-click or a long touch toggles
 one tree. ⇧-click adds the range from the last press. At least one stays
 open. ↑ and ↓ move focus between initials. Return shows just that tree,
 and ⌘-Return or Space toggles it. Each open outcome has an ink ring.
-A dot on a closed outcome shows new activity and turns amber for a wait.
-Hover for 1.5 seconds to see just the full name. Keyboard focus shows it
-immediately. The accessible name still includes activity and wait counts.
+A closed outcome with new activity has a pip at the strip edge. A gold
+count on the initials shows how many items need you. Open initials and
+the New outcome tile have neither mark. Hover for 1.5 seconds to see just
+the full name. Keyboard focus shows it immediately. The accessible name
+includes the new and needs-you counts.
 Option-click initials to dim or restore that outcome. Shift-Option-click
 keeps that outcome bright and dims the others. Both layouts use the same
 Dim views. Drag initials up or down with a mouse to change outcome order
@@ -113,19 +114,33 @@ outcome name reaches the balloon, then the pencil, then New folder.
 New folder opens the new folder's name for editing. A folder's pencil
 opens a title line under the row and files the new topic inside that folder.
 The outcome and folder menus list New topic first and New folder second.
-A topic tap goes straight to the topic. Under an open outcome, topic rows
-show unread counts, the work ring, Waiting on you and Ready for review, bold titles
-while something in them is unread, and Done (N) and Archived (N) below. A
-press on a topic's unread count opens it at its oldest unread message, here
-and on the right rail's Build rows alike (item 613; docs/attention.md, "In the
-browser").
+The left rail uses three states for topics, folded folders and outcomes.
 
-Folders appear first inside each open outcome. A folded folder shows the
-unread total and waits on the reader across its subtree, with each topic
-counted once. Opening it shows subfolders, then its own topics. Alias
-rows keep the topic's marks and destination and show where it lives. Done
-and Archived at the bottom of a folder count and list its home topics. The
-outcome's own Done and Archived lines are for unfiled topics. A person's
+- **Read** has a muted title and no mark.
+- **New** has a bright, semibold title and a short pip at the rail's left edge.
+  With monograms on, the pip sits on the tree guide for topics and folders.
+  The open outcome's title row has no pip in that layout.
+- **Needs you** keeps the bright title and pip and adds one gold count.
+  Core's `needs_you` counts unread messages sent to you by name and open
+  requests for you, counting an unread Ask once. Reading clears a Tell.
+  An Ask stays until answered, withdrawn or settled. Older pages without
+  this field use their waiting count. The two header chips still count
+  new messages and waits separately. On a highlighted topic or a folded
+  folder containing the current topic, the count reverses its colors and
+  the pip keeps its ink. Dimmed folders hide both marks. Waiting also dims
+  folded folders with unread messages but no open waits.
+
+Pressing a topic opens its oldest unread message when there is one. Press
+the gold count to reach a waiting question, or the oldest unread message
+if nothing is waiting. Topic status stays in the header. The right rail's
+Build rows keep their unread counts and destinations.
+
+Folders appear first inside each open outcome. A folded folder sums activity
+across its subtree, with each topic counted once. Opening it shows subfolders,
+then its own topics. Alias rows keep the topic's marks and destination and
+show where it lives. Done and Archived at the bottom of a folder count and
+list its home topics. The outcome's own Done and Archived lines are for
+unfiled topics. A person's
 folder disclosures are kept on their device. A double-click on a folder name
 selects the name in the inline rename box. The two clicks toggle immediately,
 leaving the folder in the state where it began. The first click identifies
@@ -141,8 +156,8 @@ paint. The outcome home's card grid also reads unfiled topics, with the same
 flat fallback when Core truncates the tree. See [the list and count contracts](topic-list.md#workspace_topics).
 
 Seven topic rows stay visible by default, chosen in list order so nothing
-needing the reader folds: every topic that waits on the reader (the yellow `?`
-mark), has unread messages, or is the open page is always visible, with any
+needing the reader folds. Every topic that waits on the reader, has unread
+messages, or is the open page is always visible, with any
 remaining slots up to seven filled by quiet topics from the top of the list (if
 more than seven need the reader, all of them show and only quiet ones fold).
 When topics fold, a `"＋ N more topics"` button (`"＋ 1 more topic"` when one is
@@ -236,13 +251,12 @@ rail.
   unread messages and waits.
   Follow restores the global counts. These choices sync across your devices
   and leave Dim alone.
-- **Counts.** A folded, followed outcome counts everything new inside it, and what was
-  sent to the reader by name. An expanded outcome has no outcome-level unread
-  badge, visually or in its accessible name (1164). Each topic under it shows
-  its own count; Build topics keep theirs in the right rail. Folding restores
-  the latest total from `workspaces`, without marking anything read. Counts
-  change as the live feed announces each commit. Pressing the unread count
-  opens the first unread topic. On a phone and at middle widths "Pipeline & pages" still carries the
+- **Counts.** A folded, followed outcome includes the unread total and
+  the part sent by name in its accessible name. Pressing its unread pip
+  opens the first unread topic. An expanded outcome leaves those details
+  to its topics. Folding restores the latest total from `workspaces`
+  without marking anything read. Counts change as the live feed announces
+  each commit. On a phone and at middle widths "Pipeline & pages" still carries the
   Build-topic count to the right rail (`workspaces.build`,
   docs/workspaces-query.md).
 - **Chips.** “N new” totals followed outcomes. “N waiting on you” also

@@ -45,12 +45,35 @@ export class DossierTagPanel {
     this.epoch = 0;
     this.more = element(doc, 'button', 'things-more tag-switch-more');
     this.more.type = 'button';
-    this.more.textContent = 'More tags';
-    this.more.onclick = () => this.next();
+    this.more.onclick = () => this.retry ? this.retry() : this.next();
     this.paint();
   }
 
-  get hasRows() { return Boolean(this.rows.length || this.pageKnown && this.picked()); }
+  get hasRows() { return Boolean(this.retry || this.rows.length || this.pageKnown && this.picked()); }
+
+  // Look up the selected total without advancing More tags or opening a fold.
+  // The topic tag count includes resource assignments as well as dossiers.
+  async summary(tag, current) {
+    const first = await this.read(null);
+    let page = first, selected;
+    if (tag) {
+      const seen = new Set();
+      while (current()) {
+        selected = page.items.find(row => row.key === tag.key);
+        if (selected || !page.next_cursor) break;
+        const key = JSON.stringify(page.next_cursor);
+        if (seen.has(key)) throw Error('Could not confirm the tag page.');
+        seen.add(key);
+        page = await this.read(page.next_cursor);
+      }
+      selected ??= { key: tag.key, count: 0, count_more: false };
+    }
+    const head = { ...first, selected_count: selected };
+    if (first.items.length <= 6) return head;
+    const last = first.items[5];
+    return { ...head, items: first.items.slice(0, 6), next_cursor: [last.last_used, last.key],
+      next_count: Math.min(24, first.items.length - 6 + first.next_count) };
+  }
 
   show(visible) {
     if (this.visible === visible) return;
@@ -122,7 +145,10 @@ export class DossierTagPanel {
     });
     const live = new Set(rows.map(row => row.key));
     for (const key of this.controls.keys()) if (!live.has(key)) this.controls.delete(key);
-    this.more.hidden = this.cursor === null;
+    detailText(this.more, this.retry ? 'Retry' : 'More tags');
+    if (this.retry) this.more.setAttribute('aria-label', 'Retry loading tags and dossier counts');
+    else this.more.removeAttribute('aria-label');
+    this.more.hidden = !this.retry && this.cursor === null;
     this.more.disabled = Boolean(this.busy);
     if (!this.more.hidden) desired.push(this.more);
     reconcileRows(this.root, desired, this.doc.querySelector('#things .rail-tag-clear:not([hidden])'));

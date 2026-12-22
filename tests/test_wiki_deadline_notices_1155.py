@@ -49,6 +49,16 @@ class WikiDeadlineNotices(ReaderCase):
         with patch("aim_next.for_you_wiki_deadlines._now_ms", return_value=at):
             return self.committed(self.command("for_you.wiki_deadline_ack", {}, {"notice_id": notice}, actor=actor))
 
+    def test_comment_clock_time_keeps_reminder_and_expiry_at_day_boundaries(self):
+        day = TODAY + 12 * DAY_MS
+        self.place(self.create_fact(), day + 930 * 60_000)
+        [notice] = self.notices()
+        self.acknowledge(notice["id"])
+        self.assertEqual(self.notices(at=day - 7 * DAY_MS - 1), [])
+        [reminder] = self.notices(at=day - 7 * DAY_MS)
+        self.assertEqual(self.notices(at=day + DAY_MS - 1), [reminder])
+        self.assertEqual(self.notices(at=day + DAY_MS), [])
+
     def test_two_notices_keep_their_timing_and_individual_acknowledgments(self):
         fact = self.create_fact()
         self.place(fact, None)

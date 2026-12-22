@@ -1,7 +1,7 @@
 import { RailForYou } from './rail-for-you.mjs';
 import { SoftMonograms } from './soft-monograms.mjs';
 import { swipeLanding } from './after-paint.mjs';
-import { validWaitCounts, waitTotal, waitWords } from './dossier-waits.mjs';
+import { validWaitCounts, waitTotal, waitWords, needsYou, needWords } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
@@ -44,7 +44,7 @@ import { displayRead } from './read-notices.mjs';
 // it come from the run of the page that is up, and from nothing before it.
 // Each run's reads and drawing are its own: what a run read lands only while
 // it is still the page, and a run that has gone draws nothing.
-import { readTopicList, revealTopicGroup, bindPencilLink, isPencilClick, pencilTarget, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
+import { readTopicList, revealTopicGroup, bindPencilLink, isPencilClick, pencilTarget, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintRailPip, landsOnUnread, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
@@ -79,9 +79,8 @@ export const asksIn = item => item?.light?.light === 'waiting' && item.light.sho
 // Older retained outline snapshots predate the reader's shared dossier count.
 export const waitingIn = item => validWaitCounts(item?.wait_counts)
   ? waitTotal(item.wait_counts) : asksIn(item) + count(item?.cover_waiting);
-// Folded, the outcome's unread total and the part sent by name. Expanded,
-// no outcome-level unread badge: the topics keep their own counts, including
-// the Build topics in the right rail (items 1164 and 297).
+// Speak the total and enable the oldest-unread destination only when
+// folded. An expanded outcome leaves that detail to its topics.
 export function rowCount(item, { open = false } = {}) {
   if (open) return { unread: 0, addressed: 0 };
   return { unread: count(item?.unread), addressed: count(item?.addressed) };
@@ -238,7 +237,7 @@ function placedTopics(box) {
 // A topic row's title, without its count and the words read out for it.
 function rowTitle(link) {
   const copy = link.cloneNode(true);
-  for (const part of copy.querySelectorAll('.sr-only, .unread-count, .topic-state, .topic-work, .rail-hotkeycap, .ol-alias-arrow, .ol-unfollowed')) part.remove();
+  for (const part of copy.querySelectorAll('.sr-only, .unread-count, .rail-need, .topic-state, .topic-work, .rail-hotkeycap, .ol-alias-arrow, .ol-unfollowed')) part.remove();
   return copy.textContent.replace(/\s+/g, ' ').trim();
 }
 const plainClick = event => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
@@ -1802,7 +1801,7 @@ export class OutlineRail {
       compose: (item, opener) => this.handles?.compose?.(pencilTarget(outcome.item, item), opener),
       selectTopic: cards ? null : (item, link, event) => this.folderSelection?.click(outcome, item, link, event),
       activateTopic: cards ? null : (item, link, event, open) => this.renameClick.choose(link, event, {
-        eligible: !this.phone && this.topicRename.allows(outcome, item) && !event.target.closest('.unread-count,.topic-state'),
+        eligible: !this.phone && this.topicRename.allows(outcome, item) && !event.target.closest('.unread-count,.rail-pip,.rail-need,.topic-state'),
         activate: open,
         rename: () => this.topicRename.request(outcome, item, link),
       }),
@@ -2313,24 +2312,12 @@ export class OutlineRail {
       if (outcome.topics.getAttribute('aria-label') !== topicLabel) outcome.topics.setAttribute('aria-label', topicLabel);
       if (open && this.savedTopicPages?.has(item.id)) this.ownRail(outcome);
       // The words only when they change, so the pointer's hover stays on what it was on.
-      const counted = rowCount(item, { open: open || !showActivity });
-      const said = JSON.stringify([item.title, item.title_truncated, counted, item.light, open, showActivity]);
+      const said = JSON.stringify([item.title, item.title_truncated, item.light, open, showActivity]);
       if (outcome.said !== said) {
         outcome.said = said;
         outcome.title.textContent = item.title + (item.title_truncated ? '…' : '');
-        outcome.unreadMark.replaceChildren();
-        const badge = paintUnread(outcome.unreadMark, counted);
-        outcome.unreadMark.hidden = !badge;
-        if (badge) {
-          badge.dataset.lands = 'unread';
-          outcome.row.style?.setProperty('--ol-unread-extra-digits', String(Math.max(0, badge.textContent.length - 2)));
-        }
         if (item.provisional || !showActivity) outcome.standing.replaceChildren(); else paintRowLight(outcome.standing, item.light);
-        // The light leads the name; its words stay on the line under it.
-        const lamp = outcome.standing.querySelector('.outcome-light');
-        const line = outcome.name.firstChild;
-        line.querySelector(':scope > .outcome-light')?.remove(); line.querySelector(':scope > .topic-state')?.remove();
-        if (lamp) line.prepend(lamp);
+        outcome.standing.querySelector('.outcome-light')?.remove();
         // A separate control reaches the question.
         const waits = showActivity && asksIn(item) > 0;
         if (outcome.waiting) {
@@ -2414,10 +2401,22 @@ export class OutlineRail {
       this.paintConversation(outcome);
       const { item, balloon, waitingBadge } = outcome;
       const quiet = this.following && this.following.has(item.id) !== false;
-      const number = quiet ? 0 :
-        waitingIn(item) + (item.id === topic?.workspace_id ? waiting - sum.waiting : 0);
-      this.single?.counts(item, quiet ? 0 : count(item.unread), number);
-      const label = `${item.title}, its page${number ? `, ${number} waiting on you` : ''}`;
+      const number = quiet ? 0 : Math.max(0, needsYou(item, waitingIn(item)) +
+        (item.id === topic?.workspace_id ? waiting - sum.waiting : 0));
+      const fresh = quiet ? 0 : count(item.unread);
+      this.single?.counts(item, fresh, number);
+      // An expanded outcome still signals activity, but only a folded
+      // outcome's pip takes a press to its oldest unread message.
+      const marked = Boolean(fresh || number);
+      const counted = rowCount(item, { open: this.isOpen(item.id) || quiet });
+      const mark = JSON.stringify([marked, counted]);
+      if (outcome.mark !== mark) {
+        outcome.mark = mark;
+        outcome.unreadMark.replaceChildren();
+        outcome.unreadMark.hidden = !marked;
+        if (marked) paintRailPip(outcome.unreadMark, counted);
+      }
+      const label = `${item.title}, its page${number ? ', ' + needWords(number) : ''}`;
       if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
       if (waitingBadge.hidden !== !number) waitingBadge.hidden = !number;
       const badge = number ? String(number) : '';
