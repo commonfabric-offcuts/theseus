@@ -373,7 +373,7 @@ questions for Frontier with `--question` and a short reason. Omit the
 placement flags for Frontier questions.
 
 Use `wiki ran WIKI` at the end of the run. The runner schedules wakes
-for nightly and weekly Wikis at 3 AM Pacific. For the weekly digest, Ask in the Wiki
+at the Wiki’s local time, by default 3 AM Pacific. For the weekly digest, Ask in the Wiki
 topic with `--subject wiki:WIKI_ID`. Include a contested question’s fact ID as
 a second subject, `wiki:WIKI_ID,fact:QUESTION_ID`. Review contested opens that
 question in Research Home if it is still contested. Earlier digests with only
@@ -711,7 +711,7 @@ it can open in. The selected Wiki wins when it already holds the page.
 
 `wiki.create` takes a `topic_id`, a name and a purpose of `keeps` or
 `learns`. `wiki.update` takes a `wiki_id` and the owning topic revision.
-It can edit the name, Keeps text, keeper, cadence or approval setting.
+It can edit the name, Keeps text, keeper, cadence, schedule or approval setting.
 Create accepts the same optional settings. Core returns `FORBIDDEN` when
 an agent enables `approve_first` on creation or changes it on update.
 Agents can edit other permitted settings while leaving approval unchanged.
@@ -733,7 +733,7 @@ the questions are saved, a manager can retry `wiki tell` once the keeper
 returns. Only the start Tell counts toward the Research Home keeper status.
 
 `keeper_id` and cadence can be
-null. Cadence is `nightly`, `weekly`, `on_request` or `paused`.
+null. Cadence is `daily`, `nightly`, `weekly`, `on_request` or `paused`.
 The topic's manager sets the Wiki record, and the keeper must be an available
 agent on that outcome. `knowledge_wiki` reads a Wiki by ID for its outcome's
 readers and returns the owning topic revision. `aim-next wiki show WIKI`
@@ -788,20 +788,54 @@ keeper. Compare `last_run_ms` with `told_ms` to see whether the Wiki ran
 since that Tell.
 
 New Records Wikis default to nightly. An existing Records Wiki with a
-keeper and a null cadence also runs nightly. Weekly wakes start one week
-after the first Tell on the same weekday. When the runner first registers
-an existing Wiki, it schedules its first strictly future slot. A delayed
+keeper and a null cadence also runs nightly. Without a schedule, daily
+and nightly wakes are at 03:00 in America/Los_Angeles. Weekly wakes
+start one week after the first Tell on the same weekday at that time.
+When the runner first registers an existing Wiki, it schedules its first
+strictly future slot. A delayed
 runner makes at most one catch-up Tell, then resumes the normal cadence.
 Scheduled Tells come from Theseus. If the latest Tell for the current
 keeper is still unread, the runner skips that slot. Reading the Tell
 allows the next scheduled wake even if a run was never recorded.
 
-The `knowledge_research` header includes nullable UTC millisecond
-timestamps `next_due_ms` and `paused_ms`. Setting cadence to `paused`
+For daily, nightly and weekly Wikis, `wiki.create` and `wiki.update` accept
+an optional `schedule`, for example
+`{"at":"07:00","timezone":"America/New_York","aim":"ready","days":[1,2,3,4,5]}`.
+Use a 24-hour HH:MM wall time, an IANA zone, and `start` or `ready`.
+Optional `days` is a nonempty list of ISO weekdays (Monday 1 to Sunday 7).
+Core sorts and deduplicates it. With no days, a weekly schedule uses
+the saved weekday or the local weekday of setup. A nonexistent local
+time is skipped and a repeated time runs at its first occurrence.
+
+`knowledge_wiki.wiki` and the `knowledge_research` header include the
+schedule, the next start in `next_due_ms` and the target in `ready_by_ms`.
+Both UTC millisecond fields are null when inapplicable.
+`schedule_explicit` distinguishes a saved plan from a projected default.
+The settings form uses the saved operation for cadence Undo, so it never
+turns an inferred weekly default into a fixed custom schedule.
+
+For `ready`, the first start is one hour before the target.
+Scheduled Tell receipts carry
+`scheduled: true`. The first `wiki.ran` for each such Tell supplies an elapsed
+time from `told_ms`. Future starts allow the longest of the last three
+completed scheduled runs plus 15 minutes, up to 12 hours. Manual Tells
+do not supply samples. A ready time is an estimate.
+
+The Research header also includes `paused_ms`. Setting cadence to `paused`
 saves the time and prior cadence. To resume, pass `resume_cadence: true`
 to `wiki.update` with the current topic revision. A Wiki paused before
 the runner supported cadence has a null pause date. Resuming one of
 those Wikis defaults to nightly for Records and weekly for Learns.
+
+When an edit changes the cadence or schedule, including just the time or
+days, its committed result records the original cadence and plan in
+`previous_plan`. To undo that change, pass its
+operation ID as `restore_cadence_from` to `wiki.update`, without `cadence`,
+`schedule` or `resume_cadence`. Core accepts only the same editor's committed
+change to this Wiki at the current topic revision. Undo keeps the original
+weekday and skips completed targets, using the current duration history to
+plan a future run. A restored pause retains its date, schedule and resume
+cadence without queuing a run.
 
 `knowledge_wiki_setup` takes a readable `topic_id` in an outcome the reader
 can access. It returns `instance_id`, `topic_id`, `can_create`,

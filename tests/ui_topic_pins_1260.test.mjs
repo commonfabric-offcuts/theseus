@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ReadThrough, sightingArgs } from '../web/read-through.mjs';
 import { paintCardWords } from '../web/message-card-content.mjs';
+import { configureCoverRefresh } from '../web/cover-refresh.mjs';
 import { TopicPins } from '../web/topic-pins.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -43,6 +44,33 @@ test('Pins mount no rows before the topic starts and request one summary for sev
   await f.pins.more.onclick();
   assert.equal(f.pins.list.children.filter(row => !row.hidden).length, 7);
   assert.equal(f.calls.length, 1, 'showing the summary overflow does not fetch content');
+});
+
+test('a folded page pin refreshes the hover title with the full heading and reuses it on reopen', async t => {
+  const title = 'Bridge inspection '.padEnd(300, 'W');
+  const summary = title.slice(0, 256);
+  const { pins } = setup(t, [source('page', { kind: 'page', title: summary, title_cut: true })]);
+  await pins.start();
+  const [row] = pins.rows.values();
+  let pending, reads = 0;
+  pins.run = action => { pending = action(); };
+  pins.currentPage = async () => { ++reads; return { title }; };
+  pins.openMenu = ({ heading }) => {
+    const root = pins.doc.createElement('div');
+    root.append(Object.assign(pins.doc.createElement('div'), { className: 'menu-heading', textContent: heading, title: heading }));
+    pins.host.append(root);
+    return { root, close: () => root.remove() };
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    pins.menu(row, row.button);
+    const caption = pins.menuState.menu.root.querySelector('.menu-heading');
+    assert.equal(caption.title, attempt ? title : summary);
+    await pending;
+    assert.equal(caption.textContent, title);
+    assert.equal(caption.title, title);
+    pins.closeMenu();
+  }
+  assert.equal(reads, 1);
 });
 
 test('Fold cancels a fading tile and returns focus without changing either pin’s position', async t => {
@@ -760,4 +788,45 @@ test('1550 failed, unchanged and retired pin writes never announce success', asy
   held.resolve({ status: 'committed', result: { changed: true } });
   await pending;
   silent();
+});
+
+test('1599 expanded dossier and cover pins offer Mark done independently of Ask for update and keep the pin', async t => {
+  const cover = { writer: 'guide', by: 'guide', root_id: 'one', revision: 3, stands: 'Open at ten.', waiting: [] };
+  const item = { id: 'one', topic_id: topic, author_kind: 'human', author_id: 'reader',
+    stack_position: { root_id: 'one' }, acts: { cover } };
+  for (const kind of ['dossier', 'cover', 'message']) {
+    const f = renderedPins(t, [source('one', { kind, agent_writer: 'guide' })], () => ({ items: [item] }));
+    const { pins } = f, done = [];
+    let choices;
+    pins.openMenu = ({ items }) => { choices = items; };
+    pins.markDone = (target, opener) => done.push([target.id, opener]);
+    await pins.start();
+    const [row] = pins.rows.values();
+    const offer = () => choices.find(choice => choice.key === 'mark-done');
+    pins.menu(row, row.button);
+    assert.equal(offer(), undefined);
+    await row.button.onclick();
+    configureCoverRefresh(() => ({ bootstrap: pins.bootstrap }));
+    t.after(() => configureCoverRefresh(null));
+    const opener = row.head.querySelector('.topic-pin-menu');
+    pins.menu(row, opener);
+    if (kind === 'message') {
+      assert.equal(offer(), undefined);
+      continue;
+    }
+    const choice = offer();
+    assert.ok(choice, kind);
+    assert.deepEqual([choice.label, choice.keys, choice.glyph], ['Mark done', '⇧⌘→', 'seat-done']);
+    assert.deepEqual(choices.map(x => x.label).slice(-4), [
+      kind === 'cover' ? 'Ask for update' : 'Open in topic', 'Mark done', 'Copy link', 'Unpin']);
+    choice.act();
+    assert.deepEqual(done, [['one', opener]]);
+    assert.ok(row.open);
+    assert.ok(!f.calls.some(call => call[0] === 'write'));
+    row.pin = { ...row.pin, moved: true, destination: { id: 'elsewhere' } };
+    choice.act();
+    assert.equal(done.length, 1, 'a menu opened before a move cannot act on the old target');
+    pins.menu(row, opener);
+    assert.equal(offer(), undefined);
+  }
 });

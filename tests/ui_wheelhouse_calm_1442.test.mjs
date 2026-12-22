@@ -42,6 +42,26 @@ test('Moving groups unread titles before Working titles and counts other open do
   assert.deepEqual(movingDossiers([]), { moving: [], more: 0 });
 });
 
+test('Moving shows one decorative dossier folder per title as unread status changes', () => {
+  const doc = miniDocument(), section = doc.byId('moving');
+  section.ownerDocument = doc;
+  const node = (tag, className, textContent) => Object.assign(doc.createElement(tag), { className, textContent });
+  const paint = movingList(section, { node, visit: {}, link: (id, text, style) => node('a', style, text) });
+  for (const unread of [0, 3, 0]) {
+    paint([{ ...working[0], unread }]);
+    const row = section.querySelector('.wh-moving-row');
+    assert.equal(row.text, 'Trail 0');
+    assert.equal(row.getAttribute('aria-label'), unread ? 'Trail 0 · unread' : null);
+    assert.equal('unread' in row.dataset, Boolean(unread));
+    assert.equal(row.childElementCount, 1);
+    const folder = row.querySelector('svg');
+    assert.equal(folder.getAttribute('data-glyph'), 'dossier');
+    assert.equal(folder.getAttribute('aria-hidden'), 'true');
+    assert.equal(folder.getAttribute('width'), '14');
+    assert.equal(folder.getAttribute('height'), '14');
+  }
+});
+
 test('Show all survives refills, keeps the Dock opener and moves focus to the seventh title', () => {
   const doc = miniDocument(), section = doc.byId('moving'), visit = {};
   section.ownerDocument = doc;

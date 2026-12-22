@@ -103,3 +103,18 @@ test('1037 visible message legend and menu name the restored defaults', () => {
   assert.equal(dock.first.find(x => x.key === 'keep-dossier').keys, '⌘→');
   assert.equal(dock.first.find(x => x.key === 'aside').keys, '');
 });
+
+test('1599 a panel can mark its own off-page dossier done but cannot follow a moved reply', () => {
+  const { feed, acts } = fixture();
+  const reply = { id: 'outside', reply_to: 'omitted', stack_position: { root_id: 'omitted', aside_revision: 5 } };
+  feed.setAside = (stack, below, options) => {
+    const { item, position } = feed.rootOf(stack);
+    acts.push([item.id, position.aside_revision, below, options.done, options.focus, options.dossierTitle]);
+  };
+  feed.markPanelDone(reply, null, 'Trail');
+  assert.deepEqual(acts, [['omitted', 5, true, true, false, 'Trail']]);
+  assert.equal(feed.markPanelDone({ ...reply, id: 'child1' }), false, 'loaded in a different dossier');
+  assert.equal(feed.markPanelDone({ ...reply, stack_position: null }), false);
+  assert.equal(feed.markPanelDone({ ...reply, stack_position: { ...reply.stack_position, trashed: true } }), false);
+  assert.equal(acts.length, 1);
+});

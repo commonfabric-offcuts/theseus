@@ -205,7 +205,15 @@ a cover status. The current step in How appears on one line beside **NOW**.
 Without a current step, the line is absent.
 Day covers keep their live release charts in view.
 
-The reader's open questions follow, oldest first. Each shows the author and
+The reader's open questions follow, oldest first. On an Ask addressed to you,
+**Snooze** follows the reply or answer controls. The question's **⋯** menu offers
+**Snooze…** before Pin or Unpin, or **Wake now** while snoozed. The question
+stays in place with a muted timestamp and leaves the waiting count until it
+wakes. In Deep dive, other readers see **Snoozed by** and the recipient’s
+name beside a clock. The question dims until it wakes. The copied cover uses
+the same status. Collapsed pills stay compact.
+
+Each question shows the author and
 time, the question, and its answers. **Reply…** opens the same composer as
 **Other…** on the original Ask. A preview awaiting your acceptance appears
 with your questions. A dot after the closed switch indicates changes to the
@@ -218,13 +226,22 @@ on hover or keyboard focus even when the details are closed. Touch keeps
 **Deep dive** starts closed. Opening it reveals the keeper and next checkpoint,
 the full Where it stands, Done when, every written section in order, and the
 remaining cover material including any payload, hero and footer. Settled
-follows Where and precedes Log. Section headings have no individual switches,
-counts or timestamps. The device remembers the switch per reader and dossier.
-It leaves earlier section preferences untouched. Enter and Space operate the
-switch. Moving the dossier to another topic preserves the choice. When a
-question calls for answers in a table, **Choose in What ›** opens Deep dive,
-remembers that choice, and focuses the first answer. A direct jump to a
-preview awaiting acceptance lands above Ask without changing Deep dive.
+follows Where and precedes Log. The device remembers the Deep dive switch
+per reader and dossier, even when the dossier moves to another topic.
+
+Inside Deep dive, each heading opens or closes its own section. A heading in
+Where it stands starts open unless the writer ends it with `{folded}`.
+Help, linked items, Decided and Settled start closed. Other named sections
+start closed unless they contain a strip, timeline, status table or bar
+chart. A closed section shows its last authored time when known. Decided
+shows the number of answers, the latest choice and its time.
+
+A section with rows to choose starts open for the reader answering the Ask.
+The heading shows how many rows need a choice. The device remembers each
+section choice per reader, topic and dossier, including earlier saved choices.
+Press Enter or Space on a heading to toggle it. **Choose in What ›** reveals
+the first answer and focuses it for this visit. Jumps to answers and previews
+leave saved choices unchanged.
 
 The plain CLI shows the first nonempty line of each section. Use
 `aim-next --json cover ROOT` to read the full Markdown. Short previews outside
@@ -470,6 +487,10 @@ cover reader the ordered definitions with the current `open` (default
 `owner` is the outcome's owner, whose 👍 or named reply gives Done. A reader
 is told Done, not the `done_by` the writer named. Only the dossier's first
 message carries a cover in its acts.
+
+A visible `waiting` entry linked to a snoozed Ask includes
+`snoozed: [{actor_id, until_ms}]` for that recipient. This read uses the same
+active timer as the original Ask. Hidden links and expired timers omit it.
 
 The cover also rides with the dossier's place, as its name does: every
 message's `stack_position` (on `topic_messages` and the `stack_positions` view)

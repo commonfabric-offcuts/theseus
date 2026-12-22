@@ -88,7 +88,9 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
     candidates = db.execute(
         "WITH ranked AS ("
         " SELECT a.message_id, a.revision, json_extract(a.value,'$.through') AS through,"
-        " json_extract(a.value,'$.request.agent_id') AS archived_by,"
+        # Match stacks._shown. A saved Undo request belongs to the previous archive.
+        " CASE WHEN json_type(a.value,'$.done_undo_request') IS NULL"
+        " THEN json_extract(a.value,'$.request.agent_id') END AS archived_by,"
         " json_extract(a.value,'$.done') AS aside_done,"
         " m.seq, m.author_id, author.kind AS author_kind,"
         " coalesce(o.key,m.seq) AS rank, coalesce(o.tie,m.seq) AS tie, coalesce(o.entry_key,m.seq) AS entry_key,"

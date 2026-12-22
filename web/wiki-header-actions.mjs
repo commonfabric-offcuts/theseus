@@ -1,3 +1,4 @@
+import { wikiSchedulePicker } from './wiki-schedule.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { wikiLinkTools } from './wiki-links.mjs';
@@ -311,19 +312,28 @@ export class WikiHeaderActions {
 
   async settings() {
     const form = this.openForm('settings', 'Wiki settings', () => {
-      const args = { keeps: keeps.value.trim(), cadence: cadence.value || null, approve_first: approval.checked };
+      const timing = picker ? picker.args() : { cadence: cadence.value || null };
+      const args = { keeps: keeps.value.trim(), ...timing, approve_first: approval.checked };
       if (keeper.value !== (wiki.keeper_id ?? '')) args.keeper_id = keeper.value || null;
       const previous = Object.fromEntries(Object.keys(args).map(key => [key, wiki[key] ?? null]));
       if (Object.keys(args).every(key => args[key] === previous[key])) return this.closeForm(true);
-      this.change(this.wikiUpdate(args, revision), 'Wiki settings saved.',
-        receipt => this.wikiUpdate(previous, receipt.topic_revision));
+      this.change(this.wikiUpdate(args, revision), 'Wiki settings saved.', (receipt, operation_id) => {
+        // Only Core knows the saved pause, weekly anchor and last completed target.
+        const undo = { ...previous };
+        if (args.cadence !== wiki.cadence || 'schedule' in args) {
+          delete undo.cadence;
+          delete undo.schedule;
+          undo.restore_cadence_from = operation_id;
+        }
+        return this.wikiUpdate(undo, receipt.topic_revision);
+      });
     });
     const submit = form.querySelector('[type=submit]');
     submit.disabled = true;
     const status = this.frame.node('p', '', 'Opening Wiki settings…');
     status.setAttribute('role', 'status');
     form.prepend(status);
-    let wiki, revision, keeps, cadence, keeper, approval;
+    let wiki, revision, keeps, cadence, picker, keeper, approval;
     try {
       const [latest, setup] = await Promise.all([this.frame.keeper.readKeeper(), this.frame.keeper.readSetup()]);
       if (this.form !== form) return;
@@ -341,10 +351,16 @@ export class WikiHeaderActions {
       approval.type = 'checkbox';
       approval.checked = wiki.approve_first;
       this.control(form, 'Ask before recording', approval);
-      // A Records wiki with no schedule saved still runs nightly, so it never says Unscheduled.
-      const learns = wiki.purpose === 'learns', nightly = [learns || wiki.cadence === 'nightly' ? 'nightly' : null, 'Nightly'];
-      cadence = this.select(form, 'How often', [...(learns ? [[null, 'Unscheduled']] : []), nightly,
-        ['weekly', 'Weekly'], ['on_request', 'When I ask'], ['paused', 'Paused']], wiki.cadence);
+      if (wiki.purpose === 'learns') {
+        picker = wikiSchedulePicker(this.doc, { wiki });
+        form.prepend(picker.root);
+      } else {
+        // A Records wiki with no schedule saved still runs nightly.
+        const daily = wiki.cadence === 'daily' ? [['daily', 'Daily']] : [];
+        const nightly = wiki.cadence === 'nightly' ? 'nightly' : null;
+        cadence = this.select(form, 'How often', [...daily, [nightly, 'Nightly'],
+          ['weekly', 'Weekly'], ['on_request', 'When I ask'], ['paused', 'Paused']], wiki.cadence);
+      }
       keeper = this.select(form, wiki.purpose === 'learns' ? 'Who researches' : 'Who keeps this Wiki',
         [[null, 'No one'], ...choices], wiki.keeper_id);
       keeps = this.text(form, 'What is this Wiki for?', wiki.keeps, true);
