@@ -17,6 +17,16 @@ const { control, exit, errors } = fixtureControl(fixture);
 const report = { engine, before, cases: [], errors: [] };
 let browser;
 
+// Playwright re-evaluates waitForFunction predicates as strings on later
+// frames, which the page's script policy refuses. Poll the element directly.
+async function waitForElement(locator, predicate) {
+  const deadline = Date.now() + 8000;
+  while (!await locator.evaluate(predicate)) {
+    assert.ok(Date.now() < deadline, String(predicate));
+    await locator.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+  }
+}
+
 async function swipe(page, port) {
   const input = await page.context().newCDPSession(page);
   const box = await port.boundingBox();
@@ -41,6 +51,8 @@ async function check({ origin, instance_id, actor }, width, mode, look, mobile =
   const port = phone || !single ? rail : rail.locator(mode === 'stacked' ?
     '#outline[data-single] > .ol-list[data-stacked]' : '.ol-list:not([data-stacked]) > .ol-outcome[data-open] > .ol-topics');
   const current = port.locator('a[data-topic-id="walk-0"][aria-current=page]');
+  const selected = () => rail.locator('.ol-tile[aria-pressed=true]').evaluateAll(tiles =>
+    tiles.map(tile => tile.dataset.workspaceId).sort());
   const result = { key, mobile };
   report.cases.push(result);
   try {
@@ -53,22 +65,25 @@ async function check({ origin, instance_id, actor }, width, mode, look, mobile =
     await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
     if (phone) await page.locator('#rail-open').tap();
     if (mode === 'stacked') {
-      await rail.locator('.ol-tile[data-workspace-id="trail-19"]').click({ modifiers: ['Meta'] });
+      // walk-0 opens trail-19. Add trail-0, then verify the same stack on reload.
+      await rail.locator('.ol-tile[data-workspace-id="trail-0"]').click({ modifiers: ['Meta'] });
+      assert.deepEqual(await selected(), ['trail-0', 'trail-19']);
       await page.reload();
       await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
       if (phone && !await page.locator('#rail.open').count()) await page.locator('#rail-open').tap();
     }
     await current.waitFor();
+    if (mode === 'stacked') assert.deepEqual(await selected(), ['trail-0', 'trail-19']);
     assert.equal(await rail.locator('#outline[data-single]').count(), Number(single));
     assert.equal(await rail.locator('#outline > .ol-list[data-stacked]').count(), Number(mode === 'stacked'));
     if (!report.served) report.served = await verifyPencilBuild(page, build);
     // The drawer and monogram layouts reveal the active row on open.
     // The desktop multi-outcome rail keeps its position until focus moves.
     if (!phone && !single) await current.focus();
-    await page.waitForFunction(row => {
+    await waitForElement(current, row => {
       const box = row.getBoundingClientRect();
       return row.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-    }, await current.elementHandle());
+    });
     result.port = await port.evaluate(el => {
       const style = getComputedStyle(el);
       return { width: style.scrollbarWidth, pseudo: getComputedStyle(el, '::-webkit-scrollbar').display,
@@ -95,7 +110,7 @@ async function check({ origin, instance_id, actor }, width, mode, look, mobile =
       });
       assert.equal(await port.evaluate(el => el.scrollTop), 0);
       await act();
-      await page.waitForFunction(el => el.scrollTop > 0, await port.elementHandle());
+      await waitForElement(port, el => el.scrollTop > 0);
       await page.waitForTimeout(450); // Finish native momentum before resetting for the next input.
       result[input] = await port.evaluate(el => el.scrollTop);
       assert.ok(result[input] > 0);
