@@ -56,6 +56,7 @@ COMMANDS = {
     "knowledge.task_done_set": "_command_knowledge_task_done_set",
     "knowledge.place": "_command_knowledge_place",
     "wiki.create": "_command_wiki_create",
+    "wiki.build": "_command_wiki_build",
     "wiki.update": "_command_wiki_update",
     "wiki.archive": "_command_wiki_archive",
     "wiki.restore": "_command_wiki_restore",
@@ -351,6 +352,7 @@ for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_
 for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
+EXPECTED["wiki.build"] = set()
 EXPECTED["wiki.create"] = EXPECTED["wiki.ran"] = EXPECTED["wiki.tell_keeper"] = EXPECTED["wiki.file_dossier"] = set()
 for kind in ("wiki.update", "wiki.archive", "wiki.restore", "wiki.reading_mode_set"):
     EXPECTED[kind] = {"topic_revision"}
@@ -436,6 +438,7 @@ VIEWS = {
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
     "knowledge_wiki": {"wiki_id"},
+    "wiki_totals": {"wiki_id"},
     "knowledge_wiki_check": {"wiki_id"},
     "knowledge_wiki_setup": {"topic_id"},
     "knowledge_wiki_suggestions": {"wiki_id", "cursor"},

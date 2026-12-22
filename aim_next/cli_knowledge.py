@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from itertools import accumulate
 from shlex import quote
 
-from .contract import StoreError, _json
+from .contract import Refusal, StoreError, _json
+from .wiki_build_input import MAX_BYTES, build_args
 from .wiki_authoring import GUIDE, iso_day, shown_day
 from .wiki_quality import FINDINGS, page_quality_counts
 
@@ -90,6 +91,10 @@ def register(verb):
     check.add_argument("wiki_id", metavar="PAGE|WIKI")
     check.add_argument("--wiki", dest="check_wiki_id", metavar="WIKI")
     wiki.add_parser("guide", help="How to record sourced facts directly or offer them for approval")
+    build = wiki.add_parser("build", help="Record a Wiki from one JSON file in one transaction")
+    build.add_argument("wiki_id")
+    build.add_argument("file", metavar="FILE|-")
+    build.add_argument("--operation")
     create = wiki.add_parser("create")
     create.add_argument("topic_id")
     create.add_argument("--name", required=True)
@@ -239,6 +244,8 @@ class KnowledgeVerbs:
         if options.wiki_action in ("mine", "contents", "proposed"):
             return self._read_keeper_wiki()
         target = {"wiki_id": self.options.wiki_id}
+        if options.wiki_action == "build":
+            return self._build_wiki(target)
         if self.options.wiki_action == "show":
             wiki = self.view("knowledge_wiki", target)["wiki"]
             self.out.plain(f"{wiki['id']} · {wiki['name']} · {wiki['purpose']}")
@@ -270,6 +277,24 @@ class KnowledgeVerbs:
             return
         result = self.command("wiki.ran", target, {}, operation=self.operation_of())
         self.out.plain(f"Recorded run for {result['wiki_id']}")
+
+    def _build_wiki(self, target):
+        spec = self.json_input(self.options.file, MAX_BYTES,
+                               "Wiki build accepts at most 256 KiB. Split the file by page.")
+        try:
+            args = build_args(spec, parse_date=iso_day)
+        except Refusal as error:
+            self.refuse(error.code, error.message)
+        result = self.command("wiki.build", target, args, operation=self.operation_of())
+        for page in result["pages"]:
+            verb = "Created" if page["created"] else "Reused"
+            notes = "updated" if page["notes_changed"] else "unchanged"
+            self.out.plain(f"{verb} {page['name']} ({page['page_id']}) · views set {page['views_set']} · "
+                           f"facts {page['facts_added']} added, {page['facts_kept']} kept · "
+                           f"tasks {page['tasks_added']} added, {page['tasks_kept']} kept · Notes {notes}")
+        totals = result["totals"]
+        counts = [f"{totals[key]} {key[:-1] if totals[key] == 1 else key}" for key in ("pages", "facts", "tasks")]
+        self.out.plain("Wiki total · " + " · ".join(counts) + f" · {totals['proposed']} waiting in Proposed")
 
     def _check_wiki(self, target):
         result = self.view("knowledge_wiki_check", target)
