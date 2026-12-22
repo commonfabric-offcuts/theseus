@@ -1851,7 +1851,16 @@ counts in the chosen outcome or topic, together with Starred, Archived and Trash
 Choosing an option fills the filter; the search field stays ready for
 matching words. These places use the reader’s existing acts and search
 visibility. Search everywhere seeks the same named tag in each readable
-outcome and keeps the same candidate and time limits.
+outcome you follow and keeps the same candidate and time limits.
+
+The Core `search` view with `everywhere: true` skips unfollowed outcomes
+before counting matches, including tags, places and suggestions. People
+remain searchable. Only an empty search can return `unfollowed_matches: true`,
+when the same search finds a readable match in an unfollowed outcome.
+Repeat the request with `include_unfollowed: true` to include those outcomes
+for that search. This boolean is valid only with `everywhere: true`. Explicit
+outcome, topic and Wiki searches retain their own scopes. Start a fresh
+search when the set of excluded outcomes or the inclusion choice changes.
 
 Ordinary search can include one `tag_suggestion` with the reader’s tag name
 and its count. An exact name wins, otherwise the most recently used name

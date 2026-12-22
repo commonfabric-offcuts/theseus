@@ -448,7 +448,7 @@ VIEWS = {
     "agent_invitation": {"workspace_id", "actor_id"},
     "role_stations": {"workspace_id"},
     "search": {"query", "workspace_id", "topic_id", "wiki_id", "all_wikis", "everywhere", "kinds", "limit", "more",
-               "include_set_aside", "post_destinations", "current_topic_id", "outcome_knowledge"},
+               "include_set_aside", "include_unfollowed", "post_destinations", "current_topic_id", "outcome_knowledge"},
     "agent_prompt": {"actor_id", "version", "because_message_id"},
     "agent_prompt_history": {"actor_id", "cursor", "limit"},
     "schedule_definition": {"schedule_id", "schedule_revision"},
