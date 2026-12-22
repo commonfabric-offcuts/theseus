@@ -5,6 +5,28 @@ import { waitTotal } from './dossier-waits.mjs';
 // are its Team, on the title row's right, under the title (item 465).
 import { topicWaitFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { STATES, stateLabel, stateTitle, waitingQuestion, waitsOn, managesTopic } from './topic-state.mjs';
+import { followPlainLink, routeHref } from './topic-navigation.mjs';
+
+// Only a successful workspace read supplies an ID. A topic-only guest
+// still has a label, and the Conversation already has the title itself.
+export function paintWorkspaceName(eyebrow, title, conversation, workspaceId, open) {
+  eyebrow.hidden = conversation;
+  if (conversation || !workspaceId) {
+    eyebrow.textContent = title;
+    return;
+  }
+  const target = { kind: 'conversation', id: workspaceId };
+  const href = routeHref(target);
+  let link = eyebrow.querySelector('.workspace-eyebrow-link');
+  if (!link || link.getAttribute('href') !== href) {
+    link = eyebrow.ownerDocument.createElement('a');
+    link.className = 'workspace-eyebrow-link';
+    link.setAttribute('href', href);
+    link.onclick = event => followPlainLink(event, () => open(target, link.textContent, link));
+    eyebrow.replaceChildren(link);
+  }
+  if (link.textContent !== title) link.textContent = title;
+}
 
 // Active, and waiting on nobody: the state that needs no word of its own.
 export const plainActive = topic => (STATES.includes(topic?.state) ? topic.state : 'active') === 'active' && !waitsOn(topic).length && !waitTotal(topic?.wait_counts);

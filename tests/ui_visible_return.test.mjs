@@ -313,3 +313,14 @@ test('784 unringed rail focus over an inert feed opens New message, never the co
   const f = fixture(); f.menu.light(f.a); f.host.parentElement.setAttribute('inert', ''); f.doc.activeElement = f.link;
   f.press(); assert.deepEqual(f.calls, [['write', null]]); assert.equal(f.native(), 0);
 });
+
+test('1557 the visible outcome link keeps Return following a pointer press', () => {
+  const f = fixture(), link = f.make('a', 'workspace-eyebrow-link', f.doc.body);
+  link.setAttribute('href', '?conversation=w1');
+  f.menu.light(f.a);
+  f.pointerDown(link);
+  link.focus();
+  assert.equal(f.press().defaultPrevented, false);
+  assert.equal(f.native(), 1);
+  assert.deepEqual(f.calls, []);
+});
