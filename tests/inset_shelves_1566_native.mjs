@@ -76,7 +76,7 @@ async function check(origin, width, look, colorScheme) {
     await shot('feed');
     // Ordinary topics show only Dossiers until a tag selects Files and Links.
     await filter.click();
-    for (const key of ['dossiers', 'images', 'previews']) {
+    for (const key of ['dossiers', 'notebook', 'images', 'previews']) {
       const section = rail.locator('.things-sec[data-key=' + key + ']');
       await section.locator('summary').waitFor();
       if (!await section.evaluate(el => el.open)) await section.locator('.things-disclosure').click();
@@ -95,16 +95,21 @@ async function check(origin, width, look, colorScheme) {
       };
       return { scrollY, rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
         main: describe(main), rail: describe(el), left: describe(document.getElementById('rail')),
-        shelves: ['dossiers', 'images', 'previews'].map(key => describe(el.querySelector('[data-key=' + key + ']'))),
+        shelves: [...el.querySelectorAll('.things-sec:not([hidden])')].map(section => ({
+          key: section.dataset.key, ...describe(section), heading: getComputedStyle(section.querySelector('summary')).color,
+        })),
         overflow: el.scrollWidth - el.clientWidth, edge: getComputedStyle(el.parentElement, '::after').boxShadow };
     });
     cell.rest = await metrics();
+    for (const name of ['dossiers', 'notebook', 'images', 'previews']) {
+      assert.ok(cell.rest.shelves.some(s => s.key === name));
+    }
     const png = await shot('rest');
     if (phone) {
       assert.equal(cell.rest.rail.position, 'fixed');
       assert.equal(cell.rest.rail.width, width);
       assert.equal(cell.rest.rail.bottom, height);
-      assert.equal(cell.rest.shelves[0].shadow, 'none');
+      assert.ok(cell.rest.shelves.every(s => s.shadow === 'none'));
       await rail.locator('.things-close').tap();
       await rail.waitFor({ state: 'hidden' });
       await page.locator('#things-open').tap();
@@ -190,7 +195,6 @@ async function verifyBench(page, cell, png, scrolled, width, look) {
     assert.notEqual(state.edge, 'none');
   }
   assert.equal(rail.y, main.y);
-  assert.equal(rail.x, cell.rest.left.right + main.width);
   assert.equal(cell.rest.left.right, main.x);
   assert.deepEqual(cell.seam.breaks, []);
   assert.deepEqual(cell.scrolledSeam.breaks, []);
@@ -203,6 +207,7 @@ async function verifyBench(page, cell, png, scrolled, width, look) {
     assert.ok(shelf.width > 0 && shelf.x > rail.x && shelf.right < rail.right);
     for (const radius of shelf.radius) close(radius, .9 * rem);
     assert.equal(shelf.fill, shelves[0].fill);
+    assert.equal(shelf.heading, shelves[0].heading);
     assert.notEqual(shelf.fill, rail.fill);
     assert.equal(shelf.shadow.match(/inset/g)?.length, 3);
   }

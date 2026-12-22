@@ -668,16 +668,24 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       border-radius: 0 1.1rem 1.1rem 0;
       --paper: var(--dock-bench);
       background: var(--paper);
+      --dock-heading: var(--things-quiet);
+      --dock-ink: var(--ink);
+      --row-hover: color-mix(in srgb, var(--ink) 7%, var(--dock-bench));
+      --rail-hover: var(--row-hover);
+      --row-current: color-mix(in srgb, var(--ink) 12%, var(--dock-bench));
     }
-    > #things .things-sec:is([data-key=dossiers], [data-key=images], [data-key=previews]) {
+    > #things .things-sec {
       margin: 0 .55rem .6rem;
       padding: .1rem .55rem .35rem;
       border-radius: .9rem;
       background: var(--dock-shelf);
       box-shadow: var(--dock-inset);
-      --row-hover: color-mix(in srgb, var(--ink) 7%, var(--dock-bench));
-      --rail-hover: var(--row-hover);
-      --row-current: color-mix(in srgb, var(--ink) 12%, var(--dock-bench));
+    }
+    /* Paper's light Notebook pages keep their own ink inside the shelf.
+       The heading above them sits on the same surface as the other headings. */
+    > #things .things-sec[data-key=notebook] > summary {
+      --things-quiet: var(--dock-heading);
+      --ink: var(--dock-ink);
     }
   }
 }
