@@ -219,7 +219,14 @@ try {
           }
         }
         if (mode === 'pipeline' && !phone && look === 'paper') {
-          await press(card.locator('.ask-choice-other'));
+          const schedule = card.locator('.wh-heartbeat');
+          await schedule.press('ArrowDown');
+          const menu = card.getByRole('menu');
+          await menu.waitFor();
+          await page.keyboard.press('Escape');
+          await menu.waitFor({ state: 'detached' });
+          assert.equal(await schedule.evaluate(button => button === document.activeElement), true);
+          await press(card.getByRole('button', { name: 'Reply…', exact: true }));
           await page.waitForURL(url => url.searchParams.get('topic') === topics[3].id);
           assert.deepEqual(errors, []);
           console.log('PASS', prefix, 'Other opens the question in its topic');
