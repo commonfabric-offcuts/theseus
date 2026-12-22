@@ -186,7 +186,10 @@ try {
     await shot('another-topic');
     await changeTopic('t1');
     await waitForGold(ids.options, true);
+    await center.waitFor();
     assert.equal(await run('only-options'), 4);
+    // Let the previous topic's reads and writes finish before replacing the page.
+    await page.waitForLoadState('networkidle');
     reloading = true;
     try { await page.reload(); }
     finally { reloading = false; }
@@ -207,8 +210,17 @@ try {
     const reply = center.locator('.message-card[data-id="' + later + '"]');
     await delayReceipt('stack.clear_new', () => pressSnooze(reply), async () => {
       assert.equal(report.commands.at(-2).target.message_id, later);
-      await page.locator('.topic-header-wait').click();
-      await page.locator('.for-you-window button[data-wake="' + ids.options + '"]').click();
+      // Wait for both timers before clicking. A newer For you read can
+      // otherwise move the first button between pointer down and up.
+      await page.locator('.topic-header-wait[data-answer-only]').click();
+      await page.locator('.for-you-window button[data-wake="' + later + '"]').waitFor();
+      const [wake] = await Promise.all([
+        page.waitForResponse(res => res.url().endsWith('/api/command') && res.request().postDataJSON().kind === 'ask.unsnooze'),
+        page.locator('.for-you-window button[data-wake="' + ids.options + '"]').click(),
+      ]);
+      const receipt = await wake.json();
+      assert.equal(receipt.status, 'committed');
+      assert.equal(receipt.result.message_id, ids.options);
       await waitForGold(ids.options, true);
       await page.locator('.for-you-window button[data-wake="' + ids.options + '"]').waitFor({ state: 'detached' });
       assert.deepEqual((await run('view')).items.map(row => row.wait.ask_id), [ids.options]);
