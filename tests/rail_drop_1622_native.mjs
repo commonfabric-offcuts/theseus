@@ -138,6 +138,14 @@ function install(tree, { ids, opened, closed, child }) {
       end(point);
       return result;
     },
+    corner() {
+      start(topic(1));
+      const { reads } = over([795, 599]);
+      // Read the rendered position only after the instrumented handler returns.
+      const { left, top, right, bottom } = rect(document.querySelector('.ol-topic-drag-tag'));
+      end();
+      return { left, top, right, bottom, reads };
+    },
     hover() { start(topic(1)); return over(at(folder(closed))); },
     opened() { return over(at(topic(4))); },
     scroll(direction) {
@@ -263,6 +271,12 @@ try {
     assert.equal(loaded.style, 'inside');
     assert.equal(loaded.reads, 0);
     await page.evaluate(() => probe.end());
+
+    await page.setViewportSize({ width: 800, height: 600 });
+    const corner = report.corner = await page.evaluate(() => probe.corner());
+    assert.equal(corner.reads, 0);
+    assert(corner.left >= 8 && corner.top >= 8 && corner.right <= 792 && corner.bottom <= 592,
+      JSON.stringify(corner));
 
     await page.setViewportSize({ width: 1280, height: 360 });
     await tree.evaluate(el => el.scrollIntoView({ block: 'start' }));

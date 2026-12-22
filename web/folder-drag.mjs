@@ -201,13 +201,24 @@ export class FolderDrag {
       }
     }
     edges(boxes);
+    // Selected topics can span lists, or appear as aliases. Their visible
+    // occurrences are no-op targets, never extra siblings in the order.
+    const heldBoxes = boxes.filter(box => box.held);
+    if (!folder) {
+      const selected = new Set(ids);
+      for (const row of this.outline.folderSelection.marked) {
+        if (row.parentElement === host || !selected.has(row.dataset.topicId) || !row.getClientRects().length) continue;
+        const box = topicBox(row);
+        heldBoxes.push({ ...box, before: box.top });
+      }
+    }
     const group = boxes.map(box => box.key);
     const done = [...outcome.li.querySelectorAll('[data-topic-group=done]')]
       .filter(node => node.getClientRects().length).map(node => node.getBoundingClientRect());
     this.layout = {
       rail, bottom, clip, top: this.scroller.scrollTop, max: this.scroller.scrollHeight - this.scroller.clientHeight,
       outcome: outcome.li.getBoundingClientRect(), header: outcome.row.getBoundingClientRect(),
-      parent: host.closest('.ol-folder'), folders, children, boxes, group, keys, level, done,
+      parent: host.closest('.ol-folder'), folders, children, boxes, heldBoxes, group, keys, level, done,
       local: !mixed && (folder || keys.every(key => group.includes(key))),
     };
   }
@@ -233,10 +244,11 @@ export class FolderDrag {
     const inside = (folder, mode = 'move') => ({ row: folder?.button ?? outcome.row, folder, style: 'inside', mode });
     if (!moving && event.altKey) return name ? inside(hit.folder, 'alias') : null;
 
-    const held = boxes.find(box => box.held && contains(box, y));
+    const held = this.layout.heldBoxes.find(box => contains(box, y));
     const same = !root && (hit?.folder.box ?? null) === parent;
     const finished = source.parentElement.dataset.topicGroup === 'done' || done.some(box => contains(box, y));
-    if (held && !finished) {
+    if (held) {
+      if (finished) return null;
       // The moving folder's own block is a no-op. A descendant is never a destination.
       if (moving && hit?.folder !== moving) return null;
       return { mode: 'noop', row: held.row, box: held, style: 'before' };
