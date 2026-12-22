@@ -128,27 +128,81 @@ class NeedsYouCase(ReaderCase):
         self.assertEqual(result["conversation"]["needs_you"], 1)
         self.assertEqual({call.args[2]["id"] for call in checks.call_args_list}, {current})
 
+    def add_payload_history(self, root, count):
+        with closing(storage._connect(self.path, write=True)[0]) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("UPDATE message_acts SET revision=revision+? WHERE kind='cover' AND message_id=?", (count, root))
+            db.execute("UPDATE cover_writers SET revision=revision+? WHERE message_id=?", (count, root))
+            db.execute(
+                "WITH RECURSIVE history(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n<?), "
+                "latest AS (SELECT * FROM message_acts WHERE message_id=? AND kind='cover' "
+                "AND owner='' ORDER BY revision DESC LIMIT 1) "
+                "INSERT INTO message_acts(message_id,topic_id,seq,kind,owner,actor_id,revision,value,at_ms) "
+                "SELECT message_id,topic_id,seq,kind,owner,actor_id,history.n,value,at_ms FROM latest CROSS JOIN history",
+                (count, root))
+
     def test_sparse_payload_lookup_skips_other_readers_stars(self):
+        self.check_star_cost(extra_revisions=0)
+
+    def test_scoped_payload_lookup_skips_other_readers_stars_after_index_limit(self):
+        # One selected and 32 outside payload revisions cross the index probe limit.
+        self.check_star_cost(extra_revisions=31)
+
+    def payload_ticks(self, topic, root):
+        ticks = []
+        with closing(storage._connect(self.path)[0]) as db:
+            db.set_progress_handler(lambda: ticks.append(1) or 0, 100)
+            rows = self.store._pending_payload_covers(db, "owner", None, [topic])
+            self.assertEqual([row["message_id"] for row in rows], [root])
+        return len(ticks)
+
+    def check_star_cost(self, extra_revisions):
         topic = self.conversation("second")
-        self.preview("Outside", "Other preview")
+        outside, _ = self.preview("Outside", "Other preview")
         root, _ = self.preview("Inside", "This preview", topic=topic)
         messages = [self.post("Comment %d" % index, topic=topic, reply_to=root) for index in range(24)]
 
-        def measure():
-            ticks = []
-            with closing(storage._connect(self.path)[0]) as db:
-                db.set_progress_handler(lambda: ticks.append(1) or 0, 100)
-                rows = self.store._pending_payload_covers(db, "owner", None, [topic])
-                self.assertEqual([row["message_id"] for row in rows], [root])
-            return len(ticks)
-
-        small = measure()
+        if extra_revisions:
+            self.add_payload_history(outside, extra_revisions)
+        before = self.payload_ticks(topic, root)
         with closing(storage._connect(self.path, write=True)[0]) as db, db:
             db.executemany(
                 "INSERT INTO message_acts(message_id,topic_id,seq,kind,owner,actor_id,revision,value,at_ms) "
                 "SELECT id,topic_id,seq,'star','agent-a','agent-a',1,'true',1 FROM messages WHERE id=?",
                 [(message,) for message in messages])
-        self.assertLessEqual(measure(), small + 3)
+        self.assertLessEqual(self.payload_ticks(topic, root), before + 3)
+        self.assertEqual(self.view("conversation", workspace_id="second")["conversation"]["needs_you"], 2)
+        self.cover(root, payload=None)
+        self.assertEqual(self.view("conversation", workspace_id="second")["conversation"]["needs_you"], 1)
+
+    def test_scoped_payload_lookup_skips_unacted_openings(self):
+        topic = self.conversation("second")
+        outside, _ = self.preview("Outside", "Other preview")
+        self.add_payload_history(outside, 31)
+        root, _ = self.preview("Inside", "This preview", topic=topic)
+
+        before = self.payload_ticks(topic, root)
+        for index in range(24):
+            self.post("Unrelated %d" % index, topic=topic, actor="owner")
+        self.assertLessEqual(self.payload_ticks(topic, root), before + 3)
+
+    def test_scoped_payload_lookup_includes_a_reply_split_after_a_move(self):
+        folders.WorkspaceTopicFoldersCase.open_topic(self, "t2")
+        outside, _ = self.preview("Outside", "Other preview", topic="t2")
+        self.add_payload_history(outside, 31)
+        parent = self.post("Original parent", actor="owner")
+        reply = self.post("Reply", reply_to=parent)
+        other = self.post("Another dossier")
+        self.committed(self.command("stack.join", {"into": other}, {"message_id": reply}, {"join_revision": 0}))
+        self.committed(self.command("stack.move", {"topic_id": "t2"}, {"message_id": parent},
+                                    {"source_topic_id": "t1", "move_revision": 0}))
+        self.committed(self.command("stack.join", {"into": None}, {"message_id": reply}, {"join_revision": 1}))
+        # Its original parent is now in t2, so this reply heads its own dossier.
+        source = self.post("Delivery", reply_to=reply, intent="tell", addressees=["owner"])
+        self.cover(reply, nature="Build", payload={"kind": "preview", "message_id": source, "text": "Delivery"})
+        with closing(storage._connect(self.path)[0]) as db:
+            rows = self.store._pending_payload_covers(db, "owner", None, ["t1"])
+            self.assertEqual([row["message_id"] for row in rows], [reply])
 
     def test_topic_scoped_counts_skip_old_act_revisions(self):
         topic = self.conversation("second")
@@ -171,17 +225,7 @@ class NeedsYouCase(ReaderCase):
         self.assertEqual(before, 2)
         # Populate old revisions on a single message, keeping the same
         # current preview and number of acted-on messages.
-        with closing(connect(self.path, write=True)[0]) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("UPDATE message_acts SET revision=revision+3000 WHERE kind='cover' AND message_id=?", (root,))
-            db.execute("UPDATE cover_writers SET revision=revision+3000 WHERE message_id=?", (root,))
-            db.execute(
-                "WITH RECURSIVE history(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n<3000), "
-                "latest AS (SELECT * FROM message_acts WHERE message_id=? AND kind='cover' "
-                "AND owner='' ORDER BY revision DESC LIMIT 1) "
-                "INSERT INTO message_acts(message_id,topic_id,seq,kind,owner,actor_id,revision,value,at_ms) "
-                "SELECT message_id,topic_id,seq,kind,owner,actor_id,history.n,value,at_ms FROM latest CROSS JOIN history",
-                (root,))
+        self.add_payload_history(root, 3000)
         after, large = measure()
         self.assertEqual(after, before)
         self.assertLessEqual(large, small + 10, (small, large))

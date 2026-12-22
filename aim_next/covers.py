@@ -342,24 +342,44 @@ class Covers(VisualParts, CoverRuns):
                      "AND a.id=" + _CURRENT_COVER_ACT + " ")
             if topics is not None:
                 scope += "AND a.topic_id IN (SELECT value FROM json_each(:topics)) "
-        elif workspace_id is None:
+        elif workspace_id is None and topics is None:
             # The owner alone can accept a payload. Within their active topics,
             # each indexed step jumps past all revisions for the last message.
-            # For a list (including Build totals) start only at its topic keys.
-            owned = ("workspaces w CROSS JOIN topics t INDEXED BY workspace_topic_order ON t.workspace_id=w.id "
-                     if topics is None else
-                     "json_each(:topics) requested CROSS JOIN topics t ON t.id=requested.value "
-                     "CROSS JOIN workspaces w ON w.id=t.workspace_id ")
             prefix = (
                 "WITH RECURSIVE owned_acts(topic_id,seq) AS ("
                 "SELECT t.id,(SELECT min(k.seq) FROM message_acts k INDEXED BY topic_acts WHERE k.topic_id=t.id) "
-                "FROM " + owned +
+                "FROM workspaces w CROSS JOIN topics t INDEXED BY workspace_topic_order ON t.workspace_id=w.id "
                 "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL UNION ALL "
                 "SELECT c.topic_id,(SELECT min(k.seq) FROM message_acts k INDEXED BY topic_acts "
                 "WHERE k.topic_id=c.topic_id AND k.seq>c.seq) FROM owned_acts c WHERE c.seq IS NOT NULL) ")
             candidates = ("owned_acts c CROSS JOIN messages m ON m.seq=c.seq "
                           "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=t.workspace_id "
                           "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " ")
+            scope = ""
+        elif workspace_id is None:
+            # Seek possible cover roots, never the history of personal acts.
+            # A public reply normally follows its parent. A join can redirect
+            # that edge, even across a subsequent dossier move. Include those
+            # exceptions once and let StackRoots check current membership.
+            # Seek the next act, then the next opening at or beyond it. That
+            # skips both runs of replies and openings with no acts, while
+            # always reaching an opening with a cover at its own sequence.
+            prefix = (
+                "WITH RECURSIVE owned_topics(id) AS ("
+                "SELECT t.id FROM json_each(:topics) requested CROSS JOIN topics t ON t.id=requested.value "
+                "CROSS JOIN workspaces w ON w.id=t.workspace_id "
+                "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL), "
+                "openings(topic_id,seq) AS (SELECT id,0 FROM owned_topics UNION ALL "
+                "SELECT c.topic_id,(SELECT min(r.seq) FROM messages r INDEXED BY stack_replies "
+                "WHERE r.reply_to IS NULL AND r.topic_id=c.topic_id AND r.seq>=("
+                "SELECT min(k.seq) FROM message_acts k INDEXED BY topic_acts "
+                "WHERE k.topic_id=c.topic_id AND k.seq>c.seq)) FROM openings c WHERE c.seq IS NOT NULL), "
+                "cover_candidates(seq) AS (SELECT seq FROM openings WHERE seq>0 "
+                "UNION SELECT j.seq FROM owned_topics s CROSS JOIN message_acts j INDEXED BY topic_join_acts "
+                "ON j.topic_id=s.id AND j.kind='join') ")
+            candidates = ("cover_candidates c CROSS JOIN messages m ON m.seq=c.seq "
+                          "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " "
+                          "CROSS JOIN topics t ON t.id=m.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id ")
             scope = ""
         else:
             if topics is not None:
