@@ -126,14 +126,14 @@ test('a confirmed empty read-only opening needs no retry when the list arrives',
     assert.equal(reads, 1);
     assert.equal(wheelhouse.visit.pending, false);
     assert.match(summary.text, /No summary of this topic yet.*All clear/);
-    assert.equal(summary.querySelector('button'), null);
+    assert.deepEqual(summary.querySelectorAll('button').map(button => button.text), ['Dive deeper ›']);
   }
 });
 
 test('a failed early read that outlives the list retries once, never after its host retires', async () => {
   for (const retire of [false, true]) {
     let release, reads = 0;
-    const host = { isConnected: true, childNodes: [], replaceChildren(...children) { this.childNodes = children; } };
+    const host = { isConnected: true, ownerDocument: miniDocument(), after() {}, childNodes: [], replaceChildren(...children) { this.childNodes = children; } };
     const wheelhouse = new TopicWheelhouse({ bootstrap: { authority: {} }, topicId: 'trail',
       current: () => true, authority: () => ({ authority_id: 'test', authority_epoch: 1 }),
       read: async () => {

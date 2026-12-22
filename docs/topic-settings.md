@@ -306,9 +306,14 @@ readers see the current schedule as text. Read-only topics omit both the
 schedule and refresh controls. Questions and Moving are available even
 before the first write.
 
-In Feed, **Dive deeper ›** opens the full Wheelhouse in place. **Lighter ‹**
-returns to the summary. A topic starts light. Its full view shows its own
-open dossier count, activity, questions, Course, Log and active workers.
+In Feed and on the One-Dossier caught-up page, **Dive deeper ›** opens
+the full Wheelhouse in place. **Lighter ‹** returns to the summary. A topic
+starts light and shares its saved choice across both views. Its full view
+shows the open dossier count, activity, Course, Log and active workers.
+Feed also shows questions in the full card. In One-Dossier they stay on the
+caught-up page. If switching fails, the current card and choice stay in
+place and the byline offers **Retry**.
+
 The outcome’s Conversation starts with the full outcome Wheelhouse, including
 its topic grid. Folding it keeps the outcome summary and questions. Both
 depths use the same scope for updates, schedules and answers. This browser
