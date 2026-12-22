@@ -18,7 +18,7 @@ import json
 
 from .contract import Refusal, _body
 from .delivery import _now_ms
-from . import outcome_rules
+from . import outcome_rules, snoozes
 
 
 KINDS_SCHEMA = [
@@ -135,6 +135,7 @@ class OutcomeKind:
             # Every wait in it clears, asks included (D42).
             now_version = db.execute("SELECT version FROM topics WHERE id=?", (topic["id"],)).fetchone()[0]
             for (member,) in db.execute("SELECT actor_id FROM topic_waiting WHERE topic_id=?", (topic["id"],)).fetchall():
+                snoozes.clear_topic(db, member, topic["id"])
                 db.execute("DELETE FROM topic_waiting WHERE topic_id=? AND actor_id=?", (topic["id"], member))
                 self._change(db, "actor", member, "waiting", topic["id"], now_version)
             # The conversation keeps each of its open asks on its own (standing_conversation.py); they clear too.

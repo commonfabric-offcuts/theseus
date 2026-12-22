@@ -764,3 +764,39 @@ arrives after the page opened is announced even when the page's first
 Clicking a notification opens the topic, or, for a topic the reader has lost,
 the outcomes page. Neither the title, the counts nor a notification marks
 anything read.
+
+## Snoozing an Ask
+
+A person sends `ask.snooze` with target `{message_id}`, args `{until_ms}` and
+no expected message revision. The Ask must be waiting on that person
+(`NOT_WAITING`). The deadline must be an integer UTC millisecond after now
+and at most 365 days away (`INVALID_ARGUMENT`). Each person can have 200
+active snoozes (`TOO_MANY_SNOOZES`). Replacing one resets its timer.
+`ask.unsnooze` takes the same target and empty args. Wake now and Undo can
+repeat it. Neither action answers the question or reads the message.
+
+While the timer runs, that reader's waiting and addressed counts omit the
+Ask. Other addressees, unread counts and agent work checks keep their usual
+rules. The question still lists its waiting readers. Thread readers can see
+active `question.snoozed` entries with `actor_id` and `until_ms`. The CLI
+prints these in local time. An answer clears the answering reader's timer.
+Resolution, withdrawal and removal clear all timers for that Ask.
+
+For you returns `snoozed` with a count and up to 50 visible items ordered
+by deadline. Each has `message_id`, `topic_id`, `workspace_id`, `asked_by`,
+`line`, `topic_title` and `until_ms`. Both plain and release-aware
+windows include this list, including paged Answers. Only `release_only`
+reads omit it. The earliest previews that fit the remaining response
+budget are included. The count covers every visible snooze.
+
+Pass `next_cursor` back unchanged. Plain pages normally return an integer
+sequence. When wakes affect ordering they use the same arrival cursor as
+the window, `[-arrival_ms, 0, -sequence]`. This position remains valid if
+the reader answers the last displayed Ask before loading the next page.
+Existing integer cursors remain accepted.
+
+Counts return at the deadline. Health processes up to eight due timers at
+a time, checks that each Ask still waits, and queues a fresh Signal notice
+for configured readers. The woken Ask uses its wake time for arrival order
+and carries `wait.snooze` with `until_ms` and `woke_ms` until answered or
+snoozed again. The original message keeps its send time.
