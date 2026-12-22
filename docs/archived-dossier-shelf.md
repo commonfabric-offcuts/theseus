@@ -86,8 +86,13 @@ also name dossiers in other topics. Use the first message IDs or site-relative
 links of the form `/?topic=TOPIC&message=ROOT`. With a copied full URL, use
 the ID from its `message` field.
 
-The shelf shows “Done by” or “Archived by” with the agent’s name. The
-record keeps the request ID, current revision and exact text, the revision
+The shelf shows “Done by” or “Archived by” with the agent’s name only
+while that action is current. When the reader marks an agent archive Done,
+the visible and spoken labels show personal Done. The saved archive request
+stays in the record for Undo, which restores “Archived by” with the agent’s
+name. A later personal archive also has no agent credit.
+
+The record keeps the request ID, current revision and exact text, the revision
 that authorized the dossier, and the acting agent. The boundary is the
 newest shared visible member at the original send for a topic grant. For
 an explicitly named dossier, use the first revision that named it continuously

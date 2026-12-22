@@ -8,7 +8,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine] = process.argv.slice(2);
 const driver = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
-const build = pencilBuild(['archive-shelf.mjs', 'archive-shelf.css']);
+const build = pencilBuild(['archive-shelf.mjs', 'archive-shelf.css', 'stack-feed.mjs']);
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
@@ -44,7 +44,16 @@ try {
       isMobile: phone, hasTouch: phone, colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
     const row = { id, errors: [], restored: [] };
     results.push(row);
-    page.on('pageerror', e => row.errors.push(e.message));
+    let reloading = false;
+    row.reloadReadCancellations = [];
+    page.on('pageerror', error => {
+      const line = (error.stack ?? error.message).split('\n')[0];
+      // WebKit reports in-flight reads cancelled by document replacement.
+      if (engine === 'webkit' && reloading &&
+          line === 'Fetch API cannot load ' + origin + '/api/view due to access control checks.') {
+        row.reloadReadCancellations.push(line);
+      } else row.errors.push(line);
+    });
     page.setDefaultTimeout(8000);
     const press = el => phone ? el.tap() : el.click();
     const shot = label => page.screenshot({ path: join(out, id + '-' + label + '.png') });
@@ -100,6 +109,65 @@ try {
         assert.ok(open.items.some(item => item.root_id === root));
         row.restored.push(root);
         await shot(label + '-restored');
+      }
+
+      // A personal Mark done supersedes agent credit, but Undo restores it.
+      const map = await post('Second edition of the map');
+      const fileMap = await post('Archive the second edition.', {
+        sender: 'person', whole_topic: true, post_args: { addressees: [agent], intent: 'tell' },
+      });
+      await commit({ method: 'archive_for', request_id: fileMap, root: map });
+      const reload = async () => {
+        reloading = true;
+        try { await page.reload({ waitUntil: 'commit' }); }
+        finally { reloading = false; }
+        await page.locator('body[data-ready=true]').waitFor();
+      };
+      const replica = tile(map), by = replica.locator('.shelf-attribution');
+      const act = async (button, check) => {
+        const [response] = await Promise.all([page.waitForResponse(response => {
+          if (!response.url().endsWith('/api/command')) return false;
+          const command = response.request().postDataJSON();
+          return command.kind === 'stack.aside' && command.target.message_id === map && check(command.args);
+        }), press(button)]);
+        const receipt = await response.json();
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
+        return receipt.result;
+      };
+      const personal = async label => {
+        await show('Done');
+        await replica.and(page.locator('[aria-label^="Done, "]')).waitFor();
+        assert.equal(await by.isHidden(), true);
+        assert.equal(await by.textContent(), '');
+        row[label] = await replica.getAttribute('aria-label');
+        assert.doesNotMatch(row[label], / by /);
+        await shot(label);
+      };
+      const delegated = async label => {
+        await show('Archived');
+        await by.waitFor();
+        assert.equal(await by.textContent(), 'Archived by ' + agent);
+        row[label] = await replica.getAttribute('aria-label');
+        assert.ok(row[label].endsWith('Archived by ' + agent));
+        assert.ok(!row[label].startsWith('Done, '));
+        await shot(label);
+      };
+      await reload();
+      await delegated('before-reader');
+      for (const phase of ['first', 'second']) {
+        if (phone) await press(replica.locator('..').locator('.shelf-menu'));
+        else await replica.press('Shift+F10');
+        const mark = page.getByRole('menuitem', { name: /^Mark done/ });
+        const result = await act(mark, args => args.done === true);
+        await personal('reader-' + phase);
+        if (phase === 'first') {
+          const undo = page.locator('.kept-dossier-toast').filter({ hasText: 'Marked done' }).getByRole('button', { name: /Undo/ });
+          await act(undo, args => args.undo_done === result.done.operation_id);
+          await delegated('undo');
+        }
+        await reload();
+        if (phase === 'first') await delegated('undo-reload');
+        else await personal('reader-reload');
       }
       assert.deepEqual(row.errors, []);
       console.log(id, row.Done, row.Archived, 'restored', row.restored.length);

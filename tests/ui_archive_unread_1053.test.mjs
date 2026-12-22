@@ -48,6 +48,40 @@ test('1619 Done and Archive name the acting agent on live and paged shelf rows',
   assert.doesNotMatch(replica.getAttribute('aria-label'), /by Harbor/);
 });
 
+test('1619 provisional and committed personal Done clear earlier agent credit until Undo', async () => {
+  const f = fixture(), stack = dossier('a'), item = stack.head;
+  const archive = { aside_revision: 1, archived_by: 'agent-a' }, request = { agent_id: 'agent-a' };
+  item.acts = { ...archive, aside: 3 };
+  item.stack_position = { ...archive, root_id: item.id, through: 3, below: true, at: { messages: 3 } };
+  const messages = new Map([[item.id, item]]);
+  const feed = Object.assign(Object.create(StackFeed.prototype), {
+    pending: new Map(), standIns: new Map(), messages: () => messages, drawn: new Map(), made: new Map(), makes: 0,
+    chain: Promise.resolve(), clock: Date.now, settled() {}, refreshPositions() {},
+    commandOf: async ({ args }) => ({ status: 'committed', result: { through: 3, request,
+      aside_revision: args.done ? 2 : 3, ...(args.done && { done: { manual: true, operation_id: 'reader' } }) } }),
+  });
+  const act = args => feed.act('stack.aside', item, args, [], { quiet: true, envelope: { args } });
+  const check = head => {
+    paint(f, [{ ...stack, head }]);
+    const replica = f.shelf.replicas.get('a');
+    assert.equal(replica.querySelector('.shelf-attribution').hidden, true);
+    assert.match(replica.getAttribute('aria-label'), /^Done, /);
+    assert.doesNotMatch(replica.getAttribute('aria-label'), / by /);
+  };
+  const saving = act({ through: 3, done: true });
+  const pending = feed.shownMessages().get('a');
+  assert.equal(pending.acts.archived_by, undefined);
+  check(pending);
+  await saving;
+  check(item);
+  assert.equal(item.acts.aside_revision, 2);
+  await act({ through: 3, undo_done: 'reader' });
+  paint(f, [stack]);
+  assert.equal(f.shelf.replicas.get('a').querySelector('.shelf-attribution').textContent, 'Archived by agent-a');
+  feed.railPlacements = new Map([['a', { through: 3, aside_revision: 4, aside_done: { manual: true } }]]);
+  assert.equal(feed.railPosition(item.stack_position).archived_by, undefined);
+});
+
 test('1053 a new reply in a read archived dossier appears on its replica and Archived count', () => {
   const f = fixture(['reply']), stack = dossier('a', ['reply']); paint(f, [stack]);
   assert.equal(mark(f, 'a')?.textContent, '1 new'); assert.equal(mark(f, 'a').hidden, false);

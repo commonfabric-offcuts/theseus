@@ -276,7 +276,9 @@ def _shown(kind, row):
             shown["aside_keep"] = True
         if value.get("done"):
             shown["aside_done"] = value["done"]
-        if by:
+        # A reader can mark an agent archive Done. Its request then credits
+        # the archive Undo will restore, not the current Done.
+        if by and not value.get("done_undo_request"):
             shown["archived_by"] = by
         return shown
     if kind == "star":

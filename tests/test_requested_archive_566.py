@@ -86,21 +86,50 @@ class RequestedArchive(StackCase):
                 self.assertIn(ask, self.open_ids("owner"))
                 self.assertNotIn(ask, self.shelf("owner"))
 
+    def assert_placement(self, root, *, by=None, done=None):
+        args = {"topic_id": "t1"}
+        acts = self.store.view("owner", "message_acts", args)["items"]
+        position = self.store.view("owner", "stack_positions", dict(args, message_ids=[root]))["items"][0]
+        rows = {"acts": next(row["acts"] for row in acts if row["message_id"] == root),
+                "position": position["stack_position"], "page": self.shelf("owner")[root]}
+        for name, row in rows.items():
+            with self.subTest(projection=name, by=by, done=done):
+                self.assertEqual(row.get("aside_done"), {"manual": True, "operation_id": done} if done else None)
+                if by:
+                    self.assertEqual(row["archived_by"], by)
+                else:
+                    self.assertNotIn("archived_by", row)
+                self.assertNotIn("done_undo_request", row)
+                self.assertNotIn("request", row)
+
     def test_manual_mark_done_and_undo_keep_the_requested_archive_attribution(self):
         root = self.post("Dossier to mark done later.")
         request = self.request("Archive %s" % root)
         before = self.committed(self.archive(root, request))
+        self.assert_placement(root, by="agent-a")
         target = {"message_id": root}
-        self.committed(self.command("stack.aside", {"through": before["through"], "done": True}, target,
-                                    {"aside_revision": before["aside_revision"]}, op="mark-requested-done"))
-        archived = self.shelf("owner")[root]
-        self.assertTrue(archived["aside_done"]["manual"])
-        self.assertEqual(archived["archived_by"], "agent-a")
-        self.committed(self.command("stack.aside", {"through": before["through"], "undo_done": "mark-requested-done"},
-                                    target, {"aside_revision": archived["aside_revision"]}))
-        restored = self.shelf("owner")[root]
-        self.assertEqual(restored["archived_by"], "agent-a")
-        self.assertNotIn("aside_done", restored)
+        for turn in range(2):
+            op = "mark-requested-done-%s" % turn
+            marked = self.committed(self.command("stack.aside", {"through": before["through"], "done": True},
+                                                 target, {"aside_revision": before["aside_revision"]}, op=op))
+            self.assert_placement(root, done=op)
+            # The reader owns Done. The stored agent proof still belongs to the archive Undo will restore.
+            raw = self.sql("SELECT value FROM message_acts WHERE kind='aside' ORDER BY id DESC LIMIT 1")
+            saved = json.loads(raw[0][0])
+            self.assertEqual(saved["request"]["agent_id"], "agent-a")
+            self.assertEqual(saved["done_undo_request"]["request"], saved["request"])
+            before = self.committed(self.command("stack.aside", {"through": before["through"], "undo_done": op},
+                                                 target, {"aside_revision": marked["aside_revision"]}))
+            self.assert_placement(root, by="agent-a")
+
+    def test_personal_archive_replaces_agent_done_attribution(self):
+        root = self.post("Filed")
+        request = self.request("Mark done")
+        before = self.committed(self.archive(root, request, done=True, op="agent-done"))
+        self.assert_placement(root, by="agent-a", done="agent-done")
+        self.committed(self.command("stack.aside", {"through": before["through"]}, {"message_id": root},
+                                    {"aside_revision": before["aside_revision"]}))
+        self.assert_placement(root)
 
     def test_manual_mark_done_after_a_return_keeps_the_new_archive_personal(self):
         root = self.post("Dossier with a delegated archive.")
