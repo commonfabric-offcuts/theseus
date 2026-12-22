@@ -13,7 +13,7 @@ const { control, exit, errors } = fixtureControl(fixture);
 const runs = [];
 let browser;
 const defaults = {
-  density: 'regular', dim: '0', look: 'paper', bench: '', agentColors: 'vivid',
+  density: 'regular', oneOutcome: '', dim: '0', look: 'paper', bench: '', agentColors: 'vivid',
   agentPills: '', agentCards: '', highlight: '2', type: 'editorial', paragraphs: 'on',
   pointerLight: '', lightColour: '', foldOnSwipe: '',
 };
@@ -90,8 +90,12 @@ async function verify(page, { origin, token }, run) {
   if (phone) await start.tap();
   else { await start.focus(); await start.press('Enter'); }
   await reset.waitFor();
-  assert.deepEqual(await panel.locator('[data-section]').allTextContents().then(labels => labels.map(label => label.slice(1))),
-    ['Appearance','Reading','Side rail','Gestures','Notifications']);
+  assert.deepEqual(await panel.locator('[data-section]').evaluateAll(rows => rows.map(row => row.dataset.section)),
+    ['You','Appearance','Reading','Side rail','Gestures','Keyboard shortcuts','Notifications','People','Health','Help']);
+  for (const label of ['Appearance', 'Reading', 'Side rail', 'Gestures', 'Notifications']) {
+    const button = panel.locator('button[data-section="' + label + '"]');
+    assert.equal((await button.textContent()).slice(1), label);
+  }
   if (phone) {
     run.spacing = [];
     for (const density of ['compact', 'regular', 'roomy']) {
@@ -149,7 +153,7 @@ async function verify(page, { origin, token }, run) {
   assert.equal(await panel.locator('[data-switch=lightColour]').isVisible(), false);
   await pick('foldOnSwipe', 'on');
   const changed = await choices();
-  assert.equal(Object.keys(changed).length, 13);
+  assert.equal(Object.keys(changed).length, Object.keys(defaults).length);
   assert.equal(await page.locator('html').getAttribute('data-highlight'), 'sky');
   await open();
   await press(start);
@@ -192,7 +196,7 @@ async function verify(page, { origin, token }, run) {
   await press(start);
   await reset.waitFor();
   assert.deepEqual(await choices(), changed);
-  assert.equal(await panel.locator('.pref-row [role=group]').count(), 13);
+  assert.equal(await panel.locator('.pref-row [role=group]').count(), Object.keys(defaults).length);
   await pick('dim', '1');
   assert.deepEqual(await dimValue(), { ...saved, selected: 1 });
   await back();
