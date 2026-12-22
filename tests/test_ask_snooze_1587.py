@@ -99,7 +99,10 @@ class SnoozeCase(ReaderCase):
         second = self.ask()
         self.committed(self.snooze(first))
         self.assertEqual(self.for_you()["snoozed"]["count"], 1)
-        self.assertNotIn("snoozed", self.for_you(window=True, releases=True))
+        web = self.for_you(window=True, releases=True, wiki_deadlines=True, deadline_time_zone="UTC")
+        self.assertEqual(web["snoozed"], self.for_you()["snoozed"])
+        self.assertEqual(self.for_you(window=True, releases=True)["snoozed"], web["snoozed"])
+        self.assertNotIn("snoozed", self.for_you(window=True, releases=True, release_only=True))
         now = self.until + 1000
         with patch("time.time", return_value=now / 1000):
             self.assert_rail(2, 2, 2)
@@ -215,6 +218,25 @@ class SnoozeCase(ReaderCase):
                 self.assertEqual(self.for_you()["items"][0]["wait"]["snooze"]["woke_ms"], until + 10)
                 self.committed(self.snooze(ask))
                 self.assertFalse(self.sql("SELECT key FROM metadata WHERE value=?", (woken,)))
+
+    def test_same_deadline_rearms_live_after_the_eighth_wake(self):
+        until = (_now_ms() // 1000 + 60) * 1000
+        asks = [self.ask() for _ in range(9)]
+        for ask in asks:
+            self.committed(self.snooze(ask, until_ms=until))
+        with patch.object(owner_signal, "record_ask", wraps=owner_signal.record_ask) as signal:
+            with patch("time.time", return_value=until / 1000):
+                self.assertEqual(self.store.settle_health_due(until)["status"], "settled")
+                self.assertEqual(signal.call_count, 8)
+                due = int(self.sql("SELECT value FROM metadata WHERE key='health_due'")[0][0])
+                self.assertGreater(due, until)
+            with patch("time.time", return_value=(due + 10) / 1000):
+                self.assertEqual(self.store.settle_health_due(due)["status"], "settled")
+            self.assertCountEqual([call.args[2] for call in signal.call_args_list], asks)
+            self.assertTrue(all(call.kwargs["wake"] for call in signal.call_args_list))
+        timers = self.timers()
+        self.assertEqual(len(timers), 9)
+        self.assertTrue(all("woke_ms" in json.loads(value) for value in timers.values()))
 
     def test_woken_wait_precedes_newer_posts_and_pages_without_skips(self):
         asks = [self.ask() for _ in range(10)]

@@ -784,7 +784,8 @@ Resolution, withdrawal and removal clear all timers for that Ask.
 
 For you returns `snoozed` with a count and up to 50 visible items ordered
 by deadline. Each has `message_id`, `topic_id`, `workspace_id`, `asked_by`,
-`line`, `topic_title` and `until_ms`. Release-aware reads omit this list.
+`line`, `topic_title` and `until_ms`. Both plain and release-aware
+windows include this list. Only `release_only` reads omit it.
 Counts return at the deadline. Health processes up to eight due timers at
 a time, checks that each Ask still waits, and queues a fresh Signal notice
 for configured readers. The woken Ask uses its wake time for arrival order

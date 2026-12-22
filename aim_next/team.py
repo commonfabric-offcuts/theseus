@@ -937,10 +937,10 @@ class Team(TeamOutputs):
                 page["wiki_deadline_count"] = deadline_count
                 if deadline_refresh is not None:
                     page["wiki_deadline_refresh_in_ms"] = deadline_refresh
-        else:
+        elif page["next_cursor"] is not None:
+            page["next_cursor"] = -page["next_cursor"][-1]
+        if not release_only:
             page["snoozed"] = snoozes.section(db, actor, sleeping, workspace, excluded_workspace, routes)
-            if page["next_cursor"] is not None:
-                page["next_cursor"] = -page["next_cursor"][-1]
         if workspace is not None:
             page["elsewhere"] = elsewhere
             if releases:

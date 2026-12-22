@@ -952,7 +952,9 @@ class Health:
         moments = [] if clock_due is None else [clock_due]
         snooze_due = snoozes.next_due(db)
         if snooze_due is not None:
-            moments.append(snooze_due)
+            # Live ignores a due time it has already delivered. Rearm it when
+            # more than one batch shares a deadline.
+            moments.append(snooze_due if snooze_due > now else now + 1)
         stale_due = stale_asks.next_due(db)
         if stale_due is not None:
             moments.append(stale_due)
