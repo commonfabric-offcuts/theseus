@@ -19,7 +19,8 @@ import { drawSettledEntries, refreshSettledCredit } from './cover-settled.mjs';
 // Its look is web/stack-look.css's, from the page's semantic tokens.
 import { refreshControl, coverRequestLine } from './cover-refresh.mjs';
 import { answerInConversation, coverAnswers } from './cover-answers.mjs';
-import { askReview, choiceControls } from './ask-choice-controls.mjs';
+import { askReview, choiceControls, snoozeLines, snoozeOwner } from './ask-choice-controls.mjs';
+import { snoozeChip } from './ask-snooze.mjs';
 import { askCheckTier, checkDayLimit } from './ask-check-age.mjs';
 import { drawChoiceMessage } from './choice-message.mjs';
 import { glyph } from './glyphs.mjs';
@@ -271,12 +272,18 @@ function metWaitPill(doc, context, wait, count = 1) {
   return pill;
 }
 
+function waitStatus(wait, name) {
+  return wait.snoozed?.length ? `Snoozed by ${name}` : `Waits on ${name}`;
+}
+
 function waitsLabel(doc, owner, wait, context) {
   if (wait.met === true) return metWaitPill(doc, context, wait);
   const mine = owner === context.viewer;
-  const words = mine ? 'Waits on you' : `Waits on ${context.nameOf(owner)}`;
+  const words = waitStatus(wait, whom(owner, context));
   const label = context.readOnly ? element(doc, 'span', '', words) : waitLink(doc, words, wait, context);
-  label.className = mine ? 'topic-state mine asks-you' : 'topic-state';
+  label.className = mine && !wait.snoozed?.length ? 'topic-state mine asks-you' : 'topic-state';
+  if (wait.snoozed?.length) label.prepend(glyph('clock', doc, 13));
+  else label.dataset.state = 'waiting';
   return label;
 }
 
@@ -457,7 +464,7 @@ function coverCopyWords(cover, context) {
     for (const { label, text } of writtenSections(cover)) parts.push(`${label}\n${text}`);
   }
   for (const wait of cover.waiting ?? []) {
-    const label = wait.met === true ? 'Met' : `Waits on ${context.nameOf(wait.actor_id ?? cover.owner)}`;
+    const label = wait.met === true ? 'Met' : waitStatus(wait, context.nameOf(wait.actor_id ?? cover.owner));
     parts.push(`${label}: ${wait.text}${wait.default == null ? '' : ` (default: ${wait.default})`}`);
   }
   if (!structured) parts.push(delivery);
@@ -1121,8 +1128,9 @@ export function coverSheet(doc, cover, context, previous = null) {
     const inBlock = !met && isReaderWait(wait);
     const order = sourceOrder(wait, waitSource(wait, index));
     if (inBlock && waitState.settled.has(order.sourceId)) continue;
-    const menu = !met && !ctx.readOnly && wait.ask_id && coverActions?.waitingAskMenu?.(ctx.topicId, wait.ask_id);
-    const key = [written, cover.owner, quote ? index : null, destination, Boolean(menu)];
+    const timerOwner = inBlock && !ctx.readOnly && wait.ask_id && wait.actor_id === ctx.viewer && snoozeOwner(ctx.choices);
+    const menu = !met && !ctx.readOnly && wait.ask_id && coverActions?.waitingAskMenu?.(ctx.topicId, wait.ask_id, wait);
+    const key = [written, cover.owner, quote ? index : null, destination, Boolean(menu), Boolean(timerOwner)];
     const row = inBlock ? element(doc, 'span', 'cover-wait cover-reader-wait') : line('cover-wait', key);
     row.dataset.waitMet = row.dataset.waitRecorded = String(met === true);
     if (!met && isReaderWait(wait)) {
@@ -1209,7 +1217,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     const reason = writtenWaitReason(wait.reason);
     const openAnswer = !wait.options?.length && wait.default == null;
     const choices = choiceControls(doc, inBlock ? { ...wait, can_close_stale: false } : wait,
-      { ...waitContext, answering: afterAnswer, review,
+      { ...waitContext, answering: afterAnswer, review, snooze: Boolean(timerOwner),
       showLiteralDefault: !wait.ask_id, showReason: Boolean(reason) && !openAnswer });
     if (link) {
       const group = choices ?? element(doc, 'div', 'ask-choice-group');
@@ -1238,7 +1246,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.append(markSourceDecoration(cue));
     }
     if (openAnswer && reason) row.append(element(doc, 'span', 'cover-note cover-open-answer-reason', reason));
-    else if ((!choices && (wait.default != null || !destination && !inBlock)) ||
+    else if ((!choices && (wait.default != null || !destination && !inBlock && !wait.snoozed?.length)) ||
         (choices && wait.ask_id && wait.default != null && !wait.options.includes(wait.default))) {
       const { options: waitOptions, reason: waitReason, ...plainWait } = wait;
       const detailWait = choices ? plainWait : destination && !waitOptions?.length ? { ...plainWait, reason: waitReason } : wait;
@@ -1267,10 +1275,21 @@ export function coverSheet(doc, cover, context, previous = null) {
       const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
       const choiceButtons = choices?.querySelector('button.ask-choice-chip');
       const hasAction = choiceButtons || answers && !waitContext.readOnly || destination;
-      if (message && !hasAction && !wait.go_ahead_changed) {
-        row.append(replyToWait(doc, message, ctx, 'Reply'));
-      }
+      const reply = message && !hasAction && !wait.go_ahead_changed && replyToWait(doc, message, ctx, 'Reply');
+      if (timerOwner && !choices?.querySelector('.ask-snooze')) {
+        const chip = snoozeChip(doc, wait.ask_id, timerOwner, waitContext.current ?? (() => row.isConnected));
+        if (answers?.classList.contains('cover-answers')) answers.append(chip);
+        else if (reply) {
+          const group = element(doc, 'span', 'ask-review-actions');
+          group.append(reply, chip);
+          row.append(group);
+        } else row.append(chip);
+      } else if (reply) row.append(reply);
       readerWaits.push({ node: row, key: JSON.stringify(['wait', key]), answerWait: wait, ...order });
+    }
+    if (!met && wait.snoozed?.length) {
+      row.classList.add('cover-wait-snoozed');
+      row.append(...snoozeLines(doc, wait.snoozed, ctx));
     }
   }
   if (closed.length) {
@@ -1506,7 +1525,7 @@ export function coverPills(doc, cover, context) {
     const met = waiting.filter(wait => wait.met === true || waitingAnswered(doc, wait));
     if (lastMet?.length === met.length && met.every((wait, index) => wait === lastMet[index])) return;
     lastMet = met;
-    const pending = waiting.filter(wait => !met.includes(wait));
+    const pending = waiting.filter(wait => !met.includes(wait) && !wait.snoozed?.length);
     const draws = [];
     if (pending.length) {
       const pill = waitLink(doc, '', pending[0], ctx); pill.className = 'row-pill pill-waits'; pill.dataset.state = 'waiting';

@@ -74,7 +74,10 @@ export function topicQuestion({ node, entry, detail, description, actions, item,
   }
   const button = node('button', 'wh-disclosure');
   button.type = 'button';
-  actions.append(button);
+  // Share the choices' wrapping line so More can sit beside Snooze.
+  const snooze = actions.querySelector('.ask-snooze');
+  if (snooze) snooze.after(button);
+  else actions.append(button);
   const open = visit.disclosures;
   const key = JSON.stringify([item.revision, root, prompt, item.attachments?.map(file => [file.id, !!file.removal])]);
   const draw = expanded => {

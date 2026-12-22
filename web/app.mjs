@@ -47,7 +47,7 @@ import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
 import { clearAnswerFeedbackReply, hasLocalWaitCountFeedback, topicWaitFeedback, waitingAnswered } from './answer-feedback.mjs';
-import { canSnooze, openSnooze } from './ask-snooze.mjs';
+import { canSnooze, openSnooze, wakeAsk } from './ask-snooze.mjs';
 import { AskChoices, snoozeOwner, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, coverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, messageWindowUpdate } from './cover-refresh.mjs';
 import { refreshRunReplies, runServices } from './cover-actions.mjs';
@@ -9536,7 +9536,7 @@ function projectOpenDossierRow(row) {
   if (!row.waits) return row;
   const cover = stackFeed?.dossierCover(row.root_id, { alone: true })?.cover;
   const checking = (topic?.asks ?? []).filter(ask => ask.checking);
-  const waits = (cover?.waiting ?? []).filter(wait => !wait.met);
+  const waits = (cover?.waiting ?? []).filter(wait => !wait.met && !wait.snoozed?.length);
   const own = waits.filter(wait => (wait.actor_id ?? cover.owner) === bootstrap.actor &&
     !checking.some(ask => ask.message_id === wait.ask_id));
   const open = topic?.asks?.filter(ask => activeAskFor(ask, bootstrap.actor)) ?? [];
@@ -16040,22 +16040,34 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
   return forYouWindow;
 }
 
-function waitingAskMenu(topicId, id) {
+function waitingAskMenu(topicId, id, wait) {
+  const ownerForWait = () => wait?.actor_id === bootstrap.actor && wait.ask_id === id && snoozeOwner();
   const available = () => {
+    if (topic?.id !== topicId || topic.archived || topic.replaced_by || outcomeReached || topicUnavailable) return false;
+    if (topic.kind !== 'topic' && !(topic.kind === 'conversation' && ownerForWait())) return false;
     // A paged-out reply is still identified by its current-topic cover.
     const item = views?.messages.get(id);
     return !item || (item.topic_id === topicId && !item.removal && !item.withdrawal && !item.withheld && !item.acts?.trashed);
   };
-  if (bootstrap.actor_kind !== 'human' || topic?.kind !== 'topic' || topic.id !== topicId || !available()) return null;
+  if (bootstrap.actor_kind !== 'human' || !available()) return null;
   // The cover may paint before Pins starts. Look up the current state on each
   // press, including for an Ask whose message is also the dossier root.
   return anchor => {
-    if (topicPins?.topicId !== topicId || !available()) return;
-    const [choice] = topicPins.directItems({ kind: 'message', id });
-    if (!choice) return;
-    openMessageMenu({ anchor, label: 'This question', sheet: true, fit: true,
-      items: [{ ...choice, label: choice.glyph === 'pin' ? 'Pin' : 'Unpin',
-        act: () => anchor.isConnected && available() && choice.act() }] });
+    const current = () => anchor.isConnected && available();
+    if (!current()) return;
+    const choice = topic.kind === 'topic' && topicPins?.topicId === topicId &&
+      topicPins.directItems({ kind: 'message', id })[0];
+    const items = [];
+    const owner = ownerForWait();
+    if (owner) {
+      const timer = wait.snoozed?.find(entry => entry.actor_id === bootstrap.actor);
+      items.push({ label: timer ? 'Wake now' : 'Snooze…', glyph: 'clock',
+        act: () => current() && (timer ? wakeAsk(anchor.ownerDocument, owner, id, timer.until_ms)
+          : openSnooze(anchor, id, owner, current)) });
+    }
+    if (choice) items.push({ ...choice, label: choice.glyph === 'pin' ? 'Pin' : 'Unpin',
+      act: () => current() && choice.act() });
+    if (items.length) openMessageMenu({ anchor, label: 'This question', sheet: true, fit: true, items });
   };
 }
 

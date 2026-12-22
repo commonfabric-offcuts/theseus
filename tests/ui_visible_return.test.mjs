@@ -100,6 +100,24 @@ function fixture({ useShell = false, distinctReply = false } = {}) {
   return { doc, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, make, move, native: () => native };
 }
 
+test('1611 a pointer press quiets the same focused dossier until the next navigation key', () => {
+  for (const keys of [{ key: 'Tab' }, { key: 'ArrowRight', metaKey: true }, { key: 'ArrowDown' }]) {
+    const { doc, host, toggle, pointerDown, press } = fixture();
+    const pointer = () => host.getAttribute('data-dossier-pointer') !== null;
+    doc.activeElement = toggle;
+    toggle.focusVisible = true;
+    assert.equal(pointer(), false);
+    pointerDown(toggle);
+    assert.equal(doc.activeElement, toggle);
+    assert.equal(pointer(), true);
+    press({ key: 'Meta', metaKey: true });
+    press({ key: 'ArrowRight', isComposing: true });
+    assert.equal(pointer(), true, 'a modifier or composition alone does not navigate');
+    press({ ...keys, stopped: true }); // Only the capture listener controls the ring.
+    assert.equal(pointer(), false, keys.key);
+  }
+});
+
 test('1330 the message bar tracks page geometry only while a message is lit', () => {
   const { menu, doc, host, a, b } = fixture();
   const { sizes } = menu;
