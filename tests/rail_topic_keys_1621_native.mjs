@@ -11,7 +11,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine, flag] = process.argv.slice(2), before = flag === '--before';
 const driver = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
 const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), before, engine,
-  build: pencilBuild(['arrow-reach.mjs', 'quick-create.mjs', 'rail-rename.mjs', 'outline-rail.mjs']), cases: [], errors: [] };
+  build: pencilBuild(['arrow-reach.mjs', 'quick-create.mjs', 'rail-rename.mjs', 'outline-rail.mjs', 'rail-topic-fold.mjs']), cases: [], errors: [] };
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -233,12 +233,90 @@ async function check(browser, origin, look, width) {
   } finally { await page.close(); }
 }
 
+// No quiet slot remains after the current topic and eight unread links.
+// Down dismisses the empty editor while focus is still in transit.
+async function checkCrowded(browser, origin, agent) {
+  const workspace_id = 'busy-' + engine;
+  committed((await control({ method: 'navigation_workspaces', workspaces: [{ id: workspace_id, title: 'Group walks' }] }))[0]);
+  const topics = Array.from({ length: 9 }, (_, i) => ({ id: workspace_id + '-' + i, workspace_id, title: 'Report ' + i }));
+  (await control({ method: 'navigation_topics', topics })).forEach(committed);
+  for (const topic of topics.slice(1)) {
+    committed(await control({ method: 'agent_message', topic_id: topic.id, operation_id: topic.id + '-news',
+      sender: agent, join: true, source: 'topic', body: 'Trail news', divergence_reason: 'Updated trail forecast' }));
+  }
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1040 } });
+  const trace = report.crowded = { saves: [], publishes: [], states: [] };
+  const original = origin + '/?topic=' + topics[0].id;
+  const tree = page.locator('#outline .ol-outcome[data-workspace-id="' + workspace_id + '"]');
+  const disclosure = tree.locator('.ol-disclosure').first();
+  const field = tree.locator('#ol-new-topic-' + workspace_id);
+  const titles = ['After folding', 'Second while full'];
+  const latest = tree.locator('a[data-topic-id]').filter({ hasText: titles[1] });
+  const afterPaint = () => page.evaluate(() => new Promise(done => {
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  }));
+  const checkFocus = async (step, focused) => {
+    await afterPaint();
+    const state = await latest.evaluate(el => ({ visible: !!el.getClientRects().length,
+      focused: el === document.activeElement, folded: el.dataset.railFold === 'folded',
+      at: document.activeElement?.dataset.topicId }));
+    trace.states.push({ step, ...state });
+    assert.equal(state.visible, focused, step);
+    assert.equal(state.focused, focused, step);
+    assert.equal(state.folded, !focused, step);
+    if (!focused) assert.ok(topics.some(topic => topic.id === state.at));
+    assert.equal(page.url(), original);
+  };
+  page.setDefaultTimeout(7000);
+  page.on('pageerror', error => report.errors.push(error.message));
+  page.on('request', request => {
+    if (new URL(request.url()).pathname !== '/api/command') return;
+    const act = request.postDataJSON();
+    if (act.kind === 'opening.save') trace.saves.push(act.args.title);
+    if (act.kind === 'opening.publish') trace.publishes.push(act.target.opening_id);
+  });
+  try {
+    await page.goto(original);
+    await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
+    if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
+    await tree.locator('a[data-topic-id]:has(.unread-count,.rail-pip,.topic-state.mine), a[data-topic-id][data-cover-waiting]').nth(7).waitFor({ state: 'attached' });
+    await disclosure.click();
+    await tree.locator('#ol-pencil-' + workspace_id).click();
+    const platform = await page.evaluate(() => navigator.userAgentData?.platform || navigator.platform);
+    for (const title of titles) {
+      await field.fill(title);
+      await field.press(onMac({ platform }) ? 'Shift+Meta+Enter' : 'Shift+Control+Enter');
+      await tree.locator('.topic-rail-title').filter({ hasText: title }).waitFor();
+      await tree.locator('input:focus:not([readonly])').waitFor();
+      assert.equal(await field.inputValue(), '');
+      const visible = await tree.locator('a[data-topic-id]:visible .topic-rail-title').allTextContents();
+      for (const topic of topics) assert.ok(visible.includes(topic.title));
+      assert.equal(page.url(), original);
+    }
+    await page.mouse.move(700, 520);
+    await field.press('ArrowDown');
+    await field.waitFor({ state: 'detached' });
+    await checkFocus('Down', true);
+    await page.setViewportSize({ width: 1420, height: 1020 });
+    await checkFocus('resize', true);
+    await page.screenshot({ path: join(out, engine + '-crowded-focused.png') });
+    await page.keyboard.press('ArrowDown');
+    await checkFocus('departure', false);
+    await page.screenshot({ path: join(out, engine + '-crowded-departure.png') });
+    assert.deepEqual(trace.saves, titles);
+    assert.equal(trace.publishes.length, 2);
+    assert.equal(new Set(trace.publishes).size, 2);
+    console.log(engine, 'crowded focus passed');
+  } finally { await page.close(); }
+}
+
 let browser;
 try {
-  const { origin } = await control({ method: 'ready' });
+  const { origin, agent } = await control({ method: 'ready' });
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.version = browser.version();
   for (const width of [1440, 390]) for (const look of ['paper', 'black']) await check(browser, origin, look, width);
+  if (!before) await checkCrowded(browser, origin, agent);
   assert.deepEqual(report.errors, []);
 } finally {
   await browser?.close();

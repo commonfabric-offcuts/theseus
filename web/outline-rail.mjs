@@ -2216,12 +2216,16 @@ export class OutlineRail {
     const closeLine = folder ? lineFromButton({ button, after: heading, line })
       : lineFromButton({ button: outcome.newTopic, after: outcome.row, line });
     const close = restoreFocus => {
-      if (latest) { this.finishTopicArrival(latest); latest = null; }
+      const arriving = latest;
+      if (arriving) { this.finishTopicArrival(arriving); latest = null; }
       owner.pendingTopic = null;
       closeLine(restoreFocus);
       if (!folder && outcome.fold.editing === line.root) {
         outcome.fold.editing = null;
-        outcome.fold.measure(true);
+        // During focusout the browser has not yet focused the next row.
+        // Let it land before retiring the latest topic's borrowed slot.
+        if (arriving) queueMicrotask(() => outcome.fold.measure(true));
+        else outcome.fold.measure(true);
       }
     };
     const toggle = button.onclick;
