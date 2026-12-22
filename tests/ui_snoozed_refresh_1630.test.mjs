@@ -140,14 +140,16 @@ test('1630 a held Wake cannot clear a timer replaced directly or across two refr
 test('1630 preview trimming keeps the original guarded Wake but a complete removal cancels it', async t => {
   const { host, paint, button, sends } = setup(t);
   const a = timer('a', 15), b = timer('b');
-  for (const size of [0, 1, 50]) {
+  for (const size of [0, 1, 50]) for (const delayed of [false, true]) {
     paint(a, b);
     const wake = button('a');
     dispatch(wake, 'pointerdown', { button: 0, pointerId: 2 });
     const items = Array.from({ length: size }, (_, i) => timer('other-' + i));
     paintSnoozed(host, { count: 51, items }, id => id, 'travel', () => true);
     dispatch(wake, 'pointerup', { pointerId: 2 });
-    const done = wake.onclick();
+    if (delayed) await new Promise(resolve => setTimeout(resolve, 0));
+    assert.ok(host.contains(wake));
+    const done = wake.onclick({ detail: 1 });
     assert.equal(sends.length, 1);
     const request = sends.shift();
     assert.equal(request.target.message_id, 'a');
@@ -165,4 +167,54 @@ test('1630 preview trimming keeps the original guarded Wake but a complete remov
   assert.equal(sends.length, 0);
   await stale;
   assert.equal(button('a'), null);
+});
+
+test('1630 a touch release keeps a trimmed target briefly and drops it if no click follows', async t => {
+  const { host, paint, button, sends } = setup(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const a = timer('a'), b = timer('b');
+  const trim = () => paintSnoozed(host, { count: 2, items: [b] }, id => id, 'travel', () => true);
+  for (const action of ['timeout', 'click', 'remove', 'replace', 'outside', 'cancel']) {
+    paint(a, b);
+    const wake = button('a');
+    dispatch(wake, 'pointerdown', { button: 0, pointerType: 'touch', pointerId: 3 });
+    if (action !== 'click') trim();
+    // Touch may implicitly capture pointerup even if released outside.
+    dispatch(wake, action === 'cancel' ? 'pointercancel' : 'pointerup',
+      { pointerId: 3, clientX: action === 'outside' ? 110 : 20, clientY: 10 });
+    if (action === 'click') trim(); // The preview can shrink after release as well.
+    t.mock.timers.tick(350);
+    if (action === 'outside' || action === 'cancel') {
+      assert.equal(button('a'), null);
+    } else {
+      assert.ok(button('a') === wake);
+      if (action === 'remove') paint(b);
+      if (action === 'replace') paint(b, timer('a', 15));
+      if (action !== 'timeout') {
+        const done = wake.onclick({ detail: 1 });
+        if (action === 'click') {
+          assert.equal(sends.length, 1);
+          const request = sends.shift();
+          assert.deepEqual(request.args, { if_until_ms: a.until_ms });
+          request.resolve(true);
+        }
+        assert.equal(sends.length, 0);
+        await done;
+      }
+      t.mock.timers.tick(1000);
+      assert.ok(button('a') === (action === 'replace' ? wake : null));
+    }
+    assert.equal(sends.length, 0);
+  }
+  // A later press must not allow the old click to act on a replacement.
+  paint(a, b);
+  const old = button('a');
+  dispatch(old, 'pointerdown', { button: 0, pointerId: 4 });
+  dispatch(old, 'pointerup', { pointerId: 4 });
+  paint(timer('a', 16), b);
+  dispatch(button('b'), 'pointerdown', { button: 0, pointerId: 5 });
+  const late = old.onclick({ detail: 1 });
+  assert.equal(sends.length, 0);
+  await late;
+  dispatch(button('b'), 'pointercancel', { pointerId: 5 });
 });

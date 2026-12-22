@@ -92,31 +92,40 @@ function makeRow(view, id) {
   button.dataset.wake = id;
   row.append(glyph('clock', doc, 15), copy, button);
   const entry = { row, title, detail, button };
-  let releasedUntil;
+  let ignoreLateClick = false;
   button.onpointerdown = event => {
     if (event.button !== 0 || event.isPrimary === false || button.disabled) return;
     view.press?.controller.abort();
-    releasedUntil = undefined;
+    ignoreLateClick = false;
     const controller = new AbortController();
     view.press = { id, button, controller, until: entry.until };
     const options = { capture: true, signal: controller.signal };
-    const finish = () => {
+    // Another press can supersede this one before its click arrives.
+    controller.signal.addEventListener('abort', () => { ignoreLateClick = true; }, { once: true });
+    const abandon = () => {
       if (controller.signal.aborted) return;
-      // A touch click can arrive after the layout hold has expired.
-      releasedUntil = view.press.cancelled ? null : view.press.until;
       controller.abort();
       view.press = null;
       reconcile(view);
     };
-    // Let the native click take over before moving the button. Also release
-    // a cancelled press or one which ends outside the button without a click.
     doc.addEventListener('pointerup', up => {
-      if (up.pointerId === event.pointerId) setTimeout(finish, 0);
+      if (up.pointerId !== event.pointerId) return;
+      // Touch can implicitly capture a release outside the button.
+      if (!button.contains(up.target)) return abandon();
+      if (event.pointerType === 'touch' || button.hasPointerCapture?.(up.pointerId)) {
+        const box = button.getBoundingClientRect();
+        if (up.clientX < box.left || up.clientX >= box.right ||
+            up.clientY < box.top || up.clientY >= box.bottom) return abandon();
+      }
+      // A trimmed row must stay attached until the native click, even if
+      // touch dispatches it in a later task. Bound the hold if no click comes.
+      const timeout = setTimeout(abandon, 600);
+      controller.signal.addEventListener('abort', () => clearTimeout(timeout), { once: true });
     }, options);
     doc.addEventListener('pointercancel', cancel => {
-      if (cancel.pointerId === event.pointerId) finish();
+      if (cancel.pointerId === event.pointerId) abandon();
     }, options);
-    doc.defaultView.addEventListener('blur', finish, { signal: controller.signal });
+    doc.defaultView.addEventListener('blur', abandon, { signal: controller.signal });
   };
   button.onclick = async event => {
     const owner = snoozeOwner();
@@ -133,7 +142,7 @@ function makeRow(view, id) {
     } else {
       if (!view.order.has(id)) return;
       // Keyboard activation (detail 0) uses the row as it reads now.
-      if (event?.detail > 0 && releasedUntil !== undefined && releasedUntil !== entry.until) return;
+      if (ignoreLateClick && event?.detail > 0) return;
     }
     button.disabled = true;
     try { await wakeAsk(doc, owner, id, press?.until ?? entry.until); }

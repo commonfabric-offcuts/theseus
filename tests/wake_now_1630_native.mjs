@@ -160,9 +160,42 @@ async function exercise(browser, key, width, look) {
       await settled([ids.long, ids.go, ids.short]);
       assert.equal(await currentTimer(), undefined);
       await shot('replacement-woken');
+      // The 51st timer pushes the pressed row out of Core's preview. Delay
+      // forwarding the browser click to model a later touch compatibility click.
+      const last = (await run('fill_preview')).items.at(-1);
+      assert.equal(last.message_id, ids.short);
+      await fold.locator('h3').filter({ hasText: 'Snoozed · 50' }).waitFor();
+      const edge = wake(ids.short);
+      await edge.scrollIntoViewIfNeeded();
+      const bounds = await edge.boundingBox();
+      await edge.evaluate(button => {
+        window.events = [];
+        window.pressed = button;
+        button.addEventListener('click', event => {
+          event.stopImmediatePropagation();
+          setTimeout(() => button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })), 350);
+        }, { capture: true, once: true });
+      });
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      await page.mouse.down();
+      await run('snooze', { card: 'plain', hours: 2 });
+      await fold.locator('h3').filter({ hasText: 'Snoozed · 51' }).waitFor();
+      const trimmed = (await run('view')).snoozed;
+      assert.equal(trimmed.items.length, 50);
+      assert.ok(!trimmed.items.some(item => item.message_id === ids.short));
+      await shot('trimmed');
+      const delayed = waitReceipt(ids.short);
+      await page.mouse.up();
+      report.receipts.push(await delayed);
+      report.trimmed = { count: trimmed.count, visible: trimmed.items.length, events: await page.evaluate(() => window.events) };
+      assert.deepEqual(report.trimmed.events.map(e => [e.type, e.trusted, e.same]), [
+        ['pointerdown', true, true], ['pointerup', true, true], ['click', true, true], ['click', false, true]]);
+      await settled(trimmed.items.map(item => item.message_id));
+      await shot('trimmed-settled');
       assert.deepEqual(report.commands.map(c => [c.target.message_id, c.args]),
         [[pending, { if_until_ms: otherUntil }], [target, { if_until_ms: until }],
-          [ids.go, { if_until_ms: repeatUntil }], [target, { if_until_ms: replacement }]]);
+          [ids.go, { if_until_ms: repeatUntil }], [target, { if_until_ms: replacement }],
+          [ids.short, { if_until_ms: last.until_ms }]]);
       for (const cmd of report.commands) {
         const receipt = report.receipts.find(r => r.operation_id === cmd.operation_id);
         assert.equal(receipt.status, 'committed');
