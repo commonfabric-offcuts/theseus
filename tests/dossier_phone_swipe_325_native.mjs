@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ringWidths } from './visible_return_784_native.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium', widthArg] = process.argv.slice(2);
@@ -288,6 +289,8 @@ try {
     assert.equal(await toast.count(), 0);
     assert.equal(archives().length, 7);
     await page.unroute('**/api/command');
+    const folderWidths = async target => ringWidths({ outline: { style: 'none' },
+      shadow: await target.evaluate(node => getComputedStyle(node.closest('.reply-stack')).boxShadow) });
     const feedTitle = '#messages>.reply-stack .stack-name:focus, #messages>.reply-stack>.stack-toggle:focus';
     const moveFrom = plain.locator(':scope > .stack-toggle, :scope > .stack-frame-head .stack-name').first();
     await moveFrom.focus();
@@ -301,6 +304,7 @@ try {
     assert.notEqual(keyboardIndicator, '', 'Command-Right keeps the next dossier selected');
     assert.notEqual(keyboardIndicator, 'none', 'Command-Right keeps the keyboard indicator');
     assert.equal(await keyboardTarget.getAttribute('data-dossier-focus'), 'keyboard');
+    assert.deepEqual(await folderWidths(keyboardTarget), [1, 2], 'Command-Right paints a gap and a hairline');
     await page.screenshot({ path: join(out, `460-${engine}-${width}-keyboard.png`) });
     if (engine === 'chromium' && width === 1280) {
       const keyboardRestore = outcome('stack.aside', unstarred.message_id);
@@ -316,6 +320,7 @@ try {
       const wheelTarget = page.locator(feedTitle);
       await wheelTarget.waitFor();
       assert.equal(await wheelTarget.getAttribute('data-dossier-focus'), 'pointer');
+      assert.deepEqual(await folderWidths(wheelTarget), [], 'the wheel leaves no dossier ring');
       assert.equal(await wheelTarget.evaluate(node => getComputedStyle(node).outlineStyle), 'none');
       await page.screenshot({ path: join(out, `460-${engine}-${width}-wheel.png`) });
     }
