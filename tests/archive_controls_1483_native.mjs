@@ -290,6 +290,8 @@ async function check(browser, origin, width, look, scheme, n) {
       result.scrolled = [scrolled, (await head.boundingBox()).y];
       assert.equal(result.scrolled[0], result.scrolled[1]);
       await press(archive);
+      // The spacer holds the rail in place until the reopened page arrives.
+      await replicas.nth(23).waitFor();
       await pause();
       assert.equal((await head.boundingBox()).y, scrolled);
       assert.equal(await shelf.evaluate(el => el.style.minHeight), '', 'reopen left an obsolete spacer');
