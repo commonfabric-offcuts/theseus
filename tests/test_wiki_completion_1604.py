@@ -198,3 +198,65 @@ class CompletionCase(AgentCLIBase):
         self.committed(self.ran(15))
         self.assertEqual(self.asks(), [mid])
         self.assertEqual(self.wait(mid)["revision"], 1)
+
+    def change_keeper(self):
+        self.participation("agent-b", True)
+        self.wake(14)
+        self.committed(self.ran(14))
+        first = self.one_ask()
+        with self.clock("2026-12-14T20:00:00Z"):
+            self.update(self.wiki, keeper_id="agent-b")
+        handoff = self.records(self.wiki)["keeper_tell"]
+        self.assertFalse(handoff.get("scheduled"))
+        self.read_tell(handoff["message_id"], actor="agent-b")
+        self.wait(first)
+        self.renew("2026-12-15T13:42:00Z")
+        tell = self.records(self.wiki)["keeper_tell"]
+        self.assertTrue(tell["scheduled"])
+        self.read_tell(tell["message_id"], actor="agent-b")
+        return first
+
+    def finish_handoff(self):
+        with self.clock("2026-12-15T14:58:00Z"):
+            return self.command("wiki.ran", {}, self.wiki, actor="agent-b")
+
+    def test_new_keeper_replaces_only_the_previous_open_scheduled_wait(self):
+        first = self.change_keeper()
+        self.rejected(self.command("message.withdraw", {}, {"message_id": first}, actor="agent-b"), "FORBIDDEN")
+        self.committed(self.finish_handoff())
+        self.committed(self.finish_handoff())
+        old, new = self.asks()
+        self.assertEqual(old, first)
+        self.assertEqual([item["root_id"] for item in self.store.view("owner", "for_you", {})["items"]], [new])
+        self.assertEqual(self.schedule(self.wiki)["completion_ask_id"], new)
+        previous = self.source({"kind": "message", "id": old}, actor="owner")
+        feed = self.store.view("owner", "topic_messages", {"topic_id": "t1"})["items"]
+        authors = {row["id"]: row["author_id"] for row in feed}
+        self.assertEqual((authors[old], authors[new]), ("agent-a", "agent-b"))
+        self.assertEqual(previous["question"]["state"], "withdrawn")
+        self.assertEqual(previous["withdrawal"]["by"], "theseus")
+        self.assertEqual(previous["withdrawal"]["note"], "Replaced by the newer run")
+        self.assertEqual(self.store.view("owner", "dossier_cover", {"message_id": old})["cover"]["waiting"], [])
+        self.assertEqual(self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})
+                         ["counts"]["wait_counts"]["questions"], 1)
+        self.assertEqual(self.wait(new)["revision"], 1)
+        self.assertEqual(self.committed(self.choose(new, 1, 1))["choice"]["option"], "Needs changes")
+
+    def test_handoff_does_not_withdraw_an_answered_ask(self):
+        first = self.change_keeper()
+        self.committed(self.choose(first, 1, 1))
+        self.committed(self.finish_handoff())
+        previous = self.source({"kind": "message", "id": first}, actor="owner")
+        self.assertFalse(previous["withdrawal"])
+        self.assertEqual(previous["question"]["state"], "answered")
+        self.assertEqual(len(self.asks()), 2)
+
+    def test_unsent_replacement_keeps_the_previous_wait(self):
+        first = self.change_keeper()
+        with patch.object(self.store, "_publish", side_effect=Refusal("FORBIDDEN", "Fixture refusal")):
+            self.rejected(self.finish_handoff(), "FORBIDDEN")
+        self.assertEqual(self.schedule(self.wiki)["completion_ask_id"], first)
+        self.assertEqual(self.wait(first)["revision"], 1)
+        self.assertFalse(self.source({"kind": "message", "id": first}, actor="owner")["withdrawal"])
+        self.committed(self.finish_handoff())
+        self.assertEqual(len(self.asks()), 2)

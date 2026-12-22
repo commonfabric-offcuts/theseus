@@ -36,7 +36,7 @@ test('Review proposals opens this Wiki and Needs changes targets the matching ke
   for (const ordinal of [0, 2]) {
     const { wiki, ask, resolve } = sample(ordinal);
     if (ordinal === 2) wiki.keeper_id = null;
-    assert.deepEqual(await resolve(), { wiki, ask, review: ordinal === 0 });
+    assert.deepEqual(await resolve(), { wiki, ask, review: ordinal === 0, keeper: 'keeper' });
   }
 });
 
@@ -64,4 +64,16 @@ test('a cross-topic handoff carries only the Ask, revision and answer identifier
     assert.equal(menuRouteValid({ ...target, choice }), false);
   }
   assert.equal(menuRouteValid({ ...target, message: 'other' }), false);
+});
+
+test('Needs changes on a previous keeper’s open Ask quotes it to the current keeper', async () => {
+  const { wiki, ask, resolve } = sample(2);
+  wiki.keeper_id = 'successor';
+  const action = await resolve();
+  assert.equal(action?.keeper, 'successor');
+  assert.equal(action.ask, ask);
+  assert.equal(action.ask.author_id, 'keeper');
+  assert.equal(action.review, false);
+  ask.withdrawal = { by: 'theseus' };
+  assert.equal(await resolve(), undefined);
 });

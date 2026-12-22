@@ -66,14 +66,19 @@ def _window(start_ms, end_ms, zone):
     return f"{start:%-I:%M}{suffix}–{end:%-I:%M %p}"
 
 
-def _open_ask(store, db, actor, topic, mid):
+def _open_ask(store, db, actor, topic, wiki_id, mid):
     if not mid:
-        return False
-    row = db.execute("SELECT 1 FROM messages m JOIN ask_cover_links l ON l.ask_id=m.id "
-                     "WHERE m.id=? AND m.topic_id=? AND m.author_id=? AND l.actor_id=? AND l.active=1",
-                     (mid, topic["id"], actor, topic["owner_id"])).fetchone()
+        return None
+    # Only Core's own scheduled receipt for this Wiki can authorize retiring
+    # another keeper's wait. A message id in the schedule alone is insufficient.
+    row = db.execute(
+        "SELECT m.id,m.topic_id,m.seq,m.author_id,m.intent,m.addressees,m.private_to "
+        "FROM messages m JOIN ask_cover_links l ON l.ask_id=m.id AND l.root_id=m.id "
+        "JOIN metadata r ON r.key=? WHERE m.id=? AND m.topic_id=? AND l.actor_id=? AND l.active=1 "
+        "AND json_extract(r.value,'$.scheduled')=1 AND json_extract(r.value,'$.wiki_id')=?",
+        (PREFIX + mid, mid, topic["id"], topic["owner_id"], wiki_id)).fetchone()
     question = row and store._question_value(db, actor, mid)
-    return bool(question and topic["owner_id"] in question["waiting_on"])
+    return row if question and topic["owner_id"] in question["waiting_on"] else None
 
 
 def completion_ask(store, db, actor, topic, wiki, tell, end_ms, counts):
@@ -102,7 +107,8 @@ def completion_ask(store, db, actor, topic, wiki, tell, end_ms, counts):
     question = dict(actor_id=owner, text=body,
                     options=options, default="Looks right", reason=None)
     operation = f"wiki-ran-ask:{wiki_id}:{tell['told_ms']}"
-    if _open_ask(store, db, actor, topic, mid):
+    previous = _open_ask(store, db, actor, topic, wiki_id, mid)
+    if previous and previous["author_id"] == actor:
         _, revision, _ = current_words(db, mid, plain=True)
         result, affected = store._command_message_edit(db, actor, {
             "operation_id": operation, "target": {"message_id": mid}, "args": {"body": body},
@@ -113,6 +119,13 @@ def completion_ask(store, db, actor, topic, wiki, tell, end_ms, counts):
         version, changes = store._wiki_changed(db, topic, wiki_id)
         return version, affected + changes
 
+    retired = []
+    if previous:
+        # The system that issued the scheduled Tell retires only its managed
+        # wait. Neither keeper writes as the other. Publication can still roll
+        # back the withdrawal together with the rest of this run.
+        from .health import HEALTH_ACTOR
+        _, retired = store._record_withdrawal(db, HEALTH_ACTOR, topic, previous)
     snapshot = store._writing(dict(body=body, intent="ask", addressees=[owner],
                                    divergence_reason="A scheduled Wiki run is ready for review.",
                                    ask_wait=dict(root_id=None, cover_revision=0, questions=[question])))
@@ -120,4 +133,4 @@ def completion_ask(store, db, actor, topic, wiki, tell, end_ms, counts):
     wiki_cadence._save(db, wiki_id, state, dict(state, completion_ask_id=result["message_id"]))
     version = result["topic"]["version"]
     store._signal_wiki_record(db, topic, wiki_id, version)
-    return version, affected
+    return version, retired + affected

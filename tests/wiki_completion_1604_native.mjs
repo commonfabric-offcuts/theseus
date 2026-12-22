@@ -11,20 +11,20 @@ const [out, engine] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['app.mjs', 'reader.mjs', 'menu-route.mjs', 'ask-choice-controls.mjs',
-  'wiki-page-frame.mjs', 'wiki-proposed.mjs', ...(before ? [] : ['wiki-completion.mjs'])]);
+  'wiki-page-frame.mjs', 'wiki-proposed.mjs', ...(before ? [] : ['wiki-completion.mjs', 'question-withdrawal.mjs'])]);
 await mkdir(out, { recursive: true });
 const report = { engine, before, cases: [], errors: [] };
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 report.version = browser.version();
-async function exercise(width, look, entry, option, proposed) {
+async function exercise(width, look, entry, option, proposed, handoff = null) {
   const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-completion-fixture']);
   const { control, exit, errors } = fixtureControl(fixture);
-  const sample = { width, look, entry, option, proposed, choices: [] };
+  const sample = { width, look, entry, option, proposed, handoff, choices: [] };
   const phone = width === 390;
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 960 }, hasTouch: phone,
     reducedMotion: 'reduce', colorScheme: look === 'black' ? 'dark' : 'light' });
   page.setDefaultTimeout(9000);
-  const label = [width, look, entry, option.split(' ')[0]].join('-');
+  const label = [width, look, entry, option.split(' ')[0], handoff].filter(Boolean).join('-');
   const press = el => phone ? el.tap() : el.click();
   page.on('pageerror', error => report.errors.push(error.message));
   page.on('request', request => {
@@ -36,7 +36,8 @@ async function exercise(width, look, entry, option, proposed) {
   report.cases.push(sample);
   try {
     const { origin } = await control({ method: 'ready' });
-    const { wiki, ask, keeper } = await control({ method: 'wiki_completion_setup', proposed, before });
+    const { wiki, ask, keeper, retired } = await control({ method: 'wiki_completion_setup', proposed, before, handoff });
+    if (handoff) assert.equal(keeper, 'fixture-reviewing-agent');
     await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     const url = entry === 'outcome' ? '/?workspace=w1' : '/?topic=t1' +
       (entry === 'reader' && ask ? '&message=' + ask : '');
@@ -64,6 +65,14 @@ async function exercise(width, look, entry, option, proposed) {
       assert.match(sample.chip, /Wiki · Harbor routes · 1 page/);
       assert.match(sample.chip, /0 of 1 answered/);
       assert.equal(sample.chip.includes('1 waiting in Proposed'), proposed);
+    }
+    if (retired) {
+      const old = page.locator('#messages .message-card[data-id="' + retired + '"]');
+      const note = old.locator('.question-withdrawn').first();
+      await note.waitFor({ state: 'attached' });
+      sample.withdrawal = await note.textContent();
+      assert.match(sample.withdrawal, /Replaced by the newer run/);
+      assert.equal(await old.locator('.message-ask-choices button[data-option]').count(), 0);
     }
     const buttons = entry === 'reader' ? page.locator('#reader-ask-choices') :
       entry === 'card' ? card.locator('.message-ask-choices') : host;
@@ -114,6 +123,10 @@ async function exercise(width, look, entry, option, proposed) {
 }
 try {
   for (const width of [1440, 390]) {
+    if (!before) {
+      await exercise(width, 'paper', 'card', 'Needs changes', false, 'old');
+      await exercise(width, 'black', 'card', 'Needs changes', false, 'new');
+    }
     await exercise(width, 'paper', 'reader', 'Needs changes', false);
     await exercise(width, 'black', 'card', 'Review proposals', true);
     if (before) break;

@@ -1092,9 +1092,12 @@ export class Reader {
     return true;
   }
 
-  quoteChoiceQuestion(id, text) {
+  quoteChoiceQuestion(id, text, keeper = null) {
     if (this.presentation?.sourceUnavailable || this.presentation?.availabilityUnconfirmed) return;
     if (!this.reply({ kind: 'message', id })) return;
+    // A Wiki may change keepers while its previous Ask is still open.
+    // Offer the current keeper on an empty reply. Preserve saved recipients.
+    if (keeper && !holdsWriting(this.sessions.reply.draft)) this.sessions.reply.offerAddressees([keeper]);
     // Question metadata can use different words from the Ask's message body.
     // Keep those exact words in the anchored reply without claiming a passage
     // that the message never contained.

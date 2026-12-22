@@ -1767,11 +1767,15 @@ the scheduler still records the run time but sends no ready notice.
 
 The schedule remembers the Ask ID. The next scheduled completion revises
 that keeper’s still-open Ask, including the counts, time and choices, in
-one transaction. An answered, withdrawn or closed Ask stays in history
+one transaction. When a new keeper completes the next scheduled run, Core
+withdraws the previous open Ask with the note “Replaced by the newer run”
+and publishes the new keeper’s Ask together. Each Ask keeps its author.
+An answered, withdrawn or closed Ask stays in history
 and the new run gets its own Ask.
 
 **Looks right** is the default and settles the Ask. **Needs changes** opens
-a quoted reply to the keeper. When proposals are pending, **Review proposals**
+a quoted reply to the current keeper, even on the previous keeper’s Ask.
+When proposals are pending, **Review proposals**
 comes first and opens that Wiki’s Proposed view.
 
 Feed and Reader look up a page of receipts by key. The optional `wiki_done`

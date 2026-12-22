@@ -6851,7 +6851,7 @@ async function wikiCompletionFollowUp(topicId, ids, current) {
       const ref = { kind: 'message', id: ask.id };
       const opened = await openSource(ref, $('main'), marks.capture(ask.id), 'reply', null, { land: true, still: current });
       if (opened && registry.isCurrent(opened) && revisionOf(reader.source) === ask.revision &&
-          reader.source.body === ask.body) reader.quoteChoiceQuestion(ask.id, ask.body);
+          reader.source.body === ask.body) reader.quoteChoiceQuestion(ask.id, ask.body, action.keeper);
     };
   } catch (error) {
     if (current()) stayedWhy(error.message || 'Couldn’t open the Wiki.');

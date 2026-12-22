@@ -28,6 +28,7 @@ export async function readCompletion(read, current, topicId, viewer, [id, revisi
   if (!current() || wiki.id !== done.wiki_id || wiki.topic_id !== topicId) return;
   const keeper = wiki.keeper_id ?? (wiki.purpose === 'learns'
     ? (await read('knowledge_wiki_setup', { topic_id: topicId })).research_agent?.id : null);
-  if (!current() || !keeper || keeper !== ask.author_id) return;
-  return { wiki, ask, review: row.answer.option === 'Review proposals' };
+  const review = row.answer.option === 'Review proposals';
+  if (!current() || !keeper || (review && keeper !== ask.author_id)) return;
+  return { wiki, ask, review, keeper };
 }
