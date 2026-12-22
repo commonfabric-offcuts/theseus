@@ -9,7 +9,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [output, engine = 'chromium'] = process.argv.slice(2);
 const before = process.argv.includes('--before'), quick = process.argv.includes('--quick');
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['archive-shelf.mjs', 'archive-controls.mjs', 'stack-feed.mjs', 'pane-keys.mjs', 'archive-shelf.css', 'rails.css']);
+const build = pencilBuild(['archive-shelf.mjs', 'archive-controls.mjs', 'dossier-tag-panel.mjs', 'stack-feed.mjs', 'pane-keys.mjs', 'archive-shelf.css', 'rails.css']);
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
@@ -166,7 +166,35 @@ async function check(origin, { topic_id, ids }, width, look) {
       await verifyRows(first);
       await activate(button(first));
     }
-    await activate(tag('single'));
+    if (first === 'done' && (quick || look === 'paper')) {
+      // A rejected tag page must leave the successful Dock count usable.
+      await page.waitForLoadState('networkidle');
+      const start = reads.length;
+      let failed = false;
+      const failList = async route => {
+        if (route.request().postDataJSON()?.name !== 'dossier_topic_tags') return route.continue();
+        const response = await route.fetch();
+        failed = true;
+        await route.fulfill({ response, json: { ...await response.json(), topic_id: 'another-topic' } });
+      };
+      await page.route('**/api/view', failList);
+      const retry = rail.locator('.tag-switch-more', { hasText: 'Retry' });
+      try {
+        await activate(tag('single'));
+        await retry.waitFor();
+        await badge('done', 1);
+        await button('archived').waitFor({ state: 'hidden' });
+        assert.equal(failed, true);
+        await photo('retry');
+      } finally {
+        await page.unroute('**/api/view', failList);
+      }
+      if (phone) await retry.tap();
+      else await retry.press('Enter');
+      await retry.waitFor({ state: 'hidden' });
+      assert.equal(reads.length, start);
+      result.retried = true;
+    } else await activate(tag('single'));
     await rail.locator('.rail-tag-bar').getByText('1 here', { exact: true }).waitFor();
     await badge(first, 1);
     await button(second).waitFor({ state: 'hidden' });

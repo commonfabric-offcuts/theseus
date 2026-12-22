@@ -2281,25 +2281,13 @@ export class StackFeed {
     if (!this.shelf && !this.list.ownerDocument.getElementById('things')) return null;
     // Brought back from the shelf, the dossier keeps the keys, as the feed's own Bring back does.
     this.shelf ??= new ArchiveShelf({ doc: this.list.ownerDocument, unread: this.unread, nameOf: this.nameOf, afterRead: () => this.press.over(),
-      readTags: this.archiveTopic && this.readNamed && this.tagSwitches ? async (cursor, tag) => {
+      readTags: this.archiveTopic && this.readNamed && this.tagSwitches ? async cursor => {
         const topicId = this.archiveTopic;
         const page = checkedView(await this.readNamed('dossier_topic_tags', {
           topic_id: topicId, ...(cursor === null ? {} : { cursor }),
         }), this.instanceId);
         if (page.topic_id !== topicId) throw Error('Could not confirm the topic’s tags.');
-        confirmTagPage(page, { previous: cursor });
-        // A standalone first page replaces the six tag heads that used to
-        // arrive on the unfiltered archive. Continue after the last shown tag.
-        if (cursor !== null) return page;
-        if (tag) {
-          const selected = page.items.find(row => row.key === tag.key);
-          if (selected || !page.next_cursor)
-            page.selected_count = selected ?? { key: tag.key, count: 0, count_more: false };
-        }
-        if (page.items.length <= 6) return page;
-        const last = page.items[5];
-        return { ...page, items: page.items.slice(0, 6), next_cursor: [last.last_used, last.key],
-          next_count: Math.min(24, page.items.length - 6 + page.next_count) };
+        return confirmTagPage(page, { previous: cursor });
       } : null,
       tagFailed: this.status, tagArchived: this.tagArchived, tagSwitches: this.tagSwitches, filingItem: this.archiveFiling,
       readTrash: this.archiveTopic && this.readNamed ? async cursor => {

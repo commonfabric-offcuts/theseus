@@ -12,7 +12,7 @@ const tags = { items: [tag], next_cursor: null, next_count: 0, total: 1 };
 const entry = (fold, i) => ({ message_id: fold + i, seq: i + 1, order_key: i + 1, aside_revision: 1,
   aside_done: fold === 'done', name: 'Record ' + i, latest: i + 1, count: 1, unread: 1 });
 const page = (items, next_cursor = null, remaining = 0) => ({ items, next_cursor, remaining });
-function fixture({ counts = { archived: 25, done: 1 }, picked = null, store = new Map(), read, tagged = counts } = {}) {
+function fixture({ counts = { archived: 25, done: 1 }, picked = null, store = new Map(), read, tagged = counts, readTags = () => tags, learnCount, readCounts = async () => tagged } = {}) {
   const { list } = renderer799(), doc = list.ownerDocument, requests = [];
   doc.body = doc.createElement('body');
   doc.body.root = true;
@@ -27,10 +27,10 @@ function fixture({ counts = { archived: 25, done: 1 }, picked = null, store = ne
   } };
   const feed = { list, state: {}, archiveTopic: 'survey', instanceId: 'test', arrange() {}, moreChanged() {},
     press: { over: async () => {} }, pending: new Map(), standIns: new Map(),
-    tagSwitches: { picked: () => picked, readCounts: async () => tagged, choose() {} },
+    tagSwitches: { picked: () => picked, readCounts, learnCount, choose() {} },
     readNamed: async (name, args) => {
       const base = { topic_id: 'survey', instance_id: 'test' };
-      if (name === 'dossier_topic_tags') return { ...base, ...tags };
+      if (name === 'dossier_topic_tags') return { ...base, ...await readTags(args.cursor) };
       requests.push({ ...args, view: name });
       const answer = await read(args);
       return { ...base, ...answer, ...(args.name && { key: 'coast', tag_folds: { ...tags, selected_count: tag } }) };
@@ -217,4 +217,74 @@ test('1570 Return activates ' + button + ' after a pointer tag pick even without
   const doc = { activeElement: target, querySelector: () => null };
   const feed = { contains: () => false, querySelectorAll: () => [] };
   assert.equal(returnIntent({ key: 'Enter', target }, doc, feed, undefined, false), null);
+});
+
+test('1570 a selected tag beyond the first page keeps its resource total, then reaches zero without archive reads', async () => {
+  const rows = Array.from({ length: 30 }, (_, i) => ({ ...tag, key: 'other' + i, last_used: 100 - i }));
+  const picked = { ...tag, count: 1 }, cursors = [];
+  let extra = [{ ...tag, count: 3 }];
+  const { shelf, requests } = fixture({ picked, tagged: { archived: 0, done: 0, open: 1 },
+    learnCount: count => Object.assign(picked, count),
+    readTags(cursor) {
+      cursors.push(cursor);
+      return cursor ? { items: [...rows.slice(24), ...extra], next_cursor: null, next_count: 0 }
+        : { items: rows.slice(0, 24), next_cursor: [77, 'other23'], next_count: 6 + extra.length, total: 30 + extra.length };
+    } });
+  await settle();
+  assert.equal(picked.count, 3);
+  assert.equal(shelf.tags.controls.get(tag.key).count.textContent, '3');
+  assert.equal(shelf.tags.rows.length, 6);
+  assert.deepEqual(shelf.tags.cursor, [95, 'other5']);
+  extra = [];
+  shelf.refresh();
+  await settle();
+  assert.equal(picked.count, 0);
+  assert.equal(shelf.tags.controls.get(tag.key).count.textContent, '0');
+  assert.deepEqual(cursors, [undefined, [77, 'other23'], undefined, [77, 'other23']]);
+  assert.deepEqual(requests, []);
+});
+
+for (const part of ['tag list', 'counts']) test('1570 failure reading ' + part + ' keeps the other result and offers Retry', async () => {
+  let failed = true;
+  const { shelf, requests, keys } = fixture({ picked: tag,
+    readTags: () => {
+      if (failed && part === 'tag list') throw Error('Tag list unavailable');
+      return tags;
+    },
+    readCounts: async () => {
+      if (failed && part === 'counts') throw Error('Counts unavailable');
+      return { archived: 1, done: 1 };
+    } });
+  await settle();
+  if (part === 'tag list') assert.equal(shelf.done.count.textContent, '1');
+  else assert.equal(shelf.tags.controls.get(tag.key).count.textContent, '25');
+  assert.equal(shelf.tagPanel.hidden, false);
+  assert.equal(shelf.tags.more.hidden, false);
+  assert.equal(shelf.tags.more.textContent, 'Retry');
+  assert.ok(keys().includes('tags:more'));
+  failed = false;
+  shelf.tags.more.onclick();
+  await settle();
+  assert.equal(shelf.done.toggle.hidden, false);
+  assert.equal(shelf.done.count.textContent, '1');
+  assert.equal(shelf.tags.more.hidden, true);
+  assert.equal(shelf.tags.controls.get(tag.key).count.textContent, '25');
+  assert.deepEqual(requests, []);
+});
+
+test('1570 a late failure cannot offer retry for another tag or change its counts', async () => {
+  let reject;
+  const delayed = new Promise((_, fail) => { reject = fail; });
+  let first = true;
+  const { shelf, choose } = fixture({ picked: tag, readTags: () => first ? delayed : tags,
+    readCounts: async picked => ({ archived: 2, done: picked.key === tag.key ? 1 : 2 }) });
+  await settle();
+  assert.equal(shelf.done.count.textContent, '1');
+  first = false;
+  choose({ ...tag, key: 'second' });
+  await settle();
+  reject(Error('Old page'));
+  await settle();
+  assert.equal(shelf.done.count.textContent, '2');
+  assert.equal(shelf.tags.more.hidden, true);
 });

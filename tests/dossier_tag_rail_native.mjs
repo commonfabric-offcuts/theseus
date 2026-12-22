@@ -58,7 +58,7 @@ try {
       page.on('request', request => {
         if (new URL(request.url()).pathname !== '/api/view') return;
         const read = request.postDataJSON();
-        if (['dossier_archive', 'dossier_topic_tags', 'dossier_tagged'].includes(read?.name) ||
+        if (['dossier_archive', 'dossier_archive_by_tag', 'dossier_topic_tags', 'dossier_tagged'].includes(read?.name) ||
             read?.name === 'topic_messages' && read.args.dossier_id) requests.push(read);
       });
       await page.goto(origin + '/?topic=' + topic);
@@ -103,9 +103,12 @@ try {
         assert.equal(await first.getAttribute('aria-pressed'), 'true');
         await openSelectionMenu();
         // A press outside a menu dismisses it and consumes that click.
-        await page.keyboard.press('Escape');
+        await activate(second);
         await menu.waitFor({ state: 'hidden' });
         assert.equal(await dossier.getAttribute('aria-selected'), 'true');
+        assert.equal(await selectedDossiers.count(), 2);
+        assert.equal(await first.getAttribute('aria-pressed'), 'true');
+        assert.equal(await second.getAttribute('aria-pressed'), 'false');
       }
       await activate(second);
       assert.equal(await rail.getAttribute('aria-multiselectable'), null);
@@ -166,6 +169,24 @@ try {
       await switches.first().waitFor();
       assert.equal(await selected.count(), 0);
       assert.equal(await bar.isHidden(), true);
+      // Seed batch 01 is beyond the first Core page. Its last assignment
+      // disappears while both archive folds are closed.
+      if (label === '390-dark') {
+        const seed = tagsPanel.locator('[data-tag-key="seed batch 01"]');
+        await activate(more);
+        await switches.nth(29).waitFor();
+        await activate(more);
+        await activate(seed);
+        await bar.getByText('1 here', { exact: true }).waitFor();
+        await rail.locator('[data-open-dossier="' + roots[1] + '"]').waitFor();
+        await act('stack.tag', roots[1], { name: 'Seed batch 01', applied: false });
+        await bar.getByText('0 here', { exact: true }).waitFor();
+        assert.equal(await seed.locator('.tag-switch-count').textContent(), '0');
+        assert.equal(await seed.getAttribute('aria-pressed'), 'true');
+        assert.equal(requests.some(row => row.name.startsWith('dossier_archive')), false);
+        await page.screenshot({ path: join(output, label + '-empty-tag.png'), animations: 'disabled' });
+        report.emptyTag = true;
+      }
       assert.deepEqual(errors, []);
       report.cases.push({ label, switches: 6, moreRetainsFocus: true, resetOnReload: true });
       console.log('PASS', label);

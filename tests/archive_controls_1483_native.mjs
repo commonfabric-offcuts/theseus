@@ -147,23 +147,8 @@ async function check(browser, origin, width, look, scheme, n) {
     assert.equal(await trash.locator('.ol-footer-count').textContent(), '');
     await expanded(false, false);
     assert.equal(await head.locator('.shelf-topics-done-toggle').isVisible(), false);
-    if (!n) {
-      await trash.waitFor();
-      assert.equal(await archive.isVisible(), false);
-      assert.equal(await archive.locator('.ol-footer-count').textContent(), '');
-      await press(trash);
-      await bin.getByText('Trash is empty.').waitFor();
-      assert.equal(await trash.locator('.ol-footer-count').textContent(), '');
-      await expanded(false, true);
-      await reload();
-      await ready();
-      await bin.getByText('Trash is empty.').waitFor();
-      await expanded(false, true);
-      result.passed = true;
-      return;
-    }
     const size = phone ? 44 : 30;
-    for (const control of [archive, trash]) {
+    for (const control of n ? [archive, trash] : [trash]) {
       const button = await measure(control);
       assert.ok(button.width >= size && button.height >= size, JSON.stringify(button));
       assert.equal(button.glyph, phone ? 20 : 17);
@@ -171,6 +156,31 @@ async function check(browser, origin, width, look, scheme, n) {
     }
     if (phone) assert.ok(await rail.evaluate(el => getComputedStyle(el).minHeight === getComputedStyle(el).maxHeight));
     await position();
+    if (!n) {
+      await trash.waitFor();
+      assert.equal(await archive.isVisible(), false);
+      assert.equal(await archive.locator('.ol-footer-count').textContent(), '');
+      result.trash = await measure(trash);
+      await press(trash);
+      await bin.getByText('Trash is empty.').waitFor();
+      assert.equal(await trash.locator('.ol-footer-count').textContent(), '');
+      await expanded(false, true);
+      await position();
+      await press(trash);
+      await expanded(false, false);
+      await position();
+      await press(trash);
+      await expanded(false, true);
+      await position();
+      await settle();
+      assert.equal(trashReads.length, 1);
+      await reload();
+      await ready();
+      await bin.getByText('Trash is empty.').waitFor();
+      await expanded(false, true);
+      result.passed = true;
+      return;
+    }
     result.rest = await measure(archive);
     if (n === 7) await shot('folded');
     if (!phone) {

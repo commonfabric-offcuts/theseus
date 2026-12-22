@@ -217,6 +217,7 @@ export class ArchiveShelf {
     this.undoFocus = null;
     this.summaryDirty = false;
     this.summaryRequest = null;
+    if (this.tags) this.tags.retry = null;
     this.tagCounts = null;
     this.archiveReady = !this.read;
     for (const fold of this.folds) resetPage(fold);
@@ -382,22 +383,36 @@ export class ArchiveShelf {
   async readSummary() {
     const request = this.summaryRequest = Symbol(), tag = this.pickedTag;
     this.summaryDirty = false;
-    try {
-      const [page, counts] = await Promise.all([this.tags.read(null, tag), tag && this.readTagCounts(tag)]);
+    const current = () => !this.gone && this.summaryRequest === request && !this.summaryDirty;
+    const receive = async (read, apply) => {
+      const value = await read();
       await this.afterRead();
-      if (this.gone || this.summaryRequest !== request || this.summaryDirty) return;
-      const split = this.split;
-      this.tagCounts = counts;
-      if (split !== this.split) for (const fold of this.folds) resetPage(fold);
-      this.learnTags(page);
-    } catch (error) {
-      if (!this.gone && this.summaryRequest === request && !this.summaryDirty) this.tags.failed(error);
-    } finally {
-      if (!this.gone && this.summaryRequest === request) {
-        this.summaryRequest = null;
+      if (current()) apply(value);
+    };
+    // The selected total can require later tag pages. Apply the Dock counts
+    // as soon as they arrive, even if the tag list is slow or fails.
+    const results = await Promise.allSettled([
+      receive(() => this.tags.summary(tag, current), page => this.learnTags(page)),
+      tag && receive(() => this.readTagCounts(tag), counts => {
+        const split = this.split;
+        this.tagCounts = counts;
+        if (split !== this.split) for (const fold of this.folds) resetPage(fold);
         this.paint(this.given, this.suppress, true);
-      }
+      }),
+    ]);
+    if (this.gone || this.summaryRequest !== request) return;
+    this.summaryRequest = null;
+    if (!this.summaryDirty) {
+      const failure = results.find(result => result.status === 'rejected');
+      this.tags.retry = failure ? () => {
+        if (this.summaryRequest) return;
+        this.summaryDirty = true;
+        this.scheduleReads();
+      } : null;
+      if (failure) this.tags.failed(failure.reason);
+      this.tags.paint();
     }
+    this.paint(this.given, this.suppress, true);
   }
   learnTags(page) {
     this.tags?.learn(page);
