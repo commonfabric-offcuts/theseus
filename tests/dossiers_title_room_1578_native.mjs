@@ -123,16 +123,20 @@ async function check(browser, width, look, spacing) {
       const badge = item(waiting).parentElement.querySelector('[data-signal=waiting]');
       const title = item(waiting).querySelector('.open-dossier-title');
       const mark = item(fresh).querySelector('.open-dossier-mark');
-      // Measure real glyphs on this fixture. The number that fits depends on the typeface.
-      const range = document.createRange();
-      range.setStart(title.firstChild, 0);
+      // A Range can report clipped bounds in WebKit. Measure the fixture's
+      // prefix and ellipsis outside layout, inheriting the actual title font.
       const room = title.getBoundingClientRect().width;
-      let capacity = 0;
-      while (capacity < title.textContent.length) {
-        range.setEnd(title.firstChild, capacity + 1);
-        if (range.getBoundingClientRect().width > room) break;
-        capacity++;
+      const text = title.textContent;
+      const copy = document.createElement('span');
+      copy.style.cssText = 'position:fixed;visibility:hidden;width:max-content;white-space:pre';
+      title.append(copy);
+      let capacity = text.length;
+      while (capacity > 0) {
+        copy.textContent = text.slice(0, capacity) + (capacity < text.length ? '…' : '');
+        if (copy.getBoundingClientRect().width <= room) break;
+        capacity--;
       }
+      copy.remove();
       const probe = document.createElement('span');
       probe.style.cssText = 'position:absolute;background:var(--highlight);color:var(--row-current)';
       shelf.append(probe);
@@ -167,6 +171,7 @@ async function check(browser, width, look, spacing) {
       assert.equal(rest.mark, before ? 'flex' : 'none');
       assert.ok(before ? rest.room < 190 : rest.room >= 207, String(rest.room));
       assert.ok(rest.clipped);
+      assert.ok(before ? rest.capacity < 30 : rest.capacity >= 31, String(rest.capacity));
       if (!before) {
         assert.deepEqual(rest.pip.slice(0, 3), ['""', '4px', '8px']);
         assert.notEqual(rest.pip[3], 'rgba(0, 0, 0, 0)');
