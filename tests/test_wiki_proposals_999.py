@@ -212,6 +212,66 @@ class WikiProposalsCase(ReaderCase):
         self.rejected(self.store.view("outsider", "knowledge_proposed", {"wiki_id": "wiki-main"}), "FORBIDDEN")
         self.rejected(self.record([(fact, 1)], actor="agent-a"), "FORBIDDEN")
 
+    def test_author_can_withdraw_pending_offers_without_recording(self):
+        page = self.wiki_page("Travel", 0)
+        self.sql("UPDATE knowledge_wikis SET approve_first=1 WHERE id='wiki-main'")
+        placed = {"page_id": page, "field": "Address", "section": "About"}
+        for index, placement in enumerate([placed, None, self.named_page("Other travel")]):
+            with self.subTest(placement=placement):
+                fact = self.committed(self.propose(placement=placement))["fact_id"]
+                self.assertEqual(self.queue()["count"], 1)
+
+                def retire(revision, op=None):
+                    return self.command("knowledge.retire", {}, {"fact_id": fact}, {"fact_revision": revision},
+                                        actor="agent-a", op=op)
+
+                before = self.sql("SELECT max(seq) FROM changes")[0][0]
+                op = f"withdraw-{index}"
+                first = retire(1, op)
+                self.assertEqual(self.committed(first), {"fact_id": fact, "fact_revision": 2, "changed": True})
+                self.assertEqual(retire(1, op), first)
+                self.rejected(retire(1), "REVISION_CONFLICT")
+                self.assertFalse(self.committed(retire(2))["changed"])
+                queue = self.queue()
+                self.assertEqual((queue["count"], queue["new_page_count"], queue["groups"]), (0, 0, []))
+                self.assertEqual(self.sql("SELECT state,revision FROM knowledge_facts WHERE id=?", (fact,)),
+                                 [("retired", 2)])
+                detail = _json({"before": {"state": "proposed"}, "after": {"state": "retired"}})
+                self.assertEqual(self.sql("SELECT actor_id,target_revision,detail FROM knowledge_history "
+                                          "WHERE target_id=? AND act='retired'", (fact,)),
+                                 [("agent-a", 2, detail)])
+                self.assertEqual(self.sql("SELECT scope_id FROM changes WHERE seq>? AND resource_kind='topic_knowledge'",
+                                          (before,)), [("t1",)])
+        self.assertEqual(self.sql("SELECT id,state FROM knowledge_pages"), [(page, "current")])
+
+    def test_withdrawal_checks_revision_and_author_and_keeps_decisions_person_only(self):
+        fact = self.committed(self.propose())["fact_id"]
+        target = {"fact_id": fact}
+        expected = {"fact_revision": 1}
+        for actor in ("agent-b", "owner", "outsider"):
+            self.rejected(self.command("knowledge.retire", {}, target, expected, actor=actor), "FORBIDDEN")
+        self.rejected(self.command("knowledge.retire", {}, target, {"fact_revision": 2}, actor="agent-b"),
+                      "REVISION_CONFLICT")
+        self.rejected(self.record([(fact, 1)], actor="agent-a"), "FORBIDDEN")
+        self.rejected(self.command("knowledge.dismiss_proposed", {"reason": "Duplicate"},
+                                   dict(target, wiki_id="wiki-main"), expected, actor="agent-a"), "FORBIDDEN")
+        self.assertEqual(self.queue()["count"], 1)
+        self.committed(self.command("knowledge.dismiss_proposed", {"reason": "Duplicate"},
+                                    dict(target, wiki_id="wiki-main"), expected))
+        self.rejected(self.command("knowledge.retire", {}, target, {"fact_revision": 2}, actor="agent-a"), "FACT_STATE")
+
+    def test_recording_first_protects_the_offer_from_withdrawal(self):
+        page = self.wiki_page("Travel", 0)
+        self.sql("UPDATE knowledge_wikis SET approve_first=1 WHERE id='wiki-main'")
+        placement = {"page_id": page, "field": "Address", "section": "About"}
+        fact = self.committed(self.propose(placement=placement))["fact_id"]
+        self.committed(self.record([(fact, 1)]))
+        for revision, error in ((1, "REVISION_CONFLICT"), (2, "FORBIDDEN")):
+            self.rejected(self.command("knowledge.retire", {}, {"fact_id": fact}, {"fact_revision": revision},
+                                       actor="agent-a"), error)
+        self.assertEqual(self.sql("SELECT state,revision,about FROM knowledge_facts WHERE id=?", (fact,)),
+                         [("current", 2, page)])
+
     def test_proposed_labels_supply_the_page_and_readable_dossier(self):
         before = self.committed(self.propose(placement=self.named_page("Birds")))["fact_id"]
         page, = self.committed(self.record([(before, 1)]))["created_page_ids"]
