@@ -124,6 +124,7 @@ from .wiki_records import WikiRecords
 from .wiki_recording import command_actor as wiki_recording_actor
 from .wiki_suggestions import WikiSuggestions
 from .wiki_frame import WikiFrameViews
+from .wiki_build import WikiBuild
 from .wiki_views import WikiViews
 from .wiki_pictures import WikiPictures
 from .wiki_dossiers import WikiDossiers
@@ -287,7 +288,7 @@ from .team import Team
 
 
 class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgents, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Unfollow, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, TopicPins, ImageStars, TopicPulse, OutcomePulse, Covers, CoverTrial, DossierWakes, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, TopicPins, ImageStars, TopicPulse, OutcomePulse, Covers, CoverTrial, DossierWakes, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews, WikiBuild):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):

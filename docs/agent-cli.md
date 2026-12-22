@@ -360,6 +360,46 @@ for permissions, late results and history.
 
 ## Wiki pages
 
+### Build a Wiki from JSON
+
+Use `aim-next wiki build WIKI FILE|- [--operation ID]` on a Wiki that allows
+direct recording. Supply one UTF-8 JSON object in a file or on standard input.
+
+```json
+{
+  "source": "m-example",
+  "pages": [{
+    "name": "Travel", "kind": "Guide", "description": "Train connections",
+    "sections": [{
+      "name": "Departures",
+      "view": {"kind": "table", "rows": "records", "columns": ["Platform"]},
+      "facts": [{"subject": "Westbound", "words": "Leaves from platform 4.",
+                 "field": "Platform", "value": "4", "one": true, "date": "2027-06-11T08:10"}],
+      "tasks": [{"subject": "Tickets", "words": "Collect the tickets.", "date": "2027-06-10"}]
+    }],
+    "notes": "Bring the booking reference."
+  }]
+}
+```
+
+Give the source message ID and up to 12 pages. Each page needs a name.
+The default kind is `Guide`. Each section needs a name and may supply a
+[view](knowledge.md#build-a-wiki-in-one-transaction), facts and tasks. Give
+each fact or task a subject and words. The field defaults to `Note`. Facts
+also accept `kind` (including `question`) and `unchecked`. Tasks accept
+`owner` (actor ID) and `from` (name). Either can override `source` or give
+`date` as a day or local wall time without a zone, or `date_ms` instead.
+
+The command sets views before adding rows and prints a line per page,
+then current Wiki totals. A repeat keeps matching views, Descriptions and
+Notes. It keeps facts by page, section, field, subject and words, and tasks
+by page, section and subject. To correct existing entries, use the individual
+editing commands. Unknown keys identify their path. Above 12 pages, 300 facts
+and tasks combined, or 256 KiB, split the file by page. A refused build leaves
+the Wiki unchanged.
+
+### Record individual changes
+
 Check **Ask before recording** with `aim-next wiki show WIKI`.
 For `Recording: the keeper records directly`, use `know add` and `fact place`
 for sourced facts, including those the owner stated or requested. Cite their

@@ -96,6 +96,11 @@ Check **Ask before recording** with `aim-next wiki show WIKI`.
    `aim-next know questions WIKI --question QUESTION`. If it asks first, ask the
    person to save the starting questions. Core tells another named keeper
    to start once those questions are on Home.
+   For several pages on a direct-recording Wiki, use
+   [`aim-next wiki build WIKI FILE|-`](agent-cli.md#build-a-wiki-from-json).
+   One JSON file records pages, views, sourced facts, tasks and Notes together.
+   Check the per-page results and whole-Wiki totals. Repeating the same file
+   keeps matching entries.
 2. Check `aim-next wiki contents WIKI` for an existing page. If the Wiki
    allows direct recording, create any missing page with
    `aim-next page new --wiki WIKI --name NAME --kind KIND` and verify it in

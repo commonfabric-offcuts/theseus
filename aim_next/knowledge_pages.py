@@ -425,7 +425,7 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
         ).fetchone()
         return dict(row) if row else None
 
-    def _command_knowledge_page_description_set(self, db, actor, envelope):
+    def _command_knowledge_page_description_set(self, db, actor, envelope, *, sources=None):
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"wiki_id", "page_id"} or set(args) != {"fact_id", "words"}:
             raise Refusal("INVALID_ARGUMENT", "Name a Wiki page and the line to save")
@@ -447,7 +447,7 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
                 envelope, target={"fact_id": fact_id}, args={},
             ))
             return dict(result, description=None, changed=True), affected
-        fact_args = {"kind": "fact", "subject": page["name"], "words": words, "sources": []}
+        fact_args = {"kind": "fact", "subject": page["name"], "words": words, "sources": sources or []}
         if current:
             saved, affected = self._command_knowledge_supersede(db, actor, dict(
                 envelope, target={"fact_id": fact_id}, args=fact_args,

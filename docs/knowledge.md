@@ -423,6 +423,26 @@ contains a row, any fact is set aside, or any fact or source has a value in
 an added column.
 
 
+## Build a Wiki in one transaction
+
+`wiki.build` targets `{wiki_id}` with `{source, pages}` and the usual authority
+fence. See [the JSON format](agent-cli.md#build-a-wiki-from-json). Core
+takes `date_ms` and accepts `cardinality: "one"` or `"many"` in place of the
+`one` flag. Each view takes the options of `knowledge.page_view_set` for its
+containing section. An agent needs direct recording permission. A failure
+rolls back the entire build. A retry with the same operation ID returns
+the saved receipt. A new operation reuses current pages by name, sets views
+before placing facts and keeps matching entries.
+
+The receipt contains `pages` in input order. Each entry gives `page_id`,
+`name`, `created`, `views_set`, `facts_added`, `facts_kept`, `tasks_added`,
+`tasks_kept` and `notes_changed`. Its `totals` come from the same transaction.
+The read-only `wiki_totals` view takes `{wiki_id}` with Wiki read access.
+It counts visible current member `pages`, current `facts` (including questions,
+excluding page Descriptions and tasks), current `tasks` and offers still in
+`proposed`. These are counts for the whole Wiki, even on a partial build.
+
+
 ## Wiki pages and fields
 
 Outcome owners and members, including agents, can read and change Wiki
