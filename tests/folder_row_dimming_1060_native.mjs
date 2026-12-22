@@ -77,11 +77,16 @@ try {
     return answer.result.value;
   };
   const alt = (page, modifiers = ['Alt']) => button(page).locator('.ol-folder-title').click({ modifiers });
-  const select = (page, preset) => change(page, () => page.locator(`.rail-dim [data-dim-set="${preset}"]`).click());
+  const select = async (page, preset) => {
+    await page.locator('#settings-open').click();
+    await page.locator('#settings-dialog [data-section="Side rail"]').click();
+    await change(page, () => page.locator(`.rail-dim [data-dim-set="${preset}"]`).click());
+    await page.locator('#settings-dialog .settings-close:visible').click();
+  };
   const page = await open(a);
   const parent = button(page);
   const marks = parent.locator('.ol-folder-marks');
-  await parent.locator('.unread-count').waitFor();
+  await parent.locator(controlOnly ? '.unread-count' : '.rail-pip[data-lands]').waitFor();
   assert.equal(await parent.getAttribute('aria-expanded'), 'false');
   const snapshot = await view();
   if (controlOnly) {
@@ -101,10 +106,10 @@ try {
     assert.equal(await visibility(), 'visible');
     const normalInk = await ink();
     await page.mouse.move(800, 100);
-    assert.equal(await visibility(), 'visible');
+    assert.equal(await visibility(), 'hidden');
     assert.notEqual(await ink(), normalInk);
     await page.screenshot({ path: `${output}/folded-folder-dimmed.png`, animations: 'disabled' });
-    report.cases.push({ gesture: 'Option on folded folder', folder: 'folded', unreadBadgeVisibleWhenDimmed: true, brightOnHover: true });
+    report.cases.push({ gesture: 'Option on folded folder', folder: 'folded', unreadPipHiddenWhenDimmed: true, brightOnHover: true });
 
     const other = await open(b);
     await saved(other);

@@ -168,7 +168,7 @@ async function verify(page, facts, width, run) {
   await activate(options.first());
   assert.equal(await field.inputValue(), 'Long title ');
   assert.match(await destination.textContent(), new RegExp(long));
-  assert.equal(await destination.getAttribute('title'), null);
+  assert.equal(await destination.getAttribute('title'), 'Isolated wiring › ' + long);
   run.widths = await sheet.evaluate(dialog => {
     const chip = dialog.querySelector('#inline-post-destination').getBoundingClientRect();
     const send = dialog.querySelector('#inline-send').getBoundingClientRect();

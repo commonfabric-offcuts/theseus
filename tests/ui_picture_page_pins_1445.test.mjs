@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { attachmentActions, configureAttachmentMenus } from '../web/attachment-open.mjs';
 import * as pinModule from '../web/topic-pins.mjs';
 import { notebookMenuItems } from '../web/notebook-page.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -24,7 +25,8 @@ async function fixture(t, records = [picture(), page]) {
   const reads = [], writes = [], opened = [];
   const pins = new pinModule.TopicPins({ host, topicId: topic_id, bootstrap: { instance_id: 'test' },
     current: () => true, run: job => job(), openPage: (...args) => opened.push(args),
-    openPicture: (...args) => opened.push(args), focusFeed: () => opened.push('feed'),
+    openPicture: (...args) => opened.push(args), openFile: (...args) => opened.push(args),
+    openTopic: (...args) => opened.push(args), focusFeed: () => opened.push('feed'),
     read: async (name, args) => {
       reads.push([name, args]);
       if (name === 'memory_current') return { instance_id: 'test', title: page.title, body: 'At the pier\nMeet at nine.',
@@ -305,4 +307,67 @@ test('the pin menu offers only distinct destinations after a move and on a Noteb
   assert.deepEqual(await actions(rows()[2]), ['Open in topic', 'Copy link', 'Unpin']);
   assert.deepEqual(opened, [['page', page.id], ['picture', destination.id, 'map'],
     ['topic', destination.id, 'plan'], ['topic', destination.id, 'former']]);
+});
+
+const filePin = (id, bytes) => ({
+  ...picture('reply', id), kind: 'file', title: id + '.pdf', size_bytes: bytes,
+  attachment: { id, name: id + '.pdf', content_type: 'application/pdf', size_bytes: bytes, sha256: id },
+});
+
+test('1582 file pins on one message open distinct attachments directly and unpin independently', async t => {
+  const west = filePin('west', 4096), east = filePin('east', 167936);
+  const f = await fixture(t, [west, east, picture('reply', 'map')]);
+  const [a, b, photo] = f.rows();
+  assert.equal(f.pins.pictureItems({ ...west, topic_id })[0].label, 'Unpin');
+  assert.notEqual(f.pins.foldKey(west), f.pins.foldKey(east));
+  for (const row of [a, b]) {
+    assert.equal(row.button.getAttribute('aria-expanded'), null);
+    assert.equal(row.panel, undefined);
+    await row.button.onclick();
+  }
+  assert.equal(a.button.getAttribute('aria-label'), 'west.pdf, PDF · 4 KB');
+  assert.equal(b.caption.textContent, 'PDF · 164 KB');
+  assert.deepEqual(f.opened.map(([pin]) => pin.attachment.id), ['west', 'east']);
+  assert.ok(f.opened.every(([, , current]) => current()));
+  assert.equal(f.reads.length, 1);
+  await a.host.querySelector('.topic-pin-remove').onclick();
+  assert.deepEqual(f.writes, [[{ topic_id, message_id: 'reply', attachment_id: 'west' }, { kind: 'file', pinned: false }]]);
+  assert.deepEqual(f.rows(), [b, photo]);
+  assert.deepEqual(f.opened.map(([, , current]) => current()), [false, true]);
+  f.records[0] = { kind: 'file', id: east.id, attachment_id: 'east', moved: true, destination: null };
+  await f.pins.refresh();
+  assert.equal(b.button.getAttribute('aria-label'), 'Moved');
+  assert.doesNotMatch(b.button.text, /east|PDF|KB/);
+  assert.equal(f.opened[1][2](), false);
+  await b.button.onclick();
+  assert.equal(f.opened.length, 2);
+  const destination = { id: 'pier', title: 'Pier' };
+  f.records[0] = { ...f.records[0], destination };
+  await f.pins.refresh();
+  await b.button.onclick();
+  assert.deepEqual(f.opened[2], [destination, east.id, b.button]);
+  await expectRefresh(f.pins, () => f.pins.changed({ resource_kind: 'dossier_move', resource_id: 'pier' }));
+});
+
+test('1582 message menus pin only current message files and keep inline image actions distinct', async t => {
+  const west = filePin('west', 4096);
+  const { pins, writes } = await fixture(t, [west, picture('reply', 'map')]);
+  configureAttachmentMenus(null, item => pins.pictureItems(item));
+  t.after(() => configureAttachmentMenus(null, null));
+  const options = { topicId: topic_id, source: west.source_ref, attachment: west.attachment };
+  const menu = extras => attachmentActions({ ...options, ...extras }).pinItems?.() ?? [];
+  assert.deepEqual(menu({ source: { kind: 'memory', id: 'reply' } }), []);
+  assert.deepEqual(menu({ topicId: 'other' }), []);
+  assert.deepEqual(menu({ attachment: { ...west.attachment, removal: {} } }), []);
+  assert.equal(menu({ inline: true, attachment: { id: 'map' } })[0].key, 'pin-picture');
+  const [add] = menu({ attachment: { id: 'notes', content_type: 'text/plain' } });
+  assert.equal(add.label, 'Pin to top');
+  await add.act();
+  const [remove] = menu({});
+  assert.equal(remove.label, 'Unpin');
+  await remove.act();
+  assert.deepEqual(writes, [
+    [{ topic_id, message_id: 'reply', attachment_id: 'notes' }, { kind: 'file', pinned: true }],
+    [{ topic_id, message_id: 'reply', attachment_id: 'west' }, { kind: 'file', pinned: false }],
+  ]);
 });
