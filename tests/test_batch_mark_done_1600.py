@@ -55,6 +55,31 @@ class BatchDoneCase(StackCase):
             self.assertNotIn("aside_done", self.acts(root))
         self.assertEqual(self.acts(done)["aside_done"], original)
 
+    def test_undo_restores_delegated_archive_after_new_activity(self):
+        root, other = self.post(), self.post()
+        request = self.post("Archive " + root, actor="owner", addressees=["agent-a"], intent="tell")
+        before = self.committed(self.command("stack.archive_for", {"request_id": request},
+                                              {"message_id": root, "reader_id": "owner"},
+                                              {"request_revision": 1}, actor="agent-a"))
+
+        def position():
+            row, = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})["items"]
+            return row["stack_position"]
+
+        same = self.mark(self.targets(root, other))
+        self.committed(same)
+        self.assertEqual(position()["archived_by"], "agent-a")
+        self.committed(self.undo(same))
+        self.post("New activity", reply_to=root, addressees=["owner"], intent="tell")
+        later = self.mark(self.targets(root, other))
+        self.committed(later)
+        self.assertNotIn("archived_by", position())
+        self.committed(self.undo(later))
+        restored = position()
+        self.assertEqual(restored["through"], before["through"])
+        self.assertEqual(restored["archived_by"], "agent-a")
+        self.assertNotIn("aside_done", restored)
+
     def test_requires_positive_boundary_and_literal_true_only_for_aside(self):
         root = self.post()
         targets = self.targets(root)

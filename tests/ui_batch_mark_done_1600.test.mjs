@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { commandAction } from '../web/command-checks.mjs';
 import { DossierSetMenu } from '../web/dossier-set-menu.mjs';
 
 function fixture({ unchanged = [], incomplete = false } = {}) {
@@ -81,4 +82,11 @@ test('an incomplete completion receipt retries the same operation before making 
   assert.equal(calls[0].operation_id, calls[1].operation_id);
   assert.equal(undo.length, 1);
   assert.ok(undo[0].ready());
+});
+
+test('a lost response identifies Mark done separately from Archive', () => {
+  const action = args => commandAction({ kind: 'stack.batch', args: { act: 'stack.aside', ...args } });
+  assert.equal(action({ done: true }), 'marking dossiers done');
+  assert.equal(action({}), 'archiving dossiers');
+  assert.equal(action({ notices_only: true }), 'archiving notices');
 });
