@@ -29,6 +29,7 @@ try {
         try {
           let page = await context.newPage();
           page.setDefaultTimeout(10_000);
+          await page.clock.install();
           const errors = [];
           page.on('pageerror', error => errors.push(error.message));
           const topic = `dossier-card-fold-${id}`;
@@ -77,6 +78,15 @@ try {
             await failedRead;
             await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
             assert.equal(await card(message).getAttribute('data-whole'), null, `${id}: the end still shows its excerpt`);
+            assert.equal(await showAll(message).isVisible(), false, id);
+            for (const delay of [2000, 8000, 30000]) {
+              const retry = page.waitForEvent('requestfailed', request =>
+                sourceOfEnd(request) && request.headers()['x-aim-read-class'] === 'background');
+              await page.clock.fastForward(delay + 100);
+              await retry;
+              await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            }
+            await card(message).getByRole('button', { name: 'Retry', exact: true }).waitFor();
             await showAll(message).waitFor();
             if (fromMenu) await menu(message);
             const foregroundRead = page.waitForRequest(request =>
@@ -92,7 +102,7 @@ try {
           assert.equal(pending.endpoint, 'true', id);
           assert.equal(pending.previewMax, 'none', `${id}: the end has no excerpt height cap`);
           await option.waitFor();
-          await showAll(first).waitFor();
+          assert.equal(await showAll(first).isVisible(), false, id);
           await page.keyboard.press('Escape');
           await retryEnd(first, true);
 
@@ -199,7 +209,11 @@ try {
           assert.equal(await cue.count(), 0, id);
           assert.equal(await card(middle).locator(':scope > .message-header-chevron').count(), 1, id);
           await folded.click({ button: 'right' });
-          await page.locator('.message-menu-list [data-menu-label="Unfold"]').click();
+          // The current message-only menu opens the Reader. The folded
+          // row itself owns the gesture to unfold in place.
+          await page.locator('.message-menu-list [data-menu-key="open-reader"]').waitFor();
+          await page.keyboard.press('Escape');
+          await (phone ? folded.tap() : folded.click());
           await byline.waitFor();
           await card(middle).focus();
           await page.keyboard.press('x');
@@ -248,7 +262,7 @@ try {
           assert.deepEqual(errors, [], id);
           observations.push({ id, pending, formerEnd, shown, longBylineClear: true, resize: true,
             endForegroundRetry: true, replySourceWhole: true, middleExpanded: true,
-            reducedMotion: true, headerFold: true, menuFold: true, keyboardFold: true });
+            reducedMotion: true, headerFold: true, foldedMenu: true, rowUnfold: true, keyboardFold: true });
           console.log(id, 'passed');
         } finally {
           for (const release of releases.values()) release();

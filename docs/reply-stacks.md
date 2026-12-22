@@ -1215,9 +1215,17 @@ view. A former latest card returns to its usual reading height unless it
 still qualifies for the full view.
 
 The bar over a lit message shows Reply as its glyph, named Reply (Return).
-The bottom reaction row has Show all when the card cuts the message off,
-including an end card while it still shows an excerpt. Show all opens the
-whole message in place, as ⋯'s Show full message does. On desktop, Pop out
+While the page reads a long end card, its excerpt fades at the cut. After
+two seconds it says “Loading the rest…”. A busy or offline read retries in
+the background after 2, 8 and 30 seconds, only while the same revision is
+visible. Reconnecting resets that sequence. Lighting or focusing the waiting
+card can read it in the foreground. After the last miss, “Couldn't load the
+rest · Retry” offers a foreground read. A refusal such as lost permission
+gets no automatic retry.
+
+The bottom reaction row has Show all when the card cuts the message off.
+An end card offers it when automatic reading has stopped. Show all opens
+the whole message in place, as ⋯'s Show full message does. On desktop, Pop out
 shares the pill with Show all when both are available. The pill comes before
 the round Reply button in the tab order. Use Fold or Unfold in ⋯, the
 message's header or folded row, or the keyboard. A starred message stays open.

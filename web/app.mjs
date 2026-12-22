@@ -12374,7 +12374,7 @@ async function initialize() {
     // visible button so closing it restores focus to the same place.
     more: (item, anchor) => menu.bylineTools(menu.lit) ? openTopicDossierMenu(item, anchor) : openMessageMore(item, anchor),
     copy: copyMessage,
-    expand: (card, item) => cardScroll.expand(card, item),
+    expand: (card, item, intent) => cardScroll.expand(card, item, undefined, { intent }),
     // The reaction row's Show all uses the same whole-message action as ⋯.
     clipped: (card, item) => Boolean(cardScroll?.clipped(card, item)),
     showFull: (card, item) => run(() => cardScroll.showFull(card, item)) });

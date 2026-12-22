@@ -214,6 +214,12 @@ export class MessageMenu {
         return;
       }
       const entry = this.entryOf(event.target);
+      // Reaching for Retry or Show all must not start a read that
+      // replaces the control before the click lands.
+      if (entry && cardIn(entry).dataset.endRead && event.target.closest?.('.dossier-end-status, [data-card-tool]')) {
+        if (entry !== this.lit) this.light(entry, false);
+        return;
+      }
       if (entry && entry !== this.lit) this.light(entry);
       else if (!entry && !this.ownsControls(event.target)) this.light(null);
       // The keys follow the pointer too (item 387): what it moved onto takes the keyboard's place, as a click gives it (claim).
@@ -248,7 +254,7 @@ export class MessageMenu {
     // Ask choices, body links, and agent names act on their first tap.
     // Other non-control parts of a card still light it before opening it.
     const cardClick = event => {
-      if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji')) return;
+      if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji, .dossier-end-status')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
       if (event.target.closest?.('.message-changes-toggle, .message-edit-history-button, .designed-card-toggle')) return;
@@ -261,7 +267,7 @@ export class MessageMenu {
         // Touch releases can flush a repaint before the native click.
         const edit = event.detail && this.pillPress?.pill === control
           ? this.pillPress.edit : control.hasAttribute('data-edit-pill');
-        this.light(entry);
+        this.light(entry, false);
         if (control.getAttribute('aria-disabled') !== 'true')
           this.act(control.dataset.cardTool ?? control.dataset.react ?? (edit ? 'edit-pill' : 'reply'), entry);
         return;
@@ -321,7 +327,8 @@ export class MessageMenu {
       const reverse = reverseTab;
       reverseTab = null;
       if (focusedDossier(host, event.target)) this.light(null);
-      else if (entry && entry !== this.lit) this.light(entry);
+      else if (entry && entry !== this.lit) this.light(entry, !event.target.closest?.('.dossier-end-status, [data-card-tool]'));
+      else if (entry && event.target === cardIn(entry) && event.target.dataset.endRead) this.paintBar(true);
       // Safari may focus the page itself when a clicked stack unfolds. That
       // is not a move to another control and must keep the selected message.
       else if (!entry && !pageItself(event.target, doc) && !this.ownsControls(event.target)) this.light(null);
@@ -448,7 +455,7 @@ export class MessageMenu {
     // gets it back once its full message shows again, as a message a dossier
     // folds and unfolds does (barless). A lit message
     // its stack folds away loses its light, and its bar with it (place).
-    const redrawTools = ['data-dossier-end', 'data-whole', 'data-full', 'data-floating-entry', 'data-folded', 'hidden'];
+    const redrawTools = ['data-dossier-end', 'data-end-read', 'data-whole', 'data-full', 'data-floating-entry', 'data-folded', 'hidden'];
     const refresh = new doc.defaultView.MutationObserver(changes => {
       for (const change of changes) {
         if (!redrawTools.includes(change.attributeName) ||
@@ -560,7 +567,7 @@ export class MessageMenu {
   // ends a drag selecting words leaves it, so the words stay selected.
   claim(target, selectDossier = true) {
     const at = target?.nodeType === 1 ? target : target?.parentElement, focused = this.doc.activeElement;
-    if (!at || at.closest('.message-edit-in-card, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply, [data-card-tool]') ||
+    if (!at || at.closest('.message-edit-in-card, .dossier-end-status, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply, [data-card-tool]') ||
         writing(at) || writing(focused) || focused?.isContentEditable || this.doc.getSelection?.()?.isCollapsed === false) return;
     const tab = selectDossier && this.host.contains(at) && !at.closest('.only-new')
       ? at.closest('.stack-head:not(.stack-tab-details)') : null;
@@ -583,7 +590,7 @@ export class MessageMenu {
     if (event.buttons || open || this.host.closest('[inert]') || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
     this.claim(event.target, false);
   }
-  light(entry) {
+  light(entry, intent = true) {
     if (preparedDossierOf(entry)) entry = null;
     // With no lit card there is nothing to place. In particular a late wakes
     // notice can resize the page during WebKit's first rail layout in Agents.
@@ -604,9 +611,13 @@ export class MessageMenu {
     if (!entry) { this.bar.hidden = true; return; }
     this.host.dataset.lastMessage = entry.dataset.id;
     entry.classList.add('lit'); cardIn(entry).classList.add('lit');
-    this.paintBar();
+    this.paintBar(intent);
   }
-  paintBar() {
+  expandPreview(card, item, intent) {
+    if (intent && card.dataset.endRead && item.preview && !card.hidden) this.expand(card, item, true);
+    else if (item.preview && !card.hidden) this.expand(card, item);
+  }
+  paintBar(intent = false) {
     if (preparedDossierOf(this.lit)) { this.light(null); return; }
     const item = this.lit && this.item(this.lit.dataset.id);
     const barless = !item || this.barless();
@@ -616,7 +627,7 @@ export class MessageMenu {
       // corner group replaces the floating bar.
       if (!barless) {
         const card = cardIn(this.lit);
-        if (item.preview && !card.hidden) this.expand(card, item);
+        this.expandPreview(card, item, intent);
         this.paintCardTools(card, this.cardToolState(card, item));
       }
       if (this.lit && this.doc.activeElement === this.buttons.full) this.claim(this.lit);
@@ -640,7 +651,7 @@ export class MessageMenu {
       else this.bar.hidden = true;
       return;
     }
-    if (item.preview && !card.hidden) this.expand(card, item);
+    this.expandPreview(card, item, intent);
     const tools = this.cardToolState(card, item);
     this.paintCardTools(card, tools);
     if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, Boolean(this.editChoice?.(item, card)));
@@ -894,7 +905,8 @@ export class MessageMenu {
     button.removeAttribute('title');
   }
   cardToolState(card, item) {
-    const full = !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
+    const waiting = card.dataset.endRead && card.dataset.endRead !== 'failed';
+    const full = !waiting && !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
     return { full, pop: this.canPopOut?.(item) === true };
   }
   paintCardTools(card, { full, pop }) {
