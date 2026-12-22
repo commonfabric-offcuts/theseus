@@ -35,6 +35,19 @@ try {
         try {
           await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
           const reader = surface === 'reader';
+          // Reader can receive a source decorated with Feed subjects. Only
+          // the receipt belongs above its selectable message body.
+          const mixed = reader && id === second && look === 'paper';
+          let decorated = false;
+          if (mixed) await page.route('**/api/view', async route => {
+            const { name, args } = route.request().postDataJSON();
+            if (name !== 'source' || (args.source_ref ?? args).id !== id) return route.continue();
+            const response = await route.fetch();
+            const source = await response.json();
+            source.subjects = [{ kind: 'fact', title: 'Pier' }, { kind: 'file', title: 'Map' }];
+            decorated = true;
+            await route.fulfill({ response, json: source });
+          });
           await page.goto(origin + '/?topic=t1' + (reader ? '&message=' + id : ''));
           const host = page.locator(reader ? '#reader[open]' : `#messages .message-card[data-id="${id}"]`);
           await host.waitFor();
@@ -46,6 +59,7 @@ try {
           const label = 'Wiki · Harbor routes · ' + counts;
           const check = { surface, label };
           sample.checks.push(check);
+          if (mixed) { check.mixed = decorated; assert.ok(decorated); }
           if (before) {
             assert.equal(await button.count(), 0);
             check.absent = true;

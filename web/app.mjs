@@ -3853,10 +3853,10 @@ function wikiDoneChip(receipt) {
   return button;
 }
 
-function paintDataSubjectLinks(card, item, before) {
+function paintDataSubjectLinks(card, item, { inReader = false } = {}) {
   const visible = item && !item.withheld && !item.removal && !item.withdrawal;
   const receipt = visible && item.wiki_done;
-  const subjects = visible && Array.isArray(item.subjects)
+  const subjects = visible && !inReader && Array.isArray(item.subjects)
     ? item.subjects.filter(subject => subject.kind === 'fact' || subject.kind === 'file') : [];
   let strip = dataSubjectStrips.get(card);
   if (!subjects.length && !receipt) {
@@ -3867,7 +3867,7 @@ function paintDataSubjectLinks(card, item, before) {
   if (strip?.dataset.subjects === key) return;
   if (!strip) {
     strip = node('div', undefined, 'message-data-subjects');
-    (before ?? card.querySelector(':scope > .message-preview'))?.before(strip);
+    (inReader ? card : card.querySelector(':scope > .message-preview'))?.before(strip);
     dataSubjectStrips.set(card, strip);
   }
   strip.dataset.subjects = key;
@@ -11876,7 +11876,7 @@ async function initialize() {
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
-    paintReceipt: (body, source) => paintDataSubjectLinks(body, source, body),
+    paintReceipt: (body, source) => paintDataSubjectLinks(body, source, { inReader: true }),
     paintDesign: (host, source) => paintReaderDesign(host, source),
     readDesign: (host, source, presentation) => readReaderDesign(host, source, presentation),
     paintPendingDesign: source => confirmedReaderDesignItems.get(source)?.paint?.(),

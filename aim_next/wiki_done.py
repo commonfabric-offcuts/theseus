@@ -17,14 +17,13 @@ def count(store, db, actor, wiki_id):
     writer = delegation.writer_for(actor)
     if writer is not None:
         store._workspace(db, writer, wiki["workspace_id"])
-    counts = _totals(db, actor, wiki)
+    counts = _totals(db, actor, wiki, writer=writer)
     if not counts["pages"]:
         raise Refusal("WIKI_EMPTY", "This Wiki has no pages yet, so it can't be called done. Nothing was sent.")
     return dict(wiki_id=wiki["id"], name=wiki["name"], **counts)
 
 
-def record(db, message_id, receipt):
-    sent_ms = db.execute("SELECT sent_ms FROM messages WHERE id=?", (message_id,)).fetchone()[0]
+def record(db, message_id, sent_ms, receipt):
     db.execute("INSERT INTO metadata(key,value) VALUES (?,?)",
                (PREFIX + message_id, _json(dict(receipt, at_ms=sent_ms))))
 

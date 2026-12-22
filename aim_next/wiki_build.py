@@ -18,7 +18,7 @@ from .wiki_recording import require_page_recording, require_wiki_recording
 # Start with readable membership, including the origin check on linked pages.
 # Page Descriptions are counted separately from section facts.
 COUNTS = """
-WITH pages AS (SELECT p.id,p.workspace_id,p.topic_id,p.name """ + MEMBERSHIP + """)
+WITH pages AS (SELECT p.id,p.workspace_id,p.topic_id,p.name """ + MEMBERSHIP + """{writer_access})
 SELECT (SELECT count(*) FROM pages),
        count(*) FILTER (WHERE f.kind<>'task' AND NOT (""" + PAGE_DESCRIPTION + """)),
        count(*) FILTER (WHERE f.kind='task')
@@ -33,14 +33,17 @@ CROSS JOIN knowledge_facts f ON f.id=link.fact_id
 WHERE link.target_kind='wiki' AND link.target_id=:wiki AND link.rel='proposed_for'
   AND f.workspace_id=:workspace AND f.state='proposed' AND (f.about IS NULL OR EXISTS (
     SELECT 1 FROM knowledge_pages p JOIN workspaces w ON w.id=p.workspace_id
-    WHERE p.id=f.about AND """ + RECALL_READABLE + """))
+    WHERE p.id=f.about AND """ + RECALL_READABLE + """{writer_access}))
 """
 
 
-def _totals(db, actor, wiki):
-    params = {"wiki": wiki["id"], "actor": actor, "workspace": wiki["workspace_id"]}
-    pages, facts, tasks = db.execute(COUNTS, params).fetchone()
-    proposed = db.execute(PROPOSED, params).fetchone()[0]
+def _totals(db, actor, wiki, *, writer=None):
+    # A delegated completion may count only origins readable by both
+    # participants. Unplaced proposals belong to the already checked Wiki.
+    access = "" if writer is None else " AND " + RECALL_READABLE.replace(":actor", ":writer")
+    params = {"wiki": wiki["id"], "actor": actor, "workspace": wiki["workspace_id"], "writer": writer}
+    pages, facts, tasks = db.execute(COUNTS.format(writer_access=access), params).fetchone()
+    proposed = db.execute(PROPOSED.format(writer_access=access), params).fetchone()[0]
     return dict(pages=pages, facts=facts, tasks=tasks, proposed=proposed)
 
 

@@ -155,6 +155,46 @@ class WikiDoneCase(AgentVerbCase):
         mid = self.committed(self.store.command("agent-a", request))["message_id"]
         self.assertEqual(self.views(mid)[0]["wiki_done"]["pages"], 1)
 
+    @patch.object(delegation, "ENABLED", True)
+    def test_delegated_receipt_counts_only_shared_links_and_proposals(self):
+        self.committed(self.command("workspace.delegation_set", {"writer_id": "agent-a", "present": True},
+                                    {"workspace_id": "w1"}))
+        target = {"wiki_id": self.wiki, "topic_id": "t1"}
+        offer = dict(words="Schedule", why="Travel", source=dict(kind="message", ref=self.opening["id"]))
+        # Each origin is private to one side of the delegation.
+        for n, owner, team in ((2, "owner", ["agent-b"]), (3, "other-reader", ["agent-a", "agent-b"])):
+            workspace, topic = f"w{n}", f"t{n}"
+            self.committed(self.command("workspace.create", dict(id=workspace, title="Private", team=team),
+                                        actor=owner))
+            self.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES (?,?,'Private',?,1)",
+                     (topic, workspace, owner))
+            wiki = self.committed(self.command("wiki.create", dict(name="Maps", purpose="keeps"),
+                                               {"topic_id": topic}, actor=owner))["wiki_id"]
+            section = dict(name="Routes", facts=[dict(subject="Stop", words="Pier")],
+                           tasks=[dict(subject="Book", words="Ferry")])
+            spec = dict(source="m-example", pages=[dict(name=topic, sections=[section])])
+            page = self.committed(self.command("wiki.build", spec, {"wiki_id": wiki},
+                                               actor="agent-b"))["pages"][0]["page_id"]
+            self.sql("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,?)",
+                     (self.wiki, page, n))
+            self.committed(self.command("knowledge.propose", dict(offer, subject=topic), target, actor="agent-b"))
+            # Model a proposal about a linked page. New placements normally stay in the Wiki's outcome.
+            self.sql("UPDATE knowledge_facts SET about=? WHERE subject=? AND state='proposed'", (page, topic))
+        for actor in ("owner", "agent-a"):
+            totals = self.store.view(actor, "wiki_totals", {"wiki_id": self.wiki})
+            self.assertEqual([totals[k] for k in ("pages", "facts", "tasks", "proposed")], [1, 1, 1, 1])
+
+        request = self.envelope("message.post", {"topic_id": "t1"}, dict(body="Ready", wiki_done=self.wiki))
+        request.update(for_actor="owner", for_workspace="w1")
+        self.rejected(self.store.command("agent-a", request), "WIKI_EMPTY")
+        self.assertEqual(self.receipts(), [])
+        self.populate()
+        self.committed(self.command("knowledge.propose", dict(offer, subject="Shared"), target, actor="agent-b"))
+        request["operation_id"] = "after-shared-page"
+        mid = self.committed(self.store.command("agent-a", request))["message_id"]
+        for item in self.views(mid):
+            self.assertEqual([item["wiki_done"][k] for k in ("pages", "facts", "tasks", "proposed")], [1, 1, 1, 1])
+
     def test_page_and_reader_each_use_one_indexed_lookup(self):
         self.populate()
         ids = [self.committed(self.post(self.wiki))["message_id"] for _ in range(6)]

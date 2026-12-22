@@ -511,11 +511,9 @@ class Conversation:
         deferred_reopened = [] if blocks is not None else None
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot,
                                          mail=delivery is not None, label_key=dossier_exchanges.label_key(exchange),
-                                         cover_check=args.get("cover_check"),
+                                         cover_check=args.get("cover_check"), wiki_receipt=receipt,
                                          deferred_superseded_blocks=deferred_superseded,
                                          deferred_reopened_topics=deferred_reopened)
-        if receipt is not None:
-            wiki_done.record(db, result["message_id"], receipt)
         if delivery is not None:
             mail_delivery.record(db, result["message_id"], delivery)
         if exchange is not None:
@@ -697,7 +695,8 @@ class Conversation:
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
-                 message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False):
+                 message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False,
+                 wiki_receipt=None):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -906,6 +905,8 @@ class Conversation:
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        if wiki_receipt is not None:
+            wiki_done.record(db, message_id, sent_ms, wiki_receipt)
         if keep_watch:
             db.execute("UPDATE health_watches SET closed=0 WHERE source_id=? AND agent_id=?", (parent["id"], actor))
         if dossier is not None:
