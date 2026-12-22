@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AskChoices } from '../web/ask-choice-controls.mjs';
-import { coverPills, coverSheet } from '../web/dossier-cover.mjs';
+import { copyOfCover, coverPills, coverSheet } from '../web/dossier-cover.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const ask = { text: 'Which trail?', ask_id: 'ask', actor_id: 'reader', revision: 1 };
@@ -53,4 +53,33 @@ test('1609 active timers mute the retained row, explain the wait to each reader 
   assert.equal(awake.querySelector('.cover-wait-snoozed'), null);
   assert.equal(awake.querySelector('.ask-snooze-line'), null);
   assert.ok(pills([choice]).querySelector('.pill-waits'));
+});
+
+test('1609 Deep dive and copied text keep the right status for another reader through snooze and wake', () => {
+  for (const question of [choice, ask, { ...ask, go_ahead: true }]) {
+    const { sheet } = fixture(), viewer = { viewer: 'other' };
+    const initial = sheet(question, viewer);
+    const source = initial.querySelector('.topic-state').href;
+    assert.match(source, /message=ask/);
+    const asleep = sheet({ ...question, snoozed: [timer] }, viewer, initial);
+    const row = asleep.querySelector('.cover-wait'), label = row.querySelector('.topic-state');
+    assert.equal(label.textContent, 'Snoozed by Drew');
+    assert.equal(label.href, source);
+    assert.notEqual(label.dataset.state, 'waiting');
+    assert.equal(label.querySelector('svg').getAttribute('data-glyph'), 'clock');
+    assert.ok(row.classList.contains('cover-wait-snoozed'));
+    assert.match(row.text, /Which trail\?/);
+    assert.match(row.text, /Drew snoozed this until Tue 4:40 PM · not waiting on them until then/);
+    assert.doesNotMatch(row.text, /Waits on|Waiting for an answer/);
+    assert.match(copyOfCover(asleep)(), /Snoozed by Drew: Which trail\?/);
+    const awake = sheet(question, viewer, asleep);
+    const restored = awake.querySelector('.cover-wait');
+    assert.equal(restored.querySelector('.topic-state').textContent, 'Waits on Drew');
+    assert.equal(restored.querySelector('.topic-state').href, source);
+    assert.equal(restored.querySelector('.topic-state').dataset.state, 'waiting');
+    assert.equal(restored.querySelector('.topic-state').querySelector('svg'), null);
+    assert.ok(!restored.classList.contains('cover-wait-snoozed'));
+    assert.equal(restored.querySelector('.ask-snooze-line'), null);
+    assert.match(copyOfCover(awake)(), /Waits on Drew: Which trail\?/);
+  }
 });

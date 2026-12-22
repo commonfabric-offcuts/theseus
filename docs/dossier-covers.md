@@ -209,7 +209,9 @@ The reader's open questions follow, oldest first. On an Ask addressed to you,
 **Snooze** follows the reply or answer controls. The question's **⋯** menu offers
 **Snooze…** before Pin or Unpin, or **Wake now** while snoozed. The question
 stays in place with a muted timestamp and leaves the waiting count until it
-wakes. Collapsed pills stay compact.
+wakes. In Deep dive, other readers see **Snoozed by** and the recipient’s
+name beside a clock. The question dims until it wakes. The copied cover uses
+the same status. Collapsed pills stay compact.
 
 Each question shows the author and
 time, the question, and its answers. **Reply…** opens the same composer as

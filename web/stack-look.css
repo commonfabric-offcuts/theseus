@@ -1932,6 +1932,8 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-reader-waits .cover-wait-snoozed{
   border-inline-start-color:var(--line);background:var(--soft);color:var(--muted)
 }
+.cover-line.cover-wait-snoozed{color:var(--muted)}
+.cover-wait-snoozed>.topic-state>.glyph{margin-inline-end:.25rem;vertical-align:-.15em}
 .cover-wait-snoozed .ask-snooze-line{margin-block:0}
 .cover-reader-waits .cover-wait-receipt{
   border-inline-start-color:var(--accent);background:color-mix(in srgb,var(--accent) 4%,transparent);

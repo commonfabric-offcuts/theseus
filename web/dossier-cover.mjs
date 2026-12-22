@@ -272,12 +272,18 @@ function metWaitPill(doc, context, wait, count = 1) {
   return pill;
 }
 
+function waitStatus(wait, name) {
+  return wait.snoozed?.length ? `Snoozed by ${name}` : `Waits on ${name}`;
+}
+
 function waitsLabel(doc, owner, wait, context) {
   if (wait.met === true) return metWaitPill(doc, context, wait);
   const mine = owner === context.viewer;
-  const words = mine ? 'Waits on you' : `Waits on ${context.nameOf(owner)}`;
+  const words = waitStatus(wait, whom(owner, context));
   const label = context.readOnly ? element(doc, 'span', '', words) : waitLink(doc, words, wait, context);
-  label.className = mine ? 'topic-state mine asks-you' : 'topic-state';
+  label.className = mine && !wait.snoozed?.length ? 'topic-state mine asks-you' : 'topic-state';
+  if (wait.snoozed?.length) label.prepend(glyph('clock', doc, 13));
+  else label.dataset.state = 'waiting';
   return label;
 }
 
@@ -458,7 +464,7 @@ function coverCopyWords(cover, context) {
     for (const { label, text } of writtenSections(cover)) parts.push(`${label}\n${text}`);
   }
   for (const wait of cover.waiting ?? []) {
-    const label = wait.met === true ? 'Met' : `Waits on ${context.nameOf(wait.actor_id ?? cover.owner)}`;
+    const label = wait.met === true ? 'Met' : waitStatus(wait, context.nameOf(wait.actor_id ?? cover.owner));
     parts.push(`${label}: ${wait.text}${wait.default == null ? '' : ` (default: ${wait.default})`}`);
   }
   if (!structured) parts.push(delivery);
@@ -1240,7 +1246,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.append(markSourceDecoration(cue));
     }
     if (openAnswer && reason) row.append(element(doc, 'span', 'cover-note cover-open-answer-reason', reason));
-    else if ((!choices && (wait.default != null || !destination && !inBlock)) ||
+    else if ((!choices && (wait.default != null || !destination && !inBlock && !wait.snoozed?.length)) ||
         (choices && wait.ask_id && wait.default != null && !wait.options.includes(wait.default))) {
       const { options: waitOptions, reason: waitReason, ...plainWait } = wait;
       const detailWait = choices ? plainWait : destination && !waitOptions?.length ? { ...plainWait, reason: waitReason } : wait;
