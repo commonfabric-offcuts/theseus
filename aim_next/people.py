@@ -232,14 +232,18 @@ def _shared_topics(db, actor, ids):
         "ORDER BY places.latest DESC", {"actor": actor, "ids": _json(ids), "people": PEOPLE_WORKSPACE}).fetchall()
 
 
-def _shared_wikis(db, topic_ids):
-    scope = (" FROM json_each(?) wanted CROSS JOIN knowledge_wikis wiki INDEXED BY knowledge_wiki_topic "
-             "ON wiki.topic_id=wanted.value WHERE wiki.state='current'")
-    params = (_json(topic_ids),)
+def _shared_wikis(db, actor, topic_ids):
+    from .knowledge import RECALL_READABLE
+
+    # Topic participation alone does not grant access to the outcome's Wikis.
+    scope = (" FROM json_each(:topics) wanted CROSS JOIN knowledge_wikis wiki INDEXED BY knowledge_wiki_topic "
+             "ON wiki.topic_id=wanted.value CROSS JOIN workspaces w ON w.id=wiki.workspace_id "
+             "WHERE wiki.state='current' AND " + RECALL_READABLE)
+    params = {"actor": actor, "topics": _json(topic_ids), "limit": PERSON_ROWS}
     total = db.execute("SELECT count(*)" + scope, params).fetchone()[0]
     rows = db.execute("SELECT wiki.id,wiki.topic_id,wiki.workspace_id,"
                       " substr(CAST(wiki.name AS BLOB),1,1025) AS name" + scope
-                      + " ORDER BY wiki.topic_id,wiki.id LIMIT ?", (*params, PERSON_ROWS))
+                      + " ORDER BY wiki.topic_id,wiki.id LIMIT :limit", params)
     return total, [dict(row, name=_prefix(row["name"])[0]) for row in rows]
 
 
@@ -386,10 +390,13 @@ class People:
                 result["question"] = question
             return result
 
-        page = _bounded_page(answer, rows, PERSON_ROWS, item, "seq")
-        if page["next_cursor"] is None:
-            page["next_cursor"] = continuation
-        return page
+        def append_scan_boundary(page):
+            if page["next_cursor"] is None:
+                page["next_cursor"] = continuation
+            return page
+
+        return _bounded_page(answer, rows, PERSON_ROWS, item, "seq",
+                             pack=append_scan_boundary if continuation is not None else None)
 
     def _view_person_shared(self, db, actor, args):
         from .rail_counts import RailCounts
@@ -403,7 +410,7 @@ class People:
                     for row in topics}
         counts = RailCounts(self, db, actor, topics=topic_ids[:PERSON_ROWS]) if topics else None
         names = _visible_names(db, {row["creator_id"] for row in topics[:PERSON_ROWS]})
-        wiki_count, wikis = _shared_wikis(db, topic_ids)
+        wiki_count, wikis = _shared_wikis(db, actor, topic_ids)
         dossiers, dossier_count = self._person_dossiers(db, actor, author_window[:AUTHOR_PAGE])
 
         def topic_item(row):

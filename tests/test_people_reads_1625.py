@@ -133,6 +133,73 @@ class PeopleReadsCase(ReaderCase):
         self.rejected(self.store.view("owner", "person", {"person_id": "other-reader", "part": "activity",
                                                           "cursor": True}), "INVALID_ARGUMENT")
 
+    def test_full_author_window_counts_the_continuation_in_its_byte_budget(self):
+        dm = self.dm()
+        public_seqs = range(100450, 100500)
+
+        def message_id(seq):
+            return f"m-{seq:032d}"
+
+        insert = ("INSERT INTO messages(seq,id,topic_id,author_id,body,attachments,quotes,addressees,"
+                  "operation_id,sent_ms) VALUES (?,?,?,'other-reader',?,'[]','[]','[]',?,1)")
+        with closing(sqlite3.connect(str(self.path))) as db, db:
+            db.execute("UPDATE topics SET title=? WHERE id='t1'", ("T" * 1000,))
+            db.execute("UPDATE workspaces SET title=? WHERE id='w1'", ("W" * 1000,))
+            last = public_seqs[-1]
+            db.execute(insert, (last, message_id(last), "t1", "A" * 100, message_id(last)))
+
+        sample = self.read("person", part="activity")
+        remaining = public_seqs[:-1]
+        base_size = self.json_size(sample) + len(remaining) * (self.json_size(sample["items"][0]) + 1)
+        # Each ASCII letter adds one byte to the excerpt and one to the dossier title.
+        cap = LIMITS["summary_utf8_bytes"]
+        extra, remainder = divmod((cap - base_size) // 2, len(remaining))
+        with closing(sqlite3.connect(str(self.path))) as db, db:
+            db.executemany(insert, [(seq, message_id(seq), "t1", "A" * (100 + extra + (i < remainder)), message_id(seq))
+                                    for i, seq in enumerate(remaining)])
+        full = self.read("person", part="activity")
+        self.assertEqual(len(full["items"]), 50)
+        self.assertIsNone(full["next_cursor"])
+        self.assertIn(self.json_size(full), (cap, cap - 1))
+        with closing(sqlite3.connect(str(self.path))) as db, db:
+            db.executemany(insert, [(seq, message_id(seq), dm, "Private fixture", message_id(seq))
+                                    for seq in range(100000, 100450)])
+            db.execute(insert, (99999, message_id(99999), "t1", "Older public fixture", message_id(99999)))
+
+        first = self.read("person", part="activity")
+        self.assertLessEqual(self.json_size(first), cap)
+        self.assertEqual([row["seq"] for row in first["items"]], list(reversed(public_seqs[1:])))
+        self.assertEqual(first["next_cursor"], 100451)
+        second = self.read("person", part="activity", cursor=first["next_cursor"])
+        self.assertEqual([row["seq"] for row in second["items"]], [100450, 99999])
+        self.assertIsNone(second["next_cursor"])
+
+    def test_shared_wikis_require_outcome_access_even_when_the_topic_is_shared(self):
+        self.note("Working together", author="owner")
+        self.note("A second contribution")
+        wiki = self.committed(self.command("wiki.create", {"name": "Project notebook", "purpose": "keeps"},
+                                           {"topic_id": "t1"}))["wiki_id"]
+
+        def shared():
+            return self.read("person_shared", reader="other-reader", person="owner")
+
+        direct = self.store.view("other-reader", "knowledge_wikis", {"topic_id": "t1"})
+        self.rejected(direct, "FORBIDDEN")
+        restricted = shared()
+        self.assertEqual([row["id"] for row in restricted["topics"]], ["t1"])
+        self.assertEqual((restricted["wikis"], restricted["totals"]["wikis"]), ([], 0))
+        self.assertNotIn(wiki, json.dumps(restricted))
+
+        owned = self.read("person_shared")
+        self.assertEqual([row["id"] for row in owned["wikis"]], [wiki])
+        self.assertEqual(owned["totals"]["wikis"], 1)
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+        member = shared()
+        self.assertEqual([row["id"] for row in member["wikis"]], [wiki])
+        self.assertEqual(member["totals"]["wikis"], 1)
+
     def test_shared_topic_counts_dossiers_and_caps_use_only_visible_writing(self):
         root = self.note("A shared dossier")
         self.note("I have a response", author="owner", reply_to=root)

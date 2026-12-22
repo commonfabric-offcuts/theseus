@@ -60,8 +60,9 @@ Each topic includes `id`, `title`, `workspace_id`, `workspace_title`,
 `unread`, `addressed`, `needs_you`, `wait_counts` and its original
 creator as `keeper` (`{id, name}` or null). Outcomes include `id` and
 `title`. Current wikis include `id`, `name`, `topic_id` and
-`workspace_id`. Recent dossiers where both wrote are drawn from their
-latest 500 messages each. Each dossier includes `id`, `title`, `topic_id`,
+`workspace_id` and require outcome access. Recent dossiers where both wrote
+are drawn from their latest 500 messages each. Each dossier includes `id`,
+`title`, `topic_id`,
 `topic_title`, `workspace_id`, `workspace_title` and `sent_ms` for their
 latest visible contribution. Shared places exclude the reserved People
 outcome. Each list is capped at 50 and the response stays within the summary
