@@ -232,11 +232,22 @@ function bucketFor(doc, host) {
   return bucket;
 }
 
-// Only the layer receiving the menu gives up its visible Undo offers.
-// Removing a row can promote a queued one, which goes through show below.
+// A docked reader can host its own menu and tray, but it shares the
+// page's layer. Only a modal dialog separates it from surrounding notices.
+function toastLayer(doc, host) {
+  if (host === doc.body || !doc.defaultView?.HTMLDialogElement) return host;
+  return host.closest('dialog:modal') ?? doc.body;
+}
+
 export function dismissMenuUndos(doc, host) {
-  const bucket = trays.get(doc)?.get(host);
-  if (bucket) for (const entry of [...bucket.shown]) entry.menuOpened();
+  const page = trays.get(doc);
+  if (!page) return;
+  const layer = toastLayer(doc, host);
+  for (const [owner, bucket] of page) {
+    if (toastLayer(doc, owner) !== layer) continue;
+    // Removing a row can promote a queued one, which goes through show below.
+    for (const entry of [...bucket.shown]) entry.menuOpened();
+  }
 }
 
 export function activeToastScope(doc) {
@@ -258,7 +269,13 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
   for (const [event, run] of listeners) notice.addEventListener(event, run);
 
   const dismissible = () => undo && !persistent && notice.dataset.tone !== 'trouble';
-  const menuOpen = () => host.querySelector?.(':scope > .message-menu-list');
+  function menuOpen() {
+    const layer = toastLayer(doc, host);
+    for (const menu of layer.querySelectorAll?.('.message-menu-list') ?? []) {
+      if (toastLayer(doc, menu.closest('dialog[open]') ?? doc.body) === layer) return true;
+    }
+    return false;
+  }
   const entry = {
     topLayer,
     menuOpened() {

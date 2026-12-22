@@ -463,3 +463,30 @@ test('a failed restore can still offer Retry after its pending view was retired'
     assert.equal(node.isConnected, true);
   } finally { toast.dismiss(); menu.close(false); }
 });
+
+test('menus inside non-modal readers share the page layer for shown and late Undo', async () => {
+  const { doc, win, anchor } = page();
+  doc.defaultView = { HTMLDialogElement: class {} };
+  const reader = doc.createElement('dialog');
+  reader.setAttribute('open', '');
+  doc.body.append(reader);
+  reader.append(anchor);
+  const closest = reader.closest.bind(reader);
+  reader.closest = selector => selector === 'dialog:modal' ? null : closest(selector);
+  const offer = (host = doc.body) => {
+    const node = doc.createElement('div');
+    mountToast(doc, node, { host, undo: true });
+    return node;
+  };
+  const pinned = offer(), local = offer(reader);
+  const menu = openMessageMenu({ anchor, doc, win, items: choices });
+  try {
+    assert.equal(menu.root.parent, reader);
+    assert.equal(pinned.isConnected, false);
+    assert.equal(local.isConnected, false);
+    const late = offer();
+    await Promise.resolve();
+    assert.equal(late.isConnected, false);
+  } finally { menu.close(false); }
+  assert.equal(offer().isConnected, true);
+});
