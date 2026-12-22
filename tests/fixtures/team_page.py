@@ -341,6 +341,30 @@ def main():
                               ask_wait={"root_id": None, "cover_revision": 0, "questions": [
                                   {"actor_id": "owner", "text": words, "options": ["Yes", "Later"],
                                    "default": "Later", "reason": None}]})
+            if "--topic-agent-tiles" in sys.argv:
+                case.sql("UPDATE topics SET title='Workshop coordination' WHERE id='t1'")
+                workspace = {"workspace_id": "w1"}
+                version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                case.committed(case.command("workspace.member_set", {"actor_id": "visitor-person", "present": True},
+                                            workspace, {"workspace_revision": version}))
+                members = [row for row in case.team().values() if row.get("seat_state") != "ended"]
+                for index in range(12 - len(members)):
+                    actor = f"tile-agent-{index:02d}"
+                    name = "Coordination" * 25 if index == 0 else f"Tile Agent {index:02d}"
+                    case.member(actor, name)
+                case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                            {"topic_id": "t1"}))
+                team = case.store.view("owner", "workspace_team", {**workspace, "directory_count": True})
+                elsewhere = team["directory_agents"] - sum(row["kind"] != "person" and row.get("seat_state") != "ended" for row in team["items"]) - 1
+                for index in range(21 - elsewhere):
+                    case.sql("INSERT INTO actors(id,kind,name) VALUES (?,'agent',?)",
+                             (f"tile-extra-{index:02d}", f"Other agent {index:02d}"))
+                case.topic("tiles-full", "Everyone is here", actor="owner")
+                for actor, row in case.team().items():
+                    if actor not in ("owner", "agent-a") and row.get("seat_state") != "ended":
+                        case.committed(case.command("participation.set", {"actor_id": actor, "present": True},
+                                                    {"topic_id": "tiles-full"}))
+                case.committed(case.command("workspace.create", {"id": "tiles-one", "title": "One-person team"}))
             if "--long-card-copy" in sys.argv:
                 case.prepare_long_card_copy()
         if "--host-attention" in sys.argv:

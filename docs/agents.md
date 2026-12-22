@@ -523,8 +523,18 @@ and roster together. Adding or removing an agent offers Undo for five
 seconds using the same action. New agent… opens the existing creation
 card and adds the created agent to the outcome team and this topic.
 
-Once an empty topic has agents who work here, **Write the first message…**
-opens the regular pencil sheet with those agents named. The sheet uses the
+The Agents tab in an ordinary topic shows people and agents together on the
+same shelf. In this topic lists current participants. The outcome's Team
+group lists members who can be added. Other agents opens the remaining
+directory agents in place. Press a participant to open their person menu or
+reach their agent card. The balloon opens the addressed pencil sheet.
+Membership changes use the topic's existing add and remove operations and
+Undo. The person who invited an outside agent can remove that agent from
+their tile and undo the removal. The roster follows the same motion as the
+Knowledge shelf.
+
+Once an empty topic has agents who can receive its messages, **Write the first
+message…** opens the regular pencil sheet with those agents named. The sheet uses the
 topic’s saved new-message draft, including writing and recipient choices from
 the previous inline field. Closing the sheet keeps the draft on Agents.
 A confirmed send opens Feed with the new dossier in view and current in

@@ -467,7 +467,7 @@
 /* The pencil rests inside the feed. Its modal can open over the Agents roster. */
 [data-topic-agents] #messages:has(> #new-message-sheet[open]) { display: contents; }
 [data-topic-agents] #messages > :not(#new-message-sheet[open]) { display: none; }
-html[data-topic-header-bar] [data-topic-agents] [data-topic-feed-back] { display: none; }
+html[data-topic-header-bar] [data-topic-agents] [data-topic-feed-back]:not(.topic-roster-heading > *) { display: none; }
 html[data-topic-header-bar] [data-topic-agents] .topic-agents-controls:not(:has(
   > .team-back:not([data-topic-feed-back]),
   > :is(.team-add-agent, .team-retirement-toast, .team-overview):not([hidden])
@@ -971,103 +971,246 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 }
 
 .topic-agent-roster {
+  --knowledge-ink: var(--ink);
+  --knowledge-muted: var(--muted);
+  --knowledge-accent: var(--focus);
   min-inline-size: 0;
   margin-block: .7rem .9rem;
+  overflow-anchor: none;
 }
-.topic-roster-heading, .topic-roster-add, .topic-roster-choices {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .35rem .6rem;
-  min-inline-size: 0;
+@media (min-width: 1100px) {
+  .topic-agent-roster { margin-inline: 1.5rem; }
 }
-.topic-roster-heading {
-  justify-content: space-between;
-  margin-block-end: .4rem;
+.topic-roster-heading { color: var(--knowledge-muted); min-block-size: 1.75rem; }
+.topic-roster-heading[data-pick-topic-agents] > button {
+  margin-inline-start: auto;
+  min-block-size: 1.75rem;
+  padding: 0 .35rem;
+  border: 0;
+  border-radius: .4rem;
+  background: transparent;
+  color: var(--knowledge-muted);
+  font-size: .8125rem;
 }
-.topic-roster-heading h2 { font-size: 1.05rem; }
-.topic-roster-heading > span, .topic-roster-label, .topic-roster-none {
-  color: var(--muted);
-  font-size: .82rem;
-  overflow-wrap: anywhere;
+.topic-roster-heading[data-pick-topic-agents] > button:hover {
+  background: var(--row-hover);
+  color: var(--knowledge-ink);
 }
-.topic-roster-heading[data-pick-topic-agents] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: .15rem .75rem;
-  justify-content: start;
+/* The animated shelf height must leave each group at its measured position. */
+.topic-agent-roster .knowledge-grid { align-content: start; }
+.topic-agent-roster .knowledge-resource-group[hidden],
+.topic-agent-roster :is(.topic-roster-action, .topic-roster-state)[hidden] { display: none; }
+.topic-roster-team > h3 { min-inline-size: 0; overflow-wrap: anywhere; }
+.topic-agent-roster .topic-roster-none {
+  flex: 0 0 100%;
+  margin: 0;
+  padding: .55rem .4rem .45rem;
 }
-.topic-roster-heading[data-pick-topic-agents] > span { grid-column: 1; }
-.topic-roster-heading[data-pick-topic-agents] > button { grid-area: 1 / 2 / 3; }
-.topic-first-message {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: .2rem;
-  width: 100%;
-  min-block-size: 44px;
-  margin-block: .85rem 1.15rem;
-  padding: .65rem .9rem;
-  border: 1px solid var(--line);
-  border-radius: .75rem;
-  background: var(--paper);
-  color: var(--ink);
-  text-align: start;
-}
-.topic-first-message:is(:hover, :focus-visible) { border-color: var(--focus); }
-.first-message-hint {
+.topic-agent-roster .topic-roster-disclosure { padding: 0; min-inline-size: 0; }
+.topic-roster-other {
   display: flex;
   align-items: baseline;
-  column-gap: .3em;
-  min-inline-size: 0;
-  color: var(--muted);
-  font-size: .8rem;
-  line-height: 1.4;
-  white-space: nowrap;
+  gap: .45rem;
+  width: 100%;
+  min-width: 0;
+  padding: .35rem .4rem;
+  border: 0;
+  border-radius: .45rem;
+  background: transparent;
+  color: var(--ink);
+  text-align: start;
+  text-transform: none;
+  letter-spacing: normal;
 }
-.first-message-title { display: flex; min-inline-size: 0; }
-.first-message-destination {
+.topic-roster-other > .knowledge-small-caps { flex: none; font-size: .625rem; letter-spacing: .1em; }
+.topic-roster-other:is(:hover, :focus) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.topic-roster-chevron {
+  flex: none;
+  font-size: .95rem;
+  line-height: 1;
+  transition: transform 300ms cubic-bezier(.3,.7,.2,1);
+}
+.topic-roster-other[aria-expanded=true] .topic-roster-chevron { transform: rotate(90deg); }
+.topic-roster-preview,
+.topic-roster-state {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--knowledge-muted);
+  font-size: .75rem;
+  font-weight: 400;
+}
+.topic-roster-state { font-size: .6875rem; line-height: 1.25; margin-top: -.1rem; }
+.topic-roster-state[data-wait] { color: var(--ink); }
+.topic-roster-state[data-wait]::before {
+  content: '';
+  display: inline-block;
+  inline-size: .45rem;
+  block-size: .45rem;
+  margin-inline-end: .2rem;
+  border-radius: 50%;
+  background: var(--highlight, #e5ae34);
+}
+.topic-agent-roster .topic-pin-open { cursor: pointer; }
+.topic-agent-roster .topic-pin-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.topic-roster-tile:not([data-here]) .topic-pin-name { color: color-mix(in srgb, var(--ink) 86%, var(--pin-fill)); }
+.topic-roster-picture {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 70%;
+  height: 78%;
+  border-radius: .6rem;
+  background: var(--agent-tag, color-mix(in srgb, var(--ink) 13%, var(--pin-ground)));
+  color: color-mix(in srgb, var(--ink) 88%, transparent);
+  box-shadow: 0 1px 3px rgb(0 0 0 / .3), inset 0 1px 0 rgb(255 255 255 / .06);
+}
+.topic-roster-picture > svg { width: 60%; height: 60%; }
+.topic-roster-picture[data-busy]::after {
+  content: '';
+  position: absolute;
+  inset-block-start: -.15rem;
+  inset-inline-end: -.15rem;
+  inline-size: .5rem;
+  block-size: .5rem;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.topic-roster-tile[data-person] .topic-roster-picture { width: 74%; height: auto; aspect-ratio: 1; border-radius: 50%; }
+.topic-roster-tile[data-person] .topic-roster-picture > svg { width: 58%; height: 58%; }
+.topic-roster-tile[data-you] .topic-roster-picture {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ink) 55%, transparent), 0 1px 3px rgb(0 0 0 / .3);
+}
+.topic-roster-tile[data-you].own-pill .topic-roster-picture { background: #000; color: #e0e8e5; }
+.topic-roster-tile[data-outside] .topic-roster-picture {
+  border: 1.5px dashed var(--agent-tag, color-mix(in srgb, var(--ink) 40%, transparent));
+  background: transparent;
+  box-shadow: none;
+}
+.topic-roster-tile:not([data-here]) .topic-roster-picture { opacity: .85; }
+.topic-roster-tile:is(:hover, :focus-within) .topic-roster-picture { opacity: 1; }
+.topic-roster-plus {
+  position: absolute;
+  inset-inline-end: 6%;
+  inset-block-end: 6%;
+  display: grid;
+  place-items: center;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  border: 1.5px solid color-mix(in srgb, var(--ink) 55%, transparent);
+  border-radius: 50%;
+  background: var(--pin-fill);
+  color: var(--ink);
+  font-size: .85rem;
+  font-weight: 600;
+  line-height: 1;
+}
+.topic-roster-plus[hidden] { display: none; }
+.topic-roster-tile .topic-roster-action {
+  position: absolute;
+  inset-block-start: .1rem;
+  display: grid;
+  place-items: center;
+  inline-size: 1.35rem;
+  block-size: 1.35rem;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 16%, var(--pin-fill));
+  color: var(--ink);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms;
+}
+.topic-roster-tile:is(:hover, :focus-within) .topic-roster-action { opacity: 1; pointer-events: auto; }
+.topic-roster-talk { inset-inline-start: .55rem; }
+.topic-roster-remove { inset-inline-end: .55rem; }
+.topic-agent-roster button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.topic-roster-add-tile .topic-pin-icon {
+  border: 1.5px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+  color: var(--knowledge-muted);
+  font-size: 1.5rem;
+  font-weight: 400;
+}
+.topic-roster-person-add .topic-pin-icon { border-radius: 50%; }
+.topic-roster-add-tile .topic-pin-name { color: var(--knowledge-muted); }
+.topic-roster-add-tile button:disabled { cursor: default; opacity: .65; }
+.topic-agent-roster [data-departing] { pointer-events: none; }
+.topic-first-message {
+  display: flex;
+  align-items: center;
+  gap: .35rem .6rem;
+  inline-size: 100%;
+  min-block-size: 2.1rem;
+  margin-block: .7rem 1rem;
+  padding: .35rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  background: transparent;
+  color: var(--ink);
+  font-size: .8125rem;
+  text-align: start;
+}
+.topic-first-message[hidden] { display: none; }
+.topic-first-message > :is(.glyph, span:first-of-type) { flex: none; }
+.topic-first-message > .glyph { color: var(--muted); }
+.topic-first-message:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.first-message-hint {
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--muted);
+  white-space: nowrap;
 }
-@media (max-width: 520px) {
-  .first-message-hint { display: grid; grid-template-columns: auto minmax(0, 1fr); }
-  .first-message-hint-tail { grid-column: 1 / -1; }
-}
-@media (max-width: 520px), (any-pointer: coarse) {
+@media (max-width: 760px), (pointer: coarse), (hover: none) {
   .topic-roster-heading[data-pick-topic-agents] > button { min-block-size: 44px; }
+  .topic-agent-roster .knowledge-shelf { padding: .65rem .5rem .55rem; }
+  .topic-agent-roster .knowledge-resource-group { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
+  .topic-agent-roster .knowledge-resource-group > :is(h3, .topic-roster-none) { grid-column: 1 / -1; }
+  .topic-agent-roster .topic-pin-line { width: auto; }
+  .topic-agent-roster .topic-roster-state {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+  .topic-agent-roster .topic-roster-state[hidden] { display: none; }
+  .topic-roster-tile .topic-roster-action {
+    inline-size: 2.1rem;
+    block-size: 2.1rem;
+    padding: .25rem;
+    background-clip: content-box;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .topic-roster-talk { inset-inline-start: 0; }
+  .topic-roster-remove { inset-inline-end: 0; }
+  .topic-first-message { flex-wrap: wrap; min-block-size: 44px; }
+  .first-message-hint { flex: 1 0 100%; padding-inline-start: 1.6rem; }
 }
-.topic-roster-label > strong { color: var(--ink); }
-.topic-roster-choices { display: contents; }
-.topic-agents-page .topic-roster-add button {
-  min-block-size: 30px;
-  max-inline-size: 100%;
-  overflow-wrap: anywhere;
-  font-size: .82rem;
+@media (prefers-reduced-motion: reduce) {
+  .topic-agent-roster :is(.topic-roster-action, .topic-roster-chevron) { transition: none; }
 }
-.topic-roster-choice {
-  padding: .22rem .65rem;
-  background: var(--agent-tag, var(--soft));
-  color: var(--ink);
-  border: 1px solid transparent;
-  border-radius: .45rem;
-}
-.topic-roster-choice[data-outside], :is(#topic-people, .topic-header-folded-pills) .person-pill[data-visiting] {
+:is(#topic-people, .topic-header-folded-pills) .person-pill[data-visiting] {
   background: transparent;
-  border-color: color-mix(in srgb, var(--agent-tag, var(--line)) 62%, var(--ink));
-  border-style: dashed;
+  border: 1px dashed color-mix(in srgb, var(--agent-tag, var(--line)) 62%, var(--ink));
 }
-:is(#topic-people, .topic-header-folded-pills) .person-pill[data-visiting] { border-width: 1px; }
-.topic-roster-choice:is(:hover, :focus-visible) { border-color: var(--focus); }
-.topic-roster-choice[aria-disabled=true] { opacity: .65; cursor: progress; }
-.topic-roster-other, .topic-roster-create, .topic-only-wait {
+.topic-only-wait {
   background: transparent;
   border: 0;
   padding: .16rem .25rem;
   color: var(--accent);
 }
-.topic-roster-other { color: var(--muted); }
-.topic-roster-other:hover, .topic-roster-create:hover, .topic-only-wait:hover { text-decoration: underline; }
+.topic-only-wait:hover { text-decoration: underline; }
 .topic-only-agent { align-self: start; }
 .topic-only-membership, .topic-only-wait { font-size: .78rem; overflow-wrap: anywhere; }
 .topic-only-membership { color: var(--muted); }
@@ -1077,7 +1220,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   .pill-arrive { animation-timing-function: step-end; }
 }
 @media (max-width: 520px) {
-  .topic-agents-page .topic-roster-add button, .topic-agents-page .topic-only-wait {
+  .topic-agents-page .topic-only-wait {
     min-block-size: 44px;
     min-inline-size: 44px;
   }
