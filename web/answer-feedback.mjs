@@ -208,7 +208,7 @@ function projectDossierCounts(doc, reader, topic, asks, dossierForAsk) {
   const remaining = Array.isArray(waitingRoots) ? new Map(waitingRoots.map(row => [row.root_id, row])) : null;
   for (const [root, cover] of answeredRoots) {
     if (remaining && !remaining.has(root)) continue;
-    const waits = (cover?.waiting ?? []).filter(wait => !wait.met && !checking.has(wait.ask_id) &&
+    const waits = (cover?.waiting ?? []).filter(wait => !wait.met && !wait.snoozed?.length && !checking.has(wait.ask_id) &&
       (wait.actor_id ?? cover.owner) === reader);
     if (!projected.questions || waits.some(wait => !waitingAnswered(doc, { ...wait, actor_id: reader }))) continue;
     projected.questions--;
