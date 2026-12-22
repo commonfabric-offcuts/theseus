@@ -47,8 +47,17 @@ async function exercise(browser, engine, origin, home) {
   const field = sheet.locator('#inline-writing-body:focus:not([readonly])');
   const chip = sheet.locator('#inline-post-destination');
   const close = async () => {
+    // Native dialog dismissal may restore focus before the app's close
+    // handler runs. Wait for both before setting up the next gesture.
+    await sheet.evaluate(node => {
+      window.pencilClosed = new Promise(resolve => {
+        const timeout = setTimeout(() => resolve(false), 8000);
+        node.addEventListener('close', () => { clearTimeout(timeout); resolve(true); }, { once: true });
+      });
+    });
     await page.keyboard.press('Escape');
-    await sheet.waitFor({ state: 'detached' });
+    assert.ok(await page.evaluate(() => window.pencilClosed), 'Pencil close event');
+    assert.equal(await sheet.count(), 0);
   };
   const focusBody = () => page.evaluate(() => document.activeElement.blur());
   const press = async (name, keys = 'Shift+Meta+Enter') => {
@@ -90,7 +99,7 @@ async function exercise(browser, engine, origin, home) {
     assert.equal(page.url(), url);
     await close();
     const opener = !before && !click && focus ? focus : link;
-    await page.waitForFunction(node => document.activeElement === node, await opener.elementHandle());
+    assert.ok(await opener.evaluate(node => document.activeElement === node), label + ' return to opener');
     receipt.returned = true;
   };
   await topic.waitFor();
