@@ -96,8 +96,13 @@ test('Deep dive shows all field content without section peeks or counts', () => 
 test('a section-only cover uses the same plain peek in the closed row and Reader', () => {
   const cover = { ...base, stands: null, sections: fields };
   const doc = miniDocument();
-  assert.equal(find(coverPreview(doc, { ...cover, sections: [fields[3]] }, context), 'stack-cover-lead')[0].text, 'Item, State · 1 row');
-  assert.equal(coverSummary({ ...cover, sections: [fields[3]] }, doc), 'Item, State · 1 row');
+  const onlyTable = { ...cover, sections: [fields[3]] };
+  assert.equal(coverPreview(doc, onlyTable, context).querySelector('.stack-cover-lead'), null);
+  assert.equal(coverSummary(onlyTable, doc), null);
+  assert.match(sheet(onlyTable).querySelector('.cover-deep-body').text, /Ready/);
+  const followed = { ...cover, sections: [{ key: 'what', text: fields[3].text + '\n\nThe map is ready. Check it.' }] };
+  assert.equal(coverPreview(doc, followed, context).querySelector('.stack-cover-lead').text, 'The map is ready.');
+  assert.equal(coverSummary(followed, doc), 'The map is ready.');
 });
 
 test('phase follows persisted evidence, and tracking reads its checkpoint without phase bars', () => {
