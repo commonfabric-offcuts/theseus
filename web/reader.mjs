@@ -450,6 +450,7 @@ export class Reader {
     this.sourceBody.classList.remove('notebook-reading-source', 'retracted-message');
     this.sourceBody.classList.toggle('whispering', Boolean(source.whisper));
     this.paintTone(source);
+    this.callbacks.paintReceipt?.(this.sourceBody, source);
     this.sourcePictures.replaceChildren();
     this.drawSource(source.body ?? '');
     this.dialog.showModal();
@@ -1625,6 +1626,7 @@ export class Reader {
     if (question) this.$('reader-origin').append(' ', question);
     paintAnswerLinks(this.$('reader-origin'), source);
     this.paintAskChoices?.(source);
+    this.callbacks.paintReceipt?.(this.sourceBody, source);
     if (source.source_ref.kind === 'message') {
       const context = { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: source.topic_id };
       const update = messageUpdateActivity(document, source, context);
@@ -1663,6 +1665,7 @@ export class Reader {
     this.expandReply();
     this.disarm(); this.sourcePictures?.replaceChildren(); this.sourceBody.replaceChildren(); this.$('source-attachments').replaceChildren();
     this.paintAskChoices(null);
+    this.callbacks.paintReceipt?.(this.sourceBody, null);
     this.$('reader-title').textContent = 'Source unavailable';
     this.$('reader-origin').textContent = 'Source unavailable'; this.paintTone(null); this.sourceBody.classList.remove('whispering');
     this.paintStatus();
@@ -1863,6 +1866,7 @@ export class Reader {
     this.dialog.close();
     this.sourcePictures?.replaceChildren();
     this.sourcePictures?.remove();
+    this.callbacks.paintReceipt?.(this.sourceBody, null);
     this.placeReply(null);
     this.disarm();
     // An opener the open itself hid (Read it, once the last mark clears)

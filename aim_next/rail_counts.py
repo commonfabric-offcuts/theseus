@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """Reader counts shared by topic rows, folder and Build sums, and outcome refreshes."""
 
+from . import snoozes
 from .unfollow import Routes
 
 
@@ -12,16 +13,17 @@ class RailCounts:
         assert (topics is None) != (workspaces is None)
         self.by_workspace = {}
         self.uncovered = {}
+        self.timers = snoozes.read(db, actor)
         asks = set()
         if topics is not None:
-            self.waits = store._reader_wait_counts(db, actor, topics=topics, counted_asks=asks)
+            self.waits = store._reader_wait_counts(db, actor, topics=topics, counted_asks=asks, snoozed=self.timers.active)
         else:
             self.waits = {}
             routes = Routes(db, actor)
             for workspace in workspaces:
                 self.uncovered[workspace] = {}
                 waits = store._reader_wait_counts(db, actor, workspace_id=workspace, routes=routes,
-                                                  uncovered=self.uncovered[workspace], counted_asks=asks)
+                                                  uncovered=self.uncovered[workspace], counted_asks=asks, snoozed=self.timers.active)
                 self.waits.update(waits)
                 self.by_workspace[workspace] = set(waits)
 
@@ -32,7 +34,7 @@ class RailCounts:
             topics = sorted(displayed | self.waits.keys())
         self.overlap = {}
         self.unread = store._unread(db, actor, topics=topics, workspaces=workspaces,
-                                    counted_asks=asks, overlap=self.overlap)
+                                    counted_asks=asks, overlap=self.overlap, timers=self.timers)
         if workspaces is not None:
             for topic, (_, _, workspace) in self.unread.items():
                 self.by_workspace[workspace].add(topic)

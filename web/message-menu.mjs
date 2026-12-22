@@ -286,6 +286,7 @@ export class MessageMenu {
       if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star')
           && !event.target.closest?.('.inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
+          && !event.target.closest?.('button.wiki-done')
           && !event.target.closest?.('[data-open-agent]')
           && cardIn(entry).dataset.folded !== 'true') {
         this.light(entry);

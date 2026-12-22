@@ -151,11 +151,20 @@ const requestLineClass = 'refresh-request-line';
 export function refreshLine(doc, target, context) {
   const request = refreshRequest(doc, target);
   if (!request) return null;
-  if (!request.state().refresh?.request_id) return null;
+  // A pinned cover's menu is outside Deep dive. Its feedback must stay
+  // visible even before the first request has a receipt or if it fails.
+  const pinned = target.type === 'cover' && context.pinnedCover;
+  if (!pinned && !request.state().refresh?.request_id) return null;
   let drawn = null;
   const line = doc.createElement('span'); line.className = requestLineClass; line.dataset.coverRefresh = request.key;
+  if (pinned) line.setAttribute('role', 'status');
   const draw = () => {
-    const { refresh } = request.state(), completed = refresh?.state === 'completed';
+    const { refresh, busy, error } = request.state(), completed = refresh?.state === 'completed';
+    if (pinned && (busy || error)) {
+      line.hidden = false;
+      line.textContent = error || 'Requesting an update…';
+      return;
+    }
     if (target.type === 'message') {
       const state = JSON.stringify([refresh, context.nameOf(refresh?.by), context.nameOf(refresh?.recipient), context.nameOf(refresh?.completed_by)]);
       if (state === drawn) return;

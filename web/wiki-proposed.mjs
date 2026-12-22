@@ -11,8 +11,89 @@ const LIMIT = 25;
 const focusedGroupKey = Symbol();
 const amount = (count, word) => count.toLocaleString() + ' ' + word + (count === 1 ? '' : 's');
 const selection = fact => ({ fact_id: fact.fact_id, fact_revision: fact.fact_revision });
+const recorded = result => (result?.facts?.length ?? 0) + (result?.moved?.length ?? 0);
+const total = counts => counts.reduce((sum, count) => sum + count, 0);
 const queueState = () => ({ groups: new Map(), drawn: new Map(), count: null, cursor: null, loadedPages: 0, requestedPages: 1,
   loadingMore: false });
+
+// Proposed does not expose cardinality or record sections. Treat every offer
+// to a page field as a possible competitor, even across sections and dossiers.
+function fieldKey(place) {
+  if (!place?.field) return null;
+  const page = place.page_id ?? (place.new_page && [place.new_page.name_key, place.new_page.kind]);
+  if (!page) return null;
+  const field = place.field.normalize('NFD').toLowerCase().toUpperCase().normalize('NFC');
+  return JSON.stringify([page, field]);
+}
+
+function recordBatches(facts) {
+  if (facts.length <= LIMIT) return [facts];
+
+  // A move can connect its destination to both another move of the
+  // original fact and an offer replacing the field it would vacate.
+  const parent = new Map();
+  function root(fact) {
+    while (parent.has(fact)) {
+      const next = parent.get(fact);
+      if (parent.has(next)) parent.set(fact, parent.get(next));
+      fact = next;
+    }
+    return fact;
+  }
+  function join(a, b) {
+    if (!a) return;
+    const left = root(a), right = root(b);
+    if (left !== right) parent.set(left, right);
+  }
+  const fields = new Map(), moves = new Map();
+  for (const fact of facts) {
+    const field = fieldKey(fact);
+    if (field) {
+      join(fields.get(field), fact);
+      fields.set(field, fact);
+    }
+    if (fact.move) {
+      join(moves.get(fact.move.fact_id), fact);
+      moves.set(fact.move.fact_id, fact);
+    }
+  }
+  for (const fact of facts) {
+    if (fact.move) join(fields.get(fieldKey(fact.move.from)), fact);
+    // Recording an answer can itself change the question being moved.
+    if (fact.answers) join(moves.get(fact.answers.fact_id), fact);
+  }
+
+  const groups = new Map();
+  for (const fact of facts) {
+    const key = root(fact);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(fact);
+  }
+  const batches = [];
+  let batch = [];
+  for (const group of groups.values()) {
+    if (batch.length && batch.length + group.length > LIMIT) {
+      batches.push(batch);
+      batch = [];
+    }
+    if (group.length > LIMIT) {
+      // Two identical placements in the first request prove that this
+      // field accepts many values if Core commits it. Otherwise stop
+      // before writing anything, including unrelated earlier batches.
+      const first = group[0];
+      if (group.some(fact => fact.move || fact.field !== first.field) ||
+          !group.slice(1, LIMIT).some(fact => fact.section === first.section && fact.subject === first.subject)) return null;
+    }
+    for (const fact of group) {
+      if (batch.length === LIMIT) {
+        batches.push(batch);
+        batch = [];
+      }
+      batch.push(fact);
+    }
+  }
+  return [...batches, batch];
+}
 
 export function proposalWords(fact, value = fact.words) {
   if (fact.kind === 'question') return 'Question · ' + value;
@@ -84,7 +165,12 @@ export class WikiProposed {
       this.record.classList.add('wiki-offer-record');
       this.offered = new Set();
       actions.append(this.defer, this.record, this.retry);
-    } else actions.append(this.record, this.dismiss, this.retry);
+    } else {
+      this.selectable = new Map();
+      this.selectAll = this.button('Select all', () => this.toggleSelection());
+      this.recordAll = this.button('Record all', () => this.recordQueue());
+      actions.append(this.selectAll, this.record, this.dismiss, this.retry);
+    }
 
     this.asideToggle = this.button('', () => this.toggleAside(), 'wiki-proposal-aside-toggle');
     this.asideToggle.setAttribute('aria-expanded', 'false');
@@ -101,8 +187,10 @@ export class WikiProposed {
     else {
       this.intro = this.node('p', 'wiki-proposal-intro');
       this.suggestions = new WikiSuggestions(this);
+      const scope = this.node('div', 'wiki-proposal-scope');
+      scope.append(filter, this.recordAll);
       root.append(this.node('p', 'knowledge-small-caps', 'Wiki'), heading, this.intro, this.suggestions.root,
-        filter, this.status, this.list, this.more, this.retryRead, this.asideToggle, this.asidePanel, actions);
+        scope, this.status, this.list, this.more, this.retryRead, this.asideToggle, this.asidePanel, actions);
     }
     this.host.replaceChildren(root);
     this.updateControls();
@@ -125,6 +213,7 @@ export class WikiProposed {
 
   dispose() {
     this.suggestions?.dispose();
+    this.collecting?.abort();
     this.proposed.controller?.abort();
     this.aside.controller?.abort();
   }
@@ -140,13 +229,18 @@ export class WikiProposed {
   refresh() {
     if (this.offerPage || this.table) return this.load(this.proposed);
     const words = (this.keeperName ? 'Facts ' + this.keeperName + ' found in dossiers and in topics they follow. '
-      : 'Facts offered for this Wiki. ') + 'Nothing joins a page until you tick it.';
+      : 'Facts offered for this Wiki. ') + 'Record all or tick the facts you want to record.';
     if (this.intro.textContent !== words) this.intro.textContent = words;
     return Promise.all([this.load(this.proposed), this.load(this.aside, true), this.suggestions.load()]);
   }
 
   filter(tonight) {
-    if (tonight === this.tonight || this.pendingActions.has(this.pendingKey)) return;
+    if (tonight === this.tonight || this.collecting || this.pendingActions.has(this.pendingKey)) return;
+    this.feedback = '';
+    this.selectable.clear();
+    this.proposed.requestedPages = 1;
+    this.proposed.cursor = null;
+    this.proposed.count = null;
     this.tonight = tonight;
     this.focus = this.focusedGroup = null;
     this.focusPending = false;
@@ -187,11 +281,12 @@ export class WikiProposed {
     const requested = more ? queue.cursor : null;
     // A held More press can reach us during a refresh. Keep its requested depth
     // and replay from the first page so a replaced proposal cannot leave a gap.
-    const cursor = this.table && (queue.loading || queue.error) ? null : requested;
+    const retainPages = this.table || (!setAside && this.selectable);
+    const cursor = retainPages && (queue.loading || queue.error) ? null : requested;
     let pages = cursor ? queue.loadedPages + 1 : 1;
-    if (this.table && requested) queue.requestedPages = Math.max(queue.requestedPages, queue.loadedPages + 1);
+    if (retainPages && requested) queue.requestedPages = Math.max(queue.requestedPages, queue.loadedPages + 1);
     queue.loading = true;
-    if (this.table) queue.loadingMore ||= more;
+    if (retainPages) queue.loadingMore ||= more;
     queue.error = null;
     if (!this.pressing()) this.updateControls();
     let answer, failure, focusedGroup;
@@ -209,8 +304,7 @@ export class WikiProposed {
           focusedGroup = exact.groups[0];
         }
       }
-      // A refresh preserves the portion of Table offers already requested.
-      while (this.table && !cursor && pages < queue.requestedPages && answer.next_cursor) {
+      while (retainPages && !cursor && pages < queue.requestedPages && answer.next_cursor) {
         answer = await this.readPage(answer.next_cursor, setAside, controller.signal, current);
         if (!current()) return;
         groups.push(...answer.groups);
@@ -231,6 +325,7 @@ export class WikiProposed {
           queue.cursor = null;
           if (!setAside) {
             this.selected.clear();
+            this.selectable?.clear();
             this.focusedGroup = null;
           }
           this.paint(setAside);
@@ -274,6 +369,13 @@ export class WikiProposed {
       }
       for (const [id, kept] of this.selected) {
         if (visible.get(id)?.fact_revision !== kept.fact_revision || visible.get(id)?.available === false) this.selected.delete(id);
+        else this.selected.set(id, visible.get(id));
+      }
+      if (this.selectable) {
+        this.selectable.clear();
+        for (const fact of visible.values()) {
+          if (fact.available !== false) this.selectable.set(fact.fact_id, fact);
+        }
       }
       if (!this.tonight) this.countChanged(queue.count);
     }
@@ -394,7 +496,7 @@ export class WikiProposed {
       checkbox.setAttribute('aria-label', 'Select ' + words.textContent);
       checkbox.dataset.proposalFocus = 'select-' + fact.fact_id;
       checkbox.onchange = () => {
-        if (checkbox.checked) this.selected.set(fact.fact_id, selection(fact));
+        if (checkbox.checked) this.selected.set(fact.fact_id, fact);
         else this.selected.delete(fact.fact_id);
         this.updateControls();
       };
@@ -402,6 +504,56 @@ export class WikiProposed {
     }
     row.append(copy, evidence);
     return row;
+  }
+
+  toggleSelection() {
+    if (!this.current() || this.collecting || this.pendingActions.has(this.pendingKey)) return;
+    this.selected = this.selected.size === this.selectable.size ? new Map() : new Map(this.selectable);
+    this.updateControls();
+  }
+
+  async recordQueue() {
+    const { count, cursor, groups } = this.proposed;
+    if (!this.current() || !count || this.collecting || this.pendingActions.has(this.pendingKey)) return;
+    // Snapshot the loaded revisions and read the entire tail before the first
+    // write. Recording a page changes the queue and invalidates its count.
+    const controller = this.collecting = new AbortController();
+    const current = () => this.current() && !controller.signal.aborted;
+    this.feedback = '';
+    this.updateControls();
+    const facts = new Map();
+    const add = rows => {
+      for (const group of rows) for (const fact of group.facts) facts.set(fact.fact_id, fact);
+    };
+    add(groups.values());
+    const changed = 'Proposals changed. Review the list and try again.';
+    try {
+      let next = cursor;
+      while (next) {
+        const before = facts.size;
+        const page = await this.readPage(next, false, controller.signal, current);
+        if (!current()) return;
+        add(page.groups);
+        if (page.count !== count || facts.size === before || facts.size > count) throw Error(changed);
+        next = page.next_cursor;
+      }
+      if (facts.size !== count) throw Error(changed);
+    } catch (error) {
+      if (current()) {
+        this.feedback = error.message || 'Couldn’t read all proposals.';
+        void this.load(this.proposed);
+      }
+      return;
+    } finally {
+      this.collecting = null;
+      if (current()) this.updateControls();
+    }
+    const ready = [...facts.values()].filter(fact => fact.available !== false);
+    if (ready.length) this.start('record', ready);
+    else {
+      this.feedback = 'No proposals are ready to record.';
+      this.updateControls();
+    }
   }
 
   toggleAside() {
@@ -417,7 +569,17 @@ export class WikiProposed {
       this.tablePanel.update(this.proposed, pending, saving, this.feedback);
       return;
     }
-    const locked = Boolean(pending);
+    const locked = Boolean(pending || this.collecting);
+    if (this.selectAll) {
+      const all = selected && selected === this.selectable.size;
+      const label = all ? 'Clear selection' : 'Select all';
+      if (this.selectAll.textContent !== label) this.selectAll.textContent = label;
+      this.selectAll.disabled = locked || !this.selectable.size;
+      this.recordAll.hidden = !this.proposed.count;
+      this.recordAll.disabled = locked || Boolean(this.proposed.error) ||
+        !(this.selectable.size || this.proposed.cursor);
+      this.selectAll.hidden = this.record.hidden = this.dismiss.hidden = Boolean(pending && !saving);
+    }
     if (this.offerPage) {
       this.host.hidden = !this.proposed.count && !this.proposed.error && !pending;
       const label = 'Record ' + selected;
@@ -432,7 +594,7 @@ export class WikiProposed {
     // With nothing to tick, the bar would only cover the page on a phone.
     if (!this.offerPage) this.actionBar.hidden = this.proposed.count === 0 && !locked;
     this.more.hidden = !this.proposed.cursor;
-    this.more.disabled = this.proposed.loading;
+    this.more.disabled = this.offerPage ? this.proposed.loading : locked || this.proposed.loadingMore;
     this.moreAside.hidden = !this.aside.cursor;
     this.moreAside.disabled = this.aside.loading;
     this.retryRead.hidden = !this.proposed.error;
@@ -449,15 +611,17 @@ export class WikiProposed {
     this.asideStatus.textContent = this.aside.error || (this.aside.loading ? 'Reading set-aside facts…' : '');
     const unconfirmed = pending?.kind === 'dismiss' && pending.completed
       ? 'Dismissed ' + amount(pending.completed, 'fact') + '. The next dismissal was not confirmed.'
-      : 'The change was not confirmed. Retry the same request.';
+      : pending?.kind === 'record' && pending.completed
+        ? 'Recorded ' + amount(total(pending.results.map(recorded)), 'fact') + '. Retry the unconfirmed batch.'
+        : 'The change was not confirmed. Retry the same request.';
     this.status.textContent = pending ? (saving ? 'Saving…' : unconfirmed)
-      : this.feedback || this.proposed.error || (this.proposed.loading && this.proposed.count === null ? 'Reading proposals…'
+      : this.collecting ? 'Reading all proposals…' : this.feedback || this.proposed.error || (this.proposed.loading && this.proposed.count === null ? 'Reading proposals…'
         : this.proposed.count !== 0 ? ''
           : this.hasSuggestions ? (this.tonight ? 'No facts to review tonight.' : 'No facts to review.')
             : (this.tonight ? 'Nothing new tonight.' : 'No proposals.'));
     for (const checkbox of this.list.querySelectorAll('input')) {
       checkbox.checked = this.selected.has(checkbox.value);
-      checkbox.disabled = locked || (selected >= LIMIT && !checkbox.checked);
+      checkbox.disabled = locked || (this.offerPage && selected >= LIMIT && !checkbox.checked);
     }
     for (const button of this.host.querySelectorAll('[data-proposal-action]')) button.disabled = locked;
   }
@@ -473,9 +637,21 @@ export class WikiProposed {
 
   start(kind, facts = [...this.selected.values()], title) {
     if (!this.current() || !facts.length || this.pendingActions.has(this.pendingKey)) return;
-    const requests = kind === 'record' ? [this.command('record_proposed', { facts })] :
-      facts.map(fact => kind === 'dismiss' ? this.command('dismiss_proposed', { reason: 'dismissed' }, fact)
-        : this.command('keep_set_aside', {}, fact));
+    const requests = [];
+    if (kind === 'record') {
+      const batches = recordBatches(facts);
+      if (!batches) {
+        this.feedback = 'More than 25 proposals may affect the same field or fact. Select a smaller group to record.';
+        this.dismissReturn?.();
+        this.updateControls();
+        this.status?.scrollIntoView({ block: 'center' });
+        return;
+      }
+      for (const batch of batches) requests.push(this.command('record_proposed', { facts: batch.map(selection) }));
+    } else {
+      for (const fact of facts) requests.push(kind === 'dismiss'
+        ? this.command('dismiss_proposed', { reason: 'dismissed' }, fact) : this.command('keep_set_aside', {}, fact));
+    }
     this.pendingActions.set(this.pendingKey, { requests, kind, title, completed: 0, results: [] });
     void this.save();
   }
@@ -518,20 +694,23 @@ export class WikiProposed {
     if (attempt.observer !== this || this.pendingActions.get(this.pendingKey) !== attempt) return;
     if (attempt.terminal) {
       this.pendingActions.delete(this.pendingKey);
+      if (this.selectable && attempt.completed) this.proposed.requestedPages = 1;
       this.selected.clear();
       if (attempt.terminal.status === 'rejected') {
         const error = attempt.terminal.error;
         this.feedback = this.table && error?.code === 'FIELD_OCCUPIED'
           ? 'Two values were offered for one field. Choose one in Proposed.'
           : error?.message || 'Theseus refused the change.';
-        if (!this.current() && this.wikiCurrent()) this.notice(this.feedback, null, undefined, undefined, 'trouble');
+        if (!this.current() && this.wikiCurrent() && !(attempt.kind === 'record' && attempt.completed)) {
+          this.notice(this.feedback, null, undefined, undefined, 'trouble');
+        }
       }
       if (attempt.completed && this.wikiCurrent()) {
         if (attempt.kind === 'record') {
-          const result = attempt.results[0];
-          const count = (result?.facts?.length ?? 0) + (result?.moved?.length ?? 0);
-          this.undoNotice('Recorded', count, [this.command('record_undo', {}, null, attempt.requests[0].operation_id)],
-            attempt.title);
+          const counts = attempt.results.map(recorded).reverse();
+          const undo = attempt.requests.slice(0, attempt.completed).reverse()
+            .map(request => this.command('record_undo', {}, null, request.operation_id));
+          this.undoNotice('Recorded', total(counts), undo, attempt.title, counts);
         } else if (attempt.kind === 'dismiss') {
           const requests = attempt.results.map(result => this.command('keep_set_aside', {}, result));
           this.undoNotice('Dismissed', attempt.completed, requests);
@@ -541,19 +720,31 @@ export class WikiProposed {
       }
       if (this.wikiCurrent()) await this.changed();
     }
-    this.paintAfterPress(() => this.current(), () => this.updateControls());
+    this.paintAfterPress(() => this.current(), () => {
+      this.updateControls();
+      if (this.selectable && attempt.kind === 'record' && attempt.terminal?.status === 'rejected') {
+        this.status.scrollIntoView({ block: 'center' });
+      }
+    });
   }
 
-  undoNotice(verb, count, requests, title) {
+  undoNotice(verb, count, requests, title, counts) {
+    let words = verb + ' ' + amount(count, 'fact') + (title ? ' for “' + title + '”' : '');
+    const partial = counts && this.feedback;
+    if (partial) {
+      words += '. ' + this.feedback;
+      this.feedback = words;
+    }
     const attempt = { requests, completed: 0, results: [] };
     const undo = async () => {
       const receipt = await this.run(attempt);
+      if (partial && this.feedback === words) this.feedback = '';
       if (this.wikiCurrent()) await this.changed();
       if (receipt?.status === 'committed') {
         this.notice('Returned ' + amount(count, 'fact') + ' to Proposed', null, undefined, undefined, 'done');
       } else {
-        const progress = requests.length > 1 && attempt.completed
-          ? 'Returned ' + amount(attempt.completed, 'fact') + ' to Proposed. ' : '';
+        const returned = counts ? total(counts.slice(0, attempt.completed)) : attempt.completed;
+        const progress = returned ? 'Returned ' + amount(returned, 'fact') + ' to Proposed. ' : '';
         if (receipt) {
           this.notice(progress + (receipt.error?.message || 'Could not undo that change.'), null, undefined, undefined, 'trouble');
         } else {
@@ -561,13 +752,18 @@ export class WikiProposed {
         }
       }
     };
-    this.notice(verb + ' ' + amount(count, 'fact') + (title ? ' for “' + title + '”' : ''), undo, 'Undo', title);
+    this.notice(words, undo, 'Undo', title, partial ? 'trouble' : undefined);
   }
 
   notice(words, undo, label = 'Undo', title, tone) {
-    showDossierUndo(this.doc, words, undo, title, label, {
+    // Retire only this queue’s earlier return confirmation. Stacked confirmations
+    // can cover More proposals on touch screens. Keep any live Undo or Retry.
+    this.dismissReturn?.();
+    this.dismissReturn = null;
+    const dismiss = showDossierUndo(this.doc, words, undo, title, label, {
       ...(this.offerPage || this.table ? { duration: 6000 } : {}),
       tone, onNotice: notice => notice.classList.add('wiki-proposal-notice'),
     });
+    if (this.selectable && !undo && tone === 'done') this.dismissReturn = dismiss;
   }
 }

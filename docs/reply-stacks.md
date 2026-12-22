@@ -511,11 +511,19 @@ as their title. A table line uses the words from its cells.
   and `unread`. An opening card, its dossier and its cover can be pinned
   independently on the same ID. Message rows use the card’s first readable line as
   the title and give `author_id`, `author_name` and `replies`. Their reply
-  and unread counts include only visible descendants.
+  and unread counts include only visible descendants. A cover row gives
+  `agent_writer` when an agent wrote the current cover, even if a person
+  opened the dossier.
 - Local pictures and files give `root_id`, filename as `title`, `mime_type` and the
   `source_ref` and `attachment` descriptor used to open the attachment.
   Files also give `size_bytes`. Core checks the current message attachment
   list and skips removed, withdrawn or unavailable attachments.
+- New picture pins store the number of verified pictures on the message
+  in `image_count_at_pin`. When the current count exceeds that number,
+  the summary adds `latest_attachment`, the last verified image in message
+  order. Older pins without this count keep their chosen picture. For a picture
+  on an agent message, `update_message` supplies the author, current revision
+  and update activity without the message body.
 - Moved messages give `moved` and a `destination` with id, workspace_id
   and title when readable, otherwise null. Moved pictures and files appear only
   for a readable destination and carry no attachment name, size or content.
@@ -562,7 +570,14 @@ and ×. On touch, hold the icon for the menu. Delete on a focused icon also
 unpins. Undo pins the item again at the end of the list if its kind and
 topic still permit it. A moved item cannot be pinned in its old topic.
 
-Pictures load when visible. The panel shows the whole picture and opens
+On a card, cover or picture written by another agent, the open panel’s
+**⋯** menu offers **Ask for update** above **Copy link**. A card or picture
+requests an edit to its message. A cover uses the same request as its
+footer. The panel shows the request status and updates in place.
+
+Pictures load when visible. When a newer image qualifies, the open panel,
+its viewer and **Copy link** follow it. The tile and **Unpin** still refer
+to the original attachment. The panel shows the whole picture and opens
 the viewer when pressed. After a move the viewer rechecks the source
 message in its new topic. A Notebook panel reads `memory_current` for the
 same page, scope and revision to show the opening lines, length and time
@@ -1851,7 +1866,24 @@ counts in the chosen outcome or topic, together with Starred, Archived and Trash
 Choosing an option fills the filter; the search field stays ready for
 matching words. These places use the reader’s existing acts and search
 visibility. Search everywhere seeks the same named tag in each readable
-outcome and keeps the same candidate and time limits.
+outcome you follow and keeps the same candidate and time limits.
+
+The Core `search` view with `everywhere: true` skips unfollowed outcomes
+before counting matches, including tags, places and suggestions. People
+remain searchable. Only an empty first page can return `unfollowed_matches: true`,
+when the same search finds a readable match in an unfollowed outcome.
+An empty continuation never triggers this check.
+Repeat the request with `include_unfollowed: true` to include those outcomes
+for that search. This boolean is valid only with `everywhere: true`. Explicit
+outcome, topic and Wiki searches retain their own scopes. Start a fresh
+search when the set of excluded outcomes or the inclusion choice changes.
+
+In the topic and outcome Search sheets, an empty everywhere search with
+`unfollowed_matches: true` offers **Include unfollowed** beside “Nothing in
+outcomes you follow”. Tab from the search box focuses the button. It repeats
+the query with `include_unfollowed: true`, including on further pages and
+fact refreshes for that run. Editing the query, switching scope or leaving
+Search clears the choice. It never changes which outcomes you follow.
 
 Ordinary search can include one `tag_suggestion` with the reader’s tag name
 and its count. An exact name wins, otherwise the most recently used name

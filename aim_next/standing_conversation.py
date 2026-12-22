@@ -26,7 +26,7 @@ import uuid
 from .contract import READABLE, Refusal, _identifier, _revision
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
-from . import whispers
+from . import snoozes, whispers
 from .message_edit import mark, revision, words, withheld
 from .reply_intent import DEFAULT_REPLY
 
@@ -222,6 +222,7 @@ class StandingConversation:
             db.execute("DELETE FROM topic_waiting WHERE topic_id=?", (topic["id"],))
             version = self._touch_topic(db, topic)
             for member in waiting:
+                snoozes.clear_topic(db, member, topic["id"])
                 self._change(db, "actor", member, "waiting", topic["id"], version)
         return topic_id
 

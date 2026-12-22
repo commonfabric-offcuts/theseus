@@ -73,35 +73,37 @@ function firstLine(text, doc) {
 const inlineText = (words, doc) => inlineNodes(words, { doc }).map(node => node.textContent).join('');
 const plainWords = (words, doc) => inlineText(words, doc).replace(/\s+/g, ' ').trim();
 
-function fieldPeek(blocks, doc) {
-  const block = blocks.find(item => item.kind !== 'rule');
-  if (!block) return { text: '' };
-  if (block.kind === 'table') {
-    const headers = block.head.cells.map(cell => plainWords(cell, doc)).filter(Boolean).join(', ');
-    const count = block.rows.length;
-    return { text: [headers, `${count} ${count === 1 ? 'row' : 'rows'}`].filter(Boolean).join(' · ') };
+// A quote containing only tables must not hide prose after the quote.
+// Keep the original block so formatting and source positions still match.
+function leadBlock(blocks) {
+  for (const block of blocks) {
+    if (block.kind === 'rule' || block.kind === 'table') continue;
+    if (block.kind !== 'quote' || !block.blocks) return block;
+    const nested = leadBlock(block.blocks);
+    if (nested) return nested;
   }
+}
+
+function fieldPeek(block, doc) {
+  if (!block) return '';
   if (block.kind === 'list') {
     const [first] = block.items;
-    if (!first.task) return { text: plainWords(first.words, doc), words: first.words };
+    if (!first.task) return plainWords(first.words, doc);
     const tasks = block.items.filter(item => item.task);
     const open = tasks.find(item => item.task === 'open');
     const done = tasks.filter(item => item.task === 'done').length;
     const authored = open && plainWords(open.words, doc);
     const prefix = `${done} of ${tasks.length} done` + (authored ? ' · ' : '');
-    return { text: prefix + (authored || ''), prefix, words: open?.words };
+    return prefix + (authored || '');
   }
-  if (block.kind === 'quote' && block.blocks) return fieldPeek(block.blocks, doc);
   const text = plainWords(block.words, doc);
-  return { text: (sentences?.segment(text)[Symbol.iterator]().next().value?.segment ?? text).trim(), words: block.words };
+  return (sentences?.segment(text)[Symbol.iterator]().next().value?.segment ?? text).trim();
 }
 
-const sectionPeek = (section, doc) => section ? fieldPeek(parseBlocks(section.text), doc).text : '';
+const sectionPeek = (section, doc) => section ? fieldPeek(leadBlock(parseBlocks(section.text)), doc) : '';
 
-function standLead(doc, text) {
-  const blocks = parseBlocks(text);
-  const opening = blocks[0];
-  const words = opening?.kind === 'paragraph' ? inlineText(opening.words, doc) : fieldPeek(blocks, doc).text;
+function standLead(doc, opening) {
+  const words = opening?.kind === 'paragraph' ? inlineText(opening.words, doc) : fieldPeek(opening, doc);
   const lead = words.replace(/[ \t]+\{(?:folded|bars)\}$/u, '');
   return lead.slice(0, firstSentenceEnd(lead) ?? lead.length);
 }
@@ -112,10 +114,13 @@ function dossierHeadline(context, sections) {
   return context?.dossierName?.trim() || (sections[0]?.key === 'how' ? 'Untitled dossier' : '');
 }
 
-function coverLead(doc, cover, context, sections) {
-  return cover.stands?.trim()
-    ? standLead(doc, cover.stands)
-    : sectionPeek(sections.find(section => section.key === 'settled'), doc) || dossierHeadline(context, sections);
+function fallbackLead(doc, context, sections) {
+  return sectionPeek(sections.find(section => section.key === 'settled'), doc) || dossierHeadline(context, sections);
+}
+
+export function coverLead(doc, cover, context, sections = writtenSections(cover)) {
+  return (cover.stands?.trim() && standLead(doc, leadBlock(parseBlocks(cover.stands)))) ||
+    fallbackLead(doc, context, sections);
 }
 
 function leadCut(text) {
@@ -498,7 +503,8 @@ function linkedItems(doc, items, previous) {
 function briefStatus(doc, text, quotable, literal) {
   const lead = element(doc, 'div', 'cover-brief');
   lead.dataset.coverStandsTitle = '';
-  const [first] = parseBlocks(text);
+  const first = leadBlock(parseBlocks(text));
+  if (!first) return null;
   if (literal && first?.kind === 'paragraph') {
     const words = text.slice(first.start, first.end);
     lead.append(literalTextAt(doc, words.slice(0, firstSentenceEnd(words) ?? words.length), first.start));
@@ -507,7 +513,10 @@ function briefStatus(doc, text, quotable, literal) {
     const [sentence] = splitInlineSentence(doc, inlineNodes(first.words, { doc }), { splitLinks: true });
     lead.append(...sentence);
     quotable(lead, 'stands', text);
-  } else lead.textContent = standLead(doc, text);
+  } else {
+    lead.textContent = standLead(doc, first);
+    if (!lead.textContent) return null;
+  }
   return lead;
 }
 
@@ -1011,6 +1020,10 @@ export function coverSheet(doc, cover, context, previous = null) {
   const choiceCard = Boolean(canAccept && !payloadReceipt || waitState.receipts.size ||
     waits.some((wait, index) => !wait.met && isReaderWait(wait) && !waitState.settled.has(waitSource(wait, index))));
   sheet.toggleAttribute('data-cover-choice-card', choiceCard);
+  const addFallbackHeading = () => {
+    const lead = fallbackLead(doc, ctx, sections);
+    if (lead) line('cover-heading', ['lead', lead], sheet).append(element(doc, 'div', 'cover-brief', lead));
+  };
   if (cover.stands?.trim()) {
     const stands = coverStands(doc, cover.stands, cover, ctx, quote);
     // Day covers own a live chart with its own controls and source offsets.
@@ -1018,14 +1031,13 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (stands.querySelector('.dev-release-charts')) {
       line('cover-heading', [cover.stands, cover.chart_asks], sheet).append(stands);
     } else {
-      line('cover-heading', cover.stands, sheet).append(briefStatus(doc, cover.stands, quotable, stands.querySelector('iframe')));
+      const brief = briefStatus(doc, cover.stands, quotable, stands.querySelector('iframe'));
+      if (brief) line('cover-heading', cover.stands, sheet).append(brief);
+      else addFallbackHeading();
       line('cover-full-status', cover.stands).append(
         element(doc, 'span', 'cover-label', 'Where it stands'), stands);
     }
-  } else if (dossierHeadline(ctx, sections)) {
-    const lead = coverLead(doc, cover, ctx, sections);
-    line('cover-heading', ['lead', lead], sheet).append(element(doc, 'div', 'cover-brief', lead));
-  }
+  } else if (dossierHeadline(ctx, sections)) addFallbackHeading();
   if (cover.birth?.done_when?.trim()) {
     const label = 'Done when';
     const text = cover.birth.done_when;
@@ -1316,7 +1328,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   let footer = null, askField = null;
   if (!ctx.readOnly) {
     const request = coverRequestLine(doc, cover, ctx);
-    if (request) details.append(remember(request, ['request', coverKey(cover, context)]));
+    if (request) (ctx.pinnedCover ? sheet : details).append(remember(request, ['request', coverKey(cover, context)]));
     if (ctx.privateRoot && coverActions?.privateReply && ctx.rootId) {
       const button = element(doc, 'button', 'cover-answer', 'Reply privately');
       button.type = 'button';
