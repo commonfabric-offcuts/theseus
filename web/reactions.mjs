@@ -509,7 +509,7 @@ export class Reactions {
       const missed = refused ? notTaken({ receipt }) : error && !receipt?.operation_id ? notTaken({ error }) : null;
       if (refused && receipt.recorded === true ||
           !uncertain && ['busy', 'restarted', 'conflict', 'refused'].includes(missed?.kind)) {
-        const refusal = answerRefusal(receipt?.error, missed?.kind);
+        const refusal = answerRefusal(receipt?.error, missed?.kind, note);
         feedback.canRetry = refusal.canRetry;
         note?.refused(refusal.words);
         finishAnswerFeedback(feedback, 'refused', null, refusal.words);

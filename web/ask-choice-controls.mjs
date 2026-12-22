@@ -310,7 +310,7 @@ export class AskChoices {
       } else this.states.delete(key);
       finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
     } else if (refused && recorded || !uncertain && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
-      const { words: notice, canRetry } = answerRefusal(receipt?.error, missed?.kind);
+      const { words: notice, canRetry } = answerRefusal(receipt?.error, missed?.kind, note);
       note?.refused(notice);
       this.states.set(key, { notice, canRetry, refused: ordinal, revision: row.revision, anchor, ...(missed.kind === 'busy' ? { retry: request } : {}) });
       finishAnswerFeedback(pending.feedback, 'clear');

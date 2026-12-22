@@ -196,3 +196,18 @@ test('1617 an image-only answer waits for selection and persistence before sendi
   await pending;
   assert.deepEqual((await a.draft()).attachments, []);
 });
+
+test('1617 cover reports why the writing was refused and keeps the words for editing', async () => {
+  for (const go of [false, true]) {
+    const f = fixture(), a = await f.mount('root');
+    await a.write('Keep these words');
+    const pending = f.press(a.controls, go);
+    await turn();
+    const first = f.requests[0];
+    first.resolve({ ...f.receipt(first, go), status: 'rejected', result: null,
+      error: { code: 'BODY_TOO_LARGE' } });
+    await pending;
+    assert.match(a.controls.status.textContent, /Shorten your note/);
+    assert.equal((await a.draft()).body, 'Keep these words');
+  }
+});
