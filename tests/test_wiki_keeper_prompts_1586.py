@@ -12,6 +12,8 @@ PLACEMENT = "--subject SUBJECT --words WORDS --page PAGE --section SECTION --fie
 NOTE = "know propose WIKI TOPIC --note ITEM --quote QUOTE " + PLACEMENT
 REVIEWED = {
     'docs/agent-guide.md': (
+        "For Ask before recording, use the original message’s topic in aim-next "
+        "know propose WIKI TOPIC --message MESSAGE " + PLACEMENT + ".",
         "Recording: ask first means offer even the owner's facts with know propose WIKI TOPIC.",
         "Offer what nobody knows yet as an open question with know propose --question.",
         "For approval use aim-next " + NOTE + ".",
@@ -33,6 +35,8 @@ REVIEWED = {
         "[--operation ID] ... offers a change for a person to review.",
     ),
     'docs/knowledge.md': (
+        "When a Wiki has Ask before recording enabled, an agent uses aim-next know propose "
+        "WIKI TOPIC and checks the returned state.",
         "When a Wiki has Ask before recording enabled (approve_first), an agent uses aim-next know propose "
         "WIKI TOPIC and checks the returned state.",
         "Recording: ask first Use know propose even when the owner supplied the fact.",
@@ -149,6 +153,21 @@ class KeeperPrompts(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaisesRegex(AssertionError, 'know propose'):
                 check_guidance(path, text)
+
+    def test_approval_examples_must_remain_conditional(self):
+        for path, example in (
+            ('docs/agent-guide.md',
+             'For **Ask before recording**, use the original message’s topic in\n'
+             '`aim-next know propose WIKI TOPIC --message MESSAGE --subject SUBJECT --words WORDS '
+             '--page PAGE --section SECTION --field FIELD --why REASON`.'),
+            ('docs/knowledge.md',
+             'When a Wiki has **Ask before recording** enabled, an agent\n'
+             'uses `aim-next know propose WIKI TOPIC` and checks the returned state.'),
+        ):
+            with self.subTest(path=path):
+                check_guidance(path, example)
+                with self.assertRaisesRegex(AssertionError, 'know propose'):
+                    check_guidance(path, 'For ordinary facts or ' + example)
 
     def test_allows_direct_recording_and_explicit_approval(self):
         check_guidance('synthetic.md', """
