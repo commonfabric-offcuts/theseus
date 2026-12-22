@@ -125,6 +125,7 @@ COMMANDS = {
     "message.withdraw": "_command_message_withdraw", "message.keep_ask": "_command_message_keep_ask",
     "message.unsend": "_command_message_unsend", "message.retract": "_command_message_retract",
     "message.resolve": "_command_message_resolve",
+    "ask.snooze": "_command_ask_snooze", "ask.unsnooze": "_command_ask_unsnooze",
     "message.edit": "_command_message_edit",
     "message.design": "_command_message_design",
     "message.refresh": "_command_message_refresh",
@@ -335,6 +336,8 @@ EXPECTED["outcome.pulse_refresh"] = {"pulse_revision"}
 EXPECTED["outcome.pulse_cadence"] = {"cadence_revision"}
 REQUIRED_EXPECTED["outcome.pulse_cadence"] = "cadence_revision"
 REQUIRED_EXPECTED["outcome.pulse"] = "pulse_revision"
+EXPECTED["ask.snooze"] = set()
+EXPECTED["ask.unsnooze"] = set()
 EXPECTED["for_you.check"] = set()
 EXPECTED["for_you.uncheck"] = {"checking_question_id"}
 EXPECTED["message.keep_ask"] = set()
@@ -786,8 +789,10 @@ def _view_arguments(name, args):
         elif name == "people_passkeys":
             from .passkey_end import credential_bytes
             credential_bytes(cursor)
-        elif name == "for_you" and args.get("releases") is True:
-            kinds = (0, 1, 2) if args.get("wiki_deadlines") is True else (0, 1)
+        elif name == "for_you" and (args.get("releases") is True or isinstance(cursor, list)):
+            kinds = (0,)
+            if args.get("releases") is True:
+                kinds = (0, 1, 2) if args.get("wiki_deadlines") is True else (0, 1)
             if (not isinstance(cursor, list) or len(cursor) != 3
                     or any(type(part) is not int or not -(2**63) < part < 2**63 for part in cursor)
                     or cursor[0] > 0 or cursor[1] not in kinds or cursor[2] >= 0):
