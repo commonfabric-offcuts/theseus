@@ -18,6 +18,9 @@ test('1634 only the owner can snooze a current Accept strip in the dossier or Re
     assert.match(actions.text, /👍 AcceptReply…Snooze/);
     assert.equal(actions.querySelector('.ask-snooze').getAttribute('aria-haspopup'), 'dialog');
   }
+  const whisper = draw({}, { privateRoot: true });
+  assert.ok(whisper.querySelector('.cover-accept'));
+  assert.equal(Boolean(whisper.querySelector('.ask-snooze')), false);
   for (const sheet of [draw({ kind: 'release' }), draw({ done: { how: 'thumb' } }),
     draw({}, { readOnly: true }), draw({}, { viewer: 'other' }), draw({}, { choices: new AskChoices({ human: false }) })])
     assert.equal(sheet.querySelector('.ask-snooze'), null);

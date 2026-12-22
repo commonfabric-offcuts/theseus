@@ -986,7 +986,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       };
       button.onkeydown = event => event.stopPropagation();
       acceptance.append(button, replyToWait(doc, payload.message_id, ctx, 'Reply…'));
-      const timerOwner = snoozeOwner(ctx.choices);
+      const timerOwner = !ctx.privateRoot && snoozeOwner(ctx.choices);
       if (timerOwner) acceptance.append(snoozeChip(doc, payload.message_id, timerOwner, () => row.isConnected, ctx.rootId));
       acceptance.append(status);
     } else if (!releasePayload && !shipment) {

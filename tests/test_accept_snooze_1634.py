@@ -139,7 +139,11 @@ class AcceptSnoozeCase(ReaderCase):
         self.rejected(self.snooze(new), "NOT_WAITING")
         self.assertEqual(self.for_you()["count"], 0)
 
-    def test_release_and_other_reader_cannot_start_a_preview_timer(self):
+    def test_private_release_and_other_reader_cannot_start_a_preview_timer(self):
+        private = self.post("Confidential", actor="owner", whisper=True, addressees=["agent-a"])
+        reply = self.post("Draft", reply_to=private, whisper=True, addressees=["owner"])
+        self.cover(private, nature="Design", payload={"kind": "preview", "text": "Draft", "message_id": reply})
+        self.rejected(self.snooze(reply), "NOT_WAITING")
         self.member("other-reader", True)
         root, message = self.preview("Atlas", "Map")
         self.rejected(self.snooze(message, "other-reader"), "NOT_WAITING")
