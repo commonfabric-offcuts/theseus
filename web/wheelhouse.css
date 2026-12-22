@@ -595,10 +595,12 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   }
 }
 .wh-topic .wh-moving .wh-label { margin: 1.25rem 0 .375rem; }
+.wh-moving { --moving-gutter: 2.125rem; }
 .wh-moving-row {
   display: block;
   position: relative;
-  padding: .45rem .5rem .45rem 2.125rem;
+  padding: .45rem .5rem;
+  padding-inline-start: var(--moving-gutter);
   font-size: .875rem;
   font-weight: 550;
   color: var(--ink);
@@ -608,16 +610,16 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   overflow: hidden;
   text-decoration: none;
 }
-.wh-moving-row[data-unread] { font-weight: 700; }
-.wh-moving-row[data-unread]::before {
-  content: "";
+.wh-moving-row[data-unread] { font-weight: 700; --moving-folder: var(--highlight-text); }
+.wh-moving-row > .glyph {
   position: absolute;
   inset-inline-start: .6875rem;
-  top: calc(50% - 4px);
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--moving-folder, var(--muted));
+}
+@media (forced-colors: active) {
+  .wh-moving-row > .glyph { forced-color-adjust: none; color: CanvasText; }
 }
 .wh-moving-row:hover { background: var(--row-hover); }
 .wh-moving :is(.wh-show-all, .wh-more) {
@@ -626,7 +628,12 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   margin-top: .5rem;
   padding-inline: .375rem;
 }
-.wh-moving .wh-show-all { margin-inline-start: 1.5rem; color: var(--accent); font-weight: 650; }
+.wh-moving .wh-show-all {
+  margin-inline-start: var(--moving-gutter);
+  padding-inline-start: 0;
+  color: var(--accent);
+  font-weight: 650;
+}
 .wh-moving :is(.wh-show-all, .wh-more):hover { text-decoration: underline; }
 @container (max-width: 450px) {
   .wh-summary { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
