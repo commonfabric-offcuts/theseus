@@ -118,12 +118,15 @@ try {
   for (const id of deep.slice(0, -1)) await open(heading(page, id));
   const ownHeader = outcome(page).locator(':scope > .ol-row');
   const otherHeader = page.locator(`#outline .ol-outcome[data-workspace-id="${other}"] > .ol-row`);
-  for (const target of [heading(page, moving), heading(page, child), heading(page, deep.at(-1)), ownHeader, otherHeader]) {
+  const movingHeader = heading(page, moving);
+  for (const target of [movingHeader, heading(page, child), heading(page, deep.at(-1)), ownHeader, otherHeader]) {
     const before = report.commands.length;
     await target.scrollIntoViewIfNeeded();
     await drag(page, heading(page, moving), target);
-    assert.equal(await page.locator('[data-folder-drop]').count(), 0);
-    assert.equal(await line(page).isVisible(), false);
+    // The held block marks its current slot. The root can also stay put.
+    const held = target === movingHeader;
+    assert.equal(await page.locator('[data-folder-drop]').count(), held || target === ownHeader ? 1 : 0);
+    assert.equal(await line(page).isVisible(), held);
     await page.mouse.up();
     await tag(page).waitFor({ state: 'detached' });
     assert.equal(report.commands.length, before);

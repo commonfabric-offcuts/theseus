@@ -194,6 +194,13 @@ Hold Option over a folder name to add aliases. Option over a topic row or
 gap does nothing. Dropping between rows reorders topics for the reader
 when the whole selection is in that list. If the selection spans lists,
 dragging any selected row moves the group to the destination list.
+Within a list, the insertion line follows the pointer through gaps and side
+padding. The top half of a topic, including its starred items, targets the
+position before it. The bottom half targets the position after it. The top
+quarter of a folder name targets the position before the folder. The bottom
+quarter of a closed folder name targets the position after it. The rest of
+the name moves the selection inside. Hold near the top or bottom of the
+list to scroll. Dropping on the rows being dragged leaves them in place.
 Each saved drop offers Undo for six seconds.
 
 Pass the returned `undo.operation_id` as the target of `folder.place_undo`

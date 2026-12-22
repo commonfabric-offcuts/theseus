@@ -102,7 +102,8 @@ try {
       await tag.waitFor();
       if (alt) await page.keyboard.down('Alt');
       const b = await to.boundingBox();
-      let yTarget = after || afterGroup ? b.y + b.height - 2 : b.y + b.height / 2;
+      const end = afterGroup ? await afterGroup.boundingBox() : b;
+      let yTarget = after || afterGroup ? end.y + end.height - 2 : b.y + b.height / 2;
       if (edge) {
         const next = await edge.boundingBox();
         yTarget = Math.round((b.y + b.height + next.y) / 2);
