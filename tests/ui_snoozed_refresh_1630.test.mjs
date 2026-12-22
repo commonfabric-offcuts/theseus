@@ -111,3 +111,58 @@ test('1630 releasing outside the button clears the hold and a stale button canno
   await old.onclick();
   assert.equal(sends.length, 0);
 });
+
+test('1630 a held Wake cannot clear a timer replaced directly or across two refreshes', async t => {
+  const { paint, button, sends } = setup(t);
+  const b = timer('b', 10);
+  for (const [removed, delayed] of [[false, false], [true, false], [true, true]]) {
+    const original = timer('a'), replacement = timer('a', 12);
+    paint(original, b);
+    const wake = button('a');
+    dispatch(wake, 'pointerdown', { button: 0, pointerId: 4 });
+    if (removed) paint(b);
+    paint(b, replacement);
+    dispatch(wake, 'pointerup', { pointerId: 4 });
+    if (delayed) await new Promise(resolve => setTimeout(resolve, 0));
+    const stale = wake.onclick({ detail: 1 });
+    assert.equal(sends.length, 0);
+    await stale;
+    assert.ok(button('a') === wake && !wake.disabled);
+    const done = wake.onclick();
+    assert.equal(sends.length, 1);
+    const request = sends.shift();
+    assert.deepEqual(request.args, { if_until_ms: replacement.until_ms });
+    request.resolve(true);
+    await done;
+  }
+});
+
+test('1630 preview trimming keeps the original guarded Wake but a complete removal cancels it', async t => {
+  const { host, paint, button, sends } = setup(t);
+  const a = timer('a', 15), b = timer('b');
+  for (const size of [0, 1, 50]) {
+    paint(a, b);
+    const wake = button('a');
+    dispatch(wake, 'pointerdown', { button: 0, pointerId: 2 });
+    const items = Array.from({ length: size }, (_, i) => timer('other-' + i));
+    paintSnoozed(host, { count: 51, items }, id => id, 'travel', () => true);
+    dispatch(wake, 'pointerup', { pointerId: 2 });
+    const done = wake.onclick();
+    assert.equal(sends.length, 1);
+    const request = sends.shift();
+    assert.equal(request.target.message_id, 'a');
+    assert.deepEqual(request.args, { if_until_ms: a.until_ms });
+    request.resolve(true);
+    await done;
+    assert.equal(button('a'), null);
+  }
+  paint(a, b);
+  const wake = button('a');
+  dispatch(wake, 'pointerdown', { button: 0, pointerId: 2 });
+  paint(b);
+  dispatch(wake, 'pointerup', { pointerId: 2 });
+  const stale = wake.onclick();
+  assert.equal(sends.length, 0);
+  await stale;
+  assert.equal(button('a'), null);
+});

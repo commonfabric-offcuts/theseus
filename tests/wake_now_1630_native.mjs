@@ -131,9 +131,38 @@ async function exercise(browser, key, width, look) {
       await settled(report.cancel.after);
       if (phone) assert.equal(await panel.evaluate(sheet => sheet.style.blockSize), '');
       await shot('cancel-settled');
+      // Another reader session wakes this timer and sets a different one on
+      // the same Ask. Neither refresh may retarget the original press.
+      const currentTimer = async () => (await run('view')).snoozed.items.find(item => item.message_id === target)?.until_ms;
+      const original = await currentTimer();
+      await wake(target).scrollIntoViewIfNeeded();
+      const box = await wake(target).boundingBox();
+      await page.evaluate(() => { window.events = []; });
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      assert.equal((await run('wake', { card: 'plain', until: original })).changed, true);
+      await fold.locator('h3').filter({ hasText: 'Snoozed · 3' }).waitFor();
+      const replacement = await run('snooze', { card: 'plain', hours: 6 });
+      await fold.locator('h3').filter({ hasText: 'Snoozed · 4' }).waitFor();
+      await shot('replacement');
+      await page.mouse.up();
+      const events = await page.evaluate(() => window.events);
+      assert.deepEqual(events.map(e => [e.type, e.id, e.trusted]), [
+        ['pointerdown', target, true], ['pointerup', target, true], ['click', target, true]]);
+      await settled([ids.long, ids.go, ids.short, target]);
+      assert.equal(await currentTimer(), replacement);
+      assert.equal(report.commands.length, 3);
+      report.replacement = { original, replacement, events };
+      await shot('replacement-held');
+      const fresh = waitReceipt(target);
+      await wake(target).click();
+      report.receipts.push(await fresh);
+      await settled([ids.long, ids.go, ids.short]);
+      assert.equal(await currentTimer(), undefined);
+      await shot('replacement-woken');
       assert.deepEqual(report.commands.map(c => [c.target.message_id, c.args]),
         [[pending, { if_until_ms: otherUntil }], [target, { if_until_ms: until }],
-          [ids.go, { if_until_ms: repeatUntil }]]);
+          [ids.go, { if_until_ms: repeatUntil }], [target, { if_until_ms: replacement }]]);
       for (const cmd of report.commands) {
         const receipt = report.receipts.find(r => r.operation_id === cmd.operation_id);
         assert.equal(receipt.status, 'committed');

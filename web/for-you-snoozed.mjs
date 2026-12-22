@@ -92,14 +92,18 @@ function makeRow(view, id) {
   button.dataset.wake = id;
   row.append(glyph('clock', doc, 15), copy, button);
   const entry = { row, title, detail, button };
+  let releasedUntil;
   button.onpointerdown = event => {
     if (event.button !== 0 || event.isPrimary === false || button.disabled) return;
     view.press?.controller.abort();
+    releasedUntil = undefined;
     const controller = new AbortController();
-    view.press = { button, controller };
+    view.press = { id, button, controller, until: entry.until };
     const options = { capture: true, signal: controller.signal };
     const finish = () => {
       if (controller.signal.aborted) return;
+      // A touch click can arrive after the layout hold has expired.
+      releasedUntil = view.press.cancelled ? null : view.press.until;
       controller.abort();
       view.press = null;
       reconcile(view);
@@ -114,16 +118,25 @@ function makeRow(view, id) {
     }, options);
     doc.defaultView.addEventListener('blur', finish, { signal: controller.signal });
   };
-  button.onclick = async () => {
+  button.onclick = async event => {
     const owner = snoozeOwner();
     if (button.disabled || !owner || rendered.get(view.host) !== view || !view.current()) return;
-    if (view.rows.get(id) !== entry || !view.order.has(id)) return;
-    if (view.press?.button === button) {
-      view.press.controller.abort();
+    if (view.rows.get(id) !== entry) return;
+    const press = view.press?.button === button ? view.press : null;
+    if (press) {
+      press.controller.abort();
       view.press = null;
+      if (press.cancelled) {
+        reconcile(view);
+        return;
+      }
+    } else {
+      if (!view.order.has(id)) return;
+      // Keyboard activation (detail 0) uses the row as it reads now.
+      if (event?.detail > 0 && releasedUntil !== undefined && releasedUntil !== entry.until) return;
     }
     button.disabled = true;
-    try { await wakeAsk(doc, owner, id, entry.until); }
+    try { await wakeAsk(doc, owner, id, press?.until ?? entry.until); }
     finally { button.disabled = false; reconcile(view); }
   };
   view.rows.set(id, entry);
@@ -160,5 +173,11 @@ export function paintSnoozed(host, result, nameOf, key, current) {
     if (entry.title.textContent !== title) entry.title.textContent = title;
     if (entry.detail.textContent !== detail) entry.detail.textContent = detail;
   });
+  // A full list can confirm removal. A bounded preview may simply have
+  // dropped the last row. Keep its original deadline for Core to verify.
+  const { press } = view;
+  if (press && (view.order.has(press.id)
+    ? view.rows.get(press.id).until !== press.until
+    : result.items.length === result.count)) press.cancelled = true;
   reconcile(view);
 }
