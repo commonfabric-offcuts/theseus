@@ -373,7 +373,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 
 /* Wide: three columns, each rail scrolling on its own. */
 @media(min-width:1181px){
-  [data-rails] .workspace-layout{grid-template-columns:18rem minmax(0,1fr) 18rem}
+  [data-rails] .workspace-layout{--things-width:20.2rem;grid-template-columns:18rem minmax(0,1fr) var(--things-width)}
   /* Outcome homes and Knowledge keep the outline and use the right rail's
      column for the main page. */
   [data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:18rem minmax(0,1fr)}
@@ -570,6 +570,22 @@ html body .message-menu-list.dock-join-menu{z-index:96}
   display:grid;grid-template-columns:minmax(0,1fr);grid-auto-flow:column;grid-auto-columns:auto}
 .open-dossiers-rows>li:has(>.open-dossier-unread-action:not([hidden]))>.open-dossier-row{
   grid-template-columns:.8rem minmax(0,1fr)}
+/* The right rail uses the title gutter for new dossiers. Keep the folder
+   as the touch drag handle, and keep the separate unread button operable. */
+@media not (pointer:coarse){
+  #things .open-dossier-row{grid-template-columns:minmax(0,1fr) auto}
+  #things li:has(>.open-dossier-unread-action:not([hidden]))>.open-dossier-row{grid-template-columns:minmax(0,1fr)}
+  #things .open-dossier-row>.open-dossier-mark{display:none}
+  #things .open-dossier-row:has(>.open-dossier-mark[data-state=new]){
+    .open-dossier-title{font-weight:600}
+    .open-dossier-caption{
+      position:relative;
+      &::before{content:"";position:absolute;inset-inline-start:-.4rem;top:calc(50% - 4px);
+        width:4px;height:8px;border-radius:2px;background:var(--highlight-text);pointer-events:none}
+      @media(forced-colors:active){&::before{forced-color-adjust:none;background:CanvasText}}
+    }
+  }
+}
 .open-dossier-unread-action:not([hidden]){display:grid;place-items:center;padding:0 .4rem;
   min-width:2rem;border:0;border-radius:.35rem;background:transparent;touch-action:pan-y pinch-zoom}
 @media(hover:hover){
