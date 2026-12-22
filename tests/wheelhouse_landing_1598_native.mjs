@@ -55,7 +55,8 @@ try {
     args: { headline: 'The west trail is open and the footbridge is ready for inspection.', moves } });
   await commit({ method: 'agent_outcome_pulse', sender: agent, args: { headline: 'The ridge has reopened.', moves } });
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [390, 1440]) for (const look of ['paper', 'black']) {
+  const widths = engine === 'webkit' ? [1440, 390] : [390, 1440];
+  for (const width of widths) for (const look of ['paper', 'black']) {
     const key = [engine, width, look].join('-'), phone = width === 390;
     const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1000 },
       isMobile: phone, hasTouch: phone, colorScheme: look === 'black' ? 'dark' : 'light' });
@@ -120,7 +121,10 @@ try {
           assert.equal(await card.count(), 1);
           if (scope === 'landing') {
             assert.ok(await host.evaluate(el => el.isConnected && el.nextElementSibling?.matches('.wheelhouse')));
-            assert.equal(await card.locator('.wh-waits').count(), Number(!rich));
+            const actions = card.locator('.wh-wait .wh-actions');
+            assert.equal(await actions.count(), 1);
+            for (const selector of ['[data-option="North"]', '[data-option="South"]', '.ask-choice-other:not(.ask-snooze)', '.ask-snooze'])
+              assert.ok(await actions.locator(selector).isVisible(), selector);
             if (rich) {
               await caught.locator('button').first().waitFor();
               for (const part of ['.wh-step', '.wh-move', '.wh-people']) await card.locator(part).first().waitFor();
@@ -141,10 +145,13 @@ try {
           if (!phone && retry) await depth.press('Enter');
           else await press(depth);
           if (retry) {
-            await card.getByRole('button', { name: "Couldn't load the full Wheelhouse · Retry" }).waitFor();
+            const summary = scope === 'conversation' ? 'outcome summary' : 'topic summary';
+            const target = rich ? summary : 'full Wheelhouse';
+            await card.getByRole('button', { name: "Couldn't load the " + target + " · Retry" }).waitFor();
             await settle();
             assert.ok(await old.evaluate(el => el.isConnected));
-            assert.ok(await depth.evaluate(el => document.activeElement === el && el.closest('.wh-byline') !== null));
+            assert.ok(await depth.evaluate((el, parent) => document.activeElement === el && el.closest(parent) !== null,
+              rich ? '.wh-top' : '.wh-byline'));
             assert.deepEqual(await prefs(), saved);
             assert.equal(await page.locator('.toast-tray :visible').count(), 0);
             await check();
@@ -187,6 +194,9 @@ try {
       await settle();
       assert.ok(await fallback.evaluate(el => el.isConnected && el.nextElementSibling?.matches('.wheelhouse')));
       assert.ok(await landing.locator('.wh-depth').evaluate(el => document.activeElement === el));
+      await landing.locator('.wh-waits').scrollIntoViewIfNeeded();
+      await settle();
+      await shot('landing-actions');
       await page.goto('about:blank');
       revision = await setOrder(false, revision);
       const feed = page.locator('#feed-wheelhouse .wheelhouse');
@@ -194,6 +204,23 @@ try {
       await exercise('feed', feed, true);
       await open(conversation.topic_id);
       await exercise('conversation', feed, true);
+      // The scenes share one question. Answer it last, by touch in WebKit and mouse in Chromium.
+      if (width === widths.at(-1) && look === 'black') {
+        await page.goto('about:blank');
+        revision = await setOrder(true, revision);
+        await open(topic_id);
+        await close.or(landing).first().waitFor();
+        if (await close.isVisible()) await press(close);
+        await landing.locator('.wh-top').waitFor();
+        const choice = page.waitForResponse(r => r.url().includes('/api/command') && r.request().postDataJSON().kind === 'message.choose');
+        await press(landing.locator('button[data-option="North"]'));
+        const receipt = await (await choice).json();
+        assert.equal(receipt.status, 'committed');
+        assert.ok(receipt.result.choice.reply_id);
+        result.answer = receipt.result.choice.reply_id;
+        await landing.locator('.wh-waits').waitFor({ state: 'detached' });
+        await landing.locator('.wh-top').waitFor();
+      }
       assert.deepEqual(result.faults, []);
       console.log('PASS', key);
     } catch (error) {

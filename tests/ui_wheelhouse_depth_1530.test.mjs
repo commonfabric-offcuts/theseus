@@ -186,7 +186,7 @@ test('a superseded expansion cannot repaint the old host or remember an unseen c
   assert.equal(values.size, 0);
 });
 
-test('One-Dossier and Feed share topic depth, with questions in just one place on the rich landing', async t => {
+test('One-Dossier and Feed share topic depth and keep questions in both cards', async t => {
   environment(t);
   const asks = [{ actor_id: 'reader', message_id: 'trail-question', root_id: 'q', withheld: true }];
   const { doc, host, summary, toggle } = await mounted({ feed: false, asks });
@@ -200,7 +200,7 @@ test('One-Dossier and Feed share topic depth, with questions in just one place o
   assert.equal(doc.activeElement, summary.card.querySelector('.wh-depth'));
   assert.equal(doc.activeElement.text, 'Lighter ‹');
   for (const selector of ['.wh-step', '.wh-move', '.wh-people']) assert.ok(summary.card.querySelector(selector));
-  assert.equal(summary.card.querySelector('.wh-waits'), null);
+  assert.equal(summary.card.querySelectorAll('.wh-wait').length, 1);
   const feed = await mounted({ asks });
   assert.equal(feed.summary.card.querySelector('.wh-depth').text, 'Lighter ‹');
   assert.ok(feed.summary.card.querySelector('.wh-waits'));
@@ -210,6 +210,37 @@ test('One-Dossier and Feed share topic depth, with questions in just one place o
   assert.deepEqual(page.children, [host, summary.card]);
   assert.ok(host.contains(heading));
   assert.equal(doc.activeElement.text, 'Dive deeper ›');
+});
+
+test('the first topic summary is not a prerequisite for rich questions on either landing', async t => {
+  const values = environment(t);
+  for (const feed of [false, true]) {
+    values.clear();
+    const asks = [{ actor_id: 'reader', message_id: 'trail-question', root_id: 'q', withheld: true }];
+    const { summary, toggle, calls } = await mounted({ feed, empty: true, asks });
+    await toggle();
+    assert.ok(summary.card.querySelector('.wh-empty'));
+    assert.equal(summary.card.querySelectorAll('.wh-wait').length, 1);
+    assert.ok(!calls.includes('releases'));
+  }
+});
+
+test('a landing restores the depth control position even if the opener lost focus to the body', async t => {
+  environment(t);
+  let release;
+  const { doc, summary, toggle } = await mounted({ feed: false, pause: () => new Promise(resolve => { release = resolve; }) });
+  const moves = [];
+  doc.defaultView = { scrollY: 95, scrollBy: target => moves.push(target) };
+  doc.body = doc.byId('body');
+  const create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { getBoundingClientRect: () => ({ top: 185, height: 36 }) });
+  summary.card.querySelector('.wh-depth').getBoundingClientRect = () => ({ top: 135, height: 28 });
+  await toggle();
+  doc.body.focus();
+  release();
+  await turn();
+  assert.deepEqual(moves, [{ top: 54, behavior: 'instant' }]);
+  assert.equal(doc.activeElement, summary.card.querySelector('.wh-depth'));
 });
 
 test('standalone Outcome ignores a folded Conversation preference and has no depth control', async t => {
@@ -235,8 +266,9 @@ test('a failed depth switch keeps the displayed card and choice until an inline 
       assert.equal(summary.card, card);
       assert.equal(values.get(key), choice);
       assert.equal(summary.visit.rich, expanded);
-      const line = card.querySelector('.wh-byline, .wh-first, .wh-empty');
-      assert.match(line.text, /Couldn't load the full Wheelhouse · Retry/);
+      const line = card.querySelector(expanded ? '.wh-top' : '.wh-byline, .wh-first');
+      const target = expanded ? options.outcome ? 'outcome summary' : 'topic summary' : 'full Wheelhouse';
+      assert.equal(line.querySelector('.wh-depth').text, "Couldn't load the " + target + " · Retry");
       assert.equal(line.querySelectorAll('.wh-depth').length, 1);
       assert.equal(doc.activeElement, line.querySelector('.wh-depth'));
       summary.options.read = read;

@@ -87,15 +87,15 @@ async function outcomeMessages(asks, read, current) {
   return messages;
 }
 
-export async function readWheelhouse({ topicId, workspaceId, viewer, read, current, compact = false }) {
+export async function readWheelhouse({ topicId, workspaceId, viewer, read, current, compact = false, beforeFirst = false }) {
   const answer = workspaceId ? await read('outcome_pulse', { workspace_id: workspaceId })
     : await read('topic_pulse', { topic_id: topicId });
   if (!current() || (workspaceId ? answer?.workspace_id !== workspaceId : answer?.topic_id !== topicId)) return null;
   const { pulse, refresh, heartbeat } = answer;
-  if (pulse === null && (!compact || !answer.asks)) return { pulse, refresh, heartbeat };
+  if (pulse === null && (!answer.asks || (!compact && !beforeFirst))) return { pulse, refresh, heartbeat };
   const asks = answer.asks.filter(ask => ask.actor_id === viewer);
   // On a checking ask it is the asker who owes the next answer.
-  if (compact) return { pulse, refresh, heartbeat, activity: answer.activity, asks: asks.filter(ask => !ask.checking) };
+  if (compact || pulse === null) return { pulse, refresh, heartbeat, activity: answer.activity, asks: asks.filter(ask => !ask.checking) };
   // The summary contains neither answer fences nor deployment dates. Match
   // the reader's asks to the current messages, never to a similar excerpt.
   // Match the Course read's fifty-topic window without walking folders
@@ -135,6 +135,10 @@ export function targetMini({ word, counts }) {
 // A compact chart has no release series. Never walk deployment history here.
 export async function readTopicSummary(options) {
   const data = await readWheelhouse({ ...options, compact: true });
+  return summaryQuestions(data, options);
+}
+
+async function summaryQuestions(data, options) {
   if (!data || !options.current()) return null;
   const { topicId, read, current } = options;
   const messages = options.workspaceId ? await outcomeMessages(data.asks ?? [], read, current)
@@ -284,26 +288,27 @@ function cardFor(doc, data, context) {
     card.append(top);
     if (!pulse) {
       card.append(node('div', 'wh-empty', firstSummaryWords(data)));
-      return { card };
+      if (!asks?.length) return { card };
+    } else {
+      active = workspaceId ? participants.filter(person => data.topicMap.workers.has(person.actor_id) &&
+        person.active !== false && person.enabled !== false && !person.seat_ended)
+        : workers(context.topic, participants, activity.end_ms);
+      const byline = node('div', 'wh-byline');
+      byline.append('Written by ', node('strong', '', nameOf(pulse.writer_id)), ' at ', timeNode(pulse.written_ms, doc), openCount);
+      card.append(node('h3', 'wh-headline', pulse.headline), byline);
+      if (target) {
+        const heading = node('div', 'wh-box wh-heading');
+        const goal = node('div', 'wh-goal', target.text?.split(/\r?\n/)[0] || 'No target written yet.');
+        const facts = node('div', 'wh-facts');
+        const state = node('b', 'wh-word', WORD[target.word] ?? 'No target yet');
+        state.dataset.word = target.word;
+        facts.append(state, node('span', 'wh-checks', groupCounts(target.counts)));
+        goal.append(facts);
+        heading.append(node('div', 'wh-label', 'Heading'), goal);
+        card.append(heading);
+      }
+      card.append(activityChart(doc, activityPlot(activity, asks, deployments, looked), active.length));
     }
-    active = workspaceId ? participants.filter(person => data.topicMap.workers.has(person.actor_id) &&
-      person.active !== false && person.enabled !== false && !person.seat_ended)
-      : workers(context.topic, participants, activity.end_ms);
-    const byline = node('div', 'wh-byline');
-    byline.append('Written by ', node('strong', '', nameOf(pulse.writer_id)), ' at ', timeNode(pulse.written_ms, doc), openCount);
-    card.append(node('h3', 'wh-headline', pulse.headline), byline);
-    if (target) {
-      const heading = node('div', 'wh-box wh-heading');
-      const goal = node('div', 'wh-goal', target.text?.split(/\r?\n/)[0] || 'No target written yet.');
-      const facts = node('div', 'wh-facts');
-      const state = node('b', 'wh-word', WORD[target.word] ?? 'No target yet');
-      state.dataset.word = target.word;
-      facts.append(state, node('span', 'wh-checks', groupCounts(target.counts)));
-      goal.append(facts);
-      heading.append(node('div', 'wh-label', 'Heading'), goal);
-      card.append(heading);
-    }
-    card.append(activityChart(doc, activityPlot(activity, asks, deployments, looked), active.length));
   }
   const face = id => {
     const initials = nameOf(id).split(/[\s-]+/u).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase();
@@ -327,10 +332,8 @@ function cardFor(doc, data, context) {
     };
     return a;
   };
-  // On a rich One-Dossier landing the caught-up page shows the questions.
-  const showWaits = !rich || context.visit.feed || workspaceId;
   const waits = node('div', 'wh-waits');
-  for (const ask of showWaits ? asks : []) {
+  for (const ask of asks) {
     const item = ask.withheld ? null : messages.get(ask.message_id);
     const question = item && questionOf(item);
     if (item && (!question?.waiting_on?.includes(viewer) || question.state !== 'waiting' ||
@@ -419,6 +422,7 @@ function cardFor(doc, data, context) {
     return { card, updateMap };
   }
   if (waits.childElementCount) card.append(node('h4', 'wh-label', 'Waiting on you · ' + waits.childElementCount), waits);
+  if (!pulse) return { card };
   if (course.length || missing) {
     card.append(node('h4', 'wh-label', 'Course · next steps'));
     for (const step of course) {
@@ -717,8 +721,11 @@ export class TopicWheelhouse {
       }
       this.card = card;
     };
-    const readSummary = rich ? readWheelhouse : readTopicSummary;
-    readSummary({ ...this.options, current, feed }).then(async data => {
+    const options = { ...this.options, current, feed };
+    const reading = rich ? readWheelhouse({ ...options, beforeFirst: !options.workspaceId }) : readTopicSummary(options);
+    reading.then(async data => {
+      // Answering a topic question does not require a writer's first headline.
+      if (rich && !options.workspaceId && data?.pulse === null) data = await summaryQuestions(data, options);
       if (!current() || visit.again) return;
       if (!data) throw Error('The Wheelhouse could not be confirmed.');
       const details = this.options.context(feed);
@@ -761,7 +768,8 @@ export class TopicWheelhouse {
       const doc = host.ownerDocument;
       const active = doc.activeElement;
       const switching = visit.switching;
-      const key = switching && (active === switching || !active || active === doc.body) ? 'depth' : active?.dataset.whFocus;
+      const keepDepth = switching && (active === switching || !active || active === doc.body);
+      const key = keepDepth ? 'depth' : active?.dataset.whFocus;
       // A detached More panel can abandon an in-flight explanation read.
       // Reopening after a depth change must start with a usable disclosure.
       if (switching) visit.disclosures.clear();
@@ -781,7 +789,7 @@ export class TopicWheelhouse {
         const top = view?.scrollY;
         // Revealing the caught-up questions above the rich card changes
         // its offset. Hold the depth control if the reader is still on it.
-        const anchor = view && !feed && active === switching && switching.getBoundingClientRect();
+        const anchor = view && !feed && keepDepth && switching.getBoundingClientRect();
         place(card);
         if (view && view.scrollY !== top) view.scrollTo({ top, behavior: 'instant' });
         if (anchor) {
@@ -838,15 +846,10 @@ export class TopicWheelhouse {
         const retry = visit.switching;
         visit.rich = !rich;
         visit.switching = null;
-        const focused = doc.activeElement === retry;
-        retry.textContent = "Couldn't load the full Wheelhouse · Retry";
+        retry.textContent = rich ? "Couldn't load the full Wheelhouse · Retry"
+          : options.workspaceId ? "Couldn't load the outcome summary · Retry" : "Couldn't load the topic summary · Retry";
         retry.removeAttribute('aria-label');
         retry.classList.add('wh-depth-retry');
-        const line = this.card.querySelector('.wh-byline, .wh-first, .wh-empty');
-        const group = line.querySelector('.wh-dive');
-        if (group) group.replaceChildren(retry);
-        else if (!line.contains(retry)) line.append(retry);
-        if (focused) retry.focus({ preventScroll: true });
         return;
       }
       // A failed ordinary refresh must retire stale answers, but leave

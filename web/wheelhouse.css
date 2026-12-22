@@ -394,6 +394,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   text-align: start;
 }
 .wh-dive:has(.wh-depth-retry) { max-width: 100%; }
+.wh-dive:has(.wh-depth-retry) .wh-depth-separator { display: none; }
+.wh-top:has(.wh-depth-retry) { flex-wrap: wrap; }
 /* On wide landings let the byline reach the same edge as Lighter.
    The sparkline shares the headline row. */
 @container (min-width: 451px) {

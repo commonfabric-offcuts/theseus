@@ -310,9 +310,10 @@ In Feed and on the One-Dossier caught-up page, **Dive deeper ›** opens
 the full Wheelhouse in place. **Lighter ‹** returns to the summary. A topic
 starts light and shares its saved choice across both views. Its full view
 shows the open dossier count, activity, Course, Log and active workers.
-Feed also shows questions in the full card. In One-Dossier they stay on the
-caught-up page. If switching fails, the current card and choice stay in
-place and the byline offers **Retry**.
+Both depths keep questions and their answer buttons in the card, even
+before the first summary. The question count on the caught-up page opens
+the dossier. If switching fails, the current card and saved choice stay
+in place and the same button offers **Retry**.
 
 The outcome’s Conversation starts with the full outcome Wheelhouse, including
 its topic grid. Folding it keeps the outcome summary and questions. Both
