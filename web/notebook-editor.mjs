@@ -41,7 +41,7 @@ export function notebookTools(page, field, finish) {
     }
   });
   actions.append(cancel, done);
-  bar.append(tools.toolbar, actions, tools.marks.error);
+  bar.append(tools.toolbar, actions);
   function paint() {
     paintRenderedTools(field, tools);
     bar.hidden = field.readOnly || field === page.text && !page.textActive;

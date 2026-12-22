@@ -2160,13 +2160,15 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window[data-window-message] :is(.message-card[data-floating-root],[data-floating-root]>.message-card)>.message-reactions
   >:is([data-thumb-chip],.reaction-pending,.message-emoji),
 .message-window[data-window-message] :is(.message-card[data-floating-root],[data-floating-root]>.message-card)
-  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-emoji))){display:none}
+  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-reply-slot,.message-emoji))){display:none}
 .message-window-footer-actions :is(.message-window-reply,.reaction-first[data-thumb-chip]),.message-card-reply{
   --window-action-size:32px;display:inline-grid;grid-auto-flow:column;place-content:center;align-items:center;gap:.12rem;
   inline-size:var(--window-action-size);block-size:var(--window-action-size);min-block-size:var(--window-action-size);
   padding:0;border:1px solid #879598;
   border-radius:50%;background:transparent;color:inherit;font:inherit;line-height:1;opacity:1
 }
+/* A moved card can retain its feed Reply pill. The window owns Reply. */
+.message-window :is(.message-reply-slot,.message-card-reply[data-reply-pill]){display:none}
 .message-window-footer-actions .reaction-ungiven-emoji{filter:grayscale(1) brightness(1.55)}
 .message-window-footer-actions .message-window-reply{align-self:end;flex:none}
 .message-window-footer-actions .message-window-reply[hidden]{display:none}
@@ -2354,7 +2356,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)>.message-reactions
   >:is([data-thumb-chip],.reaction-pending,.message-emoji),
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)
-  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-emoji))){display:none}
+  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-reply-slot,.message-emoji))){display:none}
 .cover-window-popped-out{border:1px dashed var(--line);border-radius:.35rem}
 .message-window-jump.cover-window-popped-out{
   padding:.15rem .4rem;border-color:#5f6e72;
@@ -3430,7 +3432,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   white-space: nowrap;
   box-shadow: 0 0 0 1px var(--pin-fill);
 }
-.topic-pin-line :is(.topic-pin-remove,.topic-pin-actions) {
+.topic-pin-line :is(.topic-pin-remove,.topic-pin-actions,.topic-pin-discuss) {
   position: absolute;
   top: .05rem;
   display: grid;
@@ -3446,9 +3448,10 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   line-height: 1;
   opacity: 0;
 }
-.topic-pin-remove { left: .6rem; }
+.topic-pin-remove, .topic-pin-line .topic-pin-discuss { left: .6rem; }
+.topic-pin-line .topic-pin-discuss .glyph { width: 12px; height: 12px; }
 .topic-pin-actions { right: .6rem; }
-.topic-pin-line:is(:hover, :focus-within) :is(.topic-pin-remove, .topic-pin-actions) { opacity: 1; }
+.topic-pin-line:is(:hover, :focus-within) :is(.topic-pin-remove, .topic-pin-actions, .topic-pin-discuss) { opacity: 1; }
 .topic-pin-panel {
   order: 1;
   flex: 0 0 calc(100% + var(--lead));
@@ -3536,7 +3539,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 }
 .topic-pins .topic-pins-more:hover { background: var(--row-hover); }
 @media (max-width: 760px), (hover: none) {
-  .topic-pin-line .topic-pin-actions { display: none; }
+  .topic-pin-line :is(.topic-pin-actions, .topic-pin-discuss) { display: none; }
   .topic-pin-line .topic-pin-remove {
     left: auto;
     right: calc(50% - var(--pin-icon) / 2 - .35rem);

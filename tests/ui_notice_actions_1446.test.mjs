@@ -76,12 +76,14 @@ test('the lit notice keeps its own menu and no floating bar until it leaves Noti
   section.append(card, group);
   let tools = 0;
   const menu = Object.assign(Object.create(MessageMenu.prototype), {
-    lit: card, item: () => ({ id: 'a' }),
-    buttons: { more: doc.createElement('button'), pin: doc.createElement('button') },
+    doc, lit: card, item: () => ({ id: 'a' }), claim: target => target.focus(),
+    buttons: { full: doc.createElement('button'), more: doc.createElement('button'), pin: doc.createElement('button') },
     bar: { hidden: false, style: {} }, paintCardTools() { tools++; }, cardToolState() {},
   });
   assert.equal(menu.bylineTools(card), group);
+  menu.buttons.full.focus();
   menu.paintBar();
+  assert.equal(doc.activeElement, card, 'a notice taking over the toolbar returns focus to its card');
   assert.equal(tools, 1);
   assert.equal(menu.bar.hidden, true);
   assert.equal(menu.moreFor(card), group.children[2]);

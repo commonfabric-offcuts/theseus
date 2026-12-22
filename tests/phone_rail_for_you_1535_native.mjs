@@ -113,7 +113,7 @@ async function check(width, height, on, look, count, route = 'topic=map-0-0') {
     result.scroll = await rail.evaluate(el => {
       const box = sel => el.querySelector(sel)?.getBoundingClientRect().toJSON();
       return { top: el.scrollTop, header: box('.ol-sums'), row: box('.ol-for-you'), close: box('#rail-close'),
-        pill: box('.ol-for-you-count'), strip: box('.ol-strip'), list: box('.ol-list'), keys: box('.ol-keys') };
+        pill: box('.ol-for-you-count'), strip: box('.ol-strip'), list: box('.ol-list'), foot: box('.rail-foot') };
     });
     const r = result.scroll;
     assert.ok(r.header.bottom <= r.row.top && r.row.top < 30, JSON.stringify(r));
@@ -173,7 +173,7 @@ async function check(width, height, on, look, count, route = 'topic=map-0-0') {
         await frames(page);
         const end = await rail.evaluate(el => {
           const box = name => el.querySelector(name).getBoundingClientRect();
-          return { gap: box('.ol-keys').top - box('.ol-plus').bottom, last: box('.rail-foot').bottom,
+          return { gap: box('.rail-foot').top - box('.ol-plus').bottom, last: box('.rail-foot').bottom,
             height: el.clientHeight, first: box('.ol-strip').top, row: box('.ol-for-you').bottom };
         });
         (result.ends ??= {})[size] = end;

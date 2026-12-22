@@ -163,6 +163,10 @@ leaves it read), and as unread while it is marked unread (`readNow`, `web/card-r
 light and less than a third in dark, so read and unread differ at a glance on a
 phone's screen as well as a laptop's.
 
+In floating windows and expanded pin panels, cards keep their full background
+when read or marked unread. The New and Unread pills still show reading
+state. The Grey setting for agent cards still applies.
+
 The dossier header shows one red **N for you** count for the unread
 messages shown in that dossier. It uses Core's unread facts and unread
 marks. The existing on-screen read report clears its confirmed messages

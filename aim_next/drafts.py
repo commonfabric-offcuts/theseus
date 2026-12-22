@@ -7,7 +7,7 @@ from . import delegation
 from .operation_records import operation_fingerprint, record_operation
 from .authority import AuthorityError
 
-from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _revision
+from .contract import LIMITS, READABLE, Refusal, _body, _identifier, _json, _page_size, _revision
 from .conversation import INTENT_REQUIRED
 from .data_subjects import DATA_DRAFT_KINDS, check_subject
 from . import addressing, message_design, reply_passages, whispers
@@ -67,6 +67,27 @@ def _source_key(ref):
     if ref.get("kind") in ("topic", *DATA_DRAFT_KINDS) and set(ref) != {"kind", "id"}:
         raise Refusal("INVALID_ARGUMENT", "A composer reference contains only kind and id")
     return _json([_identifier(ref.get("kind")), _identifier(ref.get("id"))])
+
+
+def _attachment_workspace(db, actor, topic_id, ref, writing):
+    if not writing["attachments"]:
+        return None
+    if ref["kind"] == "new_topic":
+        opening = writing.get("opening")
+        if opening is not None and (not isinstance(opening, dict) or opening.get("workspace_id") != ref["workspace_id"]):
+            return None
+        return ref["workspace_id"]
+    # A pencil can keep its draft in one topic while sending to another.
+    # Resolve the selected topic here instead of trusting a client outcome.
+    destination = writing.get("pencil_destination")
+    if destination:
+        topic_id = destination["topicId"]
+    topic = db.execute(
+        "SELECT t.workspace_id FROM topics t JOIN workspaces w ON w.id=t.workspace_id "
+        "WHERE t.id=:topic AND " + READABLE, dict(topic=topic_id, actor=actor)).fetchone()
+    if topic is None or (destination and destination["workspaceId"] != topic[0]):
+        return None
+    return topic[0]
 
 
 def _holds_writing(payload):
@@ -262,7 +283,8 @@ class Drafts:
         # Writing that opens a topic is never a whisper, whatever its source.
         if ref["kind"] == "new_topic" or payload.get("opening") is not None:
             whispers.refuse_opening(payload)
-        payload["attachments"] = self._attachment_refs(db, actor, payload["attachments"])
+        payload["attachments"] = self._attachment_refs(
+            db, actor, payload["attachments"], workspace_id=_attachment_workspace(db, actor, topic_id, ref, payload))
         payload["source_ref"] = ref
         payload[TELL_FIRST] = True
         if row:
@@ -425,7 +447,9 @@ class Drafts:
             if not snapshot.get("reply_to"):
                 raise Refusal("INVALID_ARGUMENT", "A cover check needs a public reply target")
             snapshot["cover_check"] = args["cover_check"]
-        snapshot["attachments"] = self._attachment_refs(db, writer, snapshot["attachments"], ready=True)
+        snapshot["attachments"] = self._attachment_refs(
+            db, writer, snapshot["attachments"], ready=True,
+            workspace_id=_attachment_workspace(db, writer, row["topic_id"], source, snapshot))
         if previous_reply is not None and not _distinct_reply(
                 _reply_attachment_ids(snapshot), _reply_attachment_ids(previous_reply)):
             raise Refusal("REPLY_ALREADY_PREPARED", "Another device already prepared this open reply",
@@ -482,7 +506,8 @@ class Drafts:
         if (not target or target["topicId"] != destination["id"] or target["workspaceId"] != destination["workspace_id"]
                 or saved.get("whisper") or saved.get("wiki_subject")
                 or saved["body"] != snapshot["body"] or saved["quotes"] != snapshot["quotes"]
-                or saved["attachments"] != self._attachment_refs(db, actor, snapshot["attachments"])):
+                or saved["attachments"] != self._attachment_refs(
+                    db, actor, snapshot["attachments"], workspace_id=destination["workspace_id"])):
             raise Refusal("PENCIL_DRAFT_CHANGED", "The writing or its destination changed. Reopen the pencil to check your saved writing.")
         latest = self._latest_dossier_submission(db, actor, row["source_key"], row["topic_id"])
         if latest and latest["status"] is None and not latest["aside"] and latest["visible"]:
