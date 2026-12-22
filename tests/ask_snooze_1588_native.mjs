@@ -269,12 +269,71 @@ async function exercise(key, width, look) {
       'ask.unsnooze', 'ask.snooze', 'ask.unsnooze', 'ask.snooze', 'ask.snooze']);
     assert.equal(new Set(report.commands.map(cmd => cmd.operation_id)).size, 8);
     assert.ok(!report.askerCommands.some(kind => ['ask.snooze', 'ask.unsnooze'].includes(kind)));
+    const deadlines = new Map();
     for (const cmd of report.commands) {
       assert.ok(cmd.expected.authority);
       assert.deepEqual(Object.keys(cmd.expected), ['authority']);
-      if (cmd.kind === 'ask.snooze') assert.ok(Number.isSafeInteger(cmd.args.until_ms));
-      else assert.deepEqual(cmd.args, {});
+      if (cmd.kind === 'ask.snooze') {
+        assert.ok(Number.isSafeInteger(cmd.args.until_ms));
+        deadlines.set(cmd.target.message_id, cmd.args.until_ms);
+      } else assert.deepEqual(cmd.args, { if_until_ms: deadlines.get(cmd.target.message_id) });
     }
+    assert.deepEqual(report.errors, []);
+    // A second author replaces the prompt in For you. A fresh page must still
+    // show the wake on the first Ask in Feed, and only on that Ask.
+    await run('due');
+    const later = await run('later');
+    assert.deepEqual((await run('view')).items.map(row => row.wait.ask_id), [later]);
+    await ready(topic);
+    const second = page.locator('.wh-wait[data-ask="' + later + '"]');
+    await second.waitFor();
+    await feed.locator('.wh-wake').filter({ hasText: /back now/ }).waitFor();
+    assert.equal(await second.locator('.wh-wake').count(), 0);
+    await shot('two-prompts', page.locator('.wh-waits').filter({ has: feed }));
+
+    // Hold a real Undo in flight until the other tab replaces tomorrow's timer.
+    // Core must reject it even if this tab has not painted the new badge yet.
+    const url = topic + '&message=' + ids.short;
+    const other = await context.newPage();
+    other.setDefaultTimeout(7500);
+    await other.goto(url);
+    const otherReader = other.locator('#reader[open]');
+    await otherReader.locator('.ask-snooze').waitFor();
+    await ready(url);
+    await press(reader.locator('.ask-snooze'));
+    await press(menu.locator('button').filter({ hasText: /^Tomorrow[^ ]{3} 9 AM/ }));
+    await undo.waitFor();
+    const isWake = req => req.url().endsWith('/api/command') && req.postDataJSON().kind === 'ask.unsnooze';
+    let release;
+    const delay = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/command', async route => {
+      if (isWake(route.request())) await delay;
+      await route.continue();
+    });
+    const waiting = page.waitForRequest(isWake);
+    try {
+      await press(undo);
+      const old = (await waiting).postDataJSON();
+      assert.deepEqual(old.args, { if_until_ms: report.commands[8].args.until_ms });
+      await press(otherReader.locator('.ask-snooze'));
+      const picker = other.locator('dialog.ask-snooze-menu[open]');
+      await press(button(picker, 'Pick a time…'));
+      await picker.locator('[type=time]').fill('18:00');
+      await press(button(picker, 'Snooze'));
+      await otherReader.locator('.ask-snooze-line').filter({ hasText: /6 PM/ }).first().waitFor();
+      const result = page.waitForResponse(res => isWake(res.request()));
+      release();
+      const receipt = await (await result).json();
+      assert.equal(receipt.error.code, 'SNOOZE_CHANGED');
+      assert.equal(receipt.recorded, true);
+    } finally { release(); }
+    await reader.locator('.ask-snooze-line').filter({ hasText: /6 PM/ }).first().waitFor();
+    const remaining = (await run('view')).snoozed.items.find(item => item.message_id === ids.short);
+    assert.deepEqual(report.commands.slice(8).map(cmd => cmd.kind), ['ask.snooze', 'ask.unsnooze', 'ask.snooze']);
+    assert.equal(new Set(report.commands.map(cmd => cmd.operation_id)).size, 11);
+    assert.equal(remaining.until_ms, report.commands[10].args.until_ms);
+    assert.ok(remaining.until_ms > report.commands[8].args.until_ms);
+    await shot('replacement');
     assert.deepEqual(report.errors, []);
   } catch (error) {
     await shot('failure').catch(() => {});

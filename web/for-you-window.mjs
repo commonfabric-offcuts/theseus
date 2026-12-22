@@ -4,7 +4,7 @@ import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit } from './ask-check-age.mjs';
 import { snoozeOwner, choiceControls } from './ask-choice-controls.mjs';
-import { snoozeChip, wakeWords } from './ask-snooze.mjs';
+import { retireReplacedTimers, snoozeChip, wakeWords } from './ask-snooze.mjs';
 import { paintSnoozed } from './for-you-snoozed.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
@@ -770,12 +770,14 @@ export class ForYouWindow {
       });
     }
     const hadSnoozed = this.hasSnoozed;
-    if (refreshing) this.snoozed = checking?.snoozed;
+    if (refreshing) {
+      this.snoozed = checking?.snoozed;
+      retireReplacedTimers(snoozeOwner(), this.snoozed?.items);
+    }
     this.loadedWorkspace = workspace;
     this.readRows = readRows;
     this.cursor = after;
     this.rows = next;
-    this.paintFeedWakes(next);
     if (refreshing) {
       for (const { sourcePreview } of next.values()) {
         if (sourcePreview) sourcePreview.refreshing = false;
@@ -939,23 +941,6 @@ export class ForYouWindow {
     this.answerSection.hidden = !rows.length;
     this.answerMore.hidden = this.answerCursor == null;
     return rows.length > 0;
-  }
-
-  // The waiting list carries wake times. Share those with existing Feed cards
-  // and cards rendered later, without a second read for each Ask.
-  paintFeedWakes(rows) {
-    const owner = snoozeOwner();
-    if (!owner) return;
-    const wakes = new Map();
-    for (const { item } of rows.values()) {
-      if (item.wait?.snooze) wakes.set(item.wait.ask_id, wakeWords(item.wait.snooze));
-    }
-    if (!wakes.size && !owner.wakes?.size) return;
-    owner.wakes = wakes;
-    for (const line of this.doc.querySelectorAll('.wh-wake')) {
-      const words = wakes.get(line.closest('.wh-wait').dataset.ask) ?? '';
-      if (line.textContent !== words) line.textContent = words;
-    }
   }
 
   get hasSnoozed() {
@@ -2635,7 +2620,6 @@ export class ForYouWindow {
     const hadSnoozed = this.hasSnoozed;
     this.snoozed = null;
     if (this.snoozedSection) paintSnoozed(this.snoozedSection, null);
-    this.paintFeedWakes(new Map());
     if (hadSnoozed) this.snoozedChanged?.();
     this.answers.clear();
     this.answerCount = 0;

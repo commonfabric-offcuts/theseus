@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AskChoices, paintChoiceRows, snoozeOwner } from '../web/ask-choice-controls.mjs';
-import { canSnooze, openSnooze, pickTime, presets, sendTimer, snoozeTime, wakeAsk, wakeWords } from '../web/ask-snooze.mjs';
+import { canSnooze, openSnooze, pickTime, presets, retireReplacedTimers, sendTimer, snoozeTime, wakeAsk, wakeWords } from '../web/ask-snooze.mjs';
 import { paintSnoozed } from '../web/for-you-snoozed.mjs';
 import { ForYouArrivals } from '../web/for-you-arrivals.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { SheetDossierReply } from '../web/sheet-dossier-reply.mjs';
 import { SheetDossier } from '../web/sheet-dossier.mjs';
 import { configureQuestionStates, QuestionStates, questionPill } from '../web/question-state.mjs';
 import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
@@ -144,7 +145,7 @@ test('1588 a lost or mismatched receipt retries the exact timer, and a later wak
   await sendTimer(owner, 'ask', until, true);
   await sendTimer(owner, 'ask', until + 60000);
   await sendTimer(owner, 'ask', until + 60000, true);
-  assert.deepEqual(requests[3].args, {});
+  assert.deepEqual(requests[3].args, { if_until_ms: until });
   assert.equal(requests[3].kind, 'ask.unsnooze');
   assert.equal(new Set(requests.map(req => req.operation_id)).size, 4);
   assert.equal(refreshes, 4);
@@ -171,10 +172,25 @@ test('1588 failed wake retries the same request only until a recorded refusal re
   await retry.onclick();
   assert.equal(requests.length, 2);
   assert.equal(requests[0], requests[1]);
+  assert.deepEqual(requests[1].args, { if_until_ms: at(22, 9) });
   assert.equal(refreshes, 1);
   assert.equal(notice().dataset.tone, 'trouble');
   assert.equal(notice().querySelector('button'), null);
   assert.equal(notice().querySelector('span').textContent, 'Already resolved');
+});
+
+test('1588 only a known different deadline retires an unconfirmed Retry', async t => {
+  const doc = miniDocument();
+  doc.body = doc.byId('body');
+  t.mock.method(globalThis, 'setTimeout', () => 0);
+  const owner = { current: () => true, review: async () => { throw Error('Offline'); } };
+  await wakeAsk(doc, owner, 'ask', at(22, 9));
+  const retry = () => doc.body.querySelector('button');
+  retireReplacedTimers(owner, []);
+  retireReplacedTimers(owner, [{ message_id: 'ask', until_ms: at(22, 9) }]);
+  assert.equal(retry().textContent, 'Retry');
+  retireReplacedTimers(owner, [{ message_id: 'ask', until_ms: at(22, 18) }]);
+  assert.equal(retry(), null);
 });
 
 test('1588 a resolved Ask in a pop-out drops snooze state even if the source still says waiting', t => {
@@ -216,3 +232,34 @@ test('1588 a snooze that fails after the menu closes still reports trouble', asy
   assert.equal(notice.dataset.tone, 'trouble');
   assert.equal(notice.querySelector('span').textContent, 'Offline');
 });
+
+for (const closed of [false, true]) {
+  const label = closed ? 'Answer anyway → Other…' : 'Reply…';
+  test('1588 posted sheet ' + label + ' opens the original Ask and rejects a replaced entry', async () => {
+    const doc = escapeDocument(), card = doc.createElement('article');
+    doc.body.append(card);
+    const question = closed
+      ? { state: 'resolved', waiting_on: [], checks: [{ author_id: 'writer', reader_id: 'viewer',
+        closed_ms: Date.now() - 2 * 86400000, can_reply: true, options: [] }] }
+      : { state: 'waiting', waiting_on: ['viewer'], archived: false, can_answer_by_reply: true };
+    const item = { id: 'ask', intent: 'ask', topic_id: 't', body: 'Choose?', question };
+    const entries = new Map([['ask', { item }]]);
+    let focused = 0, target;
+    const reply = { begin: SheetDossierReply.prototype.begin, posted: { topicId: 't' }, replyRegistry: () => ({}),
+      readChoice: async ask => { target = ask; return { item: ask }; },
+      bar: { close() {} }, paint() {}, field: { focus() { focused++; } } };
+    const sheet = { document: doc, entries, reply, bootstrap: { actor: 'viewer' }, actorName: id => id,
+      goAheadAvailable: () => false, askChoices: new AskChoices({}) };
+    SheetDossier.prototype.addDetails.call(sheet, card, item, 'root');
+    const press = words => [...card.querySelectorAll('button')].find(button => button.textContent === words)
+      .onclick({ stopPropagation() {} });
+    if (closed) await press('Answer anyway');
+    const action = closed ? 'Other…' : 'Reply…';
+    await press(action);
+    assert.equal(focused, 1);
+    assert.equal(target, item);
+    entries.set('ask', { item: { ...item, revision: 2 } });
+    await press(action);
+    assert.equal(focused, 1);
+  });
+}

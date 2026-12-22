@@ -584,12 +584,13 @@ export class SheetDossier {
     if (choices.length || checks.length || waiting || question?.snoozed?.length) {
       const host = doc.createElement('div');
       host.className = 'sheet-dossier-choices';
+      // Display the retained question but target the exact entry that opened the reply.
+      const current = () => this.askChoices.current() && this.entries.get(item.id)?.item === item;
       const words = item.body.trim();
       const asked = choices[0]?.text;
       paintChoiceRows(host, choices, { ...context, readOnly: !waiting && !staleAction && !checks.some(check =>
         check.can_check || check.can_pull_back || check.can_reply), replyAfterEdit, choices: this.askChoices,
-        reviewReply: ask => this.reply.begin(ask, { replace: () => this.askChoices.current() && this.entries.get(ask.id)?.item === ask }),
-        current: () => this.askChoices.current() && this.entries.get(item.id)?.item === item }, {
+        reviewReply: () => this.reply.begin(item, { replace: current }), current }, {
         showQuestion: choices.length > 1 || item.preview || !(words === asked || words.endsWith('\n\n' + asked)), ask: { ...item, question }, checks,
       });
       panel.append(host);

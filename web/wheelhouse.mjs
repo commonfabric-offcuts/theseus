@@ -1,7 +1,7 @@
 // The card projects a reader's topic or outcome. It has no
 // authority to answer, move or mark anything beyond the normal page actions.
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
-import { snoozeChip } from './ask-snooze.mjs';
+import { snoozeChip, wakeWords } from './ask-snooze.mjs';
 import { snoozeOwner, choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { forYouWords } from './for-you-row.mjs';
@@ -356,8 +356,7 @@ function cardFor(doc, data, context) {
       description.append(detail);
     }
     const owner = snoozeOwner();
-    const wake = node('span', 'wh-wake', owner?.wakes?.get(ask.message_id) ?? '');
-    detail.append(wake);
+    if (question?.snooze?.woke_ms) detail.append(node('span', 'wh-wake', wakeWords(question.snooze)));
     const actions = node('div', 'wh-actions');
     const controls = { viewer, topicId: workspaceId ? ask.topic_id : topicId, nameOf, current: () => current() && card.isConnected, showReason: false };
     let answers;

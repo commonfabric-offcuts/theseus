@@ -61,35 +61,52 @@ function node(doc, tag, classes, words) {
   return el;
 }
 
-// A retry of an unconfirmed wake belongs to that timer, even if the reader
-// later snoozes the same Ask again. Core takes only the message id on wake.
+// The request key keeps retries identical. Core compares the deadline in the
+// same transaction that clears the timer, even before a tab sees a replacement.
 export function sendTimer(owner, id, until, wake = false) {
   const kind = wake ? 'ask.unsnooze' : 'ask.snooze';
-  return owner.review(JSON.stringify([kind, id, until]), kind, { message_id: id }, wake ? {} : { until_ms: until },
+  const args = wake ? { if_until_ms: until } : { until_ms: until };
+  return owner.review(JSON.stringify([kind, id, until]), kind, { message_id: id }, args,
     undefined, receipt => receipt.recorded === true && receipt.kind === kind && receipt.result?.message_id === id &&
       (wake || receipt.result.until_ms === until));
 }
 
 const notices = new WeakMap();
+
+// The list is bounded. Only a visible replacement proves the deadline changed.
+export function retireReplacedTimers(owner, items) {
+  const active = notices.get(owner);
+  if (!active?.size) return;
+  for (const item of items ?? []) {
+    const previous = active.get(item.message_id);
+    if (previous?.actionable && previous.until !== item.until_ms) previous.dismiss();
+  }
+}
+
 function timerNotice(doc, owner, id, until, words, label, tone) {
+  if (!doc?.body) return;
   if (!notices.has(owner)) notices.set(owner, new Map());
   const active = notices.get(owner);
-  active.get(id)?.();
-  let dismiss;
-  const remove = () => dismiss?.();
-  active.set(id, remove);
+  active.get(id)?.dismiss();
+  const entry = { until, actionable: Boolean(label) };
+  active.set(id, entry);
   const action = label ? () => wakeAsk(doc, owner, id, until) : null;
-  dismiss = showDossierUndo(doc, words, action, undefined, label, {
+  entry.dismiss = showDossierUndo(doc, words, action, undefined, label, {
     tone,
-    removed: () => { if (active.get(id) === remove) active.delete(id); },
+    removed: () => { if (active.get(id) === entry) active.delete(id); },
   });
 }
 
 export async function wakeAsk(doc, owner, id, until) {
   try {
-    if (await sendTimer(owner, id, until, true)) notices.get(owner)?.get(id)?.();
+    if (await sendTimer(owner, id, until, true)) {
+      const notice = notices.get(owner)?.get(id);
+      if (notice?.until === until) notice.dismiss();
+    }
   } catch (error) {
     if (!owner.current()) return;
+    const notice = notices.get(owner)?.get(id);
+    if (notice && notice.until !== until) return;
     timerNotice(doc, owner, id, until, error.message, error.recorded ? null : 'Retry', 'trouble');
     if (error.recorded) await owner.refresh();
   }

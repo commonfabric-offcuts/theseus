@@ -45,6 +45,15 @@ def main():
                     case.committed(case.command("ask.snooze", {"until_ms": until},
                                                 {"message_id": row["wait"]["ask_id"]}))
                 answer = case.store.view("owner", "for_you", {"window": True})["snoozed"]["count"]
+            elif method == "later":
+                root = ids["options"]
+                cover = case.store.view("agent-b", "dossier_cover", {"message_id": root})
+                text = "Can we open this Friday?"
+                answer = case.post(text, ms=int(time.time() * 1000), actor="agent-b", reply_to=root,
+                    addressees=["owner"], intent="ask", reply_without_quote="About the whole exhibition.",
+                    ask_wait={"root_id": root, "cover_revision": cover["cover_revision"], "questions": [{
+                        "actor_id": "owner", "text": text, "options": ["Yes", "No"], "default": "Yes", "reason": None,
+                    }]})
             elif method == "due":
                 # Replace a long preset by a short real deadline. Run the same
                 # worker as Health after it passes, without changing the host clock.
