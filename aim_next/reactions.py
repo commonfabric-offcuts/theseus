@@ -373,6 +373,10 @@ class Reactions:
             # Unless their writing has answered the ask since, the 👍 answers it, and taking the 👍 back unanswers it.
             answered = not self._answered_since(db, topic, actor, message)
             changed = answered and (self._topic_ask_answered if thumbed else self._topic_ask_unthumbed)(db, topic, actor, message)
+        if thumbed and answered and link is None:
+            # Human-authored Asks may have no linked cover to release.
+            from . import snoozes
+            changed = snoozes.clear(db, actor, message["id"]) or changed
         self._sync_linked_attention(db, topic, actor)
         affected = covered
         if changed or covered:

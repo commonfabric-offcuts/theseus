@@ -40,6 +40,45 @@ class WikiApprovalCase(ReaderCase):
     def link_args(self, question, *, linked=True):
         return dict(rel="answers", target_kind="fact", target_id=question, linked=linked)
 
+    def test_keeper_can_place_a_question_only_where_direct_recording_is_allowed(self):
+        question = dict(self.fact_args("When does the station close?"), kind="question")
+        added = self.committed(self.command("knowledge.add", question, {"topic_id": "t1"}, actor="agent-a"))
+        target = {"fact_id": added["fact_id"]}
+        expected = {"fact_revision": added["fact_revision"]}
+        for protected in (True, False):
+            with self.subTest(protected=protected):
+                wiki = self.wiki(f"Station hours {protected}", protected=protected)
+                page = self.committed(self.command("knowledge.wiki_page_create", self.page_args(f"Station {protected}"),
+                                                   {"wiki_id": wiki}))["page_id"]
+                result = self.command("knowledge.place", self.place_args(page), target, expected, actor="agent-a")
+                if protected:
+                    self.rejected(result, "FORBIDDEN")
+                else:
+                    self.committed(result)
+                rows = self.store.view("agent-a", "knowledge_page", {"page_id": page})["items"]
+                self.assertEqual([(row["fact_id"], row["kind"], row["state"]) for row in rows],
+                                 [] if protected else [(added["fact_id"], "question", "current")])
+                self.assertEqual(self.store.view("agent-a", "knowledge_proposed", {"wiki_id": wiki})["groups"], [])
+
+    def test_direct_question_leaves_the_current_one_value_answer_in_place(self):
+        wiki = self.wiki("Train schedule")
+        page = self.committed(self.command("knowledge.wiki_page_create", self.page_args("Station"),
+                                           {"wiki_id": wiki}))["page_id"]
+        original = self.new_fact()
+        question = self.committed(self.command("knowledge.add", dict(self.fact_args("What time?"), kind="question"),
+                                               {"topic_id": "t1"}, actor="agent-a"))["fact_id"]
+        for fact in (original, question):
+            self.committed(self.command("knowledge.place", self.place_args(page, cardinality="one"),
+                                        {"fact_id": fact}, {"fact_revision": 1}, actor="agent-a"))
+        rows = self.store.view("agent-a", "knowledge_page", {"page_id": page})["items"]
+        self.assertCountEqual([(row["fact_id"], row["kind"]) for row in rows],
+                              [(original, "fact"), (question, "question")])
+
+    def test_adding_questions_does_not_allow_turning_a_fact_into_a_question(self):
+        self.rejected(self.command("knowledge.supersede", dict(self.fact_args("When?"), kind="question"),
+                                   {"fact_id": self.new_fact()}, {"fact_revision": 1}, actor="agent-a"),
+                      "INVALID_ARGUMENT")
+
     def test_placed_facts_pages_and_tasks_require_a_person_only_when_enabled(self):
         for protected in (False, True):
             with self.subTest(protected=protected):

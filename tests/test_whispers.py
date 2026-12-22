@@ -1205,6 +1205,8 @@ MESSAGE_READS = {
                               "exact replies by the addressed actor on the record or by whisper to the asker, earlier public writing within the compatibility boundary, and the actor's next public ask; "
                               "answer existence is used only for wait state and returns no private message id or words; "
                               "an explicit acknowledgement reads the one public ambiguous Ask joined by its exact marker, then checks its addressed agent and topic before clearing its wait; suggestions count only public messages in a topic the reader may read", 11),
+    "aim_next/snoozes.py": ("reader timer IDs for topic cleanup, public Ask metadata checked against readable waits at wake, "
+                            "and Snoozed previews under READABLE, VISIBLE and ACTIVE", 3),
     "aim_next/blocking.py": ("the message just posted, and asks that name what they block, which only an ask can and a whisper never is", 3),
     "aim_next/store.py": ("the latest message on the record from topic_summaries; the exposure boundary additionally reads ids/revisions only for bounded content identities actually returned by admitted projections, after unsent refusal and excluding held ids; no new words or identities are projected by this read", 2),
     "aim_next/topic_preview.py": ("only the returned topics' public summary messages, additionally private_to IS NULL and removal.VISIBLE; current words use the edit/hold helper and final opening words mark their exact revision", 1),

@@ -30,7 +30,7 @@ const mark = (f, id) => f.shelf.replicas.get(id).querySelector('.shelf-new');
 test('1053 a new reply in a read archived dossier appears on its replica and Archived count', () => {
   const f = fixture(['reply']), stack = dossier('a', ['reply']); paint(f, [stack]);
   assert.equal(mark(f, 'a')?.textContent, '1 new'); assert.equal(mark(f, 'a').hidden, false);
-  assert.equal(f.shelf.count.textContent, '1 · 1 new');
+  assert.equal(f.shelf.archived.count.textContent, '1 · 1 new');
   assert.match(f.shelf.replicas.get('a').getAttribute('aria-label'), /1 new/);
   assert.equal(f.unread.has('reply'), true, 'painting the shelf never reads the hidden reply');
 });
@@ -38,20 +38,20 @@ test('1053 a new reply in a read archived dossier appears on its replica and Arc
 test('1053 live unread changes retain the same replica and focus, then clear from both places', () => {
   const f = fixture(), stacks = [dossier('a', ['r1', 'r2']), dossier('b')]; paint(f, stacks);
   const replica = f.shelf.replicas.get('a'); replica.focus();
-  assert.equal(f.shelf.count.textContent, '2');
+  assert.equal(f.shelf.archived.count.textContent, '2');
   f.unread.add('r1'); f.unread.add('r2'); f.unread.add('b'); paint(f, stacks);
   assert.equal(f.shelf.replicas.get('a'), replica); assert.equal(f.doc.activeElement, replica);
   assert.ok(mark(f, 'a'), 'the live reply creates its shelf mark');
-  assert.equal(mark(f, 'a').textContent, '2 new'); assert.equal(f.shelf.count.textContent, '2 · 3 new');
+  assert.equal(mark(f, 'a').textContent, '2 new'); assert.equal(f.shelf.archived.count.textContent, '2 · 3 new');
   f.unread.clear(); paint(f, stacks);
-  assert.equal(mark(f, 'a').hidden, true); assert.equal(f.shelf.count.textContent, '2');
+  assert.equal(mark(f, 'a').hidden, true); assert.equal(f.shelf.archived.count.textContent, '2');
   assert.doesNotMatch(replica.getAttribute('aria-label'), /new/);
 });
 
 test('1053 Auto List above18 and the Grid override preserve identical new counts', () => {
   const f = fixture(['r']), stacks = Array.from({ length: 20 }, (_, i) => dossier('a' + i, i ? [] : ['r']));
   paint(f, stacks); assert.equal(f.shelf.root.dataset.view, 'list');
-  assert.equal(mark(f, 'a0')?.textContent, '1 new'); assert.equal(f.shelf.count.textContent, '20 · 1 new');
+  assert.equal(mark(f, 'a0')?.textContent, '1 new'); assert.equal(f.shelf.archived.count.textContent, '20 · 1 new');
   f.shelf.viewButtons.find(b => b.dataset.value === 'grid').onclick();
   paint(f, stacks); assert.equal(f.shelf.root.dataset.view, 'grid');
   assert.equal(mark(f, 'a0').textContent, '1 new'); assert.equal(f.unread.has('r'), true);
@@ -59,8 +59,8 @@ test('1053 Auto List above18 and the Grid override preserve identical new counts
 
 test('1053 removing a dossier removes its counted new content without changing another unread record', () => {
   const f = fixture(['r', 'other']), a = dossier('a', ['r']), b = dossier('b', ['other']);
-  paint(f, [a, b]); assert.equal(f.shelf.count.textContent, '2 · 2 new');
-  paint(f, [b]); assert.equal(f.shelf.count.textContent, '1 · 1 new');
+  paint(f, [a, b]); assert.equal(f.shelf.archived.count.textContent, '2 · 2 new');
+  paint(f, [b]); assert.equal(f.shelf.archived.count.textContent, '1 · 1 new');
   assert.equal(f.shelf.replicas.has('a'), false); assert.deepEqual([...f.unread], ['r', 'other']);
 });
 
@@ -78,7 +78,7 @@ test('1053 two viewers derive new marks from their own feed predicate', () => {
   const a = fixture(['r']), b = fixture(), stack = dossier('a', ['r']);
   paint(a, [stack]); paint(b, [stack]);
   assert.equal(mark(a, 'a')?.hidden, false); assert.equal(mark(b, 'a')?.hidden, true);
-  assert.equal(a.shelf.count.textContent, '1 · 1 new'); assert.equal(b.shelf.count.textContent, '1');
+  assert.equal(a.shelf.archived.count.textContent, '1 · 1 new'); assert.equal(b.shelf.archived.count.textContent, '1');
 });
 
 
@@ -126,6 +126,6 @@ test('topic denial clears both archive sources and fences a late page', async ()
   paint(f, [dossier('loaded')]);
   resolve(projected([oldArchive]));
   await pending;
-  assert.equal(f.shelf.projected.size, 0);
+  assert.equal(f.shelf.archived.projected.size, 0);
   assert.equal(f.shelf.replicas.size, 0);
 });

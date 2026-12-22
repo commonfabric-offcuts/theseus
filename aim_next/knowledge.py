@@ -660,7 +660,7 @@ class Knowledge:
     def _knowledge_fact(self, db, actor, fact_id):
         row = db.execute(
             "SELECT id,workspace_id,topic_id,kind,state,pinned,revision,confirmed_by,confirmed_ms,wrong_by,wrong_ms,"
-            "about,field,section,subject,value,date_ms,superseded_by "
+            "about,field,section,subject,value,date_ms,superseded_by,author_id "
             "FROM knowledge_facts WHERE id=?",
             (_identifier(fact_id, "fact_id"),)).fetchone()
         if row is None:
@@ -739,7 +739,7 @@ class Knowledge:
         names = _knowledge_names(args.get("names", []))
         fields, sources = self._knowledge_fields(db, actor, topic["id"], {
             key: value for key, value in args.items() if key != "names"
-        })
+        }, default_kind="question" if args.get("kind") == "question" else "fact")
         fact_id, change = self._insert_knowledge_fact(db, actor, envelope["operation_id"], workspace,
                                                       topic["id"], fields, sources, 0, _now_ms(), names=names)
         self._signal_knowledge_topic(db, topic["id"])
@@ -823,15 +823,23 @@ class Knowledge:
     def _command_knowledge_retire(self, db, actor, envelope):
         if envelope["args"]:
             raise Refusal("INVALID_ARGUMENT", "Retiring a fact takes no arguments")
-        fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong", "retired"))
+        fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong", "retired", "proposed"))
         if fact["state"] == "retired":
             return _knowledge_result(fact["id"], fact["revision"], False), []
-        require_page_recording(db, actor, fact["about"], fact_ids=(fact["id"],), removing=True)
+        withdrawing = fact["state"] == "proposed"
+        if withdrawing:
+            if fact["author_id"] != actor:
+                raise Refusal("FORBIDDEN", "Only the author can withdraw a pending Wiki offer")
+        else:
+            require_page_recording(db, actor, fact["about"], fact_ids=(fact["id"],), removing=True)
         db.execute("UPDATE knowledge_facts SET state='retired',revision=revision+1 WHERE id=?", (fact["id"],))
         result, changes = self._change_knowledge_fact(
             db, actor, envelope, fact, "retired",
             {"before": {"state": fact["state"]}, "after": {"state": "retired"}},
         )
+        if withdrawing:
+            self._signal_proposal_wikis(db, fact)
+            return result, changes
         questions = db.execute(
             "SELECT q.id,q.kind,q.state,q.revision,q.superseded_by,q.workspace_id,q.topic_id,q.about,q.field "
             "FROM knowledge_links link CROSS JOIN knowledge_facts q ON q.id=link.target_id "
