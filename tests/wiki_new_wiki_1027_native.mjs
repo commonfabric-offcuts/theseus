@@ -256,7 +256,7 @@ try {
   assert.equal(await correctedQuestion.inputValue(), 'At which tide is the boardwalk covered?');
   await retry.getByRole('button', { name: 'Try again' }).click();
   await retry.waitFor({ state: 'hidden' });
-  await frame.locator('.wiki-page-title').filter({ hasText: 'Tidal habitats' }).waitFor();
+  await frame.locator('.wiki-page-title').filter({ hasText: /^Tidal habitats$/ }).waitFor();
   assert.equal(creations.length, 1);
   assert.equal(questionOps.length, 2);
   assert.notEqual(questionOps[0], questionOps[1]);
@@ -295,7 +295,7 @@ try {
   assert.equal(await retry.getByLabel('Question 1', { exact: true }).isDisabled(), true);
   await retry.getByRole('button', { name: 'Try again' }).click();
   await retry.waitFor({ state: 'hidden' });
-  await frame.locator('.wiki-page-title').filter({ hasText: 'Estuary seasons' }).waitFor();
+  await frame.locator('.wiki-page-title').filter({ hasText: /^Estuary seasons$/ }).waitFor();
   assert.equal(creations.length, 3);
   assert.equal(creations[1], creations[2]);
   assert.equal(questionOps.length, 4);
@@ -323,7 +323,7 @@ try {
   await editable.fill('Which footbridges flood during winter?');
   await retry.getByRole('button', { name: 'Try again' }).click();
   await retry.waitFor({ state: 'hidden' });
-  await frame.locator('.wiki-page-title').filter({ hasText: 'Marsh crossings' }).waitFor();
+  await frame.locator('.wiki-page-title').filter({ hasText: /^Marsh crossings$/ }).waitFor();
   assert.equal(creations.length, 4);
   assert.equal(questionOps.length, 6);
   assert.notEqual(questionOps[4], questionOps[5]);
