@@ -97,7 +97,8 @@ def register(verb):
     create.add_argument("--keeps")
     create.add_argument("--keeper", dest="keeper_id")
     create.add_argument("--asked-in", metavar="MESSAGE")
-    create.add_argument("--approve-first", action="store_true")
+    # Keep old invocations readable so Core can explain how to record directly.
+    create.add_argument("--approve-first", action="store_true", help=SUPPRESS)
     create.add_argument("--operation")
     for action in ("ran", "tell"):
         command = wiki.add_parser(action)

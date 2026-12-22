@@ -380,12 +380,12 @@ question for a current answer whose first line contains text and fits within
 `aim-next wiki check WIKI` form reports the first opening answer as before.
 Use `aim-next wiki guide` for the ordered authoring steps. Create a Wiki on a
 topic with `aim-next wiki create TOPIC --name NAME --purpose keeps|learns
-[--asked-in MESSAGE] [--keeps TEXT] [--keeper AGENT] [--approve-first] [--operation ID]`.
+[--asked-in MESSAGE] [--keeps TEXT] [--keeper AGENT] [--operation ID]`.
 If a person who manages the topic asked you to create it there, use
 `--asked-in MESSAGE` with their actual request. A topic manager creating
 directly can omit it. The optional `--keeps` describes the Wiki's scope.
-Set Ask before recording at creation with `--approve-first` and use offers
-for facts that need the person's approval.
+Only a person can turn on **Ask before recording** in Wiki settings.
+While it is off, record sourced facts directly.
 
 `aim-next page new --wiki WIKI --name NAME --kind KIND [--operation ID]` creates
 a page that immediately appears in `aim-next wiki contents WIKI`. The original

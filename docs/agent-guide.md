@@ -87,10 +87,12 @@ Check **Ask before recording** with `aim-next wiki show WIKI`.
    fit before creating a Wiki. For a new Wiki,
    use `aim-next wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE`
    for records or `--purpose learns` for ongoing research. Name the person's
-   message asking you to create it there. Set `--keeper AGENT` and
-   `--approve-first` when requested. If the only response is a reaction, ask
-   for a short written reply. Verify creation before saving facts. For
+   message asking you to create it there. Set `--keeper AGENT` when
+   requested. If the only response is a reaction, ask for a short
+   written reply. Verify creation before saving facts. For
    `WIKI_NOT_ASKED`, use the manager Ask above.
+   Only a person can turn on **Ask before recording** in Wiki settings.
+   While it is off, record sourced facts directly.
    For a Learns Wiki that allows direct recording, save the starting questions with
    `aim-next know questions WIKI --question QUESTION`. If it asks first, ask the
    person to save the starting questions. Core tells another named keeper

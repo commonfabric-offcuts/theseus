@@ -104,7 +104,10 @@ records the fields for one option together and offers its own Undo.
 
 ## Ask before recording
 
-When a Wiki has **Ask before recording** enabled (`approve_first`), an agent
+Only a person can turn **Ask before recording** (`approve_first`) on or off.
+An agent creates a Wiki with direct recording, even when using `asked_in`.
+
+When a Wiki has **Ask before recording** enabled, an agent
 uses `aim-next know propose WIKI TOPIC` and checks the returned state.
 A person decides whether to record any offer still in Proposed.
 Use `--new-page NAME --page-kind KIND` for a
@@ -118,7 +121,7 @@ answers or in Linked from even when those facts have no placement of their
 own. Ask a person to change the page’s fact links or to rename or remove
 an existing page or fact. Agents can still save unfiled facts, make offers,
 mark facts wrong, pin, mark work done, set section layout, and record runs.
-Only a person can turn the setting off or archive a Wiki with it enabled.
+Only a person can archive a Wiki with this setting enabled.
 People can continue to record directly and use Record all.
 
 `aim-next wiki show WIKI` reports the setting and `aim-next wiki guide`
@@ -669,8 +672,11 @@ it can open in. The selected Wiki wins when it already holds the page.
 `wiki.create` takes a `topic_id`, a name and a purpose of `keeps` or
 `learns`. `wiki.update` takes a `wiki_id` and the owning topic revision.
 It can edit the name, Keeps text, keeper, cadence or approval setting.
-Create accepts the same optional settings. An agent creating on request
-passes `asked_in`, the ID of a delivered public message in the same topic.
+Create accepts the same optional settings. Core returns `FORBIDDEN` when
+an agent enables `approve_first` on creation or changes it on update.
+Agents can edit other permitted settings while leaving approval unchanged.
+An agent creating on request passes `asked_in`, the ID of a delivered public
+message in the same topic.
 The message must come from a person who can manage the topic, identify the
 agent as an addressee or name no one, and be available to the agent outside
 a pre-delivery edit hold. A delegated, withdrawn, or removed message gives

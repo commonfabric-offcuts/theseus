@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import shlex
+from contextlib import redirect_stdout
+from io import StringIO
 
 from test_agent_verbs import AgentVerbCase
 
@@ -23,6 +25,11 @@ class WikiAuthoringCLICase(AgentVerbCase):
     def make_wiki(self, *flags):
         return self.act("wiki", "create", "t1", "--name", "Bicycles", "--purpose", "keeps", *flags)["wiki_id"]
 
+    def owner_enables_approval(self, wiki):
+        current = self.read("wiki", "show", wiki)
+        self.committed(self.command("wiki.update", {"approve_first": True}, {"wiki_id": wiki},
+                                    {"topic_revision": current["topic_revision"]}))
+
     def add_page(self, wiki):
         return self.act("page", "new", "--wiki", wiki, "--name", "Kestrel touring bike", "--kind", "Bicycle")["page_id"]
 
@@ -37,11 +44,39 @@ class WikiAuthoringCLICase(AgentVerbCase):
         self.assertTrue(lines, f"Missing guide example for {prefix} {contains}")
         return shlex.split(lines[0])
 
+    def test_only_a_person_can_enable_approval_with_a_valid_request_or_as_manager(self):
+        request = self.committed(self.command("message.post", {
+            "body": "Create a Wiki for bicycles.", "addressees": ["agent-b"], "intent": "ask",
+        }, {"topic_id": "t1"}))["message_id"]
+        for actor, flags in (("agent-a", ()), ("agent-b", ("--asked-in", request))):
+            with self.subTest(actor=actor):
+                args = ("wiki", "create", "t1", "--name", "Bicycles", "--purpose", "keeps", *flags)
+                code, text, error = self.run_cli("--json", *args, "--approve-first", actor=actor)
+                self.assertEqual(code, 2, (text, error))
+                refused = json.loads(text)
+                self.rejected(refused, "FORBIDDEN")
+                for words in ("Only a person", "Wiki settings", "know add", "page new", "fact place", "task add"):
+                    self.assertIn(words, refused["error"]["message"])
+                wiki = self.act(*args, actor=actor)["wiki_id"]
+                self.act("page", "new", "--wiki", wiki, "--name", actor, "--kind", "Bicycle", actor=actor)
+
+    def test_wiki_create_help_and_guide_leave_approval_to_people(self):
+        with redirect_stdout(StringIO()) as output, self.assertRaises(SystemExit) as exit_status:
+            self.run_cli("wiki", "create", "--help")
+        self.assertEqual(exit_status.exception.code, 0)
+        self.assertIn("--asked-in", output.getvalue())
+        self.assertNotIn("--approve-first", output.getvalue())
+        guide = self.read("wiki", "guide")["guide"]
+        self.assertNotIn("--approve-first", guide)
+        self.assertIn("Only a person", guide)
+        self.assertIn("Wiki settings", guide)
+
     def test_cli_creates_wiki_settings_and_a_page_in_contents(self):
-        wiki = self.make_wiki("--keeps", "Have, sold, and want", "--keeper", "agent-a", "--approve-first",
+        wiki = self.make_wiki("--keeps", "Have, sold, and want", "--keeper", "agent-a",
                               "--operation", "create-bicycle-wiki")
-        self.assertEqual(self.make_wiki("--keeps", "Have, sold, and want", "--keeper", "agent-a", "--approve-first",
+        self.assertEqual(self.make_wiki("--keeps", "Have, sold, and want", "--keeper", "agent-a",
                                       "--operation", "create-bicycle-wiki"), wiki)
+        self.owner_enables_approval(wiki)
         saved = self.read("wiki", "show", wiki)["wiki"]
         self.assertEqual((saved["purpose"], saved["keeps"], saved["keeper_id"], saved["approve_first"]),
                          ("keeps", "Have, sold, and want", "agent-a", True))
@@ -100,7 +135,8 @@ class WikiAuthoringCLICase(AgentVerbCase):
         self.assertEqual(self.read("wiki", "proposed", wiki)["groups"], [])
 
     def test_guide_offers_an_agent_estimate_when_the_wiki_asks_first(self):
-        wiki = self.make_wiki("--approve-first")
+        wiki = self.make_wiki()
+        self.owner_enables_approval(wiki)
         page = self.owner_page(wiki)
         words = "The frame details suggest 1990."
         message = self.committed(self.command("message.post", {"body": words}, {"topic_id": "t1"},
@@ -150,7 +186,8 @@ class WikiAuthoringCLICase(AgentVerbCase):
                         "On a concept page, file each claim in Evidence with `--field Strength --value Strong`, "
                         "or Moderate or Early."):
             self.assertIn(command, guide)
-        wiki = self.make_wiki("--approve-first")
+        wiki = self.make_wiki()
+        self.owner_enables_approval(wiki)
         self.committed(self.memory(item="bicycle-notes", body="I think the Kestrel dates from 1994.\nIt needs paint."))
         proposal = self.act("know", "propose", wiki, "t1", "--note", "bicycle-notes",
                             "--quote", "I think the Kestrel dates from 1994.",
