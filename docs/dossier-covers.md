@@ -196,8 +196,13 @@ Status-only dossier lists skip this history lookup.
 
 The Web cover shows the kind and stage above the first sentence of Where it
 stands. That sentence takes up to two lines. If the first paragraph has no
-sentence punctuation, it supplies the lead. The current step in How appears
-on one line beside **NOW**. Without a current step, the line is absent.
+sentence punctuation, it supplies the lead. When Where it stands is blank,
+the open dossier and the collapsed Reader line prefer a written Settled
+summary, then the header title (a typed or minted name, else the opening
+line). If How comes first and there is no title or summary, they show
+**Untitled dossier**. This fallback is plain text and cannot be quoted as
+a cover status. The current step in How appears on one line beside **NOW**.
+Without a current step, the line is absent.
 Day covers keep their live release charts in view.
 
 The reader's open questions follow, oldest first. Each shows the author and
@@ -532,8 +537,17 @@ spacing and rounded corners stay the same. The tab stands above the folder even
 when its head's message is closed.
 
 A closed dossier with a cover and its first message shows that cover above
-**Record** (item 429). Record starts folded. Opening it shows the first
-message and loaded replies in order, with a time, author and hue dot, and
+**Record** (item 429). Record starts folded. Under the cover, unread replies
+and Asks still waiting on this reader appear whole, oldest first. A question
+already shown on the cover stays there with a single set of controls. The
+Record line follows the cards and previews the newest entry still hidden.
+If the topic counts name unanswered Asks for this reader missing from
+both the cover and the loaded page, **N more
+waiting ›** sits above that line. It loads those messages by ID, opens the
+dossier and focuses the first one that still needs an answer. The history
+cursor stays in place. When all entries are visible, the Record label alone
+still opens the history. Opening Record
+shows the first message and loaded replies in order, with a time, author and hue dot, and
 first words on each folded row. A press opens a row in place for this visit.
 An open row stays whole when a reply arrives below it. An on-screen reply
 stays whole and in place when the first cover arrives. It also stays whole

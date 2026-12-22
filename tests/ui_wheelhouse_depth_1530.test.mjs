@@ -17,7 +17,7 @@ function environment(t) {
   return values;
 }
 
-async function mounted({ outcome = false, viewer = 'reader', id = 'trail', pause, empty = false } = {}) {
+async function mounted({ outcome = false, viewer = 'reader', id = 'trail', pause, empty = false, writer = 'r' } = {}) {
   const doc = miniDocument(), host = doc.byId('feed'), make = doc.createElement;
   doc.createElement = tag => Object.assign(make(tag), { ownerDocument: doc });
   Object.assign(host, { ownerDocument: doc, childNodes: [] });
@@ -34,7 +34,7 @@ async function mounted({ outcome = false, viewer = 'reader', id = 'trail', pause
       calls.push(name);
       if (name === 'releases') { await pause?.(); return { items: [] }; }
       if (name === 'workspace_topics') return { items: [{ id: 'east', kind: 'topic', workspace_id: id, title: 'East ridge' }] };
-      return { ...args, asks: [], heartbeat: { cadence: 'hand', can_change: true, writer_id: 'r' },
+      return { ...args, asks: [], heartbeat: { cadence: 'hand', can_change: true, writer_id: writer },
         pulse: empty ? null : { writer_id: 'r', written_ms: Date.now(), headline: 'Trail work', moves: [{ ...(outcome ? { topic_id: 'east' } : {}), root_id: 'map', words: 'Surveyed' }] },
         course: [{ ...(outcome ? { topic_id: 'east' } : {}), title: 'Survey', next: 'Publish', root_id: 'map' }],
         activity: { start_ms: 0, end_ms: 86400000, buckets: Array(24).fill(0), dossier_births_ms: [] } };
@@ -108,9 +108,20 @@ test('a folded outcome with no headline names the Start action', async t => {
   environment(t);
   const { host, toggle } = await mounted({ outcome: true, empty: true });
   await toggle();
+  assert.match(host.text, /No summary of this outcome yet/);
   const update = host.querySelector('.wh-update');
   assert.match(update.text, /Start/);
   assert.equal(update.getAttribute('aria-label'), 'Start summary');
+});
+
+test('a folded outcome without a writer keeps schedule and depth but has no Start action', async t => {
+  environment(t);
+  const { host, toggle } = await mounted({ outcome: true, empty: true, writer: null });
+  await toggle();
+  assert.match(host.text, /No writer available/);
+  assert.equal(host.querySelector('.wh-update'), null);
+  assert.ok(host.querySelector('.wh-heartbeat'));
+  assert.equal(host.querySelector('.wh-depth').getAttribute('aria-expanded'), 'false');
 });
 
 test('a rich topic can wait for its dossier count without losing the card', async t => {

@@ -177,6 +177,8 @@ try {
     assert.equal(await card.locator('[data-calendar-date]').count(), 14);
     const feed = page.getByRole('tab', { name: 'Feed', exact: true });
     const newAgent = page.getByRole('button', { name: 'New agent…', exact: true });
+    const shelf = page.locator('.topic-roster-toggle');
+    if (await shelf.getAttribute('aria-expanded') === 'false') await follow(shelf);
     await newAgent.waitFor();
     const location = card.locator('.agent-card-location');
     const locationName = 'Prepare the next build with the complete comparison and review evidence carried forward';

@@ -30,9 +30,10 @@ PLACEMENT_ROWS = """
     SELECT e.seq, e.seq AS position, 0 AS step, e.ms, e.by, e.writer_id, e.number, e.kind, e.payload
     FROM pipeline_events e INDEXED BY pipeline_recent
     WHERE e.workspace_id=:workspace AND (
-        e.kind='added' OR (e.kind='moved'
-            AND json_extract(e.payload,'$.before.section')='later'
-            AND json_extract(e.payload,'$.after.section')='next'))
+        e.kind='added' OR (e.kind='moved' AND (
+            (json_extract(e.payload,'$.before.section')='later'
+             AND json_extract(e.payload,'$.after.section')='next')
+            OR (:approvals AND json_extract(e.payload,'$.because_grant_seq') IS NOT NULL))))
 """
 
 STAGES = """
@@ -458,7 +459,10 @@ def _event(db, row, rank, workspace):
         return dict(event, kind="command", by=row["by"], command_kind=kind if known else "unknown", items=[])
     if rank == 0:
         payload = json.loads(row["payload"])
-        section = payload.get("section") if row["kind"] == "added" else "next"
+        section = payload.get("section") if row["kind"] == "added" else payload["after"]["section"]
+        if "because_grant_seq" in payload:
+            event.update(because_grant_seq=payload["because_grant_seq"], because_author_id=payload["because_author_id"],
+                         move_event=row["seq"])
         return dict(event, kind="filed" if row["kind"] == "added" else "moved",
                     by=row["by"], section=section, items=[row["number"]])
     if rank == 2:
@@ -473,9 +477,15 @@ def _event(db, row, rank, workspace):
 
 def read_pipeline_events(db, args, identity, ships, versions):
     limit = _page_size(args)
+    cursor = args.get("cursor")
+    approvals = args.get("include_move_approvals", cursor.get("include_move_approvals", False) if isinstance(cursor, dict) else False)
+    if type(approvals) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "include_move_approvals must be true or false")
+    if approvals:
+        identity = dict(identity, include_move_approvals=True)
     window, after, version = _position(args, identity)
     workspace = identity["workspace_id"]
-    params = dict(window, workspace=workspace, actor=identity["actor_id"], count=limit + 1)
+    params = dict(window, workspace=workspace, actor=identity["actor_id"], count=limit + 1, approvals=approvals)
     base = dict(instance_id=identity["instance_id"], workspace_id=identity["workspace_id"], relevant_versions=versions)
     include_lanes = args.get("include_lanes", False)
     if type(include_lanes) is not bool or ('lane_after' in args and not include_lanes):

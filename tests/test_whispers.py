@@ -1143,6 +1143,7 @@ MESSAGE_READS = {
                                 "for births, no projection of the old cutoff row, visible Course messages and parents. "
                                 "A legacy notice collision check selects no content", 5),
     "aim_next/team.py": ("card topic reads recheck topic access and choose public, visible posts before the page limit; excerpts use only selected sequence IDs; last-writing and delivery holds use readable public messages; captured delivery range fences private or unreadable hosted turns", 7),
+    "aim_next/media.py": ("reattachment needs a readable, visible and unheld carrier in the destination outcome", 1),
     "aim_next/file_tags.py": ("carrier bookkeeping uses already recorded attachment sources; tag writes apply topic access and visible carriers; availability notifications reach only current public readers or the exact authorized whisper pair", 8),
     "aim_next/dossier_tags.py": ("tag views admit the person and topic and use only the reader's visible dossier roots; "
                                "a Conversation checks reopening only within the root's visible membership; "
@@ -1250,7 +1251,8 @@ MESSAGE_READS = {
                            "VISIBLE as its writer reads it, refused as DONE_BY_OWNER otherwise, so no refusal names a whisper; and a "
                            "cover's root, read under VISIBLE as the owner reads it before the owner's 👍 settles Done (item 624). "
                            "Wait, receipt and pending payload lookups resolve scoped message identities. Weekly review restricts "
-                           "the reader's Feed sample to active public roots before projecting cover metadata.", 17),
+                           "the reader's Feed sample to active public roots before projecting cover metadata. The scoped payload "
+                           "fallback seeks opening sequences only in owned topics, then admits active public roots.", 19),
     "aim_next/cover_values.py": ("the owner's own reply to a payload's message, by its author: one the owner wrote, which they always "
                                  "read, its writer's reach checked by covers.py; its id is shown only to a reader the next read finds it "
                                  "VISIBLE to (item 624). The payload image lookup uses READABLE and VISIBLE for each source.", 3),

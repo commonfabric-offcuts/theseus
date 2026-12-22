@@ -13,9 +13,18 @@ export async function healthChecks({ check, page, until, control, view, facts, s
   const quiet = async (p, expression) => { try { return await p.evaluate(expression); } catch { return null; } };
   const ready = p => until(() => quiet(p, `document.body.dataset.ready === 'true'`), 'the page is ready');
   const healthPage = async (suffix, setup = {}) => { const p = await page(suffix, null, true, { url: facts.origin + '/?health', ...setup }); await ready(p); return p; };
+  // A finger on a phone, the mouse on a laptop, on the middle of what the selector names, once it is in view.
+  const pressAt = (p, metrics, where) => async selector => {
+    await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
+    if (!metrics.mobile) return p.point(selector);
+    const b = await p.box(selector), x = b.x + b.width / 2, y = b.y + b.height / 2;
+    assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).contains(document.elementFromPoint(${x}, ${y}))`), true, `${where}: nothing covers ${selector}`);
+    await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
   const readLink = p => p.evaluate(`(()=>{const a=document.getElementById('health-link'),s=getComputedStyle(a),b=a.getBoundingClientRect(),root=getComputedStyle(document.documentElement);
     const swatch=document.createElement('span');swatch.style.color='var(--alert)';document.body.append(swatch);const alert=getComputedStyle(swatch).color;swatch.remove();
-    return {text:a.textContent,red:a.classList.contains('red'),label:a.getAttribute('aria-label'),color:s.color,alert,edges:[s.borderLeftWidth,s.borderTopWidth],height:b.height,visible:b.width>0&&b.height>0}})()`);
+    return {text:a.textContent,red:a.classList.contains('red'),label:a.getAttribute('aria-label'),color:getComputedStyle(a,'::after').backgroundColor,alert,edges:[s.borderLeftWidth,s.borderTopWidth],height:b.height,visible:b.width>0&&b.height>0}})()`);
   const readPage = p => p.evaluate(`(()=>{const top=document.querySelector('.health-top');const lines=[...document.querySelectorAll('.health-line')];
     return {top:top?[...top.querySelectorAll('p')].map(n=>n.textContent):null,bad:top?.classList.contains('health-bad')??null,
       lines:lines.map(d=>({key:d.dataset.key,bad:d.classList.contains('bad'),summary:d.querySelector('summary').textContent,details:[...d.querySelectorAll('p')].map(n=>n.textContent)}))}})()`);
@@ -250,19 +259,17 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     assert.deepEqual([...p.errors, ...topic.errors], []);
   });
 
-  // Item 628: the link is the last of the rail's foot, below the side rail's last section (the outline, in the
-  // drawer on a phone). Lit, it keeps the alert colour there and opens Health, at every phone width and a laptop, in
+  // Item 628: Settings ends the rail below the outline (in the drawer on a phone). It carries the Health
+  // alert and opens the dialog with its live link to Health, at every phone width and a laptop, in
   // light and dark. It needs the runner the fixture starts in "the link is quiet while nothing is red": run alone, run
   // that case with it.
-  await check('health lit at the foot of the side rail, below its last section, keeps the alert colour and opens Health, at 320, 375, 390 and a laptop, light and dark', async () => {
+  await check('health lit at the foot of the side rail lights Settings and its link in the dialog, at 320, 375, 390 and a laptop, light and dark', async () => {
     const sizes = [['320', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true }], ['375', { width: 375, height: 812, deviceScaleFactor: 2, mobile: true }],
       ['390', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }], ['laptop', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }]];
-    // Where the link is, read from the page as drawn: in the rail, the last of the three under the workspace name, and
-    // below everything else on show there.
-    const placed = p => p.evaluate(`(()=>{const a=document.getElementById('health-link'),foot=a.parentElement,rail=document.getElementById('rail'),shown=e=>e.getClientRects().length>0;
-      const others=[...rail.children].filter(e=>e!==foot&&shown(e)),top=foot.getBoundingClientRect().top;
-      return {inRail:foot.parentElement===rail,last:foot.lastElementChild===a,afterName:Boolean(foot.querySelector('#instance-label ~ #health-link')),
-        below:others.length>0&&others.every(e=>top>=e.getBoundingClientRect().bottom-0.5),order:[...rail.children].filter(shown).map(e=>e.id||e.classList[0])}})()`);
+    // Read the Settings tile's order and its position at the visible edge of the rail.
+    const placed = p => p.evaluate(`(()=>{const a=document.getElementById('settings-open'),foot=a.parentElement,rail=document.getElementById('rail'),shown=e=>e.getClientRects().length>0;
+      return {inRail:foot.parentElement===rail,last:foot.lastElementChild===a,afterGuide:Boolean(foot.querySelector('.rail-profile > .person-account + .guide-open') && a.previousElementSibling.matches('.rail-profile')),
+        anchored:Math.abs(foot.getBoundingClientRect().bottom-rail.getBoundingClientRect().bottom)<2,order:[...rail.children].filter(shown).map(e=>e.id||e.classList[0])}})()`);
     await control({ method: 'health', action: 'fail', count: 3, reason: 'deadline' });
     const seen = [];
     try {
@@ -275,32 +282,31 @@ export async function healthChecks({ check, page, until, control, view, facts, s
             if (metrics.mobile) await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
           } });
           await ready(p);
-          // A finger on a phone, the mouse on a laptop, on the middle of what the selector names, once it is in view.
-          const press = async selector => {
-            await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
-            if (!metrics.mobile) return p.point(selector);
-            const b = await p.box(selector), x = b.x + b.width / 2, y = b.y + b.height / 2;
-            assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).contains(document.elementFromPoint(${x}, ${y}))`), true, `${where}: nothing covers ${selector}`);
-            await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-            await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-          };
+          const press = pressAt(p, metrics, where);
           if (metrics.mobile) {
             await press('#rail-open');
             await until(() => quiet(p, "document.getElementById('rail').classList.contains('open')"), `${where}: "☰ Outcomes" opens the drawer`);
           }
+          // The provisional w1 row can be replaced by several outcomes, moving the foot under a tap.
+          await until(() => quiet(p, `document.querySelector('#outline .ol-name[data-workspace-id="w1"] .ol-title')?.textContent === 'Isolated wiring'`),
+            `${where}: the saved outcome list has replaced the provisional row`);
           const lit = await until(async () => { const l = await readLink(p); return l.red && l; }, `${where}: the link is lit`);
-          await p.evaluate("document.getElementById('health-link').scrollIntoView({block:'center'})");
+          await p.evaluate("document.getElementById('settings-open').scrollIntoView({block:'center'})");
+          assert.equal(await p.evaluate("document.getElementById('settings-open').classList.contains('red')"), true);
           await shot(p, `health-foot-${width}-${theme}`);
           const at = await placed(p);
+          await press('#settings-open');
+          await until(() => quiet(p, "document.getElementById('settings-dialog').open"), 'Settings opens');
+          await p.evaluate("document.getElementById('health-link').scrollIntoView({block:'center'})");
           await press('#health-link');
-          await until(() => quiet(p, `location.search === '?health' && document.body.dataset.ready === 'true' && document.getElementById('health-link').getAttribute('aria-current') === 'page'`),
-            `${where}: a press opens Health, which marks its link as the page`);
+          await until(() => quiet(p, `location.search === '?topic=t1' && document.getElementById('health-link').getAttribute('aria-current') === 'true'
+            && document.querySelector('#settings-dialog[open] #health-page .health-top')?.getClientRects().length`),
+            `${where}: Health opens in Settings over the same topic`);
           const there = await until(async () => { const l = await readLink(p); return l.red && l; }, `${where}: lit on Health too`);
-          // Health itself, a page with no rail: the foot at its end.
-          await p.evaluate('scrollTo(0, document.documentElement.scrollHeight)');
           await shot(p, `health-page-${width}-${theme}`);
-          const end = await p.evaluate(`(()=>{const foot=document.getElementById('health-link').parentElement,main=document.querySelector('main'),shown=e=>e.getClientRects().length>0;
-            return {inMain:foot.parentElement===main,last:[...main.children].filter(shown).at(-1)===foot}})()`);
+          await press('.settings-pane .settings-close');
+          await until(() => quiet(p, "!document.getElementById('settings-dialog').open"), 'Settings closes');
+          const end = await placed(p);
           seen.push({ where, lit, at, there, end, errors: p.errors });
           await p.close();
         }
@@ -310,10 +316,10 @@ export async function healthChecks({ check, page, until, control, view, facts, s
         assert.deepEqual([lit.text, lit.label], ['Health · needs attention', 'Health: something needs attention'], `${where}: it says so in words`);
         assert.equal(lit.color, lit.alert, `${where}: in the theme's alert colour`);
         assert.deepEqual(lit.edges, ['0px', '0px'], `${where}: no edge or box of its own`);
-        assert.deepEqual([at.inRail, at.last, at.afterName, at.below], [true, true, true, true],
-          `${where}: the last line of the rail's foot, under the workspace name, below the rail's last section: ${at.order.join(' ')}`);
+        assert.deepEqual([at.inRail, at.last, at.afterGuide, at.anchored], [true, true, true, true],
+          `${where}: the Settings tile follows the guide at the bottom of the rail: ${at.order.join(' ')}`);
         assert.equal(there.color, there.alert, `${where}: in the alert colour on Health`);
-        assert.deepEqual([end.inMain, end.last], [true, true], `${where}: on Health, a page with no rail, the foot ends the page`);
+        assert.deepEqual([end.inRail, end.last], [true, true], `${where}: closing Health keeps the rail foot in place`);
         assert.deepEqual(errors, [], where);
       }
     } finally {
@@ -371,9 +377,17 @@ export async function healthChecks({ check, page, until, control, view, facts, s
           assert.ok(item.right <= layout.viewport, `${where}: every line fits the page`);
           if (metrics.mobile) assert.ok(item.height >= 44, `${where}: every line is a touch target (${item.height}px)`);
         }
+        const press = pressAt(p, metrics, where);
+        assert.ok(await quiet(p, "document.getElementById('settings-dialog').open"), `${where}: the Health link opened Settings`);
+        if (metrics.mobile) await press('.settings-back');
+        await p.evaluate("document.getElementById('health-link').scrollIntoView({block:'center'})");
         const link = await readLink(p);
+        assert.equal(link.visible, true, `${where}: Health is visible in Settings`);
         assert.equal(link.color, link.alert, `${where}: the lit link in the theme's alert colour`);
         if (metrics.mobile) assert.ok(link.height >= 24, `${where}: the link can be tapped (${link.height}px)`);
+        await shot(p, `health-settings-${width}-${theme}`);
+        if (metrics.mobile) await press('#health-link');
+        await until(() => quiet(p, "document.querySelector('#health-page .health-top')?.getClientRects().length"), `${where}: Health is visible`);
         // Open the agent's line: by touch on the phone, by click on the laptop.
         const selector = `details[data-key="agent:${agent}"] summary`;
         await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);

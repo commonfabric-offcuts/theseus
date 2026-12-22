@@ -24,7 +24,14 @@ One act that carries its content, for a topic that already exists.
   `intent` is `"ask"` or `"tell"`. Without it an agent's post is refused,
   unrecorded, as `INTENT_REQUIRED`, and a person's is a tell (see
   [agent-cli.md](agent-cli.md#asking-and-telling)).
-  Attachments must already be ready media owned by the actor.
+  Attachments must be ready. A writer can use their own upload or reuse a
+  file they can read in a message in the destination outcome. The message
+  must still contain the file and be visible to the writer, outside an edit
+  hold, and neither removed nor withdrawn. Core checks this when saving a
+  draft, preparing it and publishing it. A pencil draft uses its selected
+  destination. The new message carries the same file ID and gives its
+  readers access through that message. Mail delivery and Notebook writes
+  still require the writer's own uploads for new attachments.
 - It runs the same publication helper as a prepared send and
   `opening.publish`: the same access, quote, addressee, reply-path and
   delivery rules, and the same receipt
@@ -43,6 +50,19 @@ Prepared sends (`draft.save`, `submission.prepare`, `message.send`) remain
 for clients that keep private drafts. A prepared message to someone carries
 `intent` in its saved writing the same way: an agent's without one is refused
 at preparation with `INTENT_REQUIRED`, and a person's is frozen as a tell.
+
+For the same actor, source and destination, the last committed save wins.
+A concurrent first save can return the existing draft or note ID. Use the ID,
+revision and draft generation in the receipt for later writes. Revision numbers
+can advance by more than one. A sent draft changes generation, so its earlier
+saves cannot replace the next reply.
+
+An ID-only preparation requires the exact saved revision. If another writer
+has replaced it, read the draft again before choosing what to send. Fields
+echoed at the top level of the request must match that revision. Human editors
+send the writing visible at Send with `visible_reply` and `expected.reply_through` for messages
+and topics. In other reply boxes they use `saved_reply` with the exact source
+and generation after saving. A later private save cannot change that submission.
 
 ### Which message a reply answers
 
@@ -393,8 +413,9 @@ signs in).
   full team still gives it back.
 - It registers the agent (kind `agent`, enabled) and adds it to the team in
   the same transaction, as `workspace.member_set` would: the outcome's
-  version advances and its change keys are written, and the agent is not one
-  of the conversation's people unless it is made coordinator. The result is
+  version advances and its change keys are written. When nobody coordinates,
+  the new agent becomes coordinator and joins the Conversation. Otherwise
+  the current coordinator and Conversation participants stay in place. The result is
   `{workspace_id, title, version, harness, agent: {id, name, kind}}`, so the
   recorded receipt keeps which program it runs in.
 
@@ -502,8 +523,18 @@ and roster together. Adding or removing an agent offers Undo for five
 seconds using the same action. New agent… opens the existing creation
 card and adds the created agent to the outcome team and this topic.
 
-Once an empty topic has agents who work here, **Write the first message…**
-opens the regular pencil sheet with those agents named. The sheet uses the
+The Agents tab in an ordinary topic shows people and agents together on the
+same shelf. In this topic lists current participants. The outcome's Team
+group lists members who can be added. Other agents opens the remaining
+directory agents in place. Press a participant to open their person menu or
+reach their agent card. The balloon opens the addressed pencil sheet.
+Membership changes use the topic's existing add and remove operations and
+Undo. The person who invited an outside agent can remove that agent from
+their tile and undo the removal. The roster follows the same motion as the
+Knowledge shelf.
+
+Once an empty topic has agents who can receive its messages, **Write the first
+message…** opens the regular pencil sheet with those agents named. The sheet uses the
 topic’s saved new-message draft, including writing and recipient choices from
 the previous inline field. Closing the sheet keeps the draft on Agents.
 A confirmed send opens Feed with the new dossier in view and current in
@@ -522,8 +553,12 @@ team in `items`, ordered by actor ID. The existing outcome access rule and
 or open Team in Health and choose an active outcome you can
 read. Both links and `?team=WORKSPACE_ID` open the Agents tab of the
 outcome’s Conversation. The tab shows the entire team, identifies the
-coordinator who answers there, and explains how to name an agent when
-there is no coordinator. Conversation membership follows the outcome, so
+coordinator who answers there, and shows a reminder above the team when
+nobody coordinates. Any reader can press **Make coordinator** on another
+enabled team agent's card. The card changes after the team refreshes.
+People, ended seats and agents outside the team have no such control.
+Use `coordinator OUTCOME ACTOR` to choose a person or `coordinator OUTCOME
+--none` to clear the choice. Conversation membership follows the outcome, so
 there is no topic add line. A member link focuses that card. The new-agent
 link opens team creation. An outcome without a Conversation keeps a
 standalone Team view. Both views read the roster only while open.
@@ -1089,10 +1124,27 @@ invited the agent from the page, then the reserved human owner. An agent
 invitation falls through to the reserved owner. Team membership and outcome ownership grant access to the outcome's
 work. The prompt uses the agent's own ownership record.
 
-`agent_prompt` takes `{actor_id, version?}`. It returns `prompt`, with
-`version`, `body`, `editor_id`, `recorded_ms` and `source_kind`, or null
+An enabled agent can read and save another agent’s current prompt when
+the recorded owner directly addresses it in a readable message. Supply
+`because_message_id` to both operations. The message must be the owner’s
+own, still present and newer than the latest saved version. A direct
+whisper from the owner also qualifies. The target must work in the
+message’s outcome and be named in the current words, the recipients, or
+the dossier’s name, opening or parent. Removing the requester or target
+from the words of a public request revokes that mention, even if the
+delivery still lists the recipient. A direct recipient who was never
+named in the original words can still qualify after an unrelated edit.
+Core checks again inside the save transaction. Roles, older versions, history and seat-file import remain
+owner-only. In Team, Restore loads an earlier version into the editor.
+Saving it appends a new version and preserves the intervening edits.
+
+`agent_prompt` takes `{actor_id, version?, because_message_id?}`. It returns `prompt`, with
+`version`, `body`, `editor_id`, `editor_name`, `recorded_ms` and `source_kind`, or null
 when there is no current prompt. `current_version` is zero before the first
-save. The response also gives `may_edit` and `seat_file_imported`.
+save. A cited version includes `because_message_id` and `because_topic_id`,
+both null when the reader cannot open the source. Only a readable source
+includes `because_author_name`, the cited author’s display name. The response
+also gives `may_edit` and `seat_file_imported`.
 `agent_prompt_history` takes `{actor_id, cursor?, limit?}` and pages the same
 version metadata newest first, without bodies. A version can be opened by
 its exact number in `agent_prompt`.

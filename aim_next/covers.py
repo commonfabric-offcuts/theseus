@@ -58,6 +58,7 @@ _MET_COUNTS_READY = "cover_waiting_met_counts_v1"
 # Use the global expression index only when its useful range is small. The
 # capped probe bounds the cost even if other owners have many old revisions.
 _GLOBAL_PAYLOAD_LIMIT = 1024
+_TOPIC_PAYLOAD_LIMIT = 32
 _INDEXED_PAYLOAD = "a.kind='cover' AND json_extract(a.value,'$.payload.message_id') > ''"
 
 _CURRENT_COVER_ACT = ("(SELECT b.id FROM message_acts b WHERE b.message_id=m.id "
@@ -325,9 +326,12 @@ class Covers(VisualParts, CoverRuns):
     def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None):
         # An unaccepted payload is actionable even on a cover with no explicit waiting row.
         prefix = ""
-        if workspace_id is None and topics is None and db.execute(
+        # A Conversation can have thousands of starred messages and no
+        # payloads. Keep the index probe small for a scoped rail request.
+        limit = _GLOBAL_PAYLOAD_LIMIT if topics is None else _TOPIC_PAYLOAD_LIMIT
+        if workspace_id is None and db.execute(
             "SELECT 1 FROM message_acts a INDEXED BY cover_payloads WHERE " + _INDEXED_PAYLOAD
-            + " LIMIT 1 OFFSET ?", (_GLOBAL_PAYLOAD_LIMIT,),
+            + " LIMIT 1 OFFSET ?", (limit,),
         ).fetchone() is None:
             # Cover writers have always required a nonempty message ID, even
             # before newer payload fields existed. Seek those indexed entries.
@@ -336,6 +340,8 @@ class Covers(VisualParts, CoverRuns):
                           "CROSS JOIN topics t ON t.id=a.topic_id JOIN workspaces w ON w.id=t.workspace_id ")
             scope = ("AND " + _INDEXED_PAYLOAD + " "
                      "AND a.id=" + _CURRENT_COVER_ACT + " ")
+            if topics is not None:
+                scope += "AND a.topic_id IN (SELECT value FROM json_each(:topics)) "
         elif workspace_id is None and topics is None:
             # The owner alone can accept a payload. Within their active topics,
             # each indexed step jumps past all revisions for the last message.
@@ -350,16 +356,45 @@ class Covers(VisualParts, CoverRuns):
                           "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=t.workspace_id "
                           "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " ")
             scope = ""
+        elif workspace_id is None:
+            # Every authored payload has a cover_writers key, including
+            # migrated covers. Automatic settlement leaves that key in place,
+            # so always read the latest act rather than the writer's revision.
+            if db.execute("SELECT 1 FROM cover_writers LIMIT 1 OFFSET ?", (limit,)).fetchone() is None:
+                # A handful of covers can account for thousands of revisions.
+                # Start with those keys even in a very long Conversation.
+                keys = "cover_writers c "
+                scope = "AND m.topic_id IN (SELECT value FROM json_each(:topics)) "
+            else:
+                # Intersect scoped openings with indexed cover keys. Personal
+                # acts never pick candidates. Include joined replies since a
+                # move and split can leave a reply heading its own dossier.
+                prefix = (
+                    "WITH owned_topics(id) AS ("
+                    "SELECT t.id FROM json_each(:topics) requested CROSS JOIN topics t ON t.id=requested.value "
+                    "CROSS JOIN workspaces w ON w.id=t.workspace_id "
+                    "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL), "
+                    "cover_candidates(message_id) AS ("
+                    "SELECT k.message_id FROM owned_topics s CROSS JOIN messages r INDEXED BY stack_replies "
+                    "ON r.reply_to IS NULL AND r.topic_id=s.id "
+                    "CROSS JOIN cover_writers k ON k.message_id=r.id "
+                    "UNION SELECT k.message_id FROM owned_topics s CROSS JOIN message_acts j INDEXED BY topic_join_acts "
+                    "ON j.topic_id=s.id AND j.kind='join' "
+                    "CROSS JOIN cover_writers k ON k.message_id=j.message_id) ")
+                keys = "cover_candidates c "
+                scope = ""
+            candidates = (keys + "CROSS JOIN messages m ON m.id=c.message_id "
+                          "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " "
+                          "CROSS JOIN topics t ON t.id=m.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id ")
         else:
-            if topics is not None and workspace_id is not None:
+            if topics is not None:
                 candidates = ("json_each(:topics) requested "
                               "CROSS JOIN topics t INDEXED BY sqlite_autoindex_topics_1 ON t.id=requested.value "
                               "CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1 ON w.id=t.workspace_id ")
                 scope = "AND t.workspace_id=:workspace "
             else:
                 candidates = "topics t JOIN workspaces w ON w.id=t.workspace_id "
-                scope = ("AND t.workspace_id=:workspace " if topics is None
-                         else "AND t.id IN (SELECT value FROM json_each(:topics)) ")
+                scope = "AND t.workspace_id=:workspace "
             candidates += ("CROSS JOIN message_acts a INDEXED BY topic_acts JOIN messages m ON m.id=a.message_id "
                            "AND a.revision=(SELECT max(b.revision) FROM message_acts b "
                            "WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='') ")
@@ -431,7 +466,9 @@ class Covers(VisualParts, CoverRuns):
             waiting_topics = "topic_waiting INDEXED BY reader_waiting CROSS JOIN topics t ON t.id=topic_waiting.topic_id"
         else:
             waiting_topics = "topics t CROSS JOIN topic_waiting ON topic_waiting.topic_id=t.id"
-        current_asks = asks_only or (workspace_id is None and topics is None)
+        # Rail topic batches can include the full set of open Build topics
+        # or a long-running Conversation. Skip settled history as For you does.
+        current_asks = asks_only or (workspace_id is None and topic_id is None)
         conversation_start = (", (SELECT m.seq FROM messages m WHERE m.id=topic_waiting.ask_message_id) AS oldest_seq"
                               if current_asks else "")
         outcome = ("CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1"
@@ -558,7 +595,7 @@ class Covers(VisualParts, CoverRuns):
             yield row, remaining, dossier_wait_kind(remaining) if remaining else "checking"
 
     def _reader_wait_counts(self, db, actor, *, topic_id=None, workspace_id=None, topics=None,
-                            routes=None, uncovered=None):
+                            routes=None, uncovered=None, counted_asks=None):
         counts = {}
         # Reuse the rail's actionable dossiers. Checking, hidden and settled
         # questions have already been removed, just as on the For you page.
@@ -569,6 +606,9 @@ class Covers(VisualParts, CoverRuns):
                                                           workspace_id=workspace_id, topics=topics):
             if quiet and any(routes.entries(workspace_id, authors)):
                 uncovered["uncovered_waiting"] += 1
+            if counted_asks is not None:
+                counted_asks.update(wait["ask_id"] for sources in authors.values()
+                                    for _, wait, _ in sources.values() if wait.get("ask_id"))
             total = counts.setdefault(row["topic_id"], {"questions": 0, "to_accept": 0})
             total[kind] += 1
         return counts
@@ -625,7 +665,7 @@ class Covers(VisualParts, CoverRuns):
                     return found
         return found
 
-    def _topic_agent_attention(self, db, actor, topic_id):
+    def _topic_agent_attention(self, db, actor, topic_id, *, unread_rows=None, preview_waits=None):
         by_author, first_seqs = {}, {}
         counts = {"questions": 0, "to_accept": 0}
         roots = {}
@@ -633,6 +673,10 @@ class Covers(VisualParts, CoverRuns):
         for row, authors, kind in self._counted_waiting_dossiers(db, actor, topic_id=topic_id):
             counts[kind] += 1
             entries = [entry for sources in authors.values() for entry in sources.values()]
+            if preview_waits is not None and row["message_id"] in preview_waits:
+                preview_waits[row["message_id"]] = [
+                    (source["seq"], source["id"]) for source, wait, _ in entries if wait.get("ask_id")
+                ]
             answers = None
             if kind == "questions" and all(wait.get("ask_id") or payload is not None for _, wait, payload in entries):
                 answers = {"asks": [[source["id"], source["revision"]]
@@ -661,7 +705,7 @@ class Covers(VisualParts, CoverRuns):
                 "SELECT r.value AS root_id, coalesce((SELECT max(revision) FROM message_acts "
                 "WHERE message_id=r.value AND kind='cover' AND owner=''), 0) AS cover_revision "
                 "FROM json_each(?) r ORDER BY r.key", (json.dumps(list(roots)),))]
-        return {"unread_by_author": dossier_unread_by_author(db, actor, topic_id),
+        return {"unread_by_author": dossier_unread_by_author(db, actor, topic_id, eligible=unread_rows),
                 "waiting_by_author": by_author, "wait_counts": counts,
                 "waiting_roots": waiting_roots,
                 "first_ask_id": first_ask["id"] if first_ask is not None else None}

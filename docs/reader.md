@@ -182,7 +182,10 @@ A press or Tab into the field makes it the composer:
   written, the field says it too ("Reply to build-master in the conversation…").
 - **The save status** sits beside the chip: Saved, or what is wrong. The chip
   is as wide as its words, short of the room "Saved to Theseus" needs, and
-  never moves as the status changes. An image
+  never moves as the status changes. While an image uploads, Send or
+  Cmd-Return shows “Sending…” and sends the reply once all selected images
+  are ready. Editing the reply, changing the selection, switching to a note,
+  stepping to another message or closing the Reader cancels that send. An image
   that still needs a choice is named there ("Finish IMG_3307.heic first")
   and Send is dimmed but still pressable: a press says the whole sentence in
   the notice above the composer and opens that image's choices.

@@ -1,7 +1,7 @@
 import { actorName, nameForId } from './actor-names.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { protectTouchBounds } from './creation-view.mjs';
-import { namedPastedImage } from './writing-helpers.mjs';
+import { namedPastedImage, pasteImages } from './writing-helpers.mjs';
 import { OpeningPages } from './opening.mjs';
 import { routeHref } from './topic-navigation.mjs';
 import { wordNodes } from './links.mjs';
@@ -58,7 +58,7 @@ export class OpeningView {
     this.sendButton=button('Send',()=>this.send(),'primary');this.sendButton.id='opening-send';
     const hint=el('span','⌘↵');hint.setAttribute('aria-hidden','true');this.sendButton.append(hint);
     this.later=button('Later',()=>open({kind:'workspace',id:workspace.id},workspace.title));this.later.id='opening-later';
-    this.discard=button('Discard…',()=>{this.confirming=true;this.paint();this.confirm.focus();});this.discard.id='opening-discard';
+    this.discard=button('Discard…',()=>{draft.imageSend=null;this.confirming=true;this.paint();this.confirm.focus();});this.discard.id='opening-discard';
     this.confirm=button('Discard this opening',()=>this.run(async()=>{this.confirming=false;await draft.discard();}));this.confirm.id='opening-discard-confirm';
     this.keep=button('Keep it',()=>{this.confirming=false;this.paint();this.discard.focus();});
     const actions=el('div',undefined,'creation-actions');actions.append(this.sendButton,this.later,this.discard,this.confirm,this.keep);
@@ -74,15 +74,12 @@ export class OpeningView {
   send(){return this.run(()=>this.draft.send());}
   loadMembers(){return this.draft.loadMembers().then(()=>{this.membersError=null;},error=>{this.membersError=error.message;throw error;});}
   async paste(event) {
-    const items=[...(event.clipboardData?.items??[])].filter(item=>item.type.startsWith('image/'));
-    if(!items.length)return;
-    event.preventDefault();
-    for(const item of items){const file=item.getAsFile();await this.run(()=>{if(!file)throw Error('Could not read the pasted image. Use Add image.');return this.draft.attach(namedPastedImage(file));});}
+    return pasteImages(event,files=>this.run(()=>this.draft.attachFiles(files.map(file=>file&&namedPastedImage(file)))));
   }
   name(id){const m=this.draft.members.find(m=>m.actor_id===id);return m?`${actorName(m)}${m.name_truncated?'…':''}`:nameForId(id);}
   paint() {
     const d=this.draft,w=d.writing,editable=d.editable,focused=document.activeElement;
-    this.state.textContent=[d.phase==='loading'?'Loading…':d.status,d.device].filter(Boolean).join(' · ');
+    this.state.textContent=[d.imageSend||d.phase==='sending'?'Sending…':d.phase==='loading'?'Loading…':d.status,d.device].filter(Boolean).join(' · ');
     const message=this.error??d.refusal??d.notice;this.notice.textContent=message??'';this.notice.hidden=!message;
     // Writing taken from another device keeps the focused field's caret where it was.
     for(const [field,value] of [[this.title,w.title],[this.body,w.body]]){
@@ -108,7 +105,7 @@ export class OpeningView {
     this.addImage.disabled=!editable;
     this.paintOutcome();this.paintAnswers();
     const open=['editing','sending','unknown','loading','error'].includes(d.phase);
-    this.sendButton.hidden=!open||d.phase==='unknown';this.sendButton.disabled=!editable;
+    this.sendButton.hidden=!open||d.phase==='unknown';this.sendButton.disabled=!editable||Boolean(d.imageSend);
     this.discard.hidden=!open||this.confirming||d.phase==='unknown';this.discard.disabled=!editable;
     this.confirm.hidden=this.keep.hidden=!this.confirming||!editable;this.later.disabled=d.phase==='sending'||d.discarding;
     this.later.textContent=['published','discarded'].includes(d.phase)?'Back to outcome':'Later';

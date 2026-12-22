@@ -408,10 +408,7 @@ export class ThingsRail {
       const sum = element(doc, 'span', { className: 'sum' }), body = element(doc, 'div', { className: 'things-body' });
       const disclosure = element(doc, 'button', { type: 'button', className: 'things-disclosure ol-disclosure', tabIndex: 0 }, glyph('chevron', doc));
       const name = element(doc, 'span', { className: 'things-section-name', textContent: label });
-      if (key === 'dossiers') {
-        name.classList.add('dock-heading');
-        name.prepend(glyph('dossier', doc, 13));
-      }
+      if (key === 'dossiers') name.classList.add('dock-heading');
       const summary = element(doc, 'summary', {}, disclosure, name);
       if (key === 'images') name.append(' ', sum);
       else summary.append(sum);
@@ -669,21 +666,24 @@ export class ThingsRail {
     }
     const shelf = this.host.querySelector('.archive-shelf');
     if (this.drawnOnce && shelf && !shelf.hidden) {
-      for (const el of shelf.querySelectorAll('.shelf-dossier')) {
-        rows.push({ el, level: 1, set: shelf, key: 'archive:' + el.dataset.id, parent: null });
+      const archive = shelf.querySelector('.shelf-archive-toggle'), trash = shelf.querySelector('.shelf-trash-toggle');
+      const panel = shelf.querySelector('.archive-panel') ?? shelf, bin = shelf.querySelector('.archive-trash');
+      if (archive) rows.push({ el: archive, level: 1, set: shelf, key: 'archived', parent: null, expanded: !panel.hidden });
+      if (!panel.hidden) {
+        for (const el of panel.querySelectorAll('.shelf-dossier')) {
+          rows.push({ el, level: 2, set: panel, key: 'archive:' + el.dataset.id, parent: archive });
+        }
+        const more = panel.querySelector(':scope > .archive-shelf-more');
+        if (more && !more.hidden) rows.push({ el: more, level: 2, set: panel, key: 'archive:more', parent: archive });
       }
-      const archiveMore = shelf.querySelector(':scope > .archive-shelf-more:not([hidden])');
-      if (archiveMore) rows.push({ el: archiveMore, level: 1, set: shelf, key: 'archive:more', parent: null });
-      const trash = shelf.querySelector(':scope > .archive-trash');
-      if (trash) {
-        const summary = trash.querySelector(':scope > summary');
-        rows.push({ el: summary, level: 1, set: shelf, key: 'trash', parent: null, expanded: trash.open });
-        if (trash.open) {
-          for (const el of trash.querySelectorAll('.archive-trash-action:not(:disabled)')) {
-            rows.push({ el, level: 2, set: trash, key: 'trash:' + el.parentElement.dataset.id, parent: summary });
+      if (trash && !trash.hidden) {
+        rows.push({ el: trash, level: 1, set: shelf, key: 'trash', parent: null, expanded: !bin.hidden });
+        if (!bin.hidden) {
+          for (const el of bin.querySelectorAll('.archive-trash-action:not(:disabled)')) {
+            rows.push({ el, level: 2, set: bin, key: 'trash:' + el.parentElement.dataset.id, parent: trash });
           }
-          const more = trash.querySelector(':scope > .archive-shelf-more:not([hidden], :disabled)');
-          if (more) rows.push({ el: more, level: 2, set: trash, key: 'trash:more', parent: summary });
+          const more = bin.querySelector(':scope > .archive-shelf-more:not([hidden], :disabled)');
+          if (more) rows.push({ el: more, level: 2, set: bin, key: 'trash:more', parent: trash });
         }
       }
     }
@@ -704,6 +704,11 @@ export class ThingsRail {
         this.tree.stepOut(row, rows, each => { each.el.parentElement.open = false; })) return;
     // A plain Left always crosses the pane; folding is an explicit action.
     if (action === 'left') { panes.step('things', 'left', this.doc); return; }
+    if (row.key === 'archived' || row.key === 'trash') {
+      if (action === 'right') return this.tree.stepIn(row, rows, each => each.el.click());
+      if ((action === 'open' && !row.expanded) || (action === 'fold' && row.expanded)) row.el.click();
+      if (action === 'open' || action === 'fold') return;
+    }
     if (action === 'right') { this.tree.stepIn(row, rows, each => { each.el.parentElement.open = true; }); return; }
     // ⌘Return: a new message in the page's place, the panel over the page put away first.
     if (action === 'write') { this.leave(); panes.write?.(null); return; }
@@ -749,7 +754,7 @@ export class ThingsRail {
   leave() { this.close(false); }
   control() { return this.doc.getElementById('things-open'); }
   knowledgeResourceExpansion() { return this.knowledgeShelf?.expanded; }
-  mountKnowledgeResources(knowledge, expanded = false) {
+  mountKnowledgeResources(knowledge, expanded = false, accessChanged) {
     const { resources: host, resourceStatus: status } = knowledge;
     // A late Links update can repaint the last rail snapshot. The shelves
     // need their own read before they can show a whole Notebook count.
@@ -759,6 +764,7 @@ export class ThingsRail {
     // from the other scope in either direction.
     if (this.handles?.pickedTag?.()) this.links.resetScope();
     this.knowledgeResources = host;
+    this.knowledgeAccessChanged = accessChanged;
     this.knowledgeResourceKeys = new AbortController();
     const signal = this.knowledgeResourceKeys.signal;
     this.dossierSelection.moveTo(host);
@@ -790,6 +796,7 @@ export class ThingsRail {
     this.selectionBarOrigin.append(this.selectionBar);
     this.selectionBarOrigin = null;
     this.knowledgeResources = null;
+    this.knowledgeAccessChanged = null;
     this.imageMenus.reset();
     this.notebookMenus.reset();
     if (this.handles?.pickedTag?.()) this.links.resetScope();
@@ -967,6 +974,7 @@ export class ThingsRail {
     this.files?.paint();
     for (const part of this.sections.values()) { part.drawn = null; part.details.hidden = true; part.body.replaceChildren(); part.sum.textContent = ''; }
     for (const creator of this.creators.values()) creator.setAvailable(false);
+    this.knowledgeAccessChanged?.();
     this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
     this.lastFound = null;
     this.keptKnowledgeFiles = null;
@@ -1003,7 +1011,7 @@ export class ThingsRail {
       const next = tail.then(() => {
         if (serial !== this.serial || handles !== this.handles) throw Error('The rail read was superseded.');
         const readClass = this.readingVisible() && this.doc.visibilityState === 'visible' ? 'foreground' : 'background';
-        return handles.view(name, args, readClass, current, openingTrigger);
+        return handles.view(name, args, readClass, current, openingTrigger, signal);
       });
       tail = next.catch(() => {});
       return next;
@@ -1385,6 +1393,7 @@ export class ThingsRail {
       const focus = this.links.focusKey();
       const links = this.links.section(previews, found.links);
       this.knowledgeShelf.update(found, links?.rows ?? []);
+      this.knowledgeAccessChanged?.();
       this.links.restoreFocus(focus);
       return;
     }

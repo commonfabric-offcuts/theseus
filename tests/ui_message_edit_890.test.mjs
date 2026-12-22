@@ -41,11 +41,68 @@ const pressTab = (menu, shiftKey = false) => {
 test('1460 the bar leaves Edit, thumb and Reply to the card and keeps More when pinning is unavailable', () => {
   const f = fixture();
   assert.deepEqual(visible(f.menu), ['more']);
-  assert.deepEqual(Object.keys(f.menu.buttons), ['yes', 'no', 'update', 'pin', 'more', 'keep']);
+  assert.deepEqual(Object.keys(f.menu.buttons), ['yes', 'no', 'update', 'full', 'pin', 'more', 'keep']);
   assert.ok(f.menu.editChoice(f.item, f.card));
   f.menu.act('reply');
   assert.equal(f.calls.at(-1)[0], 'reply');
 });
+test('1554 only clipped readable cards offer Show full message between Update and Pin', async () => {
+  const { card, doc, item, menu } = fixture();
+  let clipped = true;
+  menu.clipped = () => clipped;
+  menu.updateChoice = () => ({ state: () => ({}), label: 'Ask for update', glyph: 'refresh' });
+  menu.pinChoices = () => [{ key: 'pin-message', glyph: 'pin' }];
+  menu.paintBar();
+  assert.deepEqual(visible(menu), ['update', 'full', 'pin', 'more']);
+  const { full, update } = menu.buttons;
+  assert.equal(full.children[0].getAttribute('data-glyph'), 'full');
+  assert.equal(full.getAttribute('aria-label'), 'Show full message');
+  for (const unavailable of ['withheld', 'removal', 'withdrawal']) {
+    item[unavailable] = true;
+    menu.paintBar();
+    assert.equal(full.hidden, true);
+    delete item[unavailable];
+  }
+  card.hidden = true;
+  menu.paintBar();
+  assert.equal(full.hidden, true);
+  card.hidden = false;
+  menu.paintBar();
+  update.focus();
+  pressTab(menu);
+  assert.equal(doc.activeElement?.dataset.act, 'full');
+  menu.showFull = (target, message) => {
+    assert.equal(target, card);
+    assert.equal(message, item);
+    clipped = false;
+  };
+  full.onclick();
+  await Promise.resolve();
+  assert.deepEqual(visible(menu), ['update', 'pin', 'more']);
+  assert.equal(doc.activeElement?.dataset.act, 'more');
+  clipped = true;
+  menu.paintBar();
+  assert.equal(full.hidden, false);
+});
+
+test('1554 clipped card toolbar evicts Show full message without losing focus and restores it on resize', () => {
+  const { menu, doc } = fixture();
+  menu.clipped = () => true;
+  menu.pinChoices = () => [{ key: 'pin-message', glyph: 'pin' }];
+  menu.paintBar();
+  menu.bar.getBoundingClientRect = () => ({ width: visible(menu).length * 44 });
+  menu.fitBar(320);
+  assert.deepEqual(visible(menu), ['full', 'pin', 'more']);
+  menu.buttons.full.focus();
+  menu.fitBar(390, 90);
+  assert.deepEqual(visible(menu), ['pin', 'more']);
+  assert.equal(doc.activeElement?.dataset.act, 'more');
+  menu.paintBar();
+  assert.equal(menu.buttons.full.hidden, true);
+  menu.fitBar(390);
+  assert.deepEqual(visible(menu), ['full', 'pin', 'more']);
+});
+
 test('1460 Pin precedes More in both DOM and keyboard order and uses the current act', () => {
   const f = fixture(), calls = [];
   const pins = glyph => [{ key: 'pin-message', glyph, act: () => calls.push(glyph) }];
@@ -155,4 +212,31 @@ test('890 a stale Edit shortcut rechecks shared availability and current author 
     stale(); assert.deepEqual(f.calls.filter(([name]) => name === 'edit'), [], change);
     assert.equal(f.menu.editChoice(f.item, f.card), null);
   }
+});
+
+test('1550 the glyph dips on a pin press, never on an unpin, repaint or reduced motion press', () => {
+  const f = fixture(), motions = [], writes = [];
+  let reduce = false, pinned = false;
+  f.doc.defaultView = { matchMedia: query => {
+    assert.equal(query, '(prefers-reduced-motion: reduce)');
+    return { matches: reduce };
+  } };
+  const button = f.menu.buttons.pin;
+  button.querySelector('svg').animate = (frames, options) => { motions.push({ frames, options }); };
+  f.menu.pinChoices = () => [{ key: 'pin-message', glyph: pinned ? 'unpin' : 'pin', act: () => writes.push(!pinned) }];
+  f.menu.paintBar();
+  button.onclick();
+  assert.equal(motions.length, 1);
+  assert.equal(motions[0].options.duration, 200);
+  assert.deepEqual(motions[0].frames.map(step => step.transform),
+    ['translateY(0)', 'translateY(3px)', 'translateY(-1px)', 'translateY(0)']);
+  pinned = true;
+  f.menu.paintBar();
+  button.onclick();
+  pinned = false;
+  reduce = true;
+  f.menu.paintBar();
+  button.onclick();
+  assert.deepEqual(writes, [true, false, true]);
+  assert.equal(motions.length, 1);
 });

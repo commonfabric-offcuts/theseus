@@ -28,6 +28,13 @@ and writing keeps Return. Hidden, clipped or unringed focus cannot take it.
 The row-activation rules below apply when the row shows its focus ring.
 (`web/pane-keys.mjs`, `web/message-menu.mjs`, item 784)
 
+In a Conversation, **More for this outcome** (⋯) occupies the topic menu's
+place beside the title. It offers the outcome row's actions in the same order,
+excluding Move up, Move down and their shortcuts. Rename… edits the outcome
+title in place. Enter saves against the revision that opened the editor and
+Escape cancels. On a phone, New topic and New folder open the outline first.
+(`tests/conversation_outcome_menu_1537_native.mjs`, item 1537)
+
 On a phone, a topic or Conversation starts with one row of round controls.
 Outcomes and topics opens the outline and carries the unread total and waiting
 light. The pencil opens the existing writing sheet. Note opens that sheet on
@@ -63,15 +70,39 @@ one tree. ⇧-click adds the range from the last press. At least one stays
 open. ↑ and ↓ move focus between initials. Return shows just that tree,
 and ⌘-Return or Space toggles it. Each open outcome has an ink ring.
 A dot on a closed outcome shows new activity and turns amber for a wait.
-Hover or focus for the full name and counts.
+Hover for 1.5 seconds to see just the full name. Keyboard focus shows it
+immediately. The accessible name still includes activity and wait counts.
+Option-click initials to dim or restore that outcome. Shift-Option-click
+keeps that outcome bright and dims the others. Both layouts use the same
+Dim views. Drag initials up or down with a mouse to change outcome order
+in both layouts. Escape cancels the drag.
 
 Each selected list starts unfolded. **Show fewer** folds it to the usual
 short list. **More topics** loads another page. The strip remembers these
 fold choices separately from the ordinary outline.
 
-Selected trees share one scroll in outcome order. The strip scrolls
-separately. Each tree keeps its own place when shown alone until reload.
-Scroll the rail past the trees for Keys, the account line and Prefs.
+In the phone drawer, **For you** sits below the totals and stays at the top
+as they scroll away. Its count matches **waiting on you** across outcomes.
+It previews the newest wait and opens the sheet across all outcomes, with
+the current topic first. Close, Escape and Back return to the same rail
+position. The header chip still opens the current topic alone.
+
+With initials showing, **+** (New outcome) follows the last initial on
+desktop and phone. The Outcomes heading still names the tree for screen
+readers. The heading and its pencil stay out of sight. Press **+** or
+use Return on it to focus the title field above the strip. Escape on an
+empty title or another press on **+** closes it and returns focus to **+**.
+
+The phone drawer scrolls as one list with either setting. Initials stay
+beside the trees, above the account, guide and Settings tiles. Only a strip too tall to fit scrolls on its
+own.
+
+On desktop, selected trees share one scroll in outcome order. The strip
+scrolls separately. Each tree keeps its own place when shown alone until reload.
+The three tiles stay at the bottom of the strip or phone drawer. With
+the strip off they form a row across the foot. The initial opens the account,
+**?** opens Pointer, keys and taps, and the gear opens Settings. Keyboard
+shortcuts follows Gestures under This device. The guide links there too.
 Opening a topic elsewhere adds its outcome to the selection.
 
 The switch defaults to Off on this device (`theseus-one-outcome`). The
@@ -132,7 +163,7 @@ vanishes under the hand.
   new topic there: a press opens the New topic title line under the row,
   folded or open, and Return starts the topic and opens it (docs/openings.md,
   "Client behavior"). The press opens and folds nothing, and the page stays.
-  The pencil beside the Outcomes heading is New outcome: a press opens its
+  Without initials, the pencil beside Outcomes opens the New outcome
   title line under the heading. On a laptop a pencil shows while the pointer
   is on its row (or the heading) or the keys are on that row or on the pencil,
   and while its title line is open. On a phone, creation controls show at the
@@ -259,12 +290,11 @@ rail.
   Return on a balloon opens the outcome's Conversation or
   its older page. Right on a folded outcome opens its topics, and Right from
   the open outcome name reaches the balloon. Return on its pencil opens
-  the New topic line. Up from the first outcome lands on
-  the Outcomes heading's pencil, where Return opens the New outcome line.
+  the New topic line. Up from the first outcome lands on **+** with
+  initials or the heading pencil without them. Return opens New outcome.
   ⌘Return starts a new message in the row's topic or the outcome's
   Conversation. A click or a tap on a row leaves the keys on it, wearing their
-  ring (item 462). A "Keys" line under the
-  outline lists them in plain words.
+  ring (item 462). Settings → Keyboard shortcuts lists them in plain words.
   The row the keys reach comes into view by the one rule for what the keys
   select (docs/interaction.md, "What the keys select comes into view"), in the
   rail's own scrolling, never the page's under it.
@@ -320,6 +350,14 @@ each other …", item 547). A reply whose send is not confirmed holds no move
 (`docs/replies-in-doubt.md`; "rail a reply whose send is not confirmed holds no
 move …").
 
+The page retries a lost display or live read quietly. A notice appears only
+if the read still fails after two retries and at least two seconds have
+passed, or three seconds during reconnection. **Try again** repeats the
+failed read. A failed retry leaves the control available. Closing the notice
+lets automatic retries continue quietly. Success clears it. A new load of
+the right rail cancels the previous load’s reads (`web/read-notices.mjs`,
+`web/things-rail.mjs`).
+
 When a command loses its reply, the page names the action in its own notice
 and offers **Check again**. A notice belongs to the original operation, so
 checking or dismissing one leaves the others alone. A matching recorded
@@ -337,28 +375,23 @@ existing editor and recovery controls (`web/command-checks.mjs`,
 
 ### The rail's foot
 
-The side rail ends with its foot (item 628): who you are on which instance,
-the guide's "? Pointer, keys and taps" under it, and Health, below the rail's
-last section (the outline on a topic and a Conversation, Skills and tools on a
-page whose rail lists the outcome's sections), with the looks they had at its
-top: one under the other on a laptop, and on a phone the name on its own line
-with the guide's ? and Health side by side under it; the name and the guide's ? in
-the quiet colour, Health in its own, lit in the alert colour while something
-needs attention, and opening Health. The logo block, the wordmark with its
-presence dot and Turn on notifications, stays at the top, and no section
-moves. In the phone's drawer the foot ends the drawer; on a page with no rail
-(the Outcomes home, an outcome's own page, Health) it ends the page. The keys
-reach it last in the rail: Tab after the outline's Keys, and ↓ below Keys
-(docs/interaction.md). `index.html` draws it last in the rail; the shell puts
-the outline above it (`in-place-navigation.mjs`), and `placeBrand`
-(`outcome-scope.mjs`) moves it to the end of the main column where the page
-has no rail. Checks: `outcome_rail_native.mjs` (`native-rail`,
-`native-webkit-rail`), "rail the rail's foot: who you are on which instance,
-the guide's ? and Health sit below the side rail's last section …", at 320,
-375, 390 and a laptop, light and dark, on a topic, a tool's page, an
-outcome's page, the Outcomes home and a Notebook page's cards, where ↓ below
-the last card goes on to the guide's ?; `health_native.mjs` (`native-health`,
-`native-webkit-health`), "health lit at the foot of the side rail …".
+The foot has three 28 px tiles with 44 px targets on phones. It stays
+at the bottom of the monogram column as outcomes scroll above it. When
+the column is absent, the tiles sit in a row across the rail or drawer.
+On pages without a rail, such as Outcomes, that row ends the main column. The shell keeps one copy as the reader moves between
+pages (`in-place-navigation.mjs` and `placeBrand` in `outcome-scope.mjs`).
+
+The guide links to Settings → Keyboard shortcuts. The three lists come
+from `pane-keys.mjs`, followed by the reader's current Option-number
+assignments. `tests/rail_tiles_1559_native.mjs` checks these paths and
+the signed-in menu in both drawer and desktop layouts.
+
+The Settings button and the Health entry inside it share the same alert
+dot. [Health](health.md#where-it-is) opens inside Settings. Operators can
+also open [People](passkeys.md) there. On a phone, **‹ Settings** returns
+to the section list. The Health browser check covers the alert and the
+position of the foot at 320, 375 and 390 pixels and on a laptop, in light
+and dark looks (`health_native.mjs`, “health lit at the foot of the side rail …”).
 Every page's run moves the foot to the end of the rail again, so a drawn page
 never shows where the shell put the outline; what that placement holds is the
 move in place itself, where the rail is put back in the order the shell first
@@ -478,6 +511,37 @@ with the other Links in newest-first order. Its Files shelf reads
 the first files, the start of the topic or four empty windows. If older
 messages remain after four empty windows, **Check older messages** resumes
 the search. **Show more files** also skips empty windows within that limit.
+
+In **Notes, files and links**, a click previews the item immediately. On
+desktop, double-click to use its **Open in window** action. Files that need
+a download still download. On a phone, tap once and use the preview controls.
+
+In a writable topic, hover over or focus a tile and choose **Discuss in
+the Feed**. On a phone the speech bubble is in the preview header. This
+opens a new dossier in Feed and keeps the current draft and recipients.
+Pictures and files reuse their original attachment IDs. Pages and links
+appear as chips. Each becomes a link with the tile’s name on its own line
+below your words. Removing a chip removes its line. The tab remembers the
+chips on reload. Without that local display information the draft shows
+the named Markdown links as ordinary text.
+
+On a writable topic’s Knowledge home, paste outside a field or dialog to
+add material. Clipboard images take priority over any text representation.
+They go through Add file as one batch. A single HTTP or HTTPS address goes
+to Links. Other nonblank text becomes a topic Notebook page with the
+original body and a selected title from the first nonblank line, up to 60
+characters. Pasting in an editor or search field keeps its normal behavior.
+A docked Notebook leaves paste available on the Knowledge side. While
+renaming a page there, the title editor gets a full line below the controls.
+
+The shared tray offers **Undo** for the new entry. It unsends only the file
+batch’s message while Core still permits that, removes the saved link at
+its returned revision, or deletes the new page at revision one. A link already
+visible from a message or saved explicitly is kept. If a write or Undo fails,
+the tray reports the problem. A rejected image batch leaves Files ready for
+another paste. If a page creation is unconfirmed, pasting the same writing
+again in that view retries the original request. Different writing can still
+start another page.
 
 Core's `topic_links` view takes a `topic_id`, an optional `cursor` from the
 previous response, and a bounded `limit`. It returns `items` in descending
@@ -855,9 +919,9 @@ move to another build is a load.
   priority while the notice is open. Reload continues to use the ordinary
   browser navigation if the background fetch is unavailable or incomplete.
   Reload goes through the browser's own ask while the guard holds, and the
-  words are kept as a load keeps them: words Theseus has come back in the
-  box, and words kept on this device only are offered under Review versions,
-  as after any load.
+  box reopens with its latest unsaved text on this device, or with the
+  saved writing if there is no local edit. An active tab keeps ownership
+  of its work. Interrupted sends and files keep their recovery controls.
 
 Native checks open a page on release 76 (`bb3a46da`), serve this build, move
 once, and Edit; they move on one build and on another at 320, 375 and 390 by
