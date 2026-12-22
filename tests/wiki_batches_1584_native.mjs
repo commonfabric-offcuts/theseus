@@ -178,6 +178,58 @@ async function exercise(width, look) {
     await press(button('More proposals'));
     await rows(32);
     assert.equal(await queue.getByText(refusal, { exact: true }).count(), 0);
+    await page.unroute('**/api/command');
+    for (const scenario of ['address', 'move', 'large']) {
+      const { competing } = await control({ method: 'wiki_proposed_competition', case: scenario, wiki, source, keeper });
+      await press(button('Tonight'));
+      await rows(25);
+      await button('More proposals').waitFor();
+      if (scenario === 'large') {
+        await press(button('More proposals'));
+        await rows(26);
+        await press(button('Select all'));
+        await press(button('Record selected'));
+        await queue.getByText('More than 25 proposals may affect the same field or fact. Select a smaller group to record.',
+          { exact: true }).waitFor();
+        await checked(26);
+        assert.equal(requests.length, 0);
+        const status = await queue.locator(':scope > [role=status]').boundingBox();
+        assert.ok(status.y > 0 && status.y + status.height < page.viewportSize().height);
+        await capture('large');
+        report.actions.push({ blocked: 26 });
+        break;
+      }
+      const reason = scenario === 'address' ? 'Choose only one proposal per one-value field' : 'Choose one move for each current fact';
+      const notice = 'Recorded 24 facts. ' + reason;
+      for (const mode of ['all', 'selected']) {
+        if (mode === 'all') await press(button('Record all'));
+        else {
+          await press(button('More proposals'));
+          await rows(26);
+          const ids = await ticks.evaluateAll(nodes => nodes.map(node => node.value));
+          assert.deepEqual(ids.slice(24).sort(), competing.slice().sort());
+          await press(button('Select all'));
+          await checked(26);
+          await press(button('Record selected'));
+        }
+        await rows(2);
+        checkBatches([24, 2]);
+        assert.deepEqual(requests[1].args.facts.map(f => f.fact_id).sort(), competing.slice().sort());
+        await queue.getByText(notice, { exact: true }).waitFor();
+        await undo(notice).waitFor();
+        const toast = await page.locator('.wiki-proposal-notice').last().boundingBox();
+        const row = await queue.locator('.wiki-proposal-actions').boundingBox();
+        assert.ok(toast.x >= row.x + row.width || toast.y >= row.y + row.height || toast.y + toast.height <= row.y,
+          JSON.stringify({ toast, row }));
+        await capture(scenario + '-' + mode);
+        await reverse(notice, 25, 1);
+        await button('More proposals').waitFor();
+      }
+      await press(button('More proposals'));
+      await rows(26);
+      await press(button('All'));
+      await rows(25);
+    }
     assert.deepEqual(report.errors, []);
   } catch (error) {
     report.failure = error.stack;

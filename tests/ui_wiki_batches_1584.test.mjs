@@ -152,3 +152,69 @@ test('freshness overlapping More preserves both pages before and after Select al
   assert.equal(queue.selected.size, 32);
   assert.equal(state.cursor, null);
 });
+
+test('Record all keeps both Address offers together across a page boundary and undoes only the independent prefix', async () => {
+  const { queue, sent, notices } = paged();
+  queue.proposed.count = 26;
+  const place = { page_id: 'person', section: 'About' };
+  Object.assign(queue.proposed.groups.get('g').facts[24], place, { field: 'Address' });
+  queue.readPage = async () => ({ count: 26, groups: [{ facts: [{ ...facts(1, 25)[0], ...place, field: 'address' }] }] });
+  queue.interrupt = n => n === 2 ? rejected : null;
+  await queue.recordQueue();
+  await queue.pendingActions.get('w')?.flight;
+  assert.deepEqual(sent.map(r => r.args.facts), [facts(24), facts(2, 24)]);
+  assert.equal(notices[0].words, 'Recorded 24 facts. Field taken.');
+  await notices[0].undo();
+  assert.equal(sent[2].target.operation_id, sent[0].operation_id);
+  assert.equal(sent.length, 3);
+});
+
+test('manual selection joins separated moves, their source fields and matching new-page offers transitively', async () => {
+  const { queue, sent } = setup();
+  const chosen = facts(29);
+  const new_page = { name_key: 'rivera', kind: 'Person' };
+  Object.assign(chosen[23], { page_id: 'home', field: 'Nº', section: 'About' });
+  Object.assign(chosen[25], { page_id: 'work', field: 'Location',
+    move: { fact_id: 'original', from: { page_id: 'home', field: 'nº' } } });
+  Object.assign(chosen[27], { new_page, field: 'Straße', move: { fact_id: 'original' } });
+  Object.assign(chosen[28], { new_page, field: 'STRASSE' });
+  chosen[26].answers = { fact_id: 'original' };
+  queue.selected = new Map(chosen.map(f => [f.fact_id, f]));
+  queue.start('record');
+  await queue.pendingActions.get('w')?.flight;
+  assert.deepEqual(sent.map(r => r.args.facts), [facts(23), [23, 25, 26, 27, 28, 24].map(i => facts(1, i)[0])]);
+});
+
+test('two moves of the same original never land in separate requests', async () => {
+  const { queue, sent } = setup();
+  const chosen = facts(26);
+  for (const fact of chosen.slice(24)) Object.assign(fact, { move: { fact_id: 'source' }, page_id: fact.fact_id, field: 'City' });
+  queue.start('record', chosen);
+  await queue.pendingActions.get('w')?.flight;
+  assert.deepEqual(sent.map(r => r.args.facts), [facts(24), facts(2, 24)]);
+});
+
+test('an oversized uncertain group stops before any writes and preserves the selection', async () => {
+  for (const move of [undefined, { fact_id: 'one-source' }]) {
+    const { queue, sent, notices } = setup();
+    const group = facts(26, 25).map(f => ({ ...f, move, page_id: 'p', field: 'Address', section: 'About', subject: f.fact_id }));
+    queue.selected = new Map([...facts(25), ...group].map(f => [f.fact_id, f]));
+    queue.start('record');
+    await queue.pendingActions.get('w')?.flight;
+    assert.match(queue.feedback, /Select a smaller group/);
+    assert.equal(queue.selected.size, 51);
+    assert.equal(sent.length, 0);
+    assert.equal(notices.length, 0);
+  }
+});
+
+test('large identical placements need a committed first batch before the remaining offers are sent', async () => {
+  const chosen = facts(32).map(f => ({ ...f, page_id: 'p', field: 'Observation', section: 'Travel', subject: 'Sam' }));
+  for (const refuse of [true, false]) {
+    const { queue, sent } = setup();
+    queue.interrupt = () => refuse ? rejected : null;
+    queue.start('record', chosen);
+    await queue.pendingActions.get('w')?.flight;
+    assert.deepEqual(sent.map(r => r.args.facts), refuse ? [facts(25)] : [facts(25), facts(7, 25)]);
+  }
+});

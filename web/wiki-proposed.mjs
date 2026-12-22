@@ -16,6 +16,85 @@ const total = counts => counts.reduce((sum, count) => sum + count, 0);
 const queueState = () => ({ groups: new Map(), drawn: new Map(), count: null, cursor: null, loadedPages: 0, requestedPages: 1,
   loadingMore: false });
 
+// Proposed does not expose cardinality or record sections. Treat every offer
+// to a page field as a possible competitor, even across sections and dossiers.
+function fieldKey(place) {
+  if (!place?.field) return null;
+  const page = place.page_id ?? (place.new_page && [place.new_page.name_key, place.new_page.kind]);
+  if (!page) return null;
+  const field = place.field.normalize('NFD').toLowerCase().toUpperCase().normalize('NFC');
+  return JSON.stringify([page, field]);
+}
+
+function recordBatches(facts) {
+  if (facts.length <= LIMIT) return [facts];
+
+  // A move can connect its destination to both another move of the
+  // original fact and an offer replacing the field it would vacate.
+  const parent = new Map();
+  function root(fact) {
+    while (parent.has(fact)) {
+      const next = parent.get(fact);
+      if (parent.has(next)) parent.set(fact, parent.get(next));
+      fact = next;
+    }
+    return fact;
+  }
+  function join(a, b) {
+    if (!a) return;
+    const left = root(a), right = root(b);
+    if (left !== right) parent.set(left, right);
+  }
+  const fields = new Map(), moves = new Map();
+  for (const fact of facts) {
+    const field = fieldKey(fact);
+    if (field) {
+      join(fields.get(field), fact);
+      fields.set(field, fact);
+    }
+    if (fact.move) {
+      join(moves.get(fact.move.fact_id), fact);
+      moves.set(fact.move.fact_id, fact);
+    }
+  }
+  for (const fact of facts) {
+    if (fact.move) join(fields.get(fieldKey(fact.move.from)), fact);
+    // Recording an answer can itself change the question being moved.
+    if (fact.answers) join(moves.get(fact.answers.fact_id), fact);
+  }
+
+  const groups = new Map();
+  for (const fact of facts) {
+    const key = root(fact);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(fact);
+  }
+  const batches = [];
+  let batch = [];
+  for (const group of groups.values()) {
+    if (batch.length && batch.length + group.length > LIMIT) {
+      batches.push(batch);
+      batch = [];
+    }
+    if (group.length > LIMIT) {
+      // Two identical placements in the first request prove that this
+      // field accepts many values if Core commits it. Otherwise stop
+      // before writing anything, including unrelated earlier batches.
+      const first = group[0];
+      if (group.some(fact => fact.move || fact.field !== first.field) ||
+          !group.slice(1, LIMIT).some(fact => fact.section === first.section && fact.subject === first.subject)) return null;
+    }
+    for (const fact of group) {
+      if (batch.length === LIMIT) {
+        batches.push(batch);
+        batch = [];
+      }
+      batch.push(fact);
+    }
+  }
+  return [...batches, batch];
+}
+
 export function proposalWords(fact, value = fact.words) {
   if (fact.kind === 'question') return 'Question · ' + value;
   if (fact.kind === 'move') {
@@ -290,11 +369,12 @@ export class WikiProposed {
       }
       for (const [id, kept] of this.selected) {
         if (visible.get(id)?.fact_revision !== kept.fact_revision || visible.get(id)?.available === false) this.selected.delete(id);
+        else this.selected.set(id, visible.get(id));
       }
       if (this.selectable) {
         this.selectable.clear();
         for (const fact of visible.values()) {
-          if (fact.available !== false) this.selectable.set(fact.fact_id, selection(fact));
+          if (fact.available !== false) this.selectable.set(fact.fact_id, fact);
         }
       }
       if (!this.tonight) this.countChanged(queue.count);
@@ -416,7 +496,7 @@ export class WikiProposed {
       checkbox.setAttribute('aria-label', 'Select ' + words.textContent);
       checkbox.dataset.proposalFocus = 'select-' + fact.fact_id;
       checkbox.onchange = () => {
-        if (checkbox.checked) this.selected.set(fact.fact_id, selection(fact));
+        if (checkbox.checked) this.selected.set(fact.fact_id, fact);
         else this.selected.delete(fact.fact_id);
         this.updateControls();
       };
@@ -469,7 +549,7 @@ export class WikiProposed {
       if (current()) this.updateControls();
     }
     const ready = [...facts.values()].filter(fact => fact.available !== false);
-    if (ready.length) this.start('record', ready.map(selection));
+    if (ready.length) this.start('record', ready);
     else {
       this.feedback = 'No proposals are ready to record.';
       this.updateControls();
@@ -559,9 +639,15 @@ export class WikiProposed {
     if (!this.current() || !facts.length || this.pendingActions.has(this.pendingKey)) return;
     const requests = [];
     if (kind === 'record') {
-      for (let i = 0; i < facts.length; i += LIMIT) {
-        requests.push(this.command('record_proposed', { facts: facts.slice(i, i + LIMIT) }));
+      const batches = recordBatches(facts);
+      if (!batches) {
+        this.feedback = 'More than 25 proposals may affect the same field or fact. Select a smaller group to record.';
+        this.dismissReturn?.();
+        this.updateControls();
+        this.status?.scrollIntoView({ block: 'center' });
+        return;
       }
+      for (const batch of batches) requests.push(this.command('record_proposed', { facts: batch.map(selection) }));
     } else {
       for (const fact of facts) requests.push(kind === 'dismiss'
         ? this.command('dismiss_proposed', { reason: 'dismissed' }, fact) : this.command('keep_set_aside', {}, fact));
@@ -634,7 +720,12 @@ export class WikiProposed {
       }
       if (this.wikiCurrent()) await this.changed();
     }
-    this.paintAfterPress(() => this.current(), () => this.updateControls());
+    this.paintAfterPress(() => this.current(), () => {
+      this.updateControls();
+      if (this.selectable && attempt.kind === 'record' && attempt.terminal?.status === 'rejected') {
+        this.status.scrollIntoView({ block: 'center' });
+      }
+    });
   }
 
   undoNotice(verb, count, requests, title, counts) {
