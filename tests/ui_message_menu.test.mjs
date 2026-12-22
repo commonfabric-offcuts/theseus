@@ -490,3 +490,32 @@ test('menus inside non-modal readers share the page layer for shown and late Und
   } finally { menu.close(false); }
   assert.equal(offer().isConnected, true);
 });
+
+test('a closed Snooze dialog awaiting removal leaves Undo available unless another menu is open', async () => {
+  for (const nested of [false, true]) {
+    const { doc, win, anchor } = page();
+    const dialog = doc.createElement('dialog');
+    const list = nested ? doc.createElement('div') : dialog;
+    list.className = 'message-menu-list';
+    if (nested) dialog.append(list);
+    dialog.setAttribute('open', '');
+    doc.body.append(dialog);
+    // close() drops [open] now. The close event removes the dialog later.
+    dialog.removeAttribute('open');
+    const offer = () => {
+      const notice = doc.createElement('div');
+      mountToast(doc, notice, { host: doc.body, undo: true });
+      return notice;
+    };
+    const saved = offer();
+    await Promise.resolve();
+    assert.equal(saved.isConnected, true, 'a closing menu cannot retire a new offer');
+    const menu = openMessageMenu({ anchor, doc, win, items: choices, sheet: true });
+    try {
+      assert.equal(saved.isConnected, false);
+      const late = offer();
+      await Promise.resolve();
+      assert.equal(late.isConnected, false, 'scan past the closed dialog to the open menu');
+    } finally { menu.close(false); }
+  }
+});
