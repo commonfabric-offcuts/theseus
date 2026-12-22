@@ -43,7 +43,6 @@ test('a confirmed route releases only its own saved draft and keeps the keyboard
   const { composer, editor, conversation, send, status, doc } = setup();
   await send({ pencilCurrent: () => true });
   assert.equal(conversation.pending, null);
-  assert.equal(conversation.result, null);
   assert.ok(!composer.selectedPost());
   assert.equal(editor.draft.body, '');
   assert.equal(editor.draft.generation, 'next');
@@ -60,6 +59,38 @@ test('a confirmed route releases only its own saved draft and keeps the keyboard
   t.mock.timers.tick(1);
   assert.equal(status.dataset.save, 'saved');
   assert.equal(composer.routedReceipt, null);
+});
+
+test('1580 the opening chip is saved with the draft only when sending and is released with the confirmed post', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { composer, editor, send, pending, status } = setup();
+  const room = { kind: 'outcome', topicId: 'east', outcome: 'Harbor', topic: 'Conversation' };
+  composer.outcome = true;
+  editor.edit({ pencil_destination: null });
+  composer.defaultDestination = pending.target = room;
+  const saved = [];
+  composer.callbacks.conversation.keepDraft = async () => {
+    saved.push(editor.draft.pencil_destination);
+    return true;
+  };
+  assert.equal(composer.selectedPost(), room);
+  assert.equal(editor.draft.pencil_destination, undefined);
+  await send({ target: room });
+  assert.deepEqual(saved, [room, undefined]);
+  assert.ok(!composer.selectedPost());
+  assert.equal(status.children.map(child => child.text ?? child).join(''), 'Sent to Harbor › Conversation · Open dossier');
+});
+
+test('1580 clearing the opening chip leaves the shared draft and its version untouched', async () => {
+  const { composer, editor } = setup();
+  editor.edit({ pencil_destination: null });
+  const before = structuredClone(editor.draft), version = editor.localVersion;
+  composer.defaultDestination = { kind: 'outcome', topicId: 'east', outcome: 'Harbor', topic: 'Conversation' };
+  composer.callbacks.conversation.keepDraft = () => assert.fail('a transient choice cannot write the draft');
+  await composer.clearPostDestination();
+  assert.ok(!composer.selectedPost());
+  assert.equal(editor.localVersion, version);
+  assert.deepEqual(editor.draft, before);
 });
 
 test('a replaced or dismissed receipt cannot expire a later receipt', async t => {
@@ -100,15 +131,7 @@ test('an unconfirmed successor keeps the saved operation for recovery', async ()
   composer.callbacks.conversation.keepDraft = async (p, editor) => editor.draft.generation === 'old';
   await send();
   assert.equal(conversation.pending, pending);
-  assert.equal(conversation.result, null);
   assert.ok(!composer.routedReceipt);
-});
-
-test('an ordinary Conversation post still hosts its dossier', () => {
-  const { conversation } = setup();
-  conversation.published(answer, {});
-  assert.equal(conversation.result.rootId, 'posted');
-  assert.equal(conversation.words, 'Sent');
 });
 
 test('background discovery alone has no recovery link, but actual warnings retain it', () => {

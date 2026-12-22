@@ -155,68 +155,8 @@ dialog.composer-home[open]:not(.notebook-mode){
   .pencil-search mark{background:var(--mark);color:var(--ink)}
   .pencil-search>p{margin:.4rem .6rem 0;color:var(--sheet-quiet);font-size:.82rem}
   .pencil-search>p:empty{margin:0}
-  .pencil-conversation-feedback{align-items:baseline;gap:.35rem .75rem;flex-wrap:wrap;color:var(--sheet-quiet);font-size:.78rem}
-  .pencil-conversation-feedback:not([hidden]){display:flex}
-  .pencil-conversation-feedback>p:empty{display:none}
-  .pencil-conversation-feedback>p:first-child{flex-basis:100%}
-  .pencil-conversation-feedback>button{padding:.15rem .45rem;border-radius:.4rem}
-  .sheet-dossier{margin:.4rem 0 0;border-top:1px solid var(--sheet-hair);min-width:0}
-  .sheet-dossier>[data-dossier-scroll]{max-height:min(38dvh,19rem);overflow:auto;overscroll-behavior:contain}
-  .sheet-dossier article{padding:.45rem .2rem;overflow-wrap:anywhere}
-  .sheet-dossier article+article{border-top:1px solid var(--sheet-hair)}
-  .sheet-dossier article :is(.message-preview, .message-preview-cue){display:block}
-  .sheet-dossier article>.message-reactions:has(>.reaction-first:only-child){display:flex}
-  .sheet-dossier article>.message-reactions>.reaction-first{display:inline-flex}
-  /* Keep the invite's space so a pointer crossing a card cannot move the scroll position. */
-  @media(min-width:761px) and (hover:hover) and (pointer:fine){
-    .sheet-dossier article:not(:hover,:focus-within)>.message-reactions>.reaction-first{opacity:0;pointer-events:none}
-  }
-  @media(max-width:760px),(pointer:coarse){
-    .sheet-dossier article>.message-reactions>[data-react]{min-width:2.75rem;min-height:2.75rem}
-  }
-  .sheet-dossier-author{margin:0 0 .25rem;color:var(--sheet-quiet);font-size:.78rem;font-weight:650}
-  .sheet-dossier-attachment{margin:.25rem 0 0;color:var(--sheet-quiet);font-size:.78rem}
-  .sheet-dossier>p{margin:.35rem 0;color:var(--sheet-quiet);font-size:.78rem}
-  .sheet-dossier>p:empty{display:none}
-  .sheet-dossier>button{min-height:2.75rem}
-  .sheet-dossier>[data-dossier-new]{color:var(--sheet-quiet);font-size:.78rem}
-  .sheet-dossier-reply{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.4rem .6rem;align-items:center;margin:.45rem 0 .15rem}
-  .sheet-dossier-reply>:is(p,textarea,.image-strip,.plus-panel){grid-column:1/-1;min-width:0}
-  .sheet-dossier-reply>p{margin:0;font-size:.78rem;color:var(--sheet-quiet);overflow-wrap:anywhere}
-  .sheet-dossier-reply>p:empty{display:none}
-  #inline-composer .sheet-dossier-reply>textarea{--fit:none;width:100%;box-sizing:border-box;resize:vertical;padding:.45rem .6rem;border:1px solid var(--sheet-hair);border-radius:.45rem}
-  #inline-composer .sheet-dossier-reply>textarea:focus-visible{border-color:var(--accent)}
-  .sheet-dossier-reply>.plus-button{grid-column:1;grid-row:6;min-width:2.75rem;min-height:2.75rem;border-radius:.4rem;color:var(--sheet-quiet)}
-  .sheet-dossier-reply>.compose-send{grid-column:3;grid-row:6;min-height:2.75rem;margin:0}
-  .sheet-dossier-reply>.compose-send>span{margin-inline-start:.2rem;font-size:.8em;opacity:.75}
-  @media(max-width:760px),(pointer:coarse){.sheet-dossier-reply>.compose-send>span{display:none}}
-  .sheet-dossier-reply>[data-reply-open]{grid-column:1/-1;grid-row:5;color:var(--accent);font-size:.78rem}
-  #inline-conversation-open{grid-column:2;grid-row:6;justify-self:end;display:inline-flex;align-items:center;
-    max-width:100%;min-height:2.75rem;padding:0 .8rem;border:1px solid var(--sheet-hair);border-radius:.5rem;
-    color:var(--sheet-quiet);font-size:.85rem;text-align:center;text-decoration:none;overflow-wrap:anywhere}
-  #inline-conversation-open:hover{background:var(--soft);color:var(--ink)}
-  .sheet-dossier-reply:has(>.compose-send[hidden])>#inline-conversation-open{grid-column:3}
-  .sheet-dossier-reply>.image-strip{grid-row:3;padding-left:.6rem}
-  .sheet-dossier-reply>#inline-dossier-reply-state{grid-row:4}
-  .sheet-dossier-reply>.plus-panel{position:static;grid-row:7;width:auto;max-width:none;padding:.45rem .6rem .5rem;gap:.3rem;
-    border-color:var(--sheet-hair);border-radius:.55rem;background:color-mix(in srgb,var(--ink) 3%,var(--panel));box-shadow:none}
-  .sheet-dossier-reply .plus-panel .tiles{display:flex;flex-wrap:wrap;gap:.4rem;padding-right:2.2rem}
-  .sheet-dossier-reply .plus-panel .tile{min-height:2.75rem;padding:0 .9rem;border-radius:.5rem;font-size:.85rem}
-  .sheet-dossier :is(.dossier-cover,.sheet-dossier-ask){margin-top:.45rem}
-  .sheet-dossier .answer-in-conversation:not([hidden]){display:inline-flex;align-items:center;color:var(--accent);margin-inline-start:.35rem}
-  .sheet-dossier-ask{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem}
-  .sheet-dossier-ask>p{margin:0}
-  .sheet-go-ahead>p{margin:.25rem 0 0;font-size:.78rem;color:var(--sheet-quiet)}
-  .sheet-go-ahead>p:empty{display:none}
-  .sheet-dossier-choices{flex-basis:100%}
-  .sheet-dossier-ask>.answer-in-conversation{margin-inline-start:0}
-  .sheet-dossier span:is(.cover-answer,.reaction-choice,.ask-choice-chip){
-    border:0;background:transparent;color:var(--sheet-quiet);padding:.15rem .2rem;
-    min-height:0;cursor:default
-  }
-  .sheet-dossier .topic-state.mine{border-color:var(--highlight)}
-  @media(pointer:coarse){.sheet-dossier .answer-in-conversation{min-height:2.75rem}}
-  #inline-composer[data-conversation-sent] :is(#inline-writing-body,#inline-taller-field,#inline-plus-button,#inline-attachments,#inline-send){display:none}
+  #inline-earlier-post{font-size:.82rem;color:var(--ink);margin:.25rem 0}
+  #inline-earlier-post a{color:var(--accent);text-decoration:underline}
   #inline-composer:focus-within{border-color:color-mix(in srgb,var(--accent) 45%,var(--sheet-hair))!important}
 
   /* Header: Message | Note as a quiet segmented control, flush left. */
@@ -314,8 +254,8 @@ dialog.composer-home[open]:not(.notebook-mode){
 }
 /* A docked Notebook or a resize can narrow the sheet while the viewport is wide. */
 @media (min-width:761px) {
-  /* Keep the same size container when changing tabs. Note and Conversation
-     hide the chip, and Note adds a page selector alongside the tabs. */
+  /* Keep the same size container when changing tabs. Note hides the chip
+     and adds a page selector alongside the tabs. */
   #new-message-sheet:not([open]):not(.notebook-mode):has(> #inline-composer:not([data-agent-day-composer])) {
     container: pencil-sheet / inline-size;
     > #inline-composer {
@@ -570,20 +510,13 @@ dialog.composer-home[open]:not(.notebook-mode){
   min-height: var(--pencil-field-floor, 3.4rem) !important;
 }
 
-#new-message-sheet[open]:not(.notebook-mode) :is(#inline-search-results, #inline-sheet-dossier, #inline-sheet-dossier > [data-dossier-scroll]) {
+#new-message-sheet[open]:not(.notebook-mode) #inline-search-results {
   flex-grow: 1;
-}
-#new-message-sheet[open]:not(.notebook-mode) #inline-sheet-dossier:not([hidden]) {
-  display: flex;
-  flex-direction: column;
-}
-#new-message-sheet[open]:not(.notebook-mode) #inline-composer[data-kind=conversation] #inline-taller-field {
-  display: none;
 }
 .pencil-height-edge { display: none; }
 @media (min-width: 761px) and (pointer: fine) {
   #new-message-sheet[open]:not(.notebook-mode, [data-pencil-height])
-    > #inline-composer:is([data-kind=message][data-tall], [data-kind=conversation]:not([data-conversation-sent])) {
+    > #inline-composer[data-kind=message][data-tall] {
     --pencil-writing-row: minmax(0, 1fr);
     --pencil-auto-field-max: calc(var(--vv-height, 100dvh) * .8);
 
@@ -639,13 +572,13 @@ dialog.composer-home[open]:not(.notebook-mode){
     max-height: none;
   }
   #new-message-sheet[open][data-pencil-height]:not(.notebook-mode)
-    :is(#inline-search-results, #inline-sheet-dossier, #inline-sheet-dossier > [data-dossier-scroll]) {
+    #inline-search-results {
     flex-basis: 0;
     min-height: 0;
     max-height: none;
   }
   #new-message-sheet[open][data-pencil-height]:not(.notebook-mode)
-    :is(#inline-search-results:not(:empty), #inline-sheet-dossier > [data-dossier-scroll]:has(article)) {
+    #inline-search-results:not(:empty) {
     min-height: 2.75rem;
   }
 }

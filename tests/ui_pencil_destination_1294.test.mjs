@@ -13,7 +13,7 @@ test('1579 the Pencil chip exposes the full current destination on hover and kee
   const chip = $('post-destination');
   chip.firstElementChild = doc.createElement('span');
   const composer = { $, root: $('composer'), conversation: {}, destinationMode: () => false, waitingImageSend: () => false };
-  const paint = selected => InlineComposer.prototype.paintConversation.call(composer, false, selected);
+  const paint = selected => InlineComposer.prototype.paintDestination.call(composer, selected);
   for (const topic of ['Readings', 'West station measurements and weekly weather observations']) {
     paint({ ...target, topic });
     assert.equal(chip.getAttribute('title'), 'Field › ' + topic);

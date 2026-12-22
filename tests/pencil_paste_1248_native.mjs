@@ -17,10 +17,11 @@ try {
   const { origin, agent } = await control({ method: 'ready' });
   await control({ method: 'coordinator', operation_id: 'pencil-paste-coordinator', coordinator: agent });
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const kind of ['message', 'conversation']) for (const height of [800, 480]) {
+  for (const height of [800, 480]) {
+    const kind = 'message';
     const topic = `pencil-paste-${kind}-${height}`;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Pencil paste' }] });
-    const reducedMotion = kind === 'conversation' && height === 480 ? 'no-preference' : 'reduce';
+    const reducedMotion = height === 480 ? 'no-preference' : 'reduce';
     const context = await browser.newContext({ viewport: { width: 1280, height }, reducedMotion });
     try {
       const page = await context.newPage();
@@ -41,9 +42,9 @@ try {
       });
       const short = 'One\nTwo\nThree\nFour\nFive\nSix';
       const long = Array.from({ length: 32 }, (_, i) => `Paragraph ${i + 1} of the draft.\nThe next line stays intact.`).join('\n\n');
-      const shortConversation = kind === 'conversation' && height === 480;
+      const shortWindow = height === 480;
       let delayedLongSave = false;
-      if (shortConversation) {
+      if (shortWindow) {
         await page.route('**/api/command', async route => {
           const command = route.request().postDataJSON();
           if (['draft.start', 'draft.save'].includes(command.kind) && command.args?.body === long) {
@@ -83,20 +84,13 @@ try {
         await source.blur();
       };
       const open = async () => {
-        if (kind === 'message') {
-          const outcome = page.locator('#rail .ol-outcome[data-workspace-id="w1"]');
-          const topicLink = outcome.locator(`a[data-topic-id="${topic}"]:visible`).first();
-          if (!await topicLink.isVisible()) await outcome.locator(':scope > .ol-row > .ol-name').press('ArrowRight');
-          await topicLink.press('Meta+Enter');
-        } else {
-          await page.keyboard.press('Alt+KeyC');
-        }
+        const outcome = page.locator('#rail .ol-outcome[data-workspace-id="w1"]');
+        const topicLink = outcome.locator(`a[data-topic-id="${topic}"]:visible`).first();
+        if (!await topicLink.isVisible()) await outcome.locator(':scope > .ol-row > .ol-name').press('ArrowRight');
+        await topicLink.press('Meta+Enter');
         await page.waitForFunction(kind => document.querySelector('#new-message-sheet').open &&
           document.querySelector('#inline-composer').dataset.kind === kind &&
           document.activeElement?.id === 'inline-writing-body', kind);
-        if (kind === 'conversation') {
-          await page.waitForFunction(() => !document.querySelector('#inline-conversation-status').textContent);
-        }
       };
 
       await copy(short);
@@ -127,7 +121,7 @@ try {
       assert.equal(tall.end, long.length);
       assert.ok(tall.focused);
       assert.ok(tall.height <= tall.viewport * .8 + 1, 'the body stays within 80% of the viewport');
-      const minimum = height === 800 ? tall.viewport * .8 - 3 : tall.viewport * (kind === 'message' ? .7 : .62);
+      const minimum = height === 800 ? tall.viewport * .8 - 3 : tall.viewport * .7;
       assert.ok(tall.height >= minimum,
         `the long draft uses its available room: ${JSON.stringify({ height: tall.height, viewport: tall.viewport })}`);
       assert.ok(pasted.scrollTop >= pasted.scrollHeight - pasted.clientHeight - 2,
@@ -137,7 +131,7 @@ try {
       assert.ok(tall.scrollHeight > tall.clientHeight);
       assert.ok(tall.scrollTop >= tall.scrollHeight - tall.clientHeight - 2,
         'the end caret stays visible after the pencil grows');
-      if (shortConversation) {
+      if (shortWindow) {
         // Old WebKit restores its earlier scroll after the sheet has settled.
         await page.locator('#inline-save-state[data-save="saved"]').waitFor({ state: 'attached' });
         assert.ok(delayedLongSave, 'the full pasted draft went through the delayed save');
@@ -185,7 +179,7 @@ try {
       assert.ok(typed.scrollTop >= typed.scrollHeight - typed.clientHeight - typed.paddingBottom - 2,
         'typing one character before the end keeps the last line visible');
       assert.ok(Math.abs(typed.height - tall.height) < 1, 'typing leaves the field at its cap');
-      if (height === 480 && kind === 'message') {
+      if (height === 480) {
         await page.setViewportSize({ width: 1280, height: 800 });
         await page.waitForFunction(() => document.querySelector('#inline-writing-body').clientHeight >= 637);
         assert.deepEqual([await field.inputValue(), (await read()).start], [typed.value, typed.start],
@@ -208,13 +202,6 @@ try {
       await page.waitForFunction(() => !document.querySelector('#new-message-sheet').open);
       await open();
       assert.equal(await field.inputValue(), typed.value, 'closing and reopening keeps the full draft');
-      if (kind === 'conversation') {
-        await page.locator('#inline-send:enabled').waitFor();
-        const sent = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
-          response.request().postDataJSON()?.kind === 'message.post');
-        await field.press('Meta+Enter');
-        assert.equal((await (await sent).json()).status, 'committed', 'Command-Return still sends');
-      }
       assert.deepEqual(faults, []);
       results.push({ kind, height, short: shortDraft.height, tall: tall.height, scrollTop: tall.scrollTop });
     } finally {

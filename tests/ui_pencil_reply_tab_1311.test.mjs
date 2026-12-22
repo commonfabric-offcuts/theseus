@@ -6,7 +6,7 @@ function fixture() {
   const field = { getAttribute: name => name === 'aria-expanded' && field.expanded ? 'true' : null };
   const composer = {
     mode: 'dossier-reply', dossierPencilOpen: true, hostedReplyField: field,
-    kinds: ['dossier-reply', 'message', 'note-card', 'search', 'conversation'],
+    kinds: ['dossier-reply', 'message', 'note-card', 'search'],
     admits: () => true,
     $(name) { return { disabled: name === 'kind-note-card' || name === 'kind-message' }; },
     chooseKind(mode) { this.mode = mode; return true; },
@@ -35,7 +35,7 @@ test('1311 Reply delegates both directions to the open Pencil and skips disabled
   assert.equal(composer.mode, 'search');
   composer.mode = 'dossier-reply';
   assert.equal(press({ shiftKey: true }), true);
-  assert.equal(composer.mode, 'conversation');
+  assert.equal(composer.mode, 'search');
 });
 
 test('1311 only the current Reply field can hand a free Tab to the Pencil', () => {
@@ -49,7 +49,7 @@ test('1311 only the current Reply field can hand a free Tab to the Pencil', () =
   assert.equal(press(), false);
   assert.equal(composer.mode, 'dossier-reply');
   composer.dossierPencilOpen = true;
-  composer.mode = 'conversation';
+  composer.mode = 'search';
   assert.equal(press(), false);
 });
 

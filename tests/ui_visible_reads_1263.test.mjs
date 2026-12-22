@@ -7,7 +7,6 @@ import { forgetSeenReplyOffers } from '../web/reply-stacks.mjs';
 import { ReadThrough, sightingArgs } from '../web/read-through.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 import { revisionOf } from '../web/message-edit-writing.mjs';
-import { SheetDossier, conversationReadThrough } from '../web/sheet-dossier.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const cut = (start, end) => { const a = app.indexOf(start), b = app.indexOf(end, a); assert.ok(a >= 0 && b > a); return app.slice(a, b); };
@@ -302,23 +301,4 @@ test('1263 refused unrecorded report and an in-flight report preserve original o
   gate.resolve({ recorded: false, status: 'refused' }); await f.flush();
   f.receipt({ recorded: true, status: 'committed', result: { acknowledged: 0 } }); f.actions.noteRead(); await f.flush();
   assert.equal(f.envelopes.length, 2); assert.equal(f.context.readThrough.topics.get('t').confirmed.length, 1);
-});
-
-test('526 a visible Conversation sheet reply sends its displayed revision', async () => {
-  const commands = [];
-  const reading = conversationReadThrough({ command: async envelope => {
-    commands.push(envelope);
-    return { recorded: true, status: 'committed', result: { seen_revisions: envelope.args.seen_revisions } };
-  } }, { instance_id: 'fixture', authority: { authority_id: 'a', authority_epoch: 'e' } });
-  const box = (top, bottom) => ({ getBoundingClientRect: () => ({ top, bottom, height: bottom - top }) });
-  const sheet = { host: { hidden: false }, current: () => true, posted: { topicId: 'sheet-topic' },
-    window: { innerHeight: 800 }, document: { visibilityState: 'visible', hasFocus: () => true }, scroll: box(0, 250),
-    entries: new Map([
-      ['visible', { item: { id: 'visible', seq: 2, revision: 3 }, card: box(80, 180), mayRead: true }],
-      ['below', { item: { id: 'below', seq: 3, revision: 5 }, card: box(260, 360), mayRead: true }],
-    ]), seen: (topicId, item) => reading.seenMessage(topicId, item) };
-  SheetDossier.prototype.noteRead.call(sheet);
-  await new Promise(setImmediate);
-  assert.equal(commands.length, 1);
-  assert.deepEqual(commands[0].args, { from_seq: 2, seq: 2, seen_revisions: { visible: 3 } });
 });

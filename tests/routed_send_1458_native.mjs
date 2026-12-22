@@ -180,15 +180,7 @@ async function check({ width, look, place, id, narrow }, { origin, api }) {
       assert.ok(state.expired > 9000);
       assert.equal(await page.evaluate(() => document.activeElement.id), 'inline-writing-body');
       assert.equal(await field.inputValue(), '');
-      await activate(get('kind-conversation'));
-      await field.fill('Where is the next inspection?');
-      await activate(send);
-      await get('conversation-new').waitFor();
-      assert.equal(await get('conversation-new').textContent(), 'New question');
-      assert.equal(await get('conversation-status').textContent(), 'Sent');
-      await get('conversation-open').waitFor();
-      await activate(get('conversation-new'));
-      await root.locator('#inline-writing-body:focus:not([readonly])').waitFor();
+      assert.equal(await root.getByRole('tab', { name: 'Conversation' }).count(), 0);
     } else if (look === 'paper') {
       if (!touch) {
         for (const key of ['Shift', 'Meta', 'Control', 'Alt', 'ArrowLeft']) await page.keyboard.press(key);

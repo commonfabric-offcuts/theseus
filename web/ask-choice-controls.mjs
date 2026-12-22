@@ -27,7 +27,7 @@ export const hasChoiceOptions = row => Boolean(row?.ask_id && Array.isArray(row.
   (row.can_close_stale || row.answer?.kind === 'stale' || row.options.length &&
     (typeof row.can_choose === 'boolean' || row.answer?.kind === 'choice')));
 
-const choiceSurfaces = ['.dossier-cover', '.cover-pills', '.message-card', '.sheet-dossier-ask', '.agent-card-waits',
+const choiceSurfaces = ['.dossier-cover', '.cover-pills', '.message-card', '.agent-card-waits',
   '.for-you-window', '#reader'];
 const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 
@@ -498,7 +498,7 @@ function showUpdate(doc, key) {
   });
   const copies = inView.length ? inView : shown;
   const focus = doc.activeElement;
-  const surface = focus?.closest('.message-card, .dossier-cover, .sheet-dossier-ask');
+  const surface = focus?.closest('.message-card, .dossier-cover');
   const preferred = copies.find(group => paintRow.get(group).anchor() === group);
   const active = preferred ?? copies.find(group => group.contains(focus)) ??
     copies.find(group => surface?.contains(group)) ?? copies[0];

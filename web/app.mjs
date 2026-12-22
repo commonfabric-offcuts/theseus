@@ -11773,8 +11773,7 @@ async function initialize() {
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
     search: pencilSearchOptions(topic.workspace_id, topic.id),
     conversation: { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topic.id,
-      showTab: !here.conversation, title: () => here.title,
-      live: () => live, replyRegistry: () => registry, seen: (topicId, item) => readThrough?.seenMessage(topicId, item), actorName: displayActor, displayRules,
+      replyRegistry: () => registry,
       ownsDraft: (p, editor) => registry?.ownsInlineDraft(p, editor),
       keepDraft: (p, editor) => registry?.keepInlineDraft(p, editor) },
     images: topicImages, imageBytes,
@@ -13838,7 +13837,7 @@ async function initializeOutcomePage(route) {
       },
       open: (name, opener) => outcomePencil.openTag(name, opener),
     }) : null;
-    outcomePencil = new OutcomePencil({ api, bootstrap, live: () => live, actorName: displayActor, displayRules, workspace: () => permitted && !retired ? onboarding.workspace : null,
+    outcomePencil = new OutcomePencil({ api, bootstrap, workspace: () => permitted && !retired ? onboarding.workspace : null,
       button: $('new-message'), sheet: $('new-message-sheet'), starCallbacks: composerStarCallbacks(),
       recovery: { state: reviewState, changed: invalidateComparison, open: (...args) => run(() => showVersions(...args)) },
       search: pencilSearchOptions(route.id) });

@@ -371,7 +371,7 @@ the usual marks and waits. Follow restores the global counts immediately.
 - On a desktop with a fine pointer, drag the top edge of the pencil sheet to
   set its starting height on this device. The bottom stays put. The sheet can
   grow for a taller mode and keeps that room until it closes or you resize
-  it again. The height applies across Dossier, Note, Search and Conversation.
+  it again. The height applies across Dossier, Note and Search.
   Tab to Sheet height and use Up or Down to move it by 24 pixels, or Home and
   End to reach its limits. Double-click the edge to clear the device height
   and bring back the draft's own Taller Writing choice.
@@ -506,12 +506,14 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   outcome's row, its Conversation; anywhere else on a topic or a
   Conversation, the right rail included, the page's own place. In writing
   it stays Send, and it never opens a second box.
-- **Option-D, Option-N, Option-S, Option-C and Option-M** select a mode in the topic's pencil
+- **Option-D, Option-N, Option-S and Option-M** select a mode in the topic's pencil
   composer, including while typing. Option-D opens Dossier. Option-N opens
-  Note. Option-S opens Search within the outcome. Option-C addresses the outcome’s
-  Conversation. Option-M also opens Dossier.
-  An outcome’s home pencil has Search and Conversation. On that page,
-  Option-C, Option-D and Option-M all open Conversation.
+  Note. Option-S opens Search within the outcome. Option-M also opens Dossier.
+  The home pencil on a legacy outcome has Dossier and Search. Dossier opens
+  with that outcome’s Conversation selected unless the draft has a destination.
+  Clear the chip to pause sending or type # to choose another destination.
+  A confirmed post offers Open dossier. For an unconfirmed post from the
+  former Conversation tab, the pencil links to the Conversation for checking.
   The writing tabs share a field and keep its selection and Notebook destination.
   The topic pencil remembers the Notebook page you pick in this browser, for
   your account and that topic. Note restores it once the page list loads.
@@ -526,16 +528,14 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   and searches across outcomes. Command-Return opens the selected search
   result in a new tab. A screen reader
   announces the selected mode when it changes.
-  Conversation keeps the writing until Theseus confirms the post. The sheet then
-  offers Open in Conversation and New question.
-  The shortcuts use physical KeyD, KeyN, KeyS, KeyC and KeyM with Alt. The Mac's dead key,
-  ∂, ß, ç and µ stay out of the pencil's text even when a guard holds the mode change.
+  The shortcuts use physical KeyD, KeyN, KeyS and KeyM with Alt. The Mac's dead key,
+  ∂, ß and µ stay out of the pencil's text even when a guard holds the mode change.
   These keys type as usual in editors outside the pencil.
   Tab and Shift-Tab cycle modes from Search and from the main writing field
   after the mention and image pickers have had their turn. Tab on other controls moves
   focus as usual. With a collapsed caret, ↑ at the start of the draft goes to
   the selected tab, and ↓ at the end goes to the controls below.
-  After clicking Dossier, Note or Conversation, Return and Command-Return use the usual
+  After clicking Dossier or Note, Return and Command-Return use the usual
   Send guards while focus stays on the tab. Return on the composer's non-text
   controls uses the Send guards. Outside the composer, Return uses the focused
   control's action. Return in text remains a newline and Command-Return sends.
