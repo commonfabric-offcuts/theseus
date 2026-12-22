@@ -106,6 +106,9 @@ try {
       }
       if (mode === 'button') {
         await retry.waitFor();
+        // Retry is inserted immediately. The menu paints Show all on the
+        // next animation frame after observing the failed state.
+        await show.waitFor({ state: 'visible' });
         await retry.scrollIntoViewIfNeeded();
         assert.equal(await show.isVisible(), true);
         if (phone) assert.ok((await retry.boundingBox()).height >= 44);
