@@ -7,6 +7,20 @@ const dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Satur
 const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const scheduled = preset => Boolean(preset) && preset !== 'on_request' && preset !== 'paused';
 
+function initialWeekday(wiki, timezone) {
+  // Older weekly plans can have a deadline but no explicit day list.
+  if (wiki?.cadence === 'weekly' && Number.isFinite(wiki.next_due_ms)) {
+    try {
+      const day = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: timezone });
+      return dayNames.indexOf(day.format(wiki.next_due_ms)) + 1;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      return new Date(wiki.next_due_ms).getUTCDay() || 7;
+    }
+  }
+  return new Date().getDay() || 7;
+}
+
 function savedPreset(cadence, schedule) {
   if (!scheduled(cadence)) return cadence ?? '';
   const days = schedule?.days;
@@ -31,10 +45,11 @@ function fields({ preset, at, aim, timezone, days }) {
 export function wikiSchedulePicker(doc, { wiki, draft, edited } = {}) {
   const source = wiki ?? draft;
   const saved = source.schedule;
+  const timezone = saved?.timezone ?? localZone();
   const state = {
     preset: draft?.preset ?? savedPreset(source.cadence, saved),
-    at: saved?.at ?? '03:00', aim: saved?.aim ?? 'start', timezone: saved?.timezone ?? localZone(),
-    days: saved?.days ?? [new Date().getDay() || 7],
+    at: saved?.at ?? '03:00', aim: saved?.aim ?? 'start', timezone,
+    days: saved?.days ?? [initialWeekday(wiki, timezone)],
   };
   const original = JSON.stringify(fields(state));
   const changed = () => {

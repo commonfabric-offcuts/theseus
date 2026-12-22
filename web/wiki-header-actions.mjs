@@ -320,7 +320,7 @@ export class WikiHeaderActions {
       this.change(this.wikiUpdate(args, revision), 'Wiki settings saved.', (receipt, operation_id) => {
         // Only Core knows the saved pause, weekly anchor and last completed target.
         const undo = { ...previous };
-        if (args.cadence !== wiki.cadence) {
+        if (args.cadence !== wiki.cadence || 'schedule' in args) {
           delete undo.cadence;
           delete undo.schedule;
           undo.restore_cadence_from = operation_id;

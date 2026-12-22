@@ -98,12 +98,12 @@ async function run(width, look, scene) {
       await next.waitFor({ state: 'attached' });
       const clock = ms => new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: timezone })
         .format(ms).replace(/\s/g, ' ');
+      const day = ms => new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: timezone }).format(ms);
       const start = plan ? 'Next: starts ' + clock(wiki.next_due_ms) : '';
-      const ready = plan?.aim === 'ready' ? 'ready by ' + clock(wiki.ready_by_ms) : '';
-      await page.waitForFunction(({ start, ready }) => {
-        const text = document.querySelector('.research-home-next-run')?.textContent.replace(/\s/g, ' ');
-        return start ? text?.startsWith(start) && (ready ? text.includes(ready) : !text.includes('ready by')) : text === '';
-      }, { start, ready });
+      const weekday = plan?.days ? ' ' + day(wiki.next_due_ms) : '';
+      const ready = plan?.aim === 'ready' ? ' · ready by ' + clock(wiki.ready_by_ms) : '';
+      await page.waitForFunction(expected => document.querySelector('.research-home-next-run')
+        ?.textContent.replace(/\s/g, ' ') === expected, start + weekday + ready);
       report.checks.push({ action, preset, plan, start: wiki.next_due_ms, ready: wiki.ready_by_ms, header: await next.textContent() });
     };
     for (const [i, preset] of presets.entries()) {
@@ -147,6 +147,24 @@ async function run(width, look, scene) {
       if (!i) {
         await fit(settings.locator('.wiki-schedule'));
         await shot('edit');
+        await label(settings, 'Time').fill('08:30');
+        await press(button(settings, 'Save'));
+        await settings.waitFor({ state: 'detached' });
+        const read = async () => (await view('knowledge_wiki', { wiki_id: id })).wiki;
+        assert.deepEqual((await read()).schedule, { ...plans.custom, at: '08:30' });
+        const undo = page.locator('.kept-dossier-toast').filter({ hasText: 'Wiki settings saved.' });
+        const [response] = await Promise.all([
+          page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' &&
+            r.request().postDataJSON().kind === 'wiki.update'),
+          press(button(undo, 'Undo')),
+        ]);
+        assert.equal((await response.json()).status, 'committed');
+        const args = response.request().postDataJSON().args;
+        assert.ok(args.restore_cadence_from);
+        assert.equal(args.schedule, undefined);
+        assert.deepEqual((await read()).schedule, plans.custom);
+        report.timeUndo = true;
+        await edit('custom');
       }
       const after = presets[(i + 1) % presets.length];
       await choose(settings, after);

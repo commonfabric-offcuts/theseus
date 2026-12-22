@@ -97,7 +97,28 @@ test('Custom days keep at least one chip selected and a restored draft keeps the
   assert.deepEqual(restored.row.create.args.schedule, { at: '08:45', aim: 'ready', timezone: zone, days: [2, 3, 7] });
 });
 
-test('Editing a saved CLI schedule keeps its zone, uses the old schedule for time-only Undo and the receipt for a cadence switch', async () => {
+test('Weekly without saved days uses the next due weekday in the schedule zone on time-only edits', async () => {
+  const due = Date.UTC(2026, 11, 19, 2); // Saturday in UTC, Friday in California.
+  for (const [schedule, day] of [
+    [null, new Date(due).getDay() || 7],
+    [{ at: '03:00', aim: 'start', timezone: 'America/Los_Angeles' }, 5],
+    [{ at: '03:00', aim: 'start', timezone: 'Asia/Tokyo' }, 6],
+    [{ at: '03:00', aim: 'start', timezone: 'Unknown/Browser' }, 6],
+  ]) {
+    const editor = await editSheet({ cadence: 'weekly', schedule, next_due_ms: due });
+    const root = editor.form.querySelector('.wiki-schedule');
+    assert.equal(root.querySelector('.wiki-schedule-details').querySelector('select').value, String(day));
+    time(root).value = '07:00';
+    time(root).oninput();
+    editor.submit();
+    assert.deepEqual(editor.sent.args.schedule.days, [day]);
+    const undo = editor.undo({ topic_revision: 9 }, 'time');
+    assert.equal(undo.args.restore_cadence_from, 'time');
+    assert.equal(Object.hasOwn(undo.args, 'schedule'), false);
+  }
+});
+
+test('Editing a saved CLI schedule keeps its zone and uses the receipt for time and cadence Undo', async () => {
   const schedule = { at: '08:07', aim: 'ready', timezone: 'Asia/Tokyo', days: [2, 4] };
   const editor = await editSheet({ cadence: 'weekly', schedule });
   const root = editor.form.querySelector('.wiki-schedule');
@@ -109,7 +130,10 @@ test('Editing a saved CLI schedule keeps its zone, uses the old schedule for tim
   editor.submit();
   assert.deepEqual(editor.sent.args.schedule, { ...schedule, at: '09:15' });
   assert.deepEqual(editor.sent.expected, { topic_revision: 8 });
-  assert.deepEqual(editor.undo({ topic_revision: 9 }, 'time').args.schedule, schedule);
+  const timeUndo = editor.undo({ topic_revision: 9 }, 'time');
+  assert.equal(timeUndo.args.restore_cadence_from, 'time');
+  assert.equal(Object.hasOwn(timeUndo.args, 'cadence'), false);
+  assert.equal(Object.hasOwn(timeUndo.args, 'schedule'), false);
   select(root, 'morning');
   editor.submit();
   const undo = editor.undo({ topic_revision: 10 }, 'change');

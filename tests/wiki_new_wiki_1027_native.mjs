@@ -64,7 +64,11 @@ try {
   };
   page.setDefaultTimeout(12000);
   await site();
-  assert.equal(reads.includes('knowledge_wiki_setup'), false);
+  // Knowledge preloads the researcher for the topic bar. Opening the sheet
+  // should read current settings once more and still load its module lazily.
+  const setupReads = () => reads.filter(name => name === 'knowledge_wiki_setup').length;
+  await waitForStorage(() => setupReads() > 0, 'Expected the topic bar setup read.');
+  assert.equal(setupReads(), 1);
   assert.deepEqual(modules, []);
   const open = page.getByRole('button', { name: /New wiki/ });
   const dialog = page.getByRole('dialog', { name: 'New wiki' });
@@ -76,7 +80,7 @@ try {
   await open.click();
   await dialog.waitFor();
   assert.equal(modules.length, 1);
-  assert.equal(reads.filter(name => name === 'knowledge_wiki_setup').length, 1);
+  assert.equal(setupReads(), 2);
   assert.equal(await dialog.getByLabel('Name').evaluate(input => input === input.ownerDocument.activeElement), true);
   assert.equal(await dialog.getByRole('status').evaluate(el => getComputedStyle(el).display), 'block');
   assert.equal(await dialog.getByLabel('Who keeps it').inputValue(), '');

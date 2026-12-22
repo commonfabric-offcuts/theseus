@@ -62,6 +62,8 @@ try {
   const openWiki = async id => {
     const route = new URL('/', origin);
     route.search = new URLSearchParams({ topic: 't1', wiki: id });
+    // Let WebKit finish background writes before replacing the document.
+    if (engine === 'webkit' && page.url() !== 'about:blank') await page.waitForLoadState('networkidle');
     changingDocument = true;
     try {
       await page.goto(route.href);
