@@ -115,6 +115,9 @@ Check **Ask before recording** with `aim-next wiki show WIKI`.
    `--sources '[{"kind":"message","ref":"MESSAGE"}]'` and include any other
    source needed to support the claim. Keep guesses in the person's words
    and use `--unchecked` to explain uncertainty. Use `--date` only for a known date.
+   On `fact place` or `task add`, give a day (`2027-06-11`) or
+   the local clock time at the place (`2027-06-11T08:10`). Use 24-hour time
+   without seconds or a zone. Midnight reads back as the day alone.
    Pass the fact ID and revision from `know add` to `fact place`. If placement
    fails, check the page and reuse the fact ID. Say “recorded” only after
    `aim-next page show PAGE` confirms the fact and source. Never use a plain

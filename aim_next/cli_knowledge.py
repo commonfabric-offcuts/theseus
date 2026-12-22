@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from argparse import SUPPRESS
+from argparse import ArgumentTypeError, SUPPRESS
 from bisect import bisect_right
 from datetime import datetime, timezone
 from itertools import accumulate
@@ -80,7 +80,7 @@ def register(verb):
     propose.add_argument("--why", required=True)
     propose.add_argument("--task", action="store_true")
     proposal_date = propose.add_mutually_exclusive_group()
-    proposal_date.add_argument("--date", dest="date_ms", type=iso_day, metavar="YYYY-MM-DD")
+    proposal_date.add_argument("--date", metavar="YYYY-MM-DD[THH:MM]")
     proposal_date.add_argument("--date-ms", type=int)
     propose.add_argument("--words", dest="text", metavar="TEXT|-")
 
@@ -190,7 +190,7 @@ def register(verb):
     value.add_argument("--value")
     value.add_argument("--clear-value", action="store_true")
     place.add_argument("--cardinality", choices=("one", "many"))
-    place.add_argument("--date", dest="date_ms", type=iso_day, metavar="YYYY-MM-DD")
+    place.add_argument("--date", metavar="YYYY-MM-DD[THH:MM]")
     place.add_argument("--expected", type=int, required=True)
     place.add_argument("--operation")
 
@@ -199,7 +199,7 @@ def register(verb):
     add.add_argument("page_id")
     add.add_argument("--section", required=True)
     add.add_argument("--subject", required=True)
-    add.add_argument("--date", dest="date_ms", type=iso_day, metavar="YYYY-MM-DD")
+    add.add_argument("--date", metavar="YYYY-MM-DD[THH:MM]")
     add.add_argument("--from", dest="from_name")
     add.add_argument("--owner", dest="owner_id")
     add.add_argument("--sources", default="[]", type=json.loads)
@@ -428,8 +428,18 @@ class KnowledgeVerbs:
                 "line_start": bisect_right(line_ends, start) + 1,
                 "line_end": bisect_right(line_ends, start + len(words) - 1) + 1}
 
+    def _wiki_date_ms(self):
+        # The top-level argument parser hides diagnostics that could echo private input.
+        if self.options.date is None:
+            return getattr(self.options, "date_ms", None)
+        try:
+            return iso_day(self.options.date)
+        except ArgumentTypeError as error:
+            self.refuse("INVALID_ARGUMENT", str(error))
+
     def _proposal_command(self):
         options = self.options
+        date_ms = self._wiki_date_ms()
         args = {"why": options.why}
         if options.move is not None:
             if options.subject is not None or options.text is not None:
@@ -455,10 +465,10 @@ class KnowledgeVerbs:
         elif any(value is not None for value in (options.field, options.section, options.value)):
             self.refuse("INVALID_ARGUMENT", "Choose --page or --new-page for a placement")
         if options.task or options.owner is not None:
-            args["task"] = {key: value for key, value in (("date_ms", options.date_ms), ("owner_id", options.owner))
+            args["task"] = {key: value for key, value in (("date_ms", date_ms), ("owner_id", options.owner))
                             if value is not None}
-        elif options.date_ms is not None:
-            args["date_ms"] = options.date_ms
+        elif date_ms is not None:
+            args["date_ms"] = date_ms
         if options.answers is not None:
             args["answers"] = {"fact_id": options.answers}
         if options.aside is not None:
@@ -767,8 +777,9 @@ class KnowledgeVerbs:
             args["cardinality"] = options.cardinality
         if options.value is not None or options.clear_value:
             args["value"] = options.value
-        if options.date_ms is not None:
-            args["date_ms"] = options.date_ms
+        date_ms = self._wiki_date_ms()
+        if date_ms is not None:
+            args["date_ms"] = date_ms
         result = self.command("knowledge.place", {"fact_id": options.fact_id}, args,
                               {"fact_revision": options.expected}, operation=self.operation_of())
         self.out.plain("%s %s revision %d" % ("Placed" if result["changed"] else "Already placed",
@@ -776,9 +787,9 @@ class KnowledgeVerbs:
 
     def do_task(self):
         options = self.options
+        date_ms = self._wiki_date_ms()
         args = dict(section=options.section, subject=options.subject, words=self.text(), sources=options.sources)
-        for name in ("date_ms", "from_name", "owner_id"):
-            value = getattr(options, name)
+        for name, value in (("date_ms", date_ms), ("from_name", options.from_name), ("owner_id", options.owner_id)):
             if value is not None:
                 args[name] = value
         result = self.command("knowledge.task_add", {"page_id": options.page_id}, args,
