@@ -659,7 +659,10 @@ class KnowledgeVerbs:
                 self.out.plain(f"{fact['fact_id']} · {field} · {value}")
                 self.out.plain(f"  {section} · {shown_day(fact['date_ms'])} · {attribution}")
             if answer["next_cursor"] is not None:
-                self.out.plain("More values with --cursor " + _json(answer["next_cursor"]))
+                more = " more" if options.cursor is not None else ""
+                cursor = quote(_json(answer["next_cursor"]))
+                self.out.plain(f"Showing {len(answer['items'])}{more} of {answer['total_count']}. "
+                               f"Continue with --cursor {cursor}")
             return
         if action == "duplicates":
             args = {"workspace_id": options.workspace_id, "name": options.name}

@@ -588,6 +588,12 @@ for each. An exact case-folded name resolves to the unique current page in
 the fact's readable outcome. An unresolved or ambiguous name has a null
 `page_id`. Names with more than 32 exact candidates including retired pages
 also stay unresolved. Facts without explicit names have an empty array.
+
+Ordinary `page_id` reads, including `history` and `section`, return
+`total_count` across all matching facts before the cursor and limit apply.
+This count is for the page listing. Wiki frame reads and the specialized
+disputed, pinned, page-subject and Fields views keep their own paging behavior.
+
 On a Wiki page, `knowledge_page_destination` takes `wiki_id`, `from_page_id`,
 and the resolved `page_id` from the fact. It checks access to the source page
 in the Wiki and the current destination in the source page's outcome. It
