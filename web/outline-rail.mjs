@@ -701,9 +701,12 @@ export class OutlineRail {
         }
         if (pending.attempt >= starRetryDelays.length) parent ??= state.parent;
         pending.due ??= now + (starRetryDelays[pending.attempt] ?? 60000);
-        if (!state.busy && (foreground || pending.due <= now)) {
+        // A press can land while the minute read still owns this row.
+        // Keep one request on that recovery, never on the reusable row.
+        if (foreground) pending.requested = true;
+        if (!state.busy && (pending.requested || pending.due <= now)) {
           pending.due = Infinity;
-          list.load(state, false, null, { foreground, retry: pending });
+          list.load(state, false, null, { foreground: Boolean(pending.requested), retry: pending });
         }
         next = Math.min(next, pending.due);
       }

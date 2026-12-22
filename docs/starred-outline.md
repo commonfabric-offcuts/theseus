@@ -36,7 +36,9 @@ Lost contact waits for a newer answer. For other transient first-page
 failures, one clock retries visible topics after 2, 8 and 30 seconds.
 If those attempts fail, one “Starred items didn't load · Retry” line appears
 below the open topic list. Retry reads visible failures together in the
-foreground. Background retries continue every minute until success.
+foreground. Background retries continue every minute until success. If
+you press Retry during a background read, one foreground batch follows
+for visible topics that still report a transient failure.
 Hidden rows wait for their return. A failed More has its own “Couldn't
 load more · Retry” at the original cursor. Busy reads keep existing titles and controls,
 with aria-busy. A new page or actor starts with no cached titles from the

@@ -458,7 +458,10 @@ export class OutlineDossiers {
           const visible = () => state.inViewport !== false && !this.outline.starsPaused &&
             !state.parent?.closest?.('[inert]') && recoveryCurrent();
           this.recoveries ??= new Map();
-          this.recoveries.set(state, { attempt: retry ? retry.attempt + 1 : 0, current: visible });
+          // Only a background miss owes a press. A failed foreground
+          // request has already served it and resumes normal backoff.
+          const requested = !foreground && retry?.requested;
+          this.recoveries.set(state, { attempt: retry ? retry.attempt + 1 : 0, current: visible, requested });
           this.outline.scheduleStarRecovery?.();
         } else this.waitForContact(state, error, more, recoveryCurrent, token, firstCursor);
       } finally {

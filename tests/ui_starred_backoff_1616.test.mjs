@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { answered } from '../web/api.mjs';
+import { checkedView } from '../web/freshness.mjs';
+import { Shell } from '../web/in-place-navigation.mjs';
 import { OutlineDossiers, OutlineStarPages } from '../web/outline-dossiers.mjs';
 import { OutlineRail } from '../web/outline-rail.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -150,6 +152,92 @@ test('one polite notice survives two failed presses and clears on a quiet minute
   assert.equal(f.notice(), null);
   assert.equal(f.doc.activeElement, f.parents[0]);
   assert.equal(f.rail.starRetryTimer, null);
+});
+
+function throughShell(rail) {
+  const shell = new Shell({ doc: null, win: null });
+  const read = rail.read.bind(rail);
+  shell.handles = rail.handles;
+  shell.read = async (...args) => checkedView(await read(...args), 'i');
+  rail.read = shell.view.bind(shell);
+}
+
+test('the shell leaves busy star batches on the shared clock and still retries other busy lists', async t => {
+  const f = fixture(t);
+  throughShell(f.rail);
+  f.rail.answer = () => ({ error: { code: 'SERVER_BUSY' } });
+  await f.tick();
+  assert.ok(f.rows().every(row => row.error?.kind === 'retry' && !row.busy));
+  const topics = f.rail.read('workspace_topics', {}, 'background');
+  await f.tick();
+  f.rail.answer = ids => ids ? working(ids) : page();
+  await f.tick(500);
+  await topics;
+  await f.tick(1499);
+  assert.deepEqual(f.calls.map(c => c.name), ['outline_star_pages', 'workspace_topics', 'workspace_topics']);
+  await f.tick(1);
+  assert.equal(f.calls.length, 4);
+  assert.equal(f.calls.at(-1).at, 2000);
+  assert.ok(f.rows().every(row => row.loaded && !row.error));
+});
+
+async function pressDuringMinuteRead(t, count) {
+  const f = fixture(t, count);
+  throughShell(f.rail);
+  for (const delay of [0, 2000, 8000, 30000]) await f.tick(delay);
+  const read = Promise.withResolvers();
+  f.rail.answer = () => read.promise;
+  await f.tick(60000);
+  assert.equal(f.calls.at(-1).lane, 'background');
+  const button = f.notice().querySelector('button');
+  button.onclick();
+  button.onclick();
+  await f.tick();
+  assert.equal(f.calls.length, 5);
+  return { f, read };
+}
+
+test('two presses during a failed minute read send one foreground batch without another wait', async t => {
+  const { f, read } = await pressDuringMinuteRead(t, 10);
+  f.rail.answer = working;
+  read.resolve({ error: { code: 'SERVER_BUSY', retryable: true } });
+  await f.tick();
+  assert.deepEqual(f.calls.slice(4).map(c => [c.at, c.lane, c.args.topic_ids.length]),
+    [[100000, 'background', 10], [100000, 'foreground', 10]]);
+  assert.ok(f.rows().every(row => row.loaded && !row.error));
+  assert.equal(f.notice(), null);
+  await f.tick(60000);
+  assert.equal(f.calls.length, 6);
+});
+
+test('a pending press drops recovered, refused and retired topics when the minute read settles', async t => {
+  const { f, read } = await pressDuringMinuteRead(t, 5);
+  f.show(false, [f.parents[3]]);
+  f.rail.answer = working;
+  read.resolve(page([working(['t0']).items[0], { topic_id: 't1', error: { code: 'FORBIDDEN' } },
+    ...['t2', 't3', 't4'].map(topic_id => ({ topic_id, ...busy }))]));
+  await f.tick();
+  assert.deepEqual(f.calls.slice(5).map(c => [c.lane, c.args.topic_ids]), [['foreground', ['t2', 't4']]]);
+  assert.equal(f.notice(), null);
+  assert.ok(f.rows().filter(row => row.id === 't3').every(row => row.stale && !row.loaded));
+});
+
+test('a failed foreground follow-up consumes the press and resumes quiet minute retries', async t => {
+  const { f, read } = await pressDuringMinuteRead(t, 1);
+  const manual = Promise.withResolvers();
+  f.rail.answer = () => manual.promise;
+  read.resolve(busy);
+  await f.tick();
+  assert.equal(f.calls.at(-1).lane, 'foreground');
+  f.notice().querySelector('button').onclick();
+  f.rail.answer = working;
+  manual.resolve(busy);
+  await f.tick(59999);
+  assert.equal(f.calls.length, 6);
+  assert.ok(f.notice());
+  await f.tick(1);
+  assert.deepEqual(f.calls.slice(6).map(c => [c.at, c.lane]), [[160000, 'background']]);
+  assert.equal(f.notice(), null);
 });
 
 test('departing rows stop, re-enter on demand and never publish an offscreen reply', async t => {

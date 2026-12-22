@@ -44,7 +44,7 @@ try {
     page.on('pageerror', error => faults.push(error.message));
     await page.clock.install();
     const shot = label => page.screenshot({ path: resolve(out, [width, look, failures, label].join('-') + '.png') });
-    let failing = true, moreFails = true;
+    let failing = true, moreFails = true, holdMinute;
     await page.route('**/api/view*', async route => {
       const req = route.request(), { name, args } = req.postDataJSON();
       const lane = req.headers()['x-aim-read-class'];
@@ -60,6 +60,12 @@ try {
       }
       const fails = more ? moreFails : failing;
       calls.push({ name, args, lane, failing: fails });
+      if (holdMinute && !more && lane === 'background') {
+        const release = holdMinute;
+        holdMinute = null;
+        await release.promise;
+        return route.fulfill({ json: { instance_id, error: { code: 'SERVER_BUSY', retryable: true } } });
+      }
       if (fails) return failures === 3
         ? route.fulfill({ status: 503, json: { error: { message: 'Restart in progress' } } })
         : route.fulfill({ json: { instance_id, error: { code: 'RESOURCE_NOT_CURRENT' } } });
@@ -137,10 +143,36 @@ try {
       assert.ok(run.line.width >= run.line.content && run.line.button >= (phone ? 44 : 28));
       await line.scrollIntoViewIfNeeded();
       await shot('retry');
-      await trigger(0, 'foreground');
-      assert.equal(await line.count(), 1);
-      failing = false;
-      await trigger(60000, 'background');
+      if (phone === (look === 'paper')) {
+        // Let the minute retry reach the server, then press twice while
+        // its response is held. The foreground lane is already healthy.
+        const release = holdMinute = Promise.withResolvers();
+        const before = calls.length;
+        const waitForBatch = lane => page.waitForRequest(req => req.url().includes('/api/view') &&
+          req.postDataJSON().name === 'outline_star_pages' && req.headers()['x-aim-read-class'] === lane);
+        const minute = waitForBatch('background');
+        await page.clock.fastForward(60050);
+        await minute;
+        failing = false;
+        for (let i = 0; i < 2; i++) {
+          if (phone) await line.locator('button').tap(); else await line.locator('button').click();
+        }
+        assert.equal(holdMinute, null);
+        assert.equal(calls.length, before + 1);
+        const manual = waitForBatch('foreground');
+        release.resolve();
+        await manual;
+        await settled();
+        const followUp = calls.slice(before + 1).filter(c => c.lane === 'foreground');
+        assert.equal(followUp.length, 1);
+        assert.deepEqual(new Set(followUp[0].args.topic_ids), new Set(calls[before].args.topic_ids));
+        run.overlap = { presses: 2, foreground: followUp.length, topics: followUp[0].args.topic_ids.length };
+      } else {
+        await trigger(0, 'foreground');
+        assert.equal(await line.count(), 1);
+        failing = false;
+        await trigger(60000, 'background');
+      }
     }
     const picture = page.locator('#outline .ol-image');
     await picture.waitFor();
