@@ -329,7 +329,7 @@ export class OutlineRail {
     }
     const sums = element(doc, 'div', { className: 'ol-sums' }, this.onlyNew, this.onlyWaiting);
     watchAnswerFeedback(this.waitingCount, () => this.paintWaitingCount());
-    sums.setAttribute('role', 'group'); sums.setAttribute('aria-label', 'Across outcomes');
+    sums.setAttribute('role', 'group'); sums.setAttribute('aria-label', 'Across outcomes and Messages');
     // New outcome is the heading's pencil, the first row of the outline's keys.
     this.newOutcome = creationButton(doc, { id: 'outline-new-outcome', className: 'ol-new-outcome', label: 'New outcome' }, glyph('pencil', doc));
     const heading = element(doc, 'div', { className: 'rail-heading ol-heading' }, element(doc, 'h2', { textContent: 'Outcomes', id: 'outline-heading' }),
@@ -2400,7 +2400,8 @@ export class OutlineRail {
   }
 
   paintWaitingCount() {
-    const items = this.followedItems(), waiting = this.waitingCountFor(items);
+    const items = this.followedItems(), outcomeWaiting = this.waitingCountFor(items);
+    const waiting = outcomeWaiting + count(this.peopleRail?.dmWaiting);
     this.forYou?.count(waiting);
     const sum = totals(items);
     const topic = this.handles?.currentTopic?.() ?? this.handles?.topic;
@@ -2409,7 +2410,7 @@ export class OutlineRail {
       const { item, balloon, waitingBadge } = outcome;
       const quiet = this.following && this.following.has(item.id) !== false;
       const number = quiet ? 0 : Math.max(0, needsYou(item, waitingIn(item)) +
-        (item.id === topic?.workspace_id ? waiting - sum.waiting : 0));
+        (item.id === topic?.workspace_id ? outcomeWaiting - sum.waiting : 0));
       const fresh = quiet ? 0 : count(item.unread);
       this.single?.counts(item, fresh, number);
       // An expanded outcome still signals activity, but only a folded

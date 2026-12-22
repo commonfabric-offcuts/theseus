@@ -299,3 +299,46 @@ test('Waiting names only the dossier matching the reply source and topic', () =>
   page.reads.pages.clear();
   assert.equal(page.replyDossier('question','t1'), undefined);
 });
+
+test('Private waiting adds only the bounded For you total and ignores superseded reads', async () => {
+  const win = { requestAnimationFrame: fn => { win.frame = fn; }, setTimeout: fn => { win.after = fn; } };
+  const doc = miniDocument();
+  doc.defaultView = win;
+  let people = [{id:'maya',dm_topic_id:'dm',asks_waiting:10}];
+  const pending = [], totals = [];
+  const handles = {
+    bootstrap:{actor_kind:'human',instance_id:'i'},
+    view(name,args,lane) {
+      assert.equal(lane,'background');
+      if (name === 'people') return Promise.resolve({instance_id:'i',items:people});
+      assert.equal(name,'for_you');
+      assert.deepEqual(args,{workspace_id:'w-people'});
+      return new Promise(resolve => pending.push(count => resolve({instance_id:'i',count,items:[{}]})));
+    },
+  };
+  const outline = { doc, handles, paint() {}, paintWaitingCount: () => totals.push(rail.dmWaiting) };
+  const rail = new PeopleRail(outline);
+  const load = async () => { rail.refresh(handles); win.frame(); win.after(); await Promise.resolve(); };
+  await load();
+  await load();
+  assert.equal(pending.length,2);
+  pending[1](8);
+  await Promise.resolve();
+  assert.equal(rail.dmWaiting,8);
+  pending[0](9);
+  await Promise.resolve();
+  assert.equal(rail.dmWaiting,8);
+  people = [{id:'maya',dm_topic_id:null,asks_waiting:2}];
+  await load();
+  assert.equal(rail.dmWaiting,0);
+  assert.equal(pending.length,2);
+  assert.deepEqual(totals,[8]);
+  people = Array.from({length:50}, (_, id) => ({id:String(id),dm_topic_id:null,asks_waiting:0}));
+  await load();
+  assert.equal(pending.length,3);
+  rail.clear();
+  pending[2](1);
+  await Promise.resolve();
+  assert.equal(rail.dmWaiting,0);
+  assert.deepEqual(totals,[8]);
+});

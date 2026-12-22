@@ -80,7 +80,19 @@ async function check(width, look, strip) {
     assert.equal(await maya.locator('.person-count').textContent(), '2');
     assert.ok(report.reads.some(([name, lane]) => name === 'people' && lane === 'background'));
     assert.ok(report.reads.findIndex(([n]) => n === 'people') > report.reads.findIndex(([n]) => n === 'workspaces'));
+    // Two questions are shared and one is private. The same shared
+    // question also appears on a person badge and must count only once.
+    const waiting = page.locator('#outline-only-waiting');
+    await waiting.locator('.n').filter({hasText:/^3$/}).waitFor();
+    assert.ok(report.reads.some(([name,lane,w]) => name === 'for_you' && lane === 'background' && w === 'w-people'));
+    assert.equal(await page.locator('.ol-conversation-waiting').first().textContent(), '2');
     await shot('rail');
+    await press(waiting);
+    assert.equal(await waiting.getAttribute('aria-pressed'),'true');
+    assert.equal(await maya.getAttribute('data-dimmed'),'false');
+    assert.equal(await person('third').getAttribute('data-dimmed'),'false');
+    await press(waiting);
+    assert.equal(await waiting.getAttribute('aria-pressed'),'false');
     await press(maya);
     await page.locator('.person-message:enabled').waitFor();
     await page.locator('.person-summary .person-link').waitFor();
@@ -176,6 +188,9 @@ async function check(width, look, strip) {
     if (!report.synthetic) {
       await press(tab('waiting'));
       await answerShared(data.jordan,'Jordan Ruiz');
+      // Both shared questions are answered. Only Maya's private one remains.
+      await waiting.locator('.n').filter({hasText:/^1$/}).waitFor({state:'attached'});
+      assert.equal(await waiting.isEnabled(), true);
       assert.equal((await fixture.control({ method:'people' })).third.dm_topic_id, null);
       await press(tab('messages'));
     }

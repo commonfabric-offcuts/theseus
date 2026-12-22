@@ -117,6 +117,7 @@ export class PeopleRail {
     this.doc = outline.doc;
     this.buttons = new Map();
     this.items = [];
+    this.dmWaiting = 0;
     this.wide = node(this.doc, 'section', 'people-wide');
     this.wide.hidden = true;
     this.column = node(this.doc, 'section', 'person-column');
@@ -127,6 +128,7 @@ export class PeopleRail {
     this.cancel = null;
     this.job = null;
     this.items = [];
+    this.dmWaiting = 0;
     this.buttons.clear();
     this.wide.replaceChildren();
     this.wide.hidden = this.column.hidden = true;
@@ -144,16 +146,33 @@ export class PeopleRail {
       handles.view('people', {}, 'background').then(answer => {
         if (!current() || answer.instance_id !== handles.bootstrap.instance_id) return;
         this.items = answer.items;
+        // People badges also include shared questions, already counted by
+        // outcomes. Ask once for the private total, even if the directory
+        // reached its 50-person cap and the author might be off the page.
+        if (answer.next_cursor != null || this.items.length >= 50 ||
+            this.items.some(person => person.dm_topic_id && person.asks_waiting))
+          this.refreshPrivateWaiting(handles, current);
+        else this.dmWaiting = 0;
         const page = handles.personPage;
         page?.update(this.items.find(p => p.id === page.id));
         this.outline.paint();
       }).catch(error => {
         if (!current()) return;
         this.items = [];
+        this.dmWaiting = 0;
         handles.personPage?.unavailable();
         this.outline.paint();
       });
     });
+  }
+  async refreshPrivateWaiting(handles, current) {
+    let answer;
+    try { answer = await handles.view('for_you', { workspace_id:'w-people' }, 'background', current); }
+    catch { return; } // Keep the last total until the next background refresh.
+    if (!current() || answer.instance_id !== handles.bootstrap.instance_id ||
+        !Number.isSafeInteger(answer.count) || answer.count < 0) return;
+    this.dmWaiting = answer.count;
+    this.outline.paintWaitingCount();
   }
   personButton(person, strip) {
     const doc = this.doc, key = (strip ? 'tile:' : 'row:') + person.id;
@@ -182,6 +201,7 @@ export class PeopleRail {
     el.lastChild.hidden = !count;
     el.lastChild.textContent = String(count);
     el.dataset.tip = person.name;
+    el.dataset.dimmed = String(this.outline.filter === 'waiting' && !count);
     el.setAttribute('aria-label', [person.name, ...(pip ? [person.new + ' new'] : []), ...(count ? [count + ' waiting on you'] : [])].join(', '));
     el.setAttribute('aria-pressed', String(this.outline.handles?.personPage?.id === person.id));
     el.toggleAttribute('data-person-new', pip);
@@ -428,7 +448,10 @@ export class PersonPage {
       if (data.workspace_title) item.append(node(doc,'small','',data.workspace_title));
       if (data.unread) item.append(node(doc,'span','person-new-count',String(data.unread)));
       const waiting = data.wait_counts?.questions ?? data.needs_you;
-      if (waiting) item.append(node(doc,'span','person-row-wait',waiting + ' ?'));
+      if (waiting) {
+        item.dataset.waiting = '';
+        item.append(node(doc,'span','person-row-wait',waiting + ' ?'));
+      }
       return item;
     };
     const messages = row(dm, 'Messages', () => this.show('messages', true));
