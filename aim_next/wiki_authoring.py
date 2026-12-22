@@ -49,6 +49,14 @@ Recording: the keeper records directly
   message and any source needed to support the claim.
   Record open questions directly with know add TOPIC --kind question and fact place
   unless the page or the offer requires approval.
+  For several pages use wiki build WIKI FILE|- with a UTF-8 JSON file or stdin.
+  Give a source message ID in source and an array of pages with name, kind,
+  description, notes and sections. A section has a name and may have a view,
+  facts and tasks. Each entry needs subject and words. Dates take YYYY-MM-DD
+  or YYYY-MM-DDTHH:MM without a zone. Set one to true for a single value.
+  Views are set before facts. Repeating a file keeps matching entries.
+  Check each page and the Wiki totals. Split by page above 12 pages,
+  300 facts and tasks combined or 256 KiB.
 Recording: ask first
   Ask before recording is on. Use know propose even for facts the owner
   supplied. Also use it for a shared page that asks first or an offer
