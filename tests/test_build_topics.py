@@ -348,8 +348,8 @@ class BuildTopicsCase(PipelineCase):
         self.assertEqual([item["id"] for item in answer["items"]], ["t-2"], "the page holds the newest Build topic alone")
         self.assertEqual([item["id"] for item in answer["building"]], ["t1"], "t1, past the page, is the one being built")
         now = answer["building"][0]
+        self.assertEqual(answer["builds"], {"unread": 1, "addressed": 1, "needs_you": 1})
         self.assertEqual(now["needs_you"], 1)
-        self.assertEqual(answer["builds"]["needs_you"], 1)
         self.assertEqual(self.build_count()["needs_you"], 1)
         self.assertEqual(answer["items"][0]["needs_you"], 0)
         self.assertEqual((now["id"], now["unread"], now["addressed"], [ask["actor_id"] for ask in now["asks"]], now["build"]), ("t1", 1, 1, ["owner"], True),
@@ -368,6 +368,16 @@ class BuildTopicsCase(PipelineCase):
         self.assertEqual(read["builds"], {"unread": 0, "addressed": 0, "needs_you": 1})
         self.assertEqual(self.build_count(), read["builds"])
         self.assertEqual(read["building"][0]["needs_you"], 1)
+        # A finished piece can still have a pending Ask on an open topic
+        # outside both the visible page and Now.
+        self.post(question, topic="t-0", addressees=["owner"], intent="ask",
+                  ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                      "actor_id": "owner", "text": question, "options": ["Now 1", "Later"],
+                      "default": "Later", "reason": None}]})
+        partial = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": True, "limit": 1})
+        self.assertNotIn("t-0", {item["id"] for item in partial["items"] + partial["building"]})
+        self.assertEqual(partial["builds"], {"unread": 1, "addressed": 1, "needs_you": 2})
+        self.assertEqual(self.build_count(), partial["builds"])
         # A finished piece's topic is no row of Now; a Done topic is the outline's, its piece under way or not.
         self.say("t1", state="done")
         self.assertEqual(self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": True})["building"], [])

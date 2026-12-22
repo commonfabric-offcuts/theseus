@@ -337,6 +337,14 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         for topic_id in sorted(topic_ids):
             self._touch_topic(db, db.execute("SELECT * FROM topics WHERE id=?", (topic_id,)).fetchone())
 
+    def _build_counts(self, counts, builds):
+        """Sum a complete rail batch, or the delivery totals of a paged Build list."""
+        from .rail_counts import RailCounts
+        if isinstance(counts, RailCounts):
+            return counts.totals(builds)
+        found = [counts[topic] for topic in builds if topic in counts]
+        return {"unread": sum(entry[0] for entry in found), "addressed": sum(entry[1] for entry in found)}
+
     def _steerer(self, db, actor, workspace_id, coordinator=True):
         """The workspace, when the actor is its owner (or, with coordinator, its coordinator)."""
         workspace = self._workspace(db, actor, workspace_id)

@@ -132,7 +132,7 @@ class NeedsYouCase(ReaderCase):
         topic = self.conversation("second")
         self.preview("Outside", "Other preview")
         root, _ = self.preview("Inside", "This preview", topic=topic)
-        messages = [self.post("Comment %d" % index, topic=topic) for index in range(24)]
+        messages = [self.post("Comment %d" % index, topic=topic, reply_to=root) for index in range(24)]
 
         def measure():
             ticks = []

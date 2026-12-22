@@ -6,7 +6,7 @@ from .unfollow import Routes
 
 
 class RailCounts:
-    def __init__(self, store, db, actor, *, topics=None, workspaces=None):
+    def __init__(self, store, db, actor, *, topics=None, workspaces=None, displayed=None):
         # Keep the rail's existing scope: a batch of topic IDs or one page
         # of permitted outcomes. A read Ask can be absent from unread entirely.
         assert (topics is None) != (workspaces is None)
@@ -25,6 +25,11 @@ class RailCounts:
                 self.waits.update(waits)
                 self.by_workspace[workspace] = set(waits)
 
+        # A paged Build list has a separate whole-list delivery total.
+        # Read details for visible rows and any other topics where an Ask
+        # can overlap a wait, including ones outside the page and Now.
+        if displayed is not None:
+            topics = sorted(displayed | self.waits.keys())
         self.overlap = {}
         self.unread = store._unread(db, actor, topics=topics, workspaces=workspaces,
                                     counted_asks=asks, overlap=self.overlap)
@@ -47,12 +52,17 @@ class RailCounts:
                 result[field] += row[field]
         return result
 
-    def outcome(self, workspace, builds):
+    def needs_for_batch(self, addressed):
+        """Include waits beyond the visible page in the whole Build total."""
+        waits = sum(sum(row.values()) for row in self.waits.values())
+        return addressed + waits - sum(self.overlap.values())
+
+    def outcome(self, workspace, build):
         topics = self.by_workspace[workspace]
         waits = {"questions": 0, "to_accept": 0}
         for topic in topics:
             if topic in self.waits:
                 for kind in waits:
                     waits[kind] += self.waits[topic][kind]
-        return {**self.totals(topics), "build": self.totals(builds),
+        return {**self.totals(topics), "build": build,
                 "wait_counts": waits, **self.uncovered[workspace]}

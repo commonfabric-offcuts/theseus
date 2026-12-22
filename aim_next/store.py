@@ -1019,17 +1019,18 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         ended_count = db.execute("SELECT count(*) FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id "
                                  "WHERE m.actor_id=? AND " + ENDED, (actor,)).fetchone()[0]
 
-        rail = RailCounts(self, db, actor, workspaces=[row["id"] for row in rows[:limit]])
+        counts = RailCounts(self, db, actor, workspaces=[row["id"] for row in rows[:limit]])
 
         def item(row):
             title, truncated = _prefix(row["title_prefix"])
+            build = self._build_counts(counts, self._open_build_topics(db, row["id"]))
             # Where the outcome stands for this reader (item 86, docs/outcome-light.md).
             facts = self._kind_facts(db, row)
             # Its conversation, so a press on it can open that (null for one made before version 28 and not yet started).
             conversation = self._conversation_of(db, row["id"])
             return {"id": row["id"], "owner_id": row["owner_id"], "coordinator_id": row["coordinator_id"], "title": title, "conversation_id": conversation["id"] if conversation else None,
                     "title_truncated": truncated, "version": row["version"],
-                    **rail.outcome(row["id"], self._open_build_topics(db, row["id"])), "kind": facts["kind"],
+                    **counts.outcome(row["id"], build), "kind": facts["kind"],
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,
                     "end": end_view(self._end(db, row["id"])),
                     "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
@@ -1063,7 +1064,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         items = []
         for row in rows:
             workspace = row["id"]
-            items.append({"id": workspace, **rail.outcome(workspace, self._open_build_topics(db, workspace)),
+            build = self._build_counts(rail, self._open_build_topics(db, workspace))
+            items.append({"id": workspace, **rail.outcome(workspace, build),
                           "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=workspace).values()),
                           "light": self._outcome_stands(db, actor, row)["light"],
                           **self._outcome_color(db, actor, workspace)})
@@ -1405,11 +1407,13 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         if conversation is not None:
             page_rows.append(conversation)
         roles = topic_management_roles(db, actor, [workspace_id])
-        # Build totals include topics past this page. Reuse the same read for
-        # the page and every Now row, including those past the cursor.
+        # All open Build topics contribute waits. Share delivery reads for
+        # the requested page and every Now row, including those past it.
         if build:
             open_builds = self._open_build_topics(db, workspace_id)
-            rail = RailCounts(self, db, actor, topics=sorted(open_builds))
+            building = sorted(self._building_topics(db, workspace["id"]))
+            displayed = set(building) | {row["id"] for row in page_rows}
+            rail = RailCounts(self, db, actor, topics=sorted(open_builds), displayed=displayed)
         else:
             rail = None
         items = self._topic_items(db, actor, page_rows, builds, roles, rail=rail)
@@ -1434,9 +1438,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             answer["conversation_topic"] = conversation_item
         if build:
             # What all the open Build topics hold for the reader, not only this page's, for the count the right rail's Pipeline shows.
-            answer["builds"] = rail.totals(open_builds)
+            if displayed == open_builds:
+                answer["builds"] = rail.totals(open_builds)
+            else:
+                answer["builds"] = self._build_counts(self._unread(db, actor, topics=sorted(open_builds)), open_builds)
+                answer["builds"]["needs_you"] = rail.needs_for_batch(answer["builds"]["addressed"])
             # The ones holding a piece under way, whatever page they fall on, so each row of the right rail's Now carries its marks.
-            building = sorted(self._building_topics(db, workspace["id"]))
             answer["building"] = self._topic_items(db, actor, db.execute(
                 "SELECT t.*,s.message_count,m.seq AS latest_seq FROM topics t " + _TOPIC_SUMMARY +
                 "WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.list_position DESC,t.id DESC",
