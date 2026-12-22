@@ -5,7 +5,11 @@ from __future__ import annotations
 import math
 import re
 
+from .topic_preview import TABLE_WHITESPACE as _TABLE_WHITESPACE
+from .topic_preview import next_loose_table_row
 from .topic_preview import opening
+from .topic_preview import table_cells as _cells
+from .topic_preview import table_delimiter as _delimiter
 
 
 COVER_FIRST = ("The cover is the live interface. Keep its Now and Next rows and waits current. "
@@ -19,7 +23,6 @@ _TASK = re.compile(r"^\[([ xX])\][ \t]+")
 _RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 _QUOTE = re.compile(r"^ {0,3}>")
 _BOX = re.compile(r"^[ \t]*[─-╿]")
-_DASHES = re.compile(r":?-+:?")
 _BAR_HEADING = re.compile(r"[ \t]+\{bars\}$")
 _BAR_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _BAR_READING = re.compile("(" + _BAR_NUMBER.pattern + r")(?:\s+(.+)|(%))?")
@@ -27,11 +30,6 @@ _BAR_UNIT = re.compile(r"\(([^()]+)\)$")
 _STEP_SLOTS = ("Now", "Next")
 _SENTENCE_BREAK = re.compile(r"""[.!?]["'”’»›)\]}]*(?=\s|$)""")
 _TLDR_CHARS = 160
-
-# Match the renderer's ECMAScript whitespace in cells, including pasted U+FEFF.
-_TABLE_WHITESPACE = (" \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004"
-                     "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029"
-                     "\u202f\u205f\u3000\ufeff")
 
 
 def _fence_runs(line, fence):
@@ -117,24 +115,6 @@ def _heading_labels(words, *, keep_fold_marker=False):
     return label, None
 
 
-def _cells(line):
-    """Use the page's outer and escaped pipe rules for a table row."""
-    text = line.strip(_TABLE_WHITESPACE).removeprefix("|")
-    if text.endswith("|") and not text.endswith("\\|"):
-        text = text[:-1]
-    return [cell.replace("\\|", "|").strip(_TABLE_WHITESPACE) for cell in re.split(r"(?<!\\)\|", text)]
-
-
-def _delimiter(line):
-    return bool(line and "-" in line and all(_DASHES.fullmatch(cell) for cell in _cells(line)))
-
-
-def _loose_row(line):
-    if line and "|" in line and not _delimiter(line):
-        return _cells(line)
-    return []
-
-
 def _table_at(lines, index):
     """Return the end, header and numbered rows of a table starting here."""
     line = lines[index]
@@ -155,15 +135,9 @@ def _table_at(lines, index):
 
     rows = []
     end = index
-    while end + 1 < len(lines):
-        next_row = end + 1
-        if not lines[next_row].strip(_TABLE_WHITESPACE):
-            next_row += 1
-        cells = _loose_row(lines[next_row]) if next_row < len(lines) else []
-        if len(cells) != width:
-            break
-        rows.append((next_row + 1, cells))
-        end = next_row
+    while (next_row := next_loose_table_row(lines, end, width)) is not None:
+        end, cells = next_row
+        rows.append((end + 1, cells))
     return (end + 1, header, rows) if rows else None
 
 

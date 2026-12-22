@@ -1,10 +1,7 @@
 // Use the existing live feed and health_light release observation. The
 // timer only changes the notice and never makes a request.
-import { linkNode } from './links.mjs';
-import { routeHref } from './topic-navigation.mjs';
 import { activeToastScope, mountToast } from './toast-tray.mjs';
 
-export const RELEASES_TOPIC = 't-9e76576dce8d4e6082f163ddb3697490';
 const phases = new Set(['starting', 'live', 'failed']);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const owners = new WeakMap();
@@ -44,7 +41,6 @@ export class ReleaseToasts {
       next.dossier ||= prior.dossier;
     }
     this.release = next;
-    this.updateLink();
     return true;
   }
 
@@ -81,7 +77,7 @@ export class ReleaseToasts {
   recovered() {
     if (!this.gap) return;
     this.finish(true);
-    if (this.reload) this.offerReload(this.reload, this.reloadBuild);
+    if (this.reload) this.offerReload(this.reload);
     else if (this.host) {
       this.host.classList.add('connection-toast-fade');
       this.timer = this.timers.setTimeout(() => this.dismiss(), 180);
@@ -95,37 +91,18 @@ export class ReleaseToasts {
     delete this.doc.documentElement.dataset.reconnecting;
   }
 
-  offerReload(reload, build) {
+  offerReload(reload) {
     if (this.disposed) return;
     this.reload = reload;
-    this.reloadBuild = build;
-    if (this.gap) return;
-    if (this.changed) { this.updateLink(); return; }
+    // A pending reload survives a gap, but the reconnect row is not a reload offer.
+    if (this.gap || this.offeringReload) return;
     this.timers.clearTimeout(this.timer);
-    this.target = { written: true, route: this.route() };
-    const link = this.changed = linkNode(this.doc, 'What changed', this.target);
-    const prefix = this.doc.createElement('span');
-    prefix.className = 'connection-link-prefix';
-    prefix.textContent = 'Updated. ';
-    link.prepend(prefix);
-    this.show('Theseus is updated.', '', link, this.button('Reload', () => this.reload()), this.button('×', () => {
+    this.offeringReload = true;
+    this.show('Theseus is updated.', '', this.button('Reload', () => this.reload()), this.button('×', () => {
       this.reload = null; this.dismiss();
     }, 'Dismiss update notice'));
   }
 
-  // The receipt must name the build the page offers to reload. An older
-  // release can still appear in Health when the browser sees the new build.
-  route() {
-    const release = this.release;
-    const dossier = this.reloadBuild && release?.phase === 'live' && release.build === this.reloadBuild && release.dossier;
-    return { kind: 'topic', id: RELEASES_TOPIC, ...(dossier ? { message: dossier } : {}) };
-  }
-
-  updateLink() {
-    if (!this.changed) return;
-    this.target.route = this.route();
-    this.changed.href = routeHref(this.target.route);
-  }
   button(label, action, accessible = label) {
     const button = this.doc.createElement('button');
     button.type = 'button'; button.textContent = label; button.setAttribute('aria-label', accessible); button.onclick = action;
@@ -164,14 +141,14 @@ export class ReleaseToasts {
     this.place();
     this.host.classList.remove('connection-toast-fade');
     this.host.toggleAttribute('data-connecting', Boolean(this.gap));
-    this.host.toggleAttribute('data-reload', Boolean(this.changed));
+    this.host.toggleAttribute('data-reload', Boolean(this.offeringReload));
     this.host.dataset.tone = this.gap ? (words === 'Can’t reach Theseus.' ? 'trouble' : 'note') : 'done';
     const title = this.doc.createElement('strong'); title.textContent = words;
     this.words.replaceChildren(title);
     if (more) {
       const detail = this.doc.createElement('small'); detail.textContent = ' ' + more;
       this.words.append(detail);
-    } else if (this.changed) {
+    } else if (this.offeringReload) {
       const short = this.doc.createElement('strong'); short.className = 'connection-phone-copy';
       short.textContent = 'Updated.'; title.className = 'connection-desktop-copy'; this.words.append(short);
     }
@@ -182,7 +159,8 @@ export class ReleaseToasts {
   }
 
   dismiss() {
-    this.toast?.dismiss(); this.toast = this.host = this.words = this.changed = this.phase = null;
+    this.toast?.dismiss(); this.toast = this.host = this.words = this.phase = null;
+    this.offeringReload = false;
     if (this.announcement) this.announcement.textContent = '';
   }
   dispose() { this.disposed = true; this.finish(false); this.dismiss(); this.announcement?.remove(); }

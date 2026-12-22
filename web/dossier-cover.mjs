@@ -73,43 +73,54 @@ function firstLine(text, doc) {
 const inlineText = (words, doc) => inlineNodes(words, { doc }).map(node => node.textContent).join('');
 const plainWords = (words, doc) => inlineText(words, doc).replace(/\s+/g, ' ').trim();
 
-function fieldPeek(blocks, doc) {
-  const block = blocks.find(item => item.kind !== 'rule');
-  if (!block) return { text: '' };
-  if (block.kind === 'table') {
-    const headers = block.head.cells.map(cell => plainWords(cell, doc)).filter(Boolean).join(', ');
-    const count = block.rows.length;
-    return { text: [headers, `${count} ${count === 1 ? 'row' : 'rows'}`].filter(Boolean).join(' · ') };
+// A quote containing only tables must not hide prose after the quote.
+// Keep the original block so formatting and source positions still match.
+function leadBlock(blocks) {
+  for (const block of blocks) {
+    if (block.kind === 'rule' || block.kind === 'table') continue;
+    if (block.kind !== 'quote' || !block.blocks) return block;
+    const nested = leadBlock(block.blocks);
+    if (nested) return nested;
   }
+}
+
+function fieldPeek(block, doc) {
+  if (!block) return '';
   if (block.kind === 'list') {
     const [first] = block.items;
-    if (!first.task) return { text: plainWords(first.words, doc), words: first.words };
+    if (!first.task) return plainWords(first.words, doc);
     const tasks = block.items.filter(item => item.task);
     const open = tasks.find(item => item.task === 'open');
     const done = tasks.filter(item => item.task === 'done').length;
     const authored = open && plainWords(open.words, doc);
     const prefix = `${done} of ${tasks.length} done` + (authored ? ' · ' : '');
-    return { text: prefix + (authored || ''), prefix, words: open?.words };
+    return prefix + (authored || '');
   }
-  if (block.kind === 'quote' && block.blocks) return fieldPeek(block.blocks, doc);
   const text = plainWords(block.words, doc);
-  return { text: (sentences?.segment(text)[Symbol.iterator]().next().value?.segment ?? text).trim(), words: block.words };
+  return (sentences?.segment(text)[Symbol.iterator]().next().value?.segment ?? text).trim();
 }
 
-const sectionPeek = (section, doc) => section ? fieldPeek(parseBlocks(section.text), doc).text : '';
+const sectionPeek = (section, doc) => section ? fieldPeek(leadBlock(parseBlocks(section.text)), doc) : '';
 
-function standLead(doc, text) {
-  const blocks = parseBlocks(text);
-  const opening = blocks[0];
-  const words = opening?.kind === 'paragraph' ? inlineText(opening.words, doc) : fieldPeek(blocks, doc).text;
+function standLead(doc, opening) {
+  const words = opening?.kind === 'paragraph' ? inlineText(opening.words, doc) : fieldPeek(opening, doc);
   const lead = words.replace(/[ \t]+\{(?:folded|bars)\}$/u, '');
   return lead.slice(0, firstSentenceEnd(lead) ?? lead.length);
 }
 
-function coverLead(doc, cover, sections = writtenSections(cover)) {
-  return cover.stands?.trim()
-    ? standLead(doc, cover.stands)
-    : sectionPeek(sections.find(section => section.key === 'settled'), doc);
+// A name belongs to the dossier, not to the authored Stands text. Keep it
+// literal and out of the cover's quote ranges, including after a rename.
+function dossierHeadline(context, sections) {
+  return context?.dossierName?.trim() || (sections[0]?.key === 'how' ? 'Untitled dossier' : '');
+}
+
+function fallbackLead(doc, context, sections) {
+  return sectionPeek(sections.find(section => section.key === 'settled'), doc) || dossierHeadline(context, sections);
+}
+
+export function coverLead(doc, cover, context, sections = writtenSections(cover)) {
+  return (cover.stands?.trim() && standLead(doc, leadBlock(parseBlocks(cover.stands)))) ||
+    fallbackLead(doc, context, sections);
 }
 
 function leadCut(text) {
@@ -229,7 +240,7 @@ export function payloadPill(doc, payload, context) {
 
 export function coverPreview(doc, cover, context, { leadOnly = false } = {}) {
   const sections = writtenSections(cover);
-  const summary = coverLead(doc, cover, sections);
+  const summary = coverLead(doc, cover, context, sections);
   if (leadOnly) return summary ? leadSnippet(doc, 'stack-cover-lead', summary) : null;
   const { label, next, phase } = presentation(cover, sections, doc);
   const preview = element(doc, 'span', 'stack-cover-preview');
@@ -492,7 +503,8 @@ function linkedItems(doc, items, previous) {
 function briefStatus(doc, text, quotable, literal) {
   const lead = element(doc, 'div', 'cover-brief');
   lead.dataset.coverStandsTitle = '';
-  const [first] = parseBlocks(text);
+  const first = leadBlock(parseBlocks(text));
+  if (!first) return null;
   if (literal && first?.kind === 'paragraph') {
     const words = text.slice(first.start, first.end);
     lead.append(literalTextAt(doc, words.slice(0, firstSentenceEnd(words) ?? words.length), first.start));
@@ -501,7 +513,10 @@ function briefStatus(doc, text, quotable, literal) {
     const [sentence] = splitInlineSentence(doc, inlineNodes(first.words, { doc }), { splitLinks: true });
     lead.append(...sentence);
     quotable(lead, 'stands', text);
-  } else lead.textContent = standLead(doc, text);
+  } else {
+    lead.textContent = standLead(doc, first);
+    if (!lead.textContent) return null;
+  }
   return lead;
 }
 
@@ -726,6 +741,7 @@ function commitWait(doc, state, source, focusWithin) {
     state.refresh();
     if (returnFocus) state.area?.focus?.({ preventScroll: true });
     clock.setTimeout(() => {
+      if (state.receipts.get(source.sourceId)?.node !== node) return;
       state.receipts.delete(source.sourceId);
       if (replyId) state.decisionsToOpen.add(replyId);
       const focusWasInBlock = doc.activeElement === state.area;
@@ -832,7 +848,8 @@ export function coverSheet(doc, cover, context, previous = null) {
   const waitState = sameScope ? kept.waitState
     : { receipts: new Map(), settled: new Map(), decisionsToOpen: new Set(), moved: new Set() };
   const readerWaits = [];
-  const sourceRevision = source => source.ask_context?.revision ?? source.choice_context?.revision ?? source.revision ?? 0;
+  const sourceRevision = source => source.record_undone ? 'undo:' + source.stale_generation :
+    source.ask_context?.revision ?? source.choice_context?.revision ?? source.revision ?? 0;
   const sourceOrder = (source, sourceId) => ({ sourceId, revision: sourceRevision(source),
     sent: source.sent_ms ?? cover.at_ms ?? Infinity, seq: source.source_seq ?? source.ask_seq ?? Infinity });
   const remember = (node, key) => { rows.set(node, JSON.stringify(key)); return node; };
@@ -856,7 +873,12 @@ export function coverSheet(doc, cover, context, previous = null) {
     // when the projection catches up, so a subsequent reopen can show again.
     const pending = new Map();
     for (const [index, wait] of waits.entries()) {
-      if (!wait.met && isReaderWait(wait)) pending.set(waitSource(wait, index), sourceRevision(wait));
+      if (!wait.met && isReaderWait(wait)) {
+        const id = waitSource(wait, index), revision = sourceRevision(wait);
+        pending.set(id, revision);
+        // Undo can arrive before the transient checkmark has timed out.
+        if (wait.record_undone && waitState.receipts.get(id)?.revision !== revision) waitState.receipts.delete(id);
+      }
     }
     if (canAccept) pending.set(payloadOrder.sourceId, payloadOrder.revision);
     for (const [id, revision] of waitState.settled) if (pending.get(id) !== revision) waitState.settled.delete(id);
@@ -998,6 +1020,10 @@ export function coverSheet(doc, cover, context, previous = null) {
   const choiceCard = Boolean(canAccept && !payloadReceipt || waitState.receipts.size ||
     waits.some((wait, index) => !wait.met && isReaderWait(wait) && !waitState.settled.has(waitSource(wait, index))));
   sheet.toggleAttribute('data-cover-choice-card', choiceCard);
+  const addFallbackHeading = () => {
+    const lead = fallbackLead(doc, ctx, sections);
+    if (lead) line('cover-heading', ['lead', lead], sheet).append(element(doc, 'div', 'cover-brief', lead));
+  };
   if (cover.stands?.trim()) {
     const stands = coverStands(doc, cover.stands, cover, ctx, quote);
     // Day covers own a live chart with its own controls and source offsets.
@@ -1005,11 +1031,13 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (stands.querySelector('.dev-release-charts')) {
       line('cover-heading', [cover.stands, cover.chart_asks], sheet).append(stands);
     } else {
-      line('cover-heading', cover.stands, sheet).append(briefStatus(doc, cover.stands, quotable, stands.querySelector('iframe')));
+      const brief = briefStatus(doc, cover.stands, quotable, stands.querySelector('iframe'));
+      if (brief) line('cover-heading', cover.stands, sheet).append(brief);
+      else addFallbackHeading();
       line('cover-full-status', cover.stands).append(
         element(doc, 'span', 'cover-label', 'Where it stands'), stands);
     }
-  }
+  } else if (dossierHeadline(ctx, sections)) addFallbackHeading();
   if (cover.birth?.done_when?.trim()) {
     const label = 'Done when';
     const text = cover.birth.done_when;
@@ -1093,7 +1121,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     const inBlock = !met && isReaderWait(wait);
     const order = sourceOrder(wait, waitSource(wait, index));
     if (inBlock && waitState.settled.has(order.sourceId)) continue;
-    const key = [written, cover.owner, quote ? index : null, destination];
+    const menu = !met && !ctx.readOnly && wait.ask_id && coverActions?.waitingAskMenu?.(ctx.topicId, wait.ask_id);
+    const key = [written, cover.owner, quote ? index : null, destination, Boolean(menu)];
     const row = inBlock ? element(doc, 'span', 'cover-wait cover-reader-wait') : line('cover-wait', key);
     row.dataset.waitMet = row.dataset.waitRecorded = String(met === true);
     if (!met && isReaderWait(wait)) {
@@ -1126,6 +1155,18 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.append(waitByline(doc, row, wait, null, cover, ctx));
       words.classList.add('cover-wait-question');
     } else row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx));
+    if (menu) {
+      const button = element(doc, 'button', 'stack-tool cover-wait-menu', '⋯');
+      button.type = 'button';
+      button.setAttribute('aria-label', 'More for this question');
+      button.setAttribute('aria-haspopup', 'menu');
+      button.setAttribute('aria-expanded', 'false');
+      button.onclick = event => {
+        event.stopPropagation();
+        menu(button);
+      };
+      (inBlock ? row.children[0] : row).append(markSourceDecoration(button));
+    }
     if (ask) {
       row.append(' ', quotable(words, `wait.${index}`, wait.text));
       drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id, { cover: true });
@@ -1439,11 +1480,12 @@ export function itemRow(doc, item) {
   return row;
 }
 
-export function coverSummary(cover, doc) {
-  const lead = coverLead(doc, cover);
+export function coverSummary(cover, doc, context) {
+  const sections = writtenSections(cover);
+  const lead = coverLead(doc, cover, context, sections);
   if (lead) return clippedLead(lead);
   if (cover.payload?.text) return inlineText(cover.payload.text, doc);
-  return sectionPeek(writtenSections(cover)[0], doc) ||
+  return sectionPeek(sections[0], doc) ||
     (cover.items?.length ? inlineText(cover.items.map(item => `${item.title} · ${item.state}`).join('; '), doc) : null);
 }
 
@@ -1521,6 +1563,7 @@ export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover
   cover.closed_asks?.map(entry => [entry, clock.now() - entry.check.closed_ms >= checkDayLimit]),
   cover.by, cover.at_ms, cover.owner, cover.owner_name, cover.accepted_by_name, cover.root_id, cover.revision,
   cover.writer, cover.refresh, cover.refresh_revision, sharedLinks(cover, context), context.viewer, context.topicId, context.rootId, context.readOnly, context.privateRoot, context.namer,
+  context.dossierName,
 ]) : '');
 
 const pillRows = new WeakMap();

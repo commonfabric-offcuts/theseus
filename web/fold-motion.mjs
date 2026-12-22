@@ -7,6 +7,23 @@
 const box = node => node?.isConnected && typeof node.getClientRects === 'function' && node.getClientRects().length ? node.getBoundingClientRect() : null;
 const FOLD = 260, UNFOLD = 300, EASE = 'cubic-bezier(.3,.7,.2,1)';
 export const unfoldMotion = { duration: UNFOLD, easing: EASE };
+// The Knowledge bench and the topic roster both keep their tiles in view
+// while the groups they belong to reflow.
+export function glideShelf(grid, from, to, previous, tiles) {
+  const moves = [];
+  for (const line of tiles) {
+    const old = previous.get(line);
+    if (!old) continue;
+    const rect = line.getBoundingClientRect();
+    const dx = old.left - rect.left, dy = old.top - rect.top;
+    if (dx || dy) moves.push(line.animate([{ transform: `translate(${dx}px,${dy}px)` },
+      { transform: 'none' }], unfoldMotion));
+  }
+  if (from.height !== to.height) moves.push(grid.animate([{ height: `${from.height}px` },
+    { height: `${to.height}px` }], unfoldMotion));
+  return moves;
+}
+
 const foldTranslations = new WeakSet();
 
 // A second fold takes over the visible position of its entry. Under the
@@ -58,7 +75,13 @@ const under = (entry, view) => {
 export function foldInMotion(doc, entryOf, change, folding, { afterHold = false } = {}) {
   const view = doc.defaultView, entry = entryOf(), from = box(entry);
   if (!view || !from || typeof entry.animate !== 'function' || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return change();
-  const below = under(entry, view);
+  // A tall Wheelhouse can push the whole feed below the viewport. It must
+  // still slide back into view on close, along with any visible pins.
+  const below = entry.parentElement?.id === 'feed-wheelhouse'
+    ? ['topic-pins', 'messages'].flatMap(id => {
+      const node = doc.getElementById(id), rect = box(node);
+      return rect ? [[node, rect.top]] : [];
+    }) : under(entry, view);
   // Folding, a still copy of the message as it was closes up over its new row.
   const ghost = folding ? entry.cloneNode(true) : null;
   const result = change();
@@ -110,6 +133,10 @@ function animateFold(doc, after, from, below, ghost, folding) {
       const main = card.querySelector?.(':scope > .designed-card:not([hidden]), :scope > .message-preview');
       main?.animate?.([{ clipPath: `inset(0 0 ${open}px 0 round 10px)` }, { clipPath: 'inset(0 0 0 0 round 10px)' }], { duration: UNFOLD, easing: EASE });
     } else {
+      if (after.parentElement?.id === 'feed-wheelhouse') {
+        after.animate([{ clipPath: 'inset(0 0 100% 0)', opacity: .25 }, { clipPath: 'inset(0)', opacity: 1 }], unfoldMotion);
+        return;
+      }
       after.animate([{ clipPath: `inset(0 0 ${open}px 0 round 10px)` }, { clipPath: 'inset(0 0 0 0 round 10px)' }], { duration: UNFOLD, easing: EASE });
       // The words come in as it opens.
       card.animate([{ opacity: .25 }, { opacity: 1 }], { duration: UNFOLD, easing: 'ease-out' });

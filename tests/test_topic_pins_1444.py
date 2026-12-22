@@ -28,6 +28,104 @@ class PicturePagePinsCase(ReaderCase):
         return self.command("topic_pin.set", {"kind": "picture", "pinned": pinned},
                             {"topic_id": topic, "message_id": mid, "attachment_id": aid}, actor=actor)
 
+    def file_pin(self, mid, aid, pinned=True, actor="owner", topic="t1"):
+        return self.command("topic_pin.set", {"kind": "file", "pinned": pinned},
+                            {"topic_id": topic, "message_id": mid, "attachment_id": aid}, actor=actor)
+
+    def test_file_pins_keep_each_carried_attachment_separate(self):
+        for aid in ("west", "east"):
+            self.ready(aid, aid + ".pdf", content_type="application/pdf", data=b"%PDF-1.4\n" + aid.encode())
+        self.ready("notes", "notes.txt", content_type="text/plain", data=b"two routes")
+        aids = ["west", "east", "notes"]
+        mid = self.post("Routes", attachments=[{"id": aid} for aid in aids + ["photo"]])
+        self.committed(self.picture(mid))
+        for aid in aids:
+            self.assertTrue(self.committed(self.file_pin(mid, aid))["changed"])
+            self.assertFalse(self.committed(self.file_pin(mid, aid))["changed"])
+            self.rejected(self.picture(mid, aid), "FORBIDDEN")
+        photo, west, east, notes = self.pins()
+        self.assertEqual(photo["kind"], "picture")
+        for pin, aid, mime in zip([west, east, notes], aids, ["application/pdf", "application/pdf", "text/plain"]):
+            self.assertEqual((pin["kind"], pin["root_id"], pin["attachment_id"]), ("file", mid, aid))
+            self.assertEqual(pin["source_ref"], {"kind": "message", "id": mid})
+            self.assertEqual(pin["mime_type"], mime)
+            self.assertEqual(pin["title"], pin["attachment"]["name"])
+            self.assertEqual(pin["size_bytes"], pin["attachment"]["size_bytes"])
+            with self.store.open_media("owner", {"media_id": aid, "source_ref": pin["source_ref"]}) as media:
+                self.assertEqual(media.descriptor["sha256"], pin["attachment"]["sha256"])
+        self.assertTrue(self.committed(self.file_pin(mid, "west", False))["changed"])
+        self.assertEqual(self.pins(), [photo, east, notes])
+        self.rejected(self.set_pin(mid, "file"), "INVALID_ARGUMENT")
+        for bad in ("", None, 1):
+            self.rejected(self.file_pin(mid, bad), "INVALID_ARGUMENT")
+        self.rejected(self.file_pin(mid, "elsewhere"), "FORBIDDEN")
+        self.rejected(self.file_pin(self.root, "east"), "FORBIDDEN")
+
+    def test_file_pin_follows_visibility_trash_and_moves_without_leaking_metadata(self):
+        self.other_topic()
+        self.participation("other-reader", True)
+        self.ready("notes", "notes.txt", content_type="text/plain", data=b"route")
+        files = [{"id": "notes"}]
+        hidden = self.post("Private", whisper=True, addressees=["agent-a"], attachments=files)
+        self.rejected(self.file_pin(hidden, "notes", actor="other-reader"), "FORBIDDEN")
+        reply = self.post("Here", attachments=files, reply_to=self.root)
+        self.rejected(self.file_pin(reply, "notes", topic="t2"), "FORBIDDEN")
+        for actor in ("owner", "other-reader"):
+            self.committed(self.file_pin(reply, "notes", actor=actor))
+        self.assertEqual(self.pins()[0]["root_id"], self.root)
+        for revision, trashed in enumerate([True, False]):
+            self.committed(self.command("stack.trash", {"trashed": trashed}, {"message_id": self.root},
+                                        {"trash_revision": revision}))
+            self.assertEqual(len(self.pins()), int(not trashed))
+            if trashed:
+                self.rejected(self.file_pin(reply, "notes"), "INVALID_ARGUMENT")
+        self.committed(self.command("stack.move", {"topic_id": "t2"}, {"message_id": self.root},
+                                    {"source_topic_id": "t1", "move_revision": 0}))
+        moved, = self.pins()
+        self.assertEqual(set(moved), {"kind", "id", "attachment_id", "pinned_ms", "moved", "destination"})
+        self.assertEqual(moved["destination"]["id"], "t2")
+        self.assertEqual(self.pins("other-reader"), [])
+        self.committed(self.file_pin(reply, "notes", False, actor="other-reader"))
+
+    def test_file_pin_survives_edit_hold_and_only_reclaims_a_lost_file_slot(self):
+        self.ready("notes", "notes.txt", content_type="text/plain", data=b"notes")
+        mid = self.post("Review this", attachments=[{"id": "notes"}])
+        self.committed(self.file_pin(mid, "notes"))
+        self.committed(self.command("message.edit_open", {"holder": "writer"}, {"message_id": mid}))
+        self.assertEqual(self.pins(), [])
+        self.rejected(self.file_pin(mid, "notes"), "FORBIDDEN")
+        with patch("aim_next.topic_pins.MAX_PINS", 1):
+            self.rejected(self.picture(self.root), "PIN_LIMIT")
+            self.committed(self.command("message.edit_close", {"holder": "writer"}, {"message_id": mid}))
+            self.assertEqual(self.pins()[0]["attachment_id"], "notes")
+            self.sql("INSERT INTO attachment_removals VALUES ('notes','owner',1234,'remove-notes')")
+            self.committed(self.picture(self.root))
+        self.assertEqual([p["attachment_id"] for p in self.pins()], ["photo"])
+
+    def test_file_pin_kind_is_part_of_identity_and_requires_saved_attachment_id(self):
+        self.committed(self.picture(self.root))
+        self.committed(self.file_pin(self.root, "photo"))
+        self.assertEqual([pin["kind"] for pin in self.pins()], ["picture", "file"])
+        self.committed(self.file_pin(self.root, "photo", False))
+        self.assertEqual([pin["kind"] for pin in self.pins()], ["picture"])
+        malformed = [{"kind": "file", "id": self.root, "pinned_ms": 1}]
+        self.sql("UPDATE metadata SET value=? WHERE key=?", (json.dumps(malformed), _key("owner", "t1")))
+        self.rejected(self.file_pin(self.root, "photo"), "PIN_STORE_INVALID")
+
+    def test_file_pins_disappear_on_retraction_withdrawal_and_attachment_removal(self):
+        self.ready("notes", "notes.txt", content_type="text/plain", data=b"private notes")
+        for verb in ("retract", "unsend", "withdraw", "remove"):
+            args = dict(intent="ask", addressees=["agent-a"]) if verb == "withdraw" else {}
+            mid = self.post("Notes", attachments=[{"id": "notes"}], **args)
+            self.committed(self.file_pin(mid, "notes"))
+            if verb == "remove":
+                self.sql("INSERT INTO attachment_removals VALUES ('notes','owner',1234,'remove-notes')")
+            else:
+                self.committed(self.command("message." + verb, target={"message_id": mid}))
+            self.assertEqual(self.pins(), [])
+            self.rejected(self.file_pin(mid, "notes"), "FORBIDDEN")
+            self.committed(self.file_pin(mid, "notes", pinned=False))
+
     def page(self, item, pinned=True, actor="owner", topic="t1"):
         return self.command("topic_pin.set", {"kind": "page", "pinned": pinned},
                             {"topic_id": topic, "item_id": item}, actor=actor)
@@ -88,7 +186,8 @@ class PicturePagePinsCase(ReaderCase):
         conversation = self.sql("SELECT id FROM topics WHERE workspace_id='w1' AND kind='conversation'")[0][0]
         for kind, target in [("picture", dict(message_id=self.root, attachment_id="photo")), ("page", dict(item_id="p"))]:
             args = dict(kind=kind, pinned=True)
-            self.rejected(self.command("topic_pin.set", args, dict(target, topic_id=conversation)), "INVALID_ARGUMENT")
+            # These targets belong to t1, outside the Conversation's pin scope.
+            self.rejected(self.command("topic_pin.set", args, dict(target, topic_id=conversation)), "FORBIDDEN")
             target["topic_id"] = "t1"
             self.rejected(self.command("topic_pin.set", args, target, actor="agent-a"), "FORBIDDEN")
             self.rejected(self.command("topic_pin.set", args, dict(target, extra=True)), "INVALID_ARGUMENT")
@@ -162,6 +261,32 @@ class PicturePagePinsCase(ReaderCase):
         self.rejected(self.page("page"), "FORBIDDEN")
         self.assertTrue(self.committed(self.page("page", False))["changed"])
         self.assertFalse(self.committed(self.page("page", False))["changed"])
+
+    def test_file_pin_never_inherits_picture_follow_or_update_state_on_a_shared_carrier(self):
+        author = "agent-a"
+        for aid in ("first", "last"):
+            self.ready(aid, aid + ".png", actor=author, data=(images.MEDIA / "one.png").read_bytes())
+        mid = self.post("Trail", actor=author, attachments=[{"id": "first"}])
+        self.committed(self.picture(mid, "first"))
+        self.committed(self.file_pin(mid, "first"))
+        self.committed(self.command("message.edit", {"body": "New trail", "attachments": [{"id": "first"}, {"id": "last"}]},
+                                    {"message_id": mid}, {"message_revision": 1}, actor=author))
+        picture, file = self.pins()
+        self.assertEqual(picture["latest_attachment"]["id"], "last")
+        self.assertEqual(picture["update_message"]["revision"], 2)
+        self.assertEqual(file["attachment"]["id"], "first")
+        self.assertEqual(file["size_bytes"], file["attachment"]["size_bytes"])
+        self.assertFalse({"latest_attachment", "update_message", "image_count_at_pin"} & file.keys())
+        self.committed(self.picture(mid, "first", False))
+        self.assertEqual(self.pins(), [file])
+
+    def test_file_pin_rejects_picture_count_metadata(self):
+        self.committed(self.file_pin(self.root, "photo"))
+        key = _key("owner", "t1")
+        saved = json.loads(self.sql("SELECT value FROM metadata WHERE key=?", (key,))[0][0])
+        saved[0]["image_count_at_pin"] = 1
+        self.sql("UPDATE metadata SET value=? WHERE key=?", (json.dumps(saved), key))
+        self.rejected(self.file_pin(self.root, "photo", False), "PIN_STORE_INVALID")
 
     def test_picture_pin_follows_only_verified_images_added_after_pinning(self):
         author = "agent-a"

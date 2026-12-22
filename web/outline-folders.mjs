@@ -1,6 +1,6 @@
-import { validWaitCounts, waitTotal, waitWords } from './dossier-waits.mjs';
+import { validWaitCounts, waitTotal, needsYou } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
-import { arrange, hasPlacement, paintUnread } from './topic-navigation.mjs';
+import { arrange, hasPlacement, paintRailMarks } from './topic-navigation.mjs';
 
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const id = value => typeof value === 'string' && value.length > 0;
@@ -157,7 +157,8 @@ export class OutlineFolders {
     for (const row of this.rows.values()) {
       const open = this.opened.isOpen(row.folder.id), facts = !open ? this.counts?.get(row.folder.id) : null;
       const waiting = facts ? waitTotal(facts.wait_counts) : 0;
-      const words = JSON.stringify([row.folder.name, open, facts?.unread, facts?.addressed, waiting]);
+      const number = needsYou(facts);
+      const words = JSON.stringify([row.folder.name, open, facts?.unread, facts?.addressed, waiting, number]);
       if (row.said === words) continue;
       row.said = words;
       if (open && row.body.hidden) needsRead = true;
@@ -169,15 +170,7 @@ export class OutlineFolders {
       if (row.button.firstElementChild?.matches('.glyph')) row.button.firstElementChild.remove();
       row.button.prepend(glyph(open ? 'dossier-open' : 'dossier-closed', this.host.ownerDocument, 15));
       row.marks.replaceChildren();
-      if (facts) paintUnread(row.marks, facts);
-      if (waiting) {
-        const badge = this.host.ownerDocument.createElement('span');
-        badge.className = 'topic-state mine';
-        badge.textContent = String(waiting);
-        badge.setAttribute('role', 'img');
-        badge.setAttribute('aria-label', waitWords(facts.wait_counts));
-        row.marks.append(badge);
-      }
+      if (facts) paintRailMarks(row.marks, facts, number);
     }
     this.paintCurrent();
     return needsRead;

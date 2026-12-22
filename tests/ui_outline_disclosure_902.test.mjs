@@ -225,6 +225,31 @@ test('957 an older workspace response leaves the title usable without offering a
   assert.equal(picker.root.hidden, false); assert.equal(picker.trigger.dataset.color, 'blue');
 });
 
+test('1567 count refresh accepts optional needs_you and rejects invalid counts atomically', async t => {
+  const instance = '1567-counts';
+  const f = await fixture(t, { instance, outcomes: [item('w1'), item('w2')] });
+  const build = { unread: 1, addressed: 1 };
+  const row = { unread: 2, addressed: 1, build, cover_waiting: 0, light: null };
+  const refresh = (first, second = {}) => f.outline.loadCounts(async () => ({
+    instance_id: instance, items: [{ ...row, id: 'w1', ...first }, { ...row, id: 'w2', ...second }],
+  }), f.outline.handles, () => true);
+  const loaded = () => f.outline.pages.loaded.get('w1');
+  await refresh({ needs_you: 3, build: { ...build, needs_you: 1 } }, { needs_you: 0 });
+  assert.equal(loaded().needs_you, 3);
+  assert.equal(loaded().build.needs_you, 1);
+  for (const value of [-1, 0.5, null, '1', Number.MAX_SAFE_INTEGER + 1]) {
+    for (const bad of [{ needs_you: value }, { build: { ...build, needs_you: value } }]) {
+      await assert.rejects(refresh({ needs_you: 4 }, bad), /counts could not be confirmed/);
+      assert.equal(loaded().needs_you, 3);
+    }
+  }
+  await assert.rejects(refresh({ unknown: 1 }), /counts could not be confirmed/);
+  await refresh({ unread: 5 });
+  assert.equal(loaded().unread, 5);
+  assert.equal(Object.hasOwn(loaded(), 'needs_you'), false);
+  assert.equal(Object.hasOwn(loaded().build, 'needs_you'), false);
+});
+
 test('957 unconfirmed count decoration cannot block counts or inherit a previous color revision', async t => {
   const f = await fixture(t, { instance: '957-unconfirmed-counts', outcomes: [item('w1', { color: 'blue', color_revision: 1 })] });
   const counts = extra => ({ id: 'w1', unread: 7, addressed: 0, build: { unread: 0, addressed: 0 }, cover_waiting: 0, light: null, ...extra });
@@ -618,7 +643,7 @@ test('46 an outcome badge follows the first unread topic in the loaded rail orde
   assert.deepEqual(outcome.parts.host.children.map(link => link.dataset.topicId), ['read', 'unread-b', 'unread-a']);
   f.click(outcome.disclosure); await f.flush();
   const beforeReads = f.reads.length, beforeWrites = f.storage.writes.length;
-  const badge = outcome.unreadMark.querySelector('.unread-count');
+  const badge = outcome.unreadMark.querySelector('.rail-pip');
   f.click(badge);
   assert.deepEqual(f.moves, [[{ kind: 'topic', id: 'unread-b', at: 'unread' }, 'Unread B']]);
   assert.equal(f.reads.length, beforeReads);
@@ -639,7 +664,7 @@ test('83 a cold outcome badge waits for topics and opens the first unread in rai
   book.learn(scopeOf('w2'), { ids: ['read', 'unread-b', 'unread-a'], revision: 1 });
   assert.equal(outcome.rail, null);
   const beforeWrites = f.storage.writes.length;
-  const badge = outcome.unreadMark.querySelector('.unread-count');
+  const badge = outcome.unreadMark.querySelector('.rail-pip');
   f.click(badge);
   assert.deepEqual(f.moves, [], 'the home does not open while the first read is pending');
   releaseTopics();
@@ -656,7 +681,7 @@ test('83 a cold phone outcome badge opens its home after a confirmed empty rail'
     beforeTopics: ({workspace_id}) => workspace_id === 'w2' ? response : undefined,
   }), outcome = f.outcome('w2');
   const beforeWrites = f.storage.writes.length;
-  const press = f.click(outcome.unreadMark.querySelector('.unread-count'));
+  const press = f.click(outcome.unreadMark.querySelector('.rail-pip'));
   assert.equal(press.stopped, true, 'keep the phone drawer open while topics are pending');
   assert.deepEqual(f.moves, []);
   releaseTopics();
@@ -677,7 +702,7 @@ for (const hasUnread of [true, false]) {
       if (args.workspace_id === 'w2' && args.cursor) return nextPage;
     } });
     const outcome = f.outcome('w2');
-    f.click(outcome.unreadMark.querySelector('.unread-count'));
+    f.click(outcome.unreadMark.querySelector('.rail-pip'));
     await outcome.rail.loading;
     assert.deepEqual(f.moves, [], 'a full read page with a continuation cannot establish emptiness');
     assert.ok(outcome.rail.loading, 'the next page is being read');
@@ -694,7 +719,7 @@ test('83 a failed cold read leaves the current page and allows retry from the ba
   const f = await fixture(t, { topicRows: { w2: [] }, beforeTopics({workspace_id}) {
     if (workspace_id === 'w2' && fail) throw Error('Topics unavailable');
   } });
-  const outcome = f.outcome('w2'), badge = outcome.unreadMark.querySelector('.unread-count');
+  const outcome = f.outcome('w2'), badge = outcome.unreadMark.querySelector('.rail-pip');
   f.click(badge);
   await outcome.rail.loading;
   assert.deepEqual(f.moves, []);
@@ -711,7 +736,7 @@ test('83 a new navigation while a cold badge awaits its read wins', async t => {
     beforeTopics: ({workspace_id}) => workspace_id === 'w2' ? response : undefined,
   });
   const outcome = f.outcome('w2');
-  f.click(outcome.unreadMark.querySelector('.unread-count'));
+  f.click(outcome.unreadMark.querySelector('.rail-pip'));
   f.click(f.outcome('w3').balloon);
   releaseTopics();
   await outcome.rail.loading;
@@ -730,7 +755,7 @@ test('83 local navigation supersedes a cold badge even without a shell departure
     },
   });
   const outcome = f.outcome('w2');
-  f.click(outcome.unreadMark.querySelector('.unread-count'));
+  f.click(outcome.unreadMark.querySelector('.rail-pip'));
   landingSerial++;
   releaseTopics();
   await outcome.rail.loading;
@@ -907,6 +932,167 @@ test('1005 topic pages and outcome homes consume one persistent rail; clearing c
  assert.deepEqual(outcome.parts.host.children,nodes);rail.updateCurrent(null);
  assert.deepEqual(outcome.parts.host.children,nodes);assert.equal(nodes[0].getAttribute('aria-current'),null);
  await f.arrive('w2');assert.equal(f.outcome('w1').rail,rail);assert.deepEqual(outcome.parts.host.children,nodes);
+});
+
+test('1538 plain monogram presses use the name destination, even from a topic in the selected outcome', async t => {
+  const f = await fixture(t, { phone: true, monograms: { on: true },
+    outcomes: [item('w1', { conversation_id: 'home' }), item('w2')] });
+  const { outline, moves } = f;
+  const first = outline.single.tiles.get('w1'), legacy = outline.single.tiles.get('w2');
+  await f.arrive('w1', 'topic');
+  for (const detail of [1, 0]) {
+    f.click(first, { detail });
+    await Promise.resolve();
+    assert.deepEqual(moves.pop(), [{ kind: 'topic', id: 'home' }, 'Outcome w1']);
+  }
+  outline.handles.route.id = 'home';
+  f.click(legacy, { metaKey: true });
+  assert.deepEqual([...outline.single.open], ['w1', 'w2']);
+  f.click(first);
+  assert.deepEqual([...outline.single.open], ['w1']);
+  f.click(legacy, { shiftKey: true });
+  f.key(legacy, ' ');
+  assert.deepEqual(moves, [], 'already there, range and toggle only affect the list');
+  f.click(legacy);
+  await Promise.resolve();
+  assert.deepEqual(moves, [[{ kind: 'workspace', id: 'w2' }, 'Outcome w2']]);
+  assert.deepEqual([...outline.single.open], ['w2']);
+});
+
+test('1538 choosing the current monogram cancels an earlier unread badge lookup', async t => {
+  const topics = Promise.withResolvers();
+  const f = await fixture(t, { monograms: { on: false }, topicRows: { w2: [] },
+    beforeTopics: ({ workspace_id }) => workspace_id === 'w2' ? topics.promise : undefined });
+  const second = f.outcome('w2');
+  const badge = second.unreadMark.querySelector('.rail-pip');
+  assert.ok(badge);
+  f.click(badge);
+  f.doc.documentElement.dataset.oneOutcome = 'on';
+  f.outline.paint();
+  f.click(f.outline.single.tiles.get('w1'));
+  topics.resolve();
+  await second.rail.loading;
+  assert.deepEqual([...f.outline.single.open], ['w1']);
+  assert.deepEqual(f.moves, [], 'the delayed lookup must not take over the current outcome');
+});
+
+test('1538 a refused or superseded move never replaces the remembered monogram selection', async t => {
+  const { outline, storage } = await fixture(t, { monograms: { on: true }, phone: true });
+  const strip = outline.single;
+  const saved = storage.getItem(strip.key);
+  outline.open = async () => false;
+  await outline.pressMonogram('w2', 'only');
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+  const pending = Promise.withResolvers();
+  outline.open = () => pending.promise;
+  const move = outline.pressMonogram('w2', 'only');
+  await outline.pressMonogram('w3', 'toggle');
+  pending.resolve(true);
+  await move;
+  assert.deepEqual([...strip.open], ['w1', 'w3']);
+});
+
+test('1543 a late refusal restores the previous stack, saved choice and range anchor only for that press', async t => {
+  const { outline, flush, storage } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single;
+  const refusals = [];
+  outline.open = (target, title, restore) => { refusals.push(restore); return true; };
+  await outline.pressMonogram('w3', 'toggle');
+  const saved = storage.getItem(strip.key);
+  outline.setFilter('waiting');
+  await outline.pressMonogram('w2', 'only');
+  assert.deepEqual([...strip.open], ['w2']);
+  assert.equal(outline.filter, null);
+  assert.equal(refusals.shift()(), true);
+  assert.deepEqual([...strip.open], ['w1', 'w3']);
+  assert.equal(strip.id, 'w3');
+  assert.equal(strip.anchor, 'w3');
+  assert.equal(outline.filter, 'waiting');
+  assert.equal(storage.getItem(strip.key), saved);
+
+  await outline.pressMonogram('w2', 'only');
+  await outline.pressMonogram('w3', 'toggle');
+  assert.equal(refusals.shift()(), false, 'a newer rail gesture wins');
+  assert.deepEqual([...strip.open], ['w2', 'w3']);
+  assert.deepEqual(JSON.parse(storage.getItem(strip.key)), ['w2', 'w3']);
+  await flush();
+});
+
+test('1543 overlapping plain presses restore the original choice if neither move lands', async t => {
+  const { outline, flush, storage, arrive } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  const refusals = [];
+  outline.open = (target, title, restore) => { refusals.push(restore); return true; };
+  for (const next of ['w2', 'w3']) {
+    await outline.pressMonogram('w2', 'only');
+    const queued = outline.pressMonogram(next, 'only');
+    assert.equal(refusals.shift()(), false, 'the older press cannot restore over the queue');
+    await queued;
+    assert.deepEqual([...strip.open], [next]);
+    await flush();
+    assert.equal(refusals.shift()(), true);
+    assert.deepEqual([...strip.open], ['w1']);
+    assert.equal(storage.getItem(strip.key), saved);
+  }
+
+  await outline.pressMonogram('w2', 'only');
+  await arrive('w2');
+  assert.equal(refusals.shift()(), false, 'arrival commits the selection even if the strip survives');
+  await outline.pressMonogram('w3', 'only');
+  await flush();
+  assert.equal(refusals.shift()(), true);
+  assert.deepEqual([...strip.open], ['w2']);
+  assert.deepEqual(JSON.parse(storage.getItem(strip.key)), ['w2']);
+});
+
+test('1543 a rejected toggle of the sole pending choice leaves recovery intact', async t => {
+  const { outline, flush, storage, click } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  let refuse;
+  outline.open = (target, title, restore) => { refuse = restore; return true; };
+  await outline.pressMonogram('w2', 'only');
+  click(strip.tiles.get('w2'), { metaKey: true });
+  assert.deepEqual([...strip.open], ['w2']);
+  await flush();
+  assert.equal(refuse(), true);
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+});
+
+test('1543 a queued press rejected by the first guard also rolls back the unsettled move', async t => {
+  const { outline, flush, storage } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  outline.open = () => true;
+  await outline.pressMonogram('w2', 'only');
+  await flush();
+  outline.open = () => false;
+  await outline.pressMonogram('w3', 'only');
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+});
+
+test('1543 a refusal before the opener resolves prevents a later optimistic selection', async t => {
+  const { outline, storage } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  outline.open = (target, title, restore) => { restore(); return true; };
+  await outline.pressMonogram('w2', 'only');
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+});
+
+test('1538 single and stacked trees hide outcome disclosures until the strip is turned off', async t => {
+  const f = await fixture(t, { monograms: { on: true } });
+  assert.equal(f.outcome('w1').disclosure.hidden, true);
+  f.outline.pressMonogram('w2', 'toggle');
+  assert.equal(f.outline.list.hasAttribute('data-stacked'), true);
+  for (const id of ['w1', 'w2']) assert.equal(f.outcome(id).disclosure.hidden, true);
+  f.doc.documentElement.dataset.oneOutcome = '';
+  f.outline.paint();
+  for (const id of ['w1', 'w2']) {
+    assert.equal(f.outcome(id).disclosure.hidden, false);
+    assert.equal(f.outcome(id).disclosure.disabled, false);
+  }
 });
 
 test('1505 clearing an empty New filter keeps the selected tree, scroll memory and range anchor', async t => {

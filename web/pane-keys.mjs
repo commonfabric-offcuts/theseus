@@ -76,10 +76,11 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.matches?.('#feed-wheelhouse a[href], #feed-wheelhouse button, #messages .wh-topic a[href], #messages .wh-topic button') && returnShown(at, doc)) return null;
   if (at?.matches?.('.inline-code-copy, .fence-copy')) return null;
   if (at?.matches?.('a[href]') && at.querySelector('.inline-code-linked')) return null;
-  if (at?.closest?.('.agent-card-waits, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;
+  if (at?.closest?.('.agent-card-waits, .agent-card-coordinate, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;
   if (at?.closest?.('.agent-wheelhouse') && at.matches('.agent-wheelhouse-row, button, a[href]')) return null;
+  if (at?.matches?.('.workspace-eyebrow-link') && returnShown(at, doc)) return null;
   if (at?.matches?.('.topic-header-tabs [role="tab"], .team-filter[role="tab"]') && returnShown(at, doc)) return null;
-  if (at?.closest?.('.topic-knowledge') && at.matches?.('button, a[href], summary, [role="button"]')) return null;
+  if (at?.closest?.('.topic-knowledge, .topic-agent-roster') && at.matches?.('button, a[href], summary, [role="button"]')) return null;
   if (at?.closest?.('.message-window-reference') || at?.matches?.('.message-pop-out, .message-window button, .message-window a[href]')) return null;
   // An interactive cover can also be pinned outside the message list.
   if (at?.matches?.('.cover-actions button, .cover-actions a[href]')) return null;
@@ -88,10 +89,10 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.matches?.('.stack-record-toggle, .stack-cover-changes, .stack-cover-history-control, .stack-cover-revision-summary, .stack-pending-elsewhere') && host.contains(at)) return null;
   if (at?.matches?.('.stack-pending-question, .stack-pending-question > button') && host.contains(at)) return null;
   if (at?.matches?.('.stack-run, .stack-run-more, .reply-echo-marker, .stack-edit-marker, .stack-record-edit, .edit-echo-earlier, .message-edit-history-button, .message-edit-history button') && host.contains(at)) return null;
-  if (at?.closest?.('.archive-trash') && at.matches?.('summary, button')) return null;
-  if (at?.matches?.('.tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
+  if (at?.closest?.('.archive-trash, .archive-shelf-head') && at.matches?.('button')) return null;
+  if (at?.matches?.('.archive-shelf-more, .kept-dossier-toast button, .tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
   if (at?.matches?.('.open-dossiers-below, .topic-first-message')) return null;
-  if (at?.matches?.('.ol-topic-more, .ol-tile') && returnShown(at, doc)) return null;
+  if (at?.matches?.('.ol-topic-more, .ol-tile, .ol-for-you, .rail-tile') && returnShown(at, doc)) return null;
   if (at?.matches?.('#things button[data-open-dossier]') && !at.closest('[inert], [hidden]') &&
       (doc.documentElement.hasAttribute('data-things-open') || returnShown(at, doc))) return null;
   if (at?.matches?.('[data-card-image-control], .edit-echo-controls button, button[data-react="thumb"], button.ask-choice-close, button.ask-choice-reopen') &&
@@ -164,7 +165,7 @@ export const KEY_WORDS = [
   ['⌘Return', 'starts a new message in the topic the keys are on, or in the outcome\'s Conversation'],
   ['Option-D · Option-N · Option-S · Option-C · Option-M', 'opens Dossier with Option-D. Option-N opens Note. Option-S opens Search. Option-C opens Conversation. Option-M also opens Dossier. The shortcuts work while typing without inserting a character. Tab and Shift-Tab switch modes from the writing box after its pickers and from the search box. Use Up, Down and Return to open a search result. ⌘Return opens it in a new tab. After clicking Dossier, Note or Conversation, Return or ⌘Return sends. In a text field Return makes a new line and ⌘Return sends'],
   ['⌘↑ ⌘↓', 'move an outcome, or a topic within its outcome, up or down; your order is kept wherever you sign in'],
-  ['⇧⌘-click', 'a topic to write to it in the pencil sheet.'],
+  ['⇧⌘-click · ⇧⌘Return', 'write to a topic or Conversation in the pencil sheet. Hold ⇧⌘ and click, or hover over the destination and press ⇧⌘Return.'],
   ['⌥-click · ⇧⌥-click', 'dim or undim a topic or outcome name in the left rail with Option-click. Option-Shift-click keeps only that topic and its outcome, or the clicked outcome’s branch, bright. Command-click opens the link in a new tab.'],
   ['⌘Z', 'puts the last move back'],
 ];

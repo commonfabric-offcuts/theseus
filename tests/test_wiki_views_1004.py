@@ -113,6 +113,27 @@ class WikiViewsCase(ReaderCase):
         read = self.store.view("owner", "knowledge_page", {"page_id": self.page, "fields": {}})
         self.assertEqual([(row["fact_id"], row["field_many"]) for row in read["items"]], [(fact, False)])
 
+    def test_timeline_minutes_are_projected_in_clock_order_across_pages(self):
+        day = 21_000 * 86_400_000
+        for minutes in (930, 0, 690, 490):
+            self.fact(self.page, str(minutes), "Trip", "Event", date=day + minutes * 60_000)
+        self.fact(self.page, "Undated", "Trip", "Event")
+        self.committed(self.setting("timeline", "Trip"))
+        expected = [("0", "day"), ("490", "minute"), ("690", "minute"), ("930", "minute")]
+
+        def precisions(rows):
+            return [(row["subject"], row.get("date_precision", "day")) for row in rows]
+
+        for options in ({}, {"timeline_day_ms": day, "wiki_id": self.wiki}):
+            first = self.read_view("Trip", limit=2, **options)
+            second = self.read_view("Trip", cursor=first["next_cursor"], **options)
+            self.assertEqual(precisions(first["items"] + second["items"]), expected)
+            self.assertIsNone(second["next_cursor"])
+        preview = self.read_view("Trip", timeline_day_ms=day, wiki_id=self.wiki, preview=True)
+        self.assertEqual(precisions(preview["items"]), expected[::-1])
+        page = self.store.view("owner", "knowledge_page", {"page_id": self.page, "wiki_id": self.wiki})
+        self.assertCountEqual(precisions(page["items"]), expected + [("Undated", "day")])
+
     def test_timeline_includes_dated_facts_and_tasks_in_keyset_order(self):
         task = self.task("Check the reading", 300)
         early = self.fact(self.page, "First record", "Tasks", "Reading", date=100)

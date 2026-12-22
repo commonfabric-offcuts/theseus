@@ -66,6 +66,11 @@ piece, topic and round. Review uses the time the round ended and reports
 the outcome as `held` (including sent back) or `approved`. Release uses
 the time Core recorded it and includes `release` and `deployed_ms`.
 
+With `include_move_approvals: true`, the window also includes every move
+cleared by a move-Ask approver, whatever its destination. Each names
+`because_author_id`, `because_grant_seq`, the move event and its destination.
+The cursor keeps the choice. The default window keeps the canvas semantics.
+
 With `include_lanes: true`, stage events also carry the lane bound when that
 entry or Review decision was recorded, when known. An initial lane bound in
 the piece-start command counts from the first entry. A hand-off counts from
@@ -577,12 +582,40 @@ Pending offers survive a runner restart. Each release is offered once to a
 seat, and a manual Build binding takes care of the pending offer for its
 lane. A history backfill does not offer a turn.
 
+The owner can designate one current member to answer move Asks in this
+outcome. `pipeline.move_approver` takes a `workspace_id` target, an optional
+`pipeline_revision` fence and an `approver_id` (null clears it). An optional
+`approval_message_id` cites the owner's public standing instruction in this
+outcome. Core records each grant, replacement or revocation as a pipeline
+configuration event. The `pipeline` view exposes the current `move_approver`
+and grant event. This grants no power to steer or to act as the owner.
+
+Another participant can send the approver a public Go ahead Ask such as
+“Move item 92 to Later?” Both the Ask and the answer must come after the
+owner's latest placement. Start with one move and one destination. The
+question can be bold and can follow an @mention of the approver. An
+explanation may follow the question. Keep other moves, questions and
+alternative sections out of it. Core quotes just the opening proposal in
+the approver's reply, whether a person or an agent answers. A recorded
+`message.answer` binds the decision to the exact Ask revision, grant,
+owner placement, outcome and destination. Only the current yes reply can
+serve as `because_message_id` for that move. Editing, retracting or holding
+either message, withdrawing the Ask, replacing the grant or changing the
+placement prevents reuse. The approver cannot execute their own approval
+or authorize moving a whole group with one answer. Ordinary steering, Undo,
+stage gates and the head of Next rule still apply.
+
+The move records `because_author_id`, `because_grant_seq`,
+`because_approval_message_id` and `because_message_id`. The activity
+window identifies these moves by approver and grant. The item's history
+shows the citations to readers who can open them.
+
 A move can name the message it is made on as `because_message_id` (the CLI's
 `--because`): one the mover can read, and never an agent's whisper
 (`WHISPER_STAYS_PRIVATE`). A person's whisper counts as their word: the owner
 may whisper the go-ahead to the coordinator, and everyone else reads the move's
 reason as a message they can't open. When the coordinator needs a go-ahead
-for an item the owner placed last, the message must meet these conditions.
+for an item the owner placed last, the owner's own message follows these rules.
 
 - it is the owner's own message,
 - in a topic of this outcome the mover can read,

@@ -3213,7 +3213,7 @@ async function runPencilMutants() {
     {name:'close-newer-images',file:'web/inline-composer.mjs',from:'!currentImages(editor).length && !imageBarrier(editor)',to:'true',case:'late confirmation keeps newer capturing image',expected:'older confirmation keeps newer image writing open'},
     {name:'close-newer-presentation',file:'web/inline-composer.mjs',from:'!this.imagePicker && !this.images?.open && !this.bar.panel && !this.naming.sheet.open &&',to:'true &&',case:'late confirmation keeps newer agent menu presentation',expected:'older confirmation keeps newer presentation open'},
     {name:'ignore-publication-status',file:'web/inline-composer.mjs',from:"result?.status !== 'confirmed'",to:'false',case:'publication rejected',expected:'sheet stays open'},
-    {name:'stay-after-send',file:'web/inline-composer.mjs',from:'if (!current()) return;',to:'return;',case:'sends once and closes',expected:'successful send closes the pencil sheet'},
+    {name:'stay-after-send',file:'web/inline-composer.mjs',from:'if (!current()) return;\n    if (completion.openSent',to:'return;\n    if (completion.openSent',case:'sends once and closes',expected:'successful send closes the pencil sheet'},
   ];
   for (const rule of rules) {
     const file=path.join(root,rule.file),original=await readFile(file,'utf8');

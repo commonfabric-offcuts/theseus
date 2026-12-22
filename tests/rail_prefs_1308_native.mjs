@@ -13,21 +13,30 @@ const { control, exit, errors } = fixtureControl(fixture);
 const runs = [];
 let browser;
 const defaults = {
-  density: 'regular', dim: '0', look: 'paper', bench: '', agentColors: 'vivid',
+  density: 'regular', oneOutcome: '', dim: '0', look: 'paper', bench: '', agentColors: 'vivid',
   agentPills: '', agentCards: '', highlight: '2', type: 'editorial', paragraphs: 'on',
   pointerLight: '', lightColour: '', foldOnSwipe: '',
 };
 
 async function verify(page, { origin, token }, run) {
   const phone = run.width === 390;
-  const panel = page.locator('#rail .rail-prefs');
-  const summary = panel.locator('summary');
+  const panel = page.locator('#settings-dialog');
+  const start = page.locator('#settings-open');
+  const close = () => press(panel.locator('.settings-close:visible'));
+  const back = async () => {
+    if (phone && await panel.locator('.settings-back').isVisible()) await press(panel.locator('.settings-back'));
+  };
+  const choose = async name => {
+    await back();
+    await press(panel.locator('[data-section="' + name + '"]'));
+  };
   const reset = panel.getByRole('button', { name: 'Reset to defaults' });
   const controlFor = (name, value) => panel.locator(name === 'dim' ? `button[data-dim-set="${value}"]`
     : `${name === 'density' ? '.rail-density' : '[data-switch="' + name + '"]'} button[data-value="${value}"]`);
   const press = locator => phone ? locator.tap() : locator.click();
   const pick = async (name, value) => {
     const button = controlFor(name, value);
+    if (!await button.isVisible()) await choose(await button.evaluate(b => b.closest('section').getAttribute('aria-label')));
     await press(button);
     assert.equal(await button.getAttribute('aria-pressed'), 'true', name + ' ' + value);
   };
@@ -55,14 +64,14 @@ async function verify(page, { origin, token }, run) {
     await page.locator('body[data-ready=true]').waitFor();
     navigating = false;
     if (phone) await page.locator('#rail-open').tap();
-    await summary.waitFor();
+    await start.waitFor();
     await panel.locator('[data-switch=paragraphs] [aria-pressed=true]').waitFor({ state: 'attached' });
     await panel.locator('[data-dim-set][aria-pressed=true]').waitFor({ state: 'attached' });
   };
   const shot = name => page.screenshot({ path: `${out}/${name}-${run.width}.png`, animations: 'disabled' });
   const geometry = async () => {
     const info = await panel.evaluate(p => {
-      const rail = p.closest('#rail'), box = rail.getBoundingClientRect();
+      const rail = p, box = p.getBoundingClientRect();
       const buttons = [...p.querySelectorAll('button, summary')].filter(b => b.getClientRects().length);
       return { overflow: rail.scrollWidth - rail.clientWidth, minHeight: Math.min(...buttons.map(b => b.getBoundingClientRect().height)),
         outside: buttons.filter(b => b.getBoundingClientRect().right > box.right + 1 || b.getBoundingClientRect().left < box.left - 1)
@@ -78,17 +87,14 @@ async function verify(page, { origin, token }, run) {
   assert.equal(await panel.evaluate(p => p.open), false);
   assert.equal(await panel.locator('button:visible').count(), 0);
   assert.equal(await panel.locator('[title]').count(), 0);
-  if (phone) await summary.tap();
-  else { await summary.focus(); await summary.press('Enter'); }
+  if (phone) await start.tap();
+  else { await start.focus(); await start.press('Enter'); }
   await reset.waitFor();
-  assert.deepEqual(await panel.locator('h3').allTextContents(), ['Layout','Colors','Reading','Gestures']);
-  if (!phone) {
-    await summary.focus();
-    const controls = await panel.locator('button:visible').all();
-    for (const button of controls) {
-      await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
-      assert.ok(await button.evaluate(b => b === document.activeElement), await button.evaluate(b => b.outerHTML));
-    }
+  assert.deepEqual(await panel.locator('[data-section]').evaluateAll(rows => rows.map(row => row.dataset.section)),
+    ['You','Appearance','Reading','Side rail','Gestures','Keyboard shortcuts','Notifications','People','Health','Help']);
+  for (const label of ['Appearance', 'Reading', 'Side rail', 'Gestures', 'Notifications']) {
+    const button = panel.locator('button[data-section="' + label + '"]');
+    assert.equal((await button.textContent()).slice(1), label);
   }
   if (phone) {
     run.spacing = [];
@@ -112,23 +118,18 @@ async function verify(page, { origin, token }, run) {
   for (const [look, value] of [['Paper', 'paper'], ['Black', 'black'], ['Bookends', '']]) {
     await pick('look', value);
     assert.equal(await panel.locator('[data-pref=bench]').isVisible(), look !== 'Black');
-    assert.equal(await panel.locator('.prefs-summary').textContent(), look + ' · Compact · Editorial');
     run[look] = await geometry();
-    await press(summary);
-    await panel.evaluate(p => p.closest('#rail').scrollTop = 0);
-    await shot('folded-' + look);
-    await press(summary);
-    // A taller viewport records the whole open rail, at the same width.
-    await page.setViewportSize({ width: run.width, height: phone ? 3000 : 2100 });
-    await panel.evaluate(p => p.closest('#rail').scrollTop = 0);
-    await page.locator('.rail-foot').screenshot({ path: `${out}/open-${look}-${run.width}.png`, animations: 'disabled' });
-    await page.setViewportSize({ width: run.width, height: phone ? 844 : 900 });
+    await shot('settings-' + look);
   }
   await pick('density', 'roomy');
   // Seed each saved view with a different topic through its existing gesture.
   for (const id of ['1', '2']) {
     await pick('dim', id);
-    if (!phone) await page.locator('#outline a[data-topic-id=t1308' + id + ']').click({ modifiers: ['Alt'] });
+    if (!phone) {
+      await close();
+      await page.locator('#outline a[data-topic-id=t1308' + id + ']').click({ modifiers: ['Alt'] });
+      await press(start);
+    }
   }
   const saved = await dimValue();
   assert.equal(saved.selected, 2);
@@ -152,12 +153,14 @@ async function verify(page, { origin, token }, run) {
   assert.equal(await panel.locator('[data-switch=lightColour]').isVisible(), false);
   await pick('foldOnSwipe', 'on');
   const changed = await choices();
-  assert.equal(Object.keys(changed).length, 13);
+  assert.equal(Object.keys(changed).length, Object.keys(defaults).length);
   assert.equal(await page.locator('html').getAttribute('data-highlight'), 'sky');
   await open();
+  await press(start);
   assert.ok(await panel.evaluate(p => p.open));
   assert.deepEqual(await choices(), changed);
   for (let n = 0; n < 2; n++) {
+    await back();
     await press(reset);
     await undo.waitFor();
     if (n) await press(reset);
@@ -172,29 +175,31 @@ async function verify(page, { origin, token }, run) {
   }
   await pick('look', 'black');
   const black = await choices();
+  await back();
   await press(reset);
   await press(undo);
   assert.deepEqual(await choices(), black);
   assert.deepEqual(await dimValue(), saved);
   assert.equal(await page.evaluate(() => localStorage.getItem('theseus-bench')), 'midnight');
   await pick('look', '');
-  await press(summary);
+  await close();
   await open();
   assert.equal(await panel.evaluate(p => p.open), false);
   assert.deepEqual(await choices(), changed);
   // A topic move keeps the document but replaces the rail foot with a copy.
-  await press(summary);
   await page.evaluate(() => { window.prefsCheck = true; });
   await press(page.locator('#outline a[data-topic-id=t13081]'));
   await page.waitForURL(/topic=t13081/);
   await page.locator('body[data-ready=true]').waitFor();
   assert.equal(await page.evaluate(() => window.prefsCheck), true);
-  if (phone && !await summary.isVisible()) await page.locator('#rail-open').tap();
+  if (phone && !await start.isVisible()) await page.locator('#rail-open').tap();
+  await press(start);
   await reset.waitFor();
   assert.deepEqual(await choices(), changed);
-  assert.equal(await panel.locator('.pref-row [role=group]').count(), 13);
+  assert.equal(await panel.locator('.pref-row [role=group]').count(), Object.keys(defaults).length);
   await pick('dim', '1');
   assert.deepEqual(await dimValue(), { ...saved, selected: 1 });
+  await back();
   await press(reset);
   assert.deepEqual(await dimValue(), { ...saved, selected: 0 });
   await press(undo);
@@ -202,12 +207,13 @@ async function verify(page, { origin, token }, run) {
   await pick('agentCards', '');
   await pick('paragraphs', 'on');
   await pick('density', 'compact');
+  await back();
   await press(reset);
   assert.deepEqual(await choices(), defaults);
   assert.deepEqual(await dimValue(), { ...saved, selected: 0 });
   await open();
   assert.deepEqual(await choices(), defaults);
-  assert.equal(await panel.locator('.prefs-summary').textContent(), 'Paper · Regular · Editorial');
+  assert.equal(await panel.evaluate(p => p.open), false);
   run.reset = await dimValue();
   assert.deepEqual(run.reset, { ...saved, selected: 0 });
   assert.deepEqual(run.errors, []);

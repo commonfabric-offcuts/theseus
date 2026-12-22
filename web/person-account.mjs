@@ -15,23 +15,40 @@ export async function endPeopleSession(api, fetcher = (...args) => globalThis.fe
   }
 }
 
-export function personAccount(label, person, signOut, grants) {
-  label.parentElement.querySelector('.person-account')?.remove();
-  label.hidden = Boolean(person);
+export function showAccountName(start, panel, name, shortcut) {
+  start.dataset.tip = name + ' · Settings ' + shortcut;
+  start.setAttribute('aria-label', name + ', Settings');
+  const initial = [...name.trim()][0]?.toLocaleUpperCase() ?? '';
+  start.querySelector('.person-initial').textContent = initial;
+  for (const face of panel.querySelectorAll('.person-initial')) face.textContent = initial;
+  for (const label of panel.querySelectorAll('.account-name')) label.textContent = name;
+}
+
+// Only a people session has grants to read and a session to end.
+export function personAccount(start, panel, bootstrap, viewer, shortcut, signOut, grants) {
+  const { person, instance_id } = bootstrap;
+  const name = person ? actorName(person) : viewer;
+  showAccountName(start, panel, name, shortcut);
+  const host = panel.querySelector('#settings-you');
+  host.querySelector('.account-instance').textContent = instance_id;
   if (!person) return;
-  const host = label.ownerDocument.createElement('details');
-  host.className = 'person-account';
-  host.innerHTML = `<summary><span class="person-initial" aria-hidden="true"></span><span class="person-name"></span><span aria-hidden="true">⌄</span></summary>
-    <div class="person-account-menu"><p class="person-account-label"></p><div class="person-account-grants" hidden></div>
-    <button type="button" id="person-sign-out">Sign out</button>
-    <p class="person-account-error" role="status" hidden></p></div>`;
-  const name = actorName(person);
-  const first = [...name.trim()][0];
-  host.querySelector('.person-initial').textContent = first?.toLocaleUpperCase() ?? '';
-  host.querySelector('.person-name').textContent = name;
-  host.querySelector('.person-account-label').textContent = `Signed in as ${name}`;
+  const localRows = [...host.children];
+  host.querySelector('.account-instance').append(' · the Theseus you are signed in to');
+  host.querySelector('.person-account-label').textContent = 'Signed in as ' + name;
+  panel.querySelector('.account-summary small').textContent = 'Account and sign out';
+  host.insertAdjacentHTML('beforeend', `
+    <div class="person-account-grants" hidden></div>
+    <div class="account-row">
+      <div><strong>Sign out</strong><small>Ends your session in this browser.</small></div>
+      <button type="button" id="person-sign-out">Sign out</button>
+    </div>
+    <p class="person-account-error" role="status" hidden></p>
+    <div class="account-row">
+      <div><strong>Open Settings</strong><small>or press your monogram at the foot of the left rail</small></div>
+      <kbd></kbd>
+    </div>`);
+  host.querySelector('kbd').textContent = shortcut;
   const button = host.querySelector('#person-sign-out'), status = host.querySelector('.person-account-error');
-  status.hidden = true;
   button.onclick = async () => {
     button.disabled = true;
     status.hidden = true;
@@ -46,52 +63,58 @@ export function personAccount(label, person, signOut, grants) {
       button.disabled = false;
     }
   };
-  host.onkeydown = event => {
-    if (event.key === 'Escape' && host.open) {
-      event.preventDefault();
-      host.open = false;
-      host.querySelector('summary').focus();
+  const list = host.querySelector('.person-account-grants');
+  let read = 0;
+  const reload = async () => {
+    if (!grants) return;
+    const current = ++read;
+    try {
+      const rows = await grants.list();
+      if (!host.isConnected || !panel.open || host.hidden || read !== current) return;
+      list.replaceChildren();
+      list.hidden = rows.length === 0;
+      for (const grant of rows) {
+        const row = host.ownerDocument.createElement('div');
+        row.className = 'account-row';
+        const label = host.ownerDocument.createElement('strong'), end = host.ownerDocument.createElement('button');
+        label.textContent = `${grant.writer_name} can post for you in ${grant.title}`;
+        end.type = 'button';
+        end.textContent = 'Stop';
+        end.setAttribute('aria-label', `Stop ${grant.writer_name} posting for you in ${grant.title}`);
+        end.onclick = async () => {
+          end.disabled = true;
+          status.hidden = true;
+          try {
+            await grants.end(grant);
+            await reload();
+          } catch {
+            status.textContent = 'Stopping it could not be confirmed. Try again.';
+            status.hidden = false;
+            end.disabled = false;
+          }
+        };
+        row.append(label, end);
+        list.append(row);
+      }
+    } catch {
+      if (!host.isConnected || !panel.open || host.hidden || read !== current) return;
+      status.textContent = 'Who can post for you could not be checked. Reopen this menu to try again.';
+      status.hidden = false;
     }
   };
-  if (grants) {
-    const list = host.querySelector('.person-account-grants');
-    let read = 0;
-    const reload = async () => {
-      const current = ++read;
-      try {
-        const rows = await grants.list();
-        if (!host.isConnected || !host.open || read !== current) return;
-        list.replaceChildren();
-        list.hidden = rows.length === 0;
-        for (const grant of rows) {
-          const row = host.ownerDocument.createElement('div');
-          const label = host.ownerDocument.createElement('p'), end = host.ownerDocument.createElement('button');
-          label.textContent = `${grant.writer_name} can post for you in ${grant.title}`;
-          end.type = 'button';
-          end.textContent = 'Stop';
-          end.setAttribute('aria-label', `Stop ${grant.writer_name} posting for you in ${grant.title}`);
-          end.onclick = async () => {
-            end.disabled = true;
-            status.hidden = true;
-            try {
-              await grants.end(grant);
-              await reload();
-            } catch {
-              status.textContent = 'Stopping it could not be confirmed. Try again.';
-              status.hidden = false;
-              end.disabled = false;
-            }
-          };
-          row.append(label, end);
-          list.append(row);
-        }
-      } catch {
-        if (!host.isConnected || !host.open || read !== current) return;
-        status.textContent = 'Who can post for you could not be checked. Reopen this menu to try again.';
-        status.hidden = false;
-      }
-    };
-    host.ontoggle = () => { if (host.open) reload(); };
-  }
-  label.after(host);
+  return {
+    open() {
+      status.hidden = true;
+      list.replaceChildren();
+      list.hidden = true;
+      return reload();
+    },
+    clear() {
+      ++read;
+      host.replaceChildren(...localRows);
+      host.querySelector('.person-account-label').textContent = '';
+      host.querySelector('.account-instance').textContent = instance_id;
+      panel.querySelector('.account-summary small').textContent = 'Account';
+    },
+  };
 }

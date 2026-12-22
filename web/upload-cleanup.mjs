@@ -9,7 +9,7 @@ const exact = (a, b) => {
 const known = s => readableUploads(s) &&
   keysOnly(s, ['format','key','context','sourceRef','draft','localVersion','ackVersion','submissions','conflict','clientCycleId','uploadState','attempts','activeAuthority','authorityRecovery']) &&
   keysOnly(s.uploadState, ['format','revision','client_cycle_id','entries','submission_links']) &&
-  s.uploadState.entries.every(e => keysOnly(e, ['selection_id','origin','binding','owner','version','selected','file','bytes_ref','bytes_state','choice','attempts','ready_descriptor','association','local_error','retained_ref','discarded','moved_to']) &&
+  s.uploadState.entries.every(e => keysOnly(e, ['selection_id','origin','binding','owner','version','selected','file','bytes_ref','bytes_state','choice','attempts','ready_descriptor','association','local_error','retained_ref','carrier','discarded','moved_to']) &&
     e.attempts.every(a => keysOnly(a, ['role','media_id','begin_operation_id','publish_operation_id','content_type','phase','begin_envelope','publish_envelope','begin_response','publish_response','last_attempt_error','ready_descriptor','retry_allowed'])));
 const readyDescriptor = (d, e, a, instance) => d?.instance_id === instance && d.media_id === a.media_id && d.state === 'ready' && d.media_revision === 2 &&
   d.name === e.file.name && d.size_bytes === e.file.size && d.sha256 === e.file.sha256 && d.content_type === a.content_type && typeof d.inline === 'boolean';
@@ -68,7 +68,8 @@ export async function uploadProof(row, context, { api, read, authority }) {
           published.operation_id !== a.publish_operation_id || !readyDescriptor(published.result, e, a, context.instanceId)) return null;
       if (e.bytes_ref) release.push(e.bytes_ref);
     }
-    const media = await read(options => api.view('media', { media_id: e.ready_descriptor.media_id }, options));
+    const media = await read(options => api.view('media', { media_id: e.ready_descriptor.media_id,
+      ...(e.carrier ? { source_ref: e.carrier } : {}) }, options));
     if (!exact(media, e.ready_descriptor)) return null;
     descriptors.set(media.media_id, attachment(media));
   }

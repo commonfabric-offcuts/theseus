@@ -1189,12 +1189,15 @@ def main():
                         answer = {"wiki": wiki, "page": page_id, "source": source, "keeper": agent,
                                   "keeper_name": info["wiki"].get("keeper_name"),
                                   "questions": questions, "existing": existing["fact_id"], "proposal": proposal}
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_record_setup":
+                        from fixtures.wiki_record_choice_1490 import setup
+                        answer = setup(command, on_team, actor)
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_setup":
                         from unittest.mock import patch
                         agent = on_team("wiki-proposed")
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-proposed-create", {
-                            "name": "Rivera household", "purpose": "keeps", "keeper_id": agent,
+                            "name": "Rivera household", "purpose": "keeps", "keeper_id": agent, "approve_first": True,
                         }, topic)["result"]["wiki_id"]
                         source = command("message.post", "wiki-proposed-dossier", {
                             "body": "Mice in cars", "divergence_reason": "A dated proposal source for the fixture.",
@@ -1260,6 +1263,9 @@ def main():
                             "name": name, "kind": "Place", "allow_duplicate": False,
                             "instructions": "", "attachments": [], "photo_ref": None,
                         }, {"wiki_id": request["wiki"]})
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_competition":
+                        from fixtures.wiki_batches_1584 import competition
+                        answer = competition(command, request)
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_crowd":
                         agent = request["keeper"]
                         start, count = request.get("start", 0), request.get("count", 13)

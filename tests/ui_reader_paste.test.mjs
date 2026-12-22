@@ -17,7 +17,7 @@ function fixture({ mode = 'reply', readOnly = false, authorityRecovery = null } 
     writingReadOnly: () => readOnly, notice: what => notices.push(lineText(what)), paintStatus() {},
   });
   const event = (files = []) => ({
-    clipboardData: { items: files.map(file => ({ type: file.type, getAsFile: () => file })) },
+    clipboardData: { items: files.map(file => ({ kind: 'file', type: file.type, getAsFile: () => file })) },
     defaultPrevented: false, preventDefault() { this.defaultPrevented = true; },
   });
   return { reader, calls, notices, selected, editor, event };
@@ -26,6 +26,7 @@ const picture = name => new File(['image fixture'], name, { type: 'image/png' })
 
 test('paste captures each image in its original presentation, naming nameless blobs', async () => {
   const f = fixture(), event = f.event([picture(''), picture('second.png')]);
+  event.clipboardData.items.unshift({ kind: 'string', type: 'image/png', getAsFile: () => null });
   await f.reader.paste(event);
   assert.equal(event.defaultPrevented, true);
   assert.deepEqual(f.calls.map(x => x.file.name), ['pasted.png', 'second.png']);

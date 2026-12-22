@@ -59,13 +59,9 @@ export class RailFiles {
       const handles = this.picker, files = [...this.input.files];
       this.picker = null;
       this.input.value = '';
-      if (!files.length || rail.handles !== handles || !this.available(handles) || this.batch(handles)) return;
-      let entries;
-      try { entries = selectedFiles(files, handles.bootstrap.limits); }
-      catch (error) { this.paint(error.message); return; }
-      const batch = { entries, controller: new AbortController() };
-      this.batches.set(this.key(handles), batch);
-      return this.send(handles, batch);
+      if (!files.length || rail.handles !== handles || !this.available(handles)) return;
+      try { return this.addFiles(handles, files); }
+      catch (error) { this.paint(error.message); }
     };
     this.retry.onclick = () => {
       const handles = rail.handles, batch = this.batch(handles);
@@ -83,6 +79,21 @@ export class RailFiles {
 
   available(handles = this.rail.handles) {
     return Boolean(handles?.topic && handles.readable?.() !== false && handles.addFilesAllowed?.());
+  }
+
+  addFiles(handles, files, feedback) {
+    if (this.rail.handles !== handles || !this.available(handles)) throw Error('Files are unavailable.');
+    if (this.batch(handles)) throw Error('Finish adding the previous files first.');
+    const entries = selectedFiles(files, handles.bootstrap.limits);
+    const batch = { entries, controller: new AbortController(), feedback };
+    this.batches.set(this.key(handles), batch);
+    return this.send(handles, batch);
+  }
+
+  // A batch is one file-only post. Unsend removes all its attachments from
+  // Files together and leaves Core's seen, reply and edit checks in place.
+  undoRequest(handles, id) {
+    return request(handles.bootstrap, 'message.unsend', { message_id: id }, {});
   }
 
   key({ bootstrap, topic }) {
@@ -202,9 +213,25 @@ export class RailFiles {
       if (typeof result?.message_id !== 'string' || result.topic?.id !== handles.topic.id)
         throw Error('The file message could not be confirmed.');
       this.clearBatch(handles, batch);
-      if (showingTopic()) { this.rail.changed(); this.paint(); }
+      if (showingTopic()) {
+        if (this.rail.knowledgeResources) this.rail.filesChanged(handles.topic.id);
+        else this.rail.changed();
+        this.paint();
+        batch.feedback?.(null, result.message_id);
+      }
     } catch (error) {
-      if (!signal.aborted) batch.error = error.message;
+      if (!signal.aborted) {
+        batch.error = error.message;
+        if (ownsBatch() && batch.feedback) {
+          // A rejected paste has no Retry. Release it even if the user left
+          // the topic, but retain unknown posts for exact confirmation.
+          if (batch.terminal) this.clearBatch(handles, batch);
+          if (showingTopic()) {
+            if (batch.terminal) this.paint();
+            batch.feedback(error);
+          }
+        }
+      }
     } finally {
       batch.running = false;
       if (ownsBatch() && showingTopic()) this.paint();

@@ -121,11 +121,15 @@ class AskCover:
             raise Refusal("INVALID_ARGUMENT", "That position is not a choice for this question")
         else:
             option = question["options"][ordinal]
+        batch, changes = None, []
+        if not stale and self._record_option(option):
+            batch, changes = self._record_choice(db, actor, envelope, topic, question, ordinal)
         reply, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
             "body": option, "attachments": [], "quotes": [], "addressees": [ask["author_id"]],
             "reply_to": ask_id, "intent": "tell",
         }, decision_reply=stale, fold_answered=not stale)
         choice = {"reply_id": reply["message_id"], "option": option, "ordinal": ordinal}
+        question.pop("record_undone", None)
         if stale:
             choice["kind"] = "stale"
         changed = db.execute("UPDATE ask_cover_links SET value=? WHERE ask_id=? AND actor_id=? AND active=0",
@@ -134,6 +138,9 @@ class AskCover:
             raise Refusal("QUESTION_NOT_WAITING", "The reply could not settle this question")
         result = {"message_id": ask_id, "topic_id": topic_id, "choice": choice,
                   "reply_commit_seq": self._commit_seq(db) + 1}
+        if batch:
+            result["wiki_record"] = batch
+            affected.extend(changes)
         if not stale and ordinal == question.get("closes"):
             root = StackRoots(db, actor).root(reply["message_id"])
             # The choice was offered in the linked dossier. A later join
@@ -151,6 +158,39 @@ class AskCover:
                 affected.append({"kind": "acts", "id": topic_id, "version": version})
                 result.update(self._wiki_dossier_marked_done(db, actor, topic, message, done))
         return result, affected
+
+    def _undo_record_choice(self, db, actor, envelope, result, recorded):
+        """Retract just the unchanged generated answer and reopen its own wait."""
+        ask_id, reply_id = result["message_id"], result["choice"]["reply_id"]
+        ask = self._reacted_message(db, actor, {"message_id": ask_id}, with_revision=True)
+        topic = self._topic(db, actor, ask["topic_id"])
+        reply = self._message_access(db, actor, reply_id)
+        link = db.execute(
+            "SELECT q.value FROM ask_cover_links q JOIN messages m ON m.id=? AND m.reply_to=q.ask_id "
+            "AND m.author_id=q.actor_id AND m.topic_id=q.topic_id AND m.private_to IS NULL "
+            "WHERE q.ask_id=? AND q.actor_id=? AND q.active=0 AND json_extract(q.value,'$.choice.reply_id')=m.id "
+            "AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM message_revisions WHERE message_id=m.id AND revision>1)",
+            (reply_id, ask_id, actor)).fetchone()
+        question = json.loads(link["value"]) if link else {}
+        action = question.get("record_proposal")
+        if (not action or action["fact_id"] != recorded["fact_id"] or topic["archived"]
+                or topic["replaced_by"] is not None or ask["message_revision"] != question["revision"]):
+            raise Refusal("FACT_STATE", "The question or its answer changed. Nothing was undone.")
+        if db.execute("SELECT 1 FROM message_edit_sessions WHERE message_id IN (?,?) AND state='open'",
+                      (ask_id, reply_id)).fetchone():
+            raise Refusal("MESSAGE_HELD", "Finish editing the question or answer before Undo.", recorded=False)
+        # The batch has already restored this exact revision. Other Asks
+        # about the same fact must keep their old revision and refuse.
+        action["fact_revision"] = recorded["fact_revision"] + 1
+        question["record_undone"] = True
+        db.execute("UPDATE ask_cover_links SET value=? WHERE ask_id=? AND actor_id=?",
+                   (_json(question), ask_id, actor))
+        removed, changes = self._record_message_removal(db, actor, reply, envelope["operation_id"], "retracted")
+        if not db.execute("SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
+                          (ask_id, actor)).fetchone()[0]:
+            raise Refusal("FACT_STATE", "Another answer settles this question. Nothing was undone.")
+        return removed, changes
 
     def _command_message_reopen_stale(self, db, actor, envelope):
         if set(envelope["args"]) != {"reply_id"}:
@@ -289,6 +329,11 @@ class AskCover:
     def _set_linked_wait(self, db, actor, ask_id, active, *, by=None, notify_writer=True):
         from .stale_asks import silence_closed
 
+        # Replies, choices, withdrawals, removals and global closure all release
+        # this reader's wait here, even for an Ask without a linked cover.
+        if not active:
+            from . import snoozes
+            snoozes.clear(db, actor, ask_id)
         # actor identifies the person asked. Withdrawal is the asker's act,
         # while the ordinary answer/recovery path belongs to that person.
         row = db.execute('SELECT * FROM ask_cover_links WHERE ask_id=? AND actor_id=?', (ask_id, actor)).fetchone()
@@ -312,6 +357,8 @@ class AskCover:
         before = stored_value(self._act_value(db, root['id'], 'cover', ''))
         value = dict(before, waiting=[w for w in before['waiting'] if not (w.get('ask_id') == ask_id and w.get('actor_id') == actor)])
         if active:
+            # Keep the revision fence on the link, outside the public cover.
+            waiting.pop("record_proposal", None)
             value['waiting'].append(waiting)
         # Only the public question and the person appear here, never a private answer's identity or words.
         return self._write_linked_cover(db, actor if by is None else by, root, before, value, notify_writer=notify_writer)

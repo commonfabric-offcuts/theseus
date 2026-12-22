@@ -5,8 +5,14 @@ every outcome the reader is on, and under the outcome being read its topics.
 The reader may move an outcome, or a folder or topic among its siblings, up or down
 with ⌘↑ and ⌘↓ (docs/interaction.md, "Keys across the panes"). The order
 they make is theirs alone: Core keeps it, so it holds on every device they
-sign in on and survives a reload, and nobody else sees it. Nothing else
-moves a row: a new message changes counts and lights, never the order.
+sign in on and survives a reload, and nobody else sees it. A new message
+changes counts and lights without changing a saved position.
+
+Done always lists the most recent completion first. Keyboard moves and
+insertion lines are unavailable within Done. A topic can still move to
+a different folder or the root. Its saved position applies again when
+it reopens. See [Topic lists](topic-list.md) for paging and tie breaks.
+
 At a level with personal folder ranks, a topic new to the reader appears
 first once and stays in the reader's order until they move it. The default
 draws folders in their shared positions and puts new topics first among
@@ -123,7 +129,8 @@ topic-only projection on every page and share its revision. The outcomes
 order still leaves out outcomes the reader has left. With nothing placed,
 an order has an empty `ids` or `entries` list and revision 0. Rows
 keep their existing default positions. Folders use `position` and
-topics use `list_position`. The page applies what the reader placed.
+topics use `list_position` outside Done. The page applies saved ranks
+to the open and archived lists.
 
 A client reads `order` for its ordered rows and `revision`. The
 outcomes and legacy clients use `ids` strings. The mixed rail matches
@@ -150,7 +157,7 @@ time. Moves made while one is out go together in the next, fenced on the
 revision the one before got. What is saved is everything shown, in its
 order, with what an earlier save placed that this page does not show kept
 after the place it had (`toSave`). A topic moves only within the list that
-holds it (topics, Done, Archived), never into another outcome.
+holds it (open or archived), never into another outcome.
 
 The row moved keeps the focus, and a screen reader hears where it went
 ("Second moved to 3 of 9", or "Second is already first"). ⌘Z right after

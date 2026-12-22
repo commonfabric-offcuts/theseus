@@ -1145,6 +1145,7 @@ export class OpenDossiers {
         page.cursor = cursor;
         page.moving = cursor ? moving : null;
         page.listCount = count;
+        if (page.tag) page.counts = answer.counts;
         if (page.moreRequest === request || cursor === null) page.moreRequest = null;
         // A refill can reopen the scroll range the fold temporarily clamped.
         // Keep the pre-fold anchor unless the reader scrolled or asked for More.
@@ -1827,7 +1828,7 @@ export class OpenDossiers {
     // the list's frame separately from the rows in the inner scrollport.
     const railTop = rail?.scrollTop ?? 0;
     const right = railTop ? holdScroll(rail, `.things-head, .things-sec > summary, .open-dossiers-list, .things-list > li,
-      .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-shelf details > summary`, null, guardScroll) : null;
+      .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-trash-action`, null, guardScroll) : null;
     let ports = [popup, rows, right].filter(Boolean);
     return {
       discardMovedPorts: () => { ports = ports.filter(port => port.stillAtMeasuredTop()); },

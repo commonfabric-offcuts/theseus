@@ -4,13 +4,27 @@ export function followsRailMenuPress(row, event) {
   return selectedMenuPresses.get(row)?.(event) ?? false;
 }
 
+// A link can be styled user-select: none and still contain a selected range.
+// Check the actual boundaries, including partial and multi-range selections.
+function intersectsRow(selection, row) {
+  for (let i = 0; i < selection.rangeCount; ++i) {
+    if (selection.getRangeAt(i).intersectsNode(row)) return true;
+  }
+  return false;
+}
+
 // Shared doors for rail menus. A hold owns only its subsequent synthetic click;
 // moving, scrolling or lifting before the threshold leaves navigation alone.
 export function menuDoor(root, locate, open, {
   doc = root.ownerDocument, clock = globalThis, context = true, keyboard = true, touchHold = true, clearSecondarySelection = false,
+  ignoreOutsideSelection = null, guardSheetRelease = false,
 } = {}) {
   let hold = null, timer = null, suppress = null, secondary = null;
   const cancel = () => { if (timer !== null) clock.clearTimeout(timer); timer = null; hold = null; };
+  const clearSuppression = () => {
+    if (suppress) selectedMenuPresses.delete(suppress);
+    suppress = null;
+  };
   const samePointer = (press, event) => event.pointerId == null || event.pointerId === press.pointerId;
   const followsContext = (row, event) => secondary?.contextMenu && secondary.row === row &&
     samePointer(secondary, event) && event.button === 0 && event.detail > 0 && row.contains(event.target);
@@ -34,12 +48,13 @@ export function menuDoor(root, locate, open, {
     const press = secondary?.row === row && samePointer(secondary, event) ? secondary : null;
     if (press?.opened) { event.preventDefault(); event.stopPropagation(); return; }
     if (press) press.contextMenu = true;
+    // WebKit can replace the Feed selection with the link during this press.
+    // Respect text already selected in the row, even if it has since collapsed.
+    if (press?.rowOnly && !press.clearSelection) return;
     const selection = doc.getSelection?.();
     if (selection?.isCollapsed === false) {
-      // Safari can select a rail name after the secondary press starts.
-      // Preserve a selection the person made before that press.
       if (!press?.clearSelection || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) return;
-      selection.removeAllRanges();
+      if (!press.rowOnly || intersectsRow(selection, row)) selection.removeAllRanges();
     }
     if (suppress === row) { event.preventDefault(); event.stopPropagation(); return; }
     if (press) press.opened = true;
@@ -52,12 +67,16 @@ export function menuDoor(root, locate, open, {
   });
   root.addEventListener('pointerdown', event => {
     cancel();
-    if (suppress) selectedMenuPresses.delete(suppress);
-    suppress = null; secondary = null;
+    clearSuppression();
+    secondary = null;
     if (context && event.pointerType === 'mouse' && (event.button === 2 || event.button === 0 && event.ctrlKey)) {
       const row = locate(event.target);
-      if (row) secondary = { row, pointerId: event.pointerId, x: event.clientX, y: event.clientY,
-        clearSelection: clearSecondarySelection && doc.getSelection?.()?.isCollapsed === true };
+      if (row) {
+        const selection = clearSecondarySelection && doc.getSelection?.();
+        const rowOnly = selection && ignoreOutsideSelection?.(row);
+        const clearSelection = selection?.isCollapsed === true || (rowOnly && !intersectsRow(selection, row));
+        secondary = { row, pointerId: event.pointerId, x: event.clientX, y: event.clientY, rowOnly, clearSelection };
+      }
     }
     if (event.pointerType !== 'touch' || event.isPrimary === false ||
         !(typeof touchHold === 'function' ? touchHold(event) : touchHold)) return;
@@ -75,6 +94,20 @@ export function menuDoor(root, locate, open, {
   });
   root.addEventListener('pointermove', event => { if (hold && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 8) cancel(); });
   root.addEventListener('pointerup', cancel, true);
+  // A sheet can now cover the original finger position. Cancel the held
+  // touch's compatibility click before it can land on a newly shown action
+  // outside the root. Ordinary taps and scrolls have no suppressed row.
+  if (guardSheetRelease) {
+    const finishHold = event => {
+      if (!suppress?.contains(event.target)) return;
+      if (event.type === 'touchend') event.preventDefault();
+      // No compatibility click will follow to clear this guard. The next
+      // activation may come from a keyboard without another pointerdown.
+      clearSuppression();
+    };
+    root.addEventListener('touchend', finishHold, { capture: true, passive: false });
+    root.addEventListener('touchcancel', finishHold, true);
+  }
   for (const kind of ['pointercancel', 'scroll']) root.addEventListener(kind, () => { cancel(); secondary = null; }, true);
   root.addEventListener('mousedown', event => {
     // The compatibility mouse press after a hold must leave focus in the menu.
@@ -86,13 +119,13 @@ export function menuDoor(root, locate, open, {
     if (secondary) selectedMenuPresses.delete(secondary.row);
     secondary = null;
     if (trailing || suppress?.contains(event.target)) {
-      if (suppress) selectedMenuPresses.delete(suppress);
-      event.preventDefault(); event.stopPropagation(); suppress = null;
+      clearSuppression();
+      event.preventDefault(); event.stopPropagation();
     }
   }, true);
   return () => {
     cancel();
-    if (suppress) selectedMenuPresses.delete(suppress);
-    suppress = null; secondary = null;
+    clearSuppression();
+    secondary = null;
   };
 }

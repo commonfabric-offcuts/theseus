@@ -117,11 +117,28 @@ The same rule applies when a live update removes the dossier you are
 reading. You can still choose a kept archive in Dossiers. Undo can return
 you to that choice.
 
-Before a swipe to the Dock, the next dossier is laid out off screen. On
+In One Dossier, swipe to close, hold ⌘ to archive, or hold ⇧⌘ to move the
+dossier to Trash. All three start from the position of the dragged card.
+Trash flies to the lower corner, since its row leaves the Dock. Undo and
+a refused write restore the original dossier unless you chose another.
+
+Before a swipe, the next dossier is laid out off screen. On
 release, a copy leaves from the drag position and follows a fixed path for
 440 ms. The prepared dossier fades in beneath it. If the next dossier is
 still loading, the copy leaves on time and the new dossier fades in when
 available. The Dock, focus and background layout updates wait for landing.
+If a Dock clear is still pending, each following swipe flies immediately.
+These choices save in order. Undo can cancel the latest swipe before its
+write starts. If a write fails, the card finishes its flight and returns
+to the center unless you chose another dossier. Later unsaved swipes
+are cancelled, their dossiers return to the list, and a notice explains
+what happened.
+
+A queued Archive only clears New through the last message observed at
+release. A later reply addressed to you stays New and brings the dossier
+back. If the dossier joins another or its archive status changes while
+waiting, Archive is cancelled. The new parent stays where it was.
+
 Only a confirmed clear changes the queue. Reopening a dossier during that
 wait keeps the reader’s new selection. Reduced motion skips the flight.
 

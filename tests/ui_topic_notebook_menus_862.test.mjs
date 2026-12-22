@@ -371,10 +371,12 @@ test('862 actual rail wiring provides shared Notebook owners and topic arrivals 
   const env={shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},captureImageStar(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
   const pin = { key: 'pin-page', label: 'Pin to top' };
   let inTopic = false;
+  env.forYouDismissals = () => new Map();
   env.picturePinItems = () => [];
   env.pagePinItems = (id, scope) => inTopic && id === 'p' && scope.id === 't' ? [pin] : [];
   appFunction('function readyRails(', '// A notification opens',env,'readyRails')('w');
   const ports=calls[0],choose=()=>{};assert.deepEqual(ports.notebookMenu(f.record,f.row,choose),[f.record,choose]);assert.equal(ports.topicMenuAction,env.runTopicMenuAction);
+  assert.equal(ports.forYouDismissals, env.forYouDismissals);
   assert.equal(ports.picturePinItems, env.picturePinItems);
   inTopic = true;
   assert.deepEqual(ports.notebookMenu(f.record, f.row, choose), [pin, f.record, choose]);
@@ -455,4 +457,19 @@ test('a rail tag retries the same revision and sends a new operation for a later
   await commands.send(handles, request('clear', 1, false));
   await commands.send(handles, request('later-apply', 2, true));
   assert.deepEqual(sent, ['first-apply', 'first-apply', 'clear', 'later-apply']);
+});
+
+test('1510 the fresh Notebook permission wins over an already open Knowledge writer', async () => {
+  const f = notebookPorts(notebookSource()), row = { openResource() {} };
+  const choice = { key: 'delete', label: 'Delete page', act: () => f.calls.push('deleted') };
+  const writer = { pageState: f.source };
+  const page = { writing: writer, menuItems: () => [choice], deleteUI: { offerUndo: w => f.calls.push(w) } };
+  f.setLoaded(page);
+  for (const source of [{ ...f.source, reader_may_delete: false }, { ...f.source, deleted: true }]) {
+    assert.equal(f.rail.items(source, () => {}, null, row).some(item => item.key === 'delete'), false);
+    await assert.rejects(f.rail.act(source, 'delete', choice.label, row, null, f.handles), /changed/);
+  }
+  assert.deepEqual(f.calls, []);
+  await f.rail.act(f.source, 'delete', choice.label, row, null, f.handles);
+  assert.deepEqual(f.calls, ['deleted', writer]);
 });

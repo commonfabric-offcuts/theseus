@@ -699,6 +699,9 @@ export class NotebookSheet {
     const editor = page?.editing;
     // Swipes bypass the input method, so settle any composition before finishing the card.
     if (editor?.history?.composing && target === editor.field) target.blur();
+    // A swipe finishes writing. Only an explicit Cancel or Escape discards it.
+    if (editor?.tools && target === editor.field) { target.blur(); page.finishCard(false); return; }
+    if (page?.textTools && target === page.text) { target.blur(); page.finishText(false); return; }
     if (!page?.handleEscape(target)) this.close();
   }
   close() {

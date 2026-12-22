@@ -58,7 +58,7 @@ try {
       page.on('request', request => {
         if (new URL(request.url()).pathname !== '/api/view') return;
         const read = request.postDataJSON();
-        if (['dossier_archive', 'dossier_topic_tags', 'dossier_tagged'].includes(read?.name) ||
+        if (['dossier_archive', 'dossier_archive_by_tag', 'dossier_topic_tags', 'dossier_tagged'].includes(read?.name) ||
             read?.name === 'topic_messages' && read.args.dossier_id) requests.push(read);
       });
       await page.goto(origin + '/?topic=' + topic);
@@ -75,7 +75,8 @@ try {
       assert.equal(await switches.count(), 6);
       assert.equal(await tagsPanel.locator('details').count(), 0);
       assert.equal(await bar.isHidden(), true);
-      assert.equal(requests.filter(read => read.name !== 'dossier_archive').length, 0);
+      assert.ok(requests.some(read => read.name === 'dossier_topic_tags'));
+      assert.equal(requests.filter(read => read.name !== 'dossier_topic_tags').length, 0);
       const first = switches.first(), second = switches.nth(1);
       await activate(first);
       await bar.waitFor();
@@ -101,6 +102,13 @@ try {
         assert.equal(await rail.getAttribute('aria-multiselectable'), null);
         assert.equal(await first.getAttribute('aria-pressed'), 'true');
         await openSelectionMenu();
+        // A press outside a menu dismisses it and consumes that click.
+        await activate(second);
+        await menu.waitFor({ state: 'hidden' });
+        assert.equal(await dossier.getAttribute('aria-selected'), 'true');
+        assert.equal(await selectedDossiers.count(), 2);
+        assert.equal(await first.getAttribute('aria-pressed'), 'true');
+        assert.equal(await second.getAttribute('aria-pressed'), 'false');
       }
       await activate(second);
       assert.equal(await rail.getAttribute('aria-multiselectable'), null);
@@ -121,7 +129,7 @@ try {
       await page.keyboard.press('Enter');
       await switches.nth(6).waitFor();
       assert.equal(await moreTag.getAttribute('aria-pressed'), 'false');
-      assert.equal(requests.filter(read => read.name === 'dossier_topic_tags').length, 1);
+      assert.equal(requests.filter(read => read.name === 'dossier_topic_tags' && read.args.cursor).length, 1);
       await activate(switches.nth(6));
       assert.equal(await selected.count(), 1);
       assert.equal(await switches.nth(6).getAttribute('aria-pressed'), 'true');
@@ -146,7 +154,7 @@ try {
       await activate(first);
       await activate(clear);
       await bar.waitFor({ state: 'hidden' });
-      const scoped = ['dossier_archive_by_tag', 'topic_open_dossiers_by_tag',
+      const scoped = ['topic_open_dossiers_by_tag',
         'topic_pages_by_tag', 'topic_files_by_tag', 'topic_links_by_tag'];
       const pickedName = await first.locator('.tag-switch-name').textContent();
       const reads = scoped.map(name => page.waitForResponse(response => {
@@ -161,6 +169,24 @@ try {
       await switches.first().waitFor();
       assert.equal(await selected.count(), 0);
       assert.equal(await bar.isHidden(), true);
+      // Seed batch 01 is beyond the first Core page. Its last assignment
+      // disappears while both archive folds are closed.
+      if (label === '390-dark') {
+        const seed = tagsPanel.locator('[data-tag-key="seed batch 01"]');
+        await activate(more);
+        await switches.nth(29).waitFor();
+        await activate(more);
+        await activate(seed);
+        await bar.getByText('1 here', { exact: true }).waitFor();
+        await rail.locator('[data-open-dossier="' + roots[1] + '"]').waitFor();
+        await act('stack.tag', roots[1], { name: 'Seed batch 01', applied: false });
+        await bar.getByText('0 here', { exact: true }).waitFor();
+        assert.equal(await seed.locator('.tag-switch-count').textContent(), '0');
+        assert.equal(await seed.getAttribute('aria-pressed'), 'true');
+        assert.equal(requests.some(row => row.name.startsWith('dossier_archive')), false);
+        await page.screenshot({ path: join(output, label + '-empty-tag.png'), animations: 'disabled' });
+        report.emptyTag = true;
+      }
       assert.deepEqual(errors, []);
       report.cases.push({ label, switches: 6, moreRetainsFocus: true, resetOnReload: true });
       console.log('PASS', label);

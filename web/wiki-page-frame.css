@@ -1095,7 +1095,7 @@
   font-size: 12px;
   line-height: 1.35;
 }
-.wiki-document-size:not(:empty)::after {
+.wiki-document-size:not(:empty):has(+ button:not([hidden]))::after {
   content: " ·";
 }
 .wiki-document-discussions {
@@ -1450,7 +1450,15 @@ summary.wiki-notes-mention-by, .wiki-notes-mention-summary { cursor: pointer; }
   align-items: center;
   gap: .45rem .65rem;
 }
-.wiki-proposal-filters { margin-block: .85rem; }
+.wiki-proposal-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin-block: .85rem;
+}
+.wiki-proposal-scope > .wiki-control:enabled { color: var(--knowledge-accent); }
 .wiki-proposal-filters [aria-pressed=true], .wiki-proposed[aria-current=page] {
   color: var(--knowledge-accent);
   border-color: var(--knowledge-accent);
@@ -1529,6 +1537,20 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
 .wiki-proposal-answer { display: block; color: var(--knowledge-muted); font-size: .85em; }
 
 @media (max-width: 640px) {
+  /* Short refusals can leave the action row midway behind the notice.
+     Reserve its own space for the phone's Undo row. */
+  body:has(.wiki-proposal-queue) .toast-tray:not([data-local]):has(> .wiki-proposal-notice[data-tone=trouble]:only-child) {
+    bottom: calc(.5rem + env(safe-area-inset-bottom));
+  }
+  body:has(.wiki-proposal-queue) .toast-tray:not([data-local]) > .wiki-proposal-notice[data-tone=trouble]:only-child {
+    bottom: 0;
+  }
+  body:has(.toast-tray:not([data-local]) > .wiki-proposal-notice[data-tone=trouble]:only-child) .wiki-proposal-queue .wiki-proposal-actions {
+    /* Keep the reserved space inside the opaque sticky row. */
+    padding-block-end: calc(6rem + env(safe-area-inset-bottom));
+  }
+  .wiki-proposal-queue .wiki-proposal-actions { gap: .35rem; }
+  .wiki-proposal-queue .wiki-proposal-actions button { padding-inline: .35rem; justify-content: center; }
   .wiki-proposal-row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -1798,6 +1820,8 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
+.wiki-timeline-separator { display: none; }
+.wiki-timeline-clock { display: block; white-space: nowrap; }
 [data-timeline-status=question] .wiki-timeline-when { color: var(--knowledge-amber); }
 .wiki-timeline-event { min-inline-size: 0; }
 .topic-knowledge .wiki-timeline-fact {
@@ -1857,6 +1881,7 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
   .wiki-timeline > li { grid-template-columns: var(--timeline-rail) minmax(0, 1fr); }
   .wiki-timeline > li::before { inset-inline-start: calc(.4375rem - .5px); }
   .wiki-timeline-when { grid-column: 2; grid-row: 1; }
+  .wiki-timeline-separator, .wiki-timeline-clock { display: inline; }
   .wiki-timeline-marker { grid-column: 1; grid-row: 1; }
   .wiki-timeline-event { grid-column: 2; grid-row: 2; }
 }
@@ -2437,3 +2462,48 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   .topic-knowledge .wiki-overview-tell { order: 2; margin-block-start: 0; margin-inline-end: auto; }
   .wiki-overview-header::after { content: ''; flex-basis: 100%; block-size: 0; order: 1; }
 }
+
+.topic-knowledge .wiki-add-photo {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  min-block-size: 110px;
+  min-inline-size: 0;
+  border: 1.5px dashed color-mix(in srgb, var(--knowledge-ink) 32%, transparent);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--knowledge-muted);
+  font: 500 .875rem/1.35 system-ui, sans-serif;
+}
+.topic-knowledge .wiki-add-photo:hover {
+  border-color: var(--knowledge-muted);
+  background: color-mix(in srgb, var(--knowledge-ink) 6%, transparent);
+  color: var(--knowledge-ink);
+}
+.wiki-add-photo .wiki-add-plus { font: 400 1.6rem/1 system-ui, sans-serif; }
+.topic-knowledge .wiki-add-file {
+  display: inline-flex;
+  align-items: center;
+  gap: .35em;
+  min-block-size: 44px;
+  padding-inline: 0 .5rem;
+  border: 0;
+  background: transparent;
+  color: var(--knowledge-accent);
+}
+.topic-knowledge .wiki-add-file:hover { text-decoration: underline; }
+.topic-knowledge :is(.wiki-add-photo, .wiki-add-file):focus-visible {
+  outline: 2px solid var(--knowledge-accent);
+  outline-offset: 2px;
+}
+.wiki-attachment-notice:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  color: var(--knowledge-ink);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.topic-knowledge .wiki-attachment-notice button { min-block-size: 44px; }
