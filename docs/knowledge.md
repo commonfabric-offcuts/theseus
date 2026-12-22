@@ -835,8 +835,9 @@ to `wiki.update` with the current topic revision. A Wiki paused before
 the runner supported cadence has a null pause date. Resuming one of
 those Wikis defaults to nightly for Records and weekly for Learns.
 
-When a settings change switches cadence, its committed result records the
-original cadence and plan in `previous_plan`. To undo that change, pass its
+When an edit changes the cadence or schedule, including just the time or
+days, its committed result records the original cadence and plan in
+`previous_plan`. To undo that change, pass its
 operation ID as `restore_cadence_from` to `wiki.update`, without `cadence`,
 `schedule` or `resume_cadence`. Core accepts only the same editor's committed
 change to this Wiki at the current topic revision. Undo keeps the original
