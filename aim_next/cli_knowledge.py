@@ -302,7 +302,6 @@ class KnowledgeVerbs:
         if self.options.wiki_action == "show":
             wiki = self.view("knowledge_wiki", target)["wiki"]
             self.out.plain(f"{wiki['id']} · {wiki['name']} · {wiki['purpose']}")
-            self._show_wiki_schedule(wiki)
             if wiki["approve_first"]:
                 self.out.plain(f"Recording: ask first · Offer with `know propose {wiki['id']} {wiki['topic_id']} …`. "
                                "If proposed, a person records the offer.")
@@ -310,6 +309,7 @@ class KnowledgeVerbs:
             else:
                 self.out.plain("Recording: the keeper records directly")
                 self.out.plain(f"Use `know add {wiki['topic_id']} …` then `fact place FACT …` for sourced facts.")
+            self._show_wiki_schedule(wiki)
             if wiki["keeps"]:
                 self.out.plain(wiki["keeps"])
             return
