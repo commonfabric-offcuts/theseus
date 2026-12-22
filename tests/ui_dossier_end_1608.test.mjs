@@ -147,16 +147,18 @@ test('1608 edits get a new retry budget, demotion cancels timers and restores mi
   assert.equal(f.full(), true);
 });
 
-test('1608 a permanent refusal keeps manual Show all without passive, lighting or reconnect retries', async t => {
-  const f = fixture(t, () => { throw new AttemptError('Denied', 403, { error: { code: 'FORBIDDEN' } }); });
-  await f.tick(0);
-  f.draw(); f.online(); f.visible(true);
-  await f.light();
-  await f.tick(60000);
-  assert.deepEqual(f.reads, [['background', 0]]);
-  assert.doesNotMatch(f.card.text, /Loading|Retry/);
-  assert.equal(f.full(), true);
-});
+for (const [status, code] of [[401, 'PERSON_SESSION_REQUIRED'], [403, 'FORBIDDEN'], [404, 'NOT_FOUND'], [503, 'AUTHORITY_CHANGED']]) {
+  test(`1608 ${code} keeps manual Show all without passive, lighting or reconnect retries`, async t => {
+    const f = fixture(t, () => { throw new AttemptError('Denied', status, { error: { code } }); });
+    await f.tick(0);
+    f.draw(); f.online(); f.visible(true);
+    await f.light();
+    await f.tick(60000);
+    assert.deepEqual(f.reads, [['background', 0]]);
+    assert.doesNotMatch(f.card.text, /Loading|Retry/);
+    assert.equal(f.full(), true);
+  });
+}
 
 test('1608 folding and reopening during a read repaints only the current visible end', async t => {
   let finish;
@@ -195,4 +197,34 @@ test('1608 transient foreground failure does not spend a background attempt or d
   assert.match(f.card.text, /Retry/);
   await f.tick(60000);
   assert.equal(f.reads.length, 5);
+});
+
+for (const [reason, error] of [
+  ['empty gateway response', new AttemptError('Restarting', 502, null)],
+  ['gateway timeout', new AttemptError('Timed out', 504, null)],
+  ['interrupted background deadline', new AttemptError('Interrupted', 0, null,
+    { cause: new DOMException('The request deadline passed.', 'AbortError') })],
+]) {
+  test(`1608 a failed read with no server answer retries in the background on ${reason}`, async t => {
+    const f = fixture(t, n => { if (n === 1) throw error; return source; });
+    await f.tick(0);
+    await f.tick(1999);
+    assert.equal(f.reads.length, 1);
+    await f.tick(1);
+    assert.deepEqual(f.reads, [['background', 0], ['background', 2000]]);
+    assert.equal(f.card.dataset.whole, 'shown');
+    assert.equal(f.card.dataset.endRead, undefined);
+  });
+}
+
+test('1608 cancelling the read itself clears the hint and permits a later read without scheduling a retry', async t => {
+  const f = fixture(t, n => { if (n === 1) throw new DOMException('Cancelled', 'AbortError'); return source; });
+  await f.tick(0);
+  await f.tick(41000);
+  assert.equal(f.reads.length, 1);
+  assert.equal(f.card.dataset.endRead, undefined);
+  assert.doesNotMatch(f.card.text, /Loading|Retry/);
+  f.visible(true); await settle();
+  assert.deepEqual(f.reads, [['background', 0], ['background', 41000]]);
+  assert.equal(f.card.dataset.whole, 'shown');
 });

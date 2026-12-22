@@ -37,9 +37,11 @@ const END_DELAYS = [2000, 8000, 30000];
 
 function transientRead(error) {
   if (isBusy(error)) return true;
-  const attempt = attemptOf(error) ?? error;
-  if (attempt?.details?.error || attempt?.error || attempt?.code || isReadCancellation(attempt) || isReadCancellation(attempt?.cause)) return false;
-  return attempt?.status === 503 || attempt?.status === 0 || attempt instanceof TypeError;
+  // No JSON answer reached us. This includes empty proxy responses during
+  // restart and a transport deadline whose cause is itself an AbortError.
+  // An answered session refusal must still wait for explicit intervention.
+  const attempt = attemptOf(error);
+  return attempt ? attempt.details === null : error instanceof TypeError && !isReadCancellation(error);
 }
 
 function clearEndRead(card, end, { pending = false } = {}) {
@@ -254,7 +256,9 @@ export class CardScroll {
   retryEnd(card, end, error) {
     if (!transientRead(error)) {
       clearEndRead(card, end);
-      end.refused = true;
+      // Cancelling the read itself stops this attempt only. The next
+      // intersection or deliberate light can read the card again.
+      end.refused = !isReadCancellation(error);
       return;
     }
     const retry = end.retry ??= { attempts: 0 };
@@ -387,6 +391,7 @@ export class CardScroll {
     const epoch = this.epochs.get(item.id);
     const readingEnd = this.ends.get(card);
     if (readingEnd && !readingEnd.refused) {
+      card.dataset.endRead ??= 'pending';
       if (automatic && readingEnd.retry) readingEnd.retry.attempts++;
       if (card.dataset.endRead === 'failed') this.endStatus(card, readingEnd, false);
       readingEnd.hint ??= setTimeout(() => {
