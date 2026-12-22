@@ -52,7 +52,7 @@ try {
     const tile = root => shelf.locator('.shelf-dossier[data-id="' + root + '"]');
     const show = async label => {
       const rail = page.locator('#things-open');
-      if (phone && !await shelf.isVisible()) await press(rail);
+      if (phone && await rail.getAttribute('aria-expanded') !== 'true') await press(rail);
       const toggle = shelf.locator('.archive-shelf-head [aria-label="' + label + '"]');
       await toggle.waitFor();
       if (await toggle.getAttribute('aria-expanded') === 'false') await press(toggle);
@@ -91,6 +91,9 @@ try {
         const receipt = await (await answer).json();
         assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
         await replica.waitFor({ state: 'detached' });
+        // The row leaves before refreshed totals remove the empty fold and move its neighbour.
+        await shelf.locator('.archive-shelf-head [aria-label="' + label + '"]:not([hidden])')
+          .waitFor({ state: 'detached' });
         // The rail can group both unaddressed messages into a single Notices row.
         await page.locator('#messages .message-card[data-id="' + root + '"]').waitFor();
         const open = await control({ method: 'agent_view', actor, name: 'topic_open_dossiers', args: { topic_id: topic } });
