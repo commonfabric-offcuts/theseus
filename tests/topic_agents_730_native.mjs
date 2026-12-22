@@ -169,6 +169,7 @@ try {
           assert.match(await card('visitor').textContent(), /In this topic only · not on Release work's team/);
           assert.equal(await card('visitor').getByText('Its queue').count(), 0);
           await card('visitor').getByRole('button', { name: /^\d+ waiting on you here/ }).waitFor();
+          if (await roster.locator('.topic-roster-toggle[aria-expanded=false]').count()) await press(roster.locator('.topic-roster-toggle'));
           const icon = await add.locator('.topic-pin-icon').boundingBox();
           assert.equal(icon.width, phone ? 54 : 64);
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
