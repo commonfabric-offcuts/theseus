@@ -220,8 +220,7 @@ try {
           await folded.waitFor();
           await page.keyboard.press('x');
           await byline.waitFor();
-          await menu(middle);
-          await page.locator('.message-menu-list [data-menu-label="Fold"]').click();
+          await (phone ? byline.tap(press) : byline.click(press));
           await folded.waitFor();
 
           const newLast = await send('New last', first);
