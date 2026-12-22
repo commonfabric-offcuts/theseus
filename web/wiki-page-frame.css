@@ -1798,6 +1798,8 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
+.wiki-timeline-separator { display: none; }
+.wiki-timeline-clock { display: block; white-space: nowrap; }
 [data-timeline-status=question] .wiki-timeline-when { color: var(--knowledge-amber); }
 .wiki-timeline-event { min-inline-size: 0; }
 .topic-knowledge .wiki-timeline-fact {
@@ -1857,6 +1859,7 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
   .wiki-timeline > li { grid-template-columns: var(--timeline-rail) minmax(0, 1fr); }
   .wiki-timeline > li::before { inset-inline-start: calc(.4375rem - .5px); }
   .wiki-timeline-when { grid-column: 2; grid-row: 1; }
+  .wiki-timeline-separator, .wiki-timeline-clock { display: inline; }
   .wiki-timeline-marker { grid-column: 1; grid-row: 1; }
   .wiki-timeline-event { grid-column: 2; grid-row: 2; }
 }

@@ -202,6 +202,41 @@ class WikiAuthoringCLICase(AgentVerbCase):
         self.committed(self.command("knowledge.pin", {"pinned": True}, {"fact_id": later}, {"fact_revision": 1}))
         self.assertEqual(self.read("wiki", "check", wiki)["opening_answer"]["question_id"], later)
 
+    def test_timeline_clock_inputs_and_page_readback(self):
+        wiki = self.make_wiki()
+        page = self.add_page(wiki)
+        source = json.dumps([{"kind": "message", "ref": self.opening["id"]}])
+        fact = self.act("know", "add", "t1", "--subject", "Arrival", "--sources", source, "At the dock")
+        self.act("fact", "place", fact["fact_id"], "--page", page, "--section", "Trip",
+                 "--field", "Event", "--expected", "1", "--date", "2027-06-11T15:30")
+        self.act("task", "add", page, "--section", "Trip", "--subject", "Check in",
+                 "--sources", source, "--date", "2027-06-11T00:00", "Check in at the desk")
+        offer = self.act("know", "propose", wiki, "t1", "--message", self.opening["id"],
+                         "--subject", "Boarding", "--words", "Board at the pier", "--why", "Trip plan",
+                         "--page", page, "--section", "Trip", "--field", "Event", "--date", "2027-06-11T08:10")
+        self.committed(self.command("knowledge.record_proposed", {
+            "facts": [{"fact_id": offer["fact_id"], "fact_revision": offer["fact_revision"]}],
+        }, {"wiki_id": wiki}))
+        self.checked("page", "view", page, "--section", "Trip", "--kind", "timeline")
+        rows = self.read("page", "view", page, "--section", "Trip", "--wiki", wiki)["items"]
+        self.assertEqual([row["date_ms"] for row in rows], [1812672000000, 1812701400000, 1812727800000])
+        code, text, error = self.run_cli("page", "show", page)
+        self.assertEqual(code, 0, error)
+        for when in ("2027-06-11", "2027-06-11 08:10", "2027-06-11 15:30"):
+            self.assertIn(f"Trip · {when} ·", text)
+
+    def test_wiki_date_rejects_zones_seconds_and_invalid_calendar_or_clock(self):
+        for when in ("2027-06-11T08:10Z", "2027-06-11T08:10+02:00", "2027-06-11T08:10-08:00",
+                     "2027-06-11T08:10:00", "2027-06-11T24:00", "2027-06-11T25:00", "2027-06-11T08:60",
+                     "2027-06-11T8:10", "2027-06-11 08:10", "2027-02-29T08:10", "1969-12-31T23:59"):
+            with self.subTest(when=when):
+                code, text, error = self.run_cli("task", "add", "page", "--section", "Trip",
+                                                 "--subject", "Check in", "--date", when, "At the desk")
+                self.assertEqual(code, 2)
+                self.assertIn("YYYY-MM-DDTHH:MM", text + error)
+                self.assertNotIn(when, text + error)
+        self.assertEqual(self.saved(), [])
+
     def test_non_chart_authoring_preserves_dates_and_from_names(self):
         wiki = self.make_wiki()
         page = self.add_page(wiki)

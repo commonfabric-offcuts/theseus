@@ -2,6 +2,7 @@ import { wikiFactControl, wikiFactParts } from './wiki-fact-words.mjs';
 import { PressHold } from './press-hold.mjs';
 
 const dates = {
+  clock: new Intl.DateTimeFormat(undefined, { timeStyle: 'short', timeZone: 'UTC' }),
   day: new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }),
   month: new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' }),
   year: new Intl.DateTimeFormat(undefined, { year: 'numeric', timeZone: 'UTC' }),
@@ -20,7 +21,19 @@ function timeOf(doc, item) {
     time.textContent = 'Date unavailable';
     return time;
   }
-  const iso = timestamp.toISOString().split('T')[0];
+  const instant = timestamp.toISOString();
+  if (item.date_precision === 'minute') {
+    time.dateTime = instant.slice(0, -8);
+    const separator = doc.createElement('span');
+    separator.className = 'wiki-timeline-separator';
+    separator.textContent = ' · ';
+    const clock = doc.createElement('span');
+    clock.className = 'wiki-timeline-clock';
+    clock.textContent = dates.clock.format(timestamp);
+    time.append(dates.day.format(timestamp), separator, clock);
+    return time;
+  }
+  const iso = instant.split('T')[0];
   const precision = item.date_precision === 'month' || item.date_precision === 'year' ? item.date_precision : 'day';
   time.dateTime = precision === 'day' ? iso : iso.slice(0, precision === 'month' ? -3 : -6);
   time.textContent = dates[precision].format(timestamp);

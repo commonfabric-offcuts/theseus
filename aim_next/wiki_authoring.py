@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import re
 from argparse import ArgumentTypeError
-from datetime import date
+from datetime import date, datetime
 
 
 EPOCH = date(1970, 1, 1)
@@ -95,6 +96,9 @@ and its source with page show PAGE before saying it was recorded.
    labels such as Status, Cost, or Opens. Keep the person's categories,
    such as have, sold, and want. Attribute estimates with --unchecked
    "Owner's estimate" and use --date YYYY-MM-DD only for a known date.
+   For a known time, use --date YYYY-MM-DDTHH:MM on fact place, task add
+   or know propose. Give the 24-hour clock time at the place without seconds
+   or a zone. Midnight reads back as the day alone.
 4. Put work on the page for the thing it belongs to, in a section such
    as Someday.
    task add PAGE --section Someday --subject SUBJECT --sources JSON WORDS
@@ -145,13 +149,17 @@ with your reply, add --subject wiki:WIKI to aim-next reply."""
 
 
 def iso_day(value):
-    try:
-        day = date.fromisoformat(value)
-        if day.isoformat() == value and day >= EPOCH:
-            return (day - EPOCH).days * DAY_MS
-    except ValueError:
-        pass
-    raise ArgumentTypeError("Use a calendar date in YYYY-MM-DD format on or after 1970-01-01")
+    # UTC calendar fields carry the event's wall clock, independent of the host zone.
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2})?", value):
+        try:
+            when = datetime.fromisoformat(value)
+        except ValueError:
+            pass
+        else:
+            if when.date() >= EPOCH:
+                return (when.date() - EPOCH).days * DAY_MS + (when.hour * 60 + when.minute) * 60_000
+    raise ArgumentTypeError("Use --date YYYY-MM-DD or YYYY-MM-DDTHH:MM on or after 1970-01-01 "
+                            "with a 24-hour clock and no seconds, time zone or offset.")
 
 
 def shown_day(value):
@@ -159,4 +167,11 @@ def shown_day(value):
         return "Undated"
     ordinal = EPOCH.toordinal() + value // DAY_MS
     # Raw Core writes can contain dates beyond the range of a calendar day.
-    return date.fromordinal(ordinal).isoformat() if ordinal <= date.max.toordinal() else f"{value} ms since epoch"
+    if ordinal > date.max.toordinal():
+        return f"{value} ms since epoch"
+    day = date.fromordinal(ordinal).isoformat()
+    clock = value % DAY_MS
+    if not clock:
+        return day
+    hour, minute = divmod(clock // 60_000, 60)
+    return f"{day} {hour:02d}:{minute:02d}"
