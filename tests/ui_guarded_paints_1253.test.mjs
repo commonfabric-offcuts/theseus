@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { HealthLight, CHECKING_WORDS, UNREAD_WORDS, LIT_WORDS } from '../web/health-light.mjs';
-import { OutlineRail } from '../web/outline-rail.mjs';
+import { OutlineRail, asksIn } from '../web/outline-rail.mjs';
 import { validWaitCounts, waitTotal, waitWords } from '../web/dossier-waits.mjs';
 import { renderer799 } from './fixtures/renderer799.mjs';
 const app=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
@@ -34,11 +34,13 @@ function rail(){
  const controls={handles:{route:{kind:'topic'}},doc,list:r.list,outcomes:new Map([[item.id,row]]),pages:{items:[item],started:true,next:null},filter:null,shownItems:()=>[item],outcome:()=>row,isOpen:()=>flags.open,phoneQuestionControl(){},nameTarget:()=>({kind:'workspace',id:item.id}),newCount:node(),waitingCount:node(),onlyNew:node(),onlyWaiting:node(),host:node(),empty:node(),message:node(),retry:node(),more:node(),paintHeader(){},paintWaitingCount(){},dossiers:{sync(){}},notebookStars:{sync(){}},imageStars:{sync(){}},publishTopics(){},dimming:{paintRows(){}},scheduleSnapshot:OutlineRail.prototype.scheduleSnapshot};
  controls.restoreSnapshotScroll=OutlineRail.prototype.restoreSnapshotScroll;
  row.unfollowedMark=node();
+ // Let the first paint populate its own cache, including labels for the creation buttons.
+ row.newTopic=node(); row.newFolder=node();
  controls.paintStandIn=OutlineRail.prototype.paintStandIn;
  controls.followedItems=OutlineRail.prototype.followedItems;
- const ports={validWaitCounts,waitTotal,waitWords,arrangeItems:x=>x,book:{ids:()=>[]},scopeOf:()=>null,shownUnder:()=>true,outcomeColors:{forDisplay:()=>null},count:n=>n??0,waitingIn:()=>0,rowCount:()=>0,routeHref:()=>'',arrange(){},totals:()=>({fresh:0,waiting:0})};
+ const ports={validWaitCounts,waitTotal,waitWords,arrangeItems:x=>x,book:{ids:()=>[]},scopeOf:()=>null,shownUnder:()=>true,outcomeColors:{forDisplay:()=>null},count:n=>n??0,waitingIn:()=>0,asksIn,routeHref:()=>'',arrange(){},totals:()=>({fresh:0,waiting:0})};
  const paint=new Function(...Object.keys(ports),outlineCode+';return paint;')(...Object.values(ports));
- const run=()=>{row.said=JSON.stringify([item.title,item.title_truncated,0,item.light,flags.open,true]);return paint.call(controls);};return {row,topics,flags,controls,run};
+ const run=()=>paint.call(controls);return {row,topics,flags,controls,run};
 }
 test('1253 actual outline owner preserves topics hidden without repeated identical assignments',()=>{
  const f=rail();f.run();f.topics.reset();for(let i=0;i<100;i++)f.run();assert.deepEqual(f.topics.writes,[]);f.flags.open=false;f.run();assert.equal(f.topics.hidden,true);assert.deepEqual(f.topics.writes,[['hidden',true]]);f.topics.reset();for(let i=0;i<50;i++)f.run();assert.deepEqual(f.topics.writes,[]);
