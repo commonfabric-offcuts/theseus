@@ -518,6 +518,17 @@ class WikiRecords:
         db.execute("UPDATE knowledge_wikis SET last_run_ms=? WHERE id=?", (last_run_ms, wiki['id']))
         receipt = self._wiki_keeper_tell(db, wiki['id'], actor)
         wiki_cadence.completed(db, wiki, receipt, last_run_ms)
+        if wiki['mode'] == 'learns' and wiki['last_run_ms'] is None and self._closed(db, topic['workspace_id']) is None:
+            home = self._research_home(db, wiki)
+            if home is not None:
+                owner = self._cover_owner(db, topic['id'])
+                try:
+                    scope = self._pin_topic(db, owner, topic['id'])
+                    self._add_pin(db, owner, scope, {'kind': 'wiki_page', 'id': home, 'pinned_ms': last_run_ms},
+                                  first=True)
+                except Refusal:
+                    # A private pin is optional. Never retry it on a later run, even after an unpin.
+                    pass
         version, affected = self._wiki_changed(db, topic, wiki['id'])
         return {'wiki_id': wiki['id'], 'last_run_ms': last_run_ms, 'topic_revision': version}, affected
 

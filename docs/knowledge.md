@@ -741,6 +741,14 @@ uses this view. `aim-next wiki ran WIKI` records the current server time
 through `wiki.ran` only when written by that Wiki's keeper or the effective
 research agent of a Learns Wiki.
 
+When a Learns Wiki finishes its first run (`last_run_ms` was null), Core
+looks for a current Home page at position zero in the Wiki. It adds that
+page to the top of the outcome owner’s pins in the Wiki’s topic if the
+owner is a person who can read the topic and page and the outcome is open.
+The pin uses the run time. An existing pin keeps its
+place and time. A missing Home, a full list or a refused pin leaves the run
+intact. Later runs never add the pin, even after the owner unpins it.
+
 `wiki.archive` takes `{wiki_id}` and `expected.topic_revision` from the
 Wiki read. `wiki.restore` takes `{wiki_id, operation_id}` and
 `expected.topic_revision` from the same actor's committed Archive receipt.
