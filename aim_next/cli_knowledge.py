@@ -186,6 +186,7 @@ def register(verb):
     place.add_argument("--page", dest="page_id", required=True)
     place.add_argument("--field", required=True)
     place.add_argument("--section", required=True)
+    place.add_argument("--replace", action="store_true")
     value = place.add_mutually_exclusive_group()
     value.add_argument("--value")
     value.add_argument("--clear-value", action="store_true")
@@ -763,6 +764,8 @@ class KnowledgeVerbs:
     def do_fact(self):
         options = self.options
         args = {"page_id": options.page_id, "field": options.field, "section": options.section}
+        if options.replace:
+            args["replace"] = True
         if options.cardinality is not None:
             args["cardinality"] = options.cardinality
         if options.value is not None or options.clear_value:
@@ -773,6 +776,8 @@ class KnowledgeVerbs:
                               {"fact_revision": options.expected}, operation=self.operation_of())
         self.out.plain("%s %s revision %d" % ("Placed" if result["changed"] else "Already placed",
                                               result["fact_id"], result["fact_revision"]))
+        for old in result.get("displaced", ()):
+            self.out.plain(f"Replaced {old['subject']}: {old['words']}")
 
     def do_task(self):
         options = self.options

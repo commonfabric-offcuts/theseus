@@ -407,6 +407,13 @@ one-value field. `--value VALUE` supplies its short display value, and
 `--clear-value` clears it. `--date YYYY-MM-DD` records a calendar date in UTC.
 `know propose` accepts the same date flag or `--date-ms`.
 
+If `fact place` reports `FIELD_OCCUPIED`, the field holds a different
+subject's value. To keep both, save a table with `--rows records` on the
+section and retry with the same fact. Use `fact place --replace` only
+when the new fact should supersede the old one. A same-subject update
+needs no flag. In either case the receipt prints `Replaced SUBJECT: WORDS`
+for each superseded fact.
+
 `page view PAGE --section SECTION` reads the saved view setting. Use
 `--kind timeline|table|checklist|chart` to set it and read it back, with
 `--expected REVISION` when changing an existing setting. A Chart takes

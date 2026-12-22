@@ -438,7 +438,7 @@ sources, author and original topic when placed or moved.
 | `knowledge.page_description_set` | `{wiki_id, page_id}` | `words` and `fact_id` (null before the first line). Requires `expected.fact_revision`, or 0 when there is no current line. |
 | `knowledge.page_link` | `{page_id}` | `linked` (boolean) and `facts`, 1–25 distinct `{fact_id, fact_revision}` selections |
 | `knowledge.page_link_undo` | `{page_id, operation_id}` | None. The operation must be the reader's committed link batch. |
-| `knowledge.place` | `{fact_id}` | `page_id`, `field`, `section`, optional `cardinality` and `value` |
+| `knowledge.place` | `{fact_id}` | `page_id`, `field`, `section`, optional `cardinality`, `value`, `date_ms` and boolean `replace` |
 | `knowledge.field_add` | `{page_id}` | `field`, `section`, `subject`, `words`, `sources` |
 
 `knowledge.field_add` creates a fact already placed in the named page and
@@ -482,10 +482,18 @@ keys. The first placement in a field defines it as `one` or `many`
 cardinality. Omit `value` to keep the fact's existing short value, or pass
 null to clear it. The original sentence stays in `words`.
 
-A `one` field keeps one current value per page across sections. Placing a
-different value there supersedes the former value and points it to the placed
-fact. Open questions can share the field and stay open during value
-placement. A `many` field keeps each current value. Both changes and their search
+A `one` field normally keeps one current value per page across sections.
+Save a records table first to give each record subject its own slot in that
+section. A new fact for the same subject in the same slot supersedes the
+old fact. Subject keys ignore case and collapse whitespace. If the slot
+holds a different subject, `knowledge.place` returns `FIELD_OCCUPIED` and
+leaves both facts intact unless the caller sets `replace: true`. When
+placement supersedes a fact, the result includes `displaced`, a list of
+`{fact_id, subject, words}` for the previous facts. The old fact points to
+its replacement. Recording an accepted proposal remains an explicit choice.
+
+Open questions can share the field and stay open during value placement.
+A `many` field keeps each current value. Both changes and their search
 projections and fact history commit together. Placement writes a `placed`
 act with the before and after page, field, section and value. A repeat with
 the same placement and current revision changes nothing.
