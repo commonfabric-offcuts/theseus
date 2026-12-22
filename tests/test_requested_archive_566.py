@@ -94,7 +94,10 @@ class RequestedArchive(StackCase):
                 "position": position["stack_position"], "page": self.shelf("owner")[root]}
         for name, row in rows.items():
             with self.subTest(projection=name, by=by, done=done):
-                self.assertEqual(row.get("aside_done"), {"manual": True, "operation_id": done} if done else None)
+                if done is None:
+                    self.assertNotIn("aside_done", row)
+                else:
+                    self.assertEqual(row["aside_done"], {"manual": True, "operation_id": done})
                 if by:
                     self.assertEqual(row["archived_by"], by)
                 else:
