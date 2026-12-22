@@ -262,13 +262,13 @@ function currentRow(retained, current) {
     }
     delete row.wait_counts_at;
   } else if (validWaitCounts(current.wait_counts) && current.needs_you == null) {
-    // Attention omits Core's combined total. Change only the wait portion
-    // until the list refreshes, keeping named unread messages counted once.
+    // Attention omits Core's combined total. Subtract the old waits to
+    // isolate named messages that were not also Asks, then add live waits.
     const previous = waitTotal(retained.wait_counts), waiting = waitTotal(current.wait_counts);
     if (waiting !== previous || !validWaitCounts(retained.wait_counts)) {
       const named = row.addressed ?? 0;
       const separate = Math.min(named, Math.max(0, needsYou(retained) - previous));
-      row.needs_you = Math.max(named, separate + waiting);
+      row.needs_you = separate + waiting;
     }
   }
   return row;

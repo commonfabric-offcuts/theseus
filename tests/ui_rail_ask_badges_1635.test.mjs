@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+import { retainWaitingRoots, waitTotal, visibleWaitTotal } from '../web/dossier-waits.mjs';
 import { TopicPages, hasReaderWait } from '../web/topic-navigation.mjs';
 import { OutlineRail } from '../web/outline-rail.mjs';
 import { foldFixture } from './fixtures/rail_topic_fold_1161.mjs';
@@ -83,4 +86,40 @@ for (const folder of [null, 'plan']) test('1635 live ' + (folder ?? 'root') + ' 
   assert.equal(link.href, '?topic=t');
   assert.equal(f.rail.question('t', true), null);
   assert.deepEqual(f.reads, []);
+});
+
+test('1635 settling one or all unread Asks drops only their contribution to the gold badge', () => {
+  for (const [asks, unreadAsks, tells, remaining] of [[1, 1, 0, 0], [2, 2, 0, 1], [1, 1, 1, 0], [1, 0, 1, 0], [2, 1, 0, 1]]) {
+    const pages = new TopicPages('i', 'w', { ...topic, wait_counts_at: 10 });
+    const addressed = unreadAsks + tells;
+    pages.accept(page({ ...topic, wait_counts: counts(asks), unread: addressed, addressed, needs_you: asks + tells }));
+    pages.current = { ...topic, wait_counts_at: 11, wait_counts: counts(remaining) };
+    assert.equal(pages.items[0].needs_you, remaining + tells, JSON.stringify({ asks, unreadAsks, tells, remaining }));
+  }
+});
+
+test('1635 a first zero attention result repaints a retained Ask before the list returns', async () => {
+  const source = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('function paintAgentAttention('), source.indexOf('function refreshPendingWaitRoots('));
+  const enrich = source.slice(source.indexOf('function topicWithWaitCounts('), source.indexOf('function forYouDismissals('));
+  const paging = {}, pages = new TopicPages('i', 'w', topic);
+  pages.accept(page({ ...topic, ...waiting, unread: 1, addressed: 1, needs_you: 1 }));
+  const paints = [];
+  const outline = {
+    handles: { route: { kind: 'topic' }, currentTopic: () => api.topicWithWaitCounts(topic) },
+    currentTopicIn: OutlineRail.prototype.currentTopicIn, updateCurrentRows: OutlineRail.prototype.updateCurrentRows,
+    outcomes: new Map([['w', { id: 'w', folders: { rows: new Map() }, rail: {
+      updateCurrent(current) { pages.current = current; paints.push(pages.items[0].needs_you); },
+    } }]]),
+  };
+  const api = runInNewContext(enrich + body + '\n({ paintAgentAttention, topicWithWaitCounts })', {
+    topic, views: { dossierPaging: paging }, shell: { outline }, retainWaitingRoots, waitTotal, visibleWaitTotal,
+    forYouDismissals: () => new Map(), hasLocalWaitCountFeedback: () => false, document: {},
+    topicTeamNames: new Map(), desktopTopicBar: null, refreshPendingWaitRoots() {},
+  });
+  assert.equal(pages.items[0].needs_you, 1);
+  const result = { unread_by_author: {}, waiting_by_author: {}, wait_counts: counts(0), waiting_roots: [] };
+  api.paintAgentAttention(result, paging, 5, false);
+  api.paintAgentAttention(result, paging, 6, false);
+  assert.deepEqual(paints, [0], 'first zero clears the stale row and an unchanged response avoids a second paint');
 });

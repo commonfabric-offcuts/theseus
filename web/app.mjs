@@ -8861,7 +8861,8 @@ function paintAgentAttention(counts, paging, commit, repaintWaits = true) {
     }
   }
   if (topic && (headingChanged || countChanged || answerAdvanced || (waitsChanged && desktopTopicBar?.active))) paintHeader(topic);
-  if (topic && (headingChanged || waitsChanged)) {
+  // The first result can be zero even while the retained list still has an Ask.
+  if (topic && (!previous || headingChanged || waitsChanged)) {
     if (shell.outline) shell.outline.updateCurrentRows();
     else topicRail?.updateCurrent(topicWithWaitCounts(topic));
   }
