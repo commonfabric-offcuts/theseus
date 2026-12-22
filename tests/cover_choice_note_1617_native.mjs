@@ -93,18 +93,28 @@ async function scene(width) {
     sample.served=await verifyPencilBuild(page,build);
     const center = page.locator('#messages [data-center-dossier]:visible');
     const rail=id=>page.locator('button[data-open-dossier="'+id+'"]:visible').first();
-    const saved = (id, body) => page.waitForFunction(({ id, body }) => new Promise(resolve => {
-      const opening = indexedDB.open('aim-next-pending', 2);
-      opening.onsuccess = () => {
-        const db = opening.result, rows = db.transaction('editors').objectStore('editors').getAll();
-        rows.onsuccess = () => {
-          resolve(rows.result.some(row => row.active === 1 && row.snapshot?.context.sourceRef.kind === 'cover' &&
-            row.snapshot.context.sourceRef.id === id && row.snapshot.draft.body === body &&
-            (body || !row.snapshot.draft.attachments.length)));
-          db.close();
-        };
-      };
-    }), {id,body});
+    // waitForFunction treats a pending Promise as truthy. Check the
+    // resolved IndexedDB result on every attempt, including after a send.
+    const saved = async (id, body) => {
+      const deadline = Date.now() + 12000;
+      do {
+        const found = await page.evaluate(({ id, body }) => new Promise((resolve, reject) => {
+          const opening = indexedDB.open('aim-next-pending', 2);
+          opening.onerror = () => reject(opening.error);
+          opening.onsuccess = () => {
+            const db = opening.result, rows = db.transaction('editors').objectStore('editors').getAll();
+            rows.onerror = () => reject(rows.error);
+            rows.onsuccess = () => resolve(rows.result.some(row => row.active === 1 &&
+              row.snapshot?.context.sourceRef.kind === 'cover' && row.snapshot.context.sourceRef.id === id &&
+              row.snapshot.draft.body === body && (body || !row.snapshot.draft.attachments.length)));
+            db.close();
+          };
+        }), { id, body });
+        if (found) return;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      } while (Date.now() < deadline);
+      assert.fail('Cover journal did not reach the expected state for ' + id);
+    };
     const cue = 'Your note goes with the option you pick.';
     sample.actions = [];
     for (const {root,ask,kind} of asks) {
