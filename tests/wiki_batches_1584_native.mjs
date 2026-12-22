@@ -130,6 +130,7 @@ async function exercise(width, look) {
       await reverse('Recorded 20 facts', 20, 1);
     }
     assert.equal((await add(19, 11)).count, 11);
+    await rail.getByRole('button', { name: phone ? /^Contents.*32 proposed$/ : /Proposed · 32$/ }).waitFor();
     await press(button('All'));
     await rows(25);
     await button('More proposals').waitFor();
@@ -152,6 +153,7 @@ async function exercise(width, look) {
       assert.ok(reads.some(read => read.tonight === false && read.cursor && !read.set_aside));
       checkBatches([25, 7]);
       await undo('Recorded 32 facts').waitFor();
+      assert.equal(await page.locator('.wiki-proposal-notice').filter({ hasText: 'Returned' }).count(), 0);
       await capture('recorded-' + mode);
       await reverse('Recorded 32 facts', 25, 2);
       await button('More proposals').waitFor();
@@ -170,6 +172,7 @@ async function exercise(width, look) {
     await queue.getByText(refusal, { exact: true }).waitFor();
     assert.equal(batch, 2);
     await undo(refusal).waitFor();
+    assert.equal(await page.locator('.wiki-proposal-notice').filter({ hasText: 'Returned' }).count(), 0);
     await capture('refusal');
     await reverse(refusal, 25, 1);
     await press(button('More proposals'));

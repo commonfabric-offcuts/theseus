@@ -159,6 +159,7 @@ export class WikiProposed {
     if (tonight === this.tonight || this.collecting || this.pendingActions.has(this.pendingKey)) return;
     this.feedback = '';
     this.selectable.clear();
+    this.proposed.requestedPages = 1;
     this.proposed.cursor = null;
     this.proposed.count = null;
     this.tonight = tonight;
@@ -201,11 +202,12 @@ export class WikiProposed {
     const requested = more ? queue.cursor : null;
     // A held More press can reach us during a refresh. Keep its requested depth
     // and replay from the first page so a replaced proposal cannot leave a gap.
-    const cursor = this.table && (queue.loading || queue.error) ? null : requested;
+    const retainPages = this.table || (!setAside && this.selectable);
+    const cursor = retainPages && (queue.loading || queue.error) ? null : requested;
     let pages = cursor ? queue.loadedPages + 1 : 1;
-    if (this.table && requested) queue.requestedPages = Math.max(queue.requestedPages, queue.loadedPages + 1);
+    if (retainPages && requested) queue.requestedPages = Math.max(queue.requestedPages, queue.loadedPages + 1);
     queue.loading = true;
-    if (this.table) queue.loadingMore ||= more;
+    if (retainPages) queue.loadingMore ||= more;
     queue.error = null;
     if (!this.pressing()) this.updateControls();
     let answer, failure, focusedGroup;
@@ -223,10 +225,7 @@ export class WikiProposed {
           focusedGroup = exact.groups[0];
         }
       }
-      // A refresh must not quietly drop ticks from a manually loaded later page.
-      const depth = this.table ? queue.requestedPages : !setAside && this.selectable && this.selected.size
-        ? queue.loadedPages : 1;
-      while (!cursor && pages < depth && answer.next_cursor) {
+      while (retainPages && !cursor && pages < queue.requestedPages && answer.next_cursor) {
         answer = await this.readPage(answer.next_cursor, setAside, controller.signal, current);
         if (!current()) return;
         groups.push(...answer.groups);
@@ -515,7 +514,7 @@ export class WikiProposed {
     // With nothing to tick, the bar would only cover the page on a phone.
     if (!this.offerPage) this.actionBar.hidden = this.proposed.count === 0 && !locked;
     this.more.hidden = !this.proposed.cursor;
-    this.more.disabled = this.proposed.loading || Boolean(this.collecting);
+    this.more.disabled = this.offerPage ? this.proposed.loading : locked || this.proposed.loadingMore;
     this.moreAside.hidden = !this.aside.cursor;
     this.moreAside.disabled = this.aside.loading;
     this.retryRead.hidden = !this.proposed.error;
@@ -609,6 +608,7 @@ export class WikiProposed {
     if (attempt.observer !== this || this.pendingActions.get(this.pendingKey) !== attempt) return;
     if (attempt.terminal) {
       this.pendingActions.delete(this.pendingKey);
+      if (this.selectable && attempt.completed) this.proposed.requestedPages = 1;
       this.selected.clear();
       if (attempt.terminal.status === 'rejected') {
         const error = attempt.terminal.error;
@@ -665,9 +665,14 @@ export class WikiProposed {
   }
 
   notice(words, undo, label = 'Undo', title, tone) {
-    showDossierUndo(this.doc, words, undo, title, label, {
+    // Retire only this queue’s earlier return confirmation. Stacked confirmations
+    // can cover More proposals on touch screens. Keep any live Undo or Retry.
+    this.dismissReturn?.();
+    this.dismissReturn = null;
+    const dismiss = showDossierUndo(this.doc, words, undo, title, label, {
       ...(this.offerPage || this.table ? { duration: 6000 } : {}),
       tone, onNotice: notice => notice.classList.add('wiki-proposal-notice'),
     });
+    if (this.selectable && !undo && tone === 'done') this.dismissReturn = dismiss;
   }
 }

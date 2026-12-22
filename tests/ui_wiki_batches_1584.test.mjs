@@ -130,3 +130,25 @@ test('a second press and navigation during pagination cannot start any writes', 
   await pending;
   assert.equal(sent.length, 0);
 });
+
+test('freshness overlapping More preserves both pages before and after Select all', async () => {
+  const { queue } = setup();
+  queue.selectable = new Map();
+  const state = queue.proposed = { cursor: 'tail', loadedPages: 1, requestedPages: 1, groups: new Map() };
+  queue.countChanged = () => {};
+  queue.paint = () => {};
+  const held = Promise.withResolvers();
+  const page = cursor => ({ count: 32, next_cursor: cursor ? null : 'tail',
+    groups: [{ dossier_id: 'd', facts: cursor ? facts(7, 25) : facts(25) }] });
+  queue.readPage = () => held.promise;
+  const more = queue.load(state, false, true);
+  queue.readPage = async cursor => page(cursor);
+  await queue.load(state);
+  held.resolve(page('tail'));
+  await more;
+  assert.equal(queue.selectable.size, 32);
+  queue.toggleSelection();
+  await queue.load(state);
+  assert.equal(queue.selected.size, 32);
+  assert.equal(state.cursor, null);
+});
