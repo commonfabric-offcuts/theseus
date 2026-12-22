@@ -328,7 +328,9 @@ unavailable and the post is refused.
 The `search` view accepts `{query, post_destinations: true, current_topic_id?, limit?}`.
 It returns `destinations` with `{kind, topicId, workspaceId, outcome, topic}` and
 a `partial` flag. The picker matches titles from the first letter, without
-searching message bodies. The current topic leads. Active topics and
+searching message bodies. The picker skips unfollowed outcomes except for
+the current topic, which still leads when its title matches and you can post there.
+Active topics and
 Conversations come before Build and done topics. Within each group a word
 start beats a match inside a word, then recent activity wins. An outcome
 match names its Conversation. The pencil keeps the chosen reference in its
