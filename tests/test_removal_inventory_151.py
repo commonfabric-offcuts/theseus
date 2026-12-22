@@ -36,7 +36,7 @@ class BoundaryCase(fixtures.ReaderCase):
             ('cover_review', {'topic_id': 't1'}),
             ('marks', {'topic_id': 't1'}), ('workspace_topics', {'workspace_id': 'w1'}),
             ('workspace', {'workspace_id': 'w1'}), ('workspace_counts', {'workspace_ids': ['w1']}), ('workspace_members', {'workspace_id': 'w1'}),
-            ('actors', {}), ('people', {}), ('reactions', {'message_id': message}),
+            ('actors', {}), ('reactions', {'message_id': message}),
             ('source_topics', {'message_id': message}),
             ('stack_positions', {'topic_id': 't1', 'message_ids': [message]}), ('message_acts', {'topic_id': 't1'}),
             ('dossier_cover', {'message_id': message}), ('stack_namer', {'message_id': message})]
@@ -46,6 +46,25 @@ class BoundaryCase(fixtures.ReaderCase):
                 self.assertNotIn('error', answer, answer)
                 self.assertNotIn('Removal fixture exact words', json.dumps(answer))
                 self.assertEqual(self.sql('SELECT * FROM message_first_exposures WHERE message_id=?', (message,)), [])
+
+    def test_people_counts_pending_writing_without_exposing_it(self):
+        # Other routes may hand over the words. Exercise this one on its own
+        # and prove a real content read crosses the boundary afterwards.
+        def count():
+            answer = self.store.view('agent-a', 'people', {})
+            self.assertNotIn('error', answer, answer)
+            self.assertNotIn('Removal fixture exact words', json.dumps(answer))
+            return next(item['new'] for item in answer['items'] if item['id'] == 'owner')
+
+        before = count()
+        message = self.post()
+        seen = 'SELECT by FROM message_first_exposures WHERE message_id=?'
+        self.assertEqual(self.sql(seen, (message,)), [])
+        for _ in range(2):
+            self.assertEqual(count(), before + 1)
+            self.assertEqual(self.sql(seen, (message,)), [])
+        self.assertIn('Removal fixture exact words', json.dumps(self.source_view(message, actor='agent-a')))
+        self.assertEqual(self.sql(seen, (message,)), [('agent-a',)])
 
     def test_complete_registry_has_one_projection_dispatch_and_two_reviewed_special_cases(self):
         groups = [CONTENT_VIEWS, REFERENCE_OR_PRIVATE_VIEWS, METADATA_VIEWS, {'capabilities', 'operation'}]
