@@ -97,6 +97,25 @@ async function scene(width, look) {
   page.on('pageerror', error => sample.errors.push(error.message));
   const press = el => phone ? el.tap() : el.click();
   const center = el => el.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  // Restoring the landing card above the cover moves the desktop scroll anchor.
+  // A popover dismisses if its anchor moves, so wait for the layout before pressing.
+  const openMenu = async more => {
+    if (!phone) {
+      await center(more);
+      await more.evaluate(async button => {
+        const deadline = performance.now() + 5000;
+        let top, settled = 0;
+        while (button.isConnected && settled < 5) {
+          if (performance.now() > deadline) throw new Error('Question menu anchor kept moving');
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          const next = button.getBoundingClientRect().top;
+          settled = top === next ? settled + 1 : 0;
+          top = next;
+        }
+      });
+    }
+    await press(more);
+  };
   const snap = async (name, el) => {
     if (el) await center(el);
     await page.screenshot({ path: join(out, key + '-' + name + '.png'), animations: 'disabled' });
@@ -152,6 +171,7 @@ async function scene(width, look) {
       const stack = page.locator('#messages > .reply-stack[data-stack="' + root + '"]');
       const row = stack.locator('.dossier-cover .cover-wait[data-question-source="' + ask + '"]');
       const chip = row.locator('.ask-snooze'), more = row.locator('.cover-wait-menu');
+      const landingAsk = page.locator('.wh-wait[data-ask="' + ask + '"]');
       const line = row.locator('.ask-snooze-line');
       await row.waitFor();
       await snap(kind, row);
@@ -164,7 +184,7 @@ async function scene(width, look) {
         sample.optionalCover = await optionalControls(row, actor, sample.served['ask-choice-controls.mjs'].url);
       if (kind === 'go') assert.equal(await row.locator('button.cover-answer').count(), 2);
       if (kind === 'open') assert.equal(await row.locator('.cover-wait-reply').count(), 1);
-      await press(more);
+      await openMenu(more);
       await menu.waitFor();
       await snap(kind + '-menu');
       if (before) {
@@ -181,25 +201,27 @@ async function scene(width, look) {
         await center(row);
         if (direct) await press(chip);
         else {
-          await press(more);
+          await openMenu(more);
           await press(menu.getByText('Snooze…', { exact: true }));
         }
         await picker.waitFor();
         const set = await command(picker.getByRole('button', { name: /^In 1 hour/ }), 'ask.snooze', ask);
         await line.waitFor();
+        await landingAsk.waitFor({ state: 'detached' });
         assert.match(await line.innerText(), /You snoozed this until/);
         assert.ok(await row.evaluate(el => el.classList.contains('cover-wait-snoozed')));
         assert.equal(await count(), initial - 1);
         const linked = (await state(root)).find(wait => wait.ask_id === ask);
         assert.deepEqual(linked.snoozed, [{ actor_id: actor, until_ms: set.args.until_ms }]);
         if (direct) await snap(kind + '-snoozed', row);
-        await press(more);
+        await openMenu(more);
         await menu.waitFor();
         assert.match(await menu.innerText(), /Wake now[\s\S]*Pin/);
         const wake = await command(menu.getByText('Wake now', { exact: true }), 'ask.unsnooze', ask);
         assert.equal(wake.args.if_until_ms, set.args.until_ms);
         await line.waitFor({ state: 'detached' });
         await chip.waitFor();
+        await landingAsk.waitFor();
         assert.equal(await count(), initial);
         assert.ok(!(await state(root)).find(wait => wait.ask_id === ask).snoozed);
         sample.pairs.push({ kind, direct, set, wake, initial });
