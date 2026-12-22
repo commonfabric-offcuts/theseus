@@ -257,10 +257,17 @@ in the filing sheet before confirmation. Other message actions include
   outcome is not reached. The message opens for editing in place. Everyone
   sees the new words marked "Edited" (docs/message-edit.md).
 
-The dossier menu owns Close or Put away, Mark done, Archive, Trash, Tags,
-moves and the picker for joined sources. A floating window's header offers
-Tab and Window. Each opens the dossier link and closes just that floating
-window. The card inside still has its own message menu.
+For an unfinished dossier, Mark done (⇧⌘→) follows Close or Put away
+in the card menu. It applies to the whole dossier, even on a reply. A
+floating card keeps Mark done when its dossier leaves the feed. A
+right-click on a floating dossier window’s header opens the dossier menu,
+including Archive, Trash, Tags, moves and the picker for joined sources.
+Tab and Window open the dossier link and close just that floating window.
+The card inside still has its own message menu.
+
+An expanded dossier or cover pin offers Mark done in Pin actions, after
+Ask for update when present. Marking the dossier done keeps the pin.
+Undo restores the dossier’s previous place. Unpin remains separate.
 
 The Reader’s ⋯ keeps dossier settings out of the message menu, even
 on an opening. Start a new dossier quotes the full message and its link in
