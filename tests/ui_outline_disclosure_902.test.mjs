@@ -643,7 +643,7 @@ test('46 an outcome badge follows the first unread topic in the loaded rail orde
   assert.deepEqual(outcome.parts.host.children.map(link => link.dataset.topicId), ['read', 'unread-b', 'unread-a']);
   f.click(outcome.disclosure); await f.flush();
   const beforeReads = f.reads.length, beforeWrites = f.storage.writes.length;
-  const badge = outcome.unreadMark.querySelector('.unread-count');
+  const badge = outcome.unreadMark.querySelector('.rail-pip');
   f.click(badge);
   assert.deepEqual(f.moves, [[{ kind: 'topic', id: 'unread-b', at: 'unread' }, 'Unread B']]);
   assert.equal(f.reads.length, beforeReads);
@@ -664,7 +664,7 @@ test('83 a cold outcome badge waits for topics and opens the first unread in rai
   book.learn(scopeOf('w2'), { ids: ['read', 'unread-b', 'unread-a'], revision: 1 });
   assert.equal(outcome.rail, null);
   const beforeWrites = f.storage.writes.length;
-  const badge = outcome.unreadMark.querySelector('.unread-count');
+  const badge = outcome.unreadMark.querySelector('.rail-pip');
   f.click(badge);
   assert.deepEqual(f.moves, [], 'the home does not open while the first read is pending');
   releaseTopics();
@@ -681,7 +681,7 @@ test('83 a cold phone outcome badge opens its home after a confirmed empty rail'
     beforeTopics: ({workspace_id}) => workspace_id === 'w2' ? response : undefined,
   }), outcome = f.outcome('w2');
   const beforeWrites = f.storage.writes.length;
-  const press = f.click(outcome.unreadMark.querySelector('.unread-count'));
+  const press = f.click(outcome.unreadMark.querySelector('.rail-pip'));
   assert.equal(press.stopped, true, 'keep the phone drawer open while topics are pending');
   assert.deepEqual(f.moves, []);
   releaseTopics();
@@ -702,7 +702,7 @@ for (const hasUnread of [true, false]) {
       if (args.workspace_id === 'w2' && args.cursor) return nextPage;
     } });
     const outcome = f.outcome('w2');
-    f.click(outcome.unreadMark.querySelector('.unread-count'));
+    f.click(outcome.unreadMark.querySelector('.rail-pip'));
     await outcome.rail.loading;
     assert.deepEqual(f.moves, [], 'a full read page with a continuation cannot establish emptiness');
     assert.ok(outcome.rail.loading, 'the next page is being read');
@@ -719,7 +719,7 @@ test('83 a failed cold read leaves the current page and allows retry from the ba
   const f = await fixture(t, { topicRows: { w2: [] }, beforeTopics({workspace_id}) {
     if (workspace_id === 'w2' && fail) throw Error('Topics unavailable');
   } });
-  const outcome = f.outcome('w2'), badge = outcome.unreadMark.querySelector('.unread-count');
+  const outcome = f.outcome('w2'), badge = outcome.unreadMark.querySelector('.rail-pip');
   f.click(badge);
   await outcome.rail.loading;
   assert.deepEqual(f.moves, []);
@@ -736,7 +736,7 @@ test('83 a new navigation while a cold badge awaits its read wins', async t => {
     beforeTopics: ({workspace_id}) => workspace_id === 'w2' ? response : undefined,
   });
   const outcome = f.outcome('w2');
-  f.click(outcome.unreadMark.querySelector('.unread-count'));
+  f.click(outcome.unreadMark.querySelector('.rail-pip'));
   f.click(f.outcome('w3').balloon);
   releaseTopics();
   await outcome.rail.loading;
@@ -755,7 +755,7 @@ test('83 local navigation supersedes a cold badge even without a shell departure
     },
   });
   const outcome = f.outcome('w2');
-  f.click(outcome.unreadMark.querySelector('.unread-count'));
+  f.click(outcome.unreadMark.querySelector('.rail-pip'));
   landingSerial++;
   releaseTopics();
   await outcome.rail.loading;
@@ -964,7 +964,7 @@ test('1538 choosing the current monogram cancels an earlier unread badge lookup'
   const f = await fixture(t, { monograms: { on: false }, topicRows: { w2: [] },
     beforeTopics: ({ workspace_id }) => workspace_id === 'w2' ? topics.promise : undefined });
   const second = f.outcome('w2');
-  const badge = second.unreadMark.querySelector('.unread-count');
+  const badge = second.unreadMark.querySelector('.rail-pip');
   assert.ok(badge);
   f.click(badge);
   f.doc.documentElement.dataset.oneOutcome = 'on';
