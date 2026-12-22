@@ -1621,9 +1621,11 @@ export class ForYouWindow {
       frame.byline.textContent = this.readFailed ? ' — Could not read For you' : ' — Loading…';
     } else if (folded && emptyOutcome) {
       const parts = this.elsewhereCounts().map(({ count, question, short }) =>
-        count + ' ' + (question ? 'elsewhere' : short));
-      const summary = ' — Nothing here · ' + parts.join(' · ');
-      if (frame.byline.textContent !== summary) frame.byline.textContent = summary;
+        ` · ${count} ${question ? 'elsewhere' : short}`);
+      parts.unshift(' — Nothing here');
+      if (frame.byline.textContent !== parts.join('')) {
+        frame.byline.replaceChildren(...parts.map(text => node(this.doc, 'span', '', text)));
+      }
     } else if (first || (this.scope && !folded) || elsewhere || checking || answers) {
       const peek = isNotice(first) ? noticeHeading(first)
         : first ? `${this.nameOf(first.wait.author_id)}: ${withoutInlineEmphasis(first.wait.text)}` : '';

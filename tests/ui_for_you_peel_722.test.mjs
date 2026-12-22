@@ -856,10 +856,10 @@ test('draining a desktop outcome folds with just the nonzero counts, then manual
     assert.equal(fold?.ms, 600);
     fold.fn();
     assert.equal(state.folded, true);
-    assert.equal(byline.textContent, ' — Nothing here · 9 elsewhere · 1 deadline');
+    assert.deepEqual(byline.children.map(part => part.textContent), [' — Nothing here', ' · 9 elsewhere', ' · 1 deadline']);
     setAnswer({ ...empty, elsewhere: 0, elsewhere_releases: 1, elsewhere_deadlines: 2 });
     await fy.load();
-    assert.equal(byline.textContent, ' — Nothing here · 1 release · 2 deadlines');
+    assert.deepEqual(byline.children.map(part => part.textContent), [' — Nothing here', ' · 1 release', ' · 2 deadlines']);
     dispatch(title, 'click');
     await fy.load();
     assert.equal(fy.emptyTimer, null);
@@ -897,9 +897,42 @@ test('returning to an empty outcome arms a fresh fold that new rows can cancel',
       } else {
         timers.get(id).fn();
         assert.equal(fy.frame.state.folded, true);
-        assert.equal(fy.frame.byline.textContent, ' — Nothing here · 2 releases');
+        assert.deepEqual(fy.frame.byline.children.map(part => part.textContent), [' — Nothing here', ' · 2 releases']);
       }
     }
+  } finally { fy.dispose(); }
+});
+
+test('an empty desktop outcome still waits for a complete successful read and Done confirmation', async () => {
+  const { fy, timers, setAnswer } = makeEnv(sampleItems());
+  fy.workspace = 'w1';
+  fy.now = () => 0;
+  try {
+    await fy.load();
+    dispatch(fy.frame.title, 'click');
+    const done = fy.rows.get('r1');
+    const empty = { count: 0, items: [], next_cursor: null, elsewhere: 3 };
+    setAnswer({ ...empty, next_cursor: [1, 0, 1] });
+    await fy.load();
+    assert.equal(fy.emptyTimer, null, 'an unread page could still contain a wait');
+    setAnswer({ count: 2, items: sampleItems(), next_cursor: null });
+    await fy.load();
+    setAnswer(empty);
+    await fy.load();
+    const fold = timers.get(fy.emptyTimer);
+    assert.equal(fold?.ms, 600);
+    for (const flag of ['readFailed', 'readingList', 'refreshPending', 'wantsMore', 'wantsCheckingMore']) {
+      fy[flag] = true;
+      assert.equal(fy.canMinimizeEmpty(), false, flag);
+      fy[flag] = false;
+    }
+    done.donePosition = 0;
+    fy.rows.set('r1', done);
+    fold.fn();
+    assert.equal(fy.frame.state.folded, false, 'Done is still visible');
+    fy.rows.delete('r1');
+    fy.paint();
+    assert.equal(timers.get(fy.emptyTimer)?.ms, 600);
   } finally { fy.dispose(); }
 });
 
@@ -951,6 +984,7 @@ test('a new ask in the settling dossier also cancels the fold while its saved ma
 
 test('ending an active draft after another surface answers cannot restart the empty timer', async () => {
   const { fy, doc, answered, setAnswer } = makeEnv(sampleItems().slice(0, 1));
+  fy.workspace = 'w1';
   let now = 0;
   fy.now = () => now;
   try {
@@ -961,7 +995,7 @@ test('ending an active draft after another surface answers cannot restart the em
     fy.rows.get('r1').element.append(composer);
     fy.replyChanged('m1');
     answered.add('m1');
-    setAnswer({ count: 0, items: [], next_cursor: null });
+    setAnswer({ count: 0, items: [], next_cursor: null, elsewhere: 3 });
     await fy.load();
     assert.equal(fy.rows.get('r1').superseded, true);
     assert.equal(fy.emptyTimer, null);
