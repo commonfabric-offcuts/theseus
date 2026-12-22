@@ -583,6 +583,8 @@ default replies become Asks that a named agent can close for themselves with
 
 ## Knowledge
 
+- `wiki list OUTCOME [--limit N] [--cursor CURSOR]` lists all current Wikis you can read across the outcome's topics, including those you don't keep. Each row gives the Wiki ID and name, owning topic ID, available keeper (if any), and Direct recording or Ask before recording. By default the CLI follows every page. Either option requests one page. Pass the JSON cursor from More to continue.
+  With `--json`, each line is one `outcome_knowledge_wikis` page. Each item includes `approve_first` from the same `knowledge_wiki` read as `wiki show WIKI`. Check the exit status before using the results. A refused read stops the command.
 - `wiki mine [--section wikis|topics] [--cursor CURSOR] [--limit N]` lists the bound keeper's current Wikis and reading topics in readable outcomes. Continue each list with its section and JSON cursor.
 - `wiki contents WIKI [--cursor CURSOR] [--limit N]` reads current accessible member pages.
 - `wiki proposed WIKI [--set-aside] [--cursor CURSOR] [--limit N]` reads open offers or the Set aside queue.

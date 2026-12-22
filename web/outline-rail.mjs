@@ -985,12 +985,12 @@ export class OutlineRail {
     topics.append(own);
     outcome = { id, item, li, row, disclosure, name, title, unreadMark, unfollowedMark, standing, waiting: null, topics, own, newFolder, newTopic, conversation: null, conversationRead: false, rail: null,
       parts: { host, foldButton, more, retry, message, done, archived }, balloon, waitingBadge, conversationStars };
-    const composeConversation = () => {
+    const composeConversation = (opener = balloon) => {
       const id = this.conversationTopicId(outcome);
-      if (id) this.handles?.compose?.(pencilTarget(outcome.item, { id, kind: 'conversation' }), balloon);
+      if (id) this.handles?.compose?.(pencilTarget(outcome.item, { id, kind: 'conversation' }), opener);
       else this.tree.say('This Conversation is unavailable.');
     };
-    bindPencilLink(balloon, composeConversation);
+    bindPencilLink(balloon, composeConversation, () => Boolean(this.handles?.compose));
     balloon.addEventListener('click', event => {
       if (this.handles?.compose && isPencilClick(event)) {
         event.preventDefault();

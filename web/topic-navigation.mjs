@@ -532,25 +532,38 @@ export function pencilTarget(workspace, item) {
     outcome: label(workspace.title), topic: conversation ? 'Conversation' : label(item.title) };
 }
 
+const pencilSelector = 'a.nav-item[data-topic-id], a.ol-conversation-control, a.outcome-topic-card';
+const pencilLinks = new WeakMap();
+export function bindPencilLink(link, compose, canCompose) {
+  if (compose) pencilLinks.set(link, { compose, canCompose });
+  else pencilLinks.delete(link);
+}
+
+// Read the live hover and availability at keydown. A retained rail can
+// outlive the page that supplied its composer.
+export function hoveredPencil(doc) {
+  for (const link of doc.querySelectorAll(`:is(${pencilSelector}):hover`)) {
+    const binding = pencilLinks.get(link);
+    if (!binding || binding.canCompose?.() === false || link.closest('[inert], [hidden]') || !link.getClientRects().length) continue;
+    const focus = doc.activeElement;
+    return () => binding.compose(focus?.isConnected && focus !== doc.body ? focus : link);
+  }
+}
+
 // Modal dialogs make the links below them inert. Remember the pressed
 // link by geometry, then check the real hit after the backdrop drops.
 // Never replay a click or follow a link that moved under the pointer.
-const pencilLinks = new WeakMap();
-export function bindPencilLink(link, compose) {
-  if (compose) pencilLinks.set(link, compose);
-}
 export function topicBehindPencil(doc, event) {
   if (!isPencilClick(event)) return;
-  const selector = 'a.nav-item[data-topic-id], a.ol-conversation-control, a.outcome-topic-card';
-  for (const link of doc.querySelectorAll(selector)) {
+  for (const link of doc.querySelectorAll(pencilSelector)) {
     if (!pencilLinks.has(link)) continue;
     const rect = link.getBoundingClientRect();
     if (event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) continue;
     const href = link.href;
     return click => {
       if (!isPencilClick(click) || link.href !== href ||
-          doc.elementFromPoint(click.clientX, click.clientY)?.closest(selector) !== link) return;
-      pencilLinks.get(link)(link);
+          doc.elementFromPoint(click.clientX, click.clientY)?.closest(pencilSelector) !== link) return;
+      pencilLinks.get(link)?.compose(link);
     };
   }
 }
@@ -750,7 +763,7 @@ export class TopicRail {
       // The row and its unread count share the oldest-unread destination (1174).
       // Without unread, a topic waiting on the reader lands on its question in the feed.
       link.onclick = event => this.activate(item.id, event);
-      if (this.compose) bindPencilLink(link, opener => this.compose(this.rowItems.get(link), opener));
+      if (this.compose) bindPencilLink(link, opener => this.compose(this.rowItems.get(link), opener), this.canCompose);
       this.links.set(item.id, link);
     }
     // A row drawn again with what it already shows is left alone, so the
@@ -890,7 +903,7 @@ export class TopicRail {
         more: list.more.hidden || list.details && !list.details.open ? null : () => this.load(list),
         rows: (list.details && !list.details.open ? [] : this.rows(list)).map(({ item, link }) => ({
           item: structuredClone(item), href: link.href, activate: event => this.activate(item.id, event),
-          compose: pencilLinks.get(link),
+          ...pencilLinks.get(link),
         })),
       })),
     };
