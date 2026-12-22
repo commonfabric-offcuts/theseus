@@ -443,6 +443,10 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .ol-dossiers>button{display:block;min-height:44px;padding:.35rem .5rem;color:var(--accent);background:transparent;border:0;text-align:left;font-size:.8rem;max-width:100%}
 .ol-dossiers>[role=status]{display:block;font-size:.8rem;overflow-wrap:anywhere}
 .ol-dossiers:empty{margin-bottom:0}
+.ol-star-retry{display:block;padding:0 .5rem;font-size:.78rem;line-height:1.4;overflow-wrap:anywhere}
+.ol-star-retry>button{min-height:28px;padding:0 .15rem;border:0;background:transparent;color:var(--accent);font:inherit}
+.ol-star-retry>button:is(:hover,:focus-visible){text-decoration:underline}
+@media(max-width:760px),(pointer:coarse){.ol-star-retry>button{min-width:44px;min-height:44px}}
 
 /* Option-number assignments (1160). The cap stays in the title's inline
    flow; existing unread/waiting marks keep their own reserved right edge. */

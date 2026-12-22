@@ -43,10 +43,10 @@ export class OutlineStarPages {
     this.running = false;
     this.timer = null;
   }
-  first(handles, name, topic, current) {
+  first(handles, name, topic, current, { foreground = false } = {}) {
     return new Promise((resolve, reject) => {
       const row = this.waiting.get(topic) ?? [];
-      row.push({ handles, name, current, resolve, reject });
+      row.push({ handles, name, current, foreground, resolve, reject });
       this.waiting.set(topic, row);
       this.schedule();
     });
@@ -77,7 +77,7 @@ export class OutlineStarPages {
     this.running = true;
     try {
       const instance = handles.bootstrap.instance_id;
-      const readClass = supportsAdmission(handles.bootstrap) ? 'background' : 'foreground';
+      const readClass = supportsAdmission(handles.bootstrap) && !jobs.some(job => job.foreground) ? 'background' : 'foreground';
       const answer = checkedView(await this.outline.read('outline_star_pages',
         { topic_ids: [...topics] }, readClass, current), instance);
       const ids = [...topics], rows = answer.items;
@@ -134,6 +134,7 @@ export class OutlineDossiers {
         if (this.pageStars && state.inViewport && !visible) state.stale = true;
         state.inViewport = visible;
         if (visible) this.reveal(state);
+        else this.deferRecovery(state);
       }
     }) : null;
     const rail = outline.host.closest('.rail');
@@ -190,11 +191,18 @@ export class OutlineDossiers {
     }
   }
   clearRecoveries() {
+    if (this.recoveries?.size) this.outline.scheduleStarRecovery?.();
     this.recoveries?.clear(); this.unhear?.(); this.unhear = null;
   }
   cancelRecovery(state) {
+    if (this.recoveries?.get(state)?.attempt !== undefined) this.outline.scheduleStarRecovery?.();
     this.recoveries?.delete(state);
     if (!this.recoveries?.size) { this.unhear?.(); this.unhear = null; }
+  }
+  deferRecovery(state) {
+    if (this.recoveries?.get(state)?.attempt === undefined) return;
+    state.stale = true;
+    this.cancelRecovery(state);
   }
   waitForContact(state, error, more, current, token, cursor) {
     if (!unreached(error) || !['retry', 'reconnect'].includes(readFailure(error).kind)) return;
@@ -210,6 +218,7 @@ export class OutlineDossiers {
     Promise.resolve().then(() => {
       this.recoveryScheduled = false;
       for (const [state, pending] of this.recoveries ?? []) {
+        if (pending.attempt !== undefined) continue;
         if (!pending.current() || pending.more && state.next !== pending.cursor) {
           this.cancelRecovery(state);
           continue;
@@ -245,6 +254,7 @@ export class OutlineDossiers {
         this.viewport?.unobserve(state.box);
         state.pendingMore = null;
         state.box.remove(); state.visible = false;
+        this.deferRecovery(state);
       }
     }
     for (const parent of parents) {
@@ -293,7 +303,10 @@ export class OutlineDossiers {
   reveal(state) {
     if (!this.outline.handles || this.outline.starsPaused) return;
     this.place(state);
-    if (state.busy || this.recoveries?.get(state)?.more) return;
+    const recovery = this.recoveries?.get(state);
+    if (state.busy || recovery?.more || recovery?.attempt !== undefined) return;
+    if (state.error?.kind === 'retry' && (this.outline.doc?.visibilityState === 'hidden' ||
+        this.outline.handles.topicReadAllowed?.() === false)) return;
     const pending = state.pendingMore;
     state.pendingMore = null;
     if (pending && state.next === pending.cursor && pending.current()) {
@@ -328,6 +341,9 @@ export class OutlineDossiers {
     return Promise.all(parents.filter(parent => !topicIds || topicIds.has(starTopicId(parent))).map(parent => {
       const state = this.states.get(starTopicId(parent));
       if (state?.inViewport === false) { state.stale = true; return true; }
+      // A failed change window must keep its checkpoint. Its next refresh
+      // cannot bypass the rail's backoff with another scoped request.
+      if (this.recoveries?.get(state)?.attempt !== undefined && !state.busy) return false;
       if (this.recoveries?.get(state)?.more) {
         // Keep this change window pending while the exact continuation waits
         // for contact. Refresh its extent after that continuation settles.
@@ -337,10 +353,10 @@ export class OutlineDossiers {
       // A sync read begun during this refresh window is already fresh enough.
       // One that predates the window may have missed its change and must queue.
       return state?.busy && alreadyReading && !alreadyReading.has(state.busy)
-        ? state.busy : this.load(state, false, null, Boolean(topicIds));
+        ? state.busy : this.load(state, false, null, { scoped: Boolean(topicIds) });
     }));
   }
-  async load(state, more = false, recovering = null, scoped = false) {
+  async load(state, more = false, recovering = null, { scoped = false, foreground = false, retry = null } = {}) {
     const handles = this.outline.handles;
     if (!state) return true;
     if (!handles || this.outline.starsPaused) {
@@ -352,14 +368,15 @@ export class OutlineDossiers {
       return state.busy;
     }
     if (more && state.next === null) return true;
-    this.cancelRecovery(state);
+    if (!retry) this.cancelRecovery(state);
     state.stale = false;
     const epoch = this.epoch, firstCursor = more ? state.next : null;
     const binding = JSON.stringify(bindingOf(handles.bootstrap)), token = handles.api?.token;
     const owned = () => epoch === this.epoch && handles === this.outline.handles &&
       binding === JSON.stringify(bindingOf(handles.bootstrap));
     const mine = () => owned() && (!recovering || recovering());
-    const current = () => mine() && (!more || state.next === firstCursor);
+    const current = () => mine() && (!more || state.next === firstCursor) &&
+      (!retry || this.recoveries.get(state) === retry && retry.current());
     const recoveryCurrent = () => mine() && this.states?.get(state.id) === state && state.visible !== false &&
       state.box.isConnected !== false && state.parent?.isConnected !== false &&
       state.parent?.getClientRects?.().length !== 0 &&
@@ -372,10 +389,10 @@ export class OutlineDossiers {
         const name = this.pictureStars ? 'image_stars' : this.pageStars ? 'memory_stars' : 'stars';
         const readPage = async cursor => {
           if (!current()) return null;
-          const batch = !more && cursor === null && !scoped && !state.error &&
+          const batch = !more && cursor === null && !scoped &&
             handles.bootstrap.read_formats?.outline_star_pages?.includes('outline-star-pages-v1');
           const raw = batch
-            ? await this.outline.starPages.first(handles, name, state.id, () => mine() && state.visible && state.inViewport)
+            ? await this.outline.starPages.first(handles, name, state.id, () => current() && state.visible && state.inViewport, { foreground })
             : await this.outline.read(name, {topic_id:state.id, limit:PAGE, ...(cursor === null ? {} : {cursor})}, 'foreground', current);
           if (!current()) return null;
           if (batch && raw === null) {
@@ -419,6 +436,7 @@ export class OutlineDossiers {
           cursor = answer.next_cursor;
         } while (!more && cursor !== null && state.extent !== null && cursor > state.extent);
         if (!current()) return true;
+        if (retry) this.cancelRecovery(state);
         state.stars = stars; state.next = cursor;
         state.prefixCleared = false;
         state.extent = stars.at(-1)?.star ?? null;
@@ -427,23 +445,35 @@ export class OutlineDossiers {
         if (this.pageStars) this.outline.warmOutlineScopes?.();
       } catch(error) {
         if (!current()) return true;
+        if (retry) this.cancelRecovery(state);
         state.error = readFailure(error);
+        state.error.more = more;
         const previousStars = state.stars;
         if (state.error.kind === 'forbidden' || state.error.kind === 'reconnect') state.stars = [];
         if (state.stars !== previousStars) state.prefixCleared = true;
         this.paint(state);
-        this.waitForContact(state, error, more, recoveryCurrent, token, firstCursor);
+        if (!more && state.error.kind === 'retry' && !unreached(error)) {
+          // An error response is itself contact. Only the shared clock can
+          // retry it, and only while this same row is still in view.
+          const visible = () => state.inViewport !== false && !this.outline.starsPaused &&
+            !state.parent?.closest?.('[inert]') && recoveryCurrent();
+          this.recoveries ??= new Map();
+          this.recoveries.set(state, { attempt: retry ? retry.attempt + 1 : 0, current: visible });
+          this.outline.scheduleStarRecovery?.();
+        } else this.waitForContact(state, error, more, recoveryCurrent, token, firstCursor);
       } finally {
         // Publication can become ineligible while this request is out (for
         // example, its group is folded). Settlement still releases its own
         // slot; an old request must never release a newer run's read.
         if (state.busy === reading) {
           state.busy = null; state.box.setAttribute('aria-busy','false');
+          if (retry && this.recoveries.get(state) === retry) this.deferRecovery(state);
           if (more && !accepted && !current() && owned()) {
             state.stale = true;
             state.again = false;
           }
-          if (mine() && state.stale && state.visible && state.inViewport) queueMicrotask(() => this.reveal(state));
+          if (mine() && state.stale && state.visible && state.inViewport && (!retry || recoveryCurrent()))
+            queueMicrotask(() => this.reveal(state));
         }
       }
       // The waiting refresh must include this newer read's result. Otherwise
@@ -451,7 +481,8 @@ export class OutlineDossiers {
       if (mine() && state.again && !this.recoveries?.get(state)?.more) {
         const scoped = state.again === 'scoped';
         state.again = false;
-        if (state.visible !== false && state.inViewport !== false) return this.load(state, false, null, scoped);
+        if (this.recoveries?.get(state)?.attempt !== undefined) return false;
+        if (state.visible !== false && state.inViewport !== false) return this.load(state, false, null, { scoped });
         state.stale = true;
       }
       return accepted;
@@ -502,7 +533,7 @@ export class OutlineDossiers {
       // A concurrent read may have learned of a removal, lost access or
       // another tab's later choice. Never overlay its result with old media.
       if (state.busy || state.stars !== before) {
-        void this.load(state, false, null, true);
+        void this.load(state, false, null, { scoped: true });
         return;
       }
       state.stars = updatePicture(state.stars, star);
@@ -621,7 +652,23 @@ export class OutlineDossiers {
       state.links.delete(id);
     }
     const noun = this.pictureStars ? 'pictures' : this.pageStars ? 'pages' : 'dossiers';
-    if (state.error) {
+    if (state.error?.kind === 'retry' && state.error.more) {
+      const line = state.box.querySelector('.ol-star-retry') ?? doc.createElement('span');
+      if (!line.childElementCount) {
+        line.className = 'ol-star-retry muted';
+        line.setAttribute('role', 'status');
+        const retry = doc.createElement('button');
+        retry.type = 'button'; retry.textContent = 'Retry'; retry.tabIndex = -1; retry.dataset.retry = '';
+        line.append("Couldn't load more · ", retry);
+      }
+      const cursor = state.next;
+      line.querySelector('button').onclick = () => {
+        const pending = this.recoveries?.get(state);
+        if (state.next === cursor && (!pending || pending.more && pending.current()))
+          return this.load(state, true, pending?.current);
+      };
+      nodes.push(line);
+    } else if (state.error && state.error.kind !== 'retry') {
       const notice = doc.createElement('span'); notice.className='muted'; notice.setAttribute('role','status');
       notice.textContent = state.error.kind === 'forbidden' ? `Starred ${noun} are unavailable.` : `Starred ${noun} could not be read.`;
       const retry = state.box.querySelector?.('[data-retry]') ?? doc.createElement('button'); retry.type='button'; retry.textContent='Retry starred '+noun; retry.dataset.retry=''; retry.tabIndex=-1;
@@ -629,15 +676,15 @@ export class OutlineDossiers {
         const pending = this.recoveries?.get(state);
         if (pending?.more && state.next === pending.cursor && pending.current())
           return this.load(state, true, pending.current);
-        return this.load(state);
+        return this.load(state, false, null, { foreground: true });
       };
       nodes.push(notice,retry);
-    } else if (state.next !== null) {
+    } else if (!state.error && state.next !== null) {
       const more = doc.createElement('button'); more.type='button'; more.textContent='More starred '+noun; more.tabIndex=-1;
       more.onclick=()=>this.load(state,true); nodes.push(more);
     }
     // Keep each title's element (and its native focus) while its words change.
-    if (focusedRetry && !state.error) state.parent?.focus();
+    if (focusedRetry && !nodes.some(node => node.contains(doc.activeElement))) state.parent?.focus();
     for (let i=0;i<nodes.length;i++) if(state.box.children[i]!==nodes[i]) state.box.insertBefore(nodes[i],state.box.children[i]??null);
     for (const node of [...state.box.children]) if(!nodes.includes(node)) node.remove();
     state.box.dataset.loaded = String(state.loaded);
