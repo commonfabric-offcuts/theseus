@@ -1533,8 +1533,8 @@ class Conversation:
                                      collect_open=notice_summary)
         stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots else None
         question_counts = {} if args.get("one_dossier") else None
-        waits = self._dossier_wait_kinds(db, actor, topic["id"], question_counts) if roots else {}
-        items = open_list_items(db, actor, topic, roots[:limit], waits,
+        waits, wakes = self._dossier_list_waits(db, actor, topic["id"], question_counts) if roots else ({}, {})
+        items = open_list_items(db, actor, topic, roots[:limit], waits, wakes,
                                 include_placement=True, include_notices=args.get("include_notices", False),
                                 newest_unread=question_counts is not None, stars=stars)
         if question_counts is not None:
@@ -1550,7 +1550,7 @@ class Conversation:
                   "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
         if notice_summary is not None:
             if len(roots) > limit:
-                result.update(notice_read_counts(db, actor, topic, notice_summary, waits,
+                result.update(notice_read_counts(db, actor, topic, notice_summary, waits, wakes,
                                                  moving=args.get("include_moving", False)))
             else:
                 visible_notices = [row for row in items if "notice" in row]
