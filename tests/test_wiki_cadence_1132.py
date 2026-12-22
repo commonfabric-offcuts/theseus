@@ -286,6 +286,11 @@ class WikiCadenceCase(test_agent_cli.AgentCLIBase):
             self.assertIsNone(self.records(wiki)["ready_by_ms"])
         self.assertEqual(self.schedule(weekly)["weekday"], 1)
         self.assertEqual(self.header(weekly)["schedule"], dict(default, days=[1]))
+        self.assertFalse(self.records(weekly)["schedule_explicit"])
+        with self.clock("2026-12-14T09:00:00Z"):
+            explicit = self.create("learns", cadence="weekly", schedule=dict(default, days=[1]))
+        self.assertEqual(self.records(explicit)["schedule"], self.records(weekly)["schedule"])
+        self.assertTrue(self.records(explicit)["schedule_explicit"])
         self.assertEqual(self.records(weekly)["next_due_ms"], utc_ms("2026-12-21T11:00:00Z"))
         self.assertIsNone(self.header(unscheduled)["schedule"])
         self.assertIsNone(self.records(unscheduled)["next_due_ms"])

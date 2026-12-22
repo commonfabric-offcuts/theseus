@@ -809,8 +809,13 @@ time is skipped and a repeated time runs at its first occurrence.
 
 `knowledge_wiki.wiki` and the `knowledge_research` header include the
 schedule, the next start in `next_due_ms` and the target in `ready_by_ms`.
-These UTC millisecond fields are null when inapplicable. For `ready`, the
-first start is one hour before the target. Scheduled Tell receipts carry
+Both UTC millisecond fields are null when inapplicable.
+`schedule_explicit` distinguishes a saved plan from a projected default.
+Undo sends the saved schedule when it restores an active custom cadence.
+It leaves a legacy weekly schedule free to follow its Tell weekday.
+
+For `ready`, the first start is one hour before the target.
+Scheduled Tell receipts carry
 `scheduled: true`. The first `wiki.ran` for each such Tell supplies an elapsed
 time from `told_ms`. Future starts allow the longest of the last three
 completed scheduled runs plus 15 minutes, up to 12 hours. Manual Tells

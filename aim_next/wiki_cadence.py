@@ -79,7 +79,8 @@ def projection(wiki):
         schedule = {"at": WALL_TIME[:5], "timezone": PACIFIC, "aim": "start"}
         if cadence == "weekly" and "weekday" in state:
             schedule["days"] = [state["weekday"]]
-    return {"schedule": schedule, "next_due_ms": state.get("next_due_ms"),
+    return {"schedule": schedule, "schedule_explicit": "schedule" in state,
+            "next_due_ms": state.get("next_due_ms"),
             "ready_by_ms": state.get("ready_by_ms"), "paused_ms": state.get("paused_ms")}
 
 

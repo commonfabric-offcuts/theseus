@@ -149,16 +149,32 @@ try {
   await checkPlan('Coastal observations');
   const undo = page.locator('.kept-dossier-toast').filter({ hasText: 'Wiki settings saved.' })
     .getByRole('button', { name: 'Undo', exact: true }).last();
-  await Promise.all([
+  const undoSettings = () => Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
       response.request().postDataJSON().kind === 'wiki.update'),
     undo.click(),
   ]);
+  await undoSettings();
+  assert.equal(commands.at(-1).args.schedule, undefined);
   await checkPlan(original.keeps);
   await openSettings();
   assert.equal(await cadence.inputValue(), 'daily');
   await settings.screenshot({ path: join(output, 'daily-after-undo.png') });
   console.log(engine + ': daily cadence, schedule and both deadlines survived Save and Undo.');
+  await cadence.selectOption({ label: 'When I ask' });
+  await save();
+  const manual = await wiki(learns);
+  assert.equal(manual.cadence, 'on_request');
+  assert.equal(manual.schedule, null);
+  assert.equal(manual.next_due_ms, null);
+  assert.equal(manual.ready_by_ms, null);
+  await undoSettings();
+  assert.deepEqual(commands.at(-1).args.schedule, schedule);
+  await checkPlan(original.keeps);
+  await openSettings();
+  assert.equal(await cadence.inputValue(), 'daily');
+  await settings.screenshot({ path: join(output, 'daily-after-cadence-undo.png') });
+  console.log(engine + ': Undo from When I ask restored the custom Daily schedule and both deadlines.');
   assert.deepEqual(pageErrors, []);
   console.log(engine + ': Records cadence display, quiet Save, all schedule changes, and Learns Unscheduled passed.');
 } finally {

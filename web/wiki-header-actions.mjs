@@ -315,6 +315,11 @@ export class WikiHeaderActions {
       if (keeper.value !== (wiki.keeper_id ?? '')) args.keeper_id = keeper.value || null;
       const previous = Object.fromEntries(Object.keys(args).map(key => [key, wiki[key] ?? null]));
       if (Object.keys(args).every(key => args[key] === previous[key])) return this.closeForm(true);
+      // Undo must restore the plan a cadence change discards. Sending a
+      // projected weekly default would turn its Tell weekday into a fixed day.
+      if (args.cadence !== wiki.cadence && wiki.cadence !== 'paused' && wiki.schedule_explicit) {
+        previous.schedule = wiki.schedule;
+      }
       this.change(this.wikiUpdate(args, revision), 'Wiki settings saved.',
         receipt => this.wikiUpdate(previous, receipt.topic_revision));
     });
