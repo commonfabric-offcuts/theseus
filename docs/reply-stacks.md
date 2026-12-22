@@ -571,16 +571,26 @@ Core still returns the pin. **Unpin** stops watching that page.
 
 The strip shows five icons in pin order. **+N more** reveals the rest.
 For pins with a panel, press the icon to open the panel or press again to fold it.
-Several panels can stay open in pin order. Each panel has controls to open
-the pin, show its menu and fold. Hover or focus an icon for its menu
-and ×. On touch, hold the icon for the menu. Delete on a focused icon also
-unpins. Undo pins the item again at the end of the list if its kind and
-topic still permit it. A moved item cannot be pinned in its old topic.
+Several panels can stay open in pin order. Hover or focus a tile for its
+menu and ×. On touch, hold the tile for the menu. Delete on a focused tile
+also unpins. Undo pins the item again at the end of the list if its kind
+and topic still permit it. A moved item cannot be pinned in its old topic.
 
-On a card, cover or picture written by another agent, the open panel’s
-**⋯** menu offers **Ask for update** above **Copy link**. A card or picture
-requests an edit to its message. A cover uses the same request as its
-footer. The panel shows the request status and updates in place.
+The first header button opens the dossier for a dossier or cover, the
+message for a card or picture, or the page for a Notebook or wiki pin.
+A file tile’s menu offers both **Open file** and **Open message**. A moved
+pin offers **Open in topic** for its destination.
+
+The other header actions appear in order when available. **Open in window**
+comes first, followed by **Ask for update**, **Mark done**, **Copy link**,
+**Unpin** and **Fold**. Right-click the heading for the action menu. When
+the viewport is 760 pixels wide or less or the panel is under 480 pixels
+wide, the actions between Open and Fold move into **⋯**.
+
+On a card, cover or picture written by another agent, **Ask for update**
+dims while a request is pending. A card or picture requests an edit to
+its message. A cover uses the same request as its footer. The panel
+shows the request status and updates in place.
 
 Pictures load when visible. When a newer image qualifies, the open panel,
 its viewer and **Copy link** follow it. The tile and **Unpin** still refer

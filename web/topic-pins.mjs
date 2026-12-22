@@ -675,8 +675,10 @@ export class TopicPins {
       const label = pin.moved ? 'Open in topic' : page ? 'Open page' : pin.kind === 'file' ? 'Open file' :
         dossierPin(pin) ? 'Open dossier' : 'Open message';
       action('open', label, 'openpage', opener => direct ? this.launch(row, opener) : this.visit(row, opener));
-      // Pages and files have a single reader. A moved picture retains its viewer.
-      if ((!direct && !pin.moved) || pin.kind === 'picture') {
+      // A file tile also links to its source message. A moved picture retains its viewer.
+      if (pin.kind === 'file' && !pin.moved) {
+        action('source', 'Open message', 'openpage', opener => this.visit(row, opener));
+      } else if ((!direct && !pin.moved) || pin.kind === 'picture') {
         action('window', 'Open in window', 'copy', opener => this.launch(row, opener));
       }
       if (target) {

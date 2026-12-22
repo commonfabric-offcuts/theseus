@@ -316,6 +316,36 @@ const filePin = (id, bytes) => ({
   attachment: { id, name: id + '.pdf', content_type: 'application/pdf', size_bytes: bytes, sha256: id },
 });
 
+test('1601 file tiles keep both the attachment and its source message until a move', async t => {
+  const f = await fixture(t, [filePin('east', 4096)]);
+  const [row] = f.rows();
+  const opened = [];
+  f.pins.openMessage = (id, anchor) => opened.push([id, anchor]);
+  let items;
+  f.pins.openMenu = menu => { items = menu.items; };
+  const menu = () => {
+    f.pins.menu(row, row.button);
+    return items.map(item => item.label);
+  };
+  assert.deepEqual(menu(), ['Open file', 'Open message', 'Copy link', 'Unpin']);
+  const [file, source] = items;
+  for (let pass = 0; pass < 2; pass++) {
+    await file.act();
+    assert.equal(f.opened.pop()[0].attachment.id, 'east');
+    await source.act();
+    assert.deepEqual(opened.pop(), ['reply', row.button]);
+  }
+  const destination = { id: 'coast', title: 'Coast' };
+  f.records[0] = { kind: 'file', id: 'reply', attachment_id: 'east', moved: true, destination };
+  await f.pins.refresh();
+  await file.act();
+  await source.act();
+  assert.deepEqual([f.opened, opened], [[], []]);
+  assert.deepEqual(menu(), ['Open in topic', 'Copy link', 'Unpin']);
+  await items[0].act();
+  assert.deepEqual(f.opened.pop(), [destination, 'reply', row.button]);
+});
+
 test('1582 file pins on one message open distinct attachments directly and unpin independently', async t => {
   const west = filePin('west', 4096), east = filePin('east', 167936);
   const f = await fixture(t, [west, east, picture('reply', 'map')]);
