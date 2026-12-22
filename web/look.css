@@ -612,3 +612,65 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     font-size: 16px;
   }
 }
+
+/* The dock shares the Feed's surface. Paint the back and the edge across
+   both grid tracks so the sticky rail can scroll independently inside it. */
+@media (min-width:1181px) {
+  :root[data-look=black] {
+    --dock-bench: var(--look-bench);
+    --dock-gap: .6rem;
+    --dock-edge: inset 0 1px 0 rgb(255 255 255 / .06), 0 0 0 1px rgb(255 255 255 / .04);
+    --dock-shelf: color-mix(in srgb, var(--look-bench) 82%, black);
+    --dock-inset: inset 0 2px 5px rgb(0 0 0 / .55), inset 0 1px 1px rgb(0 0 0 / .5), inset 0 -1px 0 rgb(255 255 255 / .05);
+  }
+  :root[data-look=paper] {
+    --dock-bench: var(--look-floor);
+    --dock-gap: .5rem;
+    --dock-edge: 0 0 0 1px rgb(255 255 255 / .05);
+    --dock-shelf: color-mix(in srgb, var(--look-floor) 93%, #6b6250);
+    --dock-inset: inset 0 2px 4px rgb(60 50 30 / .18), inset 0 1px 1px rgb(60 50 30 / .14), inset 0 -1px 0 rgb(255 255 255 / .9);
+    @media (prefers-color-scheme:light) { --dock-edge: 0 0 0 1px rgb(0 0 0 / .05); }
+  }
+  :root[data-rails]:is([data-look=black], [data-look=paper])
+  body:not([data-topic-knowledge], [data-topic-wiki], [data-people-session="other-person"],
+           .notebook-docked, :has(> .notebook-draft-sheet.notebook-docked[open]))
+  .workspace-layout:has(> #things:not([hidden])) {
+    &::before, &::after {
+      content: "";
+      grid-area: 1 / 2 / 2 / -1;
+      margin-block: var(--dock-gap);
+      margin-inline-end: var(--dock-gap);
+      border-radius: 1.1rem;
+      pointer-events: none;
+    }
+    &::before { background: var(--dock-bench); }
+    &::after { box-shadow: var(--dock-edge); z-index: 1; }
+    > #main {
+      grid-area: 1 / 2;
+      max-width: none;
+      border-radius: 1.1rem 0 0 1.1rem;
+      box-shadow: none;
+    }
+    > #things {
+      grid-area: 1 / 3;
+      top: var(--dock-gap);
+      margin-block: var(--dock-gap);
+      margin-inline-end: var(--dock-gap);
+      height: calc(100dvh - 2 * var(--dock-gap));
+      border-left: 0;
+      border-radius: 0 1.1rem 1.1rem 0;
+      --paper: var(--dock-bench);
+      background: var(--paper);
+    }
+    > #things .things-sec:is([data-key=dossiers], [data-key=images], [data-key=previews]) {
+      margin: 0 .55rem .6rem;
+      padding: .1rem .55rem .35rem;
+      border-radius: .9rem;
+      background: var(--dock-shelf);
+      box-shadow: var(--dock-inset);
+      --row-hover: color-mix(in srgb, var(--ink) 7%, var(--dock-bench));
+      --rail-hover: var(--row-hover);
+      --row-current: color-mix(in srgb, var(--ink) 12%, var(--dock-bench));
+    }
+  }
+}
