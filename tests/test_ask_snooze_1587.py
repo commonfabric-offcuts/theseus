@@ -7,6 +7,7 @@ import time
 from unittest.mock import patch
 
 from aim_next import builder_wake, owner_signal, queue_wake, store as storage
+from aim_next.contract import LIMITS
 from aim_next.delivery import _now_ms
 from reader_fixture import ReaderCase
 import test_agent_verbs as verbs
@@ -253,6 +254,56 @@ class SnoozeCase(ReaderCase):
                 self.assertEqual([row["wait"]["ask_id"] for row in first["items"] + second["items"]],
                                  asks[8::-1] + [asks[9]])
                 self.assertIsNone(second["next_cursor"])
+
+    def test_answering_the_last_woken_ask_on_page_one_does_not_hide_page_two(self):
+        asks = [self.ask() for _ in range(7)]
+        old_cursor = self.for_you()["next_cursor"]
+        self.assertIsInstance(old_cursor, int)
+        self.assertEqual(self.for_you(cursor=old_cursor)["items"][0]["root_id"], asks[0])
+        for ask in asks[:6]:
+            self.committed(self.snooze(ask))
+        with patch("time.time", return_value=(self.until + 10) / 1000):
+            self.run_due(self.until)
+            legacy = self.for_you(cursor=old_cursor)
+            self.assertEqual([item["root_id"] for item in legacy["items"]], asks[:1])
+            first = self.for_you()
+            self.assertEqual([item["root_id"] for item in first["items"]], asks[5::-1])
+            self.assertEqual(first["next_cursor"][:2], [-self.until, 0])
+            for cursor in ([-1, 1, -1], [-1, 2, -1], [-1, False, -1], [-1, 0, 0], [-1, 0]):
+                invalid = self.store.view("owner", "for_you", {"cursor": cursor})
+                self.assertEqual(invalid["error"]["code"], "INVALID_ARGUMENT")
+            self.post("Answered", actor="owner", reply_to=asks[0])
+            second = self.for_you(cursor=first["next_cursor"])
+            self.assertEqual([item["root_id"] for item in second["items"]], [asks[6]])
+            self.assertIsNone(second["next_cursor"])
+            # The position still works after the last wake record disappears.
+            for ask in asks[1:6]:
+                self.post("Answered", actor="owner", reply_to=ask)
+            self.assertEqual(self.for_you(cursor=first["next_cursor"])["items"], second["items"])
+
+    def test_paged_answers_keep_the_scoped_snoozed_list(self):
+        self.committed(self.snooze(self.ask()))
+        args = dict(window=True, releases=True, answer_cursor=2**62)
+        page = self.for_you(**args, workspace_id="w1")
+        self.assertEqual(page["snoozed"], self.for_you(workspace_id="w1")["snoozed"])
+        self.assertEqual(self.for_you(**args, exclude_workspace_id="w1")["snoozed"], {"count": 0, "items": []})
+        self.assertIn("answers", page)
+        self.assertNotIn("items", page)
+
+    def test_snoozed_previews_fit_the_remaining_summary_bytes_and_keep_the_total(self):
+        with closing(storage._connect(self.path)[0]) as db, db:
+            db.execute("UPDATE topics SET title=? WHERE id='t1'", ("\\" * 1024,))
+        asks = [self.ask(body="🌲" * 160) for _ in range(50)]
+        for ask in asks:
+            self.committed(self.snooze(ask))
+        for _ in range(6):
+            self.ask()
+        page = self.for_you(window=True, releases=True)
+        self.assertLessEqual(self.json_size(page), LIMITS["summary_utf8_bytes"])
+        section = page["snoozed"]
+        self.assertEqual(section["count"], 50)
+        self.assertGreater(len(section["items"]), 0)
+        self.assertEqual([row["message_id"] for row in section["items"]], asks[:len(section["items"])])
 
     def test_agent_old_ask_filter_leaves_queue_builder_and_retirement_rules_unfiltered(self):
         ask = self.ask(asked=["owner", "agent-b"])

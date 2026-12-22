@@ -824,16 +824,34 @@ class Team(TeamOutputs):
             raise Refusal("INVALID_ARGUMENT", "Pass the cursor from Answers to you")
         from .unfollow import Routes
         routes = Routes(db, actor)
-        if answer_cursor is not None:
-            if release_only or self._actor_kind(db, actor) != "human":
-                raise Refusal("INVALID_ARGUMENT", "Answers to you belong to the reader's For you window")
-            return dict(discussion_answers(db, actor, workspace=workspace, excluded_workspace=excluded_workspace,
-                                           topic=answer_topic, dismissed=dismissed_answers, before=answer_cursor, quiet=routes.quiet,
-                                           window=True), instance_id=self.instance_id)
-        elsewhere = 0
-        rows, checking = [], []
         timers = snoozes.Timers(False, {}, {}) if release_only else snoozes.read(db, actor)
         sleeping, woken = timers.active, timers.woken
+
+        def finish(page):
+            page["instance_id"] = self.instance_id
+            if not release_only:
+                page["snoozed"] = snoozes.section(db, actor, sleeping, workspace, excluded_workspace, routes)
+                previews = page["snoozed"]["items"]
+                if previews:
+                    # Keep the total and the earliest previews that fit alongside the other sections.
+                    excess = len(_json(plain(page)).encode("utf-8")) - LIMITS["summary_utf8_bytes"]
+                    while previews and excess > 0:
+                        removed = previews.pop()
+                        excess -= len(_json(removed).encode("utf-8")) + (1 if previews else 0)
+            return page
+
+        if answer_cursor is not None:
+            if not timers.human:
+                raise Refusal("INVALID_ARGUMENT", "Answers to you belong to the reader's For you window")
+            return finish(discussion_answers(db, actor, workspace=workspace, excluded_workspace=excluded_workspace,
+                                             topic=answer_topic, dismissed=dismissed_answers, before=answer_cursor,
+                                             quiet=routes.quiet, window=True))
+        elsewhere = 0
+        rows, checking = [], []
+        cursor = args.get("cursor")
+        # A cursor fixes the order for the rest of the walk. A wake can appear
+        # or disappear between requests, including the Ask that ended a page.
+        by_arrival = (releases or bool(woken)) if cursor is None else isinstance(cursor, list)
         dossiers = () if release_only else self._waiting_dossiers(db, actor, snoozed=sleeping)
         for dossier, source, confirmation in self._for_you_sources(
                 db, actor, routes, dossiers, workspace, excluded_workspace, checking, woken):
@@ -851,7 +869,7 @@ class Team(TeamOutputs):
             wake = woken.get(source[1].get("ask_id"))
             if wake:
                 when = max(when or 0, wake["woke_ms"])
-            position = (-(when or 0), 0, -seq) if releases or woken else (-seq,)
+            position = (-(when or 0), 0, -seq) if by_arrival else (-seq,)
             rows.append({"root_id": root, "topic_id": topic_id, "source": source, "position": position,
                          "confirmed_ms": confirmation[0] if confirmation else None})
         wait_count = len(rows)
@@ -887,19 +905,8 @@ class Team(TeamOutputs):
                                  "position": (-notice["starts_ms"], 2, -notice["position"])})
                     deadline_count += 1
         rows.sort(key=lambda row: row["position"])
-        cursor = args.get("cursor")
         if cursor is not None:
-            if releases:
-                cursor = tuple(cursor)
-            elif woken:
-                # Keep the plain view's integer sequence cursor even when a wake
-                # moved an older message ahead of more recent posts.
-                anchor = next((r["position"] for r in rows if -r["position"][-1] == cursor), None)
-                if anchor is None:
-                    rows = [r for r in rows if -r["position"][-1] < cursor]
-                cursor = anchor
-            else:
-                cursor = (-cursor,)
+            cursor = tuple(cursor) if by_arrival else (-cursor,)
 
         def describe(item, row, source):
             wait = item["wait"]
@@ -937,10 +944,8 @@ class Team(TeamOutputs):
                 page["wiki_deadline_count"] = deadline_count
                 if deadline_refresh is not None:
                     page["wiki_deadline_refresh_in_ms"] = deadline_refresh
-        elif page["next_cursor"] is not None:
+        elif not by_arrival and page["next_cursor"] is not None:
             page["next_cursor"] = -page["next_cursor"][-1]
-        if not release_only:
-            page["snoozed"] = snoozes.section(db, actor, sleeping, workspace, excluded_workspace, routes)
         if workspace is not None:
             page["elsewhere"] = elsewhere
             if releases:
@@ -952,7 +957,7 @@ class Team(TeamOutputs):
                 and timers.human):
             page.update(discussion_answers(db, actor, workspace=workspace, excluded_workspace=excluded_workspace,
                                            topic=answer_topic, dismissed=dismissed_answers, window=window, quiet=routes.quiet))
-        return dict(page, instance_id=self.instance_id)
+        return finish(page)
 
     def _command_for_you_release_ack(self, db, actor, envelope):
         return acknowledge_release(self, db, actor, envelope)

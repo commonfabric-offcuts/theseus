@@ -789,8 +789,10 @@ def _view_arguments(name, args):
         elif name == "people_passkeys":
             from .passkey_end import credential_bytes
             credential_bytes(cursor)
-        elif name == "for_you" and args.get("releases") is True:
-            kinds = (0, 1, 2) if args.get("wiki_deadlines") is True else (0, 1)
+        elif name == "for_you" and (args.get("releases") is True or isinstance(cursor, list)):
+            kinds = (0,)
+            if args.get("releases") is True:
+                kinds = (0, 1, 2) if args.get("wiki_deadlines") is True else (0, 1)
             if (not isinstance(cursor, list) or len(cursor) != 3
                     or any(type(part) is not int or not -(2**63) < part < 2**63 for part in cursor)
                     or cursor[0] > 0 or cursor[1] not in kinds or cursor[2] >= 0):

@@ -785,7 +785,16 @@ Resolution, withdrawal and removal clear all timers for that Ask.
 For you returns `snoozed` with a count and up to 50 visible items ordered
 by deadline. Each has `message_id`, `topic_id`, `workspace_id`, `asked_by`,
 `line`, `topic_title` and `until_ms`. Both plain and release-aware
-windows include this list. Only `release_only` reads omit it.
+windows include this list, including paged Answers. Only `release_only`
+reads omit it. The earliest previews that fit the remaining response
+budget are included. The count covers every visible snooze.
+
+Pass `next_cursor` back unchanged. Plain pages normally return an integer
+sequence. When wakes affect ordering they use the same arrival cursor as
+the window, `[-arrival_ms, 0, -sequence]`. This position remains valid if
+the reader answers the last displayed Ask before loading the next page.
+Existing integer cursors remain accepted.
+
 Counts return at the deadline. Health processes up to eight due timers at
 a time, checks that each Ask still waits, and queues a fresh Signal notice
 for configured readers. The woken Ask uses its wake time for arrival order
