@@ -13,7 +13,7 @@ const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '
 const { control, exit } = fixtureControl(fixture);
 let browser, page;
 const states = { errors: [] };
-const build = pencilBuild(['aim.css', 'stack-look.css', 'message-menu.mjs']);
+const build = pencilBuild(['aim.css', 'look.css', 'stack-look.css', 'message-menu.mjs']);
 try {
   const { origin, agent, token, instance_id } = await control({ method: 'ready' });
   const headers = { Authorization: 'Bearer ' + token, Origin: origin, 'Content-Type': 'application/json' };
@@ -136,6 +136,21 @@ try {
   await exercise('single-existing', dossier(older));
 
   await openMode(false);
+  // On desktop the shelf in the right rail has its own curved lower edge,
+  // independent of the dossier ring. Only light Paper gets a bright inset.
+  if (look === 'paper' || look === 'black') {
+    const shelf = page.locator('#things .things-sec[data-key=dossiers]');
+    await shelf.waitFor();
+    states.shelf = await shelf.evaluate((node, opacity) => {
+      const probe = document.createElement('span');
+      probe.style.cssText = `position:absolute;box-shadow:inset 0 -1px 0 rgb(255 255 255 / ${opacity})`;
+      node.append(probe);
+      const expected = getComputedStyle(probe).boxShadow;
+      probe.remove();
+      return { shadow: getComputedStyle(node).boxShadow, expected };
+    }, look === 'paper' && colorScheme === 'light' ? .9 : .05);
+    assert.ok(states.shelf.shadow.includes(states.shelf.expected), JSON.stringify(states.shelf));
+  }
   await exercise('feed', dossier(older));
   await dossier(older).locator('.stack-count:visible').click();
   await wholeSelection('feed-tab-metadata', dossier(older));
