@@ -1058,9 +1058,10 @@ export class InlineComposer {
     if (selected) {
       const name = destinationName(selected);
       chip.firstElementChild.textContent = 'New dossier in ' + name;
+      chip.setAttribute('title', name);
       chip.setAttribute('aria-label', 'Clear destination ' + name);
       chip.disabled = Boolean(pending || sending || this.postingSelected || this.waitingImageSend());
-    }
+    } else chip.removeAttribute('title');
     this.root.toggleAttribute('data-conversation-sent', published);
     const line = selected ? (checking ? 'Checking send…'
       : sending || this.postingSelected ? 'Sending…' : '')
