@@ -226,9 +226,12 @@ async function check({ origin, topic, session, shortTree }, width, look) {
     await selectedFace(result.stack.rect.top);
     if (before) {
       await press(foot.locator('.guide-open'));
-      await page.locator('dialog.interaction-guide').waitFor();
+      const guide = page.locator('dialog.interaction-guide');
+      await guide.waitFor();
       await shot('guide');
-      await page.keyboard.press('Escape');
+      // On the old phone layout Escape can dismiss the drawer under the dialog.
+      await press(guide.getByRole('button', { name: 'Close', exact: true }));
+      await guide.waitFor({ state: 'hidden' });
       await press(settings);
       await shot('settings');
       await close();
