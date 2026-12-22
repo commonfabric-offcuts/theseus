@@ -169,18 +169,19 @@ def settle_due(store, db, now):
         topic = message and db.execute(
             "SELECT t.* FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=:topic AND " + READABLE,
             {"actor": reader, "topic": message["topic_id"]}).fetchone()
-        if not topic or not store._snooze_waits(db, topic, message, reader):
+        kind = store._snooze_wait_kind(db, topic, message, reader) if topic else None
+        if kind is None:
             db.execute("DELETE FROM metadata WHERE key=?", (key,))
             continue
         db.execute("UPDATE metadata SET value=? WHERE key=?", (_json(dict(timer, woke_ms=now)), key))
         owner_signal.record_ask(db, topic["id"], ask, message["author_id"], [reader], now,
-                                db_path=store.path, instance_id=store.instance_id, wake=True, intent=message["intent"])
+                                db_path=store.path, instance_id=store.instance_id, wake=True, wait_kind=kind)
         _changed(store, db, reader, topic, message)
     return bool(rows)
 
 
 def section(store, db, reader, active, workspace, excluded_workspace, routes):
-    from .blocking import first_line
+    from .blocking import ASK_COLUMNS, first_line
     from .dossier_feed import VisibleWaitDossiers
     from .message_edit import withheld, words
     from .removal import ACTIVE
@@ -191,28 +192,34 @@ def section(store, db, reader, active, workspace, excluded_workspace, routes):
         visibility = VisibleWaitDossiers(db, reader)
         payloads = store._payload_waits(db, reader, active)
         rows = db.execute(
-            "SELECT m.id,m.topic_id,t.workspace_id,m.author_id,m.intent,substr(CAST(t.title AS BLOB),1,1025),"
-            + words("m", chars=512, plain=True) + " FROM json_each(:active) s "
+            "SELECT " + ASK_COLUMNS + ",t.workspace_id,t.kind AS topic_kind,substr(CAST(t.title AS BLOB),1,1025) AS title,"
+            + words("m", chars=512, plain=True) + " AS line FROM json_each(:active) s "
             "CROSS JOIN messages m ON m.id=s.key CROSS JOIN topics t ON t.id=m.topic_id "
             "CROSS JOIN workspaces w ON w.id=t.workspace_id WHERE t.archived=0 AND t.replaced_by IS NULL "
             "AND (:workspace IS NULL OR t.workspace_id=:workspace) AND t.workspace_id IS NOT :excluded AND "
             + READABLE + " AND " + VISIBLE + " AND " + ACTIVE + " ORDER BY s.value,m.seq",
             {"active": _json(active), "actor": reader, "workspace": workspace, "excluded": excluded_workspace})
-        for ask, topic, outcome, author, intent, title, body in rows:
+        for row in rows:
+            ask, topic, outcome = row["id"], row["topic_id"], row["workspace_id"]
             payload = payloads.get(ask)
-            if not payload and intent != "ask":
+            if not payload and row["intent"] != "ask":
                 continue
-            # Only an uncovered question survives Unfollow, just as in Routes.entries.
+            # Only an open question for this reader can bypass Unfollow.
+            # Resolve ambiguous sources only, without rereading ordinary timers.
             ask_id = None if payload else ask
+            if payload and row["intent"] == "ask" and outcome in routes.quiet:
+                place = {"id": topic, "workspace_id": outcome, "kind": row["topic_kind"]}
+                if store._ask_waits(db, place, row, reader):
+                    ask_id = ask
             if withheld(ask) or not routes.shows(outcome, ask_id) or not visibility.includes(topic, ask):
                 continue
             count += 1
             if len(items) < 50:
-                item = dict(message_id=ask, topic_id=topic, workspace_id=outcome, asked_by=author,
-                            topic_title=_prefix(title)[0], until_ms=active[ask])
+                item = dict(message_id=ask, topic_id=topic, workspace_id=outcome, asked_by=row["author_id"],
+                            topic_title=_prefix(row["title"])[0], until_ms=active[ask])
                 if payload:
                     item.update(kind="preview", line=payload["text"])
                 else:
-                    item["line"] = first_line(body)
+                    item["line"] = first_line(row["line"])
                 items.append(item)
     return {"count": count, "items": items}

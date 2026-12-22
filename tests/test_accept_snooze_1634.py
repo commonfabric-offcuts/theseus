@@ -78,6 +78,52 @@ class AcceptSnoozeCase(ReaderCase):
             self.assertEqual(self.sql("SELECT key FROM metadata WHERE key GLOB ?", (prefix + "*",)),
                              [(prefix + ask + ":owner",)])
 
+    def mixed_timers(self):
+        first, second = self.post("First"), self.post("Second")
+        own = self.ask("May we send this?", root=first)
+        other = self.post("Check copy", reply_to=second, intent="ask", addressees=["agent-b"])
+        for root, message in ((first, own), (second, other)):
+            self.cover(root, payload={"kind": "preview", "message_id": message, "text": "Ready"})
+            self.committed(self.snooze(message))
+        return own, other
+
+    def test_unfollow_routes_a_question_linked_as_a_preview_by_who_still_owes_an_answer(self):
+        own, other = self.mixed_timers()
+        self.follow(0, unfollowed=True)
+        section = self.for_you()["snoozed"]
+        self.assertEqual(section["count"], 1)
+        self.assertEqual([r["message_id"] for r in section["items"]], [own])
+        self.follow(1, unfollowed=False)
+        self.assertCountEqual([r["message_id"] for r in self.for_you()["snoozed"]["items"]], [own, other])
+
+    def test_only_the_owners_open_question_can_wake_through_unfollow(self):
+        own, other = self.mixed_timers()
+        self.follow(0, unfollowed=True)
+        with patch.object(owner_signal, "_configured_senders", return_value={"owner": object()}), \
+                patch("time.time", return_value=self.until / 1000):
+            timers.SnoozeCase.run_due(self, self.until)
+            self.assertEqual([row["wait"]["ask_id"] for row in self.for_you()["items"]], [own])
+            prefix = owner_signal.NOTICE + f"wake:{self.until}:ask:"
+            self.assertEqual(self.sql("SELECT key FROM metadata WHERE key GLOB ?", (prefix + "*",)),
+                             [(prefix + own + ":owner",)])
+
+    def test_unfollow_rechecks_a_queued_wake_for_a_preview_on_someone_elses_question(self):
+        own, other = self.mixed_timers()
+        with patch.object(owner_signal, "_configured_senders", return_value={"owner": object()}), \
+                patch("time.time", return_value=self.until / 1000):
+            timers.SnoozeCase.run_due(self, self.until)
+        ids = [f"wake:{self.until}:ask:{m}:owner" for m in (own, other)]
+
+        def visible():
+            with closing(storage._connect(self.path)[0]) as db:
+                def actionable(topic, row):
+                    return self.store._owner_signal_actionable(db, topic, row, "owner")
+                return [row["id"] for row in owner_signal._visible_notices(db, ids, actionable, 0, "owner")]
+
+        self.assertEqual(visible(), ids)
+        self.follow(0, unfollowed=True)
+        self.assertEqual(visible(), ids[:1])
+
     def test_preview_uses_title_and_wakes_without_reading_or_accepting(self):
         root, message = self.preview("Launch", "Please see attached.", waiting=True)
         self.cover(root, payload={"kind": "preview", "text": "Ready to send", "message_id": message})

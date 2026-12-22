@@ -140,11 +140,11 @@ def cancel_ask(db, recipient, message_id, woke_ms):
                 _retire(db, notice_id)
 
 
-def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id, wake=False, intent="ask"):
+def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id, wake=False, wait_kind="ask"):
     # Preview wakes share the Ask notice ID for cancellation, but only an
     # actual question can bypass Unfollow if nobody covers it.
     _record_addressed(db, "ask", topic_id, message_id, author, recipients, now, db_path, instance_id,
-                      wake=wake, ask_id=message_id if intent == "ask" else None)
+                      wake=wake, ask_id=message_id if wait_kind == "ask" else None)
 
 
 def record_mention(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id):
@@ -326,7 +326,8 @@ def _visible_notices(db, ids, is_actionable, cutoff, recipient=RECIPIENT):
              author_name=row["author_name"], body=row["current_body"])
         for row in rows if routes.shows(row["workspace_id"], row["id"] if row["intent"] == "ask" else None)
         and is_actionable(
-            {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}, row)
+            {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"],
+             "unfollowed": row["workspace_id"] in routes.quiet}, row)
     ]
     alert_ids = [notice_id for notice_id in ids
                  if notice_id.startswith("connector:") or recipient == RECIPIENT and notice_id.startswith(MACHINE_ID_PREFIX)]

@@ -325,9 +325,17 @@ class Covers(VisualParts, CoverRuns):
         return payload_releases(db, actor, deliveries, roots).keys() | preview_answers(db, actor, previews).keys()
 
     def _snooze_waits(self, db, topic, message, reader):
-        return (message["private_to"] is None
-                and (self._ask_waits(db, topic, message, reader)
-                     or message["id"] in self._payload_waits(db, reader, [message["id"]])))
+        return self._snooze_wait_kind(db, topic, message, reader) is not None
+
+    def _snooze_wait_kind(self, db, topic, message, reader):
+        # A preview can point at a question for this reader or someone else.
+        # As in For you, a question still waiting on this reader takes priority.
+        if message["private_to"] is None:
+            if self._ask_waits(db, topic, message, reader):
+                return "ask"
+            if message["id"] in self._payload_waits(db, reader, [message["id"]]):
+                return "preview"
+        return None
 
     def _payload_waits(self, db, reader, messages):
         """Current deliverables for one timer command or a bounded page of reader timers."""
