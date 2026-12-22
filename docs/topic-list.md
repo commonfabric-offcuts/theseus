@@ -64,7 +64,7 @@ and delete take the last known folder revision with `--expected`.
 | `folder.edit_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
 | `folder.move` | `{workspace_id, folder_id}` | `{parent_id, before_id?}` | `folder_revision` |
 | `folder.move_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
-| `folder.place` | `{workspace_id}` | `{topic_ids?, folder_ids?, dest, mode}` | No folder revision |
+| `folder.place` | `{workspace_id}` | `{topic_ids?, folder_ids?, dest, mode, before?, after?}` | Optional `order_revision` for positioned placement |
 | `folder.place_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
 
 A name is trimmed, must be nonempty, and can take up to 4,096 UTF-8 bytes.
@@ -151,6 +151,15 @@ home. Mode `alias` adds an alias in the
 named folder, and `unalias` removes it. Both require a folder and leave the
 home alone, even if it is in the named folder. Other aliases stay where they are.
 
+For an exact position in the destination, pass either `before` or `after`
+with the sibling row key (`topic:ID` or `folder:ID`). This works for moves
+to a folder or the outcome root and for aliases in a folder. A positioned
+drop keeps the reader's personal mixed order and changes it in the same
+transaction as the placement. The destination must contain the anchor, and
+its order must fit the mixed-order limits. When supplied, the
+`order_revision` must match the destination's current order revision.
+Omitting both keys keeps the usual placement behavior.
+
 The result contains `workspace_id`, `dest`, `changes`, `unchanged`, and
 `undo`. Each changed row contains `topic_id`, its placement `revision`, and
 `before` and `after` snapshots with `home` (folder ID or null) and `alias`
@@ -215,6 +224,9 @@ folders, with the same before and after snapshots as `folder.move`. The
 same Undo restores those folders to their prior parents and positions. It
 refuses the entire reversal when a moved folder changed or restoring the
 tree would exceed its limits or introduce a cycle.
+A positioned receipt also returns the destination's `order` when it
+changed. The same Undo puts back that order and the placement together.
+A newer destination order refuses the entire reversal.
 The placement revisions also cover folder creation with topics and folder
 deletion. Editing a folder name leaves this reversal available. Retrying either
 command with its original request ID replays its existing receipt.
