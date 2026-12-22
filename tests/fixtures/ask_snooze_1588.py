@@ -54,6 +54,10 @@ def main():
                     ask_wait={"root_id": root, "cover_revision": cover["cover_revision"], "questions": [{
                         "actor_id": "owner", "text": text, "options": ["Yes", "No"], "default": "Yes", "reason": None,
                     }]})
+            elif method == "snooze":
+                answer = int(time.time() * 1000) + request["hours"] * 3600_000
+                case.committed(case.command("ask.snooze", {"until_ms": answer},
+                                            {"message_id": ids[request["card"]]}))
             elif method == "due":
                 # Replace a long preset by a short real deadline. Run the same
                 # worker as Health after it passes, without changing the host clock.

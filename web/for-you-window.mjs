@@ -5,7 +5,7 @@ import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit } from './ask-check-age.mjs';
 import { snoozeOwner, choiceControls } from './ask-choice-controls.mjs';
 import { retireReplacedTimers, snoozeChip, wakeWords } from './ask-snooze.mjs';
-import { paintSnoozed } from './for-you-snoozed.mjs';
+import { holdPressedWake, paintSnoozed } from './for-you-snoozed.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
@@ -1199,6 +1199,8 @@ export class ForYouWindow {
 
   holdReadingRow() {
     const body = this.list?.parentElement;
+    const wake = holdPressedWake(this.snoozedSection, body);
+    if (wake) return wake;
     const interaction = interactionTarget(body);
     const restore = holdInteraction(body, interaction);
     if (!restore && !body?.scrollTop) return null;

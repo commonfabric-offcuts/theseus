@@ -1,27 +1,36 @@
 import { snoozeOwner } from './ask-choice-controls.mjs';
 import { snoozeTime, wakeAsk } from './ask-snooze.mjs';
 import { glyph } from './glyphs.mjs';
+import { holdInteraction } from './interaction-anchor.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
 
 const rendered = new WeakMap();
 
-export function paintSnoozed(host, result, nameOf, key, current) {
-  host.hidden = !result?.count;
-  const doc = host.ownerDocument;
-  if (host.hidden) {
-    if (host.firstChild) host.replaceChildren();
-    rendered.delete(host);
-    return;
+// A wait leaving above Snoozed can move the pressed button even if the
+// fold itself never moves a row. Anchor it only for the life of this press.
+export function holdPressedWake(host, port) {
+  const press = rendered.get(host)?.press;
+  if (!press || !port?.contains(press.button)) return null;
+  const { button, controller } = press;
+  if (!press.anchored) {
+    press.anchored = true;
+    const sheet = button.closest('.for-you-sheet');
+    const before = sheet?.style.blockSize;
+    if (sheet) sheet.style.blockSize = sheet.getBoundingClientRect().height + 'px';
+    controller.signal.addEventListener('abort', () => {
+      if (sheet) sheet.style.blockSize = before;
+      holdInteraction(port, null); // Release any temporary scroll padding.
+    });
   }
-  const labels = result.items.map(item => nameOf(item.asked_by));
-  const signature = JSON.stringify([key, result, labels]);
-  if (signature === rendered.get(host)) return;
-  const focus = host.contains(doc.activeElement) && doc.activeElement;
-  const rowFocus = focus?.dataset?.wake;
+  const restore = holdInteraction(port, { node: button, writing: false });
+  return () => !controller.signal.aborted && restore();
+}
+
+function mount(host, key) {
+  const doc = host.ownerDocument;
   const heading = doc.createElement('h3'), toggle = doc.createElement('button');
   heading.className = 'for-you-group';
   toggle.type = 'button';
-  toggle.textContent = 'Snoozed · ' + result.count;
   heading.append(toggle);
   const list = doc.createElement('div');
   function fold(folded) {
@@ -35,31 +44,121 @@ export function paintSnoozed(host, result, nameOf, key, current) {
     fold(!list.hidden);
     try { doc.defaultView.localStorage.setItem(key, list.hidden ? 'folded' : 'open'); } catch { /* Keep this visit. */ }
   };
-  let restore;
-  result.items.forEach((item, index) => {
-    const row = doc.createElement('div');
-    row.className = 'snoozed-row';
-    const copy = doc.createElement('div');
-    const title = doc.createElement('strong'), detail = doc.createElement('span');
-    title.textContent = labels[index] + ': ' + withoutInlineEmphasis(item.line);
-    detail.textContent = item.topic_title + ' · until ' + snoozeTime(item.until_ms);
-    copy.append(title, detail);
-    const button = doc.createElement('button');
-    button.type = 'button';
-    button.textContent = 'Wake now';
-    button.dataset.wake = item.message_id;
-    if (rowFocus === item.message_id) restore = button;
-    button.onclick = async () => {
-      const owner = snoozeOwner();
-      if (button.disabled || !owner || !current()) return;
-      button.disabled = true;
-      try { await wakeAsk(doc, owner, item.message_id, item.until_ms); }
-      finally { button.disabled = false; }
-    };
-    row.append(glyph('clock', doc, 15), copy, button);
-    list.append(row);
-  });
   host.replaceChildren(heading, list);
-  rendered.set(host, signature);
-  if (focus) (restore ?? toggle).focus({ preventScroll: true });
+  const view = { host, key, toggle, list, rows: new Map() };
+  rendered.set(host, view);
+  return view;
+}
+
+// A refresh may insert a shorter timer ahead of a pressed button. Append new
+// rows for now and apply the latest order once the gestures and commands settle.
+function reconcile(view) {
+  const { host, list, rows, order, toggle } = view;
+  if (rendered.get(host) !== view) return;
+  // Even removing a sibling above the target can move it before pointerup.
+  if (view.press) return;
+  const focus = host.ownerDocument.activeElement;
+  const focused = list.contains(focus);
+  let held = false;
+  for (const [id, entry] of rows) {
+    if (entry.button.disabled) held = true;
+    else if (!order.has(id)) {
+      entry.row.remove();
+      rows.delete(id);
+    }
+  }
+  if (!held) {
+    let next = list.firstElementChild;
+    for (const id of order) {
+      const { row } = rows.get(id);
+      if (row === next) next = next.nextElementSibling;
+      else if (list.moveBefore) list.moveBefore(row, next);
+      else list.insertBefore(row, next);
+    }
+  }
+  if (focused && !list.contains(focus)) toggle.focus({ preventScroll: true });
+  else if (focused && host.ownerDocument.activeElement !== focus) focus.focus({ preventScroll: true });
+}
+
+function makeRow(view, id) {
+  const doc = view.host.ownerDocument;
+  const row = doc.createElement('div'), copy = doc.createElement('div');
+  row.className = 'snoozed-row';
+  const title = doc.createElement('strong'), detail = doc.createElement('span');
+  copy.append(title, detail);
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Wake now';
+  button.dataset.wake = id;
+  row.append(glyph('clock', doc, 15), copy, button);
+  const entry = { row, title, detail, button };
+  button.onpointerdown = event => {
+    if (event.button !== 0 || event.isPrimary === false || button.disabled) return;
+    view.press?.controller.abort();
+    const controller = new AbortController();
+    view.press = { button, controller };
+    const options = { capture: true, signal: controller.signal };
+    const finish = () => {
+      if (controller.signal.aborted) return;
+      controller.abort();
+      view.press = null;
+      reconcile(view);
+    };
+    // Let the native click take over before moving the button. Also release
+    // a cancelled press or one which ends outside the button without a click.
+    doc.addEventListener('pointerup', up => {
+      if (up.pointerId === event.pointerId) setTimeout(finish, 0);
+    }, options);
+    doc.addEventListener('pointercancel', cancel => {
+      if (cancel.pointerId === event.pointerId) finish();
+    }, options);
+    doc.defaultView.addEventListener('blur', finish, { signal: controller.signal });
+  };
+  button.onclick = async () => {
+    const owner = snoozeOwner();
+    if (button.disabled || !owner || rendered.get(view.host) !== view || !view.current()) return;
+    if (view.rows.get(id) !== entry || !view.order.has(id)) return;
+    if (view.press?.button === button) {
+      view.press.controller.abort();
+      view.press = null;
+    }
+    button.disabled = true;
+    try { await wakeAsk(doc, owner, id, entry.until); }
+    finally { button.disabled = false; reconcile(view); }
+  };
+  view.rows.set(id, entry);
+  view.list.append(row);
+  return entry;
+}
+
+export function paintSnoozed(host, result, nameOf, key, current) {
+  let view = rendered.get(host);
+  host.hidden = !result?.count;
+  if (host.hidden || !view || view.key !== key) {
+    view?.press?.controller.abort();
+    rendered.delete(host);
+    if (host.hidden) {
+      if (host.firstChild) host.replaceChildren();
+      return;
+    }
+    view = mount(host, key);
+  }
+  view.current = current;
+  const labels = result.items.map(item => nameOf(item.asked_by));
+  const signature = JSON.stringify([result, labels]);
+  if (signature === view.signature) return;
+  view.signature = signature;
+  view.toggle.textContent = 'Snoozed · ' + result.count;
+  view.order = new Set();
+  result.items.forEach((item, index) => {
+    const id = item.message_id;
+    view.order.add(id);
+    const entry = view.rows.get(id) ?? makeRow(view, id);
+    entry.until = item.until_ms;
+    const title = labels[index] + ': ' + withoutInlineEmphasis(item.line);
+    const detail = item.topic_title + ' · until ' + snoozeTime(item.until_ms);
+    if (entry.title.textContent !== title) entry.title.textContent = title;
+    if (entry.detail.textContent !== detail) entry.detail.textContent = detail;
+  });
+  reconcile(view);
 }
