@@ -65,10 +65,22 @@ export class PersonReads {
     this.pages.delete(part);
   }
   async load(part, more = false) {
+    // A click on Older must not cancel an access check or reuse the old
+    // cursor. Wait for that check, unless the tab or request was replaced.
+    const active = this.requests.get(part);
+    if (more && active?.pending) {
+      try { await active.pending; } catch { return; } // The original caller reports the failure.
+      if (this.requests.get(part) !== active) return;
+    }
     const before = this.pages.get(part);
     if (more && before?.next_cursor == null) return;
     const request = {};
     this.requests.set(part, request);
+    request.pending = this.fetchPages(part, more, before, request);
+    try { return await request.pending; }
+    finally { request.pending = null; }
+  }
+  async fetchPages(part, more, before, request) {
     const shared = part === 'person_shared';
     const args = { person_id: this.id, ...(!shared && { part }), ...(more && { cursor: before.next_cursor }) };
     // Recheck each visible page. An unchanged first page says nothing

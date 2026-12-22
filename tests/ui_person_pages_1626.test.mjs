@@ -224,3 +224,48 @@ test('Waiting refresh preserves a live reply but removes answered or no longer v
   page.render();
   assert.doesNotMatch(page.waitingPanel.text,/Green/);
 });
+
+test('An Older request waits for access revalidation and uses the new cursor', async () => {
+  for (const part of ['activity','tells','waiting_on_me','waiting_on_them']) {
+    let resume, revoked = false;
+    const calls = [];
+    const reads = new PersonReads('maya', async (_, { cursor }) => {
+      calls.push(cursor);
+      if (!cursor && revoked) await new Promise(resolve => { resume = resolve; });
+      const items = !cursor ? ['kept'] : cursor === 10 ? (revoked ? [] : ['revoked']) : ['older'];
+      const next_cursor = !cursor ? 10 : cursor === 10 ? (revoked ? 18 : 20) : null;
+      return {person_id:'maya',part,items,next_cursor};
+    });
+    await reads.load(part);
+    await reads.load(part,true);
+    assert.deepEqual(reads.pages.get(part).items, ['kept','revoked']);
+    revoked = true;
+    const refresh = reads.load(part);
+    const older = reads.load(part,true);
+    resume();
+    await Promise.all([refresh,older]);
+    assert.deepEqual(reads.pages.get(part).items, ['kept','older']);
+    assert.deepEqual(calls, [undefined,10,undefined,10,18]);
+  }
+});
+
+test('A waiting Older request cannot revive a forgotten feed or append after a failed check', async () => {
+  for (const dropped of [false, true]) {
+    let reject, calls = 0;
+    const reads = new PersonReads('maya', async () => {
+      if (++calls === 1) return {person_id:'maya',part:'activity',items:['first'],next_cursor:10};
+      if (calls === 2) return new Promise((_, fail) => { reject = fail; });
+      return {person_id:'maya',part:'activity',items:['unexpected'],next_cursor:null};
+    });
+    await reads.load('activity');
+    const check = reads.load('activity');
+    const older = reads.load('activity',true);
+    if (dropped) reads.forget('activity');
+    reject(Error('Access check failed'));
+    if (dropped) await check;
+    else await assert.rejects(check, /Access check failed/);
+    await older;
+    assert.equal(calls,2);
+    assert.deepEqual(reads.pages.get('activity')?.items, dropped ? undefined : ['first']);
+  }
+});
