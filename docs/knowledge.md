@@ -104,7 +104,10 @@ records the fields for one option together and offers its own Undo.
 
 ## Ask before recording
 
-When a Wiki has **Ask before recording** enabled (`approve_first`), an agent
+Only a person can turn **Ask before recording** (`approve_first`) on or off.
+An agent creates a Wiki with direct recording, even when using `asked_in`.
+
+When a Wiki has **Ask before recording** enabled, an agent
 uses `aim-next know propose WIKI TOPIC` and checks the returned state.
 A person decides whether to record any offer still in Proposed.
 Use `--new-page NAME --page-kind KIND` for a
@@ -118,7 +121,7 @@ answers or in Linked from even when those facts have no placement of their
 own. Ask a person to change the page’s fact links or to rename or remove
 an existing page or fact. Agents can still save unfiled facts, make offers,
 mark facts wrong, pin, mark work done, set section layout, and record runs.
-Only a person can turn the setting off or archive a Wiki with it enabled.
+Only a person can archive a Wiki with this setting enabled.
 People can continue to record directly and use Record all.
 
 `aim-next wiki show WIKI` reports the setting and `aim-next wiki guide`
@@ -462,7 +465,7 @@ sources, author and original topic when placed or moved.
 | `knowledge.page_description_set` | `{wiki_id, page_id}` | `words` and `fact_id` (null before the first line). Requires `expected.fact_revision`, or 0 when there is no current line. |
 | `knowledge.page_link` | `{page_id}` | `linked` (boolean) and `facts`, 1–25 distinct `{fact_id, fact_revision}` selections |
 | `knowledge.page_link_undo` | `{page_id, operation_id}` | None. The operation must be the reader's committed link batch. |
-| `knowledge.place` | `{fact_id}` | `page_id`, `field`, `section`, optional `cardinality` and `value` |
+| `knowledge.place` | `{fact_id}` | `page_id`, `field`, `section`, optional `cardinality`, `value`, `date_ms` and boolean `replace` |
 | `knowledge.field_add` | `{page_id}` | `field`, `section`, `subject`, `words`, `sources` |
 
 `knowledge.field_add` creates a fact already placed in the named page and
@@ -508,10 +511,18 @@ keys. The first placement in a field defines it as `one` or `many`
 cardinality. Omit `value` to keep the fact's existing short value, or pass
 null to clear it. The original sentence stays in `words`.
 
-A `one` field keeps one current value per page across sections. Placing a
-different value there supersedes the former value and points it to the placed
-fact. Open questions can share the field and stay open during value
-placement. A `many` field keeps each current value. Both changes and their search
+A `one` field normally keeps one current value per page across sections.
+Save a records table first to give each record subject its own slot in that
+section. A new fact for the same subject in the same slot supersedes the
+old fact. Subject keys ignore case and collapse whitespace. If the slot
+holds a different subject, `knowledge.place` returns `FIELD_OCCUPIED` and
+leaves both facts intact unless the caller sets `replace: true`. When
+placement supersedes a fact, the result includes `displaced`, a list of
+`{fact_id, subject, words}` for the previous facts. The old fact points to
+its replacement. Recording an accepted proposal remains an explicit choice.
+
+Open questions can share the field and stay open during value placement.
+A `many` field keeps each current value. Both changes and their search
 projections and fact history commit together. Placement writes a `placed`
 act with the before and after page, field, section and value. A repeat with
 the same placement and current revision changes nothing.
@@ -701,8 +712,11 @@ it can open in. The selected Wiki wins when it already holds the page.
 `wiki.create` takes a `topic_id`, a name and a purpose of `keeps` or
 `learns`. `wiki.update` takes a `wiki_id` and the owning topic revision.
 It can edit the name, Keeps text, keeper, cadence or approval setting.
-Create accepts the same optional settings. An agent creating on request
-passes `asked_in`, the ID of a delivered public message in the same topic.
+Create accepts the same optional settings. Core returns `FORBIDDEN` when
+an agent enables `approve_first` on creation or changes it on update.
+Agents can edit other permitted settings while leaving approval unchanged.
+An agent creating on request passes `asked_in`, the ID of a delivered public
+message in the same topic.
 The message must come from a person who can manage the topic, identify the
 agent as an addressee or name no one, and be available to the agent outside
 a pre-delivery edit hold. A delegated, withdrawn, or removed message gives

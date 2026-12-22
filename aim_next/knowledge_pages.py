@@ -512,7 +512,7 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
         fact = self._knowledge_write_target(db, actor, envelope, ("current",))
         args = envelope["args"]
         required = {"page_id", "field", "section"}
-        if required - args.keys() or args.keys() - required - {"cardinality", "value", "date_ms"}:
+        if required - args.keys() or args.keys() - required - {"cardinality", "value", "date_ms", "replace"}:
             raise Refusal("INVALID_ARGUMENT", "Give the page, field and section for this fact")
         page = self._wiki_page(db, actor, args["page_id"])
         if page["workspace_id"] != fact["workspace_id"]:
@@ -524,6 +524,9 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
         cardinality = args.get("cardinality")
         if "cardinality" in args and cardinality not in ("one", "many"):
             raise Refusal("INVALID_ARGUMENT", "Wiki field cardinality must be one or many")
+        replace = args.get("replace", False)
+        if type(replace) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Wiki field replace must be a boolean")
         before = _placement(fact)
         date = _wiki_date(args.get("date_ms", fact["date_ms"]))
         value = args.get("value", before["value"])
@@ -538,11 +541,17 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
         now = _now_ms()
         pages = (fact["about"], page["id"])
         replaced = []
+        old = None
         if cardinality == "one" and fact["kind"] != "question":
             sections = wiki_record_sections(db, page["id"])
             slot = wiki_value_slot(sections, page["name"], section, fact["subject"])
-            replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now,
-                                                sections, slot, direct_placement=pages, notify_linked_questions=True)
+            old = self._wiki_value_to_replace(db, actor, page, field, fact["id"], sections, slot, direct_placement=pages)
+            if old is not None:
+                if not replace and wiki_record_key(old["subject"]) != wiki_record_key(fact["subject"]):
+                    raise Refusal("FIELD_OCCUPIED", f"{label} already holds {old['subject']}'s value on this page. "
+                                  f"Make {section} a records table first, or place with replace.")
+                replaced = self._supersede_wiki_value(db, actor, envelope, old, fact["id"], now)
+                self._signal_linked_question_pages(db, old)
         else:
             require_page_recording(db, actor, *pages, fact_ids=(fact["id"],))
         db.execute("UPDATE knowledge_facts SET about=?,field=?,section=?,value=?,date_ms=?,revision=revision+1 WHERE id=?",
@@ -559,6 +568,8 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
             self._signal_wiki_page(db, page["id"], page["workspace_id"])
         if fact["kind"] != "question" and value != before["value"]:
             self._signal_linked_question_pages(db, fact, also_signaled_page=page["id"])
+        if old is not None:
+            result["displaced"] = [{"fact_id": old["id"], "subject": old["subject"], "words": old["words"]}]
         return result, replaced + affected
 
     def _check_wiki_correction(self, db, fact, subject, *, renamed=False, point_to_existing=False):
@@ -586,12 +597,11 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
             raise Refusal("FIELD_OCCUPIED", "This one-value field already has a current fact. Correct that fact instead",
                           details={"fact_id": existing["id"]} if point_to_existing else None)
 
-    def _replace_wiki_value(self, db, actor, envelope, page, field, fact_id, now, sections, slot,
-                            *, direct_placement=None, notify_linked_questions=False):
+    def _wiki_value_to_replace(self, db, actor, page, field, fact_id, sections, slot, *, direct_placement=None):
         # Questions can stay open beside a value until someone answers them.
         condition, params = wiki_value_condition(sections, page["name"], slot)
         rows = db.execute(
-            "SELECT f.id,f.workspace_id,f.topic_id,f.revision,f.about "
+            "SELECT f.id,f.workspace_id,f.topic_id,f.revision,f.about,f.subject,f.words "
             "FROM knowledge_facts f INDEXED BY knowledge_page_facts WHERE f.about=? AND f.state='current' "
             "AND f.workspace_id=? AND f.field=? AND f.id<>? AND f.kind<>'question'" + condition + " LIMIT 2",
             (page["id"], page["workspace_id"], field, fact_id, *params),
@@ -599,18 +609,23 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
         if direct_placement is not None:
             affected_facts = (fact_id, rows[0]["id"]) if rows else (fact_id,)
             require_page_recording(db, actor, *direct_placement, fact_ids=affected_facts)
-        if not rows:
-            return []
-        if len(rows) != 1:
+        if len(rows) > 1:
             raise Refusal("FIELD_CARDINALITY", "Resolve the extra values in this one-value field first")
-        old = rows[0]
+        return rows[0] if rows else None
+
+    def _replace_wiki_value(self, db, actor, envelope, page, field, fact_id, now, sections, slot):
+        # Recording a proposal already explicitly accepts the replacement.
+        old = self._wiki_value_to_replace(db, actor, page, field, fact_id, sections, slot)
+        if old is None:
+            return []
+        return self._supersede_wiki_value(db, actor, envelope, old, fact_id, now)
+
+    def _supersede_wiki_value(self, db, actor, envelope, old, fact_id, now):
         db.execute("UPDATE knowledge_facts SET state='superseded',superseded_by=?,revision=revision+1 WHERE id=?",
                    (fact_id, old["id"]))
         detail = {"before": {"state": "current", "superseded_by": None},
                   "after": {"state": "superseded", "superseded_by": fact_id}}
         _, affected = self._change_knowledge_fact(db, actor, envelope, old, "superseded", detail, now=now)
-        if notify_linked_questions:
-            self._signal_linked_question_pages(db, old)
         return affected
 
     def _questions_with_existing_answers(self, db, page, questions):

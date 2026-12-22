@@ -80,10 +80,11 @@ and its source with page show PAGE before saying it was recorded.
    When a person who manages the topic asks you to make a Wiki, use:
    wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE
    Name their actual request. If they only reacted, ask for a short written
-   reply. Use learns for ongoing research. Set --keeper AGENT and
-   --approve-first at creation when requested. A manager creating a Wiki
-   directly can omit --asked-in. Verify creation before recording any
-   facts. On WIKI_NOT_ASKED, use the manager Ask above.
+   reply. Use learns for ongoing research. Set --keeper AGENT when requested.
+   A manager creating a Wiki directly can omit --asked-in. Verify creation
+   before recording any facts. On WIKI_NOT_ASKED, use the manager Ask above.
+   Only a person can turn on Ask before recording in Wiki settings.
+   While it is off, record sourced facts directly.
    For a Learns Wiki that allows direct recording, save the starting questions:
    know questions WIKI --question QUESTION
    If it asks first, ask the person to save the starting questions. Core

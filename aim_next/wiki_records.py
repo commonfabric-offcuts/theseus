@@ -11,7 +11,7 @@ from .invite import name_key
 from .knowledge import RESEARCH_AGENT_KEY, _knowledge_text
 from .delivery import _now_ms
 from .operation_records import committed_result
-from .wiki_recording import require_person_to_disable, require_wiki_recording
+from .wiki_recording import require_person_to_disable, require_person_to_enable, require_wiki_recording
 
 
 PURPOSES = ('keeps', 'learns')
@@ -239,6 +239,8 @@ class WikiRecords:
             if args.get('keeper_id') is None:
                 args = dict(args, keeper_id=actor)
         values = self._wiki_settings(db, topic, args)
+        if values['approve_first']:
+            require_person_to_enable(db, actor)
         if args['purpose'] == 'keeps' and values['cadence'] is None:
             values['cadence'] = 'nightly'
         if request_id:
@@ -302,6 +304,8 @@ class WikiRecords:
         values = self._wiki_settings(db, topic, args, wiki)
         if all(wiki[key] == value for key, value in values.items()):
             return {'wiki_id': wiki['id'], 'topic_revision': topic['version']}, []
+        if not wiki["approve_first"] and values["approve_first"]:
+            require_person_to_enable(db, actor)
         if wiki["approve_first"] and not values["approve_first"]:
             require_person_to_disable(db, actor)
         keeper_changed = values['keeper_id'] != wiki['keeper_id']
