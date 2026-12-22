@@ -131,6 +131,9 @@ export class FolderDrag {
       if (this.pointer) this.render();
     };
     this.measure();
+    this.stopOrder = book.listen(scope => {
+      if (this.layout && [...this.layout.levels.values()].some(level => level.scope === scope)) this.refresh();
+    });
     this.rail.addEventListener('scroll', this.refresh, true);
     this.resize = new this.doc.defaultView.ResizeObserver(this.refresh);
     this.resize.observe(outcome.own);
@@ -189,7 +192,7 @@ export class FolderDrag {
       }
       edges(boxes);
       const { left, top, width } = host.getBoundingClientRect();
-      levels.set(id, { boxes, first: { left, width, before: top }, revision: book.entry(rail.scope).revision });
+      levels.set(id, { boxes, first: { left, width, before: top }, scope: rail.scope, revision: book.entry(rail.scope).revision });
     };
     measureLevel(null, outcome.rail, outcome.parts?.host);
     for (const { folder: entry } of folders.values()) {
@@ -219,10 +222,12 @@ export class FolderDrag {
     const group = boxes.map(box => box.key);
     const done = [...outcome.li.querySelectorAll('[data-topic-group=done]')]
       .filter(node => node.getClientRects().length).map(node => node.getBoundingClientRect());
+    const archived = [...outcome.li.querySelectorAll('[data-topic-group=archived]')]
+      .filter(node => node.getClientRects().length).map(node => node.getBoundingClientRect());
     this.layout = {
       rail, bottom, clip, top: this.scroller.scrollTop, max: this.scroller.scrollHeight - this.scroller.clientHeight,
       outcome: outcome.li.getBoundingClientRect(), header: outcome.row.getBoundingClientRect(),
-      parent: host.closest('.ol-folder'), folders, children, boxes, group, keys, level, levels, done,
+      parent: host.closest('.ol-folder'), folders, children, boxes, group, keys, level, levels, done, archived,
       local: !mixed && (folder || keys.every(key => group.includes(key))),
     };
   }
@@ -250,11 +255,13 @@ export class FolderDrag {
     const held = boxes.find(box => box.held && contains(box, y));
     const same = !root && (hit?.folder.box ?? null) === parent;
     const finished = source.parentElement.dataset.topicGroup === 'done' || done.some(box => contains(box, y));
+    const hiddenFromOpen = source.parentElement.dataset.topicGroup === 'archived' ||
+      this.layout.archived.some(box => contains(box, y));
     const style = name && band(y, hit);
     const alias = !moving && event.altKey;
-    const positioned = !finished && (alias || !held) && this.positioned(y, hit, style, root, alias);
-    if (positioned) return positioned;
-    if (alias) return name ? inside(hit.folder, 'alias') : null;
+    const positioned = !finished && !hiddenFromOpen && !held && this.positioned(y, hit, style, root, alias);
+    if (positioned) return positioned.blocked ? null : positioned;
+    if (alias) return !held && name && this.canAlias(hit.folder) ? inside(hit.folder, 'alias') : null;
     if (held && !finished) {
       // The moving folder's own block is a no-op. A descendant is never a destination.
       if (moving && hit?.folder !== moving) return null;
@@ -288,6 +295,11 @@ export class FolderDrag {
     return { ...edge, row: box.row, mode: 'order', group, level, keys, key: box.key };
   }
 
+  canAlias(folder) {
+    const { ids, homes } = this.held;
+    return folder && ids.some(id => !homes || homes.has(id) && homes.get(id) !== folder.folder.id);
+  }
+
   positioned(y, hit, headerBand, root, alias) {
     const { outcome, folder: moving, targets, mixed } = this.held;
     const beside = headerBand === 'before' || headerBand === 'after';
@@ -295,7 +307,7 @@ export class FolderDrag {
     const folder = beside ? outcome.folders.rows.get(hit.folder.folder.parent_id) : hit?.folder;
     const dest = folder?.folder.id ?? null;
     const level = this.layout.levels.get(dest);
-    if (!level || alias && !folder || !alias && !mixed && (folder?.box ?? null) === this.layout.parent ||
+    if (!level || alias && !this.canAlias(folder) || !alias && !mixed && (folder?.box ?? null) === this.layout.parent ||
         moving && !targets.place(dest)) return null;
     const first = root || headerBand === 'inside';
     const target = beside ? { box: level.boxes.find(box => box.folder === hit.folder && !box.held), style: headerBand }
@@ -304,6 +316,8 @@ export class FolderDrag {
     const mode = alias ? 'alias' : 'move';
     const row = folder?.button ?? outcome.row;
     if (!target?.box) return { row, box: level.first, style: 'before', folder, mode, place: true };
+    // The coordinates can depict an optimistic order while its write settles.
+    if (book.isSaving(level.scope) || book.entry(level.scope).revision !== level.revision) return { blocked: true };
     const { box, style } = target;
     return { row: box.row, box, style, folder, mode, place: true,
       position: { args: { [style]: box.key }, revision: level.revision } };
@@ -401,6 +415,8 @@ export class FolderDrag {
     if (this.frame) this.doc.defaultView.cancelAnimationFrame(this.frame);
     this.rail?.removeEventListener('scroll', this.refresh, true);
     this.resize?.disconnect();
+    this.stopOrder?.();
+    this.stopOrder = null;
     this.rail = this.scroller = this.resize = this.refresh = this.frame = this.pointer = this.layout = null;
     this.speed = 0;
     this.target(null);

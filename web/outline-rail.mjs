@@ -1506,7 +1506,7 @@ export class OutlineRail {
       this.tree.say('Wait for the current order to save.');
       return;
     }
-    this.save(scope, next, shown);
+    if (this.save(scope, next, shown) === false) return;
     const order = next.filter(each => visible.has(each));
     this.tree.say(movedWords(title, order.indexOf(id) + 1, order.length));
   }
@@ -1593,6 +1593,10 @@ export class OutlineRail {
   // ⌘Z: the last move put back.
   undo() {
     const action = book.lastUndo;
+    if (action && this.folderSelection?.pending?.orderScope === action.scope) {
+      this.tree.say('Wait for the folder placement to finish.');
+      return;
+    }
     if (action?.apply) { action.apply(); return; }
     if (this.folderSelection?.pending?.complete) {
       this.tree.say('Wait for the current order to save.');
@@ -1634,6 +1638,10 @@ export class OutlineRail {
   save(scope, shown, before, options) {
     const sender = this.sender;
     if (!sender) return;
+    if (this.folderSelection?.pending?.orderScope === scope) {
+      this.tree.say('Wait for the folder placement to finish.');
+      return false;
+    }
     const level = scope.startsWith('level:');
     const target = level ? levelArgs(...JSON.parse(scope.slice('level:'.length)))
       : scope === scopeOf(null) ? {} : { workspace_id: scope.slice('topics:'.length) };

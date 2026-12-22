@@ -235,6 +235,41 @@ class OutlineOrderCase(fixtures.StoreCase):
         self.assertEqual(undone["order"]["entries"], root_before["entries"])
         self.assertEqual(self.topics()["order"], {"ids": ["t1", "t2", "t3"], "revision": 1})
 
+    def test_positioned_placement_ranks_only_open_topics(self):
+        self.world()
+        self.topic("hidden-archived")
+        self.topic("hidden-done")
+        self.topic("archive-source")
+        target = {"workspace_id": "w1"}
+        folder = self.folder("Destination", topic_ids=["t1", "hidden-archived"])["id"]
+        for id_, args in (("hidden-archived", {"archived": True}), ("hidden-done", {"state": "done"}),
+                          ("archive-source", {"archived": True})):
+            topic = {"topic_id": id_}
+            version = self.store.view("owner", "topic", topic)["topic"]["version"]
+            self.committed(self.command("topic.update", args, topic, {"topic_revision": version}))
+        initial = [topic_entry("hidden-archived"), topic_entry("t1")]
+        self.committed(self.place_level(initial, 0, folder=folder))
+        dest = {"folder_id": folder, "order_scope": "level"}
+        for mode in ("move", "alias"):
+            for id_, view in (("hidden-done", {"done": True}), ("archive-source", {"archived": True})):
+                with self.subTest(mode=mode, topic=id_):
+                    moved = self.committed(self.command("folder.place", {
+                        "dest": folder, "mode": mode, "topic_ids": [id_], "before": "topic:t1"}, target))
+                    self.assertNotIn("order", moved)
+                    self.assertEqual(self.topics(**dest)["order"], {"entries": initial, "revision": 1})
+                    self.assertEqual(self.sql("SELECT alias FROM folder_entries WHERE folder_id=? AND topic_id=?",
+                                              (folder, id_)), [(int(mode == "alias"),)])
+                    projected = [t["id"] for t in self.topics(folder_id=folder, **view)["items"]]
+                    self.assertEqual(id_ in projected, mode == "move")
+                    self.committed(self.command("folder.place_undo", {}, dict(target, operation_id=moved["undo"]["operation_id"])))
+                    self.assertEqual(self.sql("SELECT alias FROM folder_entries WHERE folder_id=? AND topic_id=?",
+                                              (folder, id_)), [])
+        moved = self.committed(self.command("folder.place", {
+            "dest": folder, "mode": "move", "topic_ids": ["t2", "hidden-done"], "before": "topic:t1"}, target))
+        self.assertEqual(moved["order"]["entries"], [initial[0], topic_entry("t2"), initial[1]])
+        self.committed(self.command("folder.place_undo", {}, dict(target, operation_id=moved["undo"]["operation_id"])))
+        self.assertEqual(self.topics(**dest)["order"]["entries"], initial)
+
     def test_positioned_placement_refuses_stale_anchor_and_newer_order_atomically(self):
         self.world()
         dest = self.folder("Destination", topic_ids=["t2"])["id"]

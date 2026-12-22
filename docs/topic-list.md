@@ -158,6 +158,8 @@ drop keeps the reader's personal mixed order and changes it in the same
 transaction as the placement. The destination must contain the anchor, and
 its order must fit the mixed-order limits. When supplied, the
 `order_revision` must match the destination's current order revision.
+Done and Archived topics can still be filed or aliased. They keep any
+existing rank and add no rank among the open siblings.
 Omitting both keys keeps the usual placement behavior.
 
 The result contains `workspace_id`, `dest`, `changes`, `unchanged`, and
@@ -203,6 +205,9 @@ its first root slot for a move from inside a folder. The line is indented to
 the destination level. A closed folder's center band still files the drop
 inside. Hover there for 600 ms to open the folder. Hold Option to add topic
 aliases at the shown slot in an open folder or inside a closed folder.
+An Option drop needs at least one topic whose home is outside that folder.
+While the destination order is saving in this tab, the insertion target
+waits for the confirmed order. A new positioned drop then uses that revision.
 Dropping between rows reorders topics for the reader when the whole
 selection is in that list. When the selection spans lists, dragging any
 selected row moves the group to the destination list.

@@ -685,7 +685,11 @@ class TopicFolders:
             moved_folders = {change["folder_id"] for change in folder_changes}
             held = [("folder", folder["id"]) for folder in folders
                     if folder["parent_id"] == dest or folder["id"] in moved_folders]
-            held.extend(("topic", row["topic_id"]) for row in homes if mode == "move" or row["folder_id"] != dest)
+            open_topics = {row[0] for row in db.execute(
+                "SELECT id FROM topics WHERE id IN (SELECT value FROM json_each(?))"
+                " AND archived=0 AND state<>'done'", (_json(topic_ids),))}
+            held.extend(("topic", row["topic_id"]) for row in homes
+                        if row["topic_id"] in open_topics and (mode == "move" or row["folder_id"] != dest))
             placed_order, order_affected = self._position_folder_selection(
                 db, actor, workspace, dest, side, anchor, held, order, operation, bool(affected))
             if placed_order is not None:
