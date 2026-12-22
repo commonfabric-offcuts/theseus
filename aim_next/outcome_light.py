@@ -19,7 +19,7 @@ import sqlite3
 from .contract import READABLE, Refusal, _prefix
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
-from . import outcome_rules
+from . import outcome_rules, snoozes
 from .work import WORK_WINDOW_MS, work_by_topic
 
 _SCAN_PAGE = 25
@@ -28,7 +28,7 @@ _SCAN_PAGE = 25
 class OutcomeLight:
     """Store mixin: the `light` on each `workspaces` item, and the `outcome_light` view."""
 
-    def _light_asks(self, db, actor, workspace_id):
+    def _light_asks(self, db, actor, workspace_id, *, snoozed=()):
         rows = db.execute("SELECT t.id,t.kind,t.workspace_id,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix,q.said,q.ask_message_id,q.state_ms,t.state_by "
                           "FROM topic_waiting q INDEXED BY reader_waiting CROSS JOIN topics t ON t.id=q.topic_id "
                           "JOIN workspaces w ON w.id=t.workspace_id "
@@ -39,7 +39,8 @@ class OutcomeLight:
         for row in rows:
             title, truncated = _prefix(row["title_prefix"])
             place = {"topic_id": row["id"], "title": title, "title_truncated": truncated}
-            questions = self._waiting_asks(db, row, actor, visibility=visibility) if row["ask_message_id"] is not None else []
+            questions = (self._waiting_asks(db, row, actor, visibility=visibility, snoozed=snoozed)
+                         if row["ask_message_id"] is not None else [])
             asks.extend(dict(place, message_id=ask["message_id"], by=ask["by"], ms=ask["since_ms"]) for ask in questions)
             # A said wait keeps its old topic-only target only when no message asks.
             if row["said"] and not questions:
@@ -124,13 +125,15 @@ class OutcomeLight:
         """None while the outcome's pipeline is off; else its Now items with their work (pipeline.py)."""
         return self._pipeline_light_facts(db, actor, workspace_id)
 
-    def _outcome_stands(self, db, actor, workspace):
+    def _outcome_stands(self, db, actor, workspace, *, snoozed=None):
         """The whole of where the outcome stands for this reader: light, lead, facts and also."""
         now = _now_ms()
         # The questions are read first and alone, so a failure elsewhere never hides them; with them the
         # asks among them that hold a piece or a release (item 259), by the rule that clears every ask.
-        asks = self._light_asks(db, actor, workspace["id"])
-        blocking = self._blocking_on(db, actor, workspace["id"])
+        if snoozed is None:
+            snoozed = snoozes.read(db, actor).active
+        asks = self._light_asks(db, actor, workspace["id"], snoozed=snoozed)
+        blocking = self._blocking_on(db, actor, workspace["id"], snoozed=snoozed)
         try:
             pipeline = self._pipeline_facts(db, actor, workspace["id"])
             done_facts = self._done_facts(db, workspace["id"])

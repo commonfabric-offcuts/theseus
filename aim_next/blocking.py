@@ -167,7 +167,7 @@ class Blocking:
                 items.append(number)
         return {"kind": "piece", "piece_id": ref, "items": items}
 
-    def _blocking_on(self, db, actor, workspace_id=None):
+    def _blocking_on(self, db, actor, workspace_id=None, *, snoozed=()):
         """The blocking asks that still wait on this reader, in unarchived topics, in the one order (order): each
         release's first, then each piece's, newest first within each. Every blocking ask in a topic whose wait on
         the reader is from an ask is read, by the same words _ask_waits asks first (WAITS_FROM_AN_ASK), and
@@ -190,7 +190,7 @@ class Blocking:
         visibility = VisibleWaitDossiers(db, actor)
         found = []
         for row in sorted(rows, key=lambda row: order(row["kind"], row)):
-            if routes is not None and not routes.shows(row["workspace_id"], row["id"]):
+            if row["id"] in snoozed or (routes is not None and not routes.shows(row["workspace_id"], row["id"])):
                 continue
             topic = {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}
             if not self._ask_waits(db, topic, row, actor) or not visibility.includes(row["topic_id"], row["id"]):

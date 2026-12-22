@@ -144,7 +144,10 @@ def release_held(store, db, message_id):
                     db.execute("DELETE FROM topic_waiting WHERE topic_id=? AND actor_id=?", (topic_id, actor))
             store._sync_linked_attention(db, topic, actor)
     if actors:
+        from . import snoozes
         version = store._touch_topic(db, topic)
         for actor in actors:
+            # A record-owned Ask need not have a linked cover.
+            snoozes.clear(db, actor, message_id)
             store._change(db, "actor", actor, "waiting", topic_id, version)
     store._sync_blocked_piece_for_message(db, message_id)

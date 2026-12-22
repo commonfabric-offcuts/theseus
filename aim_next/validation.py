@@ -125,6 +125,7 @@ COMMANDS = {
     "message.withdraw": "_command_message_withdraw", "message.keep_ask": "_command_message_keep_ask",
     "message.unsend": "_command_message_unsend", "message.retract": "_command_message_retract",
     "message.resolve": "_command_message_resolve",
+    "ask.snooze": "_command_ask_snooze", "ask.unsnooze": "_command_ask_unsnooze",
     "message.edit": "_command_message_edit",
     "message.design": "_command_message_design",
     "message.refresh": "_command_message_refresh",
@@ -335,6 +336,8 @@ EXPECTED["outcome.pulse_refresh"] = {"pulse_revision"}
 EXPECTED["outcome.pulse_cadence"] = {"cadence_revision"}
 REQUIRED_EXPECTED["outcome.pulse_cadence"] = "cadence_revision"
 REQUIRED_EXPECTED["outcome.pulse"] = "pulse_revision"
+EXPECTED["ask.snooze"] = set()
+EXPECTED["ask.unsnooze"] = set()
 EXPECTED["for_you.check"] = set()
 EXPECTED["for_you.uncheck"] = {"checking_question_id"}
 EXPECTED["message.keep_ask"] = set()

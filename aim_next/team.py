@@ -12,7 +12,7 @@ from heapq import nlargest, nsmallest
 from secrets import token_urlsafe
 from threading import Lock
 
-from . import reply_passages, stale_asks
+from . import reply_passages, snoozes, stale_asks
 from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .ask_choice_views import ask_rows
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
@@ -752,13 +752,23 @@ class Team(TeamOutputs):
         return {"checking": items, "checking_count": count,
                 "checking_next_cursor": list(page[-1]["position"]) if len(rows) > len(page) else None}
 
-    def _for_you_sources(self, db, actor, routes, dossiers, workspace, excluded_workspace=None, checking=None):
+    def _for_you_sources(self, db, actor, routes, dossiers, workspace, excluded_workspace=None, checking=None,
+                         woken=None):
         """Choose the same active prompt per dossier for For you and the outcome Wheelhouse."""
         groups = [(dossier, list(routes.entries(dossier["workspace_id"], authors)))
                   for dossier, authors, _ in dossiers if dossier["workspace_id"] != excluded_workspace]
         checked = checking_records(db, actor, {entry[1]["ask_id"] for _, entries in groups for entry in entries
                                                if entry[1].get("ask_id")})
         confirmed = check_confirmations(db, checked)
+
+        def arrival(entry):
+            order = wait_order(entry, confirmed)
+            if not woken:
+                return order
+            ask = entry[1].get("ask_id")
+            when = confirmed[ask][0] if ask in confirmed else entry[0]["sent_ms"]
+            return max(when or 0, woken.get(ask, {}).get("woke_ms", 0)), order
+
         for dossier, entries in groups:
             root, topic_id = dossier["message_id"], dossier["topic_id"]
             in_scope = workspace is None or dossier["workspace_id"] == workspace
@@ -772,7 +782,7 @@ class Team(TeamOutputs):
                     checking.append({"root_id": root, "topic_id": topic_id, "source": entry, "check": check,
                                      "position": (check["checked_ms"], entry[0]["seq"])})
             if active:
-                source = max(active, key=lambda entry: wait_order(entry, confirmed))
+                source = max(active, key=arrival)
                 yield dossier, source, confirmed.get(source[1].get("ask_id"))
 
     def _view_for_you(self, db, actor, args):
@@ -822,9 +832,11 @@ class Team(TeamOutputs):
                                            window=True), instance_id=self.instance_id)
         elsewhere = 0
         rows, checking = [], []
-        dossiers = () if release_only else self._waiting_dossiers(db, actor)
+        timers = snoozes.Timers(False, {}, {}) if release_only else snoozes.read(db, actor)
+        sleeping, woken = timers.active, timers.woken
+        dossiers = () if release_only else self._waiting_dossiers(db, actor, snoozed=sleeping)
         for dossier, source, confirmation in self._for_you_sources(
-                db, actor, routes, dossiers, workspace, excluded_workspace, checking):
+                db, actor, routes, dossiers, workspace, excluded_workspace, checking, woken):
             root, topic_id = dossier["message_id"], dossier["topic_id"]
             if root in dismissed and self._act_revision(db, root, "cover", "") == dismissed[root]:
                 continue
@@ -836,7 +848,10 @@ class Team(TeamOutputs):
             if root == excluded and confirmation is None:
                 continue
             when, seq = confirmation or (source[0]["sent_ms"], source[0]["seq"])
-            position = (-when, 0, -seq) if releases else (-seq,)
+            wake = woken.get(source[1].get("ask_id"))
+            if wake:
+                when = max(when or 0, wake["woke_ms"])
+            position = (-(when or 0), 0, -seq) if releases or woken else (-seq,)
             rows.append({"root_id": root, "topic_id": topic_id, "source": source, "position": position,
                          "confirmed_ms": confirmation[0] if confirmation else None})
         wait_count = len(rows)
@@ -874,10 +889,22 @@ class Team(TeamOutputs):
         rows.sort(key=lambda row: row["position"])
         cursor = args.get("cursor")
         if cursor is not None:
-            cursor = tuple(cursor) if releases else (-cursor,)
+            if releases:
+                cursor = tuple(cursor)
+            elif woken:
+                # Keep the plain view's integer sequence cursor even when a wake
+                # moved an older message ahead of more recent posts.
+                anchor = next((r["position"] for r in rows if -r["position"][-1] == cursor), None)
+                if anchor is None:
+                    rows = [r for r in rows if -r["position"][-1] < cursor]
+                cursor = anchor
+            else:
+                cursor = (-cursor,)
 
         def describe(item, row, source):
             wait = item["wait"]
+            if wait.get("ask_id") in woken:
+                wait["snooze"] = woken[wait["ask_id"]]
             if row.get("confirmed_ms") is not None:
                 wait["confirmed_ms"] = row["confirmed_ms"]
             if not window:
@@ -910,8 +937,10 @@ class Team(TeamOutputs):
                 page["wiki_deadline_count"] = deadline_count
                 if deadline_refresh is not None:
                     page["wiki_deadline_refresh_in_ms"] = deadline_refresh
-        elif page["next_cursor"] is not None:
-            page["next_cursor"] = -page["next_cursor"][0]
+        else:
+            page["snoozed"] = snoozes.section(db, actor, sleeping, workspace, excluded_workspace, routes)
+            if page["next_cursor"] is not None:
+                page["next_cursor"] = -page["next_cursor"][-1]
         if workspace is not None:
             page["elsewhere"] = elsewhere
             if releases:
@@ -920,7 +949,7 @@ class Team(TeamOutputs):
                     page["elsewhere_deadlines"] = elsewhere_deadlines
         page.update(self._for_you_checking_page(db, actor, checking, check_cursor))
         if (not release_only and "cursor" not in args and "checking_cursor" not in args
-                and self._actor_kind(db, actor) == "human"):
+                and timers.human):
             page.update(discussion_answers(db, actor, workspace=workspace, excluded_workspace=excluded_workspace,
                                            topic=answer_topic, dismissed=dismissed_answers, window=window, quiet=routes.quiet))
         return dict(page, instance_id=self.instance_id)
