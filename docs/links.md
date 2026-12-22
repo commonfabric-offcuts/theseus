@@ -257,8 +257,9 @@ in the filing sheet before confirmation. Other message actions include
   outcome is not reached. The message opens for editing in place. Everyone
   sees the new words marked "Edited" (docs/message-edit.md).
 
-Where the card menu offers Close or Put away, Mark done (⇧⌘→) follows
-it. Both actions apply to the containing dossier, even on a reply. A
+For an unfinished dossier, Mark done (⇧⌘→) follows Close or Put away
+in the card menu. It applies to the whole dossier, even on a reply. A
+floating card keeps Mark done when its dossier leaves the feed. A
 right-click on a floating dossier window’s header opens the dossier menu,
 including Archive, Trash, Tags, moves and the picker for joined sources.
 Tab and Window open the dossier link and close just that floating window.

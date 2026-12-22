@@ -21,6 +21,8 @@ import { openLinksWith } from '../web/links.mjs';
 import { cardIn } from '../web/fold.mjs';
 import { menuDoor } from '../web/outline-menus.mjs';
 import { clock, repaintTimes } from '../web/times.mjs';
+import { markDoneMenuItem } from '../web/stack-menu-items.mjs';
+import { positionOf } from '../web/stack-order.mjs';
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 Element.prototype.click = function() { return this.onclick?.(event(this)); };
 const event = (target, extra={}) => ({ target, currentTarget: target, preventDefault(){this.prevented=true;}, stopPropagation(){this.stopped=true;}, ...extra });
@@ -245,4 +247,46 @@ test('1264 actual app right-click menu keeps current target and refuses retired/
  const code=slice('function runDossierMenuChoice(', 'function openDossierMenuRoute('),env={retired:false,topicUnavailable:false,views:{messages:f.messages},topic:{id:current.topic_id},messageMenuItems:()=>choices};let acted=0,choices=[{key:'act',label:'Act',act:()=>acted++}];
  const choose=()=>new Function(...Object.keys(env),code+';return runDossierMenuChoice;')(...Object.values(env))('root','act','Act',star);
  assert.equal(choose(),true);choices=[{key:'act',label:'Act',disabled:true,act:()=>acted++}];assert.equal(choose(),false);choices=[];assert.equal(choose(),false);env.retired=true;assert.equal(choose(),false);env.retired=false;env.topicUnavailable=true;assert.equal(choose(),false);assert.equal(acted,1);
+});
+
+function doneCard1599({ floating = false, keep = false, position = {} } = {}) {
+  const source = item('reply', 2, { reply_to: 'root', stack_position: { root_id: 'root', ...position } });
+  const stack = { dossier: 'root', head: source, replies: [] };
+  const anchor = { closest: selector => floating && selector === '.message-window' ? anchor : null };
+  const calls = [];
+  const ports = {
+    clearVisitNew() {}, sharedMessageMenuItems: () => [], cardMenuActs: (_, items) => items,
+    openMessageMenu: ({ items }) => items, menu: { keepChoice: () => keep && { putAway: true } },
+    topic: { id: source.topic_id }, topicUnavailable: false, holdCardReplyRestores: false,
+    feedMessages: () => new Map([[source.id, source]]),
+    messageWindows: { eligible: () => true, markDossierDone: id => calls.push(['window', id]) },
+    stackFeed: { stackFor: () => keep ? stack : null, markDone: s => calls.push(['feed', s.dossier]) },
+    markDoneMenuItem, positionOf,
+  };
+  const code = slice('function openMessageMore(', 'function openWindowMenu(');
+  const open = new Function(...Object.keys(ports), code + ';return openMessageMore;')(...Object.values(ports));
+  return { source, calls, choices: () => open(source, anchor) };
+}
+
+test('1599 floating card without a loaded stack still marks its own dossier and rejects stale roots', () => {
+  const { source, calls, choices } = doneCard1599({ floating: true });
+  const done = choices().find(choice => choice.key === 'mark-done');
+  assert.ok(done);
+  done.act();
+  source.stack_position = { root_id: 'different' };
+  done.act();
+  assert.deepEqual(calls, [['window', 'reply']]);
+  assert.deepEqual(doneCard1599().choices(), [], 'ordinary cards still require a Keep action');
+});
+
+test('1599 centered cards keep Put away but omit Mark done when done or trashed', () => {
+  for (const position of [{ trashed: true }, { below: true, aside_done: { manual: true } }]) {
+    const { choices } = doneCard1599({ keep: true, position });
+    assert.deepEqual(choices().map(x => x.key), ['keep-dossier']);
+  }
+  const { choices, calls } = doneCard1599({ keep: true });
+  const [keep, done] = choices();
+  assert.equal(keep.key, 'keep-dossier');
+  done.act();
+  assert.deepEqual(calls, [['feed', 'root']]);
 });
