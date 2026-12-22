@@ -30,7 +30,7 @@ try {
   for (const [width, look, failures] of [[1440, 'paper', 1], [1440, 'black', 4], [390, 'paper', 4],
     [390, 'black', 3], [390, 'black', 4], [1440, 'paper', 4]]) {
     const phone = width === 390, calls = [];
-    const run = { width, look, failures, calls };
+    const run = { width, look, failures, calls, scoped: [] };
     checks.push(run);
     const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 980 },
       colorScheme: look === 'paper' ? 'light' : 'dark', isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
@@ -44,13 +44,23 @@ try {
     page.on('pageerror', error => faults.push(error.message));
     await page.clock.install();
     const shot = label => page.screenshot({ path: resolve(out, [width, look, failures, label].join('-') + '.png') });
-    let failing = true;
+    let failing = true, moreFails = true;
     await page.route('**/api/view*', async route => {
       const req = route.request(), { name, args } = req.postDataJSON();
-      if (name !== 'outline_star_pages' && !(name === 'stars' && args.cursor === 9)) return route.continue();
       const lane = req.headers()['x-aim-read-class'];
-      calls.push({ name, args, lane, failing });
-      if (failing) return failures === 3
+      const more = name === 'stars' && args.cursor === 9;
+      if (!more && name !== 'outline_star_pages') {
+        // A later sidebar invalidation must see the same first page as
+        // the batch endpoint, including the cursor used by More.
+        if (['stars', 'memory_stars', 'image_stars'].includes(name) && args.topic_id === 't1' && args.cursor == null) {
+          run.scoped.push({ name, args, lane, failing });
+          if (!failing) return route.fulfill({ json: batch(['t1']).items[0][name] });
+        }
+        return route.continue();
+      }
+      const fails = more ? moreFails : failing;
+      calls.push({ name, args, lane, failing: fails });
+      if (fails) return failures === 3
         ? route.fulfill({ status: 503, json: { error: { message: 'Restart in progress' } } })
         : route.fulfill({ json: { instance_id, error: { code: 'RESOURCE_NOT_CURRENT' } } });
       return route.fulfill({ json: name === 'stars' ? result([star(args.topic_id, 8)]) : batch(args.topic_ids) });
@@ -76,6 +86,7 @@ try {
       await settled();
       assert.equal(calls.length, before + 1, JSON.stringify(calls));
       assert.equal(calls.at(-1).lane, lane);
+      if (!run.away) assert.deepEqual(new Set(calls.at(-1).args.topic_ids), new Set(run.topics));
     };
     await settled();
     await shot('start');
@@ -124,24 +135,28 @@ try {
       assert.equal(await line.textContent(), "Starred items didn't load · Retry");
       run.line = await line.evaluate(el => ({ width: el.clientWidth, content: el.scrollWidth, button: el.querySelector('button').offsetHeight }));
       assert.ok(run.line.width >= run.line.content && run.line.button >= (phone ? 44 : 28));
+      await line.scrollIntoViewIfNeeded();
       await shot('retry');
       await trigger(0, 'foreground');
       assert.equal(await line.count(), 1);
       failing = false;
       await trigger(60000, 'background');
     }
-    await page.locator('#outline .ol-image').waitFor();
-    assert.equal(await page.locator('#outline .ol-dossier').count(), 3);
+    const picture = page.locator('#outline .ol-image');
+    await picture.waitFor();
+    await picture.scrollIntoViewIfNeeded();
+    assert.equal(await page.locator('#outline [data-dossier-id=d9]').count(), 1);
+    assert.equal(await page.locator('#outline .ol-page[data-page-id=n1]').count(), 1);
     assert.equal(await line.count(), 0);
     await shot('recovered');
-    failing = true;
-    const more = page.getByRole('button', { name: 'More starred dossiers', exact: true });
+    const more = page.locator(boxes + '[data-parent-topic-id="t1"] > button').filter({ hasText: /^More starred dossiers$/ });
     if (phone) await more.tap(); else await more.click();
     const inline = page.locator(boxes + ' .ol-star-retry');
     await inline.waitFor();
     assert.equal(await inline.textContent(), "Couldn't load more · Retry");
+    await inline.scrollIntoViewIfNeeded();
     await shot('more');
-    failing = false;
+    moreFails = false;
     if (phone) await inline.locator('button').tap(); else await inline.locator('button').click();
     await page.locator('#outline [data-dossier-id=d8]').waitFor();
     assert.deepEqual(calls.filter(c => c.name === 'stars').map(c => [c.args.cursor, c.lane]),
