@@ -111,7 +111,15 @@ export class SoftMonograms {
     this.rail.addEventListener('scroll', this.scrolled);
     // The brand and notices are replaced during in-place moves. Reconnect
     // to the current top block each time the shell hands over a new page.
-    this.sizes = new doc.defaultView.ResizeObserver(() => this.fit());
+    // Fitting the strip also resizes its observed sibling list. Wait until
+    // the next frame so the title line and list finish the same delivery.
+    const win = doc.defaultView;
+    this.sizes = new win.ResizeObserver(() => {
+      this.fitFrame ??= win.requestAnimationFrame(() => {
+        this.fitFrame = null;
+        this.fit();
+      });
+    });
     this.arrive();
     // A reload keeps the exact choice, even if the reader is looking
     // at a different tree from the topic in the main pane.
@@ -137,6 +145,7 @@ export class SoftMonograms {
     this.outline.doc.removeEventListener?.('keydown', this.escape, true);
     this.outline.list.removeAttribute('data-stacked');
     this.sizes.disconnect();
+    if (this.fitFrame != null) this.outline.doc.defaultView.cancelAnimationFrame(this.fitFrame);
     this.rail.removeEventListener('scroll', this.scrolled);
     this.outline.list.removeEventListener('scroll', this.fade, true);
     for (const { topics } of this.outline.outcomes.values()) topics.removeAttribute('data-scrolled');
