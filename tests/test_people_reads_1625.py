@@ -7,6 +7,7 @@ import sqlite3
 from aim_next.contract import LIMITS
 from aim_next.delivery import _now_ms
 from reader_fixture import ReaderCase
+import test_ask_choice
 
 
 class PeopleReadsCase(ReaderCase):
@@ -33,7 +34,7 @@ class PeopleReadsCase(ReaderCase):
         return self.note(body, author=author, topic=topic, addressees=[who], intent="ask")
 
     def test_waiting_uses_real_asks_without_the_other_persons_timers(self):
-        incoming = self.ask("Please review this", "owner")
+        incoming = self.ask("When can you review this?", "owner")
         outgoing = self.ask("When is the handoff?", "other-reader", author="owner")
         self.committed(self.command("ask.snooze", {"until_ms": _now_ms() + 600000},
                                     {"message_id": outgoing}, actor="other-reader"))
@@ -48,6 +49,13 @@ class PeopleReadsCase(ReaderCase):
         self.assertNotIn("until_ms", json.dumps(reverse))
         self.assertEqual(self.read("person", "third", "other-reader", part="waiting_on_me")["total"], 0)
         self.assertEqual(self.read("person", "third", "owner", part="waiting_on_them")["total"], 0)
+
+        with_choices = test_ask_choice.AskChoiceCase.ask(self, people=("other-reader",), options=("Today", "Tomorrow"))
+        agent_view = self.read("person", "agent-a", part="waiting_on_them")
+        choice_ask = next(row for row in agent_view["items"] if row["message_id"] == with_choices)
+        choices = choice_ask["question"]["choice_rows"][0]
+        self.assertEqual(choices["options"], ["Today", "Tomorrow"])
+        self.assertFalse(choices["can_choose"])
 
     def test_activity_audience_delivery_marks_and_tells_include_only_the_readers_dm(self):
         root = self.note("The release is ready")
@@ -67,6 +75,12 @@ class PeopleReadsCase(ReaderCase):
         self.assertFalse(activity[1]["read"])
         self.committed(self.command("topic.read_through", {"seq": activity[1]["seq"]}, {"topic_id": "t1"}))
         self.assertTrue(self.read("person", part="activity")["items"][1]["read"])
+        for marked, version in ((True, 0), (False, 1)):
+            self.committed(self.command("message.mark", {"marked": marked},
+                                        {"message_id": named}, {"mark_revision": version}))
+            for part in ("activity", "tells"):
+                items = self.read("person", part=part)["items"]
+                self.assertEqual(next(row["read"] for row in items if row["message_id"] == named), not marked)
         tells = self.read("person", part="tells")["items"]
         self.assertEqual([row["message_id"] for row in tells], [dm_tell, named])
         self.assertTrue(tells[0]["is_dm"])

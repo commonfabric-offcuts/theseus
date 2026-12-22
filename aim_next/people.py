@@ -209,7 +209,9 @@ def _person_unread(db, actor, ids, human):
         "WHERE d.recipient_id=:actor AND d.answer_id IS NULL AND d.state='pending' AND m.author_id<>:actor "
         "AND g.active=1 AND ((g.kind IN ('subscription','dossier') AND g.topic_id=m.topic_id) "
         "OR (g.kind='direct' AND g.topic_id='' AND g.participant_epoch=0))"
-        + unread_delivery("d.recipient_id", human=human),
+        + unread_delivery("d.recipient_id", human=human) +
+        " UNION ALL SELECT marks.message_id FROM json_each(:ids) wanted CROSS JOIN message_marks marks "
+        "ON marks.message_id=wanted.value AND marks.actor_id=:actor WHERE marks.revision%2=1",
         {"actor": actor, "ids": _json(ids)})}
 
 
@@ -223,7 +225,7 @@ def _shared_topics(db, actor, ids):
         "SELECT t.id,t.workspace_id,t.creator_id,substr(CAST(t.title AS BLOB),1,1025) AS title,"
         " substr(CAST(w.title AS BLOB),1,1025) AS workspace_title "
         "FROM places CROSS JOIN topics t ON t.id=places.id CROSS JOIN workspaces w ON w.id=t.workspace_id "
-        "WHERE t.workspace_id<>:people AND " + READABLE +
+        "WHERE t.workspace_id<>:people AND t.replaced_by IS NULL AND " + READABLE +
         " AND EXISTS (SELECT 1 FROM messages own INDEXED BY public_actor_writing WHERE own.topic_id=t.id "
         "AND own.author_id=:actor AND own.private_to IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM message_removals gone WHERE gone.message_id=own.id)) "
@@ -357,7 +359,8 @@ class People:
         previews = _person_previews(db, actor, sorted(set(ids) | set(root_of.values())))
         recipients = {row["id"]: json.loads(row["addressees"]) for row in visible}
         names = _visible_names(db, {person} | {who for people in recipients.values() for who in people})
-        unread = _person_unread(db, actor, ids, self._actor_kind(db, actor) == "human")
+        other_ids = [row["id"] for row in visible if row["author_id"] != actor]
+        unread = _person_unread(db, actor, other_ids, self._actor_kind(db, actor) == "human")
 
         def item(row):
             id_, root = row["id"], root_of[row["id"]]
