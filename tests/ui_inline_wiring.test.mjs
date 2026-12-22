@@ -241,7 +241,9 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   // Mount the actual Settings initializer against the parts of index.html
   // it binds at startup. This fixture's default selector list is the inline
   // composer, whose buttons must stay outside the dialog.
-  get('settings-open').append(document.createElement('kbd'));
+  const initial = document.createElement('span');
+  initial.className = 'person-initial';
+  get('settings-open').append(initial);
   const settings = get('settings-dialog');
   const appearance = document.createElement('button');
   appearance.dataset.section = 'Appearance';
