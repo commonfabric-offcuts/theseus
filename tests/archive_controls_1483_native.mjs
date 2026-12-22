@@ -169,15 +169,20 @@ async function check(browser, origin, width, look, scheme, n) {
       await press(trash);
       await expanded(false, false);
       await position();
+      await settle();
+      assert.equal(trashReads.length, 1, 'opening and closing Trash issued more than one read');
       await press(trash);
+      await bin.getByText('Trash is empty.').waitFor();
       await expanded(false, true);
       await position();
       await settle();
-      assert.equal(trashReads.length, 1);
+      assert.equal(trashReads.length, 2, 'reopening Trash must read once more');
       await reload();
       await ready();
       await bin.getByText('Trash is empty.').waitFor();
       await expanded(false, true);
+      await settle();
+      assert.equal(trashReads.length, 3, 'the restored Trash fold must read once');
       result.passed = true;
       return;
     }

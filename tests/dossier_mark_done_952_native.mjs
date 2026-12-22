@@ -113,14 +113,22 @@ try {
       await toggle.waitFor();
       if (await toggle.getAttribute('aria-expanded') === 'false') await press(toggle);
     };
-    const chooseDone = () => press(option(/^Mark done/));
+    const chooseDone = async () => {
+      try { await press(option(/^Mark done/)); }
+      catch (error) { await shot('menu-' + cell.phase.replaceAll(' ', '-')); throw error; }
+    };
+    // Moving a menu anchor while its menu is open dismisses the menu.
+    // Settle the scroll and focus on the actual target before sending input.
+    const settleAnchor = async (trigger, focus) => {
+      await trigger.scrollIntoViewIfNeeded();
+      if (focus) await trigger.focus();
+      else await trigger.hover();
+      await trigger.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    };
     const cardMenu = async id => {
       const header = stack(id).locator('.stack-head:visible').first();
       const trigger = phone ? more(id) : header;
-      await trigger.scrollIntoViewIfNeeded();
-      if (phone) await trigger.focus();
-      // Scrolling the anchor closes a menu. Let the scroll settle first.
-      await trigger.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await settleAnchor(trigger, phone);
       if (phone) await press(trigger);
       else await header.click({ button: 'right' });
     };
@@ -254,8 +262,8 @@ try {
       await closed;
       await press(page.locator('#open-dossiers-count'));
       const keptRow = dock.locator(`[data-open-dossier="${kept}"][data-kept]`);
-      await keptRow.focus();
-      await page.keyboard.press('Shift+F10');
+      await settleAnchor(keptRow, true);
+      await keptRow.press('Shift+F10');
       const keptMarked = asideReceipt(kept, args => args.done === true);
       await chooseDone();
       await keptMarked;
