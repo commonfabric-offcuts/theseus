@@ -491,6 +491,8 @@ dialog.composer-home[open]:not(.notebook-mode){
 
   /* Use the same stacking threshold as the sheet without a destination. */
   @container pencil-sheet (width >= 584px) {
+    grid-template-columns: var(--plus-width,1.75rem) auto minmax(0,1fr) auto;
+    >.compose-head>.who-chip { justify-self:start; }
     --route-controls: "kinds kinds who close";
     --route-status: "status status status status";
   }

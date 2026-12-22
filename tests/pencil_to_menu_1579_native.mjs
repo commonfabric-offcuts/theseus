@@ -62,6 +62,11 @@ async function exercise(browser, engine, origin, width, look) {
     result.served = await verifyPencilBuild(page, build);
     await page.keyboard.press('Alt+KeyD');
     await sheet.locator('#inline-writing-body:not([readonly])').waitFor();
+    if (!phone) {
+      await sheet.screenshot({ path: join(out, label + '-unselected.png'), animations: 'disabled' });
+      const { tabs, who } = await sheet.evaluate(measure);
+      result.unselected = { tabs, who };
+    }
     for (const [length, topic, workspace] of targets) {
       await field.fill('Please review #' + topic.split(' ')[0]);
       await field.press('End');
@@ -89,6 +94,10 @@ async function exercise(browser, engine, origin, width, look) {
         else {
           assert.ok(Math.abs(tabs.center - who.center) <= 2 && Math.abs(close.center - who.center) <= 2, frame);
           assert.ok(tabs.right <= who.left && who.right <= close.left, frame);
+          const original = result.unselected;
+          assert.ok(Math.abs(who.left - original.who.left) <= 1, frame + ' To moved after selection');
+          assert.ok(Math.abs((who.left - tabs.right) - (original.who.left - original.tabs.right)) <= 1,
+            frame + ' gap after tabs changed');
         }
         assert.ok(destination.top >= who.bottom - 1, frame);
         if (!before) {
