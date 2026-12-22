@@ -300,7 +300,7 @@ said, and for a reader outside a person's whisper that reopened the topic
   A human-created Conversation also loses any derived Build flag; it keeps
   its separate Conversation row, outside the ordinary topic lists.
 - Asked with `build: true`, the answer also carries `builds: {unread,
-  addressed}`: what all the outcome's open Build topics hold for the reader,
+  addressed, needs_you}`: what all the outcome's open Build topics hold for the reader,
   not only the page's, so the right rail's Pipeline heading counts them; and
   `building`, the items, shaped as `items` are, of the open Build topics a
   piece is being built in (one under way, not a release), on every page
@@ -371,12 +371,27 @@ said, and for a reader outside a person's whisper that reopened the topic
   and limits the page before joining summaries. Placement metadata is looked up in
   one batch for the returned topics. Opening a topic adds no folder reads.
 
+### Reader counts in the rail
+
+`needs_you` counts each actionable dossier once (`questions + to_accept`),
+then adds pending named deliveries except those for Asks already represented
+by those dossiers. Reading an open Ask leaves its wait in place. Answering
+it before reading leaves its named delivery in place. A question in Checking
+counts only while its named delivery is pending. A mark alone adds nothing.
+
+Topic rows, including the Conversation and Build rows, use the reader's
+own sources. The `workspaces` and `workspace_counts` totals include the
+Conversation and exclude archived topics. Their `build` subtotal covers all
+open Build topics. Direct counts retain activity in unfollowed outcomes,
+where the rail continues to use `uncovered_waiting` for attention.
+Older responses may omit `needs_you`.
+
 ### Folder counts in the rail
 
 `workspace_counts` accepts `folder_counts: true` alongside the existing
 `workspace_ids`. The same response also carries a `folder_counts` map keyed
 by outcome ID. Each value maps folder IDs to
-`{unread, addressed, wait_counts: {questions, to_accept}}`. Absent folder
+`{unread, addressed, needs_you, wait_counts: {questions, to_accept}}`. Absent folder
 IDs within a map have zero counts. Outcomes above the folder tree row limit
 are absent. Complete maps are admitted in request order until the summary byte
 budget is full. Callers can request absent maps again in a smaller batch.

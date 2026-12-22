@@ -58,6 +58,7 @@ _MET_COUNTS_READY = "cover_waiting_met_counts_v1"
 # Use the global expression index only when its useful range is small. The
 # capped probe bounds the cost even if other owners have many old revisions.
 _GLOBAL_PAYLOAD_LIMIT = 1024
+_TOPIC_PAYLOAD_LIMIT = 32
 _INDEXED_PAYLOAD = "a.kind='cover' AND json_extract(a.value,'$.payload.message_id') > ''"
 
 _CURRENT_COVER_ACT = ("(SELECT b.id FROM message_acts b WHERE b.message_id=m.id "
@@ -325,9 +326,12 @@ class Covers(VisualParts, CoverRuns):
     def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None):
         # An unaccepted payload is actionable even on a cover with no explicit waiting row.
         prefix = ""
-        if workspace_id is None and topics is None and db.execute(
+        # A Conversation can have thousands of starred messages and no
+        # payloads. Keep the index probe small for a scoped rail request.
+        limit = _GLOBAL_PAYLOAD_LIMIT if topics is None else _TOPIC_PAYLOAD_LIMIT
+        if workspace_id is None and db.execute(
             "SELECT 1 FROM message_acts a INDEXED BY cover_payloads WHERE " + _INDEXED_PAYLOAD
-            + " LIMIT 1 OFFSET ?", (_GLOBAL_PAYLOAD_LIMIT,),
+            + " LIMIT 1 OFFSET ?", (limit,),
         ).fetchone() is None:
             # Cover writers have always required a nonempty message ID, even
             # before newer payload fields existed. Seek those indexed entries.
@@ -336,13 +340,20 @@ class Covers(VisualParts, CoverRuns):
                           "CROSS JOIN topics t ON t.id=a.topic_id JOIN workspaces w ON w.id=t.workspace_id ")
             scope = ("AND " + _INDEXED_PAYLOAD + " "
                      "AND a.id=" + _CURRENT_COVER_ACT + " ")
-        elif workspace_id is None and topics is None:
+            if topics is not None:
+                scope += "AND a.topic_id IN (SELECT value FROM json_each(:topics)) "
+        elif workspace_id is None:
             # The owner alone can accept a payload. Within their active topics,
             # each indexed step jumps past all revisions for the last message.
+            # For a list (including Build totals) start only at its topic keys.
+            owned = ("workspaces w CROSS JOIN topics t INDEXED BY workspace_topic_order ON t.workspace_id=w.id "
+                     if topics is None else
+                     "json_each(:topics) requested CROSS JOIN topics t ON t.id=requested.value "
+                     "CROSS JOIN workspaces w ON w.id=t.workspace_id ")
             prefix = (
                 "WITH RECURSIVE owned_acts(topic_id,seq) AS ("
                 "SELECT t.id,(SELECT min(k.seq) FROM message_acts k INDEXED BY topic_acts WHERE k.topic_id=t.id) "
-                "FROM workspaces w CROSS JOIN topics t INDEXED BY workspace_topic_order ON t.workspace_id=w.id "
+                "FROM " + owned +
                 "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL UNION ALL "
                 "SELECT c.topic_id,(SELECT min(k.seq) FROM message_acts k INDEXED BY topic_acts "
                 "WHERE k.topic_id=c.topic_id AND k.seq>c.seq) FROM owned_acts c WHERE c.seq IS NOT NULL) ")
@@ -351,15 +362,14 @@ class Covers(VisualParts, CoverRuns):
                           "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " ")
             scope = ""
         else:
-            if topics is not None and workspace_id is not None:
+            if topics is not None:
                 candidates = ("json_each(:topics) requested "
                               "CROSS JOIN topics t INDEXED BY sqlite_autoindex_topics_1 ON t.id=requested.value "
                               "CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1 ON w.id=t.workspace_id ")
                 scope = "AND t.workspace_id=:workspace "
             else:
                 candidates = "topics t JOIN workspaces w ON w.id=t.workspace_id "
-                scope = ("AND t.workspace_id=:workspace " if topics is None
-                         else "AND t.id IN (SELECT value FROM json_each(:topics)) ")
+                scope = "AND t.workspace_id=:workspace "
             candidates += ("CROSS JOIN message_acts a INDEXED BY topic_acts JOIN messages m ON m.id=a.message_id "
                            "AND a.revision=(SELECT max(b.revision) FROM message_acts b "
                            "WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='') ")
@@ -431,7 +441,9 @@ class Covers(VisualParts, CoverRuns):
             waiting_topics = "topic_waiting INDEXED BY reader_waiting CROSS JOIN topics t ON t.id=topic_waiting.topic_id"
         else:
             waiting_topics = "topics t CROSS JOIN topic_waiting ON topic_waiting.topic_id=t.id"
-        current_asks = asks_only or (workspace_id is None and topics is None)
+        # Rail topic batches can include the full set of open Build topics
+        # or a long-running Conversation. Skip settled history as For you does.
+        current_asks = asks_only or (workspace_id is None and topic_id is None)
         conversation_start = (", (SELECT m.seq FROM messages m WHERE m.id=topic_waiting.ask_message_id) AS oldest_seq"
                               if current_asks else "")
         outcome = ("CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1"
@@ -558,7 +570,7 @@ class Covers(VisualParts, CoverRuns):
             yield row, remaining, dossier_wait_kind(remaining) if remaining else "checking"
 
     def _reader_wait_counts(self, db, actor, *, topic_id=None, workspace_id=None, topics=None,
-                            routes=None, uncovered=None):
+                            routes=None, uncovered=None, counted_asks=None):
         counts = {}
         # Reuse the rail's actionable dossiers. Checking, hidden and settled
         # questions have already been removed, just as on the For you page.
@@ -569,6 +581,9 @@ class Covers(VisualParts, CoverRuns):
                                                           workspace_id=workspace_id, topics=topics):
             if quiet and any(routes.entries(workspace_id, authors)):
                 uncovered["uncovered_waiting"] += 1
+            if counted_asks is not None:
+                counted_asks.update(wait["ask_id"] for sources in authors.values()
+                                    for _, wait, _ in sources.values() if wait.get("ask_id"))
             total = counts.setdefault(row["topic_id"], {"questions": 0, "to_accept": 0})
             total[kind] += 1
         return counts

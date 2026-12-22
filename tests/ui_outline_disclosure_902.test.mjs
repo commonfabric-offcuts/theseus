@@ -225,6 +225,31 @@ test('957 an older workspace response leaves the title usable without offering a
   assert.equal(picker.root.hidden, false); assert.equal(picker.trigger.dataset.color, 'blue');
 });
 
+test('1567 count refresh accepts optional needs_you and rejects invalid counts atomically', async t => {
+  const instance = '1567-counts';
+  const f = await fixture(t, { instance, outcomes: [item('w1'), item('w2')] });
+  const build = { unread: 1, addressed: 1 };
+  const row = { unread: 2, addressed: 1, build, cover_waiting: 0, light: null };
+  const refresh = (first, second = {}) => f.outline.loadCounts(async () => ({
+    instance_id: instance, items: [{ ...row, id: 'w1', ...first }, { ...row, id: 'w2', ...second }],
+  }), f.outline.handles, () => true);
+  const loaded = () => f.outline.pages.loaded.get('w1');
+  await refresh({ needs_you: 3, build: { ...build, needs_you: 1 } }, { needs_you: 0 });
+  assert.equal(loaded().needs_you, 3);
+  assert.equal(loaded().build.needs_you, 1);
+  for (const value of [-1, 0.5, null, '1', Number.MAX_SAFE_INTEGER + 1]) {
+    for (const bad of [{ needs_you: value }, { build: { ...build, needs_you: value } }]) {
+      await assert.rejects(refresh({ needs_you: 4 }, bad), /counts could not be confirmed/);
+      assert.equal(loaded().needs_you, 3);
+    }
+  }
+  await assert.rejects(refresh({ unknown: 1 }), /counts could not be confirmed/);
+  await refresh({ unread: 5 });
+  assert.equal(loaded().unread, 5);
+  assert.equal(Object.hasOwn(loaded(), 'needs_you'), false);
+  assert.equal(Object.hasOwn(loaded().build, 'needs_you'), false);
+});
+
 test('957 unconfirmed count decoration cannot block counts or inherit a previous color revision', async t => {
   const f = await fixture(t, { instance: '957-unconfirmed-counts', outcomes: [item('w1', { color: 'blue', color_revision: 1 })] });
   const counts = extra => ({ id: 'w1', unread: 7, addressed: 0, build: { unread: 0, addressed: 0 }, cover_waiting: 0, light: null, ...extra });
