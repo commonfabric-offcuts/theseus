@@ -123,8 +123,10 @@ export class PencilSearch {
     }
   }
 
-  changed(delay = PAUSE) {
+  changed(delay = PAUSE, { includeUnfollowed = false } = {}) {
     if (!this.domReady) return;
+    // Only the empty-state action opts in. Edits, scope changes and new openings start fresh.
+    this.includeUnfollowed = this.everywhere && includeUnfollowed;
     clearTimeout(this.timer);
     this.timer = null;
     this.version++;
@@ -144,6 +146,10 @@ export class PencilSearch {
     }, delay);
   }
 
+  readPage(query, kinds, limit, current, more = null) {
+    return this.read(query, kinds, limit, current, more, this.everywhere, this.includeUnfollowed);
+  }
+
   async run(query) {
     if ((!this.ready && !this.refreshReady) || this.flight || !this.active || !this.current() || query !== this.input.value.trim()) return;
     const refresh = !this.ready;
@@ -156,7 +162,7 @@ export class PencilSearch {
     const current = () => this.active && this.version === version && this.current();
     this.flight = true;
     try {
-      const answer = await this.read(query, refresh ? KNOWLEDGE_KIND : KINDS, limit, current, null, this.everywhere);
+      const answer = await this.readPage(query, refresh ? KNOWLEDGE_KIND : KINDS, limit, current);
       if (!current()) return;
       if (refresh) {
         // A result may be off the first page, and the card may show its earlier version or a related fact.
@@ -165,8 +171,8 @@ export class PencilSearch {
         let knowledge = answer.groups.find(group => group.kind === 'knowledge');
         let partial = answer.partial;
         while (!partial && knowledge?.more && knowledge.results.length < keep) {
-          const nextPage = await this.read(query, KNOWLEDGE_KIND, Math.min(MORE_LIMIT, keep - knowledge.results.length),
-            current, knowledge.more, this.everywhere);
+          const nextPage = await this.readPage(query, KNOWLEDGE_KIND, Math.min(MORE_LIMIT, keep - knowledge.results.length),
+            current, knowledge.more);
           if (!current()) return;
           const next = nextPage.groups.find(group => group.kind === 'knowledge');
           if (!next?.results.length) break;
@@ -178,12 +184,15 @@ export class PencilSearch {
         }
         const next = knowledge?.results.length ? { ...knowledge, requestedKinds: KNOWLEDGE_KIND, partial,
           ...(previous?.expanded ? { expanded: true } : {}) } : null;
-        if (JSON.stringify(previous || null) === JSON.stringify(next)) return;
+        // A fact-only refresh can discover an excluded match even when both
+        // visible lists are empty. It cannot rule out matches of other kinds.
+        const newHint = !this.groups.length && answer.unfollowed_matches === true && !this.lastPaint.unfollowedMatches;
+        if (!newHint && JSON.stringify(previous || null) === JSON.stringify(next)) return;
         const others = this.groups.filter(group => group.kind !== 'knowledge');
         const groups = next ? [next, ...others] : others;
         const scope = this.everywhere ? '' : ` in ${this.scopeName()}`;
         const tag = this.tagPresentation(answer);
-        this.paint(groups, { ...this.lastPaint,
+        this.paint(groups, { ...this.lastPaint, unfollowedMatches: answer.unfollowed_matches,
           selected: this.rows[this.index], scopeLine: groups.length ? tag?.scopeLine : '',
           words: groups.length ? '' : tag?.empty ?? `Nothing${scope} matches "${query}".` });
         return;
@@ -202,7 +211,7 @@ export class PencilSearch {
       const empty = tag?.empty ?? `Nothing${scope} matches "${query}".`;
       this.paint(groups, { partial: answer.partial, tagged: Boolean(answer.tag && !answer.tag_place), words: groups.length ? '' : empty,
         scopeLine: groups.length ? tag?.scopeLine : '', offerScope: true, wordTag: answer.tag_suggestion,
-        researchQuery: tag ? null : query });
+        unfollowedMatches: answer.unfollowed_matches, researchQuery: tag ? null : query });
     } catch (error) {
       if (!current()) return;
       if (refresh && error.details?.error?.code !== 'FORBIDDEN') return;
@@ -223,7 +232,7 @@ export class PencilSearch {
     this.status.textContent = 'Loading more matches…';
     try {
       const requestedKinds = group.requestedKinds ?? KINDS;
-      const answer = await this.read(query, requestedKinds, MORE_LIMIT, current, group.more, this.everywhere);
+      const answer = await this.readPage(query, requestedKinds, MORE_LIMIT, current, group.more);
       if (!current()) return;
       const next = answer.groups.find(value => value.kind === group.kind);
       if (!next) throw Error('The next search page has a different kind.');
@@ -311,7 +320,19 @@ export class PencilSearch {
     this.scope.textContent = scopeLine;
     this.scope.hidden = !scopeLine;
     const status = partial || groups.some(group => group.partial) ? PARTIAL : words;
-    this.status.textContent = openingResearch ? RESEARCH_OPENING : status;
+    if (!openingResearch && !groups.length && this.everywhere && !this.includeUnfollowed && options.unfollowedMatches === true) {
+      const label = this.status.ownerDocument.createElement('span');
+      label.textContent = 'Nothing in outcomes you follow';
+      const button = this.status.ownerDocument.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Include unfollowed';
+      button.onclick = () => {
+        if (!this.active || !this.current() || !this.status.contains(button)) return;
+        this.input.focus({ preventScroll: true });
+        this.changed(0, { includeUnfollowed: true });
+      };
+      this.status.replaceChildren(label, button);
+    } else this.status.textContent = openingResearch ? RESEARCH_OPENING : status;
     if (this.rows.length) {
       const retained = selected ? this.rows.findIndex(row => {
         if (selected.scope) return row.scope === true;
@@ -528,7 +549,10 @@ export class PencilSearch {
   key(event) {
     if (!this.active || this.composing || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         event.altKey || event.ctrlKey || event.shiftKey || event.metaKey && event.key !== 'Enter') return;
-    if (event.key === 'Tab' && this.rows[0]?.wordTag && this.current()) {
+    const include = event.key === 'Tab' && this.status.querySelector('button');
+    if (include && this.current()) {
+      include.focus();
+    } else if (event.key === 'Tab' && this.rows[0]?.wordTag && this.current()) {
       this.options[0].focus();
     } else if (event.key === 'ArrowUp' && !this.rows.length) {
       this.tab.focus();

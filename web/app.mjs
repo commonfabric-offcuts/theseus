@@ -6570,8 +6570,9 @@ async function searchCardTitles(rows, current) {
   return titled;
 }
 
-async function readPencilSearch(workspaceId, query, kinds, limit, current, more, everywhere) {
+async function readPencilSearch(workspaceId, query, kinds, limit, current, more, everywhere, includeUnfollowed) {
   const scope = everywhere ? { everywhere: true } : { workspace_id: workspaceId };
+  if (everywhere && includeUnfollowed) scope.include_unfollowed = true;
   const answer = checkedView(await api.view('search', { query, ...scope, kinds, limit, ...(more ? { more } : {}) },
     { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
   const dossiers = answer.groups.find(group => group.kind === 'dossier' || group.kind === 'trash');

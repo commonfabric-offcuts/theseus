@@ -1863,6 +1863,13 @@ for that search. This boolean is valid only with `everywhere: true`. Explicit
 outcome, topic and Wiki searches retain their own scopes. Start a fresh
 search when the set of excluded outcomes or the inclusion choice changes.
 
+In the topic and outcome Search sheets, an empty everywhere search with
+`unfollowed_matches: true` offers **Include unfollowed** beside “Nothing in
+outcomes you follow”. Tab from the search box focuses the button. It repeats
+the query with `include_unfollowed: true`, including on further pages and
+fact refreshes for that run. Editing the query, switching scope or leaving
+Search clears the choice. It never changes which outcomes you follow.
+
 Ordinary search can include one `tag_suggestion` with the reader’s tag name
 and its count. An exact name wins, otherwise the most recently used name
 with the typed prefix wins. The seek uses the active tag-name index under
