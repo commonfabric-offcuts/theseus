@@ -196,6 +196,51 @@ class PeopleCase(ReaderCase):
         self.assertEqual((item["asks_waiting"], item["new"]), (1, 2))
         self.assertEqual(self.people("third")["other-reader"]["asks_waiting"], 0)
 
+    def test_new_follows_access_even_when_a_direct_delivery_stays_pending(self):
+        self.participation("other-reader", True)
+        self.committed(self.command("workspace.create", {
+            "id": "w2", "title": "Shared", "team": ["owner", "agent-a"], "coordinator": "agent-a",
+        }, actor="other-reader"))
+        topic, = self.sql("SELECT id FROM topics WHERE workspace_id='w2' AND kind='conversation'")[0]
+        message = self.committed(self.command("message.post", {"body": "For you", "addressees": ["owner"]},
+                                              {"topic_id": topic}, actor="other-reader"))["message_id"]
+        self.assertEqual(self.people()["other-reader"]["new"], 1)
+        for present in [False, True]:
+            version = self.view("other-reader", "workspace", workspace_id="w2")["workspace"]["version"]
+            self.committed(self.command("workspace.member_set", {"actor_id": "owner", "present": present},
+                                        {"workspace_id": "w2"}, {"workspace_revision": version}, actor="other-reader"))
+            if not present:
+                self.rejected(self.store.view("owner", "topic", {"topic_id": topic}), "FORBIDDEN")
+            self.assertEqual(self.sql("SELECT state FROM deliveries WHERE recipient_id='owner' AND message_id=?",
+                                      (message,)), [("pending",)])
+            self.assertEqual(self.people()["other-reader"]["new"], int(present))
+
+    def test_new_follows_archive_and_retains_named_delivery_outside_outcome(self):
+        self.participation("other-reader", True)
+        self.ask("t1")
+        self.committed(self.command("message.post", {"body": "For you", "addressees": ["other-reader"]},
+                                    {"topic_id": "t1"}))
+        self.assertEqual(self.people()["other-reader"]["new"], 1)
+        for archived in [True, False]:
+            version = self.view("owner", "topic", topic_id="t1")["topic"]["version"]
+            self.committed(self.command("topic.update", {"archived": archived}, {"topic_id": "t1"},
+                                        {"topic_revision": version}))
+            self.assertEqual(self.people()["other-reader"]["new"], int(not archived))
+            self.assertEqual(self.people("other-reader")["owner"]["new"], 1)
+
+    def test_new_excludes_broadcasts_but_counts_replies_and_creator_subscriptions(self):
+        self.participation("other-reader", True)
+        self.committed(self.command("message.post", {"body": "Announcement"}, {"topic_id": "t1"}))
+        self.assertEqual(self.people("other-reader")["owner"]["new"], 0)
+        post = self.committed(self.command("message.post", {"body": "A new subject"},
+                                           {"topic_id": "t1"}, actor="other-reader"))["message_id"]
+        self.assertEqual(self.people()["other-reader"]["new"], 1)
+        self.committed(self.command("message.post", {"body": "A reply", "reply_to": post}, {"topic_id": "t1"}))
+        self.assertEqual(self.people("other-reader")["owner"]["new"], 1)
+        with closing(sqlite3.connect(str(self.path))) as db, db:
+            db.execute("UPDATE directed_deliveries SET unjoined_for_reader=NULL WHERE topic_id='t1'")
+        self.assertEqual(self.people("other-reader")["owner"]["new"], 1)
+
     def test_large_names_and_more_than_fifty_people_fit_the_budget(self):
         with closing(sqlite3.connect(str(self.path))) as db, db:
             ids = ["person-%03d" % n for n in range(63)]

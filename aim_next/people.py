@@ -7,7 +7,8 @@ import sqlite3
 import uuid
 
 from .colors import _offered
-from .contract import Refusal, _bounded_page, _identifier, _json, _prefix
+from .contract import READABLE, Refusal, _bounded_page, _identifier, _json, _prefix
+from .topic_reading import sent_to_person
 from .whispers import VISIBLE
 
 
@@ -83,6 +84,46 @@ _DIRECTORY = """
 """
 
 
+def _pending_by_author(db, actor, people, human):
+    """Count eligible deliveries, without personal marks or agent notices.
+
+    As in _oldest_unread, decide once per subscription whether the directed
+    index still describes its replies. A direct group spans topics, so check
+    current access and archive state at the message's own topic.
+    """
+    from .delivery import INDEXED_SUBSCRIPTION, NAMED_OUTSIDE_LISTS
+
+    directed = sent_to_person(":actor", creator="t.creator_id")
+    return dict(db.execute(f"""
+        WITH eligible AS MATERIALIZED (
+            SELECT g.id,g.kind,
+                CASE WHEN g.kind='direct' OR NOT :human OR t.creator_id=:actor THEN 'all'
+                     WHEN {INDEXED_SUBSCRIPTION} THEN 'indexed' ELSE 'live' END AS mode
+            FROM delivery_groups g INDEXED BY eligible_groups
+            LEFT JOIN topics t ON t.id=g.topic_id
+            WHERE g.recipient_id=:actor AND g.active=1 AND g.pending_count>0
+              AND g.kind IN ('direct','subscription')
+        ), pending AS (
+            SELECT d.seq,g.kind,g.mode FROM eligible g
+            CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id
+            WHERE g.mode<>'indexed' AND d.state='pending'
+            UNION ALL
+            SELECT dd.delivery_seq,g.kind,g.mode FROM eligible g
+            CROSS JOIN directed_deliveries dd INDEXED BY pending_directed_group_deliveries ON dd.group_id=g.id
+            WHERE g.mode='indexed' AND dd.state='pending' AND dd.unjoined_for_reader=1
+        )
+        SELECT m.author_id,count(*) FROM pending p
+        CROSS JOIN deliveries d ON d.seq=p.seq
+        CROSS JOIN messages m ON m.id=d.message_id
+        CROSS JOIN topics t ON t.id=m.topic_id
+        CROSS JOIN workspaces w ON w.id=t.workspace_id
+        WHERE m.author_id IN (SELECT value FROM json_each(:people)) AND {VISIBLE} AND {READABLE}
+          AND (t.archived=0 OR (p.kind='direct' AND {NAMED_OUTSIDE_LISTS}))
+          AND (p.mode<>'live' OR {directed})
+        GROUP BY m.author_id
+    """, {"actor": actor, "people": _json(people), "human": human}))
+
+
 class People:
     def _command_dm_open(self, db, actor, envelope):
         args = envelope["args"]
@@ -117,13 +158,7 @@ class People:
             for _, authors, _ in self._waiting_dossiers(db, actor, asks_only=True, ask_authors=ids):
                 for author, sources in authors.items():
                     waiting[author] += len(sources)
-            pending = dict(db.execute(
-                "SELECT m.author_id,count(*) FROM deliveries d INDEXED BY recipient_deliveries "
-                "CROSS JOIN delivery_groups g ON g.id=d.group_id AND g.active=1 "
-                "CROSS JOIN messages m ON m.id=d.message_id "
-                "WHERE d.recipient_id=:actor AND d.state='pending' AND " + VISIBLE +
-                " AND m.author_id IN (SELECT value FROM json_each(:people)) GROUP BY m.author_id",
-                {"actor": actor, "people": _json(ids)}))
+            pending = _pending_by_author(db, actor, ids, self._actor_kind(db, actor) == "human")
 
         def item(row):
             name, _ = _prefix(row["name_prefix"])

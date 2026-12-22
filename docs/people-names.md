@@ -25,8 +25,11 @@ in actor ID order. They share an outcome membership or active topic
 participation with the reader, or a private topic. Each row includes `id`,
 `name` (up to 1,024 UTF-8 bytes), `initials`, the reader's `color` or null,
 `dm_topic_id` or null, `asks_waiting` (awake Ask sources by this author)
-and `new` (pending deliveries from this author). Refresh separately when
-refreshing outcome counts. The initial `workspaces` read does no People work.
+and `new` (pending direct and subscription deliveries from this author
+that count as New in topics the reader can still read). An archived topic
+leaves the count unless the reader is a named recipient outside the outcome.
+Personal marks do not create deliveries. Refresh separately when refreshing
+outcome counts. The initial `workspaces` read does no People work.
 
 ## People in outcomes and topics
 
