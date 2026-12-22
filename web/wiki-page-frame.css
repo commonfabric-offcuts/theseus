@@ -1545,11 +1545,11 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
   body:has(.wiki-proposal-queue) .toast-tray:not([data-local]) > .wiki-proposal-notice[data-tone=trouble]:only-child {
     bottom: 0;
   }
-  body:has(.toast-tray:not([data-local]) > .wiki-proposal-notice[data-tone=trouble]:only-child) .wiki-proposal-queue {
-    --proposal-notice-space: calc(5.5rem + env(safe-area-inset-bottom));
-    padding-block-end: var(--proposal-notice-space);
+  body:has(.toast-tray:not([data-local]) > .wiki-proposal-notice[data-tone=trouble]:only-child) .wiki-proposal-queue .wiki-proposal-actions {
+    /* Keep the reserved space inside the opaque sticky row. */
+    padding-block-end: calc(6rem + env(safe-area-inset-bottom));
   }
-  .wiki-proposal-queue .wiki-proposal-actions { gap: .35rem; bottom: var(--proposal-notice-space, 0); }
+  .wiki-proposal-queue .wiki-proposal-actions { gap: .35rem; }
   .wiki-proposal-queue .wiki-proposal-actions button { padding-inline: .35rem; justify-content: center; }
   .wiki-proposal-row {
     display: grid;

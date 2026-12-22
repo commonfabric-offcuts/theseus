@@ -218,9 +218,22 @@ async function exercise(width, look) {
         await queue.getByText(notice, { exact: true }).waitFor();
         await undo(notice).waitFor();
         const toast = await page.locator('.wiki-proposal-notice').last().boundingBox();
-        const row = await queue.locator('.wiki-proposal-actions').boundingBox();
-        assert.ok(toast.x >= row.x + row.width || toast.y >= row.y + row.height || toast.y + toast.height <= row.y,
-          JSON.stringify({ toast, row }));
+        const actions = queue.locator('.wiki-proposal-actions');
+        const buttons = await actions.locator('button:visible').evaluateAll(nodes =>
+          nodes.map(node => node.getBoundingClientRect().toJSON()));
+        assert.ok(buttons.every(b => toast.x >= b.right || toast.y >= b.bottom || toast.y + toast.height <= b.top));
+        if (phone) {
+          // Even when the list scrolls behind a lifted bar, the entire gap
+          // between the controls and the notice must belong to the bar.
+          const covered = await actions.evaluate((bar, top) => {
+            const last = Math.max(...[...bar.children].map(node => node.getBoundingClientRect().bottom));
+            for (let y = Math.ceil(last) + 1; y < Math.floor(top); y++) {
+              if (document.elementFromPoint(innerWidth / 2, y) !== bar) return false;
+            }
+            return getComputedStyle(bar).backgroundColor === getComputedStyle(bar.closest('.wiki-page-frame')).backgroundColor;
+          }, toast.y);
+          assert.ok(covered, 'list visible between the proposal buttons and Undo');
+        }
         await capture(scenario + '-' + mode);
         await reverse(notice, 25, 1);
         await button('More proposals').waitFor();
