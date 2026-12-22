@@ -12,7 +12,7 @@ from .delivery import _now_ms
 from .data_subjects import discussion_counts, fact_thread_counts
 from .file_tags import FILE_AVAILABLE, visible_file_carrier
 from .invite import name_key
-from .for_you_wiki_deadlines import COMMENT_FIELD, forget_deadline_notices, queue_deadline_notices
+from .for_you_wiki_deadlines import COMMENT_FIELD, DAY_MS, forget_deadline_notices, queue_deadline_notices
 from .knowledge import (
     RECALL_SECONDS, SOURCE_KINDS, SOURCE_LIMIT, SOURCE_REF_BYTES, _knowledge_result, _knowledge_sources, _knowledge_text,
     _validation_status,
@@ -157,6 +157,11 @@ def _wiki_date(value):
     if value is not None and (type(value) is not int or not 0 <= value < 2**63):
         raise Refusal("INVALID_ARGUMENT", "Use a nonnegative Wiki date in milliseconds or null")
     return value
+
+
+def _add_date_precision(item):
+    if item["date_ms"] is not None and item["date_ms"] % DAY_MS:
+        item["date_precision"] = "minute"
 
 
 def _placement(row):
@@ -711,6 +716,7 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
         actor_kind = self._actor_kind(db, actor) if sources else None
         def project(row):
             item = dict(row, names=names.get(row["fact_id"], []), validation_status=_validation_status(row))
+            _add_date_precision(item)
             del item["marked_names"], item["confirmed_by"], item["wrong_by"], item["field_key"]
             if fields:
                 del item["fields_key"], item["fact_count"], item["field_count"], item["total_fact_count"]

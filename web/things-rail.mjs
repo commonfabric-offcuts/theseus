@@ -622,7 +622,7 @@ export class ThingsRail {
   missingRow(key, previous, rows) {
     const openPrefix = 'section:dossiers|dossier:';
     const open = key?.startsWith(openPrefix);
-    const prefix = open ? openPrefix : 'archive:';
+    const prefix = open ? openPrefix : key?.startsWith('done:') ? 'done:' : 'archive:';
     if (!key?.startsWith(prefix)) return null;
     const at = previous.findIndex(row => row.key === key);
     if (at < 0) return null;
@@ -666,15 +666,20 @@ export class ThingsRail {
     }
     const shelf = this.host.querySelector('.archive-shelf');
     if (this.drawnOnce && shelf && !shelf.hidden) {
-      const archive = shelf.querySelector('.shelf-archive-toggle'), trash = shelf.querySelector('.shelf-trash-toggle');
-      const panel = shelf.querySelector('.archive-panel') ?? shelf, bin = shelf.querySelector('.archive-trash');
-      if (archive) rows.push({ el: archive, level: 1, set: shelf, key: 'archived', parent: null, expanded: !panel.hidden });
-      if (!panel.hidden) {
+      const trash = shelf.querySelector('.shelf-trash-toggle'), bin = shelf.querySelector('.archive-trash');
+      for (const [key, icon, prefix] of [['done', 'topics-done', 'done'], ['archived', 'archive', 'archive']]) {
+        const button = shelf.querySelector('.shelf-' + icon + '-toggle');
+        // A shelf without fold controls holds a single list of archived rows.
+        const panel = button ? shelf.querySelector('#' + button.getAttribute('aria-controls')) :
+          key === 'archived' && !shelf.querySelector('.archive-panel') ? shelf : null;
+        if (!panel || button?.hidden) continue;
+        if (button) rows.push({ el: button, level: 1, set: shelf, key, parent: null, expanded: !panel.hidden });
+        if (panel.hidden) continue;
         for (const el of panel.querySelectorAll('.shelf-dossier')) {
-          rows.push({ el, level: 2, set: panel, key: 'archive:' + el.dataset.id, parent: archive });
+          rows.push({ el, level: 2, set: panel, key: prefix + ':' + el.dataset.id, parent: button });
         }
         const more = panel.querySelector(':scope > .archive-shelf-more');
-        if (more && !more.hidden) rows.push({ el: more, level: 2, set: panel, key: 'archive:more', parent: archive });
+        if (more && !more.hidden) rows.push({ el: more, level: 2, set: panel, key: prefix + ':more', parent: button });
       }
       if (trash && !trash.hidden) {
         rows.push({ el: trash, level: 1, set: shelf, key: 'trash', parent: null, expanded: !bin.hidden });
@@ -704,7 +709,7 @@ export class ThingsRail {
         this.tree.stepOut(row, rows, each => { each.el.parentElement.open = false; })) return;
     // A plain Left always crosses the pane; folding is an explicit action.
     if (action === 'left') { panes.step('things', 'left', this.doc); return; }
-    if (row.key === 'archived' || row.key === 'trash') {
+    if (row.key === 'done' || row.key === 'archived' || row.key === 'trash') {
       if (action === 'right') return this.tree.stepIn(row, rows, each => each.el.click());
       if ((action === 'open' && !row.expanded) || (action === 'fold' && row.expanded)) row.el.click();
       if (action === 'open' || action === 'fold') return;

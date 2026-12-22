@@ -1,0 +1,195 @@
+from __future__ import annotations
+
+"""Per-reader Ask timers. The Ask's actual wait remains authoritative."""
+
+import json
+from typing import NamedTuple
+
+from .contract import READABLE, Refusal, _json, _prefix
+from .delivery import _now_ms
+
+RECORD = "ask.snooze.v1:"
+DUE = "ask.snooze_due.v1:"
+YEAR_MS = 365 * 86400000
+MAX_ACTIVE = 200
+
+
+def record_key(reader, message):
+    return f"{RECORD}{reader}:{message}"
+
+
+def _due(reader, message, until):
+    return f"{DUE}{until:019d}:{reader}:{message}"
+
+
+def _get(db, key):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+class Timers(NamedTuple):
+    human: bool
+    active: dict
+    woken: dict
+
+
+def read(db, reader, *, now=None):
+    """One primary-key range per reader. Message IDs are generated without colons."""
+    if now is None:
+        now = _now_ms()
+    prefix = record_key(reader, "")
+    active, woken = {}, {}
+    # Combine the rail's actor-kind lookup with the timer range. The LEFT JOIN
+    # keeps the actor even when no timers exist, without a second statement.
+    human = False
+    for kind, key, value in db.execute(
+            "SELECT a.kind,key,value FROM actors a LEFT JOIN metadata ON key>=? AND key<? WHERE a.id=?",
+            (prefix, prefix[:-1] + ";", reader)):
+        human = kind == "human"
+        if key is None:
+            continue
+        message = key[len(prefix):]
+        if ":" in message:  # A different actor ID can extend this prefix.
+            continue
+        timer = json.loads(value)
+        if timer["until_ms"] > now:
+            active[message] = timer["until_ms"]
+        elif "woke_ms" in timer:
+            woken[message] = {"until_ms": timer["until_ms"], "woke_ms": timer["woke_ms"]}
+    return Timers(human, active, woken)
+
+
+def badges(db, pairs):
+    """Fetch timers for a bounded page of (reader, Ask) pairs by exact key."""
+    keys = {record_key(reader, ask): (reader, ask) for reader, ask in pairs}
+    if not keys:
+        return {}
+    return {keys[key]: until for key, until in db.execute(
+        "SELECT key,json_extract(value,'$.until_ms') AS until_ms FROM metadata "
+        "WHERE key IN (SELECT value FROM json_each(?)) AND until_ms>?", (_json(list(keys)), _now_ms()))}
+
+
+def clear(db, reader, message):
+    key = record_key(reader, message)
+    old = _get(db, key)
+    if old is None:
+        return False
+    if "woke_ms" in old:
+        from . import owner_signal
+        owner_signal.cancel_ask(db, reader, message, old["woke_ms"])
+    db.execute("DELETE FROM metadata WHERE key IN (?,?)", (key, _due(reader, message, old["until_ms"])))
+    return True
+
+
+def clear_topic(db, reader, topic):
+    """Drop even unlinked timers when every wait in a topic ends for a reader."""
+    prefix = record_key(reader, "")
+    rows = db.execute(
+        "SELECT m.id FROM metadata z CROSS JOIN messages m ON m.id=substr(z.key,?) "
+        "WHERE z.key>=? AND z.key<? AND m.topic_id=?",
+        (len(prefix) + 1, prefix, prefix[:-1] + ";", topic)).fetchall()
+    for (message,) in rows:
+        clear(db, reader, message)
+
+
+def _changed(store, db, reader, topic, message):
+    version = store._touch_topic(db, topic)
+    store._question_changed(db, reader, message, version)
+    store._change(db, "actor", reader, "waiting", topic["id"], version)
+    return [{"kind": "topic", "id": topic["id"], "version": version}]
+
+
+def set_timer(store, db, reader, envelope, *, remove=False):
+    from . import owner_signal
+
+    args = envelope["args"]
+    if set(args) != (set() if remove else {"until_ms"}):
+        raise Refusal("INVALID_ARGUMENT", "Name a single snooze deadline, or no arguments to wake")
+    if store._actor_kind(db, reader) != "human":
+        raise Refusal("NOT_WAITING", "Only a person waiting on this Ask can snooze it")
+    message = store._reacted_message(db, reader, envelope["target"])
+    ask = message["id"]
+    topic = store._topic(db, reader, message["topic_id"])
+    result = {"message_id": ask, "changed": True}
+    if remove:
+        if not clear(db, reader, ask):
+            return dict(result, changed=False), []
+    else:
+        now, until = _now_ms(), args["until_ms"]
+        if type(until) is not int or not now < until <= now + YEAR_MS:
+            raise Refusal("INVALID_ARGUMENT", "Choose a future time within 365 days")
+        if message["private_to"] is not None or not store._ask_waits(db, topic, message, reader):
+            raise Refusal("NOT_WAITING", "This Ask is not waiting on you")
+        timers = read(db, reader, now=now)
+        if ask not in timers.active and len(timers.active) >= MAX_ACTIVE:
+            raise Refusal("TOO_MANY_SNOOZES", "Wake an Ask before snoozing another")
+        clear(db, reader, ask)
+        if ask not in timers.woken:
+            owner_signal.cancel_ask(db, reader, ask, None)
+        db.executemany("INSERT INTO metadata(key,value) VALUES (?,?)", [
+            (record_key(reader, ask), _json({"until_ms": until, "at_ms": now})),
+            (_due(reader, ask, until), _json([reader, ask])),
+        ])
+        result["until_ms"] = until
+    return result, _changed(store, db, reader, topic, message)
+
+
+def next_due(db):
+    row = db.execute("SELECT key FROM metadata WHERE key>=? AND key<? ORDER BY key LIMIT 1",
+                     (DUE, DUE[:-1] + ";")).fetchone()
+    return int(row[0][len(DUE):len(DUE) + 19]) if row else None
+
+
+def settle_due(store, db, now):
+    from . import owner_signal
+
+    rows = db.execute("SELECT key,value FROM metadata WHERE key>=? AND key<? ORDER BY key LIMIT 8",
+                      (DUE, DUE + f"{now + 1:019d}")).fetchall()
+    for due, value in rows:
+        db.execute("DELETE FROM metadata WHERE key=?", (due,))
+        reader, ask = json.loads(value)
+        key = record_key(reader, ask)
+        timer = _get(db, key)
+        if not timer or "woke_ms" in timer or due != _due(reader, ask, timer["until_ms"]):
+            continue
+        message = db.execute("SELECT id,topic_id,seq,author_id,private_to,addressees,go_ahead,intent,sent_ms "
+                             "FROM messages WHERE id=?", (ask,)).fetchone()
+        topic = message and db.execute(
+            "SELECT t.* FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=:topic AND " + READABLE,
+            {"actor": reader, "topic": message["topic_id"]}).fetchone()
+        if not topic or message["private_to"] is not None or not store._ask_waits(db, topic, message, reader):
+            db.execute("DELETE FROM metadata WHERE key=?", (key,))
+            continue
+        db.execute("UPDATE metadata SET value=? WHERE key=?", (_json(dict(timer, woke_ms=now)), key))
+        owner_signal.record_ask(db, topic["id"], ask, message["author_id"], [reader], now,
+                                db_path=store.path, instance_id=store.instance_id, wake=True)
+        _changed(store, db, reader, topic, message)
+    return bool(rows)
+
+
+def section(db, reader, active, workspace, excluded_workspace, routes):
+    from .blocking import first_line
+    from .dossier_feed import VisibleWaitDossiers
+    from .message_edit import withheld, words
+    from .removal import ACTIVE
+    from .whispers import VISIBLE
+
+    items, count = [], 0
+    if active:
+        visibility = VisibleWaitDossiers(db, reader)
+        rows = db.execute(
+            "SELECT m.id,m.topic_id,t.workspace_id,m.author_id,substr(CAST(t.title AS BLOB),1,1025),"
+            + words("m", chars=512, plain=True) + " FROM json_each(:active) s "
+            "CROSS JOIN messages m ON m.id=s.key CROSS JOIN topics t ON t.id=m.topic_id "
+            "CROSS JOIN workspaces w ON w.id=t.workspace_id WHERE t.archived=0 AND t.replaced_by IS NULL "
+            "AND (:workspace IS NULL OR t.workspace_id=:workspace) AND t.workspace_id IS NOT :excluded AND "
+            + READABLE + " AND " + VISIBLE + " AND " + ACTIVE + " ORDER BY s.value,m.seq",
+            {"active": _json(active), "actor": reader, "workspace": workspace, "excluded": excluded_workspace})
+        for ask, topic, outcome, author, title, body in rows:
+            if withheld(ask) or not routes.shows(outcome, ask) or not visibility.includes(topic, ask):
+                continue
+            count += 1
+            if len(items) < 50:
+                items.append(dict(message_id=ask, topic_id=topic, workspace_id=outcome, asked_by=author,
+                                  topic_title=_prefix(title)[0], line=first_line(body), until_ms=active[ask]))
+    return {"count": count, "items": items}

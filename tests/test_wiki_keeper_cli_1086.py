@@ -55,6 +55,22 @@ class WikiKeeperCLICase(AgentVerbCase):
         self.assertEqual(result["fact_revision"], 1)
         return result
 
+    def test_retire_withdraws_own_offer_and_refreshes_the_other_wiki_topic(self):
+        self.topic("wiki-home")
+        wiki = self.wiki(topic="wiki-home", approve_first=True)
+        page = self.wiki_page(wiki)
+        fact = self.offered(wiki, "--page", page, "--field", "Route", "--section", "Travel",
+                            "--subject", "Station", "--words", "Union Station.")["fact_id"]
+        self.assertEqual(self.read("wiki", "proposed", wiki)["count"], 1)
+        before = self.sql("SELECT max(seq) FROM changes")[0][0]
+        result = self.committed(self.read("know", "retire", fact, "--expected", "1"))
+        self.assertEqual(result, {"fact_id": fact, "fact_revision": 2, "changed": True})
+        self.assertFalse(self.committed(self.read("know", "retire", fact, "--expected", "2"))["changed"])
+        queue = self.read("wiki", "proposed", wiki)
+        self.assertEqual((queue["count"], queue["groups"]), (0, []))
+        self.assertEqual(self.sql("SELECT scope_id FROM changes WHERE seq>? AND resource_kind='topic_knowledge' "
+                                  "ORDER BY scope_id", (before,)), [("t1",), ("wiki-home",)])
+
     def test_propose_date_without_a_task_or_placement(self):
         wiki = self.wiki()
         fact = self.offered(wiki, "--subject", "Date", "--words", "Opening observation", "--date-ms", "0")

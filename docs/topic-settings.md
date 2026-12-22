@@ -306,6 +306,14 @@ readers see the current schedule as text. Read-only topics omit both the
 schedule and refresh controls. Questions and Moving are available even
 before the first write.
 
+In Feed, **Dive deeper ›** opens the full Wheelhouse in place. **Lighter ‹**
+returns to the summary. A topic starts light. Its full view shows its own
+open dossier count, activity, questions, Course, Log and active workers.
+The outcome’s Conversation starts with the full outcome Wheelhouse, including
+its topic grid. Folding it keeps the outcome summary and questions. Both
+depths use the same scope for updates, schedules and answers. This browser
+remembers the choice separately for each reader and topic or outcome.
+
 The status line shows how many questions need the reader’s answer, or
 **All clear**. In both topic layouts, a question card shows the writer,
 time, question and available answers. **Reply…** opens a written reply to

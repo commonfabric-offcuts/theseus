@@ -297,6 +297,10 @@ with its page links on the first line, for example
    aim-next page show PAGE
    ```
 
+   For an open question, add `--kind question` to `know add` and put the
+   question in WORDS. Omit `--value VALUE` when you place it so the page
+   shows the question. Use `--question` on an offer only when review is needed.
+
    Use the fact ID and revision returned by `know add`. For a Notebook entry,
    read `aim-next note read ITEM` and cite it with
    `--sources '[{"kind":"page","ref":"ITEM"}]'`. Omit `--value VALUE` to show
@@ -1284,7 +1288,11 @@ has no history entry and keeps its revision.
 
 A subject and fact text are nonblank and at most 500 characters each.
 The optional unchecked note and source labels use the same length limit.
-`kind` is `fact` (the default), `decision`, `unknown`, or `artifact`.
+`kind` is `fact` (the default), `decision`, `unknown`, `artifact` or `task`.
+`knowledge.add` also accepts `question` for an open question. It starts
+unfiled. `knowledge.place` checks the page's recording policy and leaves
+existing values in place. `knowledge.supersede` can reword a question
+or answer it, but cannot turn an ordinary fact into a question.
 `sources` is a list of up to 32 distinct pointers, each with a `kind`,
 `ref`, and optional `label`. Use `message`, `page`, or `file` with an
 identifier, `path` with a path and positive line number, or `url` with
@@ -1303,6 +1311,11 @@ already holds another current value. The old
 fact keeps its record, sources, and links. Retiring a current or incorrect fact sets
 it to `retired`. Both actions remove the original from the search
 projection in the same transaction.
+
+Only the author can use `knowledge.retire` to withdraw a pending Wiki offer.
+The change from `proposed` to `retired` increments the fact revision, records
+the withdrawal in History and refreshes Proposed in the linked Wiki. It
+leaves recorded pages unchanged. Recording and dismissal still require a person.
 
 A current fact can be pinned, unpinned, related to a different current
 fact (`related` with `target_kind: fact`), or linked into another
@@ -1584,6 +1597,15 @@ Setting and reading a view authorise the page's outcome. A Table also
 authorises its Wiki and checks each member's origin outcome before paging.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
+Wiki dates use UTC calendar fields to carry the local day and clock time
+at the place. Readers in other time zones see the same clock time.
+The `--date` flag accepts `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` from 1970
+onward, without seconds, zones or offsets.
+Page facts and dated section rows include `date_precision: "minute"` when
+`date_ms` has a nonzero remainder after division by 86,400,000. Midnight
+represents an all-day entry, which sorts first in chronological order.
+Timeline status and comment deadlines still use calendar days.
+
 On a Timeline, `timeline_day_ms` opts into open questions and dated disputed
 facts in the section.
 Pass the reader's calendar day as UTC midnight in milliseconds and reuse it
