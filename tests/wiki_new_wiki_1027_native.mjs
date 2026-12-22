@@ -60,13 +60,13 @@ try {
       await target.locator('body[data-ready=true]').waitFor();
     });
     await target.getByRole('tab', { name: /^Knowledge/ }).click();
-    await target.getByRole('button', { name: '＋ New wiki…' }).waitFor();
+    await target.getByRole('button', { name: /New wiki/ }).waitFor();
   };
   page.setDefaultTimeout(12000);
   await site();
   assert.equal(reads.includes('knowledge_wiki_setup'), false);
   assert.deepEqual(modules, []);
-  const open = page.getByRole('button', { name: '＋ New wiki…' });
+  const open = page.getByRole('button', { name: /New wiki/ });
   const dialog = page.getByRole('dialog', { name: 'New wiki' });
   const create = dialog.getByRole('button', { name: 'Create wiki' });
   const frame = page.locator('.wiki-page-frame');
@@ -144,7 +144,7 @@ try {
   await dialog.getByLabel(/^Tell .* what to look into/).press('Escape');
   await discard.waitFor();
   await page.screenshot({ path: join(output, 'learns-draft-undo.png') });
-  await blockingPage.getByRole('button', { name: '＋ New wiki…' }).click();
+  await blockingPage.getByRole('button', { name: /New wiki/ }).click();
   await blockingPage.getByRole('dialog', { name: 'New wiki' }).waitFor();
   await page.bringToFront();
   await restoreDraft();
@@ -241,7 +241,7 @@ try {
   const secondTab = await desktop.newPage();
   trackErrors(secondTab);
   await site(secondTab);
-  await secondTab.getByRole('button', { name: '＋ New wiki…' }).click();
+  await secondTab.getByRole('button', { name: /New wiki/ }).click();
   const otherRetry = secondTab.getByRole('region', { name: 'Unsaved starting questions' });
   await otherRetry.getByLabel('Question 2', { exact: true }).fill('At which tide is the boardwalk covered?');
   await waitForStorage(() => secondTab.evaluate(key => sessionStorage.getItem(key) === null, staleDraft.key),
@@ -254,7 +254,7 @@ try {
   assert.equal(await correctedQuestion.inputValue(), 'At which tide is the boardwalk covered?');
   await retry.getByRole('button', { name: 'Try again' }).click();
   await retry.waitFor({ state: 'hidden' });
-  await frame.getByRole('heading', { name: 'Tidal habitats', exact: true }).waitFor();
+  await frame.locator('.wiki-page-title').filter({ hasText: 'Tidal habitats' }).waitFor();
   assert.equal(creations.length, 1);
   assert.equal(questionOps.length, 2);
   assert.notEqual(questionOps[0], questionOps[1]);
@@ -262,7 +262,9 @@ try {
   assert.equal((await list()).filter(wiki => wiki.name === research.name).length, 1);
   const researchSettings = (await view('knowledge_wiki', { wiki_id: research.id })).wiki;
   assert.equal(researchSettings.keeper_id, setup.research_agent.id);
-  assert.equal(researchSettings.cadence, 'nightly');
+  assert.equal(researchSettings.cadence, 'daily');
+  assert.equal(researchSettings.schedule.at, '03:00');
+  assert.equal(researchSettings.schedule.aim, 'start');
   assert.equal(researchSettings.approve_first, true);
   assert.equal(researchSettings.keeps, 'Start with last year’s survey.');
   const answers = await view('knowledge_research', { wiki_id: research.id, section: 'open_questions' });
@@ -291,7 +293,7 @@ try {
   assert.equal(await retry.getByLabel('Question 1', { exact: true }).isDisabled(), true);
   await retry.getByRole('button', { name: 'Try again' }).click();
   await retry.waitFor({ state: 'hidden' });
-  await frame.getByRole('heading', { name: 'Estuary seasons', exact: true }).waitFor();
+  await frame.locator('.wiki-page-title').filter({ hasText: 'Estuary seasons' }).waitFor();
   assert.equal(creations.length, 3);
   assert.equal(creations[1], creations[2]);
   assert.equal(questionOps.length, 4);
@@ -319,7 +321,7 @@ try {
   await editable.fill('Which footbridges flood during winter?');
   await retry.getByRole('button', { name: 'Try again' }).click();
   await retry.waitFor({ state: 'hidden' });
-  await frame.getByRole('heading', { name: 'Marsh crossings', exact: true }).waitFor();
+  await frame.locator('.wiki-page-title').filter({ hasText: 'Marsh crossings' }).waitFor();
   assert.equal(creations.length, 4);
   assert.equal(questionOps.length, 6);
   assert.notEqual(questionOps[4], questionOps[5]);
@@ -338,7 +340,7 @@ try {
     await phone.locator('body[data-ready=true]').waitFor();
   });
   await phone.getByRole('tab', { name: /^Knowledge/ }).click();
-  await phone.getByRole('button', { name: '＋ New wiki…' }).click();
+  await phone.getByRole('button', { name: /New wiki/ }).click();
   const phoneDialog = phone.getByRole('dialog', { name: 'New wiki' });
   await phoneDialog.getByRole('radio', { name: /Learns a subject/ }).check();
   await phoneDialog.getByLabel('Name').fill('Tidal habitats');
@@ -354,7 +356,7 @@ try {
   await paper.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
   trackErrors(paper);
   await site(paper);
-  await paper.getByRole('button', { name: '＋ New wiki…' }).click();
+  await paper.getByRole('button', { name: /New wiki/ }).click();
   const paperDialog = paper.getByRole('dialog', { name: 'New wiki' });
   assert.equal(await paperDialog.evaluate(el => getComputedStyle(el).colorScheme), 'light');
   await paper.screenshot({ path: join(output, 'keeps-paper-900.png') });

@@ -113,14 +113,14 @@ try {
   await openWiki(learns);
   await openSettings();
   assert.equal(await selected(), 'Unscheduled');
-  assert.deepEqual(await options.allTextContents(), ['Unscheduled', ...choices]);
+  assert.deepEqual(await options.allTextContents(), ['Unscheduled', 'Every morning', 'Nightly', 'Weekdays', 'Weekly', 'Custom days…', 'When I ask', 'Paused']);
   await settings.screenshot({ path: join(output, 'learns-unscheduled.png') });
   await save();
   assert.equal(commands.length, saved);
   await openSettings();
   await saveCadence(learns, 'Weekly', 'weekly');
   await saveCadence(learns, 'Unscheduled', null);
-  // The CLI can save a daily schedule before the picker offers one.
+  // A CLI daily schedule can be restricted to custom days.
   // Changing only the description, then Undo, must leave that plan intact.
   const schedule = { at: '07:15', timezone: 'Asia/Tokyo', aim: 'ready', days: [1, 3, 5] };
   const daily = await (await fetch(origin + '/api/command', {
@@ -142,7 +142,7 @@ try {
   };
   await openWiki(learns);
   await openSettings();
-  assert.equal(await cadence.inputValue(), 'daily');
+  assert.equal(await cadence.inputValue(), 'custom');
   await settings.screenshot({ path: join(output, 'daily.png') });
   await settings.getByLabel('What is this Wiki for?').fill('Coastal observations');
   await save();
@@ -159,7 +159,7 @@ try {
   assert.equal(commands.at(-1).args.schedule, undefined);
   await checkPlan(original.keeps);
   await openSettings();
-  assert.equal(await cadence.inputValue(), 'daily');
+  assert.equal(await cadence.inputValue(), 'custom');
   await settings.screenshot({ path: join(output, 'daily-after-undo.png') });
   console.log(engine + ': daily cadence, schedule and both deadlines survived Save and Undo.');
   await cadence.selectOption({ label: 'When I ask' });
@@ -174,7 +174,7 @@ try {
   assert.equal(commands.at(-1).args.schedule, undefined);
   await checkPlan(original.keeps);
   await openSettings();
-  assert.equal(await cadence.inputValue(), 'daily');
+  assert.equal(await cadence.inputValue(), 'custom');
   await settings.screenshot({ path: join(output, 'daily-after-cadence-undo.png') });
   console.log(engine + ': Undo from When I ask restored the custom Daily schedule and both deadlines.');
   await saveCadence(learns, 'Paused', 'paused');
@@ -202,7 +202,7 @@ try {
   ]);
   await checkPlan(original.keeps);
   await openSettings();
-  assert.equal(await cadence.inputValue(), 'daily');
+  assert.equal(await cadence.inputValue(), 'custom');
   await settings.screenshot({ path: join(output, 'daily-after-resume.png') });
   console.log(engine + ': Undo restored the paused plan and pause date. Start again restored Daily and both deadlines.');
   assert.deepEqual(pageErrors, []);
