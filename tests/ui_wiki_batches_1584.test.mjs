@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { WikiProposed } from '../web/wiki-proposed.mjs';
+
+const facts = (count, start = 0) => Array.from({ length: count },
+  (_, i) => ({ fact_id: 'f' + (start + i), fact_revision: 2 }));
+const rejected = { status: 'rejected', recorded: true, error: { code: 'FIELD_OCCUPIED', message: 'Field taken.' } };
+
+function setup() {
+  const sent = [], notices = [];
+  const queue = Object.assign(Object.create(WikiProposed.prototype), {
+    wikiId: 'w', pendingKey: 'w', pendingActions: new Map(), selected: new Map(),
+    current: () => true, wikiCurrent: () => true, updateControls() {}, refreshes: 0,
+    async changed() { this.refreshes++; },
+    doc: { defaultView: { crypto } },
+    envelope: command => ({ ...command, instance_id: 'instance' }),
+    notice(words, undo, label) { notices.push({ words, undo, label }); },
+    async send(request) {
+      sent.push(request);
+      const batch = request.args.facts ?? [];
+      const result = { facts: batch.slice(1), moved: batch.slice(0, 1) };
+      const { kind, operation_id, instance_id } = request;
+      return { kind, operation_id, instance_id, status: 'committed', recorded: true, result,
+        ...this.interrupt?.(sent.length) };
+    },
+  });
+  return { queue, sent, notices };
+}
+
+test('a lost second record receipt retries the same operation, then Undo runs backwards and counts facts', async () => {
+  const { queue, sent, notices } = setup();
+  queue.interrupt = n => [2, 5].includes(n) ? { operation_id: 'unrelated' } : null;
+  queue.start('record', facts(32));
+  await queue.pendingActions.get('w')?.flight;
+  assert.deepEqual(sent.map(r => r.args.facts.length), [25, 7]);
+  assert.equal(notices.length, 0);
+  await queue.save();
+  assert.equal(sent[2].operation_id, sent[1].operation_id);
+  assert.deepEqual(sent[0].args.facts.concat(sent[2].args.facts), facts(32));
+  assert.equal(notices[0].words, 'Recorded 32 facts');
+  await notices[0].undo();
+  assert.deepEqual(sent.slice(3).map(r => r.target.operation_id), [sent[1].operation_id, sent[0].operation_id]);
+  assert.equal(notices[1].words, 'Returned 7 facts to Proposed. Undo was not confirmed.');
+  assert.equal(notices[1].label, 'Retry Undo');
+  await notices[1].undo();
+  assert.equal(sent[5].operation_id, sent[4].operation_id);
+  assert.equal(notices[2].words, 'Returned 32 facts to Proposed');
+});
+
+test('record refusal stops before batch three and offers Undo only for committed facts', async () => {
+  const { queue, sent, notices } = setup();
+  queue.interrupt = n => n === 2 ? rejected : null;
+  queue.start('record', facts(55));
+  await queue.pendingActions.get('w')?.flight;
+  assert.equal(queue.refreshes, 1);
+  assert.equal(sent.length, 2);
+  assert.match(queue.feedback, /Recorded 25 facts.*Field taken/);
+  assert.equal(notices[0].words, queue.feedback);
+  await notices[0].undo();
+  assert.equal(sent.length, 3);
+  assert.equal(sent[2].target.operation_id, sent[0].operation_id);
+  assert.equal(notices[1].words, 'Returned 25 facts to Proposed');
+});
+
+test('a rejected earlier Undo reports the size of the successful later batches', async () => {
+  const { queue, sent, notices } = setup();
+  queue.interrupt = n => n === 6 ? rejected : null;
+  queue.start('record', facts(57));
+  await queue.pendingActions.get('w')?.flight;
+  await notices[0].undo();
+  assert.equal(sent.length, 6);
+  assert.equal(notices[1].words, 'Returned 32 facts to Proposed. Field taken.');
+  assert.equal(notices[1].undo, null);
+});
+
+function paged() {
+  const fixture = setup();
+  const { queue } = fixture;
+  queue.tonight = true;
+  queue.aside = {};
+  queue.proposed = { count: 33, cursor: [42, 'f24'], groups: new Map([['g', { facts: facts(25) }]]) };
+  return fixture;
+}
+
+test('whole-queue recording reads the same filter before writing and skips unavailable offers', async () => {
+  const { queue, sent, notices } = paged();
+  queue.read = async (name, args) => {
+    assert.equal(sent.length, 0);
+    assert.equal(name, 'knowledge_proposed');
+    assert.deepEqual(args, { wiki_id: 'w', include_labels: true, tonight: true, cursor: [42, 'f24'], limit: 25 });
+    const tail = facts(8, 25);
+    tail[0].available = false;
+    return { wiki_id: 'w', count: 33, groups: [{ facts: tail }], next_cursor: null };
+  };
+  await queue.recordQueue();
+  await queue.pendingActions.get('w')?.flight;
+  assert.deepEqual(sent.map(request => request.args.facts), [facts(25), facts(7, 26)]);
+  assert.equal(notices[0].words, 'Recorded 32 facts');
+});
+
+test('an incomplete or changed tail refreshes the queue without recording a prefix', async () => {
+  for (const page of [
+    { count: 32, groups: [{ facts: facts(7, 25) }] },
+    { count: 33, groups: [{ facts: facts(8, 24) }] },
+    { count: 33, groups: [], next_cursor: [42, 'f24'] },
+    { partial: true },
+  ]) {
+    const { queue, sent } = paged();
+    let refreshes = 0;
+    queue.load = target => { assert.equal(target, queue.proposed); refreshes++; };
+    queue.read = async () => ({ wiki_id: 'w', ...page });
+    await queue.recordQueue();
+    assert.equal(refreshes, 1);
+    assert.ok(queue.feedback);
+    assert.equal(sent.length, 0);
+    assert.equal(queue.pendingActions.size, 0);
+  }
+});
+
+test('a second press and navigation during pagination cannot start any writes', async () => {
+  const { queue, sent } = paged();
+  const response = Promise.withResolvers();
+  let reads = 0;
+  queue.read = () => { reads++; return response.promise; };
+  const pending = queue.recordQueue();
+  await queue.recordQueue();
+  assert.equal(reads, 1);
+  queue.dispose();
+  response.resolve({ wiki_id: 'w', count: 33, groups: [{ facts: facts(8, 25) }] });
+  await pending;
+  assert.equal(sent.length, 0);
+});
