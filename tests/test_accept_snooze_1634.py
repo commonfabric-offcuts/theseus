@@ -123,6 +123,37 @@ class AcceptSnoozeCase(ReaderCase):
             if thumbed:
                 self.rejected(self.snooze(message), "NOT_WAITING")
 
+    def test_an_answer_that_accepts_the_preview_also_retires_its_timer(self):
+        for kind in ("thumb", "choice", "reply", "go-ahead", "stale"):
+            with self.subTest(kind=kind):
+                root, delivery = self.preview(kind, "Layout")
+                ask = self.ask("Use this layout?", root=root, go_ahead=kind == "go-ahead")
+                self.committed(self.snooze(delivery))
+                if kind == "thumb":
+                    self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": ask},
+                                                {"thumb_revision": 0}))
+                elif kind == "choice":
+                    self.committed(self.command("message.choose", {"ordinal": 0}, {"message_id": ask},
+                                                {"message_revision": 1}))
+                elif kind == "go-ahead":
+                    self.committed(self.command("message.answer", {"answer": "yes"}, {"message_id": ask},
+                                                {"answer_revision": 0}))
+                elif kind == "stale":
+                    self.committed(self.command("message.close_stale", {"generation": 0}, {"message_id": ask},
+                                                {"message_revision": 1}))
+                else:
+                    self.post("Use it", actor="owner", reply_to=ask, intent="tell", addressees=["agent-a"])
+                self.assertTrue(self.view("dossier_cover", message_id=root)["cover"]["payload"]["done"])
+                self.assertEqual(self.for_you()["snoozed"]["count"], 0)
+                self.assertFalse(self.undo(delivery)["changed"])
+
+    def test_an_answer_to_another_writer_does_not_retire_a_delivery_timer(self):
+        root, delivery = self.preview("Brief", "Draft")
+        ask = self.ask("Set a date?", root=root, author="agent-b")
+        self.committed(self.snooze(delivery))
+        self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": ask}, {"thumb_revision": 0}))
+        self.assertEqual(self.for_you()["snoozed"]["items"][0]["message_id"], delivery)
+
     def test_only_replacing_or_removing_the_deliverable_clears_the_timer(self):
         root, old = self.preview("Drawing", "Version 1")
         self.committed(self.snooze(old))

@@ -358,6 +358,26 @@ class Covers(VisualParts, CoverRuns):
         settled = self._settled_wait_payloads(db, reader, current, roots)
         return {row["source_id"]: value["payload"] for row, value in current if row["message_id"] not in settled}
 
+    def _clear_answered_preview_timer(self, db, reader, ask_id, *, decision_id=None):
+        # A writer's question can accept their preview without writing a new
+        # payload. Check the same answer projection only for a timed delivery.
+        from .preview_answers import preview_answers
+        prefix = snoozes.record_key(reader, "")
+        if not db.execute("SELECT 1 FROM metadata WHERE key>=? AND key<? LIMIT 1",
+                          (prefix, prefix[:-1] + ";")).fetchone():
+            return
+        root = StackRoots(db, reader).root(ask_id)
+        row = db.execute(
+            "SELECT m.id,m.topic_id,a.value FROM messages m "
+            "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT +
+            " CROSS JOIN metadata timer ON timer.key=?||json_extract(a.value,'$.payload.message_id') "
+            "WHERE m.id=?", (prefix, root)).fetchone()
+        if row:
+            payload = stored_value(row["value"])["payload"]
+            requested = {row["topic_id"]: {row["id"]: payload}}
+            if pending_preview(payload) and preview_answers(db, reader, requested, decision_id=decision_id):
+                snoozes.clear(db, reader, payload["message_id"])
+
     def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None):
         # An unaccepted payload is actionable even on a cover with no explicit waiting row.
         prefix = ""
