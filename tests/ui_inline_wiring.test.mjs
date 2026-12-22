@@ -10030,3 +10030,33 @@ test('1526 a waiting Ask uses the current topic’s message pin and drops stale 
   assert.equal(menus.length, 2);
   assert.equal(writes.length, 1);
 });
+
+test('1609 cover Snooze precedes Pin and Wake now targets only the viewer’s current deadline', () => {
+  const menus = [], writes = [], owner = {};
+  const f = fixture(undefined, { openMessageMenu: menu => menus.push(menu), snoozeOwner: () => owner,
+    openSnooze: (anchor, id, actor) => writes.push(['start', id, actor]),
+    wakeAsk: (doc, actor, id, until) => writes.push(['wake', id, actor, until]),
+    pinHost: { topicId: 't1', directItems: () => [{ glyph: 'pin' }] } });
+  f.topic.kind = 'topic';
+  const menuFor = f.runObservation('waitingAskMenu');
+  const anchor = { isConnected: true };
+  const show = wait => {
+    menuFor('t1', 'ask', wait)(anchor);
+    return menus.at(-1).items;
+  };
+  const wait = { ask_id: 'ask', actor_id: 'fixture-person' };
+  assert.deepEqual(Array.from(show(wait), item => item.label), ['Snooze…']);
+  f.runObservation('topicPins = pinHost');
+  const active = show(wait);
+  assert.deepEqual(Array.from(active, item => item.label), ['Snooze…', 'Pin']);
+  assert.equal(active[0].glyph, 'clock');
+  active[0].act();
+  const sleeping = show({ ...wait, snoozed: [{ actor_id: 'fixture-person', until_ms: 1234 }] });
+  assert.deepEqual(Array.from(sleeping, item => item.label), ['Wake now', 'Pin']);
+  sleeping[0].act();
+  assert.deepEqual(Array.from(show({ ...wait, actor_id: 'someone' }), item => item.label), ['Pin']);
+  anchor.isConnected = false;
+  sleeping[0].act();
+  active[0].act();
+  assert.deepEqual(writes, [['start', 'ask', owner], ['wake', 'ask', owner, 1234]]);
+});
