@@ -438,7 +438,8 @@ When following a search cursor, repeat the Wiki scope and inclusion choice.
 uses the same Core search as the server. The default scope is the hosted
 seat's outcome or the actor's single readable outcome. When scope is
 ambiguous, choose `--outcome` or `--topic`. Use `--everywhere` to search
-across everything the actor can read. Knowledge leads the default groups.
+across readable outcomes you follow and instance-wide people. You can still
+search an unfollowed outcome or topic directly. Knowledge leads the default groups.
 A Knowledge hit carries `outcome: {id, title}`, `match.fact_id`, `match.revision`,
 and up to two `sources: [{kind, ref, label}]`. Its URL opens the fact's topic.
 Knowledge uses the existing outcome membership rule, including in a topic's

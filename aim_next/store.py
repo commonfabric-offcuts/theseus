@@ -1033,8 +1033,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                     **counts.outcome(row["id"], build), "kind": facts["kind"],
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,
                     "end": end_view(self._end(db, row["id"])),
-                    "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
-                    "light": self._outcome_stands(db, actor, row)["light"],
+                    "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"], snoozed=counts.timers.active).values()),
+                    "light": self._outcome_stands(db, actor, row, snoozed=counts.timers.active)["light"],
                     **self._outcome_color(db, actor, row["id"])}
         # The person's own order of their outcomes, on every page (outline_order.py).
         return _bounded_page({"instance_id": self.instance_id, "reached_count": reached_count, "ended_count": ended_count,
@@ -1066,8 +1066,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             workspace = row["id"]
             build = self._build_counts(rail, self._open_build_topics(db, workspace))
             items.append({"id": workspace, **rail.outcome(workspace, build),
-                          "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=workspace).values()),
-                          "light": self._outcome_stands(db, actor, row)["light"],
+                          "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=workspace, snoozed=rail.timers.active).values()),
+                          "light": self._outcome_stands(db, actor, row, snoozed=rail.timers.active)["light"],
                           **self._outcome_color(db, actor, workspace)})
         answer = {"instance_id": self.instance_id, "items": items}
         room = LIMITS["summary_utf8_bytes"] - len(_json(answer).encode("utf-8"))
@@ -1523,7 +1523,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             rail = RailCounts(self, db, actor, topics=topic_ids)
         waits = self._waits_by_topic(db, topic_ids, reader=actor)
         work = work_by_topic(db, waits, actor)
-        cover_waits = self._cover_wait_counts(db, actor, topics=topic_ids)
+        cover_waits = self._cover_wait_counts(db, actor, topics=topic_ids, snoozed=rail.timers.active)
         for item in items:
             item["reader_manages"] = manages_topic(db, item, actor, roles=roles)
             item["latest_message"] = latest.get(item["id"])

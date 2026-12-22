@@ -173,14 +173,21 @@ class Blocking:
         the reader is from an ask is read, by the same words _ask_waits asks first (WAITS_FROM_AN_ASK), and
         _ask_waits alone decides: which ask that wait points at says nothing about the others
         (outcome_asks.release_held moves it on to a newer held ask while older asks still wait), so no reader
-        narrows by it."""
+        narrows by it. Omit a reader's active timers only in this projection,
+        leaving the Held and agent wake rules unchanged."""
+        from .delivery import _now_ms
+        from .snoozes import record_key
+
         rows = db.execute(
             "SELECT b.kind,b.ref," + ASK_COLUMNS + ",substr(CAST(t.title AS BLOB),1,1025) AS title_prefix,t.kind AS topic_kind,t.workspace_id,"
             "substr(CAST(w.title AS BLOB),1,1025) AS workspace_title_prefix "
             "FROM topic_waiting INDEXED BY reader_waiting CROSS JOIN message_blocks b INDEXED BY topic_blocks ON b.topic_id=topic_waiting.topic_id "
             "CROSS JOIN messages m ON m.id=b.message_id CROSS JOIN topics t ON t.id=b.topic_id JOIN workspaces w ON w.id=t.workspace_id "
-            "WHERE topic_waiting.actor_id=? AND " + WAITS_FROM_AN_ASK + (" AND b.workspace_id=?" if workspace_id is not None else ""),
-            (actor,) + ((workspace_id,) if workspace_id is not None else ())).fetchall()
+            "LEFT JOIN metadata z ON z.key=?||m.id "
+            "WHERE topic_waiting.actor_id=? AND " + WAITS_FROM_AN_ASK +
+            " AND coalesce(json_extract(z.value,'$.until_ms'),0)<=?"
+            + (" AND b.workspace_id=?" if workspace_id is not None else ""),
+            (record_key(actor, ""), actor, _now_ms()) + ((workspace_id,) if workspace_id is not None else ())).fetchall()
         from .dossier_feed import VisibleWaitDossiers
         from .unfollow import Routes
 
