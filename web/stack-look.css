@@ -3502,7 +3502,6 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 }
 .topic-pin-head button:hover { background: var(--row-hover); color: var(--ink); }
 .topic-pin-fold .glyph { transform: rotate(180deg); }
-.message-menu-list[aria-label="Pin actions"] > .menu-heading { max-height: 28dvh; overflow: auto; overflow-wrap: anywhere; white-space: normal; }
 .topic-pin-picture:not([hidden]) { display: block; width: 100%; border: 0; padding: 0; background: transparent; }
 .topic-pin-picture[data-loading] { height: 0; min-height: 0; overflow: hidden; visibility: hidden; }
 .topic-pin-picture img.image-thumb:not([hidden]) {

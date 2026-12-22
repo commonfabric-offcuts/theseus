@@ -2344,9 +2344,6 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
 .knowledge-resource-count[data-dossier-selection-count]::after {
   content: attr(data-dossier-selection-count); color: var(--knowledge-accent); font-size: .6875rem;
 }
-.message-menu-list:is([aria-label="This page"],[aria-label="Link"],[aria-label="Image"],[aria-label="File"],[aria-label="PDF"]) > .menu-heading {
-  max-height: 28dvh; overflow: auto; overflow-wrap: anywhere; white-space: normal;
-}
 /* A preceding Undo notice must not cover the next shelf menu's last actions. */
 body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"]):has(> .menu-heading) {
   z-index: 96;
