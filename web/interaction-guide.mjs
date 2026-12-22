@@ -24,6 +24,22 @@ export const RULES = [
   ['?', 'The ? key opens this page, and so does Help in Settings.'],
 ];
 
+// Wire the Help row in the dialog controlled by the monogram. A repeated
+// startup can reuse the same dialog, and never adds a button to the rail.
+export class InteractionGuide {
+  constructor(open) { this.open = open; }
+
+  offer(label) {
+    const id = label?.parentElement?.getAttribute('aria-controls');
+    const there = id && label.ownerDocument.getElementById(id)?.querySelector('[data-section="Help"]');
+    if (!label || (there && there === this.button)) return;
+    if (!there) return;
+    this.button = there;
+    there.setAttribute('aria-keyshortcuts', '?');
+    there.onclick = this.open;
+  }
+}
+
 // Build the long list only on the first visit to Help.
 export function showGuide(list) {
   if (list.childElementCount) return;

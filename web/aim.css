@@ -2880,4 +2880,7 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 .outside-invite-key { user-select: all; overflow-wrap: anywhere; padding: .65rem; background: var(--paper); }
 
 .rail-foot{display:flex}
-#outline[data-single]:not([hidden])~.rail-foot{justify-content:center}
+#outline[data-single]:not([hidden])~.rail-foot{display:flex;flex-direction:column;justify-content:center}
+@media(max-width:760px),(pointer:coarse){
+  #rail:not(:has(>#outline[data-single]:not([hidden])))>.rail-foot{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem;row-gap:.3rem}.rail-foot #instance-label{grid-column:1/-1;min-width:0}
+}

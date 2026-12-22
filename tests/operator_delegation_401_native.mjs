@@ -137,6 +137,7 @@ try {
       await composer.getByRole('textbox', {name: 'Message'}).fill('This will be refused after the grant ends.');
       if (width === 390) await cynthia.locator('#rail-open').click();
       await cynthia.locator('.person-account.rail-tile').click();
+      if (width === 390) await cynthia.locator('[data-section="You"]').tap();
       await cynthia.getByText('Tony can post for you in Cynthia’s outcome', {exact: true}).waitFor();
       await capture(cynthia, width, 'account');
       const end = cynthia.getByRole('button', {name: 'Stop Tony posting for you in Cynthia’s outcome'});

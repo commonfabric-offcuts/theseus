@@ -43,7 +43,15 @@ async function check({ origin, topic, session, shortTree }, width, look) {
   const settings = foot.locator('#settings-open');
   const account = before ? foot.locator('summary') : settings;
   const sections = page.locator('#settings-dialog nav [data-section]');
-  const list = async () => { if (phone) await press(page.locator('.settings-back')); };
+  const list = async () => { if (phone && await dialog.locator('.settings-back').isVisible()) await press(dialog.locator('.settings-back')); };
+  async function openAccount() {
+    await press(account);
+    if (!before && phone) {
+      assert.equal(await dialog.getAttribute('data-drilled'), null);
+      assert.ok(await sections.first().isVisible());
+      await press(sections.first());
+    }
+  }
   const dialog = page.locator('#settings-dialog'), heading = dialog.locator('.settings-pane h2');
   const shortcut = dialog.locator('[data-section="Keyboard shortcuts"]');
   async function close() {
@@ -133,7 +141,7 @@ async function check({ origin, topic, session, shortTree }, width, look) {
         if (req.url().endsWith('/api/view') && req.postDataJSON().name === 'my_operator_grants') reads++;
       });
       for (let i = 0; i < 2; ++i) {
-        await press(account);
+        await openAccount();
         await page.locator('#person-sign-out').waitFor();
         await stop.waitFor();
         assert.equal(reads, i + 1);
@@ -229,7 +237,7 @@ async function check({ origin, topic, session, shortTree }, width, look) {
     const who = (await account.getAttribute('aria-label')).replace(/, Settings$/, '');
     const help = dialog.locator('.interaction-guide');
     for (let i = 0; i < 2; ++i) {
-      await press(account);
+      await openAccount();
       await dialog.locator('#settings-you').waitFor();
       assert.equal(await heading.innerText(), who);
       assert.ok(await dialog.locator('.account-instance').innerText());
@@ -273,6 +281,12 @@ async function check({ origin, topic, session, shortTree }, width, look) {
       await page.keyboard.press('Escape');
       await dialog.waitFor({ state: 'hidden' });
     }
+    if (!phone) {
+      assert.equal(await page.evaluate(() => localStorage.getItem('theseus-settings-section')), 'Keyboard shortcuts');
+      await page.keyboard.press(await settings.getAttribute('aria-keyshortcuts'));
+      await verifyLists();
+      await close();
+    }
     if (phone) await rail.evaluate(el => { el.scrollTop = el.scrollHeight; });
     await frames(page);
     result.scrolled = await strip.evaluate(el => {
@@ -284,7 +298,6 @@ async function check({ origin, topic, session, shortTree }, width, look) {
     assert.ok(Math.abs((await position(true)).rect.top - result.stack.rect.top) < 1);
     await shot('scrolled');
     await press(settings);
-    await list();
     await press(dialog.locator('[data-section="Side rail"]'));
     await press(dialog.locator('[data-switch=oneOutcome] button[data-value=""]'));
     await close();
@@ -295,7 +308,6 @@ async function check({ origin, topic, session, shortTree }, width, look) {
     assert.ok(await rail.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0; }));
     assert.ok(Math.abs((await position(false)).rect.top - result.row.rect.top) < 1);
     await press(settings);
-    await list();
     await press(shortcut);
     await verifyLists();
     await close();

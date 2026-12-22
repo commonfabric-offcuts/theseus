@@ -89,7 +89,6 @@ async function verify(page, { origin, token }, run) {
   assert.equal(await panel.locator('[title]').count(), 0);
   if (phone) await start.tap();
   else { await start.focus(); await start.press('Enter'); }
-  await back();
   await reset.waitFor();
   assert.deepEqual(await panel.locator('[data-section]').evaluateAll(rows => rows.map(row => row.dataset.section)),
     ['You','Appearance','Reading','Side rail','Gestures','Keyboard shortcuts','Notifications','People','Health','Help']);
@@ -191,7 +190,6 @@ async function verify(page, { origin, token }, run) {
   assert.equal(await page.evaluate(() => window.prefsCheck), true);
   if (phone && !await start.isVisible()) await page.locator('#rail-open').tap();
   await press(start);
-  await back();
   await reset.waitFor();
   assert.deepEqual(await choices(), changed);
   assert.equal(await panel.locator('.pref-row [role=group]').count(), Object.keys(defaults).length);

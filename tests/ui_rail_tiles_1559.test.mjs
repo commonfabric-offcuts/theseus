@@ -4,7 +4,7 @@ import { miniDocument } from './fixtures/mini_dom.mjs';
 import { hotkeyFixture } from './fixtures/rail_hotkeys_1160.mjs';
 import { returnIntent, KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS } from '../web/pane-keys.mjs';
 import { showShortcuts, settingsPageRows } from '../web/rail-prefs.mjs';
-import { asksForGuide, RULES, showGuide, TITLE } from '../web/interaction-guide.mjs';
+import { asksForGuide, InteractionGuide, RULES, showGuide, TITLE } from '../web/interaction-guide.mjs';
 import { showAccountName } from '../web/person-account.mjs';
 
 test('Settings keeps all three shortcut lists in pane order, with a search destination', () => {
@@ -87,4 +87,24 @@ test('Settings can find Help before mounting its rules and renders each rule jus
   showGuide(list);
   assert.equal(list.children.length, 2 * RULES.length);
   assert.equal(list.children.at(-1).textContent, 'The ? key opens this page, and so does Help in Settings.');
+});
+
+test('a repeated guide offer wires the existing Settings Help row without adding a rail tile', () => {
+  const doc = miniDocument(), panel = doc.byId('settings-dialog'), start = doc.byId('settings-open');
+  const label = doc.byId('instance-label'), help = doc.createElement('button');
+  label.parentElement = start;
+  label.ownerDocument = doc;
+  start.setAttribute('aria-controls', 'settings-dialog');
+  doc.getElementById = id => doc.byId(id);
+  start.append(label);
+  help.dataset.section = 'Help';
+  panel.append(help);
+  const open = () => {};
+  const guide = new InteractionGuide(open);
+  guide.offer(label);
+  guide.offer(label);
+  assert.equal(help.onclick, open);
+  assert.equal(help.getAttribute('aria-keyshortcuts'), '?');
+  assert.deepEqual(start.children, [label]);
+  assert.deepEqual(panel.children, [help]);
 });

@@ -175,6 +175,9 @@ export function railPrefs(doc) {
     if (available(last)) section = last;
   } catch { /* Page only. */ }
 
+  // Direct visits from the monogram and ? leave the shortcut destination alone.
+  let remembered = section;
+
   // Keep the Health anchor usable during startup. Once its own sidebar
   // row is mounted, keep the live status alongside the visible name.
   const detail = doc.createElement('span');
@@ -229,11 +232,14 @@ export function railPrefs(doc) {
     }
   }
 
-  async function choose(name, find, person) {
+  async function choose(name, find, person, remember = true) {
     if (!available(name)) return;
     const selected = ++generation;
     section = name;
-    try { win.localStorage.setItem(sectionKey, section); } catch { /* Page only. */ }
+    if (remember) {
+      remembered = name;
+      try { win.localStorage.setItem(sectionKey, name); } catch { /* Page only. */ }
+    }
     search.value = '';
     panel.toggleAttribute('data-drilled', phone.matches);
     const ready = render(person);
@@ -257,12 +263,16 @@ export function railPrefs(doc) {
     }
   }
 
-  for (const button of sections) button.onclick = event => {
+  const selectSection = event => {
+    const button = event.currentTarget;
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     if (!panel.open) return open(start, null, button.dataset.section);
     return choose(button.dataset.section);
   };
+  for (const button of sections) {
+    if (button.dataset.section !== 'Help') button.onclick = selectSection;
+  }
   // User dismissal must wait for a pending People result. Forced sign-out
   // still closes the dialog directly after it clears private data.
   const requestClose = () => { if (!pages?.keepOpen(false)) panel.close(); };
@@ -285,12 +295,13 @@ export function railPrefs(doc) {
     panel.removeAttribute('data-drilled');
     showPermission();
     panel.showModal();
-    if (target) return choose(target, null, person);
+    if (target) return choose(target, null, person, target !== 'You' && target !== 'Help');
+    section = remembered;
     render();
     // Don't raise a phone keyboard before the person taps Search.
     (phone.matches ? panel.querySelector('.settings-close') : search).focus();
   };
-  start.onclick = () => open(start, null, 'You');
+  start.onclick = () => open(start, null, phone.matches ? null : 'You');
   panel.querySelector('.guide-shortcuts').onclick = () => choose('Keyboard shortcuts');
   panel.onclose = () => {
     flash?.classList.remove('settings-match');
@@ -360,8 +371,13 @@ export function railPrefs(doc) {
 
   return {
     showing: name => visiblePage() === name,
-    openHelp: () => open(doc.activeElement === doc.body ? start : doc.activeElement, null, 'Help'),
+    openHelp(event) {
+      if (event) return selectSection(event);
+      const at = doc.activeElement;
+      return open(!at || at === doc.body || at === doc.documentElement ? start : at, null, 'Help');
+    },
     account(bootstrap, viewer, signOut, grants) {
+      account?.clear();
       account = personAccount(start, panel, bootstrap, viewer, shortcut, signOut, grants);
       if (visiblePage() === 'You' || (panel.open && search.value.trim())) {
         active = undefined;
@@ -381,6 +397,7 @@ export function railPrefs(doc) {
       account?.clear();
       account = undefined;
       if (section === 'People') section = 'Appearance';
+      if (remembered === 'People') remembered = 'Appearance';
       if (panel.open) panel.close();
       results.replaceChildren();
     },
@@ -394,7 +411,7 @@ export function railPrefs(doc) {
       if (people) {
         link.href = people;
         link.hidden = false;
-        try { if (win.localStorage.getItem(sectionKey) === 'People') section = 'People'; } catch { /* Page only. */ }
+        try { if (win.localStorage.getItem(sectionKey) === 'People') remembered = section = 'People'; } catch { /* Page only. */ }
       }
       permission = read;
       notify.onclick = async () => {

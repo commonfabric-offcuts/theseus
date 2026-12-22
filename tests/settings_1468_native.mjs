@@ -121,6 +121,10 @@ async function exercise(page, origin, control, run) {
   assert.match(await start.getAttribute('aria-description'), /attention/);
   await shot('alert');
   await press(start);
+  if (phone) {
+    assert.equal(await panel.getAttribute('data-drilled'), null);
+    await press(panel.locator('[data-section="You"]'));
+  }
   await panel.locator('#settings-you').waitFor();
   assert.equal(await heading.innerText(), label.slice(0, -10));
   await list();
@@ -309,7 +313,6 @@ try {
             await page.locator('body[data-ready=true]').waitFor();
             if (phone) await page.locator('#rail-open').tap();
             await page.locator('#settings-open').click();
-            if (phone) await page.locator('.settings-back').tap();
             await page.locator('#health-link').waitFor();
             assert.equal(await page.locator('#settings-people').isVisible(), false);
             assert.equal(await page.locator('#settings-people').getAttribute('href'), null);

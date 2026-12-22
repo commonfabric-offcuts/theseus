@@ -66,6 +66,7 @@ export function personAccount(start, panel, bootstrap, viewer, shortcut, signOut
   const list = host.querySelector('.person-account-grants');
   let read = 0;
   const reload = async () => {
+    if (!grants) return;
     const current = ++read;
     try {
       const rows = await grants.list();

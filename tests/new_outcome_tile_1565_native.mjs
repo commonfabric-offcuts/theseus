@@ -158,7 +158,6 @@ async function check(origin, width, look) {
     await visible(before ? pencil : plus);
     assert.equal(await strip.locator('[aria-pressed=true]').count(), 1);
     await press(rail.locator('#settings-open'));
-    if (phone && !before) await page.locator('#settings-dialog .settings-back').tap();
     const dialog = page.locator('#settings-dialog');
     await press(dialog.locator('[data-section="Side rail"]'));
     await press(dialog.locator('[data-switch=oneOutcome] button[data-value=""]'));

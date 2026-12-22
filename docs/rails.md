@@ -100,7 +100,7 @@ own.
 On desktop, selected trees share one scroll in outcome order. The strip
 scrolls separately. Each tree keeps its own place when shown alone until reload.
 Your monogram stays at the bottom of the strip or phone drawer. With
-the strip off it sits at the left of the foot. It opens Settings on You.
+the strip off it sits at the left of the foot. It opens Settings.
 Opening a topic elsewhere adds its outcome to the selection.
 
 The switch defaults to Off on this device (`theseus-one-outcome`). The
@@ -379,10 +379,12 @@ outcomes scroll above it. Without a strip it sits at the left of the foot.
 On pages without a rail, the foot ends the main column. The shell keeps
 one copy as the reader moves between pages.
 
-Press the monogram to open Settings on You. It shows your name and this
+Press the monogram to open Settings on You. On a phone it opens the
+section list with You first and Help last. Choose You for your name and this
 Theseus instance. A signed-in person can also stop an operator from posting
 on their behalf or sign out of this browser. The Settings shortcut (⌘, or
-Ctrl+,) keeps the last section. Press **?** outside writing to open Help.
+Ctrl+,) remembers the last section you chose.
+Opening Settings from the monogram or ? leaves that choice in place. Press **?** outside writing to open Help.
 The guide links to Settings → Keyboard shortcuts. The three lists come
 from `pane-keys.mjs`, followed by the reader's current Option-number
 assignments. `tests/rail_tiles_1559_native.mjs` checks these paths and

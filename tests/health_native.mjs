@@ -297,7 +297,6 @@ export async function healthChecks({ check, page, until, control, view, facts, s
           const at = await placed(p);
           await press('#settings-open');
           await until(() => quiet(p, "document.getElementById('settings-dialog').open"), 'Settings opens');
-          if (metrics.mobile) await press('.settings-back');
           await p.evaluate("document.getElementById('health-link').scrollIntoView({block:'center'})");
           await press('#health-link');
           await until(() => quiet(p, `location.search === '?topic=t1' && document.getElementById('health-link').getAttribute('aria-current') === 'true'
