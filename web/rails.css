@@ -689,6 +689,15 @@ html body .message-menu-list.dock-join-menu{z-index:96}
   html::-webkit-scrollbar, #things::-webkit-scrollbar{display:none}
 }
 
+/* The drawer scrolls as a whole. On desktop the monogram view can
+   scroll either the stack or one outcome's topics independently. */
+#rail, #rail :is(#workspaces,#topics,.topic-list),
+#outline[data-single]>.ol-list[data-stacked],
+#outline[data-single]>.ol-list:not([data-stacked])>.ol-outcome[data-open]>.ol-topics{
+  scrollbar-width:none;
+  &::-webkit-scrollbar{display:none}
+}
+
 #things [data-dossier-selection-count]{font-size:0}
 #things [data-dossier-selection-count]::after{
   content:attr(data-dossier-selection-count);color:var(--accent);font-size:.72rem;font-weight:700;text-transform:none
@@ -1023,11 +1032,11 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 #outline[data-single]>*{grid-column:1/-1;min-width:0}
 #outline[data-single]>.ol-list~*{grid-column:2}
 #outline[data-single]>.ol-list{grid-column:2;height:var(--ol-screen);margin-left:.25rem}
-#outline[data-single]>.ol-list[data-stacked]{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#outline[data-single]>.ol-list[data-stacked]{overflow-y:auto;overscroll-behavior:contain}
 #outline[data-single]>.ol-list:not([data-stacked])>.ol-outcome[data-open]{height:100%;display:flex;flex-direction:column;margin:0}
 #outline[data-single] .ol-outcome[data-open]>*{flex:none}
 #outline[data-single]>.ol-list:not([data-stacked])>.ol-outcome[data-open]>.ol-topics{
-  flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-top:.25rem;margin-bottom:0
+  flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-top:.25rem;margin-bottom:0
 }
 #outline[data-single]>.ol-list:not([data-stacked]) .ol-topics[data-scrolled]{
   -webkit-mask-image:linear-gradient(transparent,#000 .5rem);mask-image:linear-gradient(transparent,#000 .5rem)
