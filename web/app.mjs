@@ -20,7 +20,7 @@ import { readNamedMessagePages } from './named-message-reads.mjs';
 import { OlderFeed } from './older-feed.mjs';
 import { NOTICE_DOCK_ROOT, OpenDossiers } from './open-dossiers.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
-import { QuestionStates, configureQuestionStates, questionOf, Resolutions, terminalQuestion } from './question-state.mjs';
+import { QuestionStates, configureQuestionStates, questionOf, questionPill, Resolutions, terminalQuestion } from './question-state.mjs';
 import { reviewDifferences } from './review-differences.mjs';
 import { railDensity } from './rail-density.mjs';
 import { railPrefs } from './rail-prefs.mjs';
@@ -47,7 +47,8 @@ import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
 import { clearAnswerFeedbackReply, hasLocalWaitCountFeedback, topicWaitFeedback, waitingAnswered } from './answer-feedback.mjs';
-import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
+import { canSnooze, openSnooze } from './ask-snooze.mjs';
+import { AskChoices, snoozeOwner, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, coverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, messageWindowUpdate } from './cover-refresh.mjs';
 import { refreshRunReplies, runServices } from './cover-actions.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
@@ -6087,7 +6088,7 @@ function paintHeader(current) {
         const paging = views?.dossierPaging;
         topicAnswerCount = paging?.topicId === record.id ? paging.answerCount ?? 0 : 0;
         forYouWindow?.setTopic(record.id, record.title, waiting, topicAnswerCount);
-        desktopTopicBar?.setAnswerCount(topicAnswerCount);
+        desktopTopicBar?.setAnswerCount(topicAnswerCount, forYouWindow?.hasSnoozed);
         desktopTopicBar?.paintTopic(record, canDone, paging?.agentAttention, waiting);
         desktopTopicBar?.setKnowledgeUnread(paging?.topicId === record.id ? paging.counts?.knowledge_unread ?? 0 : 0);
         phoneTopicWaits = waiting;
@@ -6145,7 +6146,7 @@ function paintCardChoiceRows(card, item) {
   const question = !item.withheld && !item.withdrawal && !item.removal ? questionOf(item) : null;
   const rows = question?.choice_rows ?? [], checks = question?.checks ?? [];
   let host = card.querySelector(':scope > .message-ask-choices');
-  if (!rows.length && !checks.length) { host?.remove(); return; }
+  if (!rows.length && !checks.length && !question?.snoozed?.length && !canSnooze(question, bootstrap.actor)) { host?.remove(); return; }
   if (!host) {
     host = node('div', undefined, 'message-ask-choices');
     host.onclick = event => event.stopPropagation();
@@ -6156,7 +6157,7 @@ function paintCardChoiceRows(card, item) {
   const writable = !topic?.archived && !topic?.replaced_by && !outcomeReached && !topicUnavailable;
   paintChoiceRows(host, rows, { viewer: bootstrap.actor, nameOf: displayActor, readOnly: !writable, replyAfterEdit: writable,
     reviewReply: (ask, opener) => replyMessage(ask.id, opener) },
-    { showQuestion: rows.length > 1 || item.preview || rows[0]?.text !== item.body.trim(), ask: item, checks });
+    { showQuestion: rows.length > 1 || item.preview || rows[0]?.text !== item.body.trim(), ask: { ...item, question }, checks });
 }
 function paintCardAuthor(author, item) {
   rememberActorHistory(historicalActors, item);
@@ -6215,6 +6216,11 @@ function paintCardAuthor(author, item) {
         ? showMessageAuthorCard(item, byline, author.closest('.message-card') ?? byline)
         : pickColor(item.author_id, byline, byline, item.author_kind));
     };
+  }
+  author.querySelector(':scope > .question-state')?.remove();
+  if (item.question?.snoozed?.length) {
+    const pill = questionPill(document, item, { viewer: bootstrap.actor, nameOf: displayActor });
+    if (pill) author.append(pill);
   }
   paintWithdrawal(author, item, document);
   paintRemoval(author, item, document);
@@ -7361,6 +7367,9 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   const items = [];
   if (available && !ended && !item.removal && !item.withdrawal && !item.withheld && (remote || !topic?.archived)) {
     items.push(dossierReplyMenuItem(() => run(() => openDossierReply(item, anchor, presentation))));
+    if (item.question && bootstrap.actor_kind === 'human' && canSnooze(questionOf(item), bootstrap.actor) && snoozeOwner() && anchor) {
+      items.push({ label: 'Snooze', glyph: 'clock', act: () => openSnooze(anchor, item.id, snoozeOwner()) });
+    }
   }
   items.push(...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) });
   const filing = available && !ended && (remote || !topic?.archived) &&
@@ -12060,7 +12069,8 @@ async function initialize() {
       freshness?.invalidate('acts', 0, true); freshness?.request();
       refreshReactionViews();
     }, reading: id => reading('reaction:' + id) });
-  const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority: () => reactionRegistry.runtime.current,
+  const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, human: bootstrap.actor_kind === 'human',
+    authority: () => reactionRegistry.runtime.current,
     removed: id => questionStates.removed.has(id),
     doneFiling: addDoneFiling,
     choiceFollowUp: wikiChoiceFollowUp,
@@ -14206,7 +14216,7 @@ function configureOutcomeAnswers(current, wheelhouseChanged) {
     api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority, current,
     committed: learnForYouThumb, recorded: refresh, resolved: refresh,
   });
-  const choices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority, current, refresh,
+  const choices = new AskChoices({ api, instanceId: bootstrap.instance_id, human: bootstrap.actor_kind === 'human', authority, current, refresh,
     choiceFollowUp: wikiChoiceFollowUp });
   configureAskChoices(() => choices);
 }
@@ -15624,7 +15634,7 @@ function paintPhoneForYou() {
   if (!imageWindowsCurrent() || bootstrap.actor_kind !== 'human' || !chip?.onclick) return;
   const count = phoneTopicWaits;
   const sheetAvailable = phoneSheetAvailable(Boolean(topicAnswerCount));
-  const checking = sheetAvailable && forYouWindow.hasChecking;
+  const checking = sheetAvailable && (forYouWindow.hasChecking || forYouWindow.hasSnoozed);
   const deadlines = sheetAvailable && forYouWindow.hasDeadlines;
   chip.hidden = count === 0 && !checking && !deadlines && !topicAnswerCount;
   if (sheetAvailable) {
@@ -15639,10 +15649,11 @@ function paintPhoneForYou() {
   }
   const tally = chip.querySelector('.for-you-chip-count');
   const number = count ? String(count) : '';
-  const answerWords = answerCountWords(topicAnswerCount, count);
+  const snoozedOnly = !count && !topicAnswerCount && !deadlines && sheetAvailable && forYouWindow.hasSnoozed && !forYouWindow.hasChecking;
+  const answerWords = snoozedOnly ? 'For you' : answerCountWords(topicAnswerCount, count);
   const name = topicAnswerCount ? (count ? `${count} for you${answerWords}` : answerWords)
     : count ? `For you · ${count}` : 'For you';
-  chip.toggleAttribute('data-answer-only', !count && topicAnswerCount > 0);
+  chip.toggleAttribute('data-answer-only', snoozedOnly || (!count && topicAnswerCount > 0));
   const answerTally = chip.querySelector('.for-you-answer-count');
   if (answerTally.textContent !== answerWords) answerTally.textContent = answerWords;
   if (tally.textContent !== number) tally.textContent = number;
@@ -15668,7 +15679,7 @@ async function openRailForYou(opener) {
 
 async function openPhoneForYou(opener) {
   const record = topic, landing = landingSerial;
-  if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasChecking && !forYouWindow?.hasDeadlines)) return;
+  if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasChecking && !forYouWindow?.hasSnoozed && !forYouWindow?.hasDeadlines)) return;
   const current = () => imageWindowsCurrent() && landingSerial === landing && topic?.id === record.id && opener.isConnected;
   if (!current()) return;
   const panel = forYouWindow ?? (topicAnswerCount ? await openForYouWindow() : null);
@@ -15742,6 +15753,7 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
   let readingFrame;
   forYouWindow = new ForYouWindow({
     layer, workspace, phoneChip: topic || team || route?.kind === 'workspace' ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou,
+    snoozedChanged: () => { if (topic && current()) paintHeader(topic); },
     live, current, reader: bootstrap.actor,
     heightKey: 'theseus-for-you-height:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]),
     nameOf: displayActor, colorOf: colorShown, outsidePerson, notice: status,

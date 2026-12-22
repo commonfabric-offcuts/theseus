@@ -180,7 +180,8 @@ test('781: Ask rows render <4h corner ✕, 4–24h outlined pill after Reply…,
   assert.equal(pill6h.textContent, 'Still needed?');
   assert.equal(pill6h.classList.contains('for-you-still-needed-aged'), false);
   const reply6h = r6h.querySelector('.ask-choice-other');
-  assert.equal(reply6h.nextElementSibling, pill6h, 'Still needed? sits immediately after Reply… inside choice group');
+  assert.equal(reply6h.nextElementSibling, r6h.querySelector('.ask-snooze'));
+  assert.equal(reply6h.nextElementSibling.nextElementSibling, pill6h, 'Still needed? sits immediately after Snooze inside choice group');
   assert.equal(r6h.querySelector('.for-you-check-corner'), null);
   assert.equal(r6h.querySelector('.for-you-dismiss'), null);
 
@@ -190,7 +191,8 @@ test('781: Ask rows render <4h corner ✕, 4–24h outlined pill after Reply…,
   assert.ok(pill2d);
   assert.equal(pill2d.textContent, 'Still needed?');
   const reply2d = [...r2d.querySelectorAll('button.ask-choice-chip')].find(b => b.textContent === 'Reply…');
-  assert.equal(reply2d.nextElementSibling, pill2d, 'yellow Still needed? sits immediately after Reply…');
+  assert.equal(reply2d.nextElementSibling, r2d.querySelector('.ask-snooze'));
+  assert.equal(reply2d.nextElementSibling.nextElementSibling, pill2d, 'yellow Still needed? sits immediately after Snooze');
   assert.equal(r2d.textContent.includes('Stale?'), false);
   assert.equal(r2d.querySelector('.for-you-check-corner'), null);
   assert.equal(r2d.querySelector('.for-you-dismiss'), null);
@@ -334,22 +336,27 @@ test('781: racing load() while for_you.check is in flight preserves receipt, ans
   const row = env.fy.rows.get('root-a-race').element;
   const chips = [...row.querySelectorAll('button.ask-choice-chip')];
   const labelOf = c => c.textContent || [...c.children].map(x => x.textContent).join('');
-  assert.deepEqual(chips.map(labelOf), ['Approve\u00a0· default', 'Hold', 'Reply…', 'Still needed?']);
+  assert.deepEqual(chips.map(labelOf), ['Approve\u00a0· default', 'Hold', 'Reply…', 'Snooze', 'Still needed?']);
 
-  // Roving ArrowRight from Reply… lands on Still needed?
+  // Roving ArrowRight passes through Snooze before Still needed?
   chips[2].focus();
   chips[2].onkeydown({ key: 'ArrowRight', stopPropagation() {}, preventDefault() {} });
   assert.equal(env.doc.activeElement, chips[3]);
+  chips[3].onkeydown({ key: 'ArrowRight', stopPropagation() {}, preventDefault() {} });
+  assert.equal(env.doc.activeElement, chips[4]);
 
   // Answer in flight ('sending' / 'uncertain') disables and dims Still needed?
   const fb = startAnswerFeedback(env.doc, 'a-race', 'tony', 1, 0, () => {}, row);
   assert.equal(chips[3].disabled, true);
-  assert.equal(chips[3].dataset.result, 'other');
+  assert.equal(chips[4].disabled, true);
+  assert.equal(chips[4].dataset.result, 'other');
   finishAnswerFeedback(fb, 'uncertain');
   assert.equal(chips[3].disabled, true);
+  assert.equal(chips[4].disabled, true);
   finishAnswerFeedback(fb, 'clear');
   assert.equal(chips[3].disabled, false);
-  assert.equal(chips[3].dataset.result, undefined);
+  assert.equal(chips[4].disabled, false);
+  assert.equal(chips[4].dataset.result, undefined);
 
   // Confirmed Ask return (confirmed_ms) wakes a previously closed window
   await env.fy.close();

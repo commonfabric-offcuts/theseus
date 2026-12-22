@@ -1648,7 +1648,7 @@ export class Reader {
     paintChoiceRows(host, rows, { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id,
       answering: () => this.callbacks.answerCompletion?.(this.presentation),
       reviewReply: ask => this.reply({ kind: 'message', id: ask.id }) },
-    { ask: source && { ...source, id: source.source_ref.id }, checks });
+    { ask: source && { ...source, id: source.source_ref.id, question }, checks });
   }
   // The page the source is read on: an agent's message wears its color, as
   // its card does under the pointer (callbacks.paneClass); anything else is

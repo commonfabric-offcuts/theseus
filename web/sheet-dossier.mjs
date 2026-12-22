@@ -12,7 +12,7 @@ import { dossierPreview } from './message-preview.mjs';
 import { answerInConversation } from './cover-answers.mjs';
 import { AskChoices, paintChoiceRows } from './ask-choice-controls.mjs';
 import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
-import { questionOf } from './question-state.mjs';
+import { questionOf, questionPill } from './question-state.mjs';
 import { paintMessageEmoji } from './emoji-reactions.mjs';
 import { answerParts, mayAnswer, mayThumb, paintReactions, paintReaderReactions, Reactions, thumbed } from './reactions.mjs';
 import { samePin } from './upload-state.mjs';
@@ -54,7 +54,8 @@ export class SheetDossier {
     const authority = () => replyRegistry?.()?.runtime.current;
     const answerable = () => this.current() && samePin(authority(), bootstrap.authority);
     const refresh = () => this.refresh();
-    this.askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority, current: answerable, refresh,
+    this.askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, human: bootstrap.actor_kind === 'human',
+      authority, current: answerable, refresh,
       removed: id => Boolean(this.entries.get(id)?.item.removal),
       other: row => this.openOther(row) });
     this.reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: this.document, authority,
@@ -564,11 +565,14 @@ export class SheetDossier {
     const staleAction = choices.some(row => row.can_close_stale || row.can_reopen_stale);
     const goAhead = this.goAheadAvailable(item);
     const decision = item.go_ahead ? this.goAheadRow(item) : null;
-    if (!choices.length && !checks.length && !decision && !waiting) return;
+    if (!choices.length && !checks.length && !decision && !waiting && !question?.snoozed?.length) return;
     const panel = doc.createElement('section');
     panel.className = 'sheet-dossier-ask';
     panel.setAttribute('aria-label', 'Ask');
-    if (waiting) {
+    if (question?.snoozed?.length) {
+      const badge = questionPill(doc, item, context);
+      if (badge) panel.append(badge);
+    } else if (waiting) {
       const label = doc.createElement('p');
       label.className = 'topic-state mine asks-you';
       label.textContent = 'Waiting on you';
@@ -577,12 +581,12 @@ export class SheetDossier {
       });
       panel.append(label);
     }
-    if (choices.length || checks.length) {
+    if (choices.length || checks.length || waiting || question?.snoozed?.length) {
       const host = doc.createElement('div');
       host.className = 'sheet-dossier-choices';
       const words = item.body.trim();
       const asked = choices[0]?.text;
-      paintChoiceRows(host, choices, { ...context, readOnly: !pickable && !replyAfterEdit && !staleAction && !checks.some(check =>
+      paintChoiceRows(host, choices, { ...context, readOnly: !waiting && !staleAction && !checks.some(check =>
         check.can_check || check.can_pull_back || check.can_reply), replyAfterEdit, choices: this.askChoices,
         reviewReply: ask => this.reply.begin(ask, { replace: () => this.askChoices.current() && this.entries.get(ask.id)?.item === ask }),
         current: () => this.askChoices.current() && this.entries.get(item.id)?.item === item }, {

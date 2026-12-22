@@ -1,0 +1,257 @@
+// Run from either checkout. The candidate exercises the same isolated Core as the control.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine, mode = 'candidate', filter = ''] = process.argv.slice(2);
+const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const control = mode === 'control';
+const build = pencilBuild(['for-you-window.mjs', 'wheelhouse.mjs', 'stack-look.css', 'ask-choice-controls.mjs',
+  ...(control ? [] : ['ask-snooze.mjs', 'for-you-snoozed.mjs'])]);
+const fixturePath = fileURLToPath(new URL('./fixtures/ask_snooze_1588.py', import.meta.url));
+await mkdir(out, { recursive: true });
+const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+try {
+  for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
+    const key = [engine, width, look].join('-');
+    if (!key.includes(filter)) continue;
+    await exercise(key, width, look);
+    console.log(mode, key, 'passed');
+  }
+} finally { await browser.close(); }
+
+async function exercise(key, width, look) {
+  const phone = width === 390;
+  const child = spawn('/usr/bin/python3', ['-IB', fixturePath]);
+  const fixture = fixtureControl(child);
+  const run = method => fixture.control({ method });
+  const report = { mode, key, commands: [], errors: [], steps: [] };
+  const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 1000 },
+    hasTouch: phone, isMobile: phone, colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
+  await context.addInitScript(value => {
+    if (location.protocol === 'http:') localStorage.setItem('theseus-look', value);
+  }, look);
+  const page = await context.newPage();
+  page.setDefaultTimeout(7500);
+  const navigating = new Set();
+  report.navigationCancellations = [];
+  context.on('weberror', event => {
+    const source = event.page(), error = event.error(), line = error.stack?.split('\n')[0] || error.message;
+    if (engine === 'webkit' && navigating.has(source) &&
+        line === 'Fetch API cannot load ' + new URL(source.url()).origin + '/api/view due to access control checks.')
+      report.navigationCancellations.push(line);
+    else report.errors.push(line);
+  });
+  context.on('request', req => {
+    if (!req.url().endsWith('/api/command')) return;
+    const command = req.postDataJSON();
+    if (['ask.snooze', 'ask.unsnooze'].includes(command.kind)) report.commands.push(command);
+  });
+  const shot = async (label, target = page) => {
+    await target.screenshot({ path: join(out, key + '-' + label + '.png') });
+    report.steps.push(label);
+  };
+  const press = el => phone ? el.tap() : el.click();
+  const button = (host, name) => host.getByRole('button', { name, exact: true });
+  const menu = page.locator('dialog.ask-snooze-menu[open]');
+  const panel = page.locator(phone ? '#for-you-sheet[open]' : '.for-you-window');
+  const header = page.locator(phone ? '#phone-for-you' : '.topic-header-wait');
+  const fold = panel.locator('.for-you-snoozed');
+  const undo = page.locator('.kept-dossier-toast').filter({ hasText: 'Snoozed until' }).getByRole('button', { name: 'Undo' });
+  const openWindow = async () => {
+    if (phone) await header.and(page.locator('[aria-haspopup=dialog]')).waitFor();
+    await press(header);
+    await panel.locator('.for-you-list').waitFor();
+  };
+  try {
+    const { owner, artist, ids } = await run('ready');
+    const topic = owner + '/?topic=t1';
+    const feed = page.locator('.wh-wait[data-ask="' + ids.options + '"]');
+    const row = panel.locator('[data-dossier="' + ids.options + '"]');
+    const ready = async url => {
+      navigating.add(page);
+      try { await page.goto(url); }
+      finally { navigating.delete(page); }
+      await page.locator('body[data-ready=true]').waitFor();
+      assert.equal(await page.locator('html').getAttribute('data-look'), look);
+    };
+    const counts = async n => {
+      await header.and(page.locator('[aria-label="' + (phone ? 'For you · ' + n : n + ' for you') + '"]')).waitFor();
+      await page.locator('#outline-only-waiting .n').filter({ hasText: new RegExp('^' + n + '$') }).waitFor({ state: 'attached' });
+      await page.locator('#outline a.nav-item[data-topic-id=t1] .rail-need').filter({
+        hasText: new RegExp('^' + n + '$') }).waitFor({ state: 'attached' });
+      await page.locator('.wh-status').filter({ hasText: n + ' questions for you' }).waitFor({ state: 'attached' });
+      const view = await run('view');
+      assert.equal(view.count, n);
+      assert.equal(view.snoozed.count, 5 - n);
+      report.steps.push('waiting ' + n);
+    };
+    await ready(topic);
+    await feed.waitFor();
+    report.served = await verifyPencilBuild(page, build);
+    await counts(5);
+    if (control) {
+      assert.equal(await feed.locator('.ask-snooze').count(), 0);
+      await openWindow();
+      await row.waitFor();
+      assert.equal(await row.locator('.ask-snooze').count(), 0);
+      await ready(topic + '&message=' + ids.options);
+      await page.locator('#reader[open]').waitFor();
+      assert.equal(await page.locator('#reader .ask-snooze').count(), 0);
+      assert.deepEqual(report.errors, []);
+      return;
+    }
+    const chip = feed.locator('.ask-snooze');
+    assert.equal(await chip.locator('svg').getAttribute('width'), '15');
+    if (phone) {
+      await press(chip);
+      assert.ok(await menu.locator('button').evaluateAll(nodes => nodes.every(n => n.getBoundingClientRect().height >= 44)));
+      assert.ok(await menu.evaluate(el => Math.abs(el.getBoundingClientRect().bottom - innerHeight) < 2));
+      await press(button(menu, 'Cancel'));
+    } else {
+      await chip.focus();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('ArrowDown');
+      assert.match(await menu.locator('button:focus').textContent(), /evening/);
+      await page.keyboard.press('Escape');
+      await chip.and(page.locator(':focus')).waitFor();
+    }
+    // Inspect the local clock boundary using real gestures without submitting a simulated deadline.
+    const evening = new Date();
+    for (const [hour, minute, label] of [[16, 59, 'This evening'], [17, 0, 'Tomorrow evening']]) {
+      evening.setHours(hour, minute, 0, 0);
+      await page.clock.setFixedTime(evening);
+      await press(chip);
+      assert.ok((await menu.locator('button').nth(1).textContent()).startsWith(label));
+      if (phone) await press(button(menu, 'Cancel'));
+      else await page.keyboard.press('Escape');
+    }
+    await page.clock.setFixedTime(new Date());
+    assert.equal(report.commands.length, 0);
+    await press(chip);
+    if (!phone) {
+      const anchor = await chip.boundingBox(), box = await menu.boundingBox();
+      assert.ok(box.height < 350 && (box.y >= anchor.y + anchor.height || box.y + box.height <= anchor.y));
+    }
+    await shot('menu');
+    await press(menu.locator('button').first());
+    await feed.waitFor({ state: 'hidden' });
+    await counts(4);
+    await shot('snoozed');
+    await press(undo);
+    await counts(5);
+    await chip.waitFor();
+    await openWindow();
+    await press(row.locator('.ask-snooze'));
+    await press(button(menu, 'Pick a time…'));
+    await press(button(menu, '‹ Back'));
+    await press(button(menu, 'Pick a time…'));
+    const date = menu.locator('[type=date]'), time = menu.locator('[type=time]');
+    const tomorrow = await date.inputValue();
+    assert.equal(await time.inputValue(), '09:00');
+    await shot('picker');
+    for (const value of ['2000-01-01', '2099-12-01']) {
+      await date.fill(value);
+      await press(button(menu, 'Snooze'));
+      await menu.locator('[data-invalid]').waitFor();
+      assert.equal(report.commands.length, 2);
+    }
+    await date.fill(tomorrow);
+    await time.fill('09:35');
+    await menu.locator('.snooze-notice').filter({ hasText: /9:35 AM · in/ }).waitFor();
+    await press(button(menu, 'Snooze'));
+    await row.waitFor({ state: 'hidden' });
+    await counts(4);
+    await fold.locator('h3').filter({ hasText: 'Snoozed · 1' }).waitFor();
+    if (phone) await undo.waitFor({ state: 'hidden', timeout: 10000 });
+    await button(fold, 'Wake now').scrollIntoViewIfNeeded();
+    await shot('fold');
+    await press(fold.locator('h3 button'));
+    await ready(topic);
+    await openWindow();
+    await fold.locator('button[aria-expanded=false]').waitFor();
+    await press(fold.locator('h3 button'));
+    await press(button(fold, 'Wake now'));
+    await row.waitFor();
+    await counts(5);
+    await fold.waitFor({ state: 'hidden' });
+    await ready(topic + '&message=' + ids.short);
+    const reader = page.locator('#reader[open]');
+    await press(reader.locator('.ask-snooze'));
+    await press(menu.locator('button').filter({ hasText: /^Tomorrow[^ ]{3} 9 AM/ }));
+    await reader.locator('.question-state').filter({ hasText: 'Snoozed by' }).waitFor();
+    await counts(4);
+    await press(undo);
+    await counts(5);
+    await ready(topic + '&message=' + ids.options);
+    await press(reader.locator('#reader-menu'));
+    await press(page.locator('[data-menu-key=Snooze]:visible'));
+    await press(menu.locator('button').first());
+    await counts(4);
+    await ready(topic);
+    await openWindow();
+    await fold.locator('.snoozed-row').waitFor();
+    report.wake = await run('due');
+    await row.locator('.ask-snooze-line').filter({ hasText: /back now/ }).waitFor();
+    assert.equal(await panel.locator('.for-you-list-row').first().getAttribute('data-dossier'), ids.options);
+    assert.ok(await row.evaluate(el => el.classList.contains('for-you-woken')));
+    assert.match(await row.locator('.agent-card-wait-row').evaluate(el => getComputedStyle(el).boxShadow), /inset/);
+    await feed.locator('.wh-wake').filter({ hasText: /back now/ }).waitFor({ state: 'attached' });
+    await counts(5);
+    await shot('wake');
+    await ready(topic + '&message=' + ids.short);
+    await press(reader.locator('.ask-snooze'));
+    await press(menu.locator('button').first());
+    await counts(4);
+    const author = await context.newPage();
+    author.setDefaultTimeout(7500);
+    await author.goto(artist + '/?topic=t1&message=' + ids.short);
+    const seen = author.locator('#reader[open]');
+    await seen.locator('.question-state').filter({ hasText: 'Snoozed by Dana' }).waitFor();
+    await seen.locator('.ask-snooze-line').filter({ hasText: /snoozed this until.*not waiting/ }).waitFor();
+    assert.equal(await seen.locator('.for-you-still-needed,.ask-snooze').count(), 0);
+    await shot('asker', author);
+    navigating.add(author);
+    try { await author.goto(artist + '/?topic=t1&message=' + ids.short + '&land=dossier'); }
+    finally { navigating.delete(author); }
+    const thread = author.locator('#messages .message-card[data-id="' + ids.short + '"]');
+    await thread.locator('.question-state').filter({ hasText: 'Snoozed by Dana' }).first().waitFor();
+    await thread.locator('.ask-snooze-line').filter({ hasText: /Dana snoozed this until/ }).first().waitFor();
+    assert.equal(await thread.getByRole('button', { name: 'Still needed?' }).count(), 0);
+    await shot('thread', author);
+    // Even after the final waiting Ask leaves, the fold must be reachable
+    // without displaying a gold wait count or a fictitious answer.
+    assert.equal(await run('rest'), 5);
+    await ready(topic);
+    await header.and(page.locator('[aria-label="For you"][data-answer-only]')).waitFor();
+    await press(header);
+    await panel.waitFor();
+    assert.equal(await panel.locator('.for-you-list-row').count(), 0);
+    await fold.locator('h3').filter({ hasText: 'Snoozed · 5' }).waitFor();
+    assert.equal(await fold.locator('.snoozed-row').count(), 5);
+    await shot('all-snoozed');
+    assert.deepEqual(report.commands.map(cmd => cmd.kind), ['ask.snooze', 'ask.unsnooze', 'ask.snooze',
+      'ask.unsnooze', 'ask.snooze', 'ask.unsnooze', 'ask.snooze', 'ask.snooze']);
+    assert.equal(new Set(report.commands.map(cmd => cmd.operation_id)).size, 8);
+    for (const cmd of report.commands) {
+      assert.ok(cmd.expected.authority);
+      assert.deepEqual(Object.keys(cmd.expected), ['authority']);
+      if (cmd.kind === 'ask.snooze') assert.ok(Number.isSafeInteger(cmd.args.until_ms));
+      else assert.deepEqual(cmd.args, {});
+    }
+    assert.deepEqual(report.errors, []);
+  } catch (error) {
+    await shot('failure').catch(() => {});
+    console.error(key, report.steps, report.errors);
+    throw error;
+  } finally {
+    await writeFile(join(out, key + '.json'), JSON.stringify(report, null, 2));
+    await context.close();
+    child.stdin.end();
+    assert.equal((await fixture.exit).code, 0, fixture.errors());
+  }
+}

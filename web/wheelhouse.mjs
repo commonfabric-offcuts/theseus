@@ -1,7 +1,8 @@
 // The card projects a reader's topic or outcome. It has no
 // authority to answer, move or mark anything beyond the normal page actions.
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
-import { choiceControls } from './ask-choice-controls.mjs';
+import { snoozeChip } from './ask-snooze.mjs';
+import { snoozeOwner, choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
@@ -330,7 +331,8 @@ function cardFor(doc, data, context) {
   for (const ask of asks) {
     const item = ask.withheld ? null : messages.get(ask.message_id);
     const question = item && questionOf(item);
-    if (item && (!question?.waiting_on?.includes(viewer) || question.state !== 'waiting')) continue;
+    if (item && (!question?.waiting_on?.includes(viewer) || question.state !== 'waiting' ||
+      question.snoozed?.some(timer => timer.actor_id === viewer))) continue;
     const root = item?.stack_position?.root_id ?? ask.root_id;
     const destination = workspaceId ? topicTarget(ask.topic_id, ask.message_id) : null;
     const own = row => row.ask_id === item.id && row.actor_id === viewer;
@@ -353,6 +355,9 @@ function cardFor(doc, data, context) {
       });
       description.append(detail);
     }
+    const owner = snoozeOwner();
+    const wake = node('span', 'wh-wake', owner?.wakes?.get(ask.message_id) ?? '');
+    detail.append(wake);
     const actions = node('div', 'wh-actions');
     const controls = { viewer, topicId: workspaceId ? ask.topic_id : topicId, nameOf, current: () => current() && card.isConnected, showReason: false };
     let answers;
@@ -362,7 +367,7 @@ function cardFor(doc, data, context) {
         // The answered row leaves this list. Complete any Wiki navigation
         // from the confirmed receipt even if the Record is off page.
         answers = choiceControls(doc, { ...choice, can_close_stale: false },
-          { ...controls, committing: () => context.refresh, otherLabel: workspaceId ? 'Other…' : 'Reply…',
+          { ...controls, committing: () => context.refresh, otherLabel: workspaceId && !owner ? 'Other…' : 'Reply…', snooze: Boolean(owner),
             otherReply: workspaceId ? (_, opener) =>
               context.openDestination({ ...destination, land: 'question' }, plainWords, opener) : undefined });
         for (const button of answers?.querySelectorAll('button[data-option]') ?? [])
@@ -381,6 +386,12 @@ function cardFor(doc, data, context) {
     } else {
       if (answers) actions.append(answers);
       topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context });
+    }
+    if (owner && canReply && !actions.querySelector('.ask-snooze')) {
+      const chip = snoozeChip(doc, ask.message_id, owner, controls.current);
+      const more = actions.querySelector('.wh-disclosure');
+      if (more) more.before(chip);
+      else actions.append(chip);
     }
     for (const button of actions.querySelectorAll('button, a'))
       button.dataset.whFocus = JSON.stringify([ask.message_id, item?.revision, button.dataset.option, button.dataset.answer, button.className]);

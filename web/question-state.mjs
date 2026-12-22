@@ -1,3 +1,4 @@
+import { snoozeTime } from './ask-snooze.mjs';
 import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 // Core owns the question. Terminal facts survive older cover/source reads.
 
@@ -60,7 +61,10 @@ export function questionPill(doc, item, { nameOf = id => id, resolve = null, bus
   function paint() {
     const answered = waitingAnswered(doc, { ask_id: item.id ?? item.source_ref?.id, actor_id: viewer, revision: item.revision });
     const waiting = answered ? question.waiting_on.filter(id => id !== viewer) : question.waiting_on;
-    const words = `Waiting on ${waiting.map(nameOf).join(', ')}`;
+    const timers = question.snoozed?.filter(timer => waiting.includes(timer.actor_id)) ?? [];
+    const awake = waiting.filter(id => !timers.some(timer => timer.actor_id === id));
+    const words = [awake.length && 'Waiting on ' + awake.map(nameOf).join(', '),
+      ...timers.map(timer => 'Snoozed by ' + nameOf(timer.actor_id) + ' · ' + snoozeTime(timer.until_ms))].filter(Boolean).join(' · ');
     node.hidden = waiting.length === 0;
     if (node.textContent !== words) node.textContent = words;
     if (node.type === 'button') node.setAttribute('aria-label', `${words}. Mark resolved`);
