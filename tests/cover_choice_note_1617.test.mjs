@@ -63,7 +63,7 @@ function fixture() {
       ? { answer: 'yes', answer_revision: 1, reply_id: 'sent' }
       : { choice: { option: 'North', ordinal: 0, reply_id: 'sent' } }) },
   });
-  return { mount, press, receipt, choice, requests, reads, moved, api };
+  return { mount, press, receipt, choice, requests, reads, moved, api, covers };
 }
 const turn = () => new Promise(setImmediate);
 for (const go of [false, true]) {
@@ -160,4 +160,39 @@ test('1617 Reply and Other transfer the cover draft to the selected child Ask on
   assert.equal(f.moved[0].body, 'Plan C');
   assert.equal((await a.draft()).body, '');
   assert.equal(f.requests.length, 0);
+});
+
+test('1617 an image-only answer waits for selection and persistence before sending a ready ref', async () => {
+  const f = fixture(), a = await f.mount('root');
+  const { editor } = a.entry;
+  const cycle = editor.clientCycleId;
+  const file = { selection_id: 'map', origin: 'file', binding: { captured_cycle_id: cycle },
+    owner: { kind: 'cycle', id: cycle }, selected: true, version: 1, bytes_state: 'durable',
+    bytes_ref: 'saved-map', file: { name: 'map.png' }, choice: 0, attempts: [] };
+  editor.uploadState = { format: 2, revision: 1, client_cycle_id: cycle, entries: [file], submission_links: {} };
+  let uploaded, persisted;
+  const upload = new Promise(resolve => { uploaded = resolve; });
+  a.entry.uploads = { current: () => [file], removing: new Set(),
+    selectionWork: () => ({ tasks: [upload], selections: [file] }) };
+  await a.write('');
+  const pending = f.press(a.controls, false);
+  assert.equal(a.controls.status.textContent, 'Sending…');
+  await turn();
+  assert.equal(f.requests.length, 0);
+  file.ready_descriptor = { media_id: 'map-image', state: 'ready', media_revision: 2 };
+  file.association = { cycle_id: cycle, media_id: 'map-image' };
+  editor.edit({ attachments: [{ id: 'map-image' }] });
+  await f.covers.save(a.entry);
+  a.entry.saving = new Promise(resolve => { persisted = resolve; });
+  uploaded();
+  await turn();
+  assert.equal(f.requests.length, 0);
+  persisted();
+  await turn();
+  const first = f.requests[0];
+  assert.deepEqual(first.request.args, { ordinal: 0, attachments: [{id: 'map-image'}] });
+  assert.deepEqual((await a.draft()).attachments, [{ id: 'map-image' }]);
+  first.resolve(f.receipt(first, false));
+  await pending;
+  assert.deepEqual((await a.draft()).attachments, []);
 });

@@ -143,7 +143,7 @@ export class CoverAsks {
     controls.replyToChoice = (opener, choice, fallback) => {
       if (!controls.row.isConnected || entry.busy || entry.adopting) return;
       if (!this.hasWriting(entry)) return fallback();
-      return this.submit(entry, opener, false, { choice });
+      return this.submit(entry, opener, false, { choice, openChoice: () => fallback(true) });
     };
     controls.writingInput ??= new WritingInput({ field: controls.field });
     controls.writingInput.admits = () => controls.row.isConnected && this.canWrite(entry) && Boolean(this.target(entry, controls));
@@ -530,7 +530,7 @@ export class CoverAsks {
     this.paint(entry);
   }
 
-  async submit(entry, opener, direct, { send, choice } = {}) {
+  async submit(entry, opener, direct, { send, choice, openChoice } = {}) {
     if (!this.canWrite(entry) || !this.hasWriting(entry)) return;
     const { editor, writing } = entry;
     const imageWork = (direct || choice) && entry.uploads?.selectionWork();
@@ -584,7 +584,7 @@ export class CoverAsks {
         };
         return await send({ args, committed, refused });
       }
-      moved = await this.transfer({ ...entry.writing, attachments, attachmentProofs, choice,
+      moved = await this.transfer({ ...entry.writing, attachments, attachmentProofs, choice, openChoice,
         id: entry.id, topicId: entry.topicId, opener, direct,
       });
       if (!moved) return;

@@ -6939,7 +6939,7 @@ async function replyMessage(id, card, chosen = null, replyTopicId = null) {
   timingCall(timing, 'finish', timingCall(timing, 'hasEndpoint', 'reply_focused') ? 'complete' : 'incomplete', null);
 }
 const writtenCoverWaits = new WeakMap();
-async function replyToChoice(row, opener, onAnswer) {
+async function replyToChoice(row, opener, onAnswer, drafted = false) {
   const ref = { kind: 'message', id: row.ask_id };
   if (!(reader.dialog.open && reader.source?.source_ref?.id === ref.id)) {
     const opened = await openSource(ref, opener, marks.capture(ref.id), 'reply', null, { land: true });
@@ -6947,7 +6947,8 @@ async function replyToChoice(row, opener, onAnswer) {
   }
   if (reader.dialog.open && reader.source?.source_ref?.id === ref.id) {
     if (onAnswer) reader.presentation.onCoverWaitAnswer = onAnswer;
-    reader.quoteChoiceQuestion(ref.id, row.text);
+    if (drafted) reader.reply(ref);
+    else reader.quoteChoiceQuestion(ref.id, row.text);
   }
 }
 // Reply and the first body click open a message's own composer. A second
@@ -7097,7 +7098,7 @@ function publicCoverRoot(root, id, topicId) {
   return source;
 }
 
-async function transferCoverAsk({ id: rootId, topicId, body, quote, keeper, attachments, attachmentProofs, opener, direct, choice }) {
+async function transferCoverAsk({ id: rootId, topicId, body, quote, keeper, attachments, attachmentProofs, opener, direct, choice, openChoice }) {
   const id = choice?.ask_id ?? rootId;
   const available = () => coverWritingAvailable(topicId);
   const reachable = () => coverAskRecipient(keeper, topicId);
@@ -7156,7 +7157,8 @@ async function transferCoverAsk({ id: rootId, topicId, body, quote, keeper, atta
   const recipients = whisper || choice ? (other ? [other] : []) : reachable() ? [keeper] : [];
   if (whisper && !recipients.length) throw Error('The other person in this whisper is unavailable.');
   if (direct && !recipients.length) throw Error('The cover’s keeper is unavailable. Open in composer to change the recipient.');
-  const intent = whisper ? null : choice ? 'tell' : 'ask';
+  // Leave a choice reply on the Reader’s normal Tell / Ask back default.
+  const intent = whisper || choice ? null : 'ask';
   if (choice) {
     if (revisionOf(p.source) !== choice.revision || choice.actor_id !== bootstrap.actor || !recipients.length)
       throw Error('The Ask changed. Check it again before replying.');
@@ -7166,12 +7168,12 @@ async function transferCoverAsk({ id: rootId, topicId, body, quote, keeper, atta
   const quotes = choice && !p.source.body?.includes(choice.text) ? [] : [quote];
   const block = quote.excerpt.split('\n').map(line => '> ' + line).join('\n');
   const quoted = `${block}\n\n${body}`;
-  const writing = { ...noWriting(), body: quoted, quotes, addressees: recipients, attachments, intent, whisper,
+  const writing = { ...noWriting(), body: quoted, quotes, addressees: recipients, attachments, intent, whisper: choice ? null : whisper,
     caret: { start: quoted.length, end: quoted.length, direction: 'none' } };
   const draft = editor.draft;
   const sameAsk = WRITING_FIELDS.every(field => field === 'caret' || same(draft[field], writing[field]));
-  const openComposer = opener.closest('.topic-pin-cover') ?
-    () => replyFromPin(id, topicId, opener) : () => replyInCard(id, card);
+  const openComposer = openChoice ?? (opener.closest('.topic-pin-cover') ?
+    () => replyFromPin(id, topicId, opener) : () => replyInCard(id, card));
   if (!sameAsk && (uploadWork(editor) || holdsWriting(draft))) {
     await openComposer();
     throw Error('There is a reply already in the composer. Your Ask is kept on the cover.');
@@ -12175,7 +12177,7 @@ async function initialize() {
     prepareArchive: (row, group, current) => stackFeed?.prepareDoneChoice(row.ask_id, group, current),
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed && !authorityReviewPending(),
     refresh: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); freshness?.invalidate('acts', 0, true); freshness?.request(); attention?.refresh(); if (commitReload) run(commitReload); },
-    other: (row, opener) => run(() => replyToChoice(row, opener)) });
+    other: (row, opener, drafted) => run(() => replyToChoice(row, opener, null, drafted)) });
   configureAskChoices(() => askChoices);
   const withdrawalPage = shell.page;
   withdrawals = new Withdrawals({ api, instanceId: bootstrap.instance_id, authority: () => registry.runtime.current,

@@ -1192,12 +1192,12 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (inBlock) {
       waitContext.otherLabel = 'Reply…';
       if (coverActions?.replyToChoice) {
-        waitContext.otherReply = (ask, opener) => {
+        waitContext.otherReply = (ask, opener, drafted) => {
           const recorded = commitWait(doc, waitState, order, row);
           return coverActions.replyToChoice(ask, opener, result => {
             const answer = result?.answered_ask;
             if (answer?.id === ask.ask_id && Number.isSafeInteger(answer.at_ms)) recorded('You answered', null, answer.at_ms);
-          });
+          }, drafted);
         };
       }
       waitContext.committing = () => {

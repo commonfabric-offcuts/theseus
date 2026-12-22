@@ -25,7 +25,8 @@ async function seed(control, actor, agent) {
   };
   const post = (sender, body, extra) => commit({ method: 'agent_message', topic_id, source: 'topic', sender, body, read: true, ...extra });
   const asks = [];
-  for (const [kind, text] of [['reply', 'Which ferry works?'], ['go', 'May I share the map?'], ['choice', 'Which trail should we mark first?']]) {
+  for (const [kind, text] of [['reply', 'Which ferry works?'], ['go', 'May I share the map?'],
+    ['close', 'Which area is complete?'], ['choice', 'Which trail should we mark first?']]) {
     const { message_id: root } = await post(actor, 'Plan the ' + kind + ' survey', { divergence_reason: 'A separate trip.' });
     const reply = { reply_to: root, reply_without_quote: 'For the full survey.' };
     const { message_id: first } = await post(agent, 'Both routes are clear.', { ...reply, join: true });
@@ -33,10 +34,10 @@ async function seed(control, actor, agent) {
       args: { nature: 'Decision', reply_id: first, stands: 'The footbridge is open.',
         done_when: 'The team has a trail plan.' } });
     const { cover_revision } = await control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id: root } });
-    const options = kind !== 'go' ? ['North', 'South'] : [];
+    const options = kind === 'go' ? [] : [kind === 'close' ? 'North · Mark done' : 'North', 'South'];
     const { message_id: ask } = await post(agent, text, { join: true, whole_topic: true, post_args: {
       ...reply, intent: 'ask', go_ahead: kind === 'go', addressees: [actor], ask_wait: { root_id: root, cover_revision,
-        questions: [{ actor_id: actor, text, options, default: options[0] ?? null, reason: options.length ? null : 'Please confirm.' }] },
+        questions: [{ actor_id: actor, text, options, ...(kind === 'close' && {closes:0}), default: options[0] ?? null, reason: options.length ? null : 'Please confirm.' }] },
     } });
     asks.unshift({ root, ask, kind });
   }
@@ -104,11 +105,11 @@ async function scene(width) {
       const field = cover.locator('.cover-ask-field');
       const status = cover.locator('.cover-ask .cover-answer-status');
       const group = cover.locator('.cover-wait[data-question-source="'+ask+'"]');
-      const go = kind === 'go', reply = kind === 'reply';
-      const button = group.locator(go ? 'button[data-answer=yes]' : reply ? 'button.ask-choice-other' : 'button[data-option=North]').first();
+      const go = kind === 'go', reply = kind === 'reply', closing = kind === 'close';
+      const button = group.locator(go ? 'button[data-answer=yes]' : reply ? 'button.ask-choice-other' : 'button[data-option^=North]').first();
       await button.waitFor();
       await field.waitFor();
-      const words = go ? 'Send it today.' : reply ? 'Try the late boat.' : 'Meet at the gate.';
+      const words = go ? 'Send it today.' : reply ? 'The late boat works.' : 'Meet at the gate.';
       const geometry = () => button.evaluate(node => {
         const box = node.getBoundingClientRect(), cover = node.closest('.dossier-cover').getBoundingClientRect();
         return [node.textContent, box.left-cover.left, box.top-cover.top, box.width, box.height];
@@ -123,7 +124,7 @@ async function scene(width) {
       const typed = await geometry();
       assert.deepEqual(typed, empty);
       await shot(kind+'-typed');
-      if (!go) {
+      if (!go && !closing) {
         await field.focus();
         const chooser = page.waitForEvent('filechooser');
         await press(cover.locator('.cover-ask-plus'));
@@ -149,7 +150,7 @@ async function scene(width) {
           await saved(root,words);
         } else {
           await saved(root,'');
-          const composer = page.locator('#reply-'+ask+'-writing-body');
+          const composer = page.locator('#reader[open] #writing-body');
           await composer.waitFor();
           step.draft = await composer.inputValue();
           assert.equal(step.draft, '> Which ferry works?\n\n'+words);
@@ -158,9 +159,25 @@ async function scene(width) {
           assert.equal(draft.draft.body, step.draft);
           assert.equal(draft.draft.attachments.length, 1);
           assert.deepEqual(draft.draft.addressees, [agent]);
-          assert.equal(draft.draft.intent,'tell');
+          assert.equal(draft.draft.intent ?? null, null);
+          await page.locator('#reader button[data-intent=tell][aria-pressed=true]').waitFor();
         }
         await shot(kind+'-composer');
+        if (!before) {
+          await press(page.locator('#reader-close'));
+          const second = 'Keep this separate.';
+          await field.fill(second);
+          await saved(root,second);
+          await press(button);
+          const composer = page.locator('#reader[open] #writing-body');
+          await composer.waitFor();
+          assert.equal(await composer.inputValue(),step.draft);
+          await saved(root,second);
+          await press(page.locator('#reader-close'));
+          await status.filter({hasText:'There is a reply already'}).waitFor();
+          assert.equal(await field.inputValue(),second);
+          await shot('reply-occupied');
+        }
         continue;
       }
       const verb = go ? 'message.answer' : 'message.choose';
@@ -174,12 +191,13 @@ async function scene(width) {
       step.args = args;
       assert.equal(args.note,before ? undefined : words);
       if (go) assert.equal(receipt.result.answer,'yes');
-      else assert.equal(receipt.result.choice.option,'North');
+      else assert.equal(receipt.result.choice.option,closing ? 'North · Mark done' : 'North');
+      if (closing) assert.equal(receipt.result.archived.root_id,root);
       const id = go ? receipt.result.reply_id : receipt.result.choice.reply_id;
       const source = await control({method:'agent_view',actor,name:'source',args:{source_ref:{kind:'message',id}}});
-      assert.equal(source.body,(go ? '✅ Go ahead' : 'North')+(before ? '' : '\n\n'+words));
+      assert.equal(source.body,(go ? '✅ Go ahead' : closing ? 'North · Mark done' : 'North')+(before ? '' : '\n\n'+words));
       assert.equal(source.reply_to,ask);
-      assert.deepEqual(source.attachments.map(a=>a.name),before || go ? [] : ['map.png']);
+      assert.deepEqual(source.attachments.map(a=>a.name),before || go || closing ? [] : ['map.png']);
       await saved(root,before ? words : '');
       await shot(kind+'-after');
     }

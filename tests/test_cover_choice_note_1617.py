@@ -82,6 +82,18 @@ class CoverNoteCase(fixtures.ReaderCase):
                     self.assertIn((ask, "owner"), self.waiting(ask))
             self.committed(self.answer(ask, command))
 
+    def test_readable_file_from_another_writer_is_not_a_cover_upload(self):
+        self.ready("shared", self.png_fixture(), actor="agent-a", content_type="image/png")
+        refs = [{"id": "shared"}]
+        sent = self.committed(self.command("message.post", {"body": "The route", "attachments": refs},
+                                           {"topic_id": "t1"}, actor="agent-a"))
+        carrier = self.source({"kind": "message", "id": sent["message_id"]})
+        self.assertEqual(carrier["attachments"][0]["id"], "shared")
+        for args in ({"ordinal": 0}, {"answer": "yes"}):
+            ask = self.ask(options=(), go_ahead=True) if "answer" in args else self.ask()
+            self.rejected(self.answer(ask, dict(args, attachments=refs)), "FORBIDDEN")
+            self.assertIn((ask, "owner"), self.waiting(ask))
+
     def test_stale_closure_stays_strict(self):
         ask = self.ask()
         for writing in ({"note": "An explanation"}, {"attachments": [{"id": "media-one"}]}):

@@ -696,7 +696,7 @@ class Conversation:
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
                  message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False,
-                 wiki_receipt=None):
+                 wiki_receipt=None, own_attachments_only=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -783,7 +783,7 @@ class Conversation:
         linked = self._check_ask_wait(db, actor, topic, snapshot, intent, private) if cover_check is None else None
         snapshot["attachments"] = self._attachment_refs(
             db, writer, snapshot["attachments"], ready=True, mail=mail,
-            workspace_id=None if mail else topic["workspace_id"])
+            workspace_id=None if mail or own_attachments_only else topic["workspace_id"])
         if not snapshot["body"].strip() and not snapshot["attachments"]:
             raise Refusal("EMPTY_MESSAGE", "A message needs writing or a ready attachment")
         if snapshot.get("exchange_id"):

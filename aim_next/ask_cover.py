@@ -139,7 +139,7 @@ class AskCover:
         reply, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
             **writing, "quotes": [], "addressees": [ask["author_id"]],
             "reply_to": ask_id, "intent": "tell",
-        }, decision_reply=stale, fold_answered=not stale)
+        }, decision_reply=stale, fold_answered=not stale, own_attachments_only=True)
         choice = {"reply_id": reply["message_id"], "option": option, "ordinal": ordinal}
         question.pop("record_undone", None)
         if stale:

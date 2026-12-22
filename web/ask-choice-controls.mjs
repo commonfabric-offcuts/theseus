@@ -782,7 +782,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       const state = owner.state(row);
       if (edited && state?.request) return owner.checkEditedChoice(row, () => showUpdate(doc, key), group);
       if (!state?.request && !state?.reply && !owner.staleState(row)?.request) {
-        const reply = () => otherReply ? otherReply(row, other) : owner.other(row, other);
+        const reply = drafted => otherReply ? otherReply(row, other, drafted) : owner.other(row, other, drafted);
         return withCoverReply ? withCoverReply(other, row, reply) : reply();
       }
     };

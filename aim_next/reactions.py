@@ -521,7 +521,7 @@ class Reactions:
         said, affected = self._publish(db, actor, envelope["operation_id"], message["topic_id"], {
             **answer_writing(args, body), "quotes": [], "addressees": [message["author_id"]],
             **({"reply_passage": move[1]} if move else {}),
-            "reply_to": message["id"], "intent": "tell"}, decision_reply=True)
+            "reply_to": message["id"], "intent": "tell"}, decision_reply=True, own_attachments_only=True)
         if move:
             result["reply_basis"] = said["reply_basis"]
         self._record_answer_receipt(db, actor, message, 'answer', current + 1, answer, said['message_id'])
