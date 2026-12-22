@@ -3609,6 +3609,21 @@ function placeLineAfresh() {
   views.placeAfresh();
 }
 const messageCards = {
+  paintBody(card, item, { adoption, pinCurrent }) {
+    const words = paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: pinCurrent ? true : 'feed',
+      editableCode: !pinCurrent && mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
+      displayRules: displayRules() }));
+    // The same design can be visible in the feed, a dossier pin and a message pin.
+    if (pinCurrent && item.design) words.id = 'pin-words-' + crypto.randomUUID();
+    paintReleaseCard(card, item);
+    // A locally submitted card can already have a picture strip to reconcile.
+    if (adoption || item.attachments?.length) {
+      if (adoption) adoptCardImages(card, item, cardImageBytes(item.id));
+      paintCardImages(card, item, cardImageBytes(item.id));
+      layoutCardPictures(card, item, keepListAnchor);
+      bindCardImageMenus(card, item, pinCurrent);
+    }
+  },
   create(item) {
     const current = messageEntries.get(item.id);
     if (!current || Object.hasOwn(current.dataset, 'exchangePlaceholder')) {
@@ -3685,15 +3700,7 @@ const messageCards = {
       const author = card.querySelector(':scope > .message-author') ?? node('span', undefined, 'message-author');
       if (author.parentElement !== card) card.prepend(author);
       paintCardAuthor(author, item);
-      paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: 'feed',
-        editableCode: mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
-        displayRules: displayRules() }));
-      paintReleaseCard(card, item);
-      // Its images as thumbnails after its words, each read through the message (card-images.mjs, item 474).
-      if (adoption) adoptCardImages(card, item, cardImageBytes(item.id));
-      paintCardImages(card, item, cardImageBytes(item.id));
-      layoutCardPictures(card, item, keepListAnchor);
-      bindCardImageMenus(card, item);
+      this.paintBody(card, item, { adoption });
       // A message between others is one quiet line that opens its card.
       const entry = betweenOthers(item, bootstrap.actor, bootstrap.actor_kind) ? foldCard(card, item, document, displayActor) : card;
       paintFold(entry, marks?.state(item.id)?.marked === true);
@@ -3729,7 +3736,31 @@ function exchangePlaceholder(item) {
   return entry;
 }
 
-function paintFeedDesign(card, item) {
+// A pin owns its own copy. It need not be in the feed's loaded message window.
+function paintPinnedCard(card, item, current) {
+  const release = () => {
+    dropCardDocuments(card);
+    clearDesignedCard(card);
+    dropCardImages(card);
+  };
+  try {
+    paintCardColor(card, item, bootstrap.actor, colorShown);
+    const author = card.querySelector(':scope > .message-author');
+    paintMessageByline(author, item);
+    appendOutside(author, item);
+    if (item.whisper) paintWhisperAuthor(author, item, bootstrap.actor, document, displayActor);
+    messageCards.paintBody(card, item, { pinCurrent: current });
+    paintMessageEntry(card, item, feedMessages(), current);
+    const quiet = agentTalk(item, bootstrap.actor, bootstrap.actor_kind, whisperPeople().kindOf);
+    paintReading(card, item, { read: cardRead(item), quiet, go: goToMessage });
+    return release;
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+function paintFeedDesign(card, item, pinCurrent) {
   if (bootstrap.actor_kind !== 'human' || (!item.design && !card.hasAttribute('data-designed'))) return;
   const preview = item.preview && card.dataset.whole === 'shown'
     ? card.querySelector(':scope > .message-preview') : null;
@@ -3738,7 +3769,7 @@ function paintFeedDesign(card, item) {
     ? { ...item, body: whole, revision: drawnRevision(preview), preview: false } : item;
   const name = item.acts?.name?.text;
   const drawn = paintDesignedCard(card, presented, {
-    editableCode: mayEdit(item, editRights()),
+    editableCode: !pinCurrent && mayEdit(item, editRights()),
     title: name || dossierPreview(presented) || 'Dossier',
     titleFromWords: !name,
     author: displayActor(item.author_id),
@@ -3746,6 +3777,7 @@ function paintFeedDesign(card, item) {
     loadImage: cardImageBytes(item.id),
     holdLayout: keepListAnchor,
     loadPlain: () => run(() => {
+      if (pinCurrent) return pinCurrent() && openSource({ kind: 'message', id: item.id }, card, null, 'reply', null, { still: pinCurrent });
       const latest = feedMessages().get(item.id);
       if (latest && card.dataset.whole !== 'shown') {
         return cardScroll.showFull(card, latest, () =>
@@ -3753,7 +3785,7 @@ function paintFeedDesign(card, item) {
       }
     }),
   });
-  if (drawn) bindCardImageMenus(card, item);
+  if (drawn) bindCardImageMenus(card, item, pinCurrent);
 }
 
 const confirmedReaderDesignItems = new WeakMap();
@@ -4078,14 +4110,14 @@ function wikiDiscussionControls(current) {
   };
 }
 
-function paintMessageEntry(entry, item, messages) {
+function paintMessageEntry(entry, item, messages, pinCurrent) {
   const card = cardIn(entry);
-  paintCardDocuments(card, item);
+  paintCardDocuments(card, item, pinCurrent);
   paintReplyContext(card, item, messages);
   paintCardChoiceRows(card, item);
   paintAnswerLinks(card, item);
   paintDataSubjectLinks(card, item);
-  if (item.design || card.dataset.designed) paintFeedDesign(card, item);
+  if (item.design || card.dataset.designed) paintFeedDesign(card, item, pinCurrent);
 }
 
 
@@ -4528,7 +4560,7 @@ function dropCardDocuments(root = null) {
     state.strip.remove(); cardDocumentStates.delete(card);
   }
 }
-function paintCardDocuments(card, item) {
+function paintCardDocuments(card, item, pinCurrent) {
   const images = new Set(cardImages(item));
   const files = (item.attachments ?? []).filter(file => file && !images.has(file));
   if (!files.length || item.removal || retired || topicUnavailable || registry?.disposed || authorityReviewPending()) { dropCardDocuments(card); return; }
@@ -4543,10 +4575,11 @@ function paintCardDocuments(card, item) {
   const state = { key, epoch, strip, active: true, downloads: new Set() };
   cardDocumentStates.set(card, state);
   const current = () => {
+    if (!state.active || cardDocumentStates.get(card) !== state || !card.isConnected || retired || topicUnavailable ||
+        registry.disposed || authorityReviewPending() || listAccessEpoch !== epoch) return false;
+    if (pinCurrent) return pinCurrent();
     const latest = feedMessages().get(item.id);
-    return state.active && cardDocumentStates.get(card) === state && card.isConnected &&
-      cardIn(messageEntries.get(item.id)) === card && !retired && !topicUnavailable && !registry.disposed &&
-      !authorityReviewPending() && listAccessEpoch === epoch && latest && !latest.removal && cardDocumentKey(latest) === key;
+    return cardIn(messageEntries.get(item.id)) === card && latest && !latest.removal && cardDocumentKey(latest) === key;
   };
   for (const file of files) {
     const row = node('span', undefined, 'card-document');
@@ -4561,11 +4594,12 @@ function paintCardDocuments(card, item) {
 // A card's image, read through its message, so only a reader of the message gets it (item 474).
 const cardImageBytes = id => async attachment => (await api.media(
   bootstrap.instance_id, attachment, { kind: 'message', id }, { messagePicture: true })).blob;
-function bindCardImageMenus(card, item) {
+function bindCardImageMenus(card, item, pinCurrent) {
   for (const host of card.querySelectorAll('.card-image')) {
     const attachment = host.cardAttachment;
     const current = () => host.isConnected && !retired && !topicUnavailable && !registry?.disposed &&
-      !authorityReviewPending() && feedMessages().get(item.id)?.attachments?.some(file => file.id === attachment.id && file.sha256 === attachment.sha256);
+      !authorityReviewPending() && (pinCurrent ? pinCurrent() :
+        feedMessages().get(item.id)?.attachments?.some(file => file.id === attachment.id && file.sha256 === attachment.sha256));
     let notice = host.querySelector('.card-document-notice');
     bindAttachmentMenu(host, { ...attachmentActions({ attachment, source: { kind: 'message', id: item.id }, topicId: item.topic_id, api,
       instanceId: bootstrap.instance_id, current, inline: true, notice: words => {
@@ -5795,6 +5829,7 @@ function paintAgentColors() {
     const card = cardIn(entry), item = views?.messages.get(card.dataset.id);
     if (item) paintCardColor(card, item, bootstrap.actor, colorShown);
   }
+  topicPins?.forEachCard((card, item) => paintCardColor(card, item, bootstrap.actor, colorShown));
   // A dossier's folder wears its first poster's colour (item 477).
   paintFolderColors($('messages'));
   if (reader?.source && !registry?.current?.sourceUnavailable) reader.paintTone(reader.source);
@@ -6188,7 +6223,7 @@ function paintCardAuthor(author, item) {
     checkedView(await api.view('source', { source_ref: ref }, { readClass: 'foreground' }), bootstrap.instance_id),
     shown: () => messageChanges?.shown(item.id, revisionOf(item)) ?? true,
     toggle: () => toggleMessageChanges(item.id, revisionOf(item)) };
-  paintAuthor(author, displayActor(messageWriter(item)), Number.isSafeInteger(item.sent_ms) ? item.sent_ms : null, marks?.state(item.id)?.marked === true, wasEdited(item), carriesOf(item), changes, delegationLabel(item, displayActor));
+  paintMessageByline(author, item, changes);
   const principal = author.querySelector('.delegated-for');
   if (item.author_kind === 'agent') {
     const agentName = item.writer_id ? principal : author.querySelector('.author-name');
@@ -6257,6 +6292,12 @@ function paintCardAuthor(author, item) {
   paintVisitNew(author, author, Boolean(visitNew?.has(item.id)));
   refreshFoldCue(author);
 }
+
+function paintMessageByline(author, item, changes = null) {
+  paintAuthor(author, displayActor(messageWriter(item)), Number.isSafeInteger(item.sent_ms) ? item.sent_ms : null,
+    marks?.state(item.id)?.marked === true, wasEdited(item), carriesOf(item), changes, delegationLabel(item, displayActor));
+}
+
 // Who the composers may whisper to, and who everyone in this topic is: the
 // topic's participants and the outcome's team, by kind, never the reader.
 function mentionIdentity(person, label = actorLabel) {
@@ -7321,6 +7362,24 @@ function openMessageMore(item, more, anchor = more, at = null) {
   const keep = menu?.keepChoice?.(item);
   if (keep) choices.push({ key: 'keep-dossier', label: keep.putAway ? 'Put away · stays in Dossiers' : 'Close · stays in Dossiers',
     glyph: 'close', keys: '⌘→', act: () => menu?.keepChoice?.(item)?.act() });
+  // A floating card keeps its keyboard action even after the feed unloads its dossier.
+  const floating = anchor?.closest('.message-window');
+  const target = current => {
+    if (!current || topicUnavailable || current.topic_id !== topic?.id || holdCardReplyRestores) return null;
+    if (floating ? !messageWindows?.eligible(current) : !menu?.keepChoice?.(current)) return null;
+    const stack = stackFeed?.stackFor(current.id);
+    const position = stack ? positionOf(stack) : floating && current.stack_position;
+    if (!position?.root_id || position.trashed || (position.below && position.aside_done)) return null;
+    if (current.stack_position && current.stack_position.root_id !== position.root_id) return null;
+    return { stack, root: position.root_id };
+  };
+  const offered = target(item);
+  if (offered) choices.push(markDoneMenuItem(() => {
+    const current = target(feedMessages().get(item.id));
+    if (current?.root !== offered.root) return;
+    if (floating) return messageWindows.markDossierDone(item.id, anchor);
+    return stackFeed.markDone(current.stack, { focusId: item.id });
+  }));
   if (copy) choices.push(copy);
   return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), card: true, label: 'This message', sheet: true, fit: true });
 }
@@ -7946,6 +8005,17 @@ function messageContextMenu(event) {
     return;
   }
   if (event.target.closest('a, input, textarea, select, [contenteditable]') || window.getSelection()?.isCollapsed === false) return;
+  const at = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null;
+  const windowHeader = event.target.closest('.message-window-header');
+  if (windowHeader) {
+    const panel = windowHeader.closest('.message-window');
+    if (!panel || panel.hasAttribute('data-cross-topic-window')) return;
+    const { windowDossier, windowCover, windowMessage } = panel.dataset;
+    const item = feedMessages().get(windowDossier ?? windowCover ?? windowMessage);
+    if (!item || !messageWindows?.eligible(item)) return;
+    event.preventDefault();
+    return openWindowMenu(item, windowHeader.querySelector('.message-window-more') ?? windowHeader, at);
+  }
   // A message on its own or in a reply stack (reply-stacks.mjs).
   const section = event.target.closest('.reply-stack');
   const cover = event.target.closest('.dossier-cover');
@@ -7955,12 +8025,12 @@ function messageContextMenu(event) {
     : header ? section.querySelector(':scope > [data-id]')
     : menu?.entryOf(event.target) ?? entryOf($('messages'), event.target);
   const entry = found?.dataset.windowReference ? messageEntries.get(found.dataset.id) : found;
-  const item = entry && views?.messages.get(entry.dataset.id);
+  const messages = event.target.closest('.message-window') ? feedMessages() : views?.messages;
+  const item = entry && messages?.get(entry.dataset.id);
   if (!item) return;
   if (header && item.stack_position?.root_id && item.stack_position.root_id !== item.id) return;
   event.preventDefault();
   const card = cardIn(entry), shown = !card.hidden, anchor = cover ?? (shown ? card : entry.querySelector('.fold-line') ?? entry);
-  const at = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null;
   if (header) return openTopicDossierMenu(item, anchor, [], at);
   if (floatingCover) return openWindowMenu(item, anchor, at);
   return openMessageMore(item, menu?.moreFor(entry) ?? null, anchor, at);
@@ -12181,8 +12251,7 @@ async function initialize() {
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
       dossierWindowChanged: root => { if (current()) openDossiers?.syncDossierRow(root); },
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
-      markDossierDone: (id, target) => current() && stackFeed?.markDone(stackFeed.stackFor(id),
-        { focus: false, focusId: id, focusNode: target }),
+      markDossierDone: (id, target) => current() && stackFeed?.markPanelDone(feedMessages().get(id), target),
       coverUpdate: (cover, existing, windowStatus) =>
         refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowStatus }, existing),
       paintAuthor: (card, item) => {
@@ -12766,6 +12835,7 @@ async function initialize() {
       !registry.disposed && topic?.id === readerTopic && listAccessEpoch === pinEpoch;
     topicPins = new TopicPins({ host: $('topic-pins'), topicId: readerTopic, workspaceId: topic.workspace_id, bootstrap, current, run,
       canUpdate: kind => !outcomeReached && (kind !== 'cover' || !topic?.archived),
+      markDone: (item, anchor, title) => current() && stackFeed?.markPanelDone(item, anchor, title),
       read: (name, args, options) => api.view(name, args, options),
       send: (target, args) => {
         const { authority_id, authority_epoch } = registry.runtime.current;
@@ -12798,7 +12868,7 @@ async function initialize() {
       openWikiPage: (route, opener) => openDestination(route, 'the wiki page', opener),
       thumbnail: pin => pin.kind === 'wiki_page'
         ? pageImage(pin.photo.attachment, pin.photo.source_ref) : cardImageBytes(pin.id)(pin.attachment),
-      nameOf: displayActor, displayRules, onScreen, active: readingAllowed,
+      nameOf: displayActor, paintCard: paintPinnedCard, onScreen, active: readingAllowed,
       see: (item, revision) => readThrough.seenMessage(item.topic_id, { id: item.id, seq: item.seq, revision }),
       openTopic: (destination, message, opener) => openDestination({ ...topicTarget(destination.id, message), land: 'dossier' },
         destination.title, opener),
