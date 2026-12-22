@@ -590,7 +590,7 @@ export class SheetDossier {
         check.can_check || check.can_pull_back || check.can_reply), replyAfterEdit, choices: this.askChoices,
         reviewReply: ask => this.reply.begin(ask, { replace: () => this.askChoices.current() && this.entries.get(ask.id)?.item === ask }),
         current: () => this.askChoices.current() && this.entries.get(item.id)?.item === item }, {
-        showQuestion: choices.length > 1 || item.preview || !(words === asked || words.endsWith('\n\n' + asked)), ask: item, checks,
+        showQuestion: choices.length > 1 || item.preview || !(words === asked || words.endsWith('\n\n' + asked)), ask: { ...item, question }, checks,
       });
       panel.append(host);
     }

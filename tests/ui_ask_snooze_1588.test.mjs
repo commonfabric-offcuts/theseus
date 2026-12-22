@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AskChoices, paintChoiceRows, snoozeOwner } from '../web/ask-choice-controls.mjs';
-import { canSnooze, pickTime, presets, sendTimer, snoozeTime, wakeWords } from '../web/ask-snooze.mjs';
+import { canSnooze, openSnooze, pickTime, presets, sendTimer, snoozeTime, wakeAsk, wakeWords } from '../web/ask-snooze.mjs';
 import { paintSnoozed } from '../web/for-you-snoozed.mjs';
 import { ForYouArrivals } from '../web/for-you-arrivals.mjs';
-import { questionPill } from '../web/question-state.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+import { SheetDossier } from '../web/sheet-dossier.mjs';
+import { configureQuestionStates, QuestionStates, questionPill } from '../web/question-state.mjs';
 import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
 import { cardPaletteParts } from '../web/message-palette.mjs';
 
@@ -71,14 +73,15 @@ test('1588 personal wording follows the signed-in reader id even for readers wit
   const ask = { id: 'a', question: { state: 'waiting', waiting_on: ['first', 'second'], snoozed: [
     { actor_id: 'first', until_ms: at(22, 9) }, { actor_id: 'second', until_ms: at(23, 15) },
   ] } };
-  const render = viewer => {
-    const context = { viewer, nameOf: () => 'Dana', readOnly: true };
+  const render = (viewer, name = 'Dana') => {
+    const context = { viewer, nameOf: () => name, readOnly: true };
     paintChoiceRows(host, [], context, { ask });
     return [questionPill(doc, ask, context).textContent,
       ...Array.from(host.querySelectorAll('.ask-snooze-line'), node => node.textContent)];
   };
   const first = 'Dana snoozed this until Tue 9 AM · not waiting on them until then';
   const second = 'Dana snoozed this until Wed 3 PM · not waiting on them until then';
+  assert.equal(render('asker', 'Tony')[1], 'Tony snoozed this until Tue 9 AM · not waiting on them until then');
   assert.deepEqual(render('first'), ['Snoozed · Tue 9 AM · Snoozed by Dana · Wed 3 PM',
     'You snoozed this until Tue 9 AM', second]);
   assert.deepEqual(render('second'), ['Snoozed by Dana · Tue 9 AM · Snoozed · Wed 3 PM',
@@ -145,4 +148,71 @@ test('1588 a lost or mismatched receipt retries the exact timer, and a later wak
   assert.equal(requests[3].kind, 'ask.unsnooze');
   assert.equal(new Set(requests.map(req => req.operation_id)).size, 4);
   assert.equal(refreshes, 4);
+});
+
+test('1588 failed wake retries the same request only until a recorded refusal refreshes the row', async t => {
+  const doc = miniDocument();
+  doc.body = doc.byId('body');
+  t.mock.method(globalThis, 'setTimeout', () => 0);
+  const requests = [];
+  let refreshes = 0;
+  const owner = new AskChoices({ instanceId: 'is', authority: () => ({ authority_id: 'test', authority_epoch: 4 }),
+    refresh: () => refreshes++, api: { command: async req => {
+      requests.push(req);
+      if (requests.length === 1) throw Error('Offline');
+      return { ...req, status: 'refused', recorded: true, error: { message: 'Already resolved' } };
+    } } });
+  await wakeAsk(doc, owner, 'ask', at(22, 9));
+  const notice = () => doc.body.querySelector('.kept-dossier-toast');
+  assert.equal(notice().dataset.tone, 'trouble');
+  assert.equal(refreshes, 0);
+  const retry = notice().querySelector('button');
+  assert.equal(retry.textContent, 'Retry');
+  await retry.onclick();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0], requests[1]);
+  assert.equal(refreshes, 1);
+  assert.equal(notice().dataset.tone, 'trouble');
+  assert.equal(notice().querySelector('button'), null);
+  assert.equal(notice().querySelector('span').textContent, 'Already resolved');
+});
+
+test('1588 a resolved Ask in a pop-out drops snooze state even if the source still says waiting', t => {
+  const doc = escapeDocument(), card = doc.createElement('article');
+  const states = new QuestionStates();
+  configureQuestionStates(states);
+  t.after(() => configureQuestionStates(null));
+  states.learn('ask', { state: 'resolved', waiting_on: [], choice_rows: [{ actor_id: 'viewer', options: [] }] });
+  const item = { id: 'ask', topic_id: 'topic', intent: 'ask', body: 'When?', question: { state: 'waiting',
+    archived: false, waiting_on: ['viewer'], snoozed: [{ actor_id: 'viewer', until_ms: at(22, 9) }] } };
+  const sheet = { document: doc, bootstrap: { actor: 'viewer' }, goAheadAvailable: () => false, askChoices: new AskChoices({}) };
+  SheetDossier.prototype.addDetails.call(sheet, card, item, 'root');
+  assert.ok(card.querySelector('.sheet-dossier-choices'));
+  assert.equal(card.querySelector('.ask-snooze-line'), null);
+  assert.equal(card.querySelector('.ask-snooze'), null);
+});
+
+test('1588 a snooze that fails after the menu closes still reports trouble', async t => {
+  const doc = escapeDocument(), create = doc.createElement, find = doc.querySelector;
+  doc.querySelector = selector => selector === 'dialog:modal' ? null : find(selector);
+  t.mock.method(globalThis, 'setTimeout', () => 0);
+  doc.createElement = tag => {
+    const node = create(tag);
+    if (tag === 'dialog') {
+      node.showModal = () => { node.open = true; };
+      node.close = () => { node.open = false; node.onclose(); };
+    }
+    return node;
+  };
+  let reject;
+  const request = new Promise((_, fail) => { reject = fail; });
+  openSnooze(doc.createElement('button'), 'ask', { current: () => true, review: () => request });
+  const dialog = doc.querySelector('.ask-snooze-menu');
+  const saving = dialog.querySelector('button').onclick();
+  dialog.close();
+  reject(Error('Offline'));
+  await saving;
+  const notice = doc.querySelector('.kept-dossier-toast');
+  assert.equal(notice.dataset.tone, 'trouble');
+  assert.equal(notice.querySelector('span').textContent, 'Offline');
 });

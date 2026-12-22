@@ -6218,7 +6218,7 @@ function paintCardAuthor(author, item) {
     };
   }
   author.querySelector(':scope > .question-state')?.remove();
-  if (item.question?.snoozed?.length) {
+  if (item.question && !item.withheld && !item.withdrawal && !item.removal && questionOf(item)?.snoozed?.length) {
     const pill = questionPill(document, item, { viewer: bootstrap.actor, nameOf: displayActor });
     if (pill) author.append(pill);
   }

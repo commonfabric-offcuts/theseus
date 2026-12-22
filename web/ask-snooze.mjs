@@ -71,14 +71,16 @@ export function sendTimer(owner, id, until, wake = false) {
 }
 
 const notices = new WeakMap();
-function timerNotice(doc, owner, id, until, words, label) {
+function timerNotice(doc, owner, id, until, words, label, tone) {
   if (!notices.has(owner)) notices.set(owner, new Map());
   const active = notices.get(owner);
   active.get(id)?.();
   let dismiss;
   const remove = () => dismiss?.();
   active.set(id, remove);
-  dismiss = showDossierUndo(doc, words, () => wakeAsk(doc, owner, id, until), undefined, label, {
+  const action = label ? () => wakeAsk(doc, owner, id, until) : null;
+  dismiss = showDossierUndo(doc, words, action, undefined, label, {
+    tone,
     removed: () => { if (active.get(id) === remove) active.delete(id); },
   });
 }
@@ -87,7 +89,9 @@ export async function wakeAsk(doc, owner, id, until) {
   try {
     if (await sendTimer(owner, id, until, true)) notices.get(owner)?.get(id)?.();
   } catch (error) {
-    if (owner.current()) timerNotice(doc, owner, id, until, error.message, 'Retry');
+    if (!owner.current()) return;
+    timerNotice(doc, owner, id, until, error.message, error.recorded ? null : 'Retry', 'trouble');
+    if (error.recorded) await owner.refresh();
   }
 }
 
@@ -144,14 +148,16 @@ export function openSnooze(opener, id, owner, current = () => true) {
       const saved = await sendTimer(owner, id, until);
       if (saved && owner.current()) {
         dialog.close();
-        timerNotice(doc, owner, id, until, 'Snoozed until ' + snoozeTime(until, clock.now()) + ' ·', 'Undo');
+        timerNotice(doc, owner, id, until, 'Snoozed until ' + snoozeTime(until, clock.now()) + ' ·', 'Undo', 'done');
       }
     } catch (error) {
       if (dialog.open) {
         notice.textContent = error.message;
         notice.setAttribute('data-invalid', '');
         position();
-      } else if (owner.current()) showDossierUndo(doc, error.message);
+      } else if (owner.current()) {
+        showDossierUndo(doc, error.message, null, undefined, undefined, { tone: 'trouble' });
+      }
     } finally {
       saving = false;
       dialog.removeAttribute('aria-busy');

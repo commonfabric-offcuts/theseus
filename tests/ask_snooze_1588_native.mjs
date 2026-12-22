@@ -151,6 +151,14 @@ async function exercise(key, width, look) {
     await counts(5);
     await chip.waitFor();
     await openWindow();
+    if (!phone) {
+      const reply = row.locator('.ask-choice-other:not(.ask-snooze)');
+      await reply.focus();
+      await page.keyboard.press('ArrowRight');
+      await row.locator('.ask-snooze:focus').waitFor();
+      await page.keyboard.press('ArrowLeft');
+      await row.locator('.ask-choice-other:not(.ask-snooze):focus').waitFor();
+    }
     await press(row.locator('.ask-snooze'));
     await press(button(menu, 'Pick a time…'));
     await press(button(menu, '‹ Back'));

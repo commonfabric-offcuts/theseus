@@ -643,3 +643,24 @@ test('781: age-boundary redraws at 4h and 24h preserve focused Reply…, answer 
 });
 
 
+
+test('1588 fresh For you choices include Snooze in arrow navigation and disable it while answering', async t => {
+  const env = setupEnv([makeAsk('a-fresh', { sentMs: BASE_NOW - 1 })]);
+  t.after(() => env.fy.dispose());
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  const row = env.fy.rows.get('root-a-fresh').element;
+  const chips = [...row.querySelectorAll('button.ask-choice-chip')];
+  assert.equal(chips.length, 4);
+  assert.equal(row.querySelector('.ask-snooze'), chips[3]);
+  chips[2].focus();
+  for (const [key, index] of [['ArrowRight', 3], ['ArrowRight', 0], ['ArrowLeft', 3], ['ArrowLeft', 2]]) {
+    env.doc.activeElement.onkeydown({ key, stopPropagation() {}, preventDefault() {} });
+    assert.equal(chips.indexOf(env.doc.activeElement), index);
+  }
+  const fb = startAnswerFeedback(env.doc, 'a-fresh', 'tony', 1, 0, () => {}, row);
+  assert.equal(chips[3].disabled, true);
+  finishAnswerFeedback(fb, 'clear');
+  assert.equal(chips[3].disabled, false);
+});

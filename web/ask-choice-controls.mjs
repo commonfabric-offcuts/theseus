@@ -63,7 +63,11 @@ export class AskChoices {
         throw Error('Could not confirm the update. Try again.');
       }
       if (receipt.recorded || receipt.status === 'committed') this.reviewActs.delete(key);
-      if (receipt.status !== 'committed') throw Error(receipt.error?.message ?? 'Could not update the Ask.');
+      if (receipt.status !== 'committed') {
+        const error = Error(receipt.error?.message ?? 'Could not update the Ask.');
+        error.recorded = receipt.recorded === true;
+        throw error;
+      }
       await this.refresh();
       return true;
     } finally {
@@ -645,7 +649,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
     const until = snoozeTime(timer.until_ms);
     const name = context.nameOf?.(timer.actor_id) ?? timer.actor_id;
     const words = timer.actor_id === context.viewer ? 'You snoozed this until ' + until
-      : name + ' snoozed this until ' + until + ' · not waiting on ' + (name === 'Tony' ? 'him' : 'them') + ' until then';
+      : name + ' snoozed this until ' + until + ' · not waiting on them until then';
     const line = text(doc, words, 'ask-snooze-line');
     line.prepend(glyph('clock', doc, 15));
     panels.push(line);
