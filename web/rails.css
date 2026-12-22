@@ -594,7 +594,7 @@ html body .message-menu-list.dock-join-menu{z-index:96}
     position:relative;
     >.open-dossier-unread-action{
       position:absolute;inset-block:0;inset-inline-start:calc(-1 * var(--list-inset));
-      width:var(--title-inset);min-width:0;padding:0;
+      width:var(--title-inset);min-width:0;min-height:0;padding:0;
       &:hover{outline:1px solid var(--muted);outline-offset:-1px}
     }
   }

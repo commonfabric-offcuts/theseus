@@ -187,6 +187,22 @@ async function check(browser, width, look, spacing) {
         assert.equal(rest.pip[3], rest.ink);
         assert.equal(rest.dot, 'none');
         assert.ok(rest.detail > 0);
+        // Agent posts receive a cover automatically. Exercise the same button
+        // without a detail line too, then restore it for the click check.
+        result.targets = await row(fresh).evaluate(button => {
+          const action = button.parentElement.querySelector('.open-dossier-unread-action:not([hidden])');
+          const detail = button.querySelector('.open-dossier-detail');
+          const measure = () => ({ bounds: button.getBoundingClientRect().toJSON(), action: action.getBoundingClientRect().toJSON() });
+          const full = measure();
+          detail.hidden = true;
+          try { return [measure(), full]; }
+          finally { detail.hidden = false; }
+        });
+        assert.ok(result.targets[0].bounds.height < 2.75 * rest.rem);
+        for (const { bounds, action } of result.targets) {
+          close(action.y, bounds.y);
+          close(action.height, bounds.height);
+        }
         close(rest.pipX, 0);
         close(rest.pipY, 0);
         assert.equal(rest.weight, '600');
