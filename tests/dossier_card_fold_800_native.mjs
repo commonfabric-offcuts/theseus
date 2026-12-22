@@ -50,7 +50,10 @@ try {
             new Promise(resolve => releases.set(message, resolve))]));
           await page.route('**/api/view', async route => {
             const request = route.request(), view = request.postDataJSON();
-            if (!unlitMiddle && view?.name === 'source' && request.headers()['x-aim-read-class'] === 'background') {
+            // Opening the menu or composer can request a foreground read
+            // while the background read waits. Keep both offline until
+            // the recovery action so the excerpt and Retry remain testable.
+            if (!unlitMiddle && view?.name === 'source') {
               const message = view.args.source_ref.id;
               await pendingReads.get(message);
               if (pendingReads.has(message)) return route.abort();
@@ -95,7 +98,8 @@ try {
           const retryEnd = async (message, fromMenu) => {
             const sourceOfEnd = request => request.url().endsWith('/api/view') &&
               request.postDataJSON()?.args?.source_ref?.id === message;
-            const failedRead = page.waitForEvent('requestfailed', sourceOfEnd);
+            const failedRead = page.waitForEvent('requestfailed', request =>
+              sourceOfEnd(request) && request.headers()['x-aim-read-class'] === 'foreground');
             releases.get(message)();
             await failedRead;
             await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -114,6 +118,7 @@ try {
             const foregroundRead = page.waitForRequest(request =>
               sourceOfEnd(request) && request.headers()['x-aim-read-class'] === 'foreground');
             const action = fromMenu ? option : showAll(message);
+            pendingReads.delete(message);
             await (phone ? action.tap() : action.click());
             await foregroundRead;
           };
