@@ -86,7 +86,7 @@ try {
 
       await delay(250);
       holdAgents.resolve();
-      const agentsHeading = page.getByRole('heading', { name: 'Pick who works here', exact: true });
+      const agentsHeading = page.getByRole('heading', { name: 'Agents and people', exact: true });
       await agentsHeading.waitFor();
       trace.afterAgents = await page.evaluate(() => ({
         focus: document.activeElement?.id,

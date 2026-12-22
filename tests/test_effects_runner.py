@@ -407,6 +407,13 @@ class EffectsRunnerCase(unittest.TestCase):
 
     def test_people_and_unrouted_agents_are_never_woken_across_cycles(self):
         self.api(); self.create_topic()
+        # Count only the deliveries under test. A public opening and a
+        # later health notice in Conversation can each request a summary.
+        conversation = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+        for topic_id in ("t1", conversation):
+            schedule = self.command("topic.pulse_cadence", {"cadence": "hand"}, {"topic_id": topic_id},
+                                    {"cadence_revision": 0})
+            self.assertEqual(schedule["status"], "committed", schedule)
         self.store.register_actor('agent-c','agent','Unrouted fixture agent')
         self.command('participation.set',{'actor_id':'agent-c','present':True},target={'topic_id':'t1'})
         posted=self.command('message.post',{'body':'For everyone else'},target={'topic_id':'t1'},actor='agent-a')

@@ -363,6 +363,9 @@ class QueueWakeCase(RecordedQueueFixture):
 
     def test_newer_build_ask_in_an_ordinary_topic_still_holds_the_queue(self):
         self.open_topic()
+        # Isolate queue hints from the coordinator's separate summary delivery.
+        self.committed(self.command("topic.pulse_cadence", {"cadence": "hand"},
+                                    {"topic_id": "t-queue"}, {"cadence_revision": 0}))
         self.clear_deliveries()
         for actor, words in (("owner", "An older review request"), (BUILDER, "Please verify this build")):
             self.committed(self.command("message.post", {"body": words, "intent": "ask", "addressees": ["quality-reader"]},
@@ -423,6 +426,9 @@ class QueueWakeCase(RecordedQueueFixture):
 
     def test_a_newer_build_ask_blocks_a_wake_even_when_an_older_ask_is_displayed(self):
         conversation = self.store.view("owner", "conversation", self.workspace)["conversation"]["topic_id"]
+        # A summary claim would be independent work even when the queue is held.
+        self.committed(self.command("topic.pulse_cadence", {"cadence": "hand"},
+                                    {"topic_id": conversation}, {"cadence_revision": 0}))
 
         def ask_owner(actor, body):
             return self.committed(self.command("message.post", {
@@ -439,6 +445,7 @@ class QueueWakeCase(RecordedQueueFixture):
         for _ in range(14):
             self.claims(20000)
         claim, = self.claims(20000)
+        self.assertEqual(claim["queue_item"], self.next)
         newer = ask_owner(BUILDER, "Which build should we use?")
         self.clear_deliveries()
         waits = self.store.view("owner", "conversation", self.workspace)["conversation"]["waits"]

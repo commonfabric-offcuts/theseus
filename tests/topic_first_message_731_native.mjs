@@ -29,13 +29,18 @@ async function check(phone) {
     const press = control => phone ? control.tap() : control.click();
     const ready = () => page.locator('body[data-ready=true]').waitFor();
     const agents = page.locator('.topic-agent-roster');
-    const picker = agents.getByRole('heading', { name: 'Pick who works here' });
+    const picker = agents.getByRole('heading', { name: 'Agents and people' });
     const feed = agents.getByRole('button', { name: 'Go to the feed ›' });
     const prompt = agents.locator('button.topic-first-message');
     const sheet = page.locator('#new-message-sheet');
     const composer = sheet.locator('#inline-composer');
     const openSheet = page.locator('#new-message-sheet[open]');
     const field = sheet.locator('#inline-writing-body');
+    const openFeedPencil = async () => {
+      const button = page.locator('#new-message');
+      if (phone && !await button.isVisible()) await press(page.locator('#things-open'));
+      await press(button);
+    };
     const close = sheet.locator('#new-message-close');
     const who = sheet.locator('#inline-who-chip');
     const intent = value => sheet.locator(`#inline-intent-row [data-intent=${value}]`);
@@ -61,7 +66,7 @@ async function check(phone) {
       return new URL(page.url()).searchParams.get('topic');
     };
     const topicId = await startTopic(title);
-    await agents.getByText("Agents you add here get this topic's messages.", { exact: true }).waitFor();
+    await agents.getByText("· 1 here · they get this topic's messages", { exact: true }).waitFor();
     await feed.waitFor();
     assert.equal(await prompt.isVisible(), false);
     await press(agents.getByRole('button', { name: 'Add Builder', exact: true }));
@@ -71,7 +76,7 @@ async function check(phone) {
     await openSheet.waitFor({ state: 'detached' });
     // The empty opening keeps no recipient choice in the regular pencil.
     await press(feed);
-    await press(page.locator('#new-message'));
+    await openFeedPencil();
     await who.filter({ hasText: /^Everyone here$/ }).waitFor();
     await press(who);
     if (phone) assert.equal(await sheet.locator('#inline-recipient-named .chip').count(), 0);
@@ -85,10 +90,11 @@ async function check(phone) {
     await prompt.waitFor();
     assert.equal(await agents.locator('textarea, .first-message-to, #inline-send').count(), 0);
     const hint = prompt.locator('.first-message-hint');
-    assert.equal(await hint.textContent(), `Starts a dossier in “${title}” · their replies land there`);
-    assert.equal(await hint.getAttribute('title'), title);
-    assert.ok(await hint.evaluate(node => node.scrollWidth <= node.clientWidth));
-    assert.ok((await prompt.boundingBox()).height >= 44);
+    await hint.filter({ hasText: /^to Builder, Relay ·/ }).waitFor();
+    assert.equal(await hint.textContent(), `to Builder, Relay · starts a dossier in “${title}” · their replies land there`);
+    assert.equal(await hint.getAttribute('title'), await hint.textContent());
+    assert.equal(await hint.evaluate(node => getComputedStyle(node).textOverflow), 'ellipsis');
+    assert.ok((await prompt.boundingBox()).height >= (phone ? 44 : 32));
 
     // Capture the pencil’s editor before opening from Agents. Both entry
     // points must share that editor, dialog and saved draft.
@@ -200,7 +206,8 @@ async function check(phone) {
     await page.screenshot({ path: join(output, label + '-landed.png') });
 
     await press(page.locator('#topic-team-link'));
-    await agents.getByRole('heading', { name: 'In this topic · 2' }).waitFor();
+    await press(agents.locator('.topic-roster-toggle[aria-expanded=false]'));
+    await agents.getByRole('heading', { name: 'In this topic · 3' }).waitFor();
     assert.equal(await prompt.isVisible(), false);
 
     // Exercise a draft from the previous Agents field across a page
@@ -222,7 +229,7 @@ async function check(phone) {
       report.draftRelease = await fixture.control({ method: 'publish-web-build' });
     } else {
       await press(feed);
-      await press(page.locator('#new-message'));
+      await openFeedPencil();
       await field.fill(prior);
       await press(who);
       if (phone) await press(sheet.locator('#inline-recipient-open'));

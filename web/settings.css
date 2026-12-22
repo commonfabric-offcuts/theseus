@@ -1,0 +1,217 @@
+/* Keep the Health warning visible even with Settings closed. */
+#settings-open.red::after {
+  position:absolute;left:calc(50% + 9px);top:calc(50% - 16px);
+  box-shadow:0 0 0 2px var(--paper);
+}
+#settings-open.red::after, #settings-dialog .health-link.red::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--alert);
+}
+#settings-dialog .health-link.red::after { margin-left: auto; }
+
+#settings-dialog {
+  --settings-side: color-mix(in srgb, var(--paper), var(--ink) 3%);
+  --settings-card: var(--panel);
+  width: min(820px, 100vw - 2rem);
+  height: min(600px, 100dvh - 2rem);
+  max-height: none;
+  max-width: none;
+  border-radius: .75rem;
+  background: var(--paper);
+  line-height: 1.4;
+  font-size: .84rem;
+  overflow-wrap: anywhere;
+}
+:root[data-look=black] #settings-dialog { --settings-card: #0b0b0b; }
+#settings-dialog::backdrop { background: rgb(0 0 0 / .67); backdrop-filter: blur(1px); }
+#settings-dialog[open] { display: grid; grid-template-columns: 214px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+#settings-dialog [hidden] { display: none; }
+#settings-dialog :where(.settings-sidebar, .settings-pane > .settings-heading, .prefs-group) :is(button, a) {
+  padding: 0;
+  min-height: 1.75rem;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  white-space: normal;
+  font: inherit;
+  text-decoration: none;
+}
+#settings-dialog :where(.settings-sidebar, .settings-pane > .settings-heading, .prefs-group) :is(button,a):hover { background: var(--soft); color: var(--ink); }
+#settings-dialog :focus-visible { outline-offset: -2px; }
+.settings-sidebar, .settings-pane { display: flex; flex-direction: column; min-height: 0; }
+.settings-sidebar { background: var(--settings-side); border-right: 1px solid var(--line); overflow-y: auto; }
+.settings-sidebar .settings-heading, .settings-back { display: none; }
+.settings-search { position: relative; margin: .75rem .65rem .4rem; }
+.settings-search input {
+  width: 100%;
+  background: var(--settings-card);
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  padding: .32rem .5rem .32rem 1.65rem;
+  min-height: 1.9rem;
+}
+.settings-search span {
+  position: absolute;
+  left: .65rem;
+  top: 50%;
+  width: .55rem;
+  height: .55rem;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted);
+  transform: translateY(-65%);
+  pointer-events: none;
+}
+.settings-search span::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 85%;
+  height: .3rem;
+  border-right: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+}
+.settings-sidebar nav { padding: 0 .4rem .8rem; }
+#settings-dialog :is(nav, .settings-results) h3 { margin: .8rem .5rem .25rem; font-size: .66rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+#settings-dialog nav :is(button, a) {
+  display: flex;
+  width: 100%;
+  gap: .65rem;
+  align-items: center;
+  padding: .35rem .55rem;
+  border-radius: .38rem;
+  min-height: 1.9rem;
+}
+#settings-dialog [aria-current] { font-weight: 650; background: var(--soft); }
+#settings-dialog .health-link::before { content: "♡"; }
+#settings-dialog .health-link .rail-hotkeycap { order: 1; color: var(--muted); font-size: .72rem; }
+#settings-dialog .health-link.red { color: var(--ink); }
+.settings-sidebar nav button span, #settings-people span, #settings-dialog .health-link::before {
+  color: var(--muted);
+  width: 1rem;
+  text-align: center;
+  flex: none;
+}
+.prefs-footer { margin-top: auto; padding: .65rem .8rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .73rem; }
+#settings-dialog .prefs-footer button { display: block; min-height: 1.3rem; color: var(--ink); text-decoration: underline; text-underline-offset: .15em; }
+.settings-heading { display: flex; align-items: center; gap: .75rem; padding: .55rem 1rem; border-bottom: 1px solid var(--line); }
+.settings-heading h2 { font-size: .98rem; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; outline: none; }
+#settings-dialog .settings-close { min-width: 2rem; text-align: center; margin-left: auto; font-size: 1.4rem; line-height: 1.4; color: var(--muted); }
+.settings-pane, .settings-page { min-width: 0; }
+.settings-scroll { padding: .85rem 1rem; overflow-y: auto; }
+.settings-scroll, .settings-sidebar { overscroll-behavior: contain; }
+.settings-page .health-top { margin: .45rem 0 1rem; }
+.settings-page .health-top p { margin: 0; }
+.settings-page .health-line { width: 100%; padding-inline: .55rem; }
+.settings-page .health-heading { margin: 1rem 0 .35rem; }
+.settings-page .health-line + .health-line { box-shadow: inset 0 1px var(--line); }
+.settings-page .health-ways { align-items: center; }
+.settings-page .team-summary { margin-top: .65rem; color: var(--muted); }
+.settings-page .team-card { background: var(--settings-card); }
+.settings-page .people-passkeys { scroll-margin: .75rem; }
+.settings-page .settings-match { outline: 2px solid var(--highlight); outline-offset: -2px; }
+.prefs-group { background: var(--settings-card); border: 1px solid var(--line); border-radius: .6rem; overflow: hidden; }
+#settings-dialog .pref-row, #settings-dialog .settings-results button {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .2rem .65rem;
+  align-items: center;
+  padding: .6rem .75rem;
+  width: 100%;
+  border-radius: 0;
+}
+#settings-dialog .prefs-group > * + * { border-top: 1px solid var(--line); }
+#settings-dialog .pref-row:not(:has([role=group]:not([hidden]), .notification-choice)) { display: none; }
+.pref-row strong { margin-right: auto; }
+.pref-row > [id], .settings-results button span { flex-basis: 100%; order: 1; color: var(--muted); font-size: .78rem; }
+.settings-match { background: var(--highlight-soft, var(--soft)); box-shadow: inset 3px 0 var(--highlight); }
+#settings-dialog .pref-row [role=group]:not([hidden]) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  padding: 0;
+  margin: 0;
+  max-width: 100%;
+}
+#settings-dialog .pref-row button { padding: .25rem .65rem; min-height: 1.6rem; font-size: .78rem; color: var(--muted); border-radius: 0; }
+#settings-dialog .pref-row button + button { border-left: 1px solid var(--line); }
+#settings-dialog .pref-row button[aria-pressed=true] { background: var(--soft); color: var(--ink); font-weight: 650; box-shadow: inset 0 0 0 1px; }
+#settings-dialog [data-switch=lightColour]:not([hidden]) { margin-left: auto; }
+#settings-dialog .pref-row :is([data-switch=highlight], [data-switch=bench]):not([hidden]) { border: none; }
+#settings-dialog .pref-row button:is(.look-swatch,.highlight-swatch) {
+  display: grid;
+  place-items: center;
+  width: 1.65rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#settings-dialog .look-swatch::before, #settings-dialog .highlight-swatch::before {
+  content: "";
+  width: 1.2rem;
+  height: 1.2rem;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px color-mix(in srgb,var(--ink),transparent 78%);
+}
+#settings-dialog .look-swatch::before { background: var(--swatch); }
+#settings-dialog .look-swatch[aria-pressed=true]::before { outline: 2px solid var(--ink); outline-offset: 2px; }
+#settings-dialog #notify { background: var(--ink); color: var(--paper); border-radius: .4rem; margin-left: .75rem; }
+
+@media (pointer: coarse), (max-width: 760px) {
+  #settings-dialog :where(.settings-sidebar, .settings-pane > .settings-heading, .prefs-group) :is(button,a), #settings-dialog nav :is(button,a),
+  #settings-dialog .settings-page :is(button, a), #settings-dialog .pref-row button, #settings-dialog .prefs-footer button { min-height: 44px; min-width: 44px; }
+  #settings-dialog .pref-row button:is(.look-swatch,.highlight-swatch) { width: 44px; }
+  #settings-dialog :is(.look-swatch, .highlight-swatch)::before { width: 1.8rem; height: 1.8rem; }
+}
+@media (max-width: 760px) {
+  #settings-dialog {
+    width: 100vw;
+    height: 100dvh;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    border: 0;
+    border-radius: 0;
+    font-size: .94rem;
+  }
+  #settings-dialog[open] { display: flex; flex-direction: column; }
+  .settings-sidebar { flex: 1; border: 0; }
+  .settings-sidebar .settings-heading { display: flex; border: 0; padding: .65rem .8rem 0; }
+  .settings-sidebar h2 { font-size: 1.28rem; }
+  .settings-search input { min-height: 2.5rem; font-size: 1rem; }
+  #settings-dialog nav :is(button,a) { border-radius: 0; border-bottom: 1px solid var(--line); padding-right: 1.9rem; position: relative; }
+  /* Health keeps its own ::after for the alert alongside the chevron. */
+  #settings-dialog nav :is(button, #settings-people, .health-name)::after { content: "›"; position: absolute; right: .55rem; color: var(--muted); }
+  #settings-dialog nav .health-link.red::after { position: absolute; right: 1.9rem; }
+  #settings-dialog nav .health-link.red { padding-right: 2.7rem; }
+  #settings-dialog nav .health-link.red .rail-hotkeycap { margin-left: auto; }
+  #settings-dialog nav [aria-current] { font-weight: inherit; background: transparent; }
+  .settings-pane { flex: 1; }
+  #settings-dialog:not([data-drilled], [data-searching]) .settings-pane,
+  #settings-dialog[data-drilled] .settings-sidebar,
+  #settings-dialog[data-searching] :is(nav, .prefs-footer, .settings-pane .settings-heading) { display: none; }
+  #settings-dialog[data-searching] .settings-sidebar { flex: none; }
+  .settings-back { display: block; flex: none; }
+  #settings-dialog .pref-row { flex-direction: column; align-items: flex-start; gap: .3rem; font-size: .88rem; }
+  #settings-dialog [data-switch=lightColour]:not([hidden]) { margin-left: 0; }
+  .pref-row > [id] { flex-basis: auto; }
+}
+
+#keyboard-shortcuts dl {
+  display:grid;grid-template-columns:minmax(0, 34%) minmax(0,1fr);
+  gap:.45rem 1.1rem;margin:0;padding:.7rem .9rem;font-size:.86rem;line-height:1.45
+}
+#keyboard-shortcuts dt { font:600 .8rem/1.6 ui-monospace,Menlo,monospace;color:var(--ink) }
+#keyboard-shortcuts dd { margin:0;color:var(--muted) }
+#keyboard-shortcuts h3 {
+  margin:0;padding:.7rem .9rem .1rem;font-size:.7rem;font-weight:700;
+  letter-spacing:.12em;text-transform:uppercase;color:var(--muted)
+}
+#keyboard-shortcuts .rail-hotkey-guide { margin:0;padding:.7rem .9rem;color:var(--muted) }
+.interaction-guide .guide-shortcuts {
+  padding:0;min-height:2.75rem;border:0;background:transparent;text-decoration:underline;font-size:.9rem
+}

@@ -1,7 +1,7 @@
 import { wikiFactParts } from './wiki-fact-words.mjs';
 import { attemptOf } from './api.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
-import { routeHref } from './topic-navigation.mjs';
+import { followPlainLink, routeHref } from './topic-navigation.mjs';
 import { readPlacedProposals } from './wiki-inline-offers.mjs';
 import { newPageCount, newPageSuffix } from './wiki-proposal-count.mjs';
 import { WikiSuggestions } from './wiki-suggestions.mjs';
@@ -367,6 +367,7 @@ export class WikiProposed {
     if (notebookHref) {
       const source = this.node('a', 'knowledge-link', 'from this page ↗');
       source.href = notebookHref;
+      source.onclick = event => followPlainLink(event, () => this.openSource(fact.source, source));
       evidence.append(source);
     } else if (fact.source?.kind === 'message') {
       if (fact.topic_id === this.topicId) {

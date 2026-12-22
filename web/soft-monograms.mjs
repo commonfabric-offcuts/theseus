@@ -31,10 +31,11 @@ export function monograms(items) {
   return result;
 }
 
-function reveal(port, row) {
+function reveal(port, row, limit = Infinity) {
   const box = port.getBoundingClientRect(), target = row.getBoundingClientRect();
+  const bottom = Math.min(box.bottom, limit);
   if (target.top < box.top) port.scrollTop += target.top - box.top;
-  else if (target.bottom > box.bottom) port.scrollTop += target.bottom - box.bottom;
+  else if (target.bottom > bottom) port.scrollTop += target.bottom - bottom;
 }
 
 export class SoftMonograms {
@@ -55,6 +56,18 @@ export class SoftMonograms {
     this.strip.className = 'ol-strip';
     this.strip.setAttribute('role', 'group');
     this.strip.setAttribute('aria-label', 'Show outcomes');
+    // This final button has no outcome ID, selection state or saved position.
+    const plus = this.plus = doc.createElement('button');
+    plus.type = 'button';
+    plus.className = 'ol-tile ol-plus';
+    plus.title = 'New outcome';
+    plus.setAttribute('aria-label', plus.title);
+    plus.setAttribute('aria-expanded', String(Boolean(outline.outcomeNameLine?.root.isConnected)));
+    const face = doc.createElement('span');
+    face.textContent = '+';
+    plus.append(face);
+    plus.onfocus = () => { if (this.strip.clientHeight) this.showTile(plus); };
+    plus.onclick = () => outline.newOutcome.click();
     this.tip = doc.createElement('div');
     this.tip.className = 'ol-strip-tip';
     this.tip.hidden = true;
@@ -62,19 +75,31 @@ export class SoftMonograms {
     list.before(this.strip);
     host.append(this.tip);
     this.strip.onkeydown = event => {
-      if (event.key === 'Escape') this.hideTip();
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
           !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
       event.preventDefault();
       event.stopPropagation();
       const next = event.key === 'ArrowDown' ? event.target.nextElementSibling : event.target.previousElementSibling;
       if (next) {
-        if (this.strip.clientHeight) reveal(this.strip, next);
+        if (this.strip.clientHeight) this.showTile(next);
+        // Before the row sticks, the strip may extend below the drawer.
+        if (outline.forYou && this.rail.classList.contains('open')) next.scrollIntoView({ block: 'nearest' });
         next.focus({ preventScroll: true });
       }
     };
+    // Focus can be in the main pane while the pointer is over the strip.
+    this.escape = event => {
+      if (event.key !== 'Escape') return;
+      if (this.drag?.moving) { event.preventDefault(); event.stopPropagation(); }
+      this.cancelGestures();
+    };
+    doc.addEventListener?.('keydown', this.escape, true);
     this.reposition = () => { if (this.tipped) this.showTip(this.tipped); };
-    this.strip.onscroll = this.reposition;
+    this.scrolled = () => {
+      if (this.tipped && this.tipped === doc.activeElement) this.reposition();
+      else this.hideTip();
+    };
+    this.strip.onscroll = this.scrolled;
     this.fade = ({ target }) => {
       if (this.open.size > 1 || !target.classList?.contains('ol-topics') || !target.clientHeight) return;
       target.toggleAttribute('data-scrolled', target.scrollTop > 0);
@@ -83,10 +108,18 @@ export class SoftMonograms {
       if (target === outline.outcomes.get(this.id)?.topics) this.scrolls.set(this.id, target.scrollTop);
     };
     list.addEventListener('scroll', this.fade, true);
-    this.rail.addEventListener('scroll', this.reposition);
+    this.rail.addEventListener('scroll', this.scrolled);
     // The brand and notices are replaced during in-place moves. Reconnect
     // to the current top block each time the shell hands over a new page.
-    this.sizes = new doc.defaultView.ResizeObserver(() => this.fit());
+    // Fitting the strip also resizes its observed sibling list. Wait until
+    // the next frame so the title line and list finish the same delivery.
+    const win = doc.defaultView;
+    this.sizes = new win.ResizeObserver(() => {
+      this.fitFrame ??= win.requestAnimationFrame(() => {
+        this.fitFrame = null;
+        this.fit();
+      });
+    });
     this.arrive();
     // A reload keeps the exact choice, even if the reader is looking
     // at a different tree from the topic in the main pane.
@@ -95,22 +128,25 @@ export class SoftMonograms {
   arrive() {
     const { here, host, list } = this.outline;
     this.destination = here;
-    this.cancelHold();
-    this.hideTip();
+    this.cancelGestures();
     this.sizes.disconnect();
     this.sizes.observe(this.rail);
     for (const child of [...this.rail.children, ...host.children]) {
       if (child === this.strip) break;
       if (child !== host) this.sizes.observe(child);
     }
+    // The title line is inserted above the strip only while it is open.
+    if (this.outline.outcomeNameLine) this.sizes.observe(this.outline.outcomeNameLine.root);
     this.sizes.observe(list);
     this.revealTile = true;
   }
   dispose() {
-    this.cancelHold();
+    this.cancelGestures();
+    this.outline.doc.removeEventListener?.('keydown', this.escape, true);
     this.outline.list.removeAttribute('data-stacked');
     this.sizes.disconnect();
-    this.rail.removeEventListener('scroll', this.reposition);
+    if (this.fitFrame != null) this.outline.doc.defaultView.cancelAnimationFrame(this.fitFrame);
+    this.rail.removeEventListener('scroll', this.scrolled);
     this.outline.list.removeEventListener('scroll', this.fade, true);
     for (const { topics } of this.outline.outcomes.values()) topics.removeAttribute('data-scrolled');
     this.strip.remove();
@@ -128,13 +164,25 @@ export class SoftMonograms {
     this.restore();
     this.reposition();
   }
+  showTile(tile) {
+    // Before For you sticks, part of the scrollport can be behind the footer.
+    const foot = this.outline.forYou && this.rail.classList.contains('open') && this.rail.querySelector('.rail-foot');
+    if (!foot) return reveal(this.strip, tile);
+    const limit = foot.getBoundingClientRect().top;
+    reveal(this.strip, tile, limit);
+    // The strip can reach its end, or fit without scrolling at all.
+    // Leave the topic in place unless the drawer still needs to move.
+    const overlap = Math.round(tile.getBoundingClientRect().bottom - limit);
+    if (overlap > 0) this.rail.scrollTop += overlap;
+  }
   restore() {
     if (!this.restoreTree && !this.revealTile) return;
     const tile = this.tiles.get(this.id), outcome = this.outline.outcomes.get(this.id);
     const stacked = this.open.size > 1, port = stacked ? this.outline.list : outcome?.topics;
     if (!tile || !port?.clientHeight) return;
     if (this.revealTile) {
-      reveal(this.strip, tile);
+      // Closing the title line grows the strip. Keep keyboard focus in sight.
+      this.showTile(this.outline.doc.activeElement === this.plus ? this.plus : tile);
       this.revealTile = false;
     }
     if (!this.restoreTree) return;
@@ -176,11 +224,17 @@ export class SoftMonograms {
       this.revealTile = this.restoreTree = true;
     }
     this.open = next;
-    // Let the ordinary empty state take the whole width. The group keeps
-    // its anchor, per-tree scrolls and selection until New has rows again.
-    this.strip.hidden = !next.size;
-    this.outline.host.toggleAttribute('data-single', next.size > 0);
+    // Keep New outcome available even when a filter hides every initial.
+    this.outline.host.toggleAttribute('data-single', true);
     this.outline.list.toggleAttribute('data-stacked', next.size > 1);
+  }
+  rememberSelection() {
+    // The saved set can include outcomes hidden by the current filter.
+    const { id, anchor, destination } = this, chosen = new Set(this.chosen);
+    return () => {
+      Object.assign(this, { id, anchor, destination, chosen });
+      this.save();
+    };
   }
   select(id, mode) {
     if (!this.order.includes(id)) return false;
@@ -209,6 +263,82 @@ export class SoftMonograms {
     if (this.holdButton) this.holdButton.onpointermove = null;
     this.holdButton = null;
   }
+  cancelGestures() {
+    this.pressed = null;
+    this.cancelHold();
+    this.hideTip();
+    this.endDrag();
+  }
+  movable() {
+    return this.order.filter(id => !this.outline.outcomes.get(id)?.item?.provisional);
+  }
+  // Capture a plain desktop press so a fast drag can cross gaps or leave
+  // the strip. Touch keeps its native scroll and long-press selection.
+  startDrag(button, id, event) {
+    if (event.button !== 0 || !event.isPrimary || event.altKey || event.shiftKey || event.metaKey || event.ctrlKey) return;
+    const group = this.movable();
+    if (group.length < 2 || !group.includes(id) || !this.outline.handles) return;
+    button.setPointerCapture(event.pointerId);
+    this.drag = { button, id, group, handles: this.outline.handles, pointer: event.pointerId,
+      x: event.clientX, y: event.clientY };
+    button.onpointermove = move => {
+      const drag = this.drag;
+      if (!drag || drag.pointer !== move.pointerId) return;
+      if (!drag.moving) {
+        if (Math.hypot(move.clientX - drag.x, move.clientY - drag.y) < 5) return;
+        drag.moving = true;
+        this.hideTip();
+        button.setAttribute('data-dragging', '');
+        this.suppress = button;
+      }
+      this.indicate(move);
+    };
+  }
+  indicate({ clientX, clientY }) {
+    const drag = this.drag, box = this.strip.getBoundingClientRect();
+    clearTimeout(drag.scroll);
+    drag.mark?.removeAttribute('data-drop');
+    drag.mark = null;
+    if (clientX < box.left || clientX > box.right || clientY < box.top || clientY > box.bottom) return;
+    // Allow a pointer held at the edge to reach tiles beyond the viewport.
+    const step = clientY < box.top + 16 ? -8 : clientY > box.bottom - 16 ? 8 : 0;
+    if (step && (step < 0 ? this.strip.scrollTop > 0 :
+        this.strip.scrollTop + this.strip.clientHeight < this.strip.scrollHeight - 1)) {
+      drag.scroll = setTimeout(() => {
+        this.strip.scrollTop += step;
+        this.indicate({ clientX, clientY });
+      }, 24);
+    }
+    // Choose the nearest tile, including the whitespace between tiles.
+    let distance = Infinity;
+    for (const id of drag.group) {
+      const tile = this.tiles.get(id), rect = tile.getBoundingClientRect();
+      const offset = clientY - (rect.top + rect.bottom) / 2;
+      if (Math.abs(offset) >= distance) break;
+      distance = Math.abs(offset);
+      drag.anchor = id;
+      drag.mark = id === drag.id ? null : tile;
+      // A drop directly on the center swaps adjacent tiles either way.
+      drag.before = Math.abs(offset) < 1 ? clientY < drag.y : offset < 0;
+    }
+    // The facing edges of both neighbours point back to the source slot.
+    const from = drag.group.indexOf(drag.id);
+    if (drag.anchor === drag.group[from + (drag.before ? 1 : -1)]) drag.mark = null;
+    if (drag.mark) drag.mark.setAttribute('data-drop', drag.before ? 'before' : 'after');
+  }
+  endDrag(event) {
+    const drag = this.drag;
+    if (!drag || event && event.pointerId !== drag.pointer) return;
+    if (event && drag.moving) this.indicate(event);
+    clearTimeout(drag.scroll);
+    this.drag = null;
+    drag.button.onpointermove = null;
+    drag.button.removeAttribute('data-dragging');
+    drag.mark?.removeAttribute('data-drop');
+    if (drag.button.hasPointerCapture(drag.pointer)) drag.button.releasePointerCapture(drag.pointer);
+    if (event && drag.mark && this.outline.handles === drag.handles)
+      void this.outline.reorderDrop(null, drag.group, [drag.id], drag.anchor, drag.before);
+  }
   bind(button, id) {
     const { doc, outcomes } = this.outline;
     const press = mode => {
@@ -216,11 +346,24 @@ export class SoftMonograms {
       if (doc.activeElement !== button) button.focus({ preventScroll: true });
       this.outline.pressMonogram(id, mode);
     };
-    let held = false;
+    let release;
+    const clearPress = () => {
+      clearTimeout(release);
+      if (this.suppress === button) this.suppress = null;
+    };
+    const released = () => {
+      // Allow the delayed touch click, but don't consume an unrelated
+      // assistive activation if the browser never sends one.
+      clearTimeout(release);
+      if (this.suppress === button) release = setTimeout(clearPress, 400);
+    };
     button.onpointerdown = event => {
-      held = false;
-      this.cancelHold();
-      if (event.pointerType !== 'touch' || !event.isPrimary) return;
+      clearPress();
+      this.cancelGestures();
+      this.suppress = null;
+      if (event.isPrimary && (event.pointerType === 'touch' || event.button === 0)) this.pressed = button;
+      if (event.pointerType !== 'touch') return this.startDrag(button, id, event);
+      if (!event.isPrimary) return;
       const { clientX, clientY } = event;
       this.holdButton = button;
       button.onpointermove = move => {
@@ -228,33 +371,65 @@ export class SoftMonograms {
       };
       this.hold = setTimeout(() => {
         this.cancelHold();
-        held = true;
+        this.suppress = button;
         press('toggle');
         this.hideTip();
       }, 500);
     };
-    button.onpointerup = button.onpointercancel = () => this.cancelHold();
-    button.oncontextmenu = event => { if (held || this.hold) event.preventDefault(); };
+    button.onpointerup = event => {
+      this.pressed = null;
+      this.cancelHold();
+      this.endDrag(event);
+      released();
+    };
+    button.onpointercancel = button.onlostpointercapture = () => {
+      this.cancelGestures();
+      released();
+    };
+    button.oncontextmenu = event => {
+      if (this.pressed === button) this.pressed = null;
+      if (this.suppress === button || this.hold) event.preventDefault();
+    };
     button.onclick = event => {
-      if (held && event?.detail) { held = false; return; }
+      this.hideTip();
+      // Compatibility clicks after a hold or drag can have zero detail.
+      if (this.suppress === button) { clearPress(); return; }
+      if (event?.altKey) return;
       press(event?.metaKey ? 'toggle' : event?.shiftKey ? 'range' : 'only');
-      if (event?.detail && !doc.defaultView.matchMedia('(hover: hover)').matches) this.hideTip();
+      if (event?.detail) this.hideTip();
     };
     button.onkeydown = event => {
+      if (event.key === 'Enter' || event.key === ' ') clearPress();
       if (event.altKey || event.ctrlKey || event.shiftKey ||
           !(event.key === ' ' || event.metaKey && event.key === 'Enter')) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) press('toggle');
     };
-    button.onmouseenter = () => {
-      if (doc.defaultView.matchMedia('(hover: hover)').matches) this.showTip(button);
+    button.onkeyup = event => {
+      // A button can still be active just after a touch. Space already
+      // toggled on keydown, so don't let its release also click the tile.
+      if (event.key === ' ' && !event.altKey && !event.ctrlKey && !event.shiftKey) event.preventDefault();
     };
-    button.onfocus = () => this.showTip(button);
-    button.onmouseleave = button.onblur = () => { if (this.tipped === button) this.hideTip(); };
+    button.onmouseenter = event => {
+      if (event?.buttons || this.drag || !doc.defaultView.matchMedia('(hover: hover)').matches) return;
+      this.hideTip();
+      this.hovered = button;
+      this.timer = setTimeout(() => {
+        if (this.hovered === button && this.tiles.get(id) === button && this.outline.handles) this.showTip(button);
+      }, 1500);
+    };
+    button.onfocus = () => { if (this.pressed !== button && !this.drag) this.showTip(button); };
+    button.onmouseleave = button.onblur = () => {
+      // An uncaptured press can finish elsewhere, without a local pointerup.
+      if (this.pressed === button) this.pressed = null;
+      if (this.tipped === button || this.hovered === button) this.hideTip();
+    };
   }
   paint(items) {
     const { doc, outcomes } = this.outline;
+    if (this.drag && (this.drag.handles !== this.outline.handles ||
+        JSON.stringify(this.drag.group) !== JSON.stringify(this.movable()))) this.endDrag();
     const names = JSON.stringify(items.map(({ id, title }) => [id, title]));
     if (names !== this.names) {
       this.labels = monograms(items);
@@ -269,6 +444,7 @@ export class SoftMonograms {
         button = doc.createElement('button');
         button.type = 'button';
         button.className = 'ol-tile';
+        button.dataset.workspaceId = id;
         button.setAttribute('aria-controls', outcome.topics.id);
         const face = doc.createElement('span');
         face.setAttribute('aria-hidden', 'true');
@@ -288,16 +464,19 @@ export class SoftMonograms {
       return button;
     });
     for (const [id, button] of this.tiles) if (!labels.has(id)) {
-      if (this.tipped === button) this.hideTip();
+      if (this.tipped === button || this.hovered === button) this.hideTip();
       if (this.holdButton === button) this.cancelHold();
       this.tiles.delete(id);
     }
+    buttons.push(this.plus);
     arrange(this.strip, buttons, doc.activeElement);
   }
   counts(item, fresh, waiting) {
     const button = this.tiles.get(item.id);
     if (!button) return;
-    const label = [item.title + (item.title_truncated ? '…' : ''), fresh && fresh + ' new',
+    const title = item.title + (item.title_truncated ? '…' : '');
+    button.dataset.tip = title;
+    const label = [title, fresh && fresh + ' new',
       waiting && waiting + ' waiting on you'].filter(Boolean).join(' · ');
     if (button.getAttribute('aria-label') !== label) {
       button.setAttribute('aria-label', label);
@@ -307,17 +486,20 @@ export class SoftMonograms {
     else delete button.dataset.dot;
   }
   hideTip() {
+    clearTimeout(this.timer);
+    this.hovered = null;
     this.tipped = null;
     this.tip.hidden = true;
   }
   showTip(button) {
+    this.hideTip();
     const { tip, strip } = this;
     const box = button.getBoundingClientRect(), column = strip.getBoundingClientRect();
     if (box.bottom <= Math.max(0, column.top) || box.top >= Math.min(column.bottom, this.rail.clientHeight))
       return this.hideTip();
     this.tipped = button;
     tip.hidden = false;
-    tip.textContent = button.getAttribute('aria-label');
+    tip.textContent = button.dataset.tip;
     tip.style.left = box.right + 10 + 'px';
     const center = box.top + (box.height - tip.offsetHeight) / 2;
     tip.style.top = Math.max(4, Math.min(center, this.rail.clientHeight - tip.offsetHeight - 4)) + 'px';

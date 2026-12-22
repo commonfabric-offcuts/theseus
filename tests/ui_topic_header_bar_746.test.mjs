@@ -56,7 +56,8 @@ test('the aggregate uses loaded cover source times, with dossier order as the fa
   assert.equal(oldestCoverWait(destinations, id => times.get(id)), 'first-dossier');
 });
 
-function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, clampInChips = false, finePointer = true } = {}) {
+function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, clampInChips = false,
+  finePointer = true, knowledge, knowledgeHref } = {}) {
   let resizeCallback = null;
   let pillClones = 0;
   let moreClones = 0;
@@ -246,7 +247,8 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
 
   const bar = new TopicHeaderBar({
     header, title, people, team, reader: 'tony',
-    feed: () => {}, agents: () => {}, refresh: () => {}, jump: target => jumps.push(target), done: () => {},
+    feed: () => {}, agents: () => {}, knowledge, knowledgeHref,
+    refresh: () => {}, jump: target => jumps.push(target), done: () => {},
     sourceTime: () => 100,
   });
   if (bar.tray) bar.tray.clientWidth = trayWidth;
@@ -308,6 +310,24 @@ test('initial topic open mounts fitting pills without scheduling rAF or cloning 
   assert.equal(h.frames.length, 0, 'unchanged ResizeObserver width is a no-op');
   assert.equal(h.mutations(), beforeSecondResize);
   h.bar.dispose();
+});
+
+test('the Knowledge tab keeps its overview link and handles plain clicks even while selected', () => {
+  const opened = [];
+  const knowledgeHref = '?topic=t1&view=knowledge';
+  const { bar } = makeHeaderHarness({ knowledge: opener => opened.push(opener), knowledgeHref });
+  const tab = bar.knowledgeTab;
+  for (const view of ['feed', 'agents', 'knowledge']) {
+    bar.select(view);
+    assert.equal(tab.href, knowledgeHref);
+    let prevented = false;
+    tab.onclick({ button: 0, preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+  }
+  tab.onclick({ button: 0, metaKey: true, preventDefault: () => assert.fail('Modified link was intercepted') });
+  tab.onclick({ button: 1, preventDefault: () => assert.fail('Middle click was intercepted') });
+  assert.deepEqual(opened, [tab, tab, tab]);
+  bar.dispose();
 });
 
 test('Knowledge puts its keeper and researcher first and Feed restores the existing order', () => {

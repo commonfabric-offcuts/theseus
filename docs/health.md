@@ -18,15 +18,14 @@ both safe causes, rather than claiming Health kept an unwritten fact.
 
 ## Where it is
 
-`?health`, from one quiet "Health" link, the last line of the rail's foot on
-every page: under who you are on which instance and the guide's "? Pointer,
-keys and taps", below the side rail's last section, at the end of the drawer
-on a phone, and at the end of the page on a page with no rail (item 628;
-docs/rails.md, "The rail's foot"). While anything is red the link says so:
-"Health · needs attention", in the alert colour, with no edge or box of its
-own, and a press on it there opens Health (`health_native.mjs`, "health lit at
-the foot of the side rail …", at 320, 375 and 390 and a laptop, light and
-dark, in Chrome's engine and Safari's). Agents read the same thing with
+Open **Settings → Health** on any page, or follow `?health` to open the
+same section over Outcomes. Closing Settings returns to the underlying
+page. The Settings button and Health entry share one alert light. The
+entry keeps its status in words for assistive technology. On a phone,
+**‹ Settings** returns to the section list. Search matches the standard
+Health row titles and titles from the last Health read, without requesting
+Health on each keystroke. Full Health reads follow changes only while
+the section is showing. Agents read the same thing with
 `aim-next health` (docs/agent-cli.md).
 
 An agent's line shows chips for its current recorded roles. The
@@ -137,8 +136,8 @@ shows is one pure function of what it has (`standing` in
 - During an update or reconnect on an open page, Health keeps its last
   text and colour. The page’s update toast owns the connection status.
   Health paints from its newest answer when the connection returns. The
-  update toast's What changed link opens Releases until a Live release
-  observation names the offered browser build and its dossier.
+  update toast says “Theseus is updated.” (“Updated.” on phones) and
+  offers Reload and Dismiss. It does not link to the Releases topic.
 - Outside that window, while the live feed is down it says "Health · couldn't check", in the alert
   colour, since something may be red that it cannot see. When the feed comes
   back, its first number is the floor: an answer from before it is not shown

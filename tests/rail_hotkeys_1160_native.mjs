@@ -2,9 +2,10 @@
 // real HTTP/Core and the actual IndexedDB-backed writing/departure path.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdir,mkdtemp,writeFile,rm,access,readFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,writeFile,rm,access} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import net from 'node:net';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 import {fixtureControl} from './fixture_control.mjs';
 
 const evidence=process.argv[2];await mkdir(evidence,{recursive:true});
@@ -27,8 +28,7 @@ try {
   page=await context.newPage();page.setDefaultTimeout(9000);page.on('pageerror',error=>pageErrors.push(error.stack));
   await page.goto(origin+'/?topic=t1');await page.locator('body[data-ready=true]').waitFor();
   const sourceFiles=['rail-hotkeys.mjs','rails.mjs','outline-menus.mjs'];
-  const script=await page.evaluate(()=>[...document.scripts].find(script=>script.src.includes('/app.mjs')).src);
-  for(const file of sourceFiles){const actual=await(await page.request.get(new URL('./'+file,script).href)).body();const expected=await readFile('web/'+file);assert.equal(createHash('sha256').update(actual).digest('hex'),createHash('sha256').update(expected).digest('hex'),'served '+file);}
+  await verifyPencilBuild(page,pencilBuild(sourceFiles));
   const target=()=>page.locator('#outline a[data-topic-id=t1160]'),home=()=>page.locator('#outline a[data-topic-id=t1]');
   const assign=async(row,digit)=>{
     await row.scrollIntoViewIfNeeded();await row.click({button:'right'});
@@ -41,8 +41,16 @@ try {
   await page.keyboard.press('Alt+Digit2');await arrived('t1160');checks.push('native Option-Digit2 opens assigned topic');
   await page.keyboard.press('Alt+Digit1');await arrived('t1');
   await page.reload();await page.locator('body[data-ready=true]').waitFor();assert.equal(await target().locator('.rail-hotkeycap').innerText(),'2');checks.push('reload retains exact local assignment');
+  await page.locator('#settings-open').click();
   await assign(page.locator('#health-link'),'2');assert.equal(await target().locator('.rail-hotkeycap').count(),0);
-  await page.keyboard.press('Alt+Digit2');await page.waitForURL(url=>url.searchParams.has('health'));await page.locator('body[data-ready=true]').waitFor();
+  await page.locator('#settings-dialog input').focus();
+  await page.keyboard.press('Alt+Digit2');assert.ok(await page.locator('#settings-dialog').isVisible());
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Alt+Digit2');
+  await page.locator('#settings-dialog[open] #health-page .health-top').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('topic'),'t1');
+  await page.keyboard.press('Escape');
+  await page.locator('#settings-dialog').waitFor({state:'hidden'});
   await page.keyboard.press('Alt+Digit1');await arrived('t1');checks.push('reassignment across Health and topic; shortcut returns from Health');
   await assign(target(),'2');await assign(target(),null);assert.equal(await target().locator('.rail-hotkeycap').count(),0);
   const before=page.url();await page.keyboard.press('Alt+Digit2');assert.equal(page.url(),before);checks.push('clear removes cap and leaves unassigned Option key alone');

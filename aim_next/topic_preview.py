@@ -14,24 +14,87 @@ from .message_edit import mark, revision, withheld, words
 
 
 OPENING_CHARS = 180
+_OPENING_MARKER = re.compile(r"^\s*(?:#{1,6}\s+|[-+*]\s+|\d+[.)]\s+)")
+_TABLE_DASHES = re.compile(r":?-+:?")
+# Match the renderer's ECMAScript whitespace in cells, including pasted U+FEFF.
+TABLE_WHITESPACE = (" \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004"
+                    "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029"
+                    "\u202f\u205f\u3000\ufeff")
 
 
-def opening(text, *, limit=OPENING_CHARS):
+def table_cells(line):
+    """Use the page's outer and escaped pipe rules for a table row."""
+    text = line.strip(TABLE_WHITESPACE).removeprefix("|")
+    if text.endswith("|") and not text.endswith("\\|"):
+        text = text[:-1]
+    return [cell.replace("\\|", "|").strip(TABLE_WHITESPACE) for cell in re.split(r"(?<!\\)\|", text)]
+
+
+def table_delimiter(line):
+    return bool(line and "-" in line and all(_TABLE_DASHES.fullmatch(cell) for cell in table_cells(line)))
+
+
+def next_loose_table_row(lines, index, width):
+    """Read the next equal-width row of a dashless table, across at most one blank."""
+    index += 1
+    if index < len(lines) and not lines[index].strip(TABLE_WHITESPACE):
+        index += 1
+    if index >= len(lines):
+        return None
+    line = lines[index]
+    if "|" not in line or table_delimiter(line):
+        return None
+    cells = table_cells(line)
+    return (index, cells) if len(cells) == width else None
+
+
+def opening(text, *, limit=OPENING_CHARS, first_line=False):
     """Opening prose, without quoted passages, reply prefaces or Markdown marks."""
+    lines = text.splitlines()
     prose = []
-    for line in text.splitlines():
+    separator_index = -1
+    loose_row_index = -1
+    in_aligned_table = False
+    for index, line in enumerate(lines):
         line = line.strip()
         if line.startswith(">") or line.lower().startswith("reply without a quote:"):
+            in_aligned_table = False
             continue
+        if index == separator_index:
+            continue
+        if "|" in line:
+            if table_delimiter(line):
+                continue
+            cells = table_cells(line)
+            loose_row = index == loose_row_index
+            following = lines[index + 1] if not in_aligned_table and not loose_row and index + 1 < len(lines) else ""
+            # An alignment row identifies unframed table headers and their body.
+            if table_delimiter(following) and len(table_cells(following)) == len(cells):
+                separator_index = index + 1
+                in_aligned_table = True
+            if not in_aligned_table and len(cells) >= 3 and (loose_row or not _OPENING_MARKER.match(line)):
+                following_row = next_loose_table_row(lines, index, len(cells))
+                if following_row is not None:
+                    loose_row_index, _ = following_row
+                    loose_row = True
+            has_outer_bar = line.startswith("|") or (line.endswith("|") and not line.endswith("\\|"))
+            if in_aligned_table or loose_row or has_outer_bar:
+                line = " ".join(cells)
+        else:
+            in_aligned_table = False
         # A picture is not prose; a link's label is. Leave punctuation inside
         # words intact (underscores in names, for example).
         line = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", line)
         line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
-        line = re.sub(r"^\s*(?:#{1,6}\s+|[-+*]\s+|\d+[.)]\s+)", "", line)
+        line = _OPENING_MARKER.sub("", line)
         line = re.sub(r"[`*~]", "", line)
         line = re.sub(r"(?<!\w)_+|_+(?!\w)", "", line)
-        prose.append(line)
-    text = " ".join(" ".join(prose).split())
+        words_on_line = " ".join(line.split())
+        if words_on_line:
+            prose.append(words_on_line)
+            if first_line:
+                break
+    text = " ".join(prose)
     return text[:limit], len(text) > limit
 
 

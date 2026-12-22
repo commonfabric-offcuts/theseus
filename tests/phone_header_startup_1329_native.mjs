@@ -219,7 +219,7 @@ async function check(width, look) {
     await shot(path === '/' ? 'home' : 'health');
     await record(path);
     assert.equal(await drawer.isVisible(), false);
-    if (path === '/?health') await page.locator('#main > #outcomes-home').waitFor();
+    if (path === '/?health') await page.locator('#settings-dialog[open] #health-page .health-top').waitFor();
   }
   await context.close();
 }

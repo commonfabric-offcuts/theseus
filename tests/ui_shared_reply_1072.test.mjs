@@ -104,7 +104,7 @@ test('409 the send receipt binds the next draft without clearing or acknowledgin
   assert.equal(sender.editor.draft.generation, sent.receipt.result.next_draft.generation);
   const state = await f.state(topic);
   const reloaded = restoreEditor(sender.editor.context, { ...state.draft, reply_through: state.submissions.reply_through }, beforeReceipt);
-  assert.equal(reloaded.conflict.error.code, 'REVISION_CONFLICT');
+  assert.equal(reloaded.conflict, null, 'a pending send reconciles by receipt without asking about revisions');
   assert.ok(reloaded.acceptSend(sent.receipt));
   assert.equal(reloaded.conflict, null);
   assert.equal(reloaded.saveTicket('next-save').draft.body, 'New typing after Send');
@@ -159,12 +159,11 @@ for (const competing of [false, true]) test(`1402 a restored reply respects anot
     assert.equal((await other.registry.flush(other.editor)).status, 'committed');
   }
   const answer = await a.registry.flush(a.editor);
-  if (competing) assert.equal(answer.error.code, 'REVISION_CONFLICT');
-  else assert.equal(answer.status, 'committed');
+  assert.equal(answer.status, 'committed');
   assert.equal(a.editor.draft.body, original);
   assert.equal(a.registry.status(a.editor), "Didn't send. Send again.");
   const fresh = await f.tab('fresh');
-  assert.equal(fresh.editor.draft.body, competing ? 'Newer words from another tab' : original);
+  assert.equal(fresh.editor.draft.body, original, 'the later save wins even after a refusal');
   assert.equal(fresh.registry.doubt(fresh.editor, { localOnly: true }).count, 0);
   assert.equal(f.writes.filter(kind => kind === 'submission.resolve').length, 1);
 });
@@ -516,4 +515,183 @@ test('1072 input arriving during journal keep is persisted and never folded', as
   assert.equal(f.b.editor.draft.body, 'New B input while keeping the replacement');
   assert.equal((await f.b.journal.own(f.b.editor.key)).snapshot.draft.body, f.b.editor.draft.body);
   assert.equal(f.b.editor.dirty, true);
+});
+
+for (const composer of [false, true]) test('219 two writers follow the latest save without replacing typing, composer=' + composer, async t => {
+  const f = await fixture(t), ref = composer ? { kind: 'topic', id: 't1' } : f.source;
+  const a = composer ? await f.tab('left', ref) : f.a, b = composer ? await f.tab('right', ref) : f.b;
+  const refresh = tab => tab.registry.refreshSharedReply(ref.id, f.reader, () => true, composer);
+  a.editor.edit({ body: 'Depart at nine' });
+  b.editor.edit({ body: 'Depart at ten' });
+  assert.equal((await a.session.save()).status, 'committed');
+  await refresh(b);
+  assert.equal(b.editor.draft.body, 'Depart at ten');
+  assert.equal(b.editor.dirty, true);
+  assert.equal((await b.session.save()).status, 'committed');
+  assert.equal(b.editor.draft.id, a.editor.draft.id);
+  assert.equal((await refresh(a)).updated, true);
+  assert.equal(a.editor.draft.body, b.editor.draft.body);
+  assert.equal(a.editor.dirty, false);
+  assert.equal(a.editor.conflict, null);
+  assert.equal((await a.session.send()).status, 'confirmed');
+  await refresh(b);
+  assert.equal(b.editor.draft.body, '');
+  assert.equal(f.writes.filter(kind => kind === 'message.send').length, 1);
+});
+
+test('219 an offline edit survives a newer server revision and becomes the next save', async t => {
+  const f = await fixture(t);
+  f.b.editor.edit({ body: 'Typed on the train' });
+  const pending = f.b.session.snapshot();
+  f.a.editor.edit({ body: 'Changed at home' });
+  assert.equal((await f.a.session.save()).status, 'committed');
+  const remote = (await f.state()).draft;
+  const editor = restoreEditor(f.b.editor.context, remote, pending);
+  assert.equal(editor.conflict, null);
+  assert.equal(editor.dirty, true);
+  assert.equal(editor.draft.body, 'Typed on the train');
+  const session = new EditorSession(editor, { api: f.api, authority: f.bootstrap.authority,
+    runtime: f.b.registry.runtime, journal: f.b.journal, snapshot: pending });
+  assert.equal((await session.save()).status, 'committed');
+  assert.equal((await f.state()).draft.body, 'Typed on the train');
+});
+
+test('219 notes converge across Readers and a dirty note survives an arriving refresh', async t => {
+  const f = await fixture(t);
+  const open = async tab => (await tab.registry.open(f.source, { topicId: 't1', mode: 'note' })).editors.note;
+  const a = await open(f.a), b = await open(f.b);
+  a.edit({ body: 'Call on Monday' });
+  b.edit({ body: 'Call on Tuesday' });
+  assert.equal((await f.a.registry.flush(a)).status, 'committed');
+  await f.refresh();
+  assert.equal(b.draft.body, 'Call on Tuesday');
+  assert.equal((await f.b.registry.flush(b)).status, 'committed');
+  const refreshLeft = () => f.a.registry.refreshSharedReply(f.source.id, f.reader);
+  assert.equal((await refreshLeft()).updated, true);
+  assert.equal(a.draft.body, b.draft.body);
+  assert.equal(a.draft.id, b.draft.id);
+  b.edit({ body: 'Call on Wednesday' });
+  await f.b.registry.flush(b);
+  await refreshLeft();
+  assert.equal(a.draft.body, 'Call on Wednesday');
+  assert.equal(a.dirty, false);
+  assert.equal(f.a.editor.draft.body, '1072 exact shared writing');
+});
+
+test('219 the first autosave from a stale tab cannot put sent text back in the successor', async t => {
+  const f = await fixture(t), source = { kind: 'topic', id: 't1' };
+  const a = await f.tab('author', source), b = await f.tab('delayed', source);
+  for (const tab of [a, b]) tab.editor.edit({ body: 'Already on its way' });
+  const delayed = b.session.saveEnvelope(b.editor.saveTicket('delayed-first'));
+  assert.equal(delayed.expected.reply_through, 0);
+  assert.equal((await a.session.send()).status, 'confirmed');
+  const late = await f.api.command(delayed);
+  assert.equal(late.error.code, 'REVISION_CONFLICT');
+  assert.equal((await f.state(source)).draft.body, '');
+  assert.equal(f.writes.filter(kind => kind === 'message.send').length, 1);
+});
+
+test('219 a peer save received before our own receipt gets a fresh read after the queue drains', async t => {
+  const f = await fixture(t), { a, b } = f;
+  const refresh = () => a.registry.refreshSharedReply(f.source.id, f.reader);
+  const send = f.api.command.bind(f.api);
+  f.api.command = async (envelope, ...options) => {
+    const receipt = await send(envelope, ...options);
+    if (envelope.kind === 'draft.save' && envelope.args.body === 'Our earlier edit') {
+      b.editor.edit({ body: 'Peer edit' });
+      await b.session.save();
+      await refresh();
+      assert.equal(a.editor.draft.body, 'Our earlier edit');
+      assert.equal(a.session.sharedSaveDue, true);
+    }
+    return receipt;
+  };
+  a.editor.edit({ body: 'Our earlier edit' });
+  await a.session.save();
+  assert.equal(a.editor.dirty, false);
+  assert.equal((await refresh()).updated, true);
+  assert.equal(a.editor.draft.body, 'Peer edit');
+});
+
+test('219 a busy reply does not delay an independent Reader note update', async t => {
+  const f = await fixture(t);
+  const open = async tab => (await tab.registry.open(f.source, { topicId: 't1', mode: 'note' })).editors;
+  const a = await open(f.a), b = await open(f.b);
+  const replySession = f.b.registry.sessionFor(b.reply);
+  replySession.sends.set('busy', Promise.resolve());
+  try {
+    assert.equal(replySession.sharedReplyFence({ forSave: true }), null);
+    a.note.edit({ body: 'Call on Thursday' });
+    assert.equal((await f.a.registry.flush(a.note)).status, 'committed');
+    assert.equal((await f.refresh()).updated, true);
+    assert.equal(b.note.draft.body, 'Call on Thursday');
+    assert.equal(b.reply.draft.body, '1072 exact shared writing');
+  } finally { replySession.sends.delete('busy'); }
+});
+
+test('219 Notebook Reader follows the first saved reply and note from a second tab', async t => {
+  const f = await fixture(t), ref = { kind: 'memory', id: 'fixture-notebook', revision: 1 };
+  const open = async tab => (await tab.registry.open(ref, { topicId: 't1', mode: 'note' })).editors;
+  const a = await open(f.a), b = await open(f.b);
+  assert.equal(b.reply.draft.revision, 0);
+  assert.equal(b.reply.visibleReply, false);
+  for (const kind of ['note', 'reply']) {
+    a[kind].edit({ body: 'New ' + kind });
+    assert.equal((await f.a.registry.flush(a[kind])).status, 'committed');
+    assert.equal((await f.b.registry.refreshSharedReply(ref.id, f.reader)).updated, true);
+    assert.equal(b[kind].draft.body, 'New ' + kind);
+    assert.equal(b[kind].draft.id, a[kind].draft.id);
+    assert.equal(b[kind].dirty, false);
+  }
+
+  const send = f.api.command.bind(f.api), session = f.a.registry.sessionFor(a.reply);
+  f.api.command = async (envelope, ...options) => {
+    const receipt = await send(envelope, ...options);
+    if (envelope.kind === 'draft.save' && envelope.args.body === 'Saved before the peer') {
+      b.reply.edit({ body: 'Later Notebook words' });
+      await f.b.registry.flush(b.reply);
+      await f.a.registry.refreshSharedReply(ref.id, f.reader);
+      assert.equal(session.sharedSaveDue, true);
+    }
+    return receipt;
+  };
+  a.reply.edit({ body: 'Saved before the peer' });
+  await f.a.registry.flush(a.reply);
+  assert.equal((await f.a.registry.refreshSharedReply(ref.id, f.reader)).updated, true);
+  assert.equal(a.reply.draft.body, 'Later Notebook words');
+});
+
+test('219 upgrade moves a refused first save into the shared draft without replaying the refusal', async t => {
+  const { journalEnvironment } = await import('./fixtures/item_721_idb.mjs');
+  const { openJournal } = await import('../web/journal.mjs');
+  const f = await fixture(t), ref = { kind: 'topic', id: 't1' };
+  const a = await f.tab('first', ref), b = await f.tab('offline', ref);
+  a.editor.edit({ body: 'Friday at noon' });
+  assert.equal((await a.session.save()).status, 'committed');
+  b.editor.edit({ body: 'Friday at two' });
+  const { instanceId, actor } = b.editor.context;
+  const { rows, win } = journalEnvironment(t);
+  const previous = await openJournal({ instanceId, actor, win: { ...win, sessionStorage } });
+  const ticket = b.editor.saveTicket(crypto.randomUUID()), envelope = b.session.saveEnvelope(ticket);
+  const error = { code: 'REVISION_CONFLICT' };
+  const receipt = { recorded: true, kind: 'draft.save', instance_id: instanceId,
+    operation_id: ticket.operationId, status: 'rejected', error };
+  const older = previous.row({ ...b.session.snapshot(), conflict: { error, attempted: ticket.draft },
+    attempts: [{ ticket, envelope, receipt, dispatched: true }] });
+  rows.set(older.id, older);
+  previous.close();
+  await new Promise(resolve => setImmediate(resolve));
+  const journal = await openJournal({ instanceId, actor,
+    win: { ...win, sessionStorage, performance: { getEntriesByType: () => [{ type: 'reload' }] } } });
+  const registry = new EditorRegistry({ api: f.api, bootstrap: f.bootstrap, journal, saveDelayMs: 30000, maxSaveDelayMs: 60000 });
+  t.after(() => { registry.dispose(); journal.close(); });
+  const editor = (await registry.initializeInline({ id: 't1' })).editors.reply;
+  assert.equal(editor.draft.body, 'Friday at two');
+  assert.equal(editor.conflict, null);
+  const saved = await registry.sessionFor(editor).save();
+  assert.equal(saved.status, 'committed');
+  assert.notEqual(saved.operation_id, ticket.operationId);
+  assert.equal(editor.draft.id, a.editor.draft.id);
+  assert.equal((await f.state(ref)).draft.body, 'Friday at two');
+  assert.equal(f.writes.includes('message.send'), false);
 });

@@ -15,21 +15,35 @@ export async function endPeopleSession(api, fetcher = (...args) => globalThis.fe
   }
 }
 
-export function personAccount(label, person, signOut, grants) {
-  label.parentElement.querySelector('.person-account')?.remove();
-  label.hidden = Boolean(person);
-  if (!person) return;
-  const host = label.ownerDocument.createElement('details');
-  host.className = 'person-account';
-  host.innerHTML = `<summary><span class="person-initial" aria-hidden="true"></span><span class="person-name"></span><span aria-hidden="true">⌄</span></summary>
-    <div class="person-account-menu"><p class="person-account-label"></p><div class="person-account-grants" hidden></div>
-    <button type="button" id="person-sign-out">Sign out</button>
-    <p class="person-account-error" role="status" hidden></p></div>`;
-  const name = actorName(person);
-  const first = [...name.trim()][0];
-  host.querySelector('.person-initial').textContent = first?.toLocaleUpperCase() ?? '';
-  host.querySelector('.person-name').textContent = name;
+export function showAccountName(host, name) {
+  const summary = host.querySelector('summary');
+  if (!summary) return;
+  summary.dataset.tip = name;
+  summary.setAttribute('aria-label', name);
+  host.querySelector('.person-initial').textContent = [...name.trim()][0]?.toLocaleUpperCase() ?? '';
   host.querySelector('.person-account-label').textContent = `Signed in as ${name}`;
+}
+
+export function personAccount(host, person, viewer, signOut, grants) {
+  host.ontoggle = null;
+  host.open = false;
+  host.hidden = false;
+  host.innerHTML = `<summary class="rail-tile"><span class="person-initial" aria-hidden="true"></span></summary>
+    <div class="person-account-menu"><p class="person-account-label"></p></div>`;
+  showAccountName(host, person ? actorName(person) : viewer);
+  host.onkeydown = event => {
+    if (event.key === 'Escape' && host.open) {
+      event.preventDefault();
+      host.open = false;
+      host.querySelector('summary').focus();
+    }
+  };
+  // A local viewer has an identity, but no people session to end.
+  if (!person) return;
+  host.querySelector('.person-account-menu').insertAdjacentHTML('beforeend', `
+    <div class="person-account-grants" hidden></div>
+    <button type="button" id="person-sign-out">Sign out</button>
+    <p class="person-account-error" role="status" hidden></p>`);
   const button = host.querySelector('#person-sign-out'), status = host.querySelector('.person-account-error');
   status.hidden = true;
   button.onclick = async () => {
@@ -44,13 +58,6 @@ export function personAccount(label, person, signOut, grants) {
       status.hidden = false;
     } finally {
       button.disabled = false;
-    }
-  };
-  host.onkeydown = event => {
-    if (event.key === 'Escape' && host.open) {
-      event.preventDefault();
-      host.open = false;
-      host.querySelector('summary').focus();
     }
   };
   if (grants) {
@@ -93,5 +100,4 @@ export function personAccount(label, person, signOut, grants) {
     };
     host.ontoggle = () => { if (host.open) reload(); };
   }
-  label.after(host);
 }

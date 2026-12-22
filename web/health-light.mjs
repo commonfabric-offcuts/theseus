@@ -47,8 +47,8 @@ export function standing({ best, known, floor, failed, feed }) {
 
 export class HealthLight {
   // read: the health_light view; feed: the live feed's state ('live', 'down', or null).
-  constructor({ link, read, feed = () => null, observe = null, held = null }) {
-    Object.assign(this, { link, read, feed, observe, held });
+  constructor({ link, settings, read, feed = () => null, observe = null, held = null }) {
+    Object.assign(this, { link, settings, read, feed, observe, held });
     this.favicon = boardFavicon(link.ownerDocument);
     this.best = null; this.known = -1; this.floor = -1; this.failed = false;
     this.running = null; this.again = false; this.asking = -1;
@@ -121,10 +121,19 @@ export class HealthLight {
     const said = standing(this.facts());
     const red = said === 'lit' || said === 'unread';
     if (this.link.classList.contains('red') !== red) this.link.classList.toggle('red', red);
+    if (this.settings && this.settings.classList.contains('red') !== red) this.settings.classList.toggle('red', red);
     const words = { checking: CHECKING_WORDS, unread: UNREAD_WORDS, lit: LIT_WORDS, quiet: 'Health' }[said];
-    if (this.link.textContent !== words) this.link.textContent = words;
+    // In Settings the name and its optional shortcut stay put. The dot
+    // carries the alert visually and the full status remains accessible.
+    const detail = this.link.querySelector?.('.health-detail');
+    const target = detail ?? this.link, text = detail ? words.slice('Health'.length) : words;
+    if (target.textContent !== text) target.textContent = text;
     const label = said === 'unread' ? 'Health: it could not be checked, so something may need attention'
       : said === 'lit' ? 'Health: something needs attention' : null;
+    if (this.settings && this.settings.getAttribute('aria-description') !== label) {
+      if (label) this.settings.setAttribute('aria-description', label);
+      else this.settings.removeAttribute('aria-description');
+    }
     if (this.link.getAttribute('aria-label') !== label) {
       if (label === null) this.link.removeAttribute('aria-label'); else this.link.setAttribute('aria-label', label);
     }

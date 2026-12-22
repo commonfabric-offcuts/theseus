@@ -347,10 +347,20 @@ export class Shell {
     this.at = route ? routeKey(route) : null;
     const mine = {}, current = () => this.handles === mine;
     const own = job => this.inTurn(() => { if (!current()) throw new Superseded(); return job(); });
-    Object.assign(mine, handles, { route, current, inTurn: own, view: (name, args, readClass, wanted = () => true, openingTrigger) => repeatBusyRead(() => own(() => {
-      if (!wanted()) throw new Superseded();
-      return handles.view(name, args, readClass, openingTrigger);
-    }), () => current() && wanted(), () => new Superseded()) });
+    const view = (name, args, readClass, wanted, openingTrigger, signal) => {
+      const active = () => current() && !signal?.aborted && (!wanted || wanted());
+      const turn = job => own(() => {
+        if (!active()) throw new Superseded();
+        return job();
+      });
+      // The right rail can retry for the lifetime of its load. Queue each
+      // attempt separately so a menu can open while the rail backs off.
+      const read = wanted && signal
+        ? () => handles.view(name, args, readClass, active, openingTrigger, signal, turn)
+        : () => turn(() => handles.view(name, args, readClass, wanted ? active : undefined, openingTrigger, signal));
+      return repeatBusyRead(read, active, () => new Superseded());
+    };
+    Object.assign(mine, handles, { route, current, inTurn: own, view });
     this.handles = mine; this.read = handles.view;
     for (const listener of this.listeners) listener.ready?.(mine);
     const waiting = this.up; this.up = null; waiting?.resolve();
@@ -378,6 +388,9 @@ export class Shell {
       await this.up.promise;
     }
     const handles = this.handles;
+    // The outline survives page changes. Keep its busy retries outside
+    // the shared turn so a busy folder sync cannot block the other rail.
+    const read = () => this.read(name, args, readClass, undefined, openingTrigger);
     // The unread badge must follow a confirmed read even if the other rail
     // has a background read waiting on the same lane as draft recovery.
     // The API still gives the list read its usual foreground turn.
@@ -386,10 +399,13 @@ export class Shell {
       const wanted = () => this.handles === handles && current();
       return repeatBusyRead(() => {
         if (!wanted()) throw new Superseded();
-        return this.read(name, args, readClass, openingTrigger);
+        return read();
       }, wanted, () => new Superseded());
     }
-    return repeatBusyRead(() => this.inTurn(() => { if (!current()) throw new Superseded(); return this.read(name, args, readClass, openingTrigger); }), current, () => new Superseded());
+    return repeatBusyRead(() => this.inTurn(() => {
+      if (!current()) throw new Superseded();
+      return read();
+    }), current, () => new Superseded());
   }
   // The run names its own place anew as it starts (a message's link becomes
   // its topic's, a Conversation's topic its Conversation): the address
@@ -821,9 +837,12 @@ export class Shell {
   }
   mayLeave(way) {
     if (!way.still()) return false;
-    // Notebook writing also registers here when there is no editor registry.
-    if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
+    this.checkWriting();
     return true;
+  }
+  checkWriting() {
+    // Cover Asks and Notebook writing can be held outside the editor registry.
+    if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
   }
   // The move in place, on this document's own build.
   proceed({ target, popped, landing, writing, timing }, cached) {
@@ -861,22 +880,32 @@ export class Shell {
   }
   // The move is not made: the page is up where it was, ready again, a back or
   // forward put back, and what was asked meanwhile is taken up.
-  stay({ popped, ready }) {
+  stay({ popped, ready, noteOpening }) {
     this.dropOpening();
     if (!this.owed) this.outline?.finishTopicArrival?.();
     this.moving = false;
     if (popped) this.refuse(popped);
     if (ready !== undefined) this.doc.body.dataset.ready = ready;
+    // A monogram has already switched the list while the build was read.
+    // A newer choice or a session change owns the rail now, if either occurred.
+    const move = noteOpening?.railMove;
+    if (move && !this.peopleFenced && !this.owed) {
+      const restored = move.restore();
+      if (restored && move.drawerOpen) this.drawer?.open(move.pointer);
+    }
     this.settleOwed();
   }
   // A place chosen from what the shell keeps (the outline, the right rail):
   // through the page's own guard, as a link on the page goes. Chosen while a
   // run is on its way, it waits for that run; with no feed page, it loads.
-  open(target, title) {
+  open(target, title, restore) {
     if (this.peopleFenced) return Promise.resolve(false);
+    // Capture the drawer at the press, before editor saves or a queued move.
+    const options = restore && { railMove: { restore, drawerOpen: this.drawer?.isOpen(), pointer: this.by === 'pointer' } };
     if (this.page && this.handles && !this.moving && !this.restoringHistory && !this.deferredNavigation)
-      return Promise.resolve(this.page.open(target, title));
+      return Promise.resolve(this.page.open(target, title, options));
     if (!this.between) { this.leave(routeHref(target)); return Promise.resolve(false); }
+    if (options) return new Promise(resolve => this.owe({ open: target, title, options, resolve }));
     return new Promise(resolve => this.owe({ open: target, title, resolve }));
   }
   // The run's guard on leaving: while holds() is true (writing not yet
@@ -949,7 +978,7 @@ export class Shell {
   async settle(owed) {
     if (this.peopleFenced) { owed.resolve?.(false); return; }
     if (owed.go) { this.go(owed.go, owed.still, owed.title, owed.started, owed.noteOpening); return; }
-    if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
+    if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title, owed.options)); return; }
     if (owed.topicView) {
       const { route, ...options } = owed.topicView;
       this.rememberTopicView(route, options);
@@ -971,10 +1000,29 @@ export class Shell {
     const said = this.places.popped(event.state), to = this.route();
     if (said.ignore) { this.settleOwed(); return; }
     if (this.peopleFenced) { this.places.restore(this.placeOfRun); return; }
+    const sheet = this.railSheet;
+    if (sheet && said.to === sheet.back && said.from === sheet.back + 1) {
+      // The reply editor can refuse dismissal while it saves a draft.
+      if (!await sheet.dismiss() && this.railSheet === sheet) this.refuse(said);
+      return;
+    }
     if (said.load || !isPlace(to) || !this.installed || !this.feed) { this.leave(); return; }
     if (this.between) { this.owe({ pop: true, index: said.to }); return; }
     if (this.at === routeKey(to) && !this.popping) { this.placeOfRun = said.to; return; }
     await this.arrive(to, said);
+  }
+  // Give a sheet opened from the drawer a single Back step at the same URL.
+  // Other dismissals unwind it through Places so navigation can wait for
+  // that traversal, just as it waits for a refused move.
+  railSheetHistory(dismiss) {
+    const places = this.places, back = places.index;
+    places.push(this.win.location.href);
+    const sheet = this.railSheet = { back, dismiss };
+    return () => {
+      if (this.railSheet !== sheet) return;
+      this.railSheet = null;
+      if (places.index === back + 1) places.restore(back);
+    };
   }
   // A back or forward the page did not take: the address goes back, once.
   refuse(said) { if (said.refused) return; said.refused = true; this.places.restore(said.from); }

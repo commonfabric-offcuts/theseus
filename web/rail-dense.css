@@ -111,17 +111,7 @@
   .ol-topics .topic-group>summary{min-height:0;height:1.4rem;padding:0 0 0 1.05rem;font-size:.7rem;list-style:none}
   .ol-topics .topic-group>summary::-webkit-details-marker{display:none}
   .ol-adopted #outcome-empty{padding:.1rem 1.05rem;font-size:.75rem}
-  .ol-keys{margin:.6rem 0 0 .4rem;font-size:.72rem}
-  .ol-keys>summary{min-height:0;padding:.2rem 0}
   .ol-key{display:none!important}
-
-  @media (pointer:fine) and (min-width:761px){
-    /* The foot: one quiet line. */
-    .rail-foot{flex-direction:row;flex-wrap:wrap;align-items:center;gap:.2rem .8rem;margin:.9rem .4rem 0;padding-top:.6rem;border-top:1px solid var(--rail-hair);font-size:.72rem}
-    .rail-foot>*{margin:0}.rail-foot #instance-label{flex:1 0 100%}
-    .rail-foot #instance-label,.rail-foot a,.rail-foot button{font-size:.72rem;min-height:0;padding:0}
-    .rail-foot .rail-density button{padding:0 .45rem;font-size:.68rem}
-  }
 }
 }
 @media (pointer:fine) and (min-width:761px){
@@ -349,7 +339,6 @@
   .ol-dossier{height:1.875rem;line-height:1.875rem;font-size:.86rem;padding:0 .55rem}
   .ol-dossiers>button{height:1.875rem;font-size:.8rem}
   .ol-topics .topic-group>summary{height:1.75rem;font-size:.78rem;padding-left:1.15rem}
-  .ol-keys{font-size:.8rem}
   @media (pointer:fine) and (min-width:761px){ .rail-line input{height:2rem;font-size:.9rem} }
   .ol-outcome>.rail-line[data-pending-topic]{min-block-size:2.1rem}
   .rail-topic-pending{block-size:2rem;line-height:2rem;font-size:.9rem}

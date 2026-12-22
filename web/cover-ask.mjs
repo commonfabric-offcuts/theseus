@@ -280,13 +280,12 @@ export class CoverAsks {
     if (!files.length || !controls.row.isConnected || !this.canWrite(entry) || !target) return;
     entry.notice = '';
     try {
-      if (files.some(file => !file)) throw Error('Could not read the pasted image. Try Add file.');
       const uploads = this.ensureUploads(entry);
       // Journal writes and capture serialize on the same key. Register the
       // selection in this paste event so the next keystroke can wait for it.
       if (!entry.writing) this.write(entry, target, '', true);
       if (!this.canWrite(entry) || !controls.row.isConnected) return;
-      const results = await Promise.allSettled(files.map(file => uploads.add(file, { fromFilePicker })));
+      const results = await Promise.allSettled(files.map(file => uploads.add(file, { fromFilePicker, pasted: !fromFilePicker })));
       const failures = results.filter(result => result.status === 'rejected');
       if (failures.length) entry.notice = failures.map(result => result.reason.message).join(' ');
     } catch (error) { entry.notice = error.message; }
@@ -303,6 +302,7 @@ export class CoverAsks {
   paintAttachments(entry, controls, active) {
     const uploads = entry.uploads;
     const choices = uploads ? imageChoices(uploads, active).map(choice => {
+      if (choice.rejected) return choice;
       const file = uploads.find(choice.id).file;
       return { ...choice, file: file ? { name: file.name, size: file.size } : choice.file };
     }) : [];

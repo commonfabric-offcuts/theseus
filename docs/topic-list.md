@@ -4,9 +4,10 @@ Every topic row includes the reader’s current `reader_manages` boolean,
 including folder pages, Build rows and incremental updates. It has the same
 meaning as on the [open topic](topic-settings.md#rename-at-the-title-item-656).
 
-Each outcome lists its topics in stable position order, newest topics first.
-A new message or a state change updates the row without moving it (item 641).
-Done topics are listed apart, below the rest, and archived topics apart again.
+Open topics keep their creation positions, newest first. A new message or
+a state change within that list updates the row in place (item 641).
+Done lists the most recently completed topics first. Archived is a separate
+list that keeps creation order within each of its two groups.
 The web app's topic list (in the sidebar and on the outcome page) and the CLI's
 `topics` verb both show the server's order.
 
@@ -185,12 +186,15 @@ delete it. Undo removes the new subfolder if it is still empty. Deletion moves
 the folder’s home topics and direct subfolders up to its parent.
 
 On desktop, dragging a selected row carries all selected topics. Dragging
-another row selects just that topic. Drop on a folder to move there or hold
-Option to add aliases. Drop on the outcome row to move to the top level.
-Hover over a folded folder for 600 ms to open it. The count and alias cue
-follow the pointer, and valid destinations highlight. Dropping between topic
-rows in the same list changes only the reader's order. Each saved drop offers
-Undo for six seconds.
+another row selects just that topic. To move topics, drop on a folder or
+outcome name, or on a child row or gap in the destination list. The heading
+lights up and the tag beside the pointer names the destination, even when
+the heading is offscreen. Hover over a folded folder for 600 ms to open it.
+Hold Option over a folder name to add aliases. Option over a topic row or
+gap does nothing. Dropping between rows reorders topics for the reader
+when the whole selection is in that list. If the selection spans lists,
+dragging any selected row moves the group to the destination list.
+Each saved drop offers Undo for six seconds.
 
 Pass the returned `undo.operation_id` as the target of `folder.place_undo`
 using a new request operation ID. Core reads the original placement receipt
@@ -296,7 +300,7 @@ said, and for a reader outside a person's whisper that reopened the topic
   A human-created Conversation also loses any derived Build flag; it keeps
   its separate Conversation row, outside the ordinary topic lists.
 - Asked with `build: true`, the answer also carries `builds: {unread,
-  addressed}`: what all the outcome's open Build topics hold for the reader,
+  addressed, needs_you}`: what all the outcome's open Build topics hold for the reader,
   not only the page's, so the right rail's Pipeline heading counts them; and
   `building`, the items, shaped as `items` are, of the open Build topics a
   piece is being built in (one under way, not a release), on every page
@@ -335,12 +339,16 @@ said, and for a reader outside a person's whisper that reopened the topic
   topics only. Closing, archiving or reopening a topic leaves its
   placements in place. The existing personal outline order accompanies
   every scope.
-- Each list is ordered by immutable `list_position`, newest first, and then by topic id,
-  descending, so topics with the same position keep one order.
-- `next_cursor` is the position of the page's last topic, written
-  `DONE:LIST_POSITION:ID` (`DONE` is 1 for a done topic); pass it back as
-  `cursor` for the next page; an empty cursor is the start. Any other cursor
-  is refused (`INVALID_ARGUMENT`).
+- Open and Build use immutable `list_position`, newest first. Archived uses
+  the same position within each group, with done rows after all other rows.
+  Only the unarchived Done list uses `state_ms` in descending order, with a
+  missing time treated as zero. Every list breaks ties by descending topic ID.
+  This applies in flat, root and folder reads.
+- `next_cursor` represents the last topic returned as `DONE:POSITION:ID`.
+  The first field is 1 for a done topic, including an archived one. The
+  second field uses the list's ordering key above. Pass it back as `cursor`
+  on the same list. An empty cursor starts the list. Malformed cursors are
+  refused (`INVALID_ARGUMENT`).
   A page can be shorter than its requested limit when its complete topic
   rows, placements included, approach the hosted response byte budget.
   Use its cursor to continue from the last returned topic. If one row's
@@ -350,23 +358,40 @@ said, and for a reader outside a person's whisper that reopened the topic
   omits the placement fields together. Missing fields mean the placements
   were unavailable on this page. An empty alias list without a truncation
   flag means no aliases. The topic still appears in each alias folder.
-  Activity changes between pages never move a topic across the cursor.
-  A new topic appears before the cursor and is read on the next reload.
+  New topics and recent completions above a cursor appear on refresh.
+  Reopening replaces the completion time with the new state's timestamp
+  and restores the topic's original open position.
 - Every page carries `groups: {done, archived}`, how many topics the done list
   and the archived list hold, so a client can say "Done (3)" without reading
   them.
 - The flat list uses the index on (outcome, archived, done, list position,
   id), including its two group counts. The root list filters that index
   through the unique home index. A folder list reads that folder's entries
-  and orders them by the same topic key. Placement metadata is looked up in
+  and orders them by the same topic key. Done sorts only the matching keys
+  and limits the page before joining summaries. Placement metadata is looked up in
   one batch for the returned topics. Opening a topic adds no folder reads.
+
+### Reader counts in the rail
+
+`needs_you` counts each actionable dossier once (`questions + to_accept`),
+then adds pending named deliveries except those for Asks already represented
+by those dossiers. Reading an open Ask leaves its wait in place. Answering
+it before reading leaves its named delivery in place. A question in Checking
+counts only while its named delivery is pending. A mark alone adds nothing.
+
+Topic rows, including the Conversation and Build rows, use the reader's
+own sources. The `workspaces` and `workspace_counts` totals include the
+Conversation and exclude archived topics. Their `build` subtotal covers all
+open Build topics. Direct counts retain activity in unfollowed outcomes,
+where the rail continues to use `uncovered_waiting` for attention.
+Older responses may omit `needs_you`.
 
 ### Folder counts in the rail
 
 `workspace_counts` accepts `folder_counts: true` alongside the existing
 `workspace_ids`. The same response also carries a `folder_counts` map keyed
 by outcome ID. Each value maps folder IDs to
-`{unread, addressed, wait_counts: {questions, to_accept}}`. Absent folder
+`{unread, addressed, needs_you, wait_counts: {questions, to_accept}}`. Absent folder
 IDs within a map have zero counts. Outcomes above the folder tree row limit
 are absent. Complete maps are admitted in request order until the summary byte
 budget is full. Callers can request absent maps again in a smaller batch.
@@ -386,7 +411,8 @@ message, otherwise `{id, revision, author_id, author_kind, sent_ms, opening,
 truncated, withheld, removed}` (960). This is the public summary's latest
 message at its current revision; a newer whisper never replaces it. `opening`
 is at most 180 Unicode code points, without quote lines, reply prefaces,
-image Markdown or prose formatting. `truncated` says more prose remains.
+image Markdown or prose formatting. Table cells appear as spaced words and
+separator rows are omitted. `truncated` says more prose remains.
 An image-only message keeps its identity and an empty opening. A retraction
 keeps identity/time with `removed: true` and no opening; an unsend falls back
 to the surviving public message. An agent's held preview has no words and
@@ -410,7 +436,11 @@ the Done line as any topic is (docs/rails.md).
 Folding the outcome in the outline or using the outline’s New or Waiting filter
 leaves the outcome page’s topic cards and Topics count in place.
 
-Once the reader has moved topics with ⌘↑ and ⌘↓, each list shows them in
+Done always shows completion order, even when the reader has arranged
+the open topics. Dragging within Done offers no insertion line. A topic
+can still be dragged to another folder or to the root. Reopening restores
+its saved rank. Once the reader has moved topics with ⌘↑ and ⌘↓, the open
+and archived lists show them in
 the reader's own order, which every list read carries (`order`), and a topic
 they never placed follows the one the server lists before it. Newly created
 topics are listed first, so enter at the top once
@@ -421,7 +451,7 @@ ask's message, so the Reader shows the question (item 148,
 docs/outcome-light.md); its link says so. Any other row opens the topic.
 
 The open topic's row sits in the list its own state puts it in, in its place
-by stable position, before the lists are read again. A topic that two lists hold,
+by that list's key, before the lists are read again. A topic that two lists hold,
 because it moved between their reads, shows once, in the list read last.
 
 The lists keep still under the pointer. While the pointer is over the topic

@@ -31,7 +31,7 @@ export function railDrawer(doc = document, win = doc.defaultView, listen = (targ
   if (!rail || !control() || !backdrop || !main()) throw Error('The phone rail needs its rail, its control, its backdrop and the page.');
   const phone = win.matchMedia('(max-width: 760px), (pointer: coarse)');
   const isOpen = () => rail.classList.contains('open');
-  const set = (open, restore = false, pointer = false) => {
+  const set = (open, restore = false, pointer = false, resume = null) => {
     if (open === isOpen()) return;
     const inside = rail.contains(doc.activeElement);
     rail.classList.toggle('open', open);
@@ -40,6 +40,13 @@ export function railDrawer(doc = document, win = doc.defaultView, listen = (targ
     if (page) page.inert = open;
     control()?.setAttribute('aria-expanded', String(open));
     if (open) {
+      if (resume) {
+        resume.row.focus({ preventScroll: true });
+        // A wide touch screen changes from the inline rail to the drawer.
+        // Apply the offset after focus has laid out the drawer's own padding.
+        rail.scrollTop = resume.top;
+        return;
+      }
       // Of what is live and shown: a copy of the open topic in a list not drawn (the topic list the
       // outline stands in for) or kept inert while a run draws its own (outline-rail.mjs) takes no focus.
       const shown = el => typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.getClientRects().length > 0;
@@ -61,5 +68,7 @@ export function railDrawer(doc = document, win = doc.defaultView, listen = (targ
     if (event.key === 'Escape' && isOpen() && !event.defaultPrevented) { event.preventDefault(); set(false, true); }
   });
   listen(phone, 'change', () => { if (!phone.matches) set(false); });
-  return { open: () => set(true), close: () => set(false), isOpen };
+  return { open: (pointer = false) => { if (phone.matches) set(true, false, pointer); },
+    close: () => set(false), isOpen,
+    resume: (row, top) => { if (phone.matches && rail.contains(row)) set(true, false, false, { row, top }); } };
 }

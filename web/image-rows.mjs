@@ -97,7 +97,21 @@ export function paintImageRows(host, choices, enabled, press, previewImage = nul
         openImage(row, !row.hasAttribute('data-open'));
       };
       opener.append(document.createElement('span')); row.append(opener); host.append(row);
-      const preview = choice.file ? null : previewImage;
+      if (choice.link) {
+        const { name, kind, url } = choice.link;
+        const thumb = document.createElement('span');
+        thumb.className = 'image-thumb knowledge-chip-' + kind;
+        thumb.setAttribute('aria-hidden', 'true');
+        thumb.textContent = kind === 'page' ? name : new URL(url).hostname.replace(/^www\./i, '')[0]?.toUpperCase();
+        row.append(thumb);
+        opener.title = choice.text;
+      }
+    }
+    // A restored attachment has no type or bytes until its media read
+    // finishes. Start its one thumbnail load then, keeping Remove in place.
+    if (previewImage && !choice.checkingRetained && !row.dataset.previewStarted) {
+      const preview = choice.file || choice.link ? null : previewImage;
+      row.dataset.previewStarted = 'true';
       if (preview) paintThumb(row, choice.id, () => preview(choice.id), image => {
         if (choice.rememberPictureSize) image.addEventListener('load', () => {
           const shown = pictureSize(image);
@@ -143,7 +157,7 @@ export function paintImageRows(host, choices, enabled, press, previewImage = nul
         button.textContent = action.label; button.dataset.action = action.label; button.dataset.method = action.method; holdsItsPress(button);
       }
       // A retained attachment can acquire its name after the button is mounted.
-      if (action.method === 'remove') button.setAttribute('aria-label', `Remove ${choice.file?.name ?? choice.text.split(' · ')[0]}`);
+      if (action.method === 'remove') button.setAttribute('aria-label', `Remove ${choice.file?.name ?? choice.link?.name ?? choice.text.split(' · ')[0]}`);
       button.onclick = async () => {
         if (busy.has(button)) return;
         busy.add(button); button.disabled = true;
