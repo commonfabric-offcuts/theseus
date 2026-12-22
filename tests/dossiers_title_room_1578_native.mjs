@@ -148,6 +148,8 @@ async function check(browser, width, look, spacing) {
       probe.style.cssText = 'position:absolute;background:var(--highlight);color:var(--row-current)';
       shelf.append(probe);
       const { backgroundColor: gold, color: selected } = getComputedStyle(probe);
+      probe.style.color = 'var(--ink)';
+      const ink = getComputedStyle(probe).color;
       probe.remove();
       return { gold, selected, scrollY, grid, rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
         seam: main.getBoundingClientRect().right - el.getBoundingClientRect().x,
@@ -155,7 +157,8 @@ async function check(browser, width, look, spacing) {
         overflow: el.scrollWidth - el.clientWidth, wall: [getComputedStyle(shelf).marginLeft, getComputedStyle(shelf).paddingLeft].map(parseFloat),
         mark: getComputedStyle(mark).display, weight: getComputedStyle(item(fresh).querySelector('.open-dossier-title')).fontWeight,
         pip: [pip.content, pip.width, pip.height, pip.backgroundColor],
-        pipX: box.x + parseFloat(pip.left) - item(fresh).getBoundingClientRect().x,
+        ink, dot: getComputedStyle(item(fresh).parentElement.querySelector('[data-signal=new]')).display,
+        pipX: box.x + parseFloat(pip.left) - shelf.getBoundingClientRect().x,
         pipY: box.y + parseFloat(pip.top) + 4 - (label.y + label.height / 2),
         detail: item(fresh).querySelector('.open-dossier-detail').getBoundingClientRect().height,
         pill: [badge.textContent, getComputedStyle(badge).backgroundColor],
@@ -181,11 +184,15 @@ async function check(browser, width, look, spacing) {
       assert.ok(before ? rest.capacity < 30 : rest.capacity >= 31, String(rest.capacity));
       if (!before) {
         assert.deepEqual(rest.pip.slice(0, 3), ['""', '4px', '8px']);
-        assert.notEqual(rest.pip[3], 'rgba(0, 0, 0, 0)');
+        assert.equal(rest.pip[3], rest.ink);
+        assert.equal(rest.dot, 'none');
         assert.ok(rest.detail > 0);
-        close(rest.pipX, 1);
+        close(rest.pipX, 0);
         close(rest.pipY, 0);
         assert.equal(rest.weight, '600');
+      }
+      if (width === 1512) {
+        await rail.locator('.things-sec[data-key=dossiers]').screenshot({ path: join(out, key + '-shelf.png') });
       }
       assert.equal(rest.scrollY, 0);
       result.selected = await row(current).evaluate(button => getComputedStyle(button).backgroundColor);
@@ -199,6 +206,16 @@ async function check(browser, width, look, spacing) {
       for (const view of [rest, result.scrolled]) {
         assert.equal(view.seam, 0);
         assert.equal(view.fills[0], view.fills[1]);
+      }
+      if (!before) {
+        const edge = await rail.locator('.things-sec[data-key=dossiers]').boundingBox();
+        const title = await row(fresh).locator('.open-dossier-title').boundingBox();
+        const point = { x: edge.x + 2, y: title.y + title.height / 2 };
+        result.hit = await page.evaluate(p =>
+          document.elementFromPoint(p.x, p.y)?.closest('button')?.dataset.openDossierUnread, point);
+        assert.equal(result.hit, fresh);
+        await page.mouse.click(point.x, point.y);
+        await row(fresh).and(page.locator('[aria-current=true]')).waitFor();
       }
       await page.getByRole('tab', { name: /^Knowledge/ }).click();
       await page.locator('body[data-topic-knowledge]').waitFor();
@@ -225,7 +242,8 @@ const browser = await launcher.launch(engine === 'chromium' ? { executablePath: 
 try {
   for (const width of [1440, 1512, 390]) for (const look of ['black', 'paper']) {
     for (const spacing of width === 1440 ? ['regular', 'compact', 'roomy', 'dragged'] : ['regular']) {
-      if (!flags.includes('--quick') || (spacing === 'regular' && width !== 1512 && look === 'black'))
+      if (flags.includes('--preview') ? width === 1512 :
+        !flags.includes('--quick') || (spacing === 'regular' && width !== 1512 && look === 'black'))
         await check(browser, width, look, spacing);
     }
   }
