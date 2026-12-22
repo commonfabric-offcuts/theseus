@@ -651,6 +651,13 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       border-radius: 1.1rem 0 0 1.1rem;
       box-shadow: none;
     }
+    /* The pinned tab bar also meets the rail. Keep its rule inside the
+       Feed's content edges so its panel and shadow cannot split the bench. */
+    > #main .topic-header-bar[data-pinned] {
+      background: var(--dock-bench);
+      box-shadow: none;
+    }
+    > #main .topic-header-bar[data-pinned]::after { inset-inline: var(--main-inline-padding); }
     > #things {
       grid-area: 1 / 3;
       top: var(--dock-gap);

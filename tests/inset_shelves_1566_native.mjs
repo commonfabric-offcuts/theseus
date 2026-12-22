@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
@@ -19,17 +20,33 @@ const topic = 'harbor';
 let browser;
 
 async function seed() {
-  const { origin, agent } = await control({ method: 'ready' });
+  const { origin, token, instance_id } = await control({ method: 'ready' });
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+  let serial = 0;
+  async function send(kind, target, args, revision) {
+    const receipt = await api.command({ v: 1, instance_id, operation_id: 'survey-' + ++serial, kind, target, args,
+      expected: { authority: { authority_id, authority_epoch }, ...revision } });
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    return receipt.result;
+  }
+  const tag = target => send('stack.tag', target, { name: 'Survey', applied: true }, { tag_revision: 0 });
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Harbor restoration' }] });
   for (const [i, title] of ['Pier repairs', 'Walking route', 'Waterfront access', 'Shoreline planting',
     'Survey drawings', 'Lighting design', 'Harbor map', 'Field notes'].entries()) {
     const posted = await control({ method: 'agent_message', source: 'topic', topic_id: topic,
-      sender: agent, join: i === 0, operation_id: 'harbor-' + i, read: true, divergence_reason: 'Separate survey.',
+      sender: 'person', operation_id: 'harbor-' + i, read: true, divergence_reason: 'Separate survey.',
       body: '**' + title + '**\n\nThe team walked the shore at low tide. Compare the new plan with last week’s observations.\n\n' +
         (i ? 'The next visit will cover the east pier and the footpath.' : '[Site plan](' + origin + '/preview/plan)'),
       attachments: i ? [] : [{ name: 'Pier notes.txt', text: 'Notes for the survey.' }, { name: 'Map.png', png: [60, 45] }] });
     assert.equal(posted.status, 'committed', JSON.stringify(posted));
+    if (i < 4) await tag({ message_id: posted.result.message_id });
   }
+  for (const offset of [0, 1]) await tag({ topic_id: topic, media_id: 'harbor-0-media-' + offset });
+  const link = await send('workspace.link_set', { workspace_id: 'w1' },
+    { url: origin + '/preview/plan', title: 'Site plan', removed: false }, { link_revision: 0 });
+  await tag({ workspace_id: 'w1', link_seq: link.link.seq });
   return origin;
 }
 
@@ -50,8 +67,15 @@ async function check(origin, width, look, colorScheme) {
     await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     await page.goto(origin + '/?topic=' + topic);
     await page.locator('body[data-ready=true]').waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-look'), look);
     if (!report.build) report.build = await verifyPencilBuild(page, build);
     if (phone) await page.locator('#things-open').tap();
+    await row.waitFor();
+    const filter = rail.locator('.tag-switch[data-tag-key=survey]');
+    await filter.waitFor();
+    await shot('feed');
+    // Ordinary topics show only Dossiers until a tag selects Files and Links.
+    await filter.click();
     for (const key of ['dossiers', 'images', 'previews']) {
       const section = rail.locator('.things-sec[data-key=' + key + ']');
       await section.locator('summary').waitFor();
@@ -89,9 +113,11 @@ async function check(origin, width, look, colorScheme) {
     } else {
       await page.evaluate(() => window.scrollBy(0, 240));
       await frames(page);
+      await page.locator('.topic-header-bar[data-pinned]').waitFor();
       cell.scrolled = await metrics();
       const scrolled = await shot('scrolled');
       await verifyBench(page, cell, png, scrolled, width, look);
+      await rail.locator('.rail-tag-clear').click();
       const inactive = rail.locator('button[data-open-dossier]:not([aria-current=true])').nth(2);
       const id = await inactive.getAttribute('data-open-dossier');
       const target = rail.locator('button[data-open-dossier="' + id + '"]');
@@ -133,7 +159,7 @@ async function seam(page, png, x, y) {
     const pixels = new Uint32Array(ctx.getImageData(0, 0, canvas.width, canvas.height).data.buffer);
     const colors = row => pixels.subarray(row * canvas.width, (row + 1) * canvas.width);
     const breaks = [];
-    for (let i = 0; i < canvas.height - 80; i++) if (new Set(colors(i)).size !== 1) breaks.push(i);
+    for (let i = 0; i < canvas.height; i++) if (new Set(colors(i)).size !== 1) breaks.push(i);
     const top = Math.round(y);
     return { breaks, line: [top - 2, top - 1, top, top + 1].map(i => colors(i)[0]) };
   }, { data: png.toString('base64'), x, y });
@@ -164,6 +190,8 @@ async function verifyBench(page, cell, png, scrolled, width, look) {
     assert.notEqual(state.edge, 'none');
   }
   assert.equal(rail.y, main.y);
+  assert.equal(rail.x, cell.rest.left.right + main.width);
+  assert.equal(cell.rest.left.right, main.x);
   assert.deepEqual(cell.seam.breaks, []);
   assert.deepEqual(cell.scrolledSeam.breaks, []);
   assert.ok(new Set(cell.seam.line).size >= 3, 'top line is distinct from the bench and page');
