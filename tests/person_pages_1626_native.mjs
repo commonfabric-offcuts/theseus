@@ -112,6 +112,30 @@ async function check(width, look, strip) {
       const answer = await (await receipt).json();
       assert.equal(answer.status, 'committed', JSON.stringify(answer.error));
     };
+    const answerShared = async (messageId, partner) => {
+      const entry = page.locator('.person-waiting [data-ask="' + messageId + '"]');
+      await press(entry.locator('.wh-reply'));
+      const field = entry.locator('textarea[id$="-writing-body"]');
+      await field.fill('Yes, the garden needs it.');
+      await press(tab('shared'));
+      await press(tab('waiting'));
+      assert.equal(await field.inputValue(), 'Yes, the garden needs it.');
+      await shot('reply-' + partner);
+      await press(entry.locator('.who-chip'));
+      await press(entry.locator('[data-intent="tell"]:visible'));
+      await press(entry.locator('[id$="-who-panel"]').getByRole('button', { name:'Close', exact:true }));
+      const sent = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON().kind === 'message.send');
+      await press(entry.locator('.compose-send:enabled'));
+      const confirmation = page.locator('#reply-target-confirm[open]');
+      await confirmation.waitFor();
+      assert.ok((await confirmation.innerText()).includes(partner));
+      assert.match(await confirmation.innerText(), /Signage/);
+      await press(confirmation.getByText('Send reply', { exact:true }));
+      const receipt = await (await sent).json();
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
+      await entry.waitFor({ state:'detached' });
+    };
+    if (!report.synthetic) await answerShared(data.shared,'Maya Chen');
     await action('Nudge Maya','message.post');
     await action('Withdraw','message.withdraw');
     await press(tab('messages'));
@@ -128,22 +152,7 @@ async function check(width, look, strip) {
     await shot('empty');
     if (!report.synthetic) {
       await press(tab('waiting'));
-      const entry = page.locator('.person-waiting [data-ask="' + data.jordan + '"]');
-      await press(entry.locator('.wh-reply'));
-      const field = entry.locator('textarea[id$="-writing-body"]');
-      await field.fill('Yes, the garden needs it.');
-      await press(tab('shared'));
-      await press(tab('waiting'));
-      assert.equal(await field.inputValue(), 'Yes, the garden needs it.');
-      await shot('reply');
-      const sent = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON().kind === 'message.send');
-      await press(entry.locator('.compose-send:enabled'));
-      const confirmation = page.locator('#reply-target-confirm[open]');
-      await confirmation.waitFor();
-      assert.match(await confirmation.innerText(), /Jordan Ruiz.*Signage/);
-      await press(confirmation.getByText('Send reply', { exact:true }));
-      const receipt = await (await sent).json();
-      assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
+      await answerShared(data.jordan,'Jordan Ruiz');
       assert.equal((await fixture.control({ method:'people' })).third.dm_topic_id, null);
       await press(tab('messages'));
     }

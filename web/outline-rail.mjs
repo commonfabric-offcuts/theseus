@@ -1943,6 +1943,7 @@ export class OutlineRail {
         return displayRead(handles.api, 'workspace_counts', args,
           () => handles.view('workspace_counts', args, 'background'), { whileBusy: current });
       };
+      if (countable.length) this.peopleRail?.refresh(handles);
       try {
         for (let start = 0; start < countable.length && current(); start += max) {
           const outcomes = countable.slice(start, start + max);

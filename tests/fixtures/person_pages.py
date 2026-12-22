@@ -37,7 +37,7 @@ def main():
         incoming = post(dm, "Can we move the bulb planting to 10 AM?", "ask")
         outgoing = post("t1", "Could you check the sign layout?", "ask", "owner")
         activity = post("t1", "The sign shop needs the artwork by Thursday.")
-        post("t1", "Can we use blue for the garden signs?", "ask")
+        shared = post("t1", "Can we use blue for the garden signs?", "ask")
         jordan = post("t1", "Can I order the green paint?", "ask", "third")
         profile = case.path.parent / "person-pages.json"
         write_profile(profile, case.path, case.store.instance_id, "owner", binding=case.binding)
@@ -48,7 +48,7 @@ def main():
             for line in sys.stdin:
                 request = json.loads(line)
                 if request["method"] == "ready":
-                    answer = dict(origin=server.origin, dm=dm, jordan=jordan, incoming=incoming, outgoing=outgoing,
+                    answer = dict(origin=server.origin, dm=dm, jordan=jordan, shared=shared, incoming=incoming, outgoing=outgoing,
                                   tell=tell, activity=activity, instance=case.store.instance_id)
                 elif request["method"] == "people":
                     answer = case.people()

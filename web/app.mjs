@@ -11672,7 +11672,7 @@ async function initialize() {
       colorsRead ?? colors.load('foreground').catch(() => {}),
       partner ? null : api.view('workspace', { workspace_id: topic.workspace_id }).then(answer => validate(answer).workspace).catch(() => null),
       wakeLights.load(),
-      readMembers(api, bootstrap.instance_id, topic.workspace_id).catch(() => null),
+      partner ? [] : readMembers(api, bootstrap.instance_id, topic.workspace_id).catch(() => null),
     ]);
   } catch (error) {
     // A refused list may finish before the device opens its journal. Close
@@ -11828,7 +11828,7 @@ async function initialize() {
   // The topic as the topic view gives it, read once after a change that was not confirmed.
   const readTopic = async () => validate(await registry.cleanup.list(options => api.view('topic', { topic_id: topicId }, options)));
   topicState = new TopicStatePanel({ host: $('topic-state'), reader: bootstrap.actor, nameOf: displayActor, refresh: () => freshness?.request(), painted: paintHeader, read: readTopic,
-    titleSurface: here.conversation ? null : { host: $('topic-title-edit'), title: $('topic-title'), pencil: $('topic-title-rename') },
+    titleSurface: here.conversation || partner ? null : { host: $('topic-title-edit'), title: $('topic-title'), pencil: $('topic-title-rename') },
     // Words not saved are shown, in Topic settings, even when leaving it was what saved them.
     attention: () => { if (!$('topic-settings').open) settings.open(); },
     // Each save names its operation: sent again, it is the same command, and Core answers what it holds for it.
@@ -12075,6 +12075,7 @@ async function initialize() {
       });
       if (inline.editor === editor) inline.published(item);
       cardReplies?.published(editor, item);
+      if (personPage && item.status === 'confirmed' && !retired) personPage.refresh();
       if (item.status === 'confirmed' && !item.detached && editor.sourceRef.kind === 'message' &&
           topicAgents?.day?.containsOpeningReply(editor.sourceRef.id)) {
         void topicAgents.refresh?.afterAction().catch(() => {});
@@ -13072,7 +13073,7 @@ async function initialize() {
 // One handoff to the shell-owned outline, things rail and phone drawers for
 // both topic and outcome pages. The shell owns their lifetime and read queue.
 function runTopicMenuAction(current, key, opener) {
-  if (retired || topicUnavailable || topicState?.topic?.id !== current.id) return false;
+  if (personPage || retired || topicUnavailable || topicState?.topic?.id !== current.id) return false;
   if (key === 'state') {
     if (!topicState.says) throw Error('You can no longer change this topic.');
     return topicState.tap('state', () => current.state === 'done' ? 'active' : 'done', true);

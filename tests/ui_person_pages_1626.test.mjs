@@ -142,3 +142,85 @@ test('An uncertain dm.open retries the same operation and only writes in the con
   await page.message('pencil');
   assert.deepEqual(written,[['topic',page.person,'pencil']]);
 });
+
+test('Shared work distinguishes an addressed unread Tell from a waiting Ask', () => {
+  const page = pageForTest({});
+  page.renderShared({ totals:{topics:1,outcomes:0,wikis:0,dossiers:0}, outcomes:[], wikis:[], dossiers:[],
+    topics:[{id:'topic',title:'Signs',workspace_title:'Garden',unread:1,needs_you:1,addressed:1,
+      wait_counts:{questions:0,to_accept:0}}] });
+  assert.match(page.panel.text, /1 new/);
+  assert.doesNotMatch(page.panel.text, /waiting on you/);
+});
+
+function tabPage(options = {}) {
+  const page = pageForTest(options), { doc } = page;
+  doc.body = doc.byId('body');
+  doc.getElementById = doc.byId;
+  const label = () => Object.assign(doc.createElement('button'), { lastChild:doc.createElement('span') });
+  return Object.assign(page, { tab:'messages', dm:null, waitingPanel:doc.byId('waiting'),
+    tabs:doc.byId('tabs'), badge:doc.byId('badge'), chip:label(), wait:label(), phoneWait:label() });
+}
+
+test('A new DM on a background refresh leaves the current tab and open editor alone', () => {
+  for (const tab of ['shared','activity','waiting','messages']) {
+    const opened = [], page = tabPage({ load:() => {}, open:route => opened.push(route) });
+    page.tab = tab;
+    if (tab === 'messages') {
+      const host = page.doc.createElement('div');
+      host.className = 'person-reply';
+      host.dataset.cardReply = '';
+      page.waitingPanel.append(host);
+    }
+    page.update({ ...page.person, dm_topic_id:'dm', asks_waiting:1 });
+    assert.deepEqual(opened, []);
+    assert.equal(page.tab, tab);
+    page.show('messages');
+    assert.deepEqual(opened, [{kind:'topic',id:'dm'}]);
+  }
+});
+
+test('An unchanged first page cannot vouch for older Activity or Tells after losing access', async () => {
+  for (const part of ['activity', 'tells']) {
+    let allowed = true;
+    const reads = new PersonReads('maya', async (_, { cursor }) => ({
+      person_id:'maya', part, next_cursor:cursor ? null : 10,
+      items:cursor ? (allowed ? [{message_id:'revoked'}] : []) : [{message_id:'kept'}],
+    }));
+    await reads.load(part);
+    await reads.load(part,true);
+    assert.equal(reads.pages.get(part).items.length,2);
+    await reads.load(part);
+    assert.equal(reads.pages.get(part).items.length,2);
+    allowed = false;
+    await reads.load(part);
+    assert.deepEqual(reads.pages.get(part).items, [{message_id:'kept'}]);
+  }
+});
+
+test('Returning to Activity after refreshing Messages never paints a stale excerpt', () => {
+  const calls = [], page = tabPage({ load:part => calls.push(part) });
+  page.reads.pages.set('activity', { items:[{excerpt:'Old secret',audience:'reader'}] });
+  page.update({ ...page.person, asks_waiting:0 });
+  page.show('activity');
+  assert.doesNotMatch(page.panel.text,/Old secret/);
+  assert.ok(calls.includes('activity'));
+});
+
+test('Waiting refresh preserves a live reply but removes answered or no longer visible rows', () => {
+  const page = tabPage(), { pages } = page.reads;
+  page.tab = 'waiting';
+  const row = {message_id:'question',topic_id:'shared',topic_title:'Signs',workspace_title:'Garden',excerpt:'Green?'};
+  pages.set('waiting_on_me', { total:2, items:[row,{...row,message_id:'gone',excerpt:'Blue?'}] });
+  page.render();
+  const host = page.waitingPanel.querySelector('.person-reply');
+  host.dataset.cardReply = '';
+  host.append('In progress');
+  pages.set('waiting_on_me', { total:1, items:[row] });
+  page.render();
+  assert.equal(page.waitingPanel.querySelector('.person-reply'),host);
+  assert.doesNotMatch(page.waitingPanel.text,/Blue/);
+  delete host.dataset.cardReply;
+  pages.set('waiting_on_me', {total:0, items:[]});
+  page.render();
+  assert.doesNotMatch(page.waitingPanel.text,/Green/);
+});

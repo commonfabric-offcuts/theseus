@@ -1,3 +1,4 @@
+import { readFailure } from './freshness.mjs';
 import { goAheadFor } from './wheelhouse.mjs';
 import { afterPaint } from './after-paint.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
@@ -56,6 +57,12 @@ export class PersonReads {
     this.read = read;
     this.pages = new Map();
     this.requests = new Map();
+    this.depth = new Map();
+  }
+  forget(part) {
+    this.requests.delete(part);
+    this.depth.delete(part);
+    this.pages.delete(part);
   }
   async load(part, more = false) {
     const before = this.pages.get(part);
@@ -64,23 +71,28 @@ export class PersonReads {
     this.requests.set(part, request);
     const shared = part === 'person_shared';
     const args = { person_id: this.id, ...(!shared && { part }), ...(more && { cursor: before.next_cursor }) };
-    let answer;
-    try { answer = await this.read(shared ? part : 'person', args); }
-    catch (error) {
+    // Recheck each visible page. An unchanged first page says nothing
+    // about access to older rows, including an Ask with an open reply.
+    const depth = this.depth.get(part) ?? 1;
+    let page = more ? before : null;
+    let count = more ? depth : 0;
+    do {
+      let answer;
+      try { answer = await this.read(shared ? part : 'person', { ...args }); }
+      catch (error) {
+        if (this.requests.get(part) !== request) return;
+        throw error;
+      }
       if (this.requests.get(part) !== request) return;
-      throw error;
-    }
-    if (this.requests.get(part) !== request) return;
-    if (answer.person_id !== this.id || (!shared && (answer.part !== part || !Array.isArray(answer.items))))
-      throw Error('Could not confirm this person.');
-    // Background count refreshes often repeat the same first page. Keep
-    // visibly paged history, focus and selections when that page is unchanged.
-    if (!more && before && part !== 'person_shared' && this.first?.get(part) === JSON.stringify(answer)) return;
-    if (!more && !shared) {
-      this.first ??= new Map();
-      this.first.set(part, JSON.stringify(answer));
-    }
-    const page = more ? { ...answer, items: before.items.concat(answer.items) } : answer;
+      if (answer.person_id !== this.id || (!shared && (answer.part !== part || !Array.isArray(answer.items))))
+        throw Error('Could not confirm this person.');
+      page = page ? { ...answer, items: page.items.concat(answer.items) } : answer;
+      ++count;
+      if (more || shared || page.next_cursor == null || count >= depth) break;
+      args.cursor = page.next_cursor;
+    } while (true);
+    this.depth.set(part, count);
+    if (!more && before && JSON.stringify(before) === JSON.stringify(page)) return;
     this.pages.set(part, page);
     return page;
   }
@@ -197,6 +209,7 @@ const tabs = { messages:'conversation', activity:'activity', waiting:'agents', s
 const titleCase = text => text[0].toUpperCase() + text.slice(1);
 const place = row => row.is_dm ? 'Messages' : row.workspace_title + ' › ' + row.topic_title;
 const destination = row => ({ kind:'topic', id:row.topic_id, message:row.message_id });
+const activeReply = '.person-reply[data-card-reply],.person-reply[data-opening]';
 const parts = { messages:[], activity:['activity'], waiting:['waiting_on_me','waiting_on_them'], shared:['person_shared'] };
 
 export class PersonPage {
@@ -282,11 +295,13 @@ export class PersonPage {
     this.waitingPanel.replaceChildren();
     this.tells.replaceChildren();
     this.column?.replaceChildren();
-    this.say('People could not be refreshed. Reopen this page to try again.');
+    this.say('Could not load this person. ');
+    this.notice.append(button(this.doc, 'chip', () => this.refresh(), 'Try again'));
   }
   update(person) {
     if (!person) return this.unavailable();
-    if (!this.dm && person.dm_topic_id) {
+    if (!this.dm && person.dm_topic_id && this.tab === 'messages' &&
+        !this.waitingPanel.querySelector(activeReply) && !this.attempts.has('dm')) {
       this.open(personTarget(person), person.name);
       return;
     }
@@ -303,7 +318,16 @@ export class PersonPage {
     this.phoneWait.hidden = this.wait.hidden = this.badge.hidden = !person.asks_waiting;
     this.drawColumn();
     if (changed) { this.say(''); this.render(); }
-    for (const part of new Set(['person_shared','tells', ...parts[this.tab]])) this.load(part);
+    const needed = new Set(['person_shared','tells', ...parts[this.tab]]);
+    if (this.waitingPanel.querySelector(activeReply)) needed.add('waiting_on_me');
+    for (const part of ['activity', ...parts.waiting]) {
+      if (!needed.has(part)) this.reads.forget(part);
+    }
+    if (this.tab !== 'waiting') {
+      if (needed.has('waiting_on_me')) this.waitingPanel.querySelector('.outgoing')?.remove();
+      else this.waitingPanel.replaceChildren();
+    } else this.panel.replaceChildren();
+    for (const part of needed) this.load(part);
   }
   async load(part, more = false) {
     const reads = this.reads;
@@ -313,10 +337,12 @@ export class PersonPage {
       if (part === 'tells') this.renderTells();
       else {
         if (part === 'person_shared') this.drawColumn();
-        if (part === 'person_shared' || parts[this.tab].includes(part)) this.render();
+        if (parts.waiting.includes(part)) this.renderWaiting();
+        else if (part === 'person_shared' || parts[this.tab].includes(part)) this.render();
       }
     } catch (error) {
       if (this.current() && this.reads === reads) {
+        if (['forbidden','authority','reconnect'].includes(readFailure(error).kind)) return this.unavailable();
         this.say('Could not load ' + part.replaceAll('_',' ') + '. ');
         this.notice.append(button(this.doc, 'chip', () => { this.say(''); this.load(part, more); }, 'Retry'));
       }
@@ -347,10 +373,12 @@ export class PersonPage {
     const result = await this.act('dm', 'dm.open', {}, { person_id:this.id });
     if (!result?.topic_id || !this.current() || !this.person) return;
     if (this.dm && result.topic_id !== this.dm) return this.say('Could not confirm the private topic.');
-    this.show('messages');
+    if (this.dm) this.show('messages');
     this.write(result.topic_id, this.person, opener);
   }
   show(tab, land = false) {
+    if (tab === 'messages' && !this.dm && this.person?.dm_topic_id)
+      return this.open(personTarget(this.person), this.person.name);
     this.tab = tab;
     this.doc.body.dataset.personTab = tab;
     for (const el of this.tabs.children) {
@@ -424,11 +452,13 @@ export class PersonPage {
       if (!this.dm) panel.append(node(doc,'p','muted','No messages yet.'));
     } else if (tab === 'activity') this.renderActivity(pages.get(tab), shared);
     else if (tab === 'shared') this.renderShared(shared);
-    else {
-      // Keep the registered editor and its selection alive while a reply is open.
-      if (this.waitingPanel.querySelector('.person-reply[data-card-reply],.person-reply[data-opening]')) return;
-      this.waitingPanel.replaceChildren(...parts.waiting.map(part => this.waiting(part, pages.get(part))));
-    }
+    else this.renderWaiting();
+  }
+  renderWaiting() {
+    const { waitingPanel, reads } = this;
+    const sections = parts.waiting.map((part,index) =>
+      this.waiting(part, reads.pages.get(part), waitingPanel.children[index]));
+    arrange(waitingPanel, sections);
   }
   renderActivity(page, shared) {
     const { doc, panel } = this;
@@ -478,22 +508,35 @@ export class PersonPage {
     if (!page.items.length && page.next_cursor == null) tells.append(node(doc,'p','muted','No messages yet.'));
     tells.append(...this.more('tells','Older messages'));
   }
-  waiting(part, page) {
+  waiting(part, page, previous) {
     const { doc, viewer, name } = this, incoming = part === 'waiting_on_me';
-    const section = node(doc, 'section', 'wheelhouse wh-topic person-waiting');
+    const section = previous ?? node(doc, 'section', 'wheelhouse wh-topic person-waiting');
     const heading = 'Waiting on ' + (incoming ? 'you' : name);
-    section.append(node(doc,'h3','wh-status', heading + (page ? ' · ' + page.total : '')));
+    const children = [node(doc,'h3','wh-status', heading + (page ? ' · ' + page.total : ''))];
     if (!incoming) section.classList.add('outgoing');
-    if (!page) return section;
-    for (const row of page.items) {
+    // Only keep the registered composer if its Ask is still in the reader's
+    // projection. Do not let one open editor freeze updates to the other rows.
+    const writing = new Map([...section.querySelectorAll(activeReply)].map(host => {
+      const entry = host.closest('.wh-wait');
+      return [entry.dataset.ask, entry];
+    }));
+    for (const row of page?.items ?? []) {
+      const kept = writing.get(row.message_id);
+      if (kept && kept.dataset.topic === row.topic_id) {
+        kept.querySelector('.wh-question').textContent = row.excerpt;
+        children.push(kept);
+        continue;
+      }
       const entry = node(doc,'div','wh-wait');
       entry.dataset.ask = row.message_id;
+      entry.dataset.topic = row.topic_id;
       const link = () => this.open(destination(row),row.topic_title);
       const detail = node(doc,'div','wh-detail',incoming ? this.person.name : 'You asked ' + name, ' · ',
         clock(row.sent_ms),' · in ',button(doc,'person-link',link,place(row)));
       const actions = node(doc,'div','wh-actions');
       const replyHost = node(doc,'div','person-reply');
-      const prompt = node(doc,'div','wh-question',row.excerpt);
+      const prompt = node(doc,'div','wh-question');
+      prompt.textContent = row.excerpt;
       const current = () => this.current() && entry.isConnected;
       if (incoming) {
         const reply = async opener => {
@@ -556,9 +599,10 @@ export class PersonPage {
         actions.append(nudge,withdraw);
         entry.append(detail,prompt,actions);
       }
-      section.append(entry);
+      children.push(entry);
     }
-    section.append(...this.more(part,'Older questions'));
+    children.push(...this.more(part,'Older questions'));
+    arrange(section,children,doc.activeElement?.closest?.('.wh-wait'));
     return section;
   }
   renderShared(data) {
@@ -574,7 +618,7 @@ export class PersonPage {
       return shelf;
     };
     panel.append(group('topics','Topics', t => {
-      const waits = t.wait_counts?.questions || t.needs_you;
+      const waits = t.wait_counts?.questions ?? t.needs_you;
       const state = waits ? waits + ' waiting on you' : t.unread ? t.unread + ' new' :
         t.keeper?.name ? first(t.keeper.name) + ' keeps it' : '';
       return button(doc,'person-shared-row',() => this.open({kind:'topic',id:t.id}, t.title),
