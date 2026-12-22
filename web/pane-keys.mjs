@@ -78,8 +78,9 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.matches?.('a[href]') && at.querySelector('.inline-code-linked')) return null;
   if (at?.closest?.('.agent-card-waits, .agent-card-coordinate, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;
   if (at?.closest?.('.agent-wheelhouse') && at.matches('.agent-wheelhouse-row, button, a[href]')) return null;
+  if (at?.matches?.('.workspace-eyebrow-link') && returnShown(at, doc)) return null;
   if (at?.matches?.('.topic-header-tabs [role="tab"], .team-filter[role="tab"]') && returnShown(at, doc)) return null;
-  if (at?.closest?.('.topic-knowledge') && at.matches?.('button, a[href], summary, [role="button"]')) return null;
+  if (at?.closest?.('.topic-knowledge, .topic-agent-roster') && at.matches?.('button, a[href], summary, [role="button"]')) return null;
   if (at?.closest?.('.message-window-reference') || at?.matches?.('.message-pop-out, .message-window button, .message-window a[href]')) return null;
   // An interactive cover can also be pinned outside the message list.
   if (at?.matches?.('.cover-actions button, .cover-actions a[href]')) return null;

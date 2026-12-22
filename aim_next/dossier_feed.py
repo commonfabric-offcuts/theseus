@@ -256,7 +256,7 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None)
     return db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
         " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true',"
-        " json_type(a.value,'$.done.ask_id')='text') FROM message_acts a"
+        " json_type(a.value,'$.done.ask_id')='text',json_extract(a.value,'$.done') IS NOT NULL) FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside"
         " FROM " + source +
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
@@ -308,13 +308,16 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
 
     rows = _topic_root_rows(db, actor, topic, tag)
     context = {} if context is None else context
-    selected, open_count, archived, kept_count = [], 0, 0, 0
+    selected = []
+    open_count = archived = done_count = kept_count = 0
     open_rows, listed_rows = [], []
     open_ids = collect_open if collect_open is not None else ([] if cache_key is not None else None)
     stars = None
     gaps, anchor, gap = [], None, None
     for row in rows:
-        boundary, keep, done = json.loads(row["aside"]) if row["aside"] is not None else (None, False, False)
+        boundary, keep, choice_done, done = (
+            json.loads(row["aside"]) if row["aside"] is not None else (None, False, False, False)
+        )
         in_feed = not _archived(db, actor, topic["id"], row["id"], boundary, context)
         if in_feed:
             open_count += 1
@@ -322,7 +325,9 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                 open_ids.append(row["id"])
         else:
             kept = bool(keep)
-            if not done and not kept:
+            # Only a closing Ask choice overrides a star. Manual Done still
+            # counts when the dossier actually reaches the archive shelf.
+            if not choice_done and not kept:
                 if tag is not None:
                     kept = db.execute("SELECT " + dossier_starred("SELECT :root"),
                                       {"actor": actor, "topic": topic["id"], "root": row["id"]}).fetchone()[0]
@@ -330,8 +335,10 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                     if stars is None:
                         stars = topic_stars(db, actor, topic["id"], context)
                     kept = row["id"] in stars
-            if done or not kept:
+            if choice_done or not kept:
                 archived += 1
+                if done:
+                    done_count += 1
                 continue
             kept_count += 1
         if cache_key is not None:
@@ -363,7 +370,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
             if stamp is not None:
                 gap["first_ms"] = min(gap["first_ms"], stamp) if gap["first_ms"] is not None else stamp
                 gap["last_ms"] = max(gap["last_ms"], stamp) if gap["last_ms"] is not None else stamp
-    counts = {"open": open_count, "archived": archived}
+    counts = {"open": open_count, "archived": archived, "done": done_count}
     if kept_count:
         counts["open_dossiers"] = open_count + kept_count
     if cache_key is not None:

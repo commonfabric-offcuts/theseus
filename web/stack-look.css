@@ -3376,6 +3376,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   overflow-wrap: anywhere;
   white-space: normal;
 }
+.topic-pin[data-kind=wiki_page] .topic-pin-title { -webkit-line-clamp: 1; }
+.topic-pin-kind { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .topic-pin[data-dimmed] .topic-pin-title { color: color-mix(in srgb, var(--ink) 82%, var(--pin-fill)); }
 .topic-pin[data-dimmed] .topic-pin-icon > .glyph { opacity: .65; }
 .topic-pin-icon:has(.topic-pin-thumbnail:not([hidden])) > .glyph { display: none; }
@@ -3505,6 +3507,10 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   object-fit: contain;
 }
 .topic-pin-preview { max-height: 15.5rem; overflow: hidden; padding: .1rem .55rem 0; font-size: .92rem; line-height: 1.5; overflow-wrap: anywhere; }
+.topic-pin-wiki { max-height: 15.5rem; overflow: auto; padding: .1rem .55rem; font-size: .92rem; line-height: 1.5; overflow-wrap: anywhere; }
+.topic-pin-wiki h3 { margin: .45rem 0 .15rem; font-size: .8rem; }
+.topic-pin-fact { white-space: pre-wrap; }
+.topic-pin-fact + .topic-pin-fact { margin-top: .3rem; }
 .topic-pin-preview[data-fade] { mask-image: linear-gradient(black calc(100% - 3rem), transparent); }
 .topic-pin-page-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .3rem; padding: .35rem .55rem 0; font-size: .8rem; }
 .topic-pin-page-foot button { background: transparent; border: 0; padding: .2rem 0; color: var(--accent); font: inherit; font-weight: 600; }

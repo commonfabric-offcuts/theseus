@@ -1,4 +1,5 @@
 import { currentImages, imageBarrier, freezeImages, readableUploads, refusedAtDraft } from './upload-state.mjs';
+import { freezeKnowledgeLinks, restoreKnowledgeLinks } from './knowledge-draft.mjs';
 
 // Private writing state. DOM, transport and persistence are separate owners.
 const copy = value => structuredClone(value);
@@ -293,6 +294,7 @@ export class Editor {
       status: 'preparing', preparationConfirmed: false, receipt: null, presentPending: true,
     };
     freezeImages(this, submission);
+    freezeKnowledgeLinks(this, submission);
     this.submissions.push(submission);
     // A stays visible in submissions. New keystrokes have a separate local home
     // immediately, even before the server assigns the successor generation.
@@ -351,6 +353,7 @@ export class Editor {
         holdsWriting(this.draft) || this.imageReservation || this.imageBusy || this.uploadOpaque ||
         (visibleDossier(item) ? this.sendConflict : this.conflict) || this.authorityRecovery) return false;
     for (const field of DRAFT_FIELDS) if (Object.hasOwn(item.snapshot, field)) this.draft[field] = copy(item.snapshot[field]);
+    restoreKnowledgeLinks(this, item);
     this.replyEdit = this.visibleReply && item.snapshot.reply_through === this.draft.reply_through &&
       Number.isSafeInteger(item.replyEditCommit) ? { through: this.draft.reply_through, commit: item.replyEditCommit } : null;
     this.localVersion++;

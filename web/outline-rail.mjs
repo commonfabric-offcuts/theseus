@@ -1041,6 +1041,13 @@ export class OutlineRail {
       event.preventDefault(); event.stopPropagation();
       if (this.handles) this.setOpen(outcome, action === 'right' || action === 'open');
     };
+    // The first outcome still leads up to New outcome when the heading
+    // pencil gives way to the strip. The tile keeps its native Tab stop.
+    name.onkeydown = event => {
+      if (!this.single || keyAction(event) !== 'up' || this.tree.list()[0]?.el !== name) return;
+      event.preventDefault(); event.stopPropagation();
+      this.single.plus.focus();
+    };
     // Return activates this same link. Let only navigation reach the phone
     // drawer's link handler so it stays open for an in-place fold.
     name.onclick = event => {
@@ -2244,7 +2251,8 @@ export class OutlineRail {
         start = null; line.input.value = ''; close();
         await this.open({ kind: 'workspace', id }, title);
       } });
-    const close = lineFromButton({ button: this.newOutcome, after: this.newOutcome.closest('.ol-heading'), line });
+    const close = lineFromButton({ button: this.newOutcome, after: this.newOutcome.closest('.ol-heading'), line,
+      trigger: () => this.single?.plus ?? this.newOutcome });
     this.outcomeNameLine = line;
     this.closeOutcomeLine = close;
   }

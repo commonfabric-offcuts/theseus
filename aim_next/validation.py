@@ -559,13 +559,13 @@ VIEWS = {
     "post_edit_hint": {"message_id", "topic_id", "reply_to", "include_open_ask"},
     "open_ask_replies": {"topic_id"},
     "dossier_trash": {"topic_id", "cursor", "limit", "message_ids"},
-    "dossier_archive": {"topic_id", "cursor", "limit"},
+    "dossier_archive": {"topic_id", "cursor", "limit", "fold"},
     "dossier_selection": {"topic_id", "message_ids", "tag_name"},
     "dossier_tag_names": {"workspace_id", "message_id", "media_id", "page_id", "topic_id", "link_seq", "prefix", "limit", "cursor", "include_applied"},
     "dossier_topic_tags": {"topic_id", "cursor"},
     "dossier_tagged": {"topic_id", "name", "cursor"},
     "topic_open_dossiers_by_tag": {"topic_id", "name", "cursor", "limit", "one_dossier"},
-    "dossier_archive_by_tag": {"topic_id", "name", "cursor", "limit"},
+    "dossier_archive_by_tag": {"topic_id", "name", "cursor", "limit", "fold"},
     "tools": {"workspace_id"}, "tool": {"tool_id", "cursor", "limit"}, "topic_tools": {"topic_id"},
 }
 
@@ -646,6 +646,9 @@ def _view_arguments(name, args):
     # No public or private view can substitute an actor from a JSON field.
     if set(args) - VIEWS[name]:
         raise Refusal("INVALID_ARGUMENT", "Unsupported view arguments, including actor or owner overrides")
+    if (name in ("dossier_archive", "dossier_archive_by_tag") and "fold" in args
+            and args["fold"] not in ("done", "archived")):
+        raise Refusal("INVALID_ARGUMENT", "Archive fold must be done or archived")
     if name == "topic_open_timings" and "reader" in args:
         _identifier(args["reader"], "reader")
         if "workspace_id" in args:

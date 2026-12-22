@@ -106,6 +106,10 @@ async function exercise(page, origin, control, run) {
   await panel.waitFor({ state: 'hidden' });
   await drawer();
   await start.scrollIntoViewIfNeeded();
+  // Only the tooltip should lay out the shortcut glyphs, on hover or focus.
+  assert.equal(await start.locator('kbd').evaluate(el => el.getClientRects().length), 0);
+  assert.equal(await start.getAttribute('data-tip'), mac ? 'Settings ⌘,' : 'Settings Ctrl+,');
+  assert.equal(await start.getAttribute('aria-keyshortcuts'), shortcut);
   await page.waitForFunction(() => document.getElementById('health-link').textContent === 'Health');
   assert.equal(await page.locator('#settings-open.red').count(), 0);
   await shot('rail');
