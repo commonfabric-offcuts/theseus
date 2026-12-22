@@ -900,10 +900,10 @@
   .dossier-cover .md-table :is(th,td):first-child .md-cell{width:max-content;max-width:min(8rem,25vw)}
 }
 .cover-section{display:block;min-width:0;margin-top:.45rem}
-.cover-section-heading{display:flex;align-items:baseline;gap:.4em;list-style:none;min-width:0}
+.cover-section-heading{display:flex;align-items:baseline;gap:.4em;cursor:pointer;list-style:none;min-width:0}
 .cover-section-heading::-webkit-details-marker{display:none}
-.cover-help>.cover-section-heading::before{content:'›';flex:none;display:inline-block;transform:rotate(0deg);font-size:1.1em;line-height:1;color:var(--muted)}
-.cover-help[open]>.cover-section-heading::before{transform:rotate(90deg)}
+.cover-section-heading::before{content:'›';flex:none;display:inline-block;transform:rotate(0deg);font-size:1.1em;line-height:1;color:var(--muted)}
+.cover-section[open]>.cover-section-heading::before{transform:rotate(90deg)}
 .cover-section-heading>.md-heading{display:block;min-width:0;flex:1;margin:0}
 .cover-section-heading:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:.2rem}
 .cover-section-body{min-width:0}
@@ -1025,7 +1025,7 @@
 .cover-footer-meta .cover-refresh-status{min-width:0}
 .cover-footer-links:has(>.cover-help[open]){flex-basis:100%}
 .cover-help{margin:0}
-.cover-help>.cover-section-heading{cursor:pointer;align-items:center;width:fit-content;min-height:2rem;padding:0 .28rem;
+.cover-help>.cover-section-heading{align-items:center;width:fit-content;min-height:2rem;padding:0 .28rem;
   border-radius:.25rem;-webkit-tap-highlight-color:transparent}
 .cover-help>.cover-section-heading::before{order:1}
 @media(hover:hover) and (pointer:fine){
@@ -1160,14 +1160,22 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:center;
 }
 .cover-section-label{flex:none;font-weight:600}
+.cover-section-peek{min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cover-section-heading>.cover-section-written{order:1;flex:none;margin-inline-start:auto;color:var(--muted);
+  font-size:.75rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cover-structured-section[open]>.cover-section-heading>.cover-section-written{display:none}
+.cover-section-heading>.cover-choice-count{min-width:0;color:var(--accent);font-size:.75rem;overflow-wrap:anywhere}
 #reader-cover[open]:has(.cover-row-choice-actions:not([hidden])){
   max-block-size:75%;overflow-y:auto;overscroll-behavior-y:contain;scroll-padding-block:.5rem
 }
 .cover-structured-section>.cover-section-body{padding:0 .22rem .3rem}
 .cover-decided .cover-section-label{font-variant-caps:all-small-caps;letter-spacing:.06em}
 .cover-decision-count{flex:none;color:var(--muted);font-size:.75rem}
-.cover-decision-words,.cover-decision-credit{display:flex;align-items:baseline;min-width:0}
-.cover-decision-credit{gap:.35em}
+.cover-decided .cover-section-peek,.cover-decision-words,.cover-decision-credit{display:flex;align-items:baseline;min-width:0}
+.cover-decided .cover-section-peek,.cover-decision-credit{gap:.35em}
+.cover-decided .cover-section-peek{flex:1}
+.cover-decided .cover-section-peek time{margin-inline-start:auto}
+.cover-decided[open] .cover-section-peek{display:none}
 .cover-decision-row{display:grid;grid-template-columns:minmax(0,1fr) fit-content(45%);gap:.65em;padding:.12em 0}
 .cover-decision-clip{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cover-decision-question,.cover-decision-credit{color:var(--muted)}
@@ -1175,7 +1183,7 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
 .cover-decision-option::before{content:'✓ ';color:var(--accent)}
 .cover-decision-arrow{white-space:pre;flex:none}
 .cover-decision-credit{font:.75rem ui-monospace,SFMono-Regular,Consolas,monospace}
-.cover-decision-credit time{flex:none;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.cover-decision-credit time,.cover-decided .cover-section-peek time{flex:none;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
 @media(max-width:480px){
   .cover-decision-row{
     grid-template-columns:max-content minmax(0,1fr) fit-content(55%);
