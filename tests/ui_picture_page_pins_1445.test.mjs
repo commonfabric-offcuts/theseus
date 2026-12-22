@@ -304,11 +304,11 @@ test('the pin menu offers only distinct destinations after a move and on a Noteb
     for (const item of items) if (item.label.startsWith('Open')) await item.act();
     return items.map(item => item.label);
   };
-  assert.deepEqual(await actions(rows()[0]), ['Open in window', 'Copy link', 'Unpin']);
-  assert.deepEqual(await actions(rows()[1]), ['Open in window', 'Open in topic', 'Copy link', 'Unpin']);
+  assert.deepEqual(await actions(rows()[0]), ['Open page', 'Copy link', 'Unpin']);
+  assert.deepEqual(await actions(rows()[1]), ['Open in topic', 'Open in window', 'Copy link', 'Unpin']);
   assert.deepEqual(await actions(rows()[2]), ['Open in topic', 'Copy link', 'Unpin']);
-  assert.deepEqual(opened, [['page', page.id], ['picture', destination.id, 'map'],
-    ['topic', destination.id, 'plan'], ['topic', destination.id, 'former']]);
+  assert.deepEqual(opened, [['page', page.id], ['topic', destination.id, 'plan'],
+    ['picture', destination.id, 'map'], ['topic', destination.id, 'former']]);
 });
 
 const filePin = (id, bytes) => ({
@@ -453,11 +453,18 @@ test('the open picture menu mutes an in-flight update and rechecks the outcome o
   await stale.act();
   assert.equal(sent.length, 0);
   open = true;
+  const button = row.head.querySelector('[data-pin-action=update]');
+  assert.equal(button.title, 'Ask for update');
   const sending = ask().act();
+  assert.equal(button.title, 'Update asked');
+  assert.equal(button.getAttribute('aria-disabled'), 'true');
+  await button.onclick();
   assert.equal(sent.length, 1);
   assert.equal(ask().awaiting, true);
   finish({ ...sent[0], status: 'rejected', recorded: true, error: { message: 'The outcome is closed.' } });
   await sending;
+  assert.equal(button.title, 'Ask for update');
+  assert.equal(button.getAttribute('aria-disabled'), 'false');
   assert.equal(ask().awaiting, false);
 });
 

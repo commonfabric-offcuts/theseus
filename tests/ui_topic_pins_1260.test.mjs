@@ -791,7 +791,7 @@ test('1599 expanded dossier and cover pins offer Mark done independently of Ask 
     assert.ok(choice, kind);
     assert.deepEqual([choice.label, choice.keys, choice.glyph], ['Mark done', '⇧⌘→', 'seat-done']);
     assert.deepEqual(choices.map(x => x.label).slice(-4), [
-      kind === 'cover' ? 'Ask for update' : 'Open in topic', 'Mark done', 'Copy link', 'Unpin']);
+      kind === 'cover' ? 'Ask for update' : 'Open in window', 'Mark done', 'Copy link', 'Unpin']);
     choice.act();
     assert.deepEqual(done, [['one', opener]]);
     assert.ok(row.open);
@@ -801,5 +801,59 @@ test('1599 expanded dossier and cover pins offer Mark done independently of Ask 
     assert.equal(done.length, 1, 'a menu opened before a move cannot act on the old target');
     pins.menu(row, opener);
     assert.equal(offer(), undefined);
+  }
+});
+
+test('1601 header, right click and overflow share ordered actions and retain the actual opener', async t => {
+  for (const kind of ['message', 'dossier', 'cover']) {
+    const item = { id: 'one', topic_id: topic, author_kind: 'agent', author_id: 'guide', revision: 1, body: 'Walk',
+      stack_position: { root_id: 'one' }, acts: { cover: { writer: 'guide', by: 'guide', root_id: 'one', revision: 3,
+        stands: 'Open at ten.', waiting: [] } } };
+    const { pins } = renderedPins(t, [source('one', { kind, agent_writer: 'guide' })], () => ({ items: [item] }));
+    configureCoverRefresh(() => ({ bootstrap: pins.bootstrap }));
+    t.after(() => configureCoverRefresh(null));
+    const opened = [];
+    let choices;
+    pins.openMenu = ({ items }) => { choices = items; };
+    pins.openWindow = (pin, anchor) => opened.push(['window', pin.id, anchor]);
+    pins.openMessage = (id, anchor) => opened.push(['message', id, anchor]);
+    pins.center = id => { opened.push(['center', id]); return true; };
+    pins.markDone = (target, anchor) => opened.push(['done', target.id, anchor]);
+    await pins.start();
+    const [row] = pins.rows.values();
+    await row.button.onclick();
+    const expected = [kind === 'message' ? 'Open message' : 'Open dossier', 'Open in window',
+      ...(kind !== 'dossier' ? ['Ask for update'] : []), ...(kind !== 'message' ? ['Mark done'] : []), 'Copy link', 'Unpin'];
+    const controls = () => row.head.children.filter(button => button.dataset.pinAction);
+    const buttons = controls();
+    assert.deepEqual(buttons.map(button => button.getAttribute('aria-label')), expected, kind);
+    assert.deepEqual(buttons.map(button => button.title), expected.map(label => label === 'Mark done' ? 'Mark done (⇧⌘→)' : label));
+    assert.equal(row.head.children.at(-1), row.fold);
+    pins.menu(row, buttons[0]);
+    assert.deepEqual(choices.map(x => x.label), expected);
+    assert.deepEqual(choices.map(x => x.key), buttons.map(button => button.dataset.pinAction));
+    await row.overflow.onclick();
+    assert.deepEqual(choices.map(x => x.label), expected.slice(1));
+    for (let pass = 0; pass < 2; pass++) {
+      pins.paint();
+      assert.ok(controls().every((button, index) => button === buttons[index]));
+      await buttons[0].onclick();
+      assert.deepEqual(opened.pop(), kind === 'message' ? ['message', 'one', buttons[0]] : ['center', 'one']);
+      await buttons[1].onclick();
+      assert.deepEqual(opened.pop(), ['window', 'one', buttons[1]]);
+    }
+    if (kind !== 'message') {
+      const done = buttons.at(-3);
+      await done.onclick();
+      assert.deepEqual(opened.pop(), ['done', 'one', done]);
+      item.stack_position.trashed = true;
+      await done.onclick();
+      pins.paint();
+      assert.ok(!row.head.contains(done));
+    }
+    pins.changed();
+    assert.deepEqual(row.head.children, [row.fold]);
+    await buttons[0].onclick();
+    assert.deepEqual(opened, [], 'clearing a panel retires its controls');
   }
 });

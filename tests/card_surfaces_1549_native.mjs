@@ -1,4 +1,5 @@
 // Run from either checkout with OUT chromium|webkit [label regex] [--before].
+import { launchPinnedWindow } from './pin_action_controls.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -106,7 +107,7 @@ try {
       await pin.waitFor();
       await page.mouse.move(1, 1);
       await page.locator('.topic-pin-panel').screenshot({ path: path('pin.png') });
-      await page.locator('.topic-pin-launch').click();
+      await launchPinnedWindow(page);
       await floating.waitFor();
       await page.mouse.move(1, 1);
       for (const state of ['read', 'marked', 'cleared']) {

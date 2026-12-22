@@ -3467,11 +3467,12 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   min-width: 0;
   margin: .35rem 0 .05rem;
   margin-inline-start: calc(-1 * var(--lead));
-  padding: .1rem .55rem .55rem;
+  --pin-inset: .55rem;
+  padding: .1rem var(--pin-inset) .55rem;
   border-radius: .6rem;
   box-shadow: 0 0 0 1px var(--line);
 }
-.topic-pin[data-kind=cover] .topic-pin-panel { box-shadow: none; padding: 0; }
+.topic-pin[data-kind=cover] .topic-pin-panel { --pin-inset: 0px; box-shadow: none; padding: 0; }
 .topic-pin[data-kind=picture] .topic-pin-panel { background: color-mix(in srgb, var(--pin-ground) 70%, black); }
 :root[data-look=paper] .topic-pin[data-kind=picture] .topic-pin-panel { background: color-mix(in srgb, var(--pin-ground) 90%, #6b6250); }
 .topic-pin-head {
@@ -3502,6 +3503,25 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 }
 .topic-pin-head button:hover { background: var(--row-hover); color: var(--ink); }
 .topic-pin-fold .glyph { transform: rotate(180deg); }
+/* Measure the full panel, including its inset. Keep Knowledge's shared shell unchanged. */
+.topic-pins .topic-pin-head {
+  container: pin-head / inline-size;
+  margin-inline: calc(-1 * var(--pin-inset));
+}
+.topic-pins .topic-pin-head-icon { margin-inline-start: var(--pin-inset); }
+.topic-pins .topic-pin-fold { margin-inline-end: var(--pin-inset); }
+.topic-pins .topic-pin-head button { width: 28px; height: 28px; }
+.topic-pins .topic-pin-head [data-pin-action=update][aria-disabled=true] { opacity: .4; }
+.topic-pins .topic-pin-head [data-pin-action]:where(:not([data-pin-action=open])) { display: none; }
+@media (width > 760px) {
+  @container pin-head (width >= 480px) {
+    .topic-pins .topic-pin-head [data-pin-action] { display: grid; }
+    .topic-pins .topic-pin-head .topic-pin-menu { display: none; }
+  }
+}
+@media (max-width: 760px), (hover: none), (pointer: coarse) {
+  .topic-pins .topic-pin-head button { width: 44px; height: 44px; }
+}
 .message-menu-list[aria-label="Pin actions"] > .menu-heading { max-height: 28dvh; overflow: auto; overflow-wrap: anywhere; white-space: normal; }
 .topic-pin-picture:not([hidden]) { display: block; width: 100%; border: 0; padding: 0; background: transparent; }
 .topic-pin-picture[data-loading] { height: 0; min-height: 0; overflow: hidden; visibility: hidden; }

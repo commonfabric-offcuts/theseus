@@ -1,4 +1,5 @@
 // Run from either checkout with OUT chromium|webkit [label regex] [--before].
+import { launchPinnedWindow } from './pin_action_controls.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -142,7 +143,7 @@ try {
         const actions = panel.locator('.message-window-footer-actions');
         await page.locator('.topic-pin-open').click();
         for (const cycle of [1, 2]) {
-          await page.locator('.topic-pin-launch').click();
+          await launchPinnedWindow(page);
           await panel.waitFor();
           const wide = width === 1440 && cycle === 2;
           if (wide) await widen(page, panel);

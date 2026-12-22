@@ -1,4 +1,5 @@
 // Run in either checkout with OUT chromium|webkit [--before] [WIDTH-LOOK].
+import { openPinMenu } from './pin_action_controls.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -164,7 +165,7 @@ async function check(width, look) {
       await capture('panel');
       await press(panel.locator('.topic-pin-fold'));
       await open();
-      await press(panel.locator('.topic-pin-menu'));
+      await openPinMenu(panel, press);
       await change('t1', false, page.getByRole('menuitem', { name: 'Unpin', exact: true }));
       await change('t1', true, page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true }));
       await open();

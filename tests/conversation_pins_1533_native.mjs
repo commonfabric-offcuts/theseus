@@ -1,5 +1,6 @@
 // Run in the checkout under test with OUT chromium|webkit [--before] [WIDTH-LOOK].
 // Use the explicit Conversation route so that bare outcome links are independent.
+import { openPinMenu } from './pin_action_controls.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -123,7 +124,7 @@ async function check(width, look) {
           await panel.waitFor({ state: 'hidden' });
         }
       }
-      await press(panel.locator('.topic-pin-menu'));
+      await openPinMenu(panel, press);
       await change('message', false, page.getByRole('menuitem', { name: 'Unpin', exact: true }));
       await strip().waitFor({ state: 'hidden' });
       for (const kind of ['dossier', 'cover']) {
@@ -155,7 +156,7 @@ async function check(width, look) {
       await snap('persisted');
       for (const kind of ['page', 'picture', 'cover', 'dossier']) {
         await press(pin(kind).locator('.topic-pin-open'));
-        await press(pin(kind).locator('.topic-pin-menu'));
+        await openPinMenu(pin(kind), press);
         await change(kind, false, page.getByRole('menuitem', { name: 'Unpin', exact: true }));
       }
       await strip().waitFor({ state: 'hidden' });

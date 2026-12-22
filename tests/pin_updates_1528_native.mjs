@@ -1,4 +1,5 @@
 // Run this script from each checkout with OUT chromium|webkit [--before] [--quick].
+import { openPinMenu } from './pin_action_controls.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -87,7 +88,7 @@ async function exercise(page, sample, control, phone) {
     if (label === 'picture') await verifyPicture('Cliff.png', 176);
     if (label === 'cover') await panel.locator('.dossier-cover').waitFor();
     if (label === 'card') await panel.getByText('The west gate opens at nine.', { exact: false }).last().waitFor();
-    await press(panel.locator('.topic-pin-menu'));
+    await openPinMenu(panel, press);
     await copy.waitFor();
     const entries = await menuItems.allTextContents();
     sample.menus[label] = entries;
@@ -96,11 +97,11 @@ async function exercise(page, sample, control, phone) {
       assert.equal(await ask.count(), 0);
       await page.keyboard.press('Escape');
     } else for (const pass of [1, 2]) {
-      if (pass === 2) await press(panel.locator('.topic-pin-menu'));
+      if (pass === 2) await openPinMenu(panel, press);
       await ask.waitFor();
       assert.equal(await ask.count(), 1, JSON.stringify(entries));
       const positions = await menuItems.evaluateAll(items => items.map(item => item.textContent.trim()));
-      assert.equal(positions.indexOf('Ask for update') + 1, positions.indexOf('Copy link'));
+      assert.equal(positions.indexOf('Ask for update') + 1, positions.findIndex(label => /^(Mark done|Copy link)/.test(label)));
       const isCover = label === 'cover';
       const kind = isCover ? 'stack.cover_refresh' : 'message.refresh';
       const revision = isCover ? Number(await panel.locator('.dossier-cover').getAttribute('data-cover-quote-revision')) : pass;
@@ -115,7 +116,7 @@ async function exercise(page, sample, control, phone) {
       await panel.locator('.refresh-request-line').filter({ hasText: 'asked' }).first().waitFor();
       if (pass === 1) {
         await frame(label + '-waiting');
-        await press(panel.locator('.topic-pin-menu'));
+        await openPinMenu(panel, press);
         await ask.waitFor();
         assert.equal(await ask.getAttribute('aria-disabled'), 'true');
         await ask.focus();
@@ -159,7 +160,7 @@ async function exercise(page, sample, control, phone) {
         await press(row.locator('.topic-pin-open'));
         const panel = row.locator('.topic-pin-panel');
         await panel.locator(['[data-pin-message]', '.dossier-cover', '.topic-pin-picture img'][index]).first().waitFor();
-        await press(panel.locator('.topic-pin-menu'));
+        await openPinMenu(panel, press);
         await view.getByRole('menuitem', { name: 'Copy link', exact: true }).waitFor();
         assert.equal(await view.getByRole('menuitem', { name: 'Ask for update', exact: true }).count(), 0);
         await view.keyboard.press('Escape');

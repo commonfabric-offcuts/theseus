@@ -1,4 +1,5 @@
 // Run from either checkout. Pass OUT chromium|webkit [label regex] [--before].
+import { openPinMenu } from './pin_action_controls.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -183,11 +184,11 @@ async function check(width, look, scheme, label) {
       await capture('focus');
       await press(actions);
     }
-    assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Open in window', 'Copy link', 'Unpin']);
+    assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Open page', 'Copy link', 'Unpin']);
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'hidden' });
     await icon(1).press('Shift+F10');
-    assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Open in window', 'Open in topic', 'Copy link', 'Unpin']);
+    assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Open message', 'Open in window', 'Copy link', 'Unpin']);
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'hidden' });
     const open = async i => {
@@ -294,7 +295,7 @@ async function check(width, look, scheme, label) {
       for (let attempt = 0; attempt < 2; attempt++) {
         if (attempt === 0) await press(panel(3).locator('.topic-pin-launch'));
         else {
-          await press(panel(3).locator('.topic-pin-menu'));
+          await openPinMenu(panel(3), press);
           await press(menu.getByRole('menuitem', { name: 'Open in window' }));
         }
         await popout.waitFor();
@@ -305,7 +306,7 @@ async function check(width, look, scheme, label) {
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } });
     });
-    await press(panel(2).locator('.topic-pin-menu'));
+    await openPinMenu(panel(2), press);
     await press(menu.getByRole('menuitem', { name: 'Copy link' }));
     const copied = new URL(await page.evaluate(() => window.copied));
     assert.equal(copied.searchParams.get('topic'), topic_id);
@@ -325,8 +326,7 @@ async function check(width, look, scheme, label) {
     assert.ok(await strip.evaluate(el => el.getBoundingClientRect().bottom <=
       document.querySelector('#messages [data-center-dossier]').getBoundingClientRect().top + 1));
     await capture('single', icon(0));
-    await press(panel(2).locator('.topic-pin-menu'));
-    await press(menu.getByRole('menuitem', { name: 'Open in window' }));
+    await press(panel(2).getByRole('button', { name: 'Open page', exact: true }));
     await page.locator('.notebook-sheet .notebook-menu').waitFor();
     assert.deepEqual(facts.errors, []);
   } catch (error) {
