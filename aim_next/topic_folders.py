@@ -99,7 +99,7 @@ class TopicFolders:
         for item in items:
             item.update(placements[item["id"]])
 
-    def _folder_counts(self, db, workspace_id, unread, waits):
+    def _folder_counts(self, db, workspace_id, rail):
         # Membership was checked for the whole requested page. Match the
         # outline's tree row limit before looking up any placements.
         limit = LIMITS["folder_tree_rows"]
@@ -108,7 +108,8 @@ class TopicFolders:
         if len(parents) > limit:
             return None
         result = {}
-        if not parents or not (unread or waits):
+        topics = rail.by_workspace[workspace_id]
+        if not parents or not topics:
             return result
         reached = {}
         for topic, folder in db.execute(
@@ -116,23 +117,21 @@ class TopicFolders:
                 "CROSS JOIN topics t ON t.id=counted.value "
                 "CROSS JOIN folder_entries e ON e.topic_id=t.id "
                 "WHERE t.workspace_id=? AND t.kind='topic' AND t.archived=0 AND t.state<>'done'",
-                (_json(list(unread.keys() | waits.keys())), workspace_id)):
+                (_json(list(topics)), workspace_id)):
             folders = reached.setdefault(topic, set())
             while folder in parents and folder not in folders:
                 folders.add(folder)
                 folder = parents[folder]
         for topic, folders in reached.items():
-            new, addressed = unread.get(topic, (0, 0))
-            wait = waits.get(topic)
+            row = rail.topic(topic)
             for folder in folders:
                 total = result.setdefault(folder, {
-                    "unread": 0, "addressed": 0, "wait_counts": {"questions": 0, "to_accept": 0},
+                    "unread": 0, "addressed": 0, "needs_you": 0, "wait_counts": {"questions": 0, "to_accept": 0},
                 })
-                total["unread"] += new
-                total["addressed"] += addressed
-                if wait:
-                    total["wait_counts"]["questions"] += wait["questions"]
-                    total["wait_counts"]["to_accept"] += wait["to_accept"]
+                for field in ("unread", "addressed", "needs_you"):
+                    total[field] += row[field]
+                for kind in total["wait_counts"]:
+                    total["wait_counts"][kind] += row["wait_counts"][kind]
         return result
 
     def _folder_ancestors(self, db, workspace_id, folder_id):

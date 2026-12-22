@@ -203,6 +203,7 @@ try {
       }
       await go('topic=t1&view=agents');
       await panel.locator('.topic-roster-heading h2').filter({ hasText: control ? /^In this topic/ : 'Agents and people' }).waitFor();
+      if (await panel.locator('.topic-roster-toggle[aria-expanded=false]').count()) await press(panel.locator('.topic-roster-toggle'));
       await panel.locator(control ? '.topic-roster-add .topic-roster-create' : '.topic-roster-team .topic-roster-create').waitFor();
       await panel.locator('[data-team-actor=visitor].topic-only-agent').waitFor();
       assert.equal(await panel.locator('.team-additions, .team-overview, .team-filters:visible').count(), 0);

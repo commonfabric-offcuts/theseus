@@ -272,6 +272,7 @@ export class InlineComposer {
       this.kind = this.mode === 'dossier-reply' ? 'message' : this.mode;
       const returnFocus = this.popReturnFocus; this.popReturnFocus = null;
       this.popSent = null;
+      this.resourceSent = null;
       const discardedWikiMessage = !sending && this.discardEmptyWikiMessage();
       if ((this.firstOfferEditor && this.clearFirstOffer()) || discardedWikiMessage) this.paintRecipients();
       if (returnFocus === headerPencil || returnFocus === callbacks.headerNote) returnFocus?.setAttribute('aria-expanded', 'false');
@@ -1295,6 +1296,7 @@ export class InlineComposer {
     this.popReturnFocus = returnFocus;
     if (this.firstOfferEditor && this.clearFirstOffer()) this.paintRecipients();
     this.popSent = sent;
+    this.resourceSent = null;
     this.popDockedDossier = this.dossierReply && (this.mode ?? this.kind) === 'message' && this.hasDockedDossier() ? this.editor : null;
     this.sheet.showModal(); this.popped = true; this.opening = Symbol();
     if (returnFocus === headerNote || returnFocus?.id === 'new-message') returnFocus?.setAttribute('aria-expanded', 'true');
@@ -1314,7 +1316,7 @@ export class InlineComposer {
     if (!this.sheetHeight?.open()) this.trackSheetHeight();
     return true;
   }
-  async popResource(resource, returnFocus) {
+  async popResource(resource, returnFocus, sent) {
     const p = this.presentation, editor = this.editor;
     if (!this.admits() || !this.pop('message', { returnFocus })) return;
     const opening = this.opening;
@@ -1335,9 +1337,12 @@ export class InlineComposer {
       }
     } else {
       const links = knowledgeLinks(editor);
-      if (links.some(link => link.url === resource.url)) return;
-      changeLinks(editor, [...links, resource]);
+      if (!links.some(link => link.url === resource.url)) changeLinks(editor, [...links, resource]);
     }
+    // Only this opening can follow the receipt. Reopening an existing
+    // chip after Cancel also opts in, without changing its addressing.
+    if (!current()) return;
+    this.resourceSent = sent;
     this.callbacks.edit(editor, p);
     this.paintRecipients();
     this.paintStatus();
@@ -1467,10 +1472,10 @@ export class InlineComposer {
   popFirstMessage(addressees, returnFocus, sent) {
     this.popWithRecipients(addressees, { returnFocus, sent });
   }
-  popAddressed(addressee, intent, returnFocus, { explicit = false } = {}) {
-    return this.popWithRecipients([addressee], { returnFocus, intent, explicit });
+  popAddressed(addressee, intent, returnFocus, { explicit = false, onSent = null } = {}) {
+    return this.popWithRecipients([addressee], { returnFocus, intent, explicit, onSent });
   }
-  popAgentCardAsk(actor, returnFocus) {
+  popAgentCardAsk(actor, returnFocus, onSent = null) {
     const editor = this.editor;
     if (!editor || !this.admits()) return;
     const { draft } = editor;
@@ -1478,13 +1483,15 @@ export class InlineComposer {
       const names = this.names(editor);
       const sameAsk = draft.intent === 'ask' && !draft.whisper && !draft.wiki_subject &&
         !draft.pencil_destination && names.length === 1 && names[0] === actor;
-      if (this.pop('message', { returnFocus }) && !sameAsk)
-        this.notice('Finish this draft before opening another Ask.');
+      if (this.pop('message', { returnFocus })) {
+        if (sameAsk) this.resourceSent = onSent;
+        else this.notice('Finish this draft before opening another Ask.');
+      }
       return;
     }
-    return this.popAddressed(actor, 'ask', returnFocus, { explicit: true });
+    return this.popAddressed(actor, 'ask', returnFocus, { explicit: true, onSent });
   }
-  popWithRecipients(addressees, { returnFocus, sent, intent = null, explicit = false }) {
+  popWithRecipients(addressees, { returnFocus, sent, intent = null, explicit = false, onSent = null }) {
     const editor = this.editor;
     if (!this.admits() || !this.pop('message', { returnFocus, sent })) return;
     const { draft } = editor;
@@ -1502,6 +1509,8 @@ export class InlineComposer {
       else editor.offerAddressees(addressees);
       if (intent || !hasWriting) this.firstOfferEditor = editor;
     }
+    // As with Discuss, only the addressed opening can follow its confirmed send.
+    this.resourceSent = onSent;
     if (hasWriting) this.callbacks.edit(editor, this.presentation);
     this.paintRecipients(); this.paintStatus(); this.paintChoice();
     this.historyField?.refreshOffer();
@@ -2058,7 +2067,10 @@ export class InlineComposer {
     this.input?.mentions?.close();
     const p = this.presentation, editor = this.editor, opening = this.opening;
     if (this.mode === 'search' || this.mode === 'dossier-reply' || editor?.peopleSignedOut || !this.admits(p, editor)) return;
-    const openSent = this.popSent;
+    const openSent = this.popSent ?? this.resourceSent;
+    if (!pencilCurrent && this.resourceSent && this.mode === 'message') {
+      pencilCurrent = () => this.sheet.open && this.opening === opening && this.mode === 'message' && this.admits(p, editor);
+    }
     const { sendDisabled, imageWork } = this.state();
     // A paste registers its selections synchronously. The sheet button can
     // still show the empty draft until the upload notification paints it.

@@ -1251,7 +1251,8 @@ MESSAGE_READS = {
                            "VISIBLE as its writer reads it, refused as DONE_BY_OWNER otherwise, so no refusal names a whisper; and a "
                            "cover's root, read under VISIBLE as the owner reads it before the owner's 👍 settles Done (item 624). "
                            "Wait, receipt and pending payload lookups resolve scoped message identities. Weekly review restricts "
-                           "the reader's Feed sample to active public roots before projecting cover metadata.", 17),
+                           "the reader's Feed sample to active public roots before projecting cover metadata. The scoped payload "
+                           "fallback seeks opening sequences only in owned topics, then admits active public roots.", 19),
     "aim_next/cover_values.py": ("the owner's own reply to a payload's message, by its author: one the owner wrote, which they always "
                                  "read, its writer's reach checked by covers.py; its id is shown only to a reader the next read finds it "
                                  "VISIBLE to (item 624). The payload image lookup uses READABLE and VISIBLE for each source.", 3),

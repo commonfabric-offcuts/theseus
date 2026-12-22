@@ -61,7 +61,8 @@ from .outcome_rules import KIND_BEFORE_R21
 from .reactions import Reactions, REACTION_SCHEMA
 from .outline_order import OutlineOrder, ORDER_SCHEMA, TOPIC_POSITION_SCHEMA
 from .rail_dimming import RailDimming, DIM_SCHEMA
-from .unfollow import Routes, Unfollow
+from .unfollow import Unfollow
+from .rail_counts import RailCounts
 from .stacks import Stacks, ACT_TRASH, register_dossier_author
 from .topic_pins import TopicPins
 from .image_stars import ImageStars
@@ -994,10 +995,6 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                 "color_palette": list(AGENT_COLORS),
                 "relevant_versions": {"workspace": workspace["version"]}}
 
-    @staticmethod
-    def _sum_wait_counts(by_topic):
-        return {kind: sum(counts[kind] for counts in by_topic.values()) for kind in ("questions", "to_accept")}
-
     def _view_workspaces(self, db, actor, args):
         limit = _page_size(args)
         reached, ended = args.get("reached", False), args.get("ended", False)
@@ -1022,33 +1019,21 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         ended_count = db.execute("SELECT count(*) FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id "
                                  "WHERE m.actor_id=? AND " + ENDED, (actor,)).fetchone()[0]
 
-        routes = Routes(db, actor)
-        totals = {}
-        counts = self._unread(db, actor, workspaces=[row["id"] for row in rows[:limit]])
-        for unread, addressed, workspace_id in counts.values():
-            total = totals.setdefault(workspace_id, [0, 0])
-            total[0] += unread
-            total[1] += addressed
+        counts = RailCounts(self, db, actor, workspaces=[row["id"] for row in rows[:limit]])
 
         def item(row):
             title, truncated = _prefix(row["title_prefix"])
-            unread, addressed = totals.get(row["id"], (0, 0))
-            # The part of them in its open Build topics (item 297), which the outline shows on the outcome's row, since
-            # the right rail, not the outline, lists those topics.
             build = self._build_counts(counts, self._open_build_topics(db, row["id"]))
             # Where the outcome stands for this reader (item 86, docs/outcome-light.md).
             facts = self._kind_facts(db, row)
             # Its conversation, so a press on it can open that (null for one made before version 28 and not yet started).
             conversation = self._conversation_of(db, row["id"])
-            uncovered = {}
-            waits = self._reader_wait_counts(db, actor, workspace_id=row["id"], routes=routes, uncovered=uncovered)
             return {"id": row["id"], "owner_id": row["owner_id"], "coordinator_id": row["coordinator_id"], "title": title, "conversation_id": conversation["id"] if conversation else None,
                     "title_truncated": truncated, "version": row["version"],
-                    "unread": unread, "addressed": addressed, "build": build, "kind": facts["kind"],
+                    **counts.outcome(row["id"], build), "kind": facts["kind"],
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,
                     "end": end_view(self._end(db, row["id"])),
                     "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
-                    "wait_counts": self._sum_wait_counts(waits), **uncovered,
                     "light": self._outcome_stands(db, actor, row)["light"],
                     **self._outcome_color(db, actor, row["id"])}
         # The person's own order of their outcomes, on every page (outline_order.py).
@@ -1075,32 +1060,15 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                           % ",".join("?" * len(ids)), tuple(ids) + (actor, actor)).fetchall()
         if len(rows) != len(ids):
             raise Refusal("FORBIDDEN", "No permission for this workspace")
-        routes = Routes(db, actor)
-        counts = self._unread(db, actor, workspaces=ids)
-        totals = {}
-        for unread, addressed, workspace_id in counts.values():
-            total = totals.setdefault(workspace_id, [0, 0])
-            total[0] += unread
-            total[1] += addressed
-        topic_counts = {}
-        if include_folders:
-            for topic, (unread, addressed, workspace) in counts.items():
-                topic_counts.setdefault(workspace, {})[topic] = (unread, addressed)
-        topic_waits = {}
+        rail = RailCounts(self, db, actor, workspaces=ids)
         items = []
         for row in rows:
             workspace = row["id"]
-            unread, addressed = totals.get(workspace, (0, 0))
-            uncovered = {}
-            waits = self._reader_wait_counts(db, actor, workspace_id=workspace, routes=routes, uncovered=uncovered)
-            if include_folders:
-                topic_waits[workspace] = waits
-            items.append({"id": workspace, "unread": unread, "addressed": addressed,
-                          "build": self._build_counts(counts, self._open_build_topics(db, workspace)),
+            build = self._build_counts(rail, self._open_build_topics(db, workspace))
+            items.append({"id": workspace, **rail.outcome(workspace, build),
                           "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=workspace).values()),
-                          "wait_counts": self._sum_wait_counts(waits), **uncovered,
                           "light": self._outcome_stands(db, actor, row)["light"],
-                    **self._outcome_color(db, actor, row["id"])})
+                          **self._outcome_color(db, actor, workspace)})
         answer = {"instance_id": self.instance_id, "items": items}
         room = LIMITS["summary_utf8_bytes"] - len(_json(answer).encode("utf-8"))
         if room < 0:
@@ -1111,7 +1079,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             folder_counts = {}
             answer["folder_counts"] = folder_counts
             for workspace in ids:
-                rollup = self._folder_counts(db, workspace, topic_counts.get(workspace, {}), topic_waits[workspace])
+                rollup = self._folder_counts(db, workspace, rail)
                 if rollup is None:
                     continue
                 # Count this key's UTF-8 bytes and the comma after a previous key.
@@ -1439,7 +1407,16 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         if conversation is not None:
             page_rows.append(conversation)
         roles = topic_management_roles(db, actor, [workspace_id])
-        items = self._topic_items(db, actor, page_rows, builds, roles)
+        # All open Build topics contribute waits. Share delivery reads for
+        # the requested page and every Now row, including those past it.
+        if build:
+            open_builds = self._open_build_topics(db, workspace_id)
+            building = sorted(self._building_topics(db, workspace["id"]))
+            displayed = set(building) | {row["id"] for row in page_rows}
+            rail = RailCounts(self, db, actor, topics=sorted(open_builds), displayed=displayed)
+        else:
+            rail = None
+        items = self._topic_items(db, actor, page_rows, builds, roles, rail=rail)
         conversation_item = items.pop() if conversation is not None else None
         last = items[-1] if items else None
         if in_folder:
@@ -1461,14 +1438,16 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             answer["conversation_topic"] = conversation_item
         if build:
             # What all the open Build topics hold for the reader, not only this page's, for the count the right rail's Pipeline shows.
-            open_builds = self._open_build_topics(db, workspace["id"])
-            answer["builds"] = self._build_counts(self._unread(db, actor, topics=sorted(open_builds)), open_builds)
+            if displayed == open_builds:
+                answer["builds"] = rail.totals(open_builds)
+            else:
+                answer["builds"] = self._build_counts(self._unread(db, actor, topics=sorted(open_builds)), open_builds)
+                answer["builds"]["needs_you"] = rail.needs_for_batch(answer["builds"]["addressed"])
             # The ones holding a piece under way, whatever page they fall on, so each row of the right rail's Now carries its marks.
-            building = sorted(self._building_topics(db, workspace["id"]))
             answer["building"] = self._topic_items(db, actor, db.execute(
                 "SELECT t.*,s.message_count,m.seq AS latest_seq FROM topics t " + _TOPIC_SUMMARY +
                 "WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.list_position DESC,t.id DESC",
-                (json.dumps(building),)).fetchall(), builds, roles) if building else []
+                (json.dumps(building),)).fetchall(), builds, roles, rail=rail) if building else []
         placed_items = items + answer.get("building", [])
         self._add_topic_placements(db, workspace_id, placed_items)
         listed_items = placed_items + ([conversation_item] if conversation_item is not None else [])
@@ -1529,7 +1508,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             available = room - len(_json(message_edit.plain(answer)).encode("utf-8"))
         return available
 
-    def _topic_items(self, db, actor, rows, builds, roles):
+    def _topic_items(self, db, actor, rows, builds, roles, *, rail=None):
         """A topic list's items as every list gives them: each with the reader's unread count, where it stands, its work
         and whether it is a Build topic (builds, item 297)."""
         # A topic names the message that reopened or started it only to a reader who may see it (whispers.py).
@@ -1539,20 +1518,19 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         for row in latest.values():
             if history[row['author_id']] is not None:
                 row['author_history'] = history[row['author_id']]
-        counts = self._unread(db, actor, topics=[item["id"] for item in items])
-        waits = self._waits_by_topic(db, [item["id"] for item in items], reader=actor)
-        work = work_by_topic(db, waits, actor)
         topic_ids = [item["id"] for item in items]
+        if rail is None:
+            rail = RailCounts(self, db, actor, topics=topic_ids)
+        waits = self._waits_by_topic(db, topic_ids, reader=actor)
+        work = work_by_topic(db, waits, actor)
         cover_waits = self._cover_wait_counts(db, actor, topics=topic_ids)
-        reader_waits = self._reader_wait_counts(db, actor, topics=topic_ids)
         for item in items:
             item["reader_manages"] = manages_topic(db, item, actor, roles=roles)
             item["latest_message"] = latest.get(item["id"])
-            item["unread"], item["addressed"] = counts.get(item["id"], (0, 0, None))[:2]
+            item.update(rail.topic(item["id"]))
             item["archived"] = bool(item["archived"])
             item["waiting_on"], item["asks"] = waits[item["id"]]
             item["work"] = work[item["id"]]
             item["cover_waiting"] = cover_waits.get(item["id"], 0)
-            item["wait_counts"] = reader_waits.get(item["id"], {"questions": 0, "to_accept": 0})
             item["build"] = item["id"] in builds
         return [derived_conversation(item, item["asks"]) for item in items]

@@ -982,6 +982,28 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   .topic-agent-roster { margin-inline: 1.5rem; }
 }
 .topic-roster-heading { color: var(--knowledge-muted); min-block-size: 1.75rem; }
+.topic-roster-toggle {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .25rem .45rem;
+  min-block-size: 1.75rem;
+  padding: .35rem .25rem;
+  border: 0;
+  border-radius: .4rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+}
+.topic-roster-toggle .knowledge-resource-count {
+  white-space: normal;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.topic-roster-toggle:is(:hover, :focus-visible) { background: var(--row-hover); color: var(--knowledge-ink); }
 .topic-roster-heading[data-pick-topic-agents] > button {
   margin-inline-start: auto;
   min-block-size: 1.75rem;
@@ -1030,7 +1052,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   line-height: 1;
   transition: transform 300ms cubic-bezier(.3,.7,.2,1);
 }
-.topic-roster-other[aria-expanded=true] .topic-roster-chevron { transform: rotate(90deg); }
+:is(.topic-roster-other, .topic-roster-toggle)[aria-expanded=true] .topic-roster-chevron { transform: rotate(90deg); }
 .topic-roster-preview,
 .topic-roster-state {
   min-inline-size: 0;
@@ -1172,7 +1194,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   white-space: nowrap;
 }
 @media (max-width: 760px), (pointer: coarse), (hover: none) {
-  .topic-roster-heading[data-pick-topic-agents] > button { min-block-size: 44px; }
+  .topic-roster-toggle, .topic-roster-heading[data-pick-topic-agents] > button { min-block-size: 44px; }
   .topic-agent-roster .knowledge-shelf { padding: .65rem .5rem .55rem; }
   .topic-agent-roster .knowledge-resource-group { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
   .topic-agent-roster .knowledge-resource-group > :is(h3, .topic-roster-none) { grid-column: 1 / -1; }
