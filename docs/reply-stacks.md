@@ -535,18 +535,31 @@ as their title. A table line uses the words from its cells.
   A Notebook page linked to a wiki still uses the `page` kind.
 
 The page requests one summary after the reply box is ready. **Pin to top**
-and **Unpin** lead the picture and Notebook page menus in a topic.
+and **Unpin** lead the picture, Notebook page and wiki page menus.
+A wiki header and its popped-out Notes window pin the wiki page to the
+current Feed. From outcome Knowledge, that Feed belongs to the outcome’s
+Conversation, even when the wiki belongs to another topic. Opening the
+Notebook page independently still pins the Notebook page.
+
+A wiki tile shows the checked hero or a page glyph, the title and the kind.
+Opening it reads current wiki facts grouped by section. **Open page ›** goes
+to the page in Knowledge using its current readable wiki link. Changes in
+the outcome refresh pinned titles, heroes and kinds and remove retired pages.
+While the Feed is open it remembers the IDs of saved wiki pins, even if a
+deletion empties the strip. Undoing the deletion brings the tile back if
+Core still returns the pin. **Unpin** stops watching that page.
+
 The strip shows five icons in pin order. **+N more** reveals the rest.
 Press an icon to open its panel under the icons, or press again to fold it.
 Several panels can stay open in pin order. Each panel has controls to open
-a window, show the pin menu and fold. Hover or focus an icon for its menu
+the pin, show its menu and fold. Hover or focus an icon for its menu
 and ×. On touch, hold the icon for the menu. Delete on a focused icon also
 unpins. Undo pins the item again at the end of the list if its kind and
 topic still permit it. A moved item cannot be pinned in its old topic.
 
 Pictures load when visible. The panel shows the whole picture and opens
 the viewer when pressed. After a move the viewer rechecks the source
-message in its new topic. A page panel reads `memory_current` for the
+message in its new topic. A Notebook panel reads `memory_current` for the
 same page, scope and revision to show the opening lines, length and time
 of the edit. **Open page** goes to the Notebook.
 

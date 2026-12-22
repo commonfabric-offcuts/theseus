@@ -1,6 +1,7 @@
 import { formatWords } from './message-format.mjs';
 import { glyph } from './glyphs.mjs';
 import { shownTime } from './times.mjs';
+import { wikiFactParts } from './wiki-fact-words.mjs';
 
 // Pinned and Knowledge supply their own actions and source checks.
 export function pinPanel(owner, symbol) {
@@ -31,4 +32,27 @@ export function pinPagePreview(owner, page, edited) {
   foot.append(node('span', 'muted', words));
   const fade = () => preview.toggleAttribute('data-fade', preview.scrollHeight > preview.clientHeight || text.length < page.body.length);
   return { preview, foot, fade };
+}
+
+// The wiki read is bounded. Keep its sections and facts readable and use
+// the full page for additional records, sources and editing.
+export function pinWikiPreview(owner, { page, items, next_cursor }) {
+  const node = owner.node.bind(owner);
+  const preview = node('div', 'topic-pin-wiki');
+  let section;
+  for (const fact of items) {
+    const name = fact.section || 'About';
+    if (section !== name) {
+      section = name;
+      preview.append(node('h3', 'muted', name));
+    }
+    const line = node('div', 'topic-pin-fact');
+    if (fact.field && fact.field !== fact.words) line.append(node('b', '', fact.field), ' ');
+    line.append(...wikiFactParts(owner.doc, fact.words || fact.value || fact.subject));
+    preview.append(line);
+  }
+  if (!items.length) preview.append(node('span', 'muted', 'No facts yet.'));
+  const foot = node('div', 'topic-pin-page-foot');
+  foot.append(node('span', 'muted', next_cursor ? page.kind + ' · More on page' : page.kind));
+  return { preview, foot };
 }

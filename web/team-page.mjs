@@ -113,6 +113,20 @@ export function teamStatus(item, now = Date.now()) {
   return { tone: 'idle', main: 'Idle' + since(turn?.since_ms, now), detail: lastWrote };
 }
 
+function rosterActivity(row, now = Date.now()) {
+  const busy = row.now?.state === 'working';
+  const turnAge = age(row.now?.since_ms, now);
+  const wrote = age(row.last_recorded_act?.recorded_ms, now);
+  let text;
+  if (busy) text = turnAge ? `busy ${turnAge}` : 'busy';
+  else if (['pending', 'preparing'].includes(row.seat_state)) text = 'starting up';
+  else if (row.seat_state === 'ended' || row.seat_state === 'ending' || row.seat_state === 'refused') text = teamStatus(row, now).main;
+  else if (row.kind !== 'mac' && turnAge) text = `idle since ${spokenTime(row.now.since_ms, 'since', now)}`;
+  else if (wrote) text = wrote === '0 min' ? 'wrote just now' : `wrote ${wrote} ago`;
+  else text = 'idle';
+  return { busy, text };
+}
+
 export function teamSummary(answer, nameOf = actorName) {
   const owner = answer.items.find(item => item.actor_id === answer.owner_id);
   const agents = plural(answer.items.filter(item => item.kind !== 'person').length, 'agent');
@@ -552,7 +566,7 @@ export class TeamPage {
     if (this.management) this.management.add.onclick = () => void this.openCreation();
     host.append(controls);
     if (topicAgents?.roster) {
-      this.topicRoster = new TopicAgentRoster(this);
+      this.topicRoster = new TopicAgentRoster(this, rosterActivity);
       this.topicRoster.host.hidden = true;
       host.append(this.topicRoster.host);
     }
@@ -1025,7 +1039,7 @@ export class TeamPage {
     }
     this.topicRoster?.painted(rows, cards);
     this.paintCreationArrival();
-    this.note.textContent = this.topicRoster ? (rows.length || this.draft ? '' : 'No agents in this topic yet.')
+    this.note.textContent = this.topicRoster ? ''
       : retired && page.error ? page.error : rows.length ? ''
       : retired && page.loading ? 'Reading retired agents…' : retired && page.next ? '' : selected.empty;
     this.note.hidden = !this.note.textContent;
