@@ -86,6 +86,7 @@ class CompletionCase(AgentCLIBase):
         self.assertEqual(source["question"]["waiting_on"], ["owner"])
         self.assertEqual(source["wiki_done"]["wiki_id"], self.wiki["wiki_id"])
         self.assertTrue(source["wiki_done"]["scheduled"])
+        self.assertEqual(source["wiki_done"]["keeper_id"], "agent-a")
         self.assertEqual(source["wiki_done"]["question_counts"], {"answered": 0, "total": 1})
         self.assertEqual(source["revision"], 1)
         wait = self.wait(mid)
@@ -222,6 +223,8 @@ class CompletionCase(AgentCLIBase):
 
     def test_new_keeper_replaces_only_the_previous_open_scheduled_wait(self):
         first = self.change_keeper()
+        prior = self.source({"kind": "message", "id": first}, actor="owner")
+        self.assertEqual(prior["wiki_done"]["keeper_id"], "agent-a")
         self.rejected(self.command("message.withdraw", {}, {"message_id": first}, actor="agent-b"), "FORBIDDEN")
         self.committed(self.finish_handoff())
         self.committed(self.finish_handoff())
@@ -240,6 +243,8 @@ class CompletionCase(AgentCLIBase):
         self.assertEqual(self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})
                          ["counts"]["wait_counts"]["questions"], 1)
         self.assertEqual(self.wait(new)["revision"], 1)
+        current = self.source({"kind": "message", "id": new}, actor="owner")
+        self.assertEqual(current["wiki_done"]["keeper_id"], "agent-b")
         self.assertEqual(self.committed(self.choose(new, 1, 1))["choice"]["option"], "Needs changes")
 
     def test_handoff_does_not_withdraw_an_answered_ask(self):

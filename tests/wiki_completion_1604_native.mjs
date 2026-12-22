@@ -11,7 +11,7 @@ const [out, engine] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['app.mjs', 'reader.mjs', 'menu-route.mjs', 'ask-choice-controls.mjs',
-  'wiki-page-frame.mjs', 'wiki-proposed.mjs', ...(before ? [] : ['wiki-completion.mjs', 'question-withdrawal.mjs'])]);
+  'wiki-page-frame.mjs', 'wiki-proposed.mjs', ...(before ? [] : ['wiki-completion.mjs', 'question-withdrawal.mjs', 'whisper-choice.mjs'])]);
 await mkdir(out, { recursive: true });
 const report = { engine, before, cases: [], errors: [] };
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -37,7 +37,8 @@ async function exercise(width, look, entry, option, proposed, handoff = null) {
   try {
     const { origin } = await control({ method: 'ready' });
     const { wiki, ask, keeper, retired } = await control({ method: 'wiki_completion_setup', proposed, before, handoff });
-    if (handoff) assert.equal(keeper, 'fixture-reviewing-agent');
+    if (handoff === 'clear') assert.equal(keeper, null);
+    else if (handoff) assert.equal(keeper, 'fixture-reviewing-agent');
     await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     const url = entry === 'outcome' ? '/?workspace=w1' : '/?topic=t1' +
       (entry === 'reader' && ask ? '&message=' + ask : '');
@@ -95,8 +96,15 @@ async function exercise(width, look, entry, option, proposed, handoff = null) {
       await page.locator('#reader[open] #writing-body:focus').waitFor();
       sample.quote = await field.inputValue();
       assert.match(sample.quote, /^> \*\*Harbor routes is ready\.\*\* Ran 5:42–6:58 AM\./);
-      sample.keeper = await page.locator('#reader[open] #writing-to').innerText();
-      assert.equal(sample.keeper, 'To ' + keeper);
+      if (handoff === 'clear') {
+        const chip = page.locator('#reader[open] #who-chip');
+        await chip.waitFor();
+        sample.prompt = await chip.innerText();
+        assert.equal(sample.prompt, 'No keeper; choose who to tell');
+      } else {
+        sample.keeper = await page.locator('#reader[open] #writing-to').innerText();
+        assert.equal(sample.keeper, 'To ' + keeper);
+      }
     } else if (option === 'Review proposals') {
       const proposal = page.locator('.wiki-proposal-row').filter({ hasText: 'The ferry moves to Pier 3.' });
       await proposal.first().waitFor();
@@ -124,6 +132,9 @@ async function exercise(width, look, entry, option, proposed, handoff = null) {
 try {
   for (const width of [1440, 390]) {
     if (!before) {
+      await exercise(width, 'black', 'reader', 'Review proposals', true, 'old');
+      await exercise(width, 'black', 'reader', 'Review proposals', true, 'clear');
+      await exercise(width, 'paper', 'card', 'Needs changes', false, 'clear');
       await exercise(width, 'paper', 'card', 'Needs changes', false, 'old');
       await exercise(width, 'black', 'card', 'Needs changes', false, 'new');
     }

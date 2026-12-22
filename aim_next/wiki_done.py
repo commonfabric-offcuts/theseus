@@ -89,7 +89,7 @@ def completion_ask(store, db, actor, topic, wiki, tell, end_ms, counts):
     state = wiki_cadence.read_state(db, wiki_id)
     mid = state.get("completion_ask_id")
     try:
-        receipt = dict(count(store, db, actor, wiki_id), scheduled=True, question_counts=counts)
+        receipt = dict(count(store, db, actor, wiki_id), scheduled=True, keeper_id=actor, question_counts=counts)
     except Refusal as error:
         if error.code != "WIKI_EMPTY":
             raise

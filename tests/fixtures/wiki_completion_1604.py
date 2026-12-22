@@ -25,7 +25,7 @@ def setup(store, command, agent, owner, proposed, before, handoff=None):
             assert renewed['status'] == 'renewed', renewed
 
     first = agent
-    if handoff:
+    if handoff in ('old', 'new'):
         successor = "fixture-reviewing-agent"
         version = store.view(owner, "workspace", {"workspace_id": "w1"})["workspace"]["version"]
         command("workspace.member_set", "handoff-member", {"actor_id": successor, "present": True},
@@ -50,9 +50,12 @@ def setup(store, command, agent, owner, proposed, before, handoff=None):
              patch('aim_next.delivery._now_ms', return_value=now), \
              patch('aim_next.conversation._now_ms', return_value=now):
             command('wiki.ran', f'finish-{day}', {}, target, sender=agent)
-        if handoff and day == 14:
+        if handoff and day == (15 if proposed else 14):
             with patch('aim_next.wiki_records._now_ms', return_value=at(day, 20)):
                 version = store.view(owner, 'knowledge_wiki', target)['topic_revision']
+                if handoff == 'clear':
+                    command('wiki.update', 'clear-keeper', {'keeper_id': None}, target, {'topic_revision': version})
+                    continue
                 command('wiki.update', 'change-keeper', {'keeper_id': successor}, target, {'topic_revision': version})
             agent = successor
             told = store.view(agent, 'knowledge_wiki', target)['wiki']['keeper_tell']
@@ -68,5 +71,5 @@ def setup(store, command, agent, owner, proposed, before, handoff=None):
     assert len(active) == (0 if before else 1), active
     if active:
         assert active[0]['author_id'] == (first if handoff == 'old' else agent)
-    return dict(ask=active[0]['id'] if active else None, wiki=wiki, keeper=agent,
+    return dict(ask=active[0]['id'] if active else None, wiki=wiki, keeper=None if handoff == 'clear' else agent,
                 retired=retired[0]['id'] if retired else None)

@@ -1760,7 +1760,7 @@ Core counts it with `wiki_totals` inside the send transaction and refuses
 When the current keeper records the first `wiki.ran` for a scheduled Tell,
 Core posts a completion Ask to the outcome owner in the Wiki’s topic. The
 Ask shows the run window in the schedule’s time zone and a counted receipt
-with `scheduled: true`. For Research Wikis, the receipt also freezes the
+with `scheduled: true` and the keeper ID at run time. For Research Wikis, the receipt also freezes the
 number of opening questions answered and the total at that run. Manual
 Tells and repeat completions create no Ask. When no readable page exists,
 the scheduler still records the run time but sends no ready notice.
@@ -1775,8 +1775,9 @@ and the new run gets its own Ask.
 
 **Looks right** is the default and settles the Ask. **Needs changes** opens
 a quoted reply to the current keeper, even on the previous keeper’s Ask.
+If there’s no keeper or default researcher, the owner chooses a recipient.
 When proposals are pending, **Review proposals**
-comes first and opens that Wiki’s Proposed view.
+comes first and opens All in that Wiki’s Proposed view, even after a handoff.
 
 Feed and Reader look up a page of receipts by key. The optional `wiki_done`
 on each visible message adds the current `workspace_id` and `topic_id` for

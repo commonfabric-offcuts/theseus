@@ -222,7 +222,7 @@ export function sendWord(state, names) {
 // place: where the writing is posted when that is not the topic being read (audienceWords).
 // to: the quiet line that says who it goes to (toWords), when the composer has one.
 export function paintChoice(row, { draft, names, kindOf, everyone, send, field, chip = null, lineHost = null, readOnly = false, answeringWhisper = false, replyDefault = false,
-  answeringAsk = null, place = null, to = null, onChoose, nameOf = nameForId, wake = null }) {
+  answeringAsk = null, place = null, to = null, recipientPrompt = null, onChoose, nameOf = nameForId, wake = null }) {
   if (!row.querySelector('.intent-choice')) {
     const group = node('div', undefined, 'intent-choice');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'How this is sent');
@@ -263,6 +263,7 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     if (value === 'ask' && chip.textContent !== label) chip.textContent = label;
     if (why) chip.setAttribute('aria-label', `${label}, ${why}`); else chip.removeAttribute('aria-label');
   }
+  const prompt = names.length ? null : recipientPrompt;
   const shownNames = names.map(nameOf), shownEveryone = everyone.map(nameOf);
   const projection = wake && state.choice !== 'whisper' ? { ...wake,
     agents: wake.agents?.map(nameOf), coordinator: wake.coordinator ? nameOf(wake.coordinator) : null } : null;
@@ -280,8 +281,8 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   }
   // Painted on every keystroke: only a change is written, so a screen reader hears it once.
   if (to) { const words = toWords(shownNames, place);
-    const label = projection ? wakeDetail(projection, shownNames) : asker && state.choice === 'tell' ? `Answering ${asker}'s question`
-      : asker && state.choice === 'ask' ? `Asking ${asker} back · the question stays open` : words;
+    const label = prompt || (projection ? wakeDetail(projection, shownNames) : asker && state.choice === 'tell' ? `Answering ${asker}'s question`
+      : asker && state.choice === 'ask' ? `Asking ${asker} back · the question stays open` : words);
     if (to.firstElementChild?.className !== 'to-note-words' || to.textContent !== label) {
       to.replaceChildren(node('span', label, 'to-note-words'));
     }
@@ -290,7 +291,7 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     to.hidden = Boolean(projection) && !label;
   }
   if (chip) {
-    const parts = chipParts(state, shownNames, shownEveryone, audience);
+    const parts = prompt ? [prompt, '', ''] : chipParts(state, shownNames, shownEveryone, audience);
     const words = parts.join('');
     const label = chip.firstElementChild;
     if (label?.classList.contains('who-chip-label')) {

@@ -10,7 +10,7 @@ function sample(ordinal, edit = {}) {
   const row = { actor_id: 'person', revision: 2, options, default: 'Looks right',
     answer: { ordinal, option: options[ordinal], reply_id: 'm-choice' } };
   const ask = { id: 'm-ask', revision: 2, author_kind: 'agent', author_id: 'keeper',
-    wiki_done: { wiki_id: wiki.id, topic_id: wiki.topic_id, scheduled: true }, question: { choice_rows: [row] }, ...edit };
+    wiki_done: { wiki_id: wiki.id, keeper_id: wiki.keeper_id, topic_id: wiki.topic_id, scheduled: true }, question: { choice_rows: [row] }, ...edit };
   const read = async (name, args) => {
     if (name === 'topic_messages') {
       assert.deepEqual(args, { topic_id: 'topic', message_ids: ['m-ask'] });
@@ -36,13 +36,15 @@ test('Review proposals opens this Wiki and Needs changes targets the matching ke
   for (const ordinal of [0, 2]) {
     const { wiki, ask, resolve } = sample(ordinal);
     if (ordinal === 2) wiki.keeper_id = null;
-    assert.deepEqual(await resolve(), { wiki, ask, review: ordinal === 0, keeper: 'keeper' });
+    assert.deepEqual(await resolve(), ordinal === 0
+      ? { wiki, ask, review: true } : { wiki, ask, review: false, keeper: 'keeper' });
   }
 });
 
 test('replayed labels, stale choices and lost access cannot commandeer navigation', async () => {
   for (const edit of [{ revision: 3 }, { removal: {} }, { withheld: true }, { withdrawal: {} },
-    { author_id: 'other' }, { wiki_done: null }, { wiki_done: { topic_id: 'topic', wiki_id: 'wiki-A' } }]) {
+    { author_id: 'other' }, { wiki_done: null }, { wiki_done: { topic_id: 'topic', wiki_id: 'wiki-A' } },
+    { wiki_done: { topic_id: 'topic', wiki_id: 'wiki-A', keeper_id: 'keeper' } }]) {
     assert.equal(await sample(0, edit).resolve(), undefined);
   }
   const { row, resolve } = sample(2);
@@ -76,4 +78,22 @@ test('Needs changes on a previous keeper’s open Ask quotes it to the current k
   assert.equal(action.review, false);
   ask.withdrawal = { by: 'theseus' };
   assert.equal(await resolve(), undefined);
+});
+
+test('Review proposals on the former keeper’s Ask follows the Wiki through a handoff', async () => {
+  const { wiki, ask, resolve } = sample(0);
+  wiki.keeper_id = 'successor';
+  assert.deepEqual(await resolve(), { wiki, ask, review: true });
+  wiki.keeper_id = null;
+  wiki.purpose = 'records';
+  assert.deepEqual(await resolve(), { wiki, ask, review: true });
+  ask.removal = {};
+  assert.equal(await resolve(), undefined);
+});
+
+test('without a keeper or researcher Needs changes quotes without offering the former author', async () => {
+  const { wiki, ask, resolve } = sample(2);
+  wiki.keeper_id = null;
+  wiki.purpose = 'records';
+  assert.deepEqual(await resolve(), { wiki, ask, review: false, keeper: null });
 });
