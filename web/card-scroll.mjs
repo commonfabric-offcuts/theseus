@@ -42,13 +42,14 @@ function transientRead(error) {
   return attempt?.status === 503 || attempt?.status === 0 || attempt instanceof TypeError;
 }
 
-function clearEndRead(card, end) {
+function clearEndRead(card, end, { pending = false } = {}) {
   clearTimeout(end.timer);
   clearTimeout(end.hint);
   end.retry = end.hint = end.timer = null;
   end.status?.remove();
   end.status = null;
-  delete card.dataset.endRead;
+  if (pending) card.dataset.endRead = 'pending';
+  else delete card.dataset.endRead;
 }
 
 export class CardScroll {
@@ -206,8 +207,7 @@ export class CardScroll {
     if (!this.online && view?.addEventListener) {
       this.online = () => {
         for (const [target, end] of this.ends) if (end.retry) {
-          clearEndRead(target, end);
-          target.dataset.endRead = 'pending';
+          clearEndRead(target, end, { pending: true });
           this.observeDossierEnd(target);
         }
       };
@@ -424,7 +424,9 @@ export class CardScroll {
       if (!card.isConnected || !current() || this.epochs.get(item.id) !== epoch ||
           !shown()?.getBoundingClientRect().height || card.dataset.full === 'shown') return false;
       // The words are available even when a focused Copy button delays paint.
-      if (readingEnd) clearEndRead(card, readingEnd);
+      // Keep the excerpt cue hidden until paint. Measuring it here would
+      // inflate the saved phone height when a reply makes this a middle card.
+      if (readingEnd) clearEndRead(card, readingEnd, { pending: true });
       // Lighting a preview fetches the full text. Keep the same Copy button
       // under keyboard focus until the reader leaves it.
       const active = preview.ownerDocument?.activeElement;
@@ -466,7 +468,9 @@ export class CardScroll {
         card.addEventListener('scroll', () => edges(card), { passive: true });
         const cue = card.querySelector(':scope > .message-preview-cue');
         if (cue) cue.textContent = SCROLL_CUE;
-        card.dataset.whole = 'shown'; this.changed(card, item);
+        card.dataset.whole = 'shown';
+        if (readingEnd) delete card.dataset.endRead;
+        this.changed(card, item);
       };
       if (end) this.hold(paint);
       else paint();

@@ -132,6 +132,12 @@ try {
           await reply.waitFor({ state: 'hidden' });
 
           assert.equal((await geometry(middle)).endpoint, null);
+          // On WebKit lighting an unselected middle card inserts Reply
+          // under the finger, so settle that toolbar before tapping Show all.
+          if (phone) {
+            await card(middle).focus();
+            await words(middle).getByText('Middle paragraph 74 for the workshop.', { exact: true }).waitFor();
+          }
           await (phone ? showAll(middle).tap() : showAll(middle).click());
           await words(middle).getByText('Middle paragraph 74 for the workshop.', { exact: true }).waitFor();
           assert.ok((await geometry(middle)).overflow <= 1, id);

@@ -85,7 +85,12 @@ test('1608 a slow excerpt stays quiet, shows loading, then Retry and Show all on
   await settle();
   assert.equal(f.reads.at(-1)[0], 'foreground');
   assert.doesNotMatch(f.card.text, /Couldn't load/);
+  // The old Excerpt cue or a lingering retry line adds a row to the
+  // measured height that would persist after a new reply arrives.
+  f.card.getBoundingClientRect = () => ({ height: !f.card.dataset.endRead || /Loading|Retry/.test(f.card.text) ? 127 : 100 });
   finish(source); await settle();
+  assert.equal(f.card.style.maxHeight, '100px');
+  assert.equal(f.card.dataset.endRead, undefined);
   assert.equal(f.card.dataset.whole, 'shown');
   assert.equal(f.full(), false);
   assert.doesNotMatch(f.card.text, /Loading|Retry/);
