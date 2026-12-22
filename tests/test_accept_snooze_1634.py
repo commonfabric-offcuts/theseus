@@ -37,6 +37,47 @@ class AcceptSnoozeCase(ReaderCase):
             self.assertEqual(row["needs_you"], count)
             self.assertEqual(row["cover_waiting"], count)
 
+    def follow(self, revision, *, unfollowed):
+        self.committed(self.command("outcome.unfollow_set", {"unfollowed": unfollowed},
+                                    {"workspace_id": "w1"}, {"unfollow_revision": revision}))
+
+    def test_unfollow_hides_a_snoozed_preview_but_keeps_an_uncovered_ask(self):
+        # The coordinator wrote both messages and cannot stand in for either.
+        _, delivery = self.preview("Sketch", "Draft")
+        self.committed(self.snooze(delivery))
+        for revision in (0, 2):
+            self.follow(revision, unfollowed=True)
+            for options in ({}, {"window": True, "releases": True}):
+                self.assertEqual(self.for_you(**options)["snoozed"], {"count": 0, "items": []})
+            self.follow(revision + 1, unfollowed=False)
+            section = self.for_you()["snoozed"]
+            self.assertEqual(section["count"], 1)
+            item, = section["items"]
+            self.assertEqual((item["message_id"], item["until_ms"]), (delivery, self.until))
+
+        ask = self.ask("When?")
+        self.committed(self.snooze(ask))
+        self.follow(4, unfollowed=True)
+        section = self.for_you()["snoozed"]
+        self.assertEqual(section["count"], 1)
+        self.assertEqual([r["message_id"] for r in section["items"]], [ask])
+
+    def test_unfollow_does_not_queue_a_preview_wake_for_a_later_follow(self):
+        _, delivery = self.preview("Plan", "Ready")
+        ask = self.ask("Proceed?")
+        for message in (delivery, ask):
+            self.committed(self.snooze(message))
+        self.follow(0, unfollowed=True)
+        with patch.object(owner_signal, "_configured_senders", return_value={"owner": object()}), \
+                patch("time.time", return_value=self.until / 1000):
+            timers.SnoozeCase.run_due(self, self.until)
+            self.assertEqual([row["wait"]["ask_id"] for row in self.for_you()["items"]], [ask])
+            self.follow(1, unfollowed=False)
+            self.assertEqual(self.for_you()["count"], 2)
+            prefix = owner_signal.NOTICE + f"wake:{self.until}:ask:"
+            self.assertEqual(self.sql("SELECT key FROM metadata WHERE key GLOB ?", (prefix + "*",)),
+                             [(prefix + ask + ":owner",)])
+
     def test_preview_uses_title_and_wakes_without_reading_or_accepting(self):
         root, message = self.preview("Launch", "Please see attached.", waiting=True)
         self.cover(root, payload={"kind": "preview", "text": "Ready to send", "message_id": message})

@@ -174,7 +174,7 @@ def settle_due(store, db, now):
             continue
         db.execute("UPDATE metadata SET value=? WHERE key=?", (_json(dict(timer, woke_ms=now)), key))
         owner_signal.record_ask(db, topic["id"], ask, message["author_id"], [reader], now,
-                                db_path=store.path, instance_id=store.instance_id, wake=True)
+                                db_path=store.path, instance_id=store.instance_id, wake=True, intent=message["intent"])
         _changed(store, db, reader, topic, message)
     return bool(rows)
 
@@ -202,7 +202,9 @@ def section(store, db, reader, active, workspace, excluded_workspace, routes):
             payload = payloads.get(ask)
             if not payload and intent != "ask":
                 continue
-            if withheld(ask) or not routes.shows(outcome, ask) or not visibility.includes(topic, ask):
+            # Only an uncovered question survives Unfollow, just as in Routes.entries.
+            ask_id = None if payload else ask
+            if withheld(ask) or not routes.shows(outcome, ask_id) or not visibility.includes(topic, ask):
                 continue
             count += 1
             if len(items) < 50:

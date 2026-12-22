@@ -140,21 +140,23 @@ def cancel_ask(db, recipient, message_id, woke_ms):
                 _retire(db, notice_id)
 
 
-def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id, wake=False):
-    _record_addressed(db, "ask", topic_id, message_id, author, recipients, now, db_path, instance_id, wake=wake)
+def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id, wake=False, intent="ask"):
+    # Preview wakes share the Ask notice ID for cancellation, but only an
+    # actual question can bypass Unfollow if nobody covers it.
+    _record_addressed(db, "ask", topic_id, message_id, author, recipients, now, db_path, instance_id,
+                      wake=wake, ask_id=message_id if intent == "ask" else None)
 
 
 def record_mention(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id):
     _record_addressed(db, "mention", topic_id, message_id, author, recipients, now, db_path, instance_id)
 
 
-def _record_addressed(db, kind, topic_id, message_id, author, recipients, now, db_path, instance_id, *, wake=False):
+def _record_addressed(db, kind, topic_id, message_id, author, recipients, now, db_path, instance_id, *,
+                      wake=False, ask_id=None):
     eligible = [recipient for recipient in recipients if recipient != author and enabled_recipient(db, recipient)]
     if eligible:
-        # Re-notifications and generated waits use the original Ask's deliveries.
-        ask = message_id if kind == "ask" else None
         workspace = db.execute("SELECT workspace_id FROM topics WHERE id=?", (topic_id,)).fetchone()[0]
-        eligible = [reader for reader in eligible if Routes(db, reader).shows(workspace, ask)]
+        eligible = [reader for reader in eligible if Routes(db, reader).shows(workspace, ask_id)]
     if eligible:
         for recipient in _configured_senders(db_path, instance_id, eligible):
             _record(db, kind, topic_id, message_id, author, recipient, now, wake=wake)
