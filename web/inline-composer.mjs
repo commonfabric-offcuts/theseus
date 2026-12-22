@@ -1472,10 +1472,10 @@ export class InlineComposer {
   popFirstMessage(addressees, returnFocus, sent) {
     this.popWithRecipients(addressees, { returnFocus, sent });
   }
-  popAddressed(addressee, intent, returnFocus, { explicit = false } = {}) {
-    return this.popWithRecipients([addressee], { returnFocus, intent, explicit });
+  popAddressed(addressee, intent, returnFocus, { explicit = false, onSent = null } = {}) {
+    return this.popWithRecipients([addressee], { returnFocus, intent, explicit, onSent });
   }
-  popAgentCardAsk(actor, returnFocus) {
+  popAgentCardAsk(actor, returnFocus, onSent = null) {
     const editor = this.editor;
     if (!editor || !this.admits()) return;
     const { draft } = editor;
@@ -1483,13 +1483,15 @@ export class InlineComposer {
       const names = this.names(editor);
       const sameAsk = draft.intent === 'ask' && !draft.whisper && !draft.wiki_subject &&
         !draft.pencil_destination && names.length === 1 && names[0] === actor;
-      if (this.pop('message', { returnFocus }) && !sameAsk)
-        this.notice('Finish this draft before opening another Ask.');
+      if (this.pop('message', { returnFocus })) {
+        if (sameAsk) this.resourceSent = onSent;
+        else this.notice('Finish this draft before opening another Ask.');
+      }
       return;
     }
-    return this.popAddressed(actor, 'ask', returnFocus, { explicit: true });
+    return this.popAddressed(actor, 'ask', returnFocus, { explicit: true, onSent });
   }
-  popWithRecipients(addressees, { returnFocus, sent, intent = null, explicit = false }) {
+  popWithRecipients(addressees, { returnFocus, sent, intent = null, explicit = false, onSent = null }) {
     const editor = this.editor;
     if (!this.admits() || !this.pop('message', { returnFocus, sent })) return;
     const { draft } = editor;
@@ -1507,6 +1509,8 @@ export class InlineComposer {
       else editor.offerAddressees(addressees);
       if (intent || !hasWriting) this.firstOfferEditor = editor;
     }
+    // As with Discuss, only the addressed opening can follow its confirmed send.
+    this.resourceSent = onSent;
     if (hasWriting) this.callbacks.edit(editor, this.presentation);
     this.paintRecipients(); this.paintStatus(); this.paintChoice();
     this.historyField?.refreshOffer();

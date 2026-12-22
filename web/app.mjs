@@ -143,7 +143,7 @@ import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine }
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
 import { followTeamCommits, HealthTeamLink, loadTeamAgentDay, loadTeamCardViews, showTeamLoadFailure, TeamPage } from './team-page.mjs';
-import { topicWorker } from './topic-agent-roster.mjs';
+import { topicHasNoDossiers, topicWorker } from './topic-agent-roster.mjs';
 import { glyph } from './glyphs.mjs';
 import { PeopleAdminPage } from './people-admin-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
@@ -8697,6 +8697,7 @@ function paintDossierCounts(answer, paging, updateAnswers = true, repaintWaits =
   if (answer.commit_seq < paging.countAt) return;
   paging.countAt = answer.commit_seq;
   paging.counts = counts;
+  if (views?.dossierPaging === paging) topicAgents?.page?.topicRoster?.paintFirst();
   desktopTopicBar?.setKnowledgeUnread(counts.knowledge_unread ?? 0);
   if (updateAnswers) {
     paging.answerCount = counts.answer_count ?? 0;
@@ -15004,7 +15005,7 @@ function restoreTopicAgents(arrival, stillArriving) {
 }
 
 function emptyTopicForFirstMessage() {
-  return topic?.kind === 'topic' && !topic.archived && views.messageTarget === null && !views.messages.size;
+  return topic?.kind === 'topic' && !topic.archived && topicHasNoDossiers(views);
 }
 
 async function showTopicAgents({ member = null, gridMember = null, opener = null, setup = false, sourceName = null, outside = false,
@@ -15153,6 +15154,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       { actor_id, present: true }, { workspace_revision }, operation),
     topicAgents: { topicId: topic.id, setup, sourceName, outside, startCreation: startAction,
       roster: topic.kind === 'conversation' ? null : {
+        instanceId: bootstrap.instance_id,
+        empty: () => topicHasNoDossiers(views),
+        pencilOpener: () => inline?.popReturnFocus,
         firstMessage: !returnToTeam && topic.kind === 'topic' ? {
           empty: emptyTopicForFirstMessage,
           title: () => topic.title,
@@ -15179,9 +15183,17 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         personMenu: (person, label, onTeam, anchor) => {
           if (current()) return openTopicPillMenu(anchor, { person, label, onTeam, visiting: false }, agentTab());
         },
-        address: person => {
-          if (current() && inline?.admits() && closeTopicAgents(false))
-            inline.popAddressed(person.actor_id, person.kind === 'agent' ? 'ask' : 'tell', agentTab(), { explicit: true });
+        address: (person, button) => {
+          if (!current() || showing.day || !inline?.admits() || inline.editor.context.topicId !== topicId) return;
+          if (person.kind !== 'agent') {
+            if (closeTopicAgents(false)) inline.popAddressed(person.actor_id, 'tell', agentTab(), { explicit: true });
+            return;
+          }
+          const access = listAccessEpoch;
+          inline.popAgentCardAsk(person.actor_id, button, (id, writingCurrent) => {
+            if (current() && !showing.day)
+              return openKnowledgePost(id, () => undoCurrent() && access === listAccessEpoch && writingCurrent());
+          });
         },
         change: (person, present, options) => current() && participantsPanel?.changeTopic(person, present, options),
         openWait: wait => {

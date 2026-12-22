@@ -110,6 +110,7 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
 
       await press(page.locator('#topic-team-link'));
       const roster = page.locator('.topic-agent-roster'), rosterAdd = roster.getByRole('button', { name: 'Add Relay', exact: true });
+      await press(roster.locator('.topic-roster-toggle[aria-expanded=false]'));
       await press(rosterAdd);
       await revealVisitor();
       await visitor.locator('.pill-name:not([data-visiting])').waitFor();

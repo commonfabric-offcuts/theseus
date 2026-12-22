@@ -206,6 +206,7 @@ async function check(phone) {
     await page.screenshot({ path: join(output, label + '-landed.png') });
 
     await press(page.locator('#topic-team-link'));
+    await press(agents.locator('.topic-roster-toggle[aria-expanded=false]'));
     await agents.getByRole('heading', { name: 'In this topic · 3' }).waitFor();
     assert.equal(await prompt.isVisible(), false);
 
