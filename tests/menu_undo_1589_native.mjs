@@ -108,13 +108,10 @@ async function check(width, look, label) {
       assert.equal(offers, before ? 1 : 0, name);
       if (!before) assert.ok(rows.every(row => !row.hits.length), JSON.stringify(rows));
     };
-    const visit = async () => {
-      await page.goto(origin + '/?topic=t1&message=' + message + '&land=dossier');
-      await page.locator('body[data-ready=true]').waitFor();
-      await page.evaluate(() => document.fonts.ready);
-      assert.equal(await page.locator('html').getAttribute('data-look'), look);
-    };
-    await visit();
+    await page.goto(origin + '/?topic=t1&message=' + message + '&land=dossier');
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    assert.equal(await page.locator('html').getAttribute('data-look'), look);
     log.assets = await verifyPencilBuild(page, build);
     for (const [i, surface, target] of [[0, 'message', tile], [1, 'rail', file]]) {
       if (i === 1) await press(page.getByRole('tab', { name: /^Knowledge/ }));
@@ -127,10 +124,14 @@ async function check(width, look, label) {
       }
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'hidden' });
-      if (before) await visit(); // The control still has the previous target’s Undo.
-      else assert.equal(await undo.count(), 0);
+      if (before) {
+        // Let the old offer expire before acting on a different attachment.
+        // Reloading here can cancel live reads in WebKit.
+        if (!phone) await page.mouse.move(0, 0);
+        await undo.waitFor({ state: 'detached', timeout: 12000 });
+      } else assert.equal(await undo.count(), 0);
     }
-    if (!before) await press(page.getByRole('tab', { name: /^Feed/ }));
+    await press(page.getByRole('tab', { name: /^Feed/ }));
     await showMenu(tile);
     await change(0, true);
     // Pause the actual Undo write. Open another attachment menu before its receipt arrives.
