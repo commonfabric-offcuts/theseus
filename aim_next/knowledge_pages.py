@@ -27,6 +27,16 @@ from .wiki_recording import require_page_recording, require_wiki_recording
 
 
 PAGE_COLUMNS = "id,workspace_id,topic_id,name,kind,state,notes_page_id,photo_ref,done_ms,created_ms"
+# Use the same page-level slot for the header and Wiki totals. A records
+# table can have a Description for each subject in addition to the subtitle.
+PAGE_DESCRIPTION = """
+    f.kind='fact' AND f.section IS 'About' AND f.field IS 'description'
+    AND EXISTS (SELECT 1 FROM knowledge_fields k WHERE k.topic_id=p.topic_id
+                AND k.name_key=f.field AND k.cardinality='one')
+    AND (NOT EXISTS (SELECT 1 FROM knowledge_page_views v WHERE v.page_id=p.id
+                     AND v.section='About' AND json_extract(v.config,'$.record_section')=1)
+         OR wiki_record_key(f.subject)=wiki_record_key(p.name))
+"""
 PAGE_VALUE_COLUMNS = """
            f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.state,f.subject,f.words,
            f.kind,f.pinned,f.created_ms,f.section,f.value,f.superseded_by,coalesce(k.name,f.field) AS field,
@@ -418,10 +428,10 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
         row = db.execute(
             "SELECT f.id AS fact_id,f.revision AS fact_revision,coalesce(f.value,f.words) AS words "
             "FROM knowledge_facts f INDEXED BY knowledge_page_facts "
-            "JOIN knowledge_fields k ON k.topic_id=? AND k.name_key=f.field AND k.cardinality='one' "
-            "WHERE f.about=? AND f.workspace_id=? AND f.state='current' AND f.section='About' "
-            "AND f.field='description' AND f.kind='fact' ORDER BY f.created_ms DESC,f.id LIMIT 1",
-            (page["topic_id"], page["id"], page["workspace_id"]),
+            "JOIN knowledge_pages p ON p.id=f.about "
+            "WHERE f.about=? AND f.workspace_id=? AND f.state='current' AND " + PAGE_DESCRIPTION +
+            " ORDER BY f.created_ms DESC,f.id LIMIT 1",
+            (page["id"], page["workspace_id"]),
         ).fetchone()
         return dict(row) if row else None
 

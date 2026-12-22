@@ -74,6 +74,73 @@ class WikiBuildCase(AgentVerbCase):
                                        facts_kept=old["facts_added"], tasks_kept=old["tasks_added"],
                                        notes_changed=False))
 
+    def test_record_description_is_counted_and_survives_subtitle_changes_and_reruns(self):
+        page = {"name": "Travel", "description": "", "sections": [{
+            "name": "About", "view": {"kind": "table", "rows": "records", "columns": ["Description"]},
+            "facts": [{"subject": "East", "words": "Local train", "field": "Description", "one": True}]}]}
+        spec = {"source": "m-packet", "pages": [page]}
+        initial = self.committed(self.build(spec))
+        target = dict(self.target, page_id=initial["pages"][0]["page_id"])
+        record = "SELECT id,state FROM knowledge_facts WHERE subject='East'"
+        original = self.sql(record)
+        self.assertEqual(len(original), 1)
+        self.assertEqual(initial["pages"][0]["facts_added"], 1)
+        self.assertEqual(initial["totals"]["facts"], 1)
+        for subtitle in ("", "City transport", "Rail lines", ""):
+            page["description"] = subtitle
+            self.committed(self.build(spec))
+            before = self.snapshot()
+            again = self.committed(self.build(spec))
+            self.assertEqual(before, self.snapshot())
+            self.assertEqual(self.sql(record), original)
+            self.assertEqual(again["pages"][0]["facts_kept"], 1)
+            self.assertEqual(again["pages"][0]["facts_added"], 0)
+            self.assertEqual(again["totals"]["facts"], 1)
+            self.assertEqual(self.totals()["facts"], 1)
+            header = self.store.view("agent-a", "knowledge_wiki_sections", target)["page"]["description"]
+            self.assertEqual(header and header["words"], subtitle or None)
+
+    def test_page_level_description_as_a_section_fact_refuses_atomically(self):
+        spec = trip()
+        page = spec["pages"][1]
+        page["description"] = ""
+        section = {"name": "About", "facts": [
+            {"subject": "East", "words": "Local train", "field": "Description", "one": True}]}
+        page["sections"].append(section)
+        before = self.snapshot()
+        self.rejected(self.build(spec), "INVALID_ARGUMENT")
+        self.assertEqual(self.snapshot(), before)
+        section["view"] = {"kind": "table", "rows": "records", "columns": ["Description"]}
+        section["facts"][0]["subject"] = " PACKING "
+        self.rejected(self.build(spec), "INVALID_ARGUMENT")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_new_and_revised_notes_keep_the_recorded_edit_time(self):
+        # Reuse one page without Notes. Creating the other page also
+        # initializes empty Notes, through a different handler.
+        existing = self.committed(self.command("knowledge.page_create", dict(name="Travel", kind="Guide"),
+                                               {"topic_id": "t1"}))["page_id"]
+        self.sql("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,0)",
+                 (self.target["wiki_id"], existing))
+        spec = trip()
+        for operation, revision in (("first-build", 2), ("second-build", 3)):
+            result = self.committed(self.build(spec, op=operation))
+            self.assertEqual(result["pages"][0]["page_id"], existing)
+            recorded = self.sql("SELECT recorded_ms FROM operations WHERE actor_id='agent-a' AND id=?",
+                                (operation,))[0][0]
+            self.assertIsInstance(recorded, int)
+            for page in result["pages"]:
+                args = dict(page_id=page["page_id"], include_source=True)
+                note = self.store.view("agent-a", "knowledge_page_note_facts", args)
+                self.assertEqual(note["note_revision"], revision)
+                self.assertEqual(note["note_edited_ms"], recorded)
+            self.assertEqual(self.sql("SELECT operation_id FROM memory_revisions WHERE revision=?",
+                                      (revision,)), [(operation,), (operation,)])
+            self.assertEqual(self.build(spec, op=operation)["result"], result)
+            self.assertEqual(self.build(spec)["affected"], [])
+            for page in spec["pages"]:
+                page["notes"] += " Updated"
+
     def test_cli_stdin_file_and_dates(self):
         spec = trip()
         spec["pages"][0]["sections"][0]["facts"][0]["date"] = "2027-06-11T08:10"

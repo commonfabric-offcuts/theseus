@@ -9,7 +9,7 @@ from functools import partial
 from .contract import Refusal
 from .invite import name_key
 from .knowledge import RECALL_READABLE
-from .knowledge_pages import _label, wiki_record_key
+from .knowledge_pages import PAGE_DESCRIPTION, _label, wiki_record_key
 from .wiki_build_input import build_args
 from .wiki_frame import MEMBERSHIP
 from .wiki_recording import require_page_recording, require_wiki_recording
@@ -18,12 +18,9 @@ from .wiki_recording import require_page_recording, require_wiki_recording
 # Start with readable membership, including the origin check on linked pages.
 # Page Descriptions are counted separately from section facts.
 COUNTS = """
-WITH pages AS (SELECT p.id,p.workspace_id,p.topic_id """ + MEMBERSHIP + """)
+WITH pages AS (SELECT p.id,p.workspace_id,p.topic_id,p.name """ + MEMBERSHIP + """)
 SELECT (SELECT count(*) FROM pages),
-       count(*) FILTER (WHERE f.kind<>'task' AND NOT (
-           f.kind='fact' AND f.section IS 'About' AND f.field IS 'description' AND EXISTS (
-              SELECT 1 FROM knowledge_fields k WHERE k.topic_id=p.topic_id
-                AND k.name_key=f.field AND k.cardinality='one'))),
+       count(*) FILTER (WHERE f.kind<>'task' AND NOT (""" + PAGE_DESCRIPTION + """)),
        count(*) FILTER (WHERE f.kind='task')
 FROM pages p CROSS JOIN knowledge_facts f INDEXED BY knowledge_page_facts
   ON f.about=p.id AND f.workspace_id=p.workspace_id AND f.state='current'
@@ -77,9 +74,9 @@ class _Build:
         self.placed = set()
 
     def apply(self, handler, target, args, *, separate=False, **expected):
-        # One outer operation owns replay. Placement is the second history act
-        # on the new fact, and revising Notes can be the second revision of
-        # this item. Both tables require distinct operation IDs per target.
+        # Two acts on the same target need distinct history IDs. Give the
+        # empty Notes initialization its own ID so the visible edit points
+        # at the recorded operation and its timestamp.
         operation = "wiki-step-" + uuid.uuid4().hex if separate else self.operation
         result, affected = handler(self.db, self.actor, dict(operation_id=operation, target=target,
                                                              args=args, expected=expected))
@@ -102,8 +99,10 @@ class _Build:
         else:
             args = dict(name=name, kind=spec.get("kind", "Guide"), allow_duplicate=True,
                         instructions="", attachments=[], photo_ref=None)
+            # Page creation opens empty Notes. Only a later edit needs
+            # that initialization to have a separate history ID.
             page_id = self.apply(self.store._command_knowledge_wiki_page_create,
-                                 {"wiki_id": self.wiki["id"]}, args)["page_id"]
+                                 {"wiki_id": self.wiki["id"]}, args, separate=bool(spec.get("notes")))["page_id"]
         page = self.store._wiki_page(self.db, self.actor, page_id)
         row = dict(page_id=page_id, name=page["name"], created=not matches, views_set=0, facts_added=0,
                    facts_kept=0, tasks_added=0, tasks_kept=0, notes_changed=False)
@@ -156,7 +155,7 @@ class _Build:
             (page["id"], section, page["workspace_id"], name_key(field), fact["subject"], fact["words"]),
         ).fetchone()
         if found:
-            self.placed.add(found["id"])
+            self.remember_fact(section, field, found["id"])
             return False
         args = self.words(fact)
         args.update({k: fact[k] for k in ("kind", "unchecked") if k in fact})
@@ -173,8 +172,17 @@ class _Build:
                 old = self.db.execute("SELECT subject FROM knowledge_facts WHERE id=?", (change["id"],)).fetchone()
                 if change["id"] in self.placed or wiki_record_key(old["subject"]) != wiki_record_key(fact["subject"]):
                     raise Refusal("FIELD_OCCUPIED", f"{field} already holds a value. Use a records table or separate fields.")
-        self.placed.add(new["fact_id"])
+        self.remember_fact(section, field, new["fact_id"])
         return True
+
+    def remember_fact(self, section, field, fact_id):
+        if section == "About" and name_key(field) == "description" and self.db.execute(
+            "SELECT 1 FROM knowledge_facts f JOIN knowledge_pages p ON p.id=f.about "
+            "WHERE f.id=? AND " + PAGE_DESCRIPTION, (fact_id,),
+        ).fetchone():
+            raise Refusal("INVALID_ARGUMENT", "Give the page subtitle in description, or use a distinct "
+                          "subject in an About records table for a Description fact")
+        self.placed.add(fact_id)
 
     def task(self, page, section, task):
         if self.db.execute(
@@ -197,7 +205,7 @@ class _Build:
         if page["notes_page_id"] is None:
             if not body:
                 return
-            self.apply(self.store._command_knowledge_page_notes_open, {"page_id": page["id"]}, {})
+            self.apply(self.store._command_knowledge_page_notes_open, {"page_id": page["id"]}, {}, separate=True)
             page = self.store._wiki_page(self.db, self.actor, page["id"])
         note = self.store._readable_wiki_note(self.db, page, self.store._actor_kind(self.db, self.actor))
         if note is None:
@@ -209,5 +217,5 @@ class _Build:
         args = dict(title=old["title"], body=body, attachments=json.loads(old["attachments"]),
                     references=json.loads(old["refs"]))
         self.apply(self.store._command_memory_revise, {"item_id": note["id"]}, args,
-                   separate=True, item_revision=note["revision"])
+                   item_revision=note["revision"])
         row["notes_changed"] = True

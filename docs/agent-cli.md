@@ -391,8 +391,10 @@ also accept `kind` (including `question`) and `unchecked`. Tasks accept
 `date` as a day or local wall time without a zone, or `date_ms` instead.
 
 The command sets views before adding rows and prints a line per page,
-then current Wiki totals. A repeat keeps matching views, Descriptions and
-Notes. It keeps facts by page, section, field, subject and words, and tasks
+then current Wiki totals. Use the page’s `description` for its subtitle.
+A one-value `Description` in `About` can be a section fact only in a records
+table with a subject distinct from the page. A repeat keeps matching views,
+Descriptions and Notes. It keeps facts by page, section, field, subject and words, and tasks
 by page, section and subject. To correct existing entries, use the individual
 editing commands. Unknown keys identify their path. Above 12 pages, 300 facts
 and tasks combined, or 256 KiB, split the file by page. A refused build leaves

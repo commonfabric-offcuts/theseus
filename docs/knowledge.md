@@ -485,7 +485,9 @@ page revision so Undo can check that the page has not changed again.
 
 The line under a Wiki page's name comes from the current one-value
 `Description` fact in `About`. Its subject is the page's name at the time
-the line is saved. With no current description, the header has no subtitle.
+the line is saved. In an About records table, a Description for a different
+subject belongs to that record and counts as a section fact. With no current
+page description, the header has no subtitle.
 Saving a fresh line adds and places the fact in the same transaction. Editing
 supersedes the current fact. An empty line retires it. The expected ID and
 revision prevent an edit or Undo from overwriting a different line. Keeper
