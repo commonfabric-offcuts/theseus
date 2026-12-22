@@ -229,22 +229,30 @@ async function exercise(key, width, look) {
     await press(reader.locator('.ask-snooze'));
     await press(menu.locator('button').first());
     await counts(4);
-    const author = await context.newPage();
-    author.setDefaultTimeout(7500);
-    await author.goto(artist + '/?topic=t1&message=' + ids.short);
+    // Keep both views open. Replacing the Reader as soon as it paints can
+    // interrupt the asker's performance.record request in WebKit.
+    report.askerCommands = [];
+    const openAsker = async suffix => {
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(7500);
+      tab.on('request', req => {
+        if (req.url().endsWith('/api/command')) report.askerCommands.push(req.postDataJSON().kind);
+      });
+      await tab.goto(artist + '/?topic=t1&message=' + ids.short + suffix);
+      return tab;
+    };
+    const author = await openAsker('');
     const seen = author.locator('#reader[open]');
     await seen.locator('.question-state').filter({ hasText: 'Snoozed by Dana' }).waitFor();
     await seen.locator('.ask-snooze-line').filter({ hasText: /snoozed this until.*not waiting/ }).waitFor();
     assert.equal(await seen.locator('.for-you-still-needed,.ask-snooze').count(), 0);
     await shot('asker', author);
-    navigating.add(author);
-    try { await author.goto(artist + '/?topic=t1&message=' + ids.short + '&land=dossier'); }
-    finally { navigating.delete(author); }
-    const thread = author.locator('#messages .message-card[data-id="' + ids.short + '"]');
+    const threadTab = await openAsker('&land=dossier');
+    const thread = threadTab.locator('#messages .message-card[data-id="' + ids.short + '"]');
     await thread.locator('.question-state').filter({ hasText: 'Snoozed by Dana' }).first().waitFor();
     await thread.locator('.ask-snooze-line').filter({ hasText: /Dana snoozed this until/ }).first().waitFor();
     assert.equal(await thread.getByRole('button', { name: 'Still needed?' }).count(), 0);
-    await shot('thread', author);
+    await shot('thread', threadTab);
     // Even after the final waiting Ask leaves, the fold must be reachable
     // without displaying a gold wait count or a fictitious answer.
     assert.equal(await run('rest'), 5);
@@ -260,6 +268,7 @@ async function exercise(key, width, look) {
     assert.deepEqual(report.commands.map(cmd => cmd.kind), ['ask.snooze', 'ask.unsnooze', 'ask.snooze',
       'ask.unsnooze', 'ask.snooze', 'ask.unsnooze', 'ask.snooze', 'ask.snooze']);
     assert.equal(new Set(report.commands.map(cmd => cmd.operation_id)).size, 8);
+    assert.ok(!report.askerCommands.some(kind => ['ask.snooze', 'ask.unsnooze'].includes(kind)));
     for (const cmd of report.commands) {
       assert.ok(cmd.expected.authority);
       assert.deepEqual(Object.keys(cmd.expected), ['authority']);
