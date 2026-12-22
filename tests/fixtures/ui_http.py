@@ -1189,6 +1189,9 @@ def main():
                         answer = {"wiki": wiki, "page": page_id, "source": source, "keeper": agent,
                                   "keeper_name": info["wiki"].get("keeper_name"),
                                   "questions": questions, "existing": existing["fact_id"], "proposal": proposal}
+                    elif "--wiki-completion-fixture" in sys.argv and request["method"] == "wiki_completion_setup":
+                        from fixtures.wiki_completion_1604 import setup
+                        answer = setup(store(), command, on_team("completion"), actor, request["proposed"], request["before"])
                     elif "--wiki-done-fixture" in sys.argv and request["method"] == "wiki_done_setup":
                         from fixtures.wiki_done_1597 import setup
                         answer = setup(command, on_team("wiki-done"), request["before"])

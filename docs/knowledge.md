@@ -1755,7 +1755,20 @@ enter it in the transaction that records them. Rolling back to schema
 Core counts it with `wiki_totals` inside the send transaction and refuses
 `WIKI_EMPTY` if there are no pages. For a successful send, the metadata key
 `wiki_done.v1:<message_id>` stores `wiki_id`, `name`, `pages`, `facts`, `tasks`,
-`proposed` and the message time in `at_ms`. The receipt survives edits unchanged.
+`proposed` and the message time in `at_ms`. Ordinary edits leave the receipt unchanged.
+
+When the current keeper records the first `wiki.ran` for a scheduled Tell,
+Core posts a completion Ask to the outcome owner in the Wiki’s topic. The
+Ask shows the run window in the schedule’s time zone and a counted receipt
+with `scheduled: true`. Manual Tells and repeat completions create no Ask.
+The schedule remembers the Ask ID. The next scheduled completion revises
+that keeper’s still-open Ask, including the counts, time and choices, in
+one transaction. An answered, withdrawn or closed Ask stays in history
+and the new run gets its own Ask.
+
+**Looks right** is the default and settles the Ask. **Needs changes** opens
+a quoted reply to the keeper. When proposals are pending, **Review proposals**
+comes first and opens that Wiki’s Proposed view.
 
 Feed and Reader look up a page of receipts by key. The optional `wiki_done`
 on each visible message adds the current `workspace_id` and `topic_id` for

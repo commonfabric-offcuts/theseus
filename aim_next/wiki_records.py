@@ -4,7 +4,7 @@ import json
 import re
 import uuid
 
-from . import wiki_cadence
+from . import wiki_cadence, wiki_done
 from .changes import latest_workspace_resource_change
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision, manages_topic
 from .invite import name_key
@@ -417,6 +417,8 @@ class WikiRecords:
                               [{'kind': 'wiki', 'ref': wiki_id}])
         told = db.execute("SELECT sent_ms FROM messages WHERE id=?", (message_id,)).fetchone()[0]
         receipt = {'keeper_id': keeper_id, 'told_ms': told, 'message_id': message_id}
+        if scheduled:
+            receipt['scheduled'] = True
         if not setup:
             db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                        (KEEPER_TELL_KEY + wiki_id, _json(receipt)))
@@ -491,7 +493,11 @@ class WikiRecords:
         topic = self._wiki_topic(db, actor, wiki['topic_id'])
         last_run_ms = max(_now_ms(), wiki['last_run_ms'] or 0)
         db.execute("UPDATE knowledge_wikis SET last_run_ms=? WHERE id=?", (last_run_ms, wiki['id']))
-        version, affected = self._wiki_changed(db, topic, wiki['id'])
+        receipt = self._wiki_keeper_tell(db, wiki['id'], actor)
+        if wiki_cadence.completed(db, wiki, receipt, last_run_ms):
+            version, affected = wiki_done.completion_ask(self, db, actor, topic, wiki, receipt, last_run_ms)
+        else:
+            version, affected = self._wiki_changed(db, topic, wiki['id'])
         return {'wiki_id': wiki['id'], 'last_run_ms': last_run_ms, 'topic_revision': version}, affected
 
     def _command_wiki_reading_mode_set(self, db, actor, envelope):

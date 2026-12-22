@@ -53,6 +53,10 @@ def _put(db, key, value):
 
 
 def _save(db, wiki_id, prior, state):
+    # Replanning a slot must not forget an open Ask or credit the same Tell twice.
+    for key in ("completion_ask_id", "last_completed_tell_id"):
+        if key in prior:
+            state.setdefault(key, prior[key])
     old_due, new_due = prior.get("next_due_ms"), state.get("next_due_ms")
     if old_due != new_due:
         if old_due is not None:
@@ -134,6 +138,17 @@ def configure(store, db, wiki, now, *, previous=None, resume=False, preserve_slo
     _save(db, wiki_id, prior, state)
     if prior.get("next_due_ms") != state.get("next_due_ms"):
         _next_due(db)
+
+
+def completed(db, wiki, receipt, last_run_ms):
+    """Credit the current keeper's scheduled Tell once, even across retries."""
+    if not receipt or not receipt.get("scheduled") or receipt["told_ms"] > last_run_ms:
+        return False
+    prior = read_state(db, wiki["id"])
+    if prior.get("last_completed_tell_id") == receipt["message_id"]:
+        return False
+    _save(db, wiki["id"], prior, dict(prior, last_completed_tell_id=receipt["message_id"]))
+    return True
 
 
 def _seed(store, db, now, cursor):

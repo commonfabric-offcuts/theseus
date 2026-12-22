@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
+import re
+from zoneinfo import ZoneInfo
 
-from . import delegation
+from . import delegation, wiki_cadence
 from .contract import Refusal, _json
 from .knowledge import RECALL_READABLE
 from .wiki_build import _totals
@@ -51,3 +54,63 @@ def enrich(db, actor, messages):
     for mid, receipt in receipts.items():
         if receipt["wiki_id"] in visible:
             messages[mid]["wiki_done"] = dict(receipt, **visible[receipt["wiki_id"]])
+
+
+def _window(start_ms, end_ms, zone):
+    start, end = (datetime.fromtimestamp(ms / 1000, ZoneInfo(zone)) for ms in (start_ms, end_ms))
+    if start.date() != end.date():
+        return f"{start:%b %-d, %-I:%M %p}–{end:%b %-d, %-I:%M %p}"
+    if start.utcoffset() != end.utcoffset():
+        return f"{start:%-I:%M %p %Z}–{end:%-I:%M %p %Z}"
+    suffix = "" if start.hour // 12 == end.hour // 12 else start.strftime(" %p")
+    return f"{start:%-I:%M}{suffix}–{end:%-I:%M %p}"
+
+
+def _open_ask(store, db, actor, topic, mid):
+    if not mid:
+        return False
+    row = db.execute("SELECT 1 FROM messages m JOIN ask_cover_links l ON l.ask_id=m.id "
+                     "WHERE m.id=? AND m.topic_id=? AND m.author_id=? AND l.actor_id=? AND l.active=1",
+                     (mid, topic["id"], actor, topic["owner_id"])).fetchone()
+    question = row and store._question_value(db, actor, mid)
+    return bool(question and topic["owner_id"] in question["waiting_on"])
+
+
+def completion_ask(store, db, actor, topic, wiki, tell, end_ms):
+    """Publish or revise one owner Ask in the same transaction as wiki.ran."""
+    from .message_edit import current_words
+
+    wiki_id, owner = wiki["id"], topic["owner_id"]
+    state = wiki_cadence.read_state(db, wiki_id)
+    mid = state.get("completion_ask_id")
+    receipt = dict(count(store, db, actor, wiki_id), scheduled=True)
+    zone = state.get("schedule", {}).get("timezone", wiki_cadence.PACIFIC)
+    window = _window(tell["told_ms"], end_ms, zone)
+    title = " ".join(wiki["name"].split())
+    escaped = re.sub(r'([\\`*_[\]<>~:/?#@-])', r'\\\1', title)
+    body = f"**{escaped} is ready.** Ran {window}."
+    options = ["Looks right", "Needs changes"]
+    if receipt["proposed"]:
+        options.insert(0, "Review proposals")
+    question = dict(actor_id=owner, text=f"{title} is ready. Ran {window}.",
+                    options=options, default="Looks right", reason=None)
+    operation = f"wiki-ran-ask:{wiki_id}:{tell['told_ms']}"
+    if _open_ask(store, db, actor, topic, mid):
+        _, revision, _ = current_words(db, mid, plain=True)
+        result, affected = store._command_message_edit(db, actor, {
+            "operation_id": operation, "target": {"message_id": mid}, "args": {"body": body},
+            "expected": {"message_revision": revision},
+        }, completion_question=question)
+        db.execute("UPDATE metadata SET value=? WHERE key=?",
+                   (_json(dict(receipt, at_ms=result["edited_ms"])), PREFIX + mid))
+        version, changes = store._wiki_changed(db, topic, wiki_id)
+        return version, affected + changes
+
+    snapshot = store._writing(dict(body=body, intent="ask", addressees=[owner],
+                                   divergence_reason="A scheduled Wiki run is ready for review.",
+                                   ask_wait=dict(root_id=None, cover_revision=0, questions=[question])))
+    result, affected = store._publish(db, actor, operation, topic["id"], snapshot, wiki_receipt=receipt)
+    wiki_cadence._save(db, wiki_id, state, dict(state, completion_ask_id=result["message_id"]))
+    version = result["topic"]["version"]
+    store._signal_wiki_record(db, topic, wiki_id, version)
+    return version, affected
