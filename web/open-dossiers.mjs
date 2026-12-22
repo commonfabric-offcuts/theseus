@@ -1145,6 +1145,7 @@ export class OpenDossiers {
         page.cursor = cursor;
         page.moving = cursor ? moving : null;
         page.listCount = count;
+        if (page.tag) page.counts = answer.counts;
         if (page.moreRequest === request || cursor === null) page.moreRequest = null;
         // A refill can reopen the scroll range the fold temporarily clamped.
         // Keep the pre-fold anchor unless the reader scrolled or asked for More.

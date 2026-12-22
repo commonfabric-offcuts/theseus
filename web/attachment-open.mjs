@@ -63,12 +63,12 @@ export function attachmentActions({ attachment, source, topicId, scope, api, ins
   const label = inline ? 'Image' : fileKind(attachment) === 'PDF' ? 'PDF' : 'File';
   const additional = source?.kind === 'message' && topicId && messageAttachmentActions
     ? (anchor, active) => messageAttachmentActions({ attachment, source_ref: source, topic_id: topicId }, anchor, active, notice) : null;
-  const pinItems = inline && source?.kind === 'message' && topicId
-    ? () => picturePins?.({ attachment, source_ref: source, topic_id: topicId }) : null;
+  const pinItems = source?.kind === 'message' && topicId
+    ? () => picturePins?.({ attachment, source_ref: source, topic_id: topicId, inline }) : null;
   return { inline, label, current, notice, address, read, additional, pinItems };
 }
 
-export function wireFileOpen(control, options) {
+export function fileOpenActions(control, options) {
   const { attachment, source, api, instanceId, current, notice, downloads } = options;
   const actions = attachmentActions(options), doc = control.ownerDocument;
   let observedDownloads;
@@ -83,8 +83,13 @@ export function wireFileOpen(control, options) {
     return openAttachment(control, { name: attachment.name, size: attachment.size_bytes,
       read: async () => (await actions.read()).blob, current, notice, downloads: observedDownloads });
   };
-  control.onclick = event => { event.preventDefault(); event.stopPropagation(); return open(); };
   return { ...actions, open };
+}
+
+export function wireFileOpen(control, options) {
+  const actions = fileOpenActions(control, options);
+  control.onclick = event => { event.preventDefault(); event.stopPropagation(); return actions.open(); };
+  return actions;
 }
 
 export function sentFileTile(control, options) {

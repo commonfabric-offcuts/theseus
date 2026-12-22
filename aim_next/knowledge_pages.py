@@ -12,7 +12,7 @@ from .delivery import _now_ms
 from .data_subjects import discussion_counts, fact_thread_counts
 from .file_tags import FILE_AVAILABLE, visible_file_carrier
 from .invite import name_key
-from .for_you_wiki_deadlines import COMMENT_FIELD, forget_deadline_notices, queue_deadline_notices
+from .for_you_wiki_deadlines import COMMENT_FIELD, DAY_MS, forget_deadline_notices, queue_deadline_notices
 from .knowledge import (
     RECALL_SECONDS, SOURCE_KINDS, SOURCE_LIMIT, SOURCE_REF_BYTES, _knowledge_result, _knowledge_sources, _knowledge_text,
     _validation_status,
@@ -39,6 +39,14 @@ PAGE_VALUES = "SELECT " + PAGE_VALUE_COLUMNS + """
     FROM knowledge_facts f
     LEFT JOIN knowledge_fields k ON k.topic_id=:topic AND k.name_key=f.field
     WHERE f.about=:page
+"""
+# The page index lacks workspace_id. Check each matching key against the
+# workspace index without fetching the fact body or scanning other pages.
+PAGE_FACT_TOTAL = """
+    SELECT count(*) FROM knowledge_facts f INDEXED BY knowledge_page_facts
+    CROSS JOIN knowledge_facts w INDEXED BY knowledge_workspace_recent
+    WHERE f.about=:page AND w.workspace_id=:workspace
+      AND w.state=f.state AND w.created_ms=f.created_ms AND w.id=f.id
 """
 AFTER_VALUE = """
       AND (f.state>:state OR (f.state=:state AND
@@ -149,6 +157,11 @@ def _wiki_date(value):
     if value is not None and (type(value) is not int or not 0 <= value < 2**63):
         raise Refusal("INVALID_ARGUMENT", "Use a nonnegative Wiki date in milliseconds or null")
     return value
+
+
+def _add_date_precision(item):
+    if item["date_ms"] is not None and item["date_ms"] % DAY_MS:
+        item["date_precision"] = "minute"
 
 
 def _placement(row):
@@ -643,16 +656,13 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
         cursor = args.get("cursor")
         if fields:
             fields_cursor(fields, cursor)
-        if (history or disputed) and fields is None and cursor is not None and cursor[0] == "wrong":
-            # The index orders states first. Skip earlier ranges on a disputed continuation.
-            state_filter = "f.state='wrong'"
-        elif history:
+        if history:
             state_filter = "f.state IN ('current','superseded','retired','wrong','set_aside')"
         elif disputed:
             state_filter = "f.state IN ('current','wrong')"
         else:
             state_filter = "f.state='current'"
-        scope = f" AND {state_filter} AND f.workspace_id=:workspace"
+        scope = ""
         page_subject = args.get("page_subject", False)
         if type(page_subject) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Page subject must be true or false")
@@ -667,6 +677,11 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
             params["section_name"] = section
             scope += (" AND (f.section=:section_name OR f.section IS NULL)" if section == "About"
                       else " AND f.section=:section_name")
+        total_scope = f" AND {state_filter}" + scope
+        if (history or disputed) and fields is None and cursor is not None and cursor[0] == "wrong":
+            # Skip earlier states for the rows, but keep them in the history total.
+            state_filter = "f.state='wrong'"
+        scope = f" AND {state_filter} AND f.workspace_id=:workspace" + scope
         counts_for_fields, field_keys = {}, {}
         if fields:
             if pinned is not None:
@@ -701,6 +716,7 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
         actor_kind = self._actor_kind(db, actor) if sources else None
         def project(row):
             item = dict(row, names=names.get(row["fact_id"], []), validation_status=_validation_status(row))
+            _add_date_precision(item)
             del item["marked_names"], item["confirmed_by"], item["wrong_by"], item["field_key"]
             if fields:
                 del item["fields_key"], item["fact_count"], item["field_count"], item["total_fact_count"]
@@ -748,6 +764,11 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
             return [row["state"], row["section"], row["created_ms"], row["fact_id"]]
 
         answer = {"instance_id": self.instance_id, "page": dict(page), **counts_for_fields}
+        # Only plain page listings need totals. Keep the Wiki's bounded
+        # section, pin and disputed reads independent of earlier ranges.
+        if not wiki_page and not disputed and not page_subject and pinned is None and fields is None:
+            answer["total_count"] = (len(rows) if cursor is None and len(rows) <= limit else
+                                     db.execute(PAGE_FACT_TOTAL + total_scope, params).fetchone()[0])
         if cursor is None and not ({"section", "pinned", "fact_id"} & args.keys()):
             answer.update(self._page_picture(db, actor, page, args.get("wiki_id")))
         result = _bounded_page(answer, rows, limit, project, key)

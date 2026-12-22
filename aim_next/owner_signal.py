@@ -47,8 +47,11 @@ def _pending_key(notice):
     return f"{prefix}{notice['queued_ms']:019d}.{notice['id']}"
 
 
-def _record(db, kind, topic_id, message_id, author, recipient, now):
+def _record(db, kind, topic_id, message_id, author, recipient, now, *, wake=False):
     source = f"{kind}:{message_id}"
+    if wake:
+        # A fresh intent must never reuse a sent notice or an in-flight batch.
+        source = f"wake:{now}:{source}"
     if kind == "ask" and recipient == RECIPIENT and db.execute(
             "SELECT 1 FROM metadata WHERE key=?", (NOTICE + source,)).fetchone():
         return
@@ -121,15 +124,31 @@ def enabled_recipient(db, recipient=RECIPIENT):
     return db.execute("SELECT 1 FROM actors WHERE id=? AND kind='human' AND enabled=1", (recipient,)).fetchone() is not None
 
 
-def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id):
-    _record_addressed(db, "ask", topic_id, message_id, author, recipients, now, db_path, instance_id)
+def cancel_ask(db, recipient, message_id, woke_ms):
+    source = f"ask:{message_id}"
+    ids = [f"{source}:{recipient}"]
+    if recipient == RECIPIENT:
+        ids.append(source)
+    if woke_ms is not None:
+        ids.append(f"wake:{woke_ms}:{source}:{recipient}")
+    for notice_id in ids:
+        row = db.execute("SELECT value FROM metadata WHERE key=?", (NOTICE + notice_id,)).fetchone()
+        if row:
+            notice = json.loads(row[0])
+            if not notice.get("retired"):
+                db.execute("DELETE FROM metadata WHERE key=?", (_pending_key(notice),))
+                _retire(db, notice_id)
+
+
+def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id, wake=False):
+    _record_addressed(db, "ask", topic_id, message_id, author, recipients, now, db_path, instance_id, wake=wake)
 
 
 def record_mention(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id):
     _record_addressed(db, "mention", topic_id, message_id, author, recipients, now, db_path, instance_id)
 
 
-def _record_addressed(db, kind, topic_id, message_id, author, recipients, now, db_path, instance_id):
+def _record_addressed(db, kind, topic_id, message_id, author, recipients, now, db_path, instance_id, *, wake=False):
     eligible = [recipient for recipient in recipients if recipient != author and enabled_recipient(db, recipient)]
     if eligible:
         # Re-notifications and generated waits use the original Ask's deliveries.
@@ -138,7 +157,7 @@ def _record_addressed(db, kind, topic_id, message_id, author, recipients, now, d
         eligible = [reader for reader in eligible if Routes(db, reader).shows(workspace, ask)]
     if eligible:
         for recipient in _configured_senders(db_path, instance_id, eligible):
-            _record(db, kind, topic_id, message_id, author, recipient, now)
+            _record(db, kind, topic_id, message_id, author, recipient, now, wake=wake)
 
 
 def _wait_prefix(topic_id):
