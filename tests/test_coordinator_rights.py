@@ -66,7 +66,11 @@ class CoordinatorCase(fixtures.ReaderCase):
 
     def test_a_cleared_coordinator_falls_back_to_the_owner_alone(self):
         self.committed(self.member_set("agent-a", False, actor="owner"))
+        self.assertIsNone(self.topic()["coordinator_id"])
         self.committed(self.member_set("agent-a", True, actor="owner"))
+        self.assertEqual(self.topic()["coordinator_id"], "agent-a", "a new membership fills the vacancy")
+        self.committed(self.command("workspace.coordinator_set", {"actor_id": None}, {"workspace_id": "w1"},
+                                    {"workspace_revision": self.version()}, actor="owner"))
         self.assertEqual(self.sql("SELECT coordinator_id FROM workspaces WHERE id='w1'"), [(None,)])
         self.assertIsNone(self.topic()["coordinator_id"])
         self.rejected(self.member_set("outsider", True, actor="agent-a"), "FORBIDDEN")

@@ -89,7 +89,7 @@ export function operatorWriting(host, { api, bootstrap, topic, writerName, curre
       }
       grant = result;
       status.textContent = pending ? 'The original action is saved. Retry it to get its confirmation.' :
-        grant.present ? '' : `Posts you send here show as “${writerName} for ${grant.principal_name}”. ${grant.principal_name} sees this in the account menu and can stop it.`;
+        grant.present ? '' : `Posts you send here show as “${writerName} for ${grant.principal_name}”. ${grant.principal_name} sees this in Settings under You and can stop it.`;
     } catch (error) {
       grant = null;
       status.textContent = error.message;

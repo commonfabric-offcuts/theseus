@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from collections import OrderedDict
+from heapq import nsmallest
+from itertools import islice, zip_longest
 from threading import Lock
 
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
@@ -26,7 +28,11 @@ from .whispers import VISIBLE
 
 
 PAGE_SIZE = 8
+# Match the combined opening's admission bound in web/topic-opening.mjs.
+OPENING_CARDS = PAGE_SIZE * 4
 REPLIES = 2
+ATTENTION_REPLIES = 6
+ATTENTION_PREVIEW_BYTES = 16 * 1024
 OPEN_LIST_SIZE = 40
 _FRONT_PAGES = OrderedDict()
 _FRONT_PAGES_LOCK = Lock()
@@ -250,7 +256,7 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None)
     return db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
         " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true',"
-        " json_type(a.value,'$.done.ask_id')='text') FROM message_acts a"
+        " json_type(a.value,'$.done.ask_id')='text',json_extract(a.value,'$.done') IS NOT NULL) FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside"
         " FROM " + source +
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
@@ -302,13 +308,16 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
 
     rows = _topic_root_rows(db, actor, topic, tag)
     context = {} if context is None else context
-    selected, open_count, archived, kept_count = [], 0, 0, 0
+    selected = []
+    open_count = archived = done_count = kept_count = 0
     open_rows, listed_rows = [], []
     open_ids = collect_open if collect_open is not None else ([] if cache_key is not None else None)
     stars = None
     gaps, anchor, gap = [], None, None
     for row in rows:
-        boundary, keep, done = json.loads(row["aside"]) if row["aside"] is not None else (None, False, False)
+        boundary, keep, choice_done, done = (
+            json.loads(row["aside"]) if row["aside"] is not None else (None, False, False, False)
+        )
         in_feed = not _archived(db, actor, topic["id"], row["id"], boundary, context)
         if in_feed:
             open_count += 1
@@ -316,7 +325,9 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                 open_ids.append(row["id"])
         else:
             kept = bool(keep)
-            if not done and not kept:
+            # Only a closing Ask choice overrides a star. Manual Done still
+            # counts when the dossier actually reaches the archive shelf.
+            if not choice_done and not kept:
                 if tag is not None:
                     kept = db.execute("SELECT " + dossier_starred("SELECT :root"),
                                       {"actor": actor, "topic": topic["id"], "root": row["id"]}).fetchone()[0]
@@ -324,8 +335,10 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                     if stars is None:
                         stars = topic_stars(db, actor, topic["id"], context)
                     kept = row["id"] in stars
-            if done or not kept:
+            if choice_done or not kept:
                 archived += 1
+                if done:
+                    done_count += 1
                 continue
             kept_count += 1
         if cache_key is not None:
@@ -357,7 +370,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
             if stamp is not None:
                 gap["first_ms"] = min(gap["first_ms"], stamp) if gap["first_ms"] is not None else stamp
                 gap["last_ms"] = max(gap["last_ms"], stamp) if gap["last_ms"] is not None else stamp
-    counts = {"open": open_count, "archived": archived}
+    counts = {"open": open_count, "archived": archived, "done": done_count}
     if kept_count:
         counts["open_dossiers"] = open_count + kept_count
     if cache_key is not None:
@@ -443,6 +456,42 @@ def recent_members(db, actor, topic_id, roots):
                     " WHERE m.id<>:root ORDER BY m.seq DESC LIMIT :limit",
                     {"actor": actor, "root": root, "limit": REPLIES + 1}).fetchall()
     return replies
+
+
+def collect_unread_preview(db, actor, topic_id, ancestry, known, preview):
+    """Yield the rows used for counts while retaining a bounded preview for this page."""
+    eligible = dossier_unread_rows(db, actor, topic_id, roots=ancestry)
+    while batch := list(islice(eligible, 64)):
+        candidates = [row for row in batch if row["id"] not in known]
+        ancestry.prefetch(row["id"] for row in candidates)
+        for row in candidates:
+            try:
+                root = ancestry.root(row["id"])
+            except Refusal as error:
+                if error.code != "STACK_CHANGED":
+                    raise
+                continue
+            replies = preview.get(root)
+            if replies is not None:
+                replies.add((row["seq"], row["id"]))
+                if len(replies) > ATTENTION_REPLIES:
+                    replies.remove(max(replies))
+        yield from batch
+
+
+def attention_preview_ids(waiting, unread, known):
+    """Give open Asks priority, then use the remaining slots for the oldest unread replies."""
+    waiting_ids, unread_ids = [], []
+    for root, asks in waiting.items():
+        oldest_asks = nsmallest(ATTENTION_REPLIES, {(seq, mid) for seq, mid in asks if mid not in known})
+        shown = {mid for _, mid in oldest_asks}
+        waiting_ids.append([mid for _, mid in oldest_asks])
+        unread_ids.append([mid for _, mid in nsmallest(
+            ATTENTION_REPLIES - len(shown), (row for row in unread[root] if row[1] not in shown))])
+    # Offer each dossier a row before spending a second slot on any one dossier.
+    for groups in (waiting_ids, unread_ids):
+        for layer in zip_longest(*groups):
+            yield from (mid for mid in layer if mid is not None)
 
 
 def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=None):

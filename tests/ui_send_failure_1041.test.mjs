@@ -6,7 +6,7 @@ import { miniDocument } from './fixtures/mini_dom.mjs';
 
 test('1041 a known refusal gives a plain reason and accounts for where the writing is', () => {
   assert.equal(notSentLabel({ restoredWriting: true }, 2), 'Not sent ×2 — your words are back in the box');
-  assert.equal(sendFailureReason({ code: 'REVISION_CONFLICT' }), 'This draft changed on another device.');
+  assert.equal(sendFailureReason({ code: 'REVISION_CONFLICT' }), "Theseus couldn't send this message.");
   assert.match(sendFailureReason({ code: 'FORBIDDEN', message: 'No permission for this topic' }), /can't post here any more/);
   const noDraft = sendFailureReason({ code: 'FORBIDDEN', message: 'No private draft for this actor' });
   assert.match(noDraft, /couldn't open this draft/);

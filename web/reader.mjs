@@ -17,7 +17,7 @@ import { paintAddress, visitingAddressTip } from './people.mjs';
 import { appendOutside, paintOutsideWriting } from './outside-agent.mjs';
 import { retiredName } from './retired-actors.mjs';
 import { timeNode } from './times.mjs';
-import { recipientChoices, writingState, pasteImageError, namedPastedImage, imageChoices, sourceChange, paintSaveTime } from './writing-helpers.mjs';
+import { recipientChoices, writingState, pasteImageError, pasteImages, imagesReadyForSend, namedPastedImage, imageChoices, sourceChange, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows, openImage } from './image-rows.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { WritingInput, onMac, selectAllKey, copyKey } from './writing-input.mjs';
@@ -46,6 +46,15 @@ import { pointerLight, observePointerLight } from './pointer-light.mjs';
 
 const STEP_WAITS = 'Another message is still opening. Your writing is kept; images and sending wait until it opens.';
 const CLOSING = 'This reply is closing, so the image was not added.';
+function waitingImageSend(reader) {
+  const send = reader.imageSend;
+  return Boolean(send && reader.mode === 'reply' && reader.editor === send.editor &&
+    reader.presentation === send.presentation && reader.viewToken === send.token && reader.dialog.open &&
+    send.work.unchanged?.() !== false && send.version === writingVersion(send.editor));
+}
+// Each image association makes one edit. Count all other edits, including
+// changing and then restoring the recipients, to invalidate a pending Send.
+function writingVersion(editor) { return editor.localVersion - editor.draft.attachments.length; }
 const QUOTE_STOPS = 'button,a,input,select,summary,[role="separator"]';
 const DESIGNED_PASSAGE = 'reader-designed-passage';
 const READER_PASSAGE = 'reader-lit-passage';
@@ -296,6 +305,7 @@ export class Reader {
       members:()=>this.members(),mentions:()=>this.mode==='reply',
       broadcast:()=>broadcastChoice(this),
       beforeEdit: () => {
+        this.imageSend = null;
         if (!this.hoverWhileWriting() || !this.pointer) this.disarm();
       }, changed: editor => {
         if (!this.quoting) this.notice('');
@@ -375,11 +385,7 @@ export class Reader {
   }
 
   async paste(event) {
-    const items = [...(event.clipboardData?.items ?? [])].filter(item => item.type.startsWith('image/'));
-    if (!items.length) return; // Text-only paste belongs to the native editor.
-    event.preventDefault();
-    // Capture clipboard files before any asynchronous work.
-    return this.addImages(items.map(item => item.getAsFile()));
+    return pasteImages(event, files => this.addImages(files));
   }
 
   // An image picked from the #img list: the #img words, which the list has
@@ -399,6 +405,7 @@ export class Reader {
   // Images pasted, picked or read from the clipboard, each through the same
   // admission and byte owner as Add image.
   async addImages(files) {
+    this.imageSend = null;
     try {
       const editor = this.editor, presentation = this.presentation;
       const refusal = pasteImageError(editor, this.mode, this.writingReadOnly());
@@ -406,10 +413,9 @@ export class Reader {
       if (!this.admits(editor, presentation)) throw Error(this.callbacks.closing?.(presentation) ? CLOSING : STEP_WAITS);
       const uploads = this.callbacks.uploads?.(editor);
       if (!uploads) throw Error('Images are not available in this reply yet.');
-      if (files.some(file => !file)) throw Error('Could not read the pasted image. Try Add image to choose the file.');
       const choices = files.map(file => {
         try {
-          return uploads.choose(uploads.reserve(presentation), namedPastedImage(file));
+          return uploads.choose(uploads.reserve(presentation), file && namedPastedImage(file), { pasted: true });
         } catch (error) { return Promise.reject(error); }
       });
       const errors = (await Promise.allSettled(choices)).filter(result => result.status === 'rejected');
@@ -444,6 +450,7 @@ export class Reader {
     this.sourceBody.classList.remove('notebook-reading-source', 'retracted-message');
     this.sourceBody.classList.toggle('whispering', Boolean(source.whisper));
     this.paintTone(source);
+    this.callbacks.paintReceipt?.(this.sourceBody, source);
     this.sourcePictures.replaceChildren();
     this.drawSource(source.body ?? '');
     this.dialog.showModal();
@@ -1447,15 +1454,19 @@ export class Reader {
     if (!this.editor) return;
     if (this.editor.restoredVersion === this.editor.localVersion && this.field?.value !== this.editor.draft.body) this.drawEditor();
     const editor = this.editor;
-    const state = writingState(editor, { active: this.admits(editor), writable: this.writes(editor), note: this.mode === 'note', status: this.callbacks.status, sign: this.callbacks.sign });
-    const barrier = this.mode === 'note' ? null : imageBarrier(editor), send = this.$('send-reply');
-    this.$('save-state').textContent = barrier ? shortBarrier(barrier) : state.message; this.$('save-state').dataset.save = state.sign;
+    const waiting = waitingImageSend(this);
+    const uploading = this.mode === 'reply' && this.callbacks.uploads?.(editor)?.selectionWork?.();
+    const state = writingState(editor, { active: this.admits(editor), writable: this.writes(editor), note: this.mode === 'note',
+      imageWork: Boolean(uploading), status: this.callbacks.status, sign: uploading || waiting ? null : this.callbacks.sign });
+    const barrier = this.mode === 'note' || uploading || waiting ? null : imageBarrier(editor), send = this.$('send-reply');
+    this.$('save-state').textContent = waiting ? 'Sending…' : uploading ? 'Uploading images…' : barrier ? shortBarrier(barrier) : state.message;
+    this.$('save-state').dataset.save = state.sign;
     this.$('save-state').dataset.retrySend = editor.retryNotice && !barrier ? 'yes' : '';
     if (barrier) this.$('save-state').dataset.blocked = ''; else delete this.$('save-state').dataset.blocked;
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), state.sign ? this.callbacks.savedAt(editor) : null);
     // A blocked image dims Send rather than disabling it: a press says why
     // and opens that image's choices (send).
-    send.disabled = editor.peopleSignedOut === true || state.sendDisabled && !barrier;
+    send.disabled = waiting || editor.peopleSignedOut === true || state.sendDisabled && !barrier;
     send.ariaDisabled = barrier || editor.peopleSignedOut ? 'true' : null;
     const change = sourceChange(editor, this.source.source_ref);
     this.$('source-update').textContent = change;
@@ -1533,7 +1544,8 @@ export class Reader {
     const host = this.$('reader-cover'), line = this.$('reader-cover-line');
     const dossier = found?.rootId ?? null;
     if (dossier !== (this.coverDossier ?? null)) { host.open = false; this.coverDossier = dossier; }
-    const context = found ? { viewer: this.callbacks.actor?.() ?? null, nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: found.topicId, rootId: dossier, namer: found.namer,
+    const context = found ? { viewer: this.callbacks.actor?.() ?? null, nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: found.topicId, rootId: dossier,
+      namer: found.namer, dossierName: found.dossierName || this.callbacks.dossierName?.(source),
       privateRoot: found.privateRoot || source.source_ref.id === dossier && source.whisper === true,
       // An unchanged cover can keep its buttons when Reader moves within the
       // dossier. Capture the presentation at the press, not at this paint.
@@ -1557,7 +1569,7 @@ export class Reader {
     const waitSummary = cover.waiting.length
       ? `${cover.waiting.length === 1 ? 'Something waits' : `${cover.waiting.length} things wait`} on ${waitingOn}`
       : null;
-    if (!lead) words.textContent = coverSummary(cover, document) ?? criterionWords ?? waitSummary ?? 'View cover';
+    if (!lead) words.textContent = coverSummary(cover, document, shown) ?? criterionWords ?? waitSummary ?? 'View cover';
     const label = document.createElement('span'); label.className = 'cover-label'; label.textContent = summary ? summary.label ?? '' : 'Cover';
     const status = document.createElement('span'); status.className = 'reader-cover-status'; status.textContent = summary?.status ?? '';
     line.replaceChildren(...(label.textContent ? [label, ' '] : []), words, ...(cover.payload ? [' ', payloadPill(document, cover.payload, shown)]
@@ -1614,6 +1626,7 @@ export class Reader {
     if (question) this.$('reader-origin').append(' ', question);
     paintAnswerLinks(this.$('reader-origin'), source);
     this.paintAskChoices?.(source);
+    this.callbacks.paintReceipt?.(this.sourceBody, source);
     if (source.source_ref.kind === 'message') {
       const context = { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: source.topic_id };
       const update = messageUpdateActivity(document, source, context);
@@ -1652,6 +1665,7 @@ export class Reader {
     this.expandReply();
     this.disarm(); this.sourcePictures?.replaceChildren(); this.sourceBody.replaceChildren(); this.$('source-attachments').replaceChildren();
     this.paintAskChoices(null);
+    this.callbacks.paintReceipt?.(this.sourceBody, null);
     this.$('reader-title').textContent = 'Source unavailable';
     this.$('reader-origin').textContent = 'Source unavailable'; this.paintTone(null); this.sourceBody.classList.remove('whispering');
     this.paintStatus();
@@ -1737,10 +1751,24 @@ export class Reader {
 
   async send(stay) {
     this.input?.mentions?.close();
-    if (this.sessions?.reply?.peopleSignedOut) return;
+    if (this.sessions?.reply?.peopleSignedOut || waitingImageSend(this)) return;
     if (!this.admits(this.sessions?.reply)) { if (this.writes(this.sessions?.reply)) this.notice(STEP_WAITS); return; }
     this.disarm();
     const editor = this.sessions.reply;
+    const work = this.callbacks.uploads?.(editor)?.selectionWork?.();
+    if (work) {
+      const send = this.imageSend = { editor, work, version: writingVersion(editor), presentation: this.presentation, token: this.viewToken };
+      this.paintStatus();
+      try {
+        if (!await imagesReadyForSend(editor, work) || this.imageSend !== send || !waitingImageSend(this) ||
+            !this.admits(editor, send.presentation) || editor.peopleSignedOut || editor.unavailable) return;
+      } finally {
+        if (this.imageSend === send) {
+          this.imageSend = null;
+          if (this.editor === editor && this.dialog.open) this.paintStatus();
+        }
+      }
+    }
     // A blocked image: the whole sentence, and that image's choices open.
     const barrier = imageBarrier(editor);
     if (barrier) {
@@ -1808,6 +1836,7 @@ export class Reader {
   }
 
   async close(reason = 'close', answer) {
+    this.imageSend = null;
     if (this.pendingSource) { this.callbacks.cancelOpen?.(); this.finishClose(); return; }
     const token = this.viewToken;
     this.rememberPlace();
@@ -1837,6 +1866,7 @@ export class Reader {
     this.dialog.close();
     this.sourcePictures?.replaceChildren();
     this.sourcePictures?.remove();
+    this.callbacks.paintReceipt?.(this.sourceBody, null);
     this.placeReply(null);
     this.disarm();
     // An opener the open itself hid (Read it, once the last mark clears)
@@ -1851,7 +1881,7 @@ export class Reader {
     this.callbacks.noticeSurface?.(this.dialog);
   }
 
-  async step(direction) { this.rememberPlace(); await this.callbacks.step(direction); }
+  async step(direction) { this.imageSend = null; this.rememberPlace(); await this.callbacks.step(direction); }
   // Steps to the message above or below the open one, as the page shows them.
   stepTo(where) { if (this.editing) return; return this.step(neighborAt(where) === 'next' ? 1 : -1); }
   // Escape with no panel of the reply open (compose-bar.mjs heard takes it

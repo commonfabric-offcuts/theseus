@@ -26,7 +26,7 @@ import uuid
 from .contract import READABLE, Refusal, _identifier, _revision
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
-from . import whispers
+from . import snoozes, whispers
 from .message_edit import mark, revision, words, withheld
 from .reply_intent import DEFAULT_REPLY
 
@@ -222,6 +222,7 @@ class StandingConversation:
             db.execute("DELETE FROM topic_waiting WHERE topic_id=?", (topic["id"],))
             version = self._touch_topic(db, topic)
             for member in waiting:
+                snoozes.clear_topic(db, member, topic["id"])
                 self._change(db, "actor", member, "waiting", topic["id"], version)
         return topic_id
 
@@ -448,14 +449,16 @@ class StandingConversation:
             coordinator = {"actor_id": conversation["coordinator_id"], "kind": kind["kind"] if kind else None}
         new_items = db.execute("SELECT count(*) FROM conversation_items c INDEXED BY open_conversation_items "
                                "JOIN messages m ON m.id=c.message_id WHERE c.settled=0 AND m.topic_id=?", (conversation["id"],)).fetchone()[0]
-        unread, addressed = self._unread(db, actor, topics=[conversation["id"]]).get(conversation["id"], (0, 0, None))[:2]
+        from .rail_counts import RailCounts
+        counts = RailCounts(self, db, actor, topics=[conversation["id"]]).topic(conversation["id"])
         from .work import work_by_topic
         waits = self._waits_by_topic(db, [conversation["id"]])
         replaced = [{"topic_id": row["id"], "title": row["title"]} for row in db.execute(
             "SELECT id,title FROM topics WHERE workspace_id=? AND replaced_by=? ORDER BY id", (workspace["id"], conversation["id"]))]
         answer["conversation"] = {
             "topic_id": conversation["id"], "version": conversation["version"], "coordinator": coordinator,
-            "new_items": new_items, "unread": unread, "addressed": addressed,
+            "new_items": new_items, "unread": counts["unread"], "addressed": counts["addressed"],
+            "needs_you": counts["needs_you"],
             "waits": self._conversation_waits(db, conversation["id"]),
             "work": work_by_topic(db, waits, actor)[conversation["id"]],
             "replaced": replaced, "live": None}

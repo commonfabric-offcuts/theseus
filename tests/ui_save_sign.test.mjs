@@ -123,7 +123,7 @@ test('the saving sign gives each state of the writing its own mark', () => {
   const sign = change => { const held = editor(); change(held); return registry.saveSign(held); };
   assert.deepEqual(sign(() => {}), { state: 'saved', text: 'Saved to Theseus' });
   assert.deepEqual(sign(held => { held.unavailable = true; }), { state: 'device', text: 'Source or destination unavailable — writing kept on this device' });
-  assert.deepEqual(sign(held => { held.conflict = { error: { code: 'CONFLICT' } }; }), { state: 'attention', text: 'Not saved — another version needs review' });
+  assert.deepEqual(sign(held => { held.conflict = { error: { code: 'CONFLICT' } }; }), { state: 'attention', text: 'Could not save — writing kept on this device' });
   assert.deepEqual(sign(held => { held.authorityRecovery = { phase: 'ready' }; }), { state: 'attention', text: 'Runtime changed — review saved version' });
   assert.deepEqual(sign(held => { held.journalError = 'Quota'; }), { state: 'attention', text: 'Recovery copy unavailable — keep this page open' });
   assert.deepEqual(sign(held => { held.edit({ body: 'Changed' }); }), { state: 'device', text: 'Saved on this device — not yet saved to Theseus' });

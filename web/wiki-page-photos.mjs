@@ -38,6 +38,7 @@ export class WikiPagePhotos {
     }, 'knowledge-link wiki-more-photos');
     this.more.hidden = true;
     this.root.append(this.grid, this.more, this.status);
+    frame.attachments?.mount('photo', this.grid, this.root);
     const Observer = frame.doc.defaultView?.IntersectionObserver;
     if (Observer) {
       this.observer = new Observer(records => {
@@ -143,7 +144,7 @@ export class WikiPagePhotos {
         if (!cursor) break;
       }
       if (!await frame.canPaintWikiList(frame.pageBody, current)) return;
-      const available = selected ? items.length > 0 : hasPhotos;
+      const available = Boolean(frame.attachments?.enabled || (selected ? items.length > 0 : hasPhotos));
       const changed = this.available !== available;
       this.available = available;
       void this.updateHero(hero, current);
@@ -193,6 +194,9 @@ export class WikiPagePhotos {
       }
       entry.item = item;
       if (entry.caption.textContent !== item.caption) entry.caption.textContent = item.caption;
+      const recent = item.added_ms && Date.now() - item.added_ms < 60000;
+      const from = item.fact_id ? 'from Files' : (item.from_you ? 'from you' : 'from Notes') + (recent ? ' · just now' : '');
+      if (entry.from.textContent !== from) entry.from.textContent = from;
       if (this.grid.children[index] !== entry.button)
         this.grid.insertBefore(entry.button, this.grid.children[index] ?? null);
       if (sourceChanged) {
@@ -216,10 +220,16 @@ export class WikiPagePhotos {
     const crop = frame.node('span', 'wiki-photo-crop');
     crop.append(image);
     const caption = frame.node('span', 'wiki-photo-caption', item.caption);
-    const button = frame.button('', () => frame.card.showCard(entry.item.fact_id, button), 'wiki-photo');
+    const from = frame.node('span', 'wiki-photo-from');
+    const button = frame.button('', () => {
+      const photo = entry.item;
+      if (photo.fact_id) return frame.card.showCard(photo.fact_id, button);
+      return frame.card.openSource({ kind: 'file', ref: photo.attachment.id, label: photo.caption,
+        source_ref: photo.source_ref }, button);
+    }, 'wiki-photo');
     button.dataset.mediaId = item.attachment.id;
-    button.append(crop, caption, frame.node('span', 'wiki-photo-from', 'from Files'));
-    const entry = { button, image, caption, item, url: null, loading: false, visible: !this.observer, sourceGeneration: 0 };
+    button.append(crop, caption, from);
+    const entry = { button, image, caption, from, item, url: null, loading: false, visible: !this.observer, sourceGeneration: 0 };
     return entry;
   }
 

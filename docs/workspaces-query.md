@@ -23,7 +23,8 @@ reader's outcomes each line holds, whatever the page lists. Each item carries
   "instance_id": "I",
   "items": [
     {"id": "W", "owner_id": "A", "title": "Outcome", "title_truncated": false, "version": 1,
-     "conversation_id": "T", "unread": 4, "addressed": 1, "build": {"unread": 3, "addressed": 1}, "end": null}
+     "conversation_id": "T", "unread": 4, "addressed": 1, "needs_you": 2,
+     "build": {"unread": 3, "addressed": 1, "needs_you": 1}, "end": null}
   ],
   "reached_count": 0, "ended_count": 0,
   "next_cursor": null
@@ -39,7 +40,10 @@ and the continuation cursor.
 
 Each item counts what is new to the reader inside the outcome: `unread`, and
 `addressed`, the part sent to them by name, neither counting an archived topic.
-`build: {unread, addressed}` is the part of those in the outcome's open Build
+`needs_you` combines this reader's actionable dossiers and named deliveries,
+counting an open, unread Ask once. The [rail count rules](topic-list.md#reader-counts-in-the-rail)
+also apply to the `workspace_counts` refresh.
+`build: {unread, addressed, needs_you}` is the part of those in the outcome's open Build
 topics (item 297, docs/topic-list.md): the topics a piece of its pipeline is
 built in, while it is on, that are neither Done nor archived. The outline lists
 no row for them, so an open outcome's row counts them (docs/rails.md, "Counts");

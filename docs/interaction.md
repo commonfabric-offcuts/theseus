@@ -1,11 +1,9 @@
 # How Theseus answers the pointer, keys and taps
 
-One short page of the rules every screen follows. The page itself is in the
-app: press ? anywhere outside writing, or the small "? Pointer, keys and taps"
-under who you are at the foot of the side rail, below its last section, at
-the end of what "☰ Outcomes" or "☰ Topics" opens on a phone, and at the end of
-the page on a page with no rail (`web/interaction-guide.mjs`, the same words;
-docs/rails.md, "The rail's foot"). Each rule there names
+Press **?** anywhere outside writing, or open Settings from your monogram
+at the foot of the rail and choose **Pointer, keys and taps** under Help
+(`web/interaction-guide.mjs`, [rail foot](rails.md#the-rails-foot)).
+Each rule there names
 the pointer's way, the keys' and the phone's.
 
 ## Dimming the left rail
@@ -88,7 +86,8 @@ the usual marks and waits. Follow restores the global counts immediately.
 
 - **The light.** The message under the pointer lights, as a passage lights in
   the Reader. Its floating bar offers ✅ and 🚫 for a go-ahead, Ask for
-  update when available, Pin to top and ⋯. A reply pins or unpins directly.
+  update when available, Show full message on clipped cards, Pin to top and ⋯.
+  A reply pins or unpins directly.
   An opening offers Whole dossier, Cover card and This card from both
   the bar and ⋯. The pin stays pressed while any of the three is pinned.
   The Reader offers This message for the opening or a reply. Only the
@@ -350,7 +349,10 @@ the usual marks and waits. Follow restores the global counts immediately.
 
 ## Writing
 
-- ⇧⌘-click a topic to write to it in the pencil sheet.
+- ⇧⌘-click a topic or Conversation balloon to write to it in the pencil sheet.
+  You can also hover over it and press ⇧⌘Return outside writing and dialogs.
+  Escape returns focus to the previous control, or to the hovered link if
+  the page itself had focus.
 - **Send history.** Up in an empty main pencil or cover Ask field recalls
   a confirmed send on this device. Keep pressing Up for older sends. Down
   moves toward newer sends and back to the empty field. Escape clears recalled
@@ -441,8 +443,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   individual fold afterwards is kept as an exception. Arriving opens the
   current outcome without folding any other. ⌘↑ and ⌘↓ move an outcome, or a topic within its outcome, one
   place, the reader's own order kept wherever they sign in
-  (docs/outline-order.md); ⌘Z right after puts the last move back. "Keys"
-  under the outline lists them.
+  (docs/outline-order.md); ⌘Z right after puts the last move back. Settings → Keyboard shortcuts lists them.
 - **Between the panes.** → on a topic, on a pencil, or on a row that
   opens nothing moves into the messages, onto the message last lit there, else the oldest one not read (just above the New
   line), else the first in view; ↑ and ↓ then move the light, and Return
@@ -643,8 +644,7 @@ rule above. (`web/arrow-reach.mjs`)
 - **Past a pane's edge.** ↑ above the outline's first row, New outcome (the
   Outcomes heading's pencil), goes on up the side rail: "N new" and "N waiting
   on you", then the logo block (the wordmark, Turn on notifications); ↓ below
-  its last row reaches Keys, and below Keys the rail's foot: "? Pointer, keys
-  and taps", then Health. → from
+  its last row reaches the Settings monogram. → from
   New outcome, a row with nothing under it, goes on into the messages, as
   from a topic. ↑ above the right rail's first section
   moves to the nearest control above it; there is no name row or scope switch. ↓ past the
@@ -665,7 +665,7 @@ rule above. (`web/arrow-reach.mjs`)
   ← and → move along the title bar between Reply, Pop out when offered, ⋯ and
   Close, and past its end on to the pane beside. ↑ and ↓ stay the messages'
   (docs/reply-stacks.md, "The title bar and the message bar").
-- **In a pane, off its keys.** On the logo block, the outline's chips, Keys,
+- **In a pane, off its keys.** On the logo block, the outline's chips,
   the rail's foot, People and the right rail's Notebook controls, ↑ and ↓ move within that
   pane, and ← and → too; past the pane's edge ← and → go on to the pane beside,
   as from the messages.
@@ -701,15 +701,14 @@ rule above. (`web/arrow-reach.mjs`)
   leaves the message where it was read to. The arrows reach such a control
   from the box: the box scrolls, and → goes to the link once it shows. A box
   that takes no focus is no such way in, so what it has scrolled out of sight
-  lies where it is drawn, and is scrolled toward: in a reply's review, with
-  versions taller than its box, ↓ from Keep both for now below scrolls the
-  versions toward the acknowledgement and Prepare this reply again, and ↑
-  then reaches them. From a control
+  lies where it is drawn. In a tall Check recovery dialog, ↓ from Close
+  scrolls toward the acknowledgement and Prepare this reply again. Then ↑
+  reaches them. From a control
   in a box that scrolls, the box scrolls toward the next one out of sight in
   it, and the focus scrolled out of the box meanwhile is where it went out, on
   the box's edge, never over what lies past it.
 - **A control pressed, not typed in.** A checkbox ("Mark it reached anyway"
-  in the reach box, the acknowledgement in a reply's review) holds no arrow,
+  in the reach box, the acknowledgement in Check recovery) holds no arrow,
   as a button holds none: each goes on to the control that way. A select (the
   agent a card's ask goes to) keeps ↑ and ↓, which choose among its options;
   ← and → go on along its line. A radio group and a slider keep their own.
@@ -901,7 +900,7 @@ The arrows everywhere are pressed by `tests/outcome_rail_native.mjs`
 and pressing every arrow from each, natively, to show the arrows reach them
 all and none loses the focus to the page: past the outline's edges, "rail
 arrows ↑ above the outline's first row goes on up the side rail …" (↓ below
-Keys reaches the rail's foot, the guide's ? and then Health); the right
+the last row reaches the Settings monogram); the right
 rail, "rail arrows ↑ above the right rail's first section reaches …" (its
 old name-row and scope-chip expectation is retired by 788; native repointing
 is tracked separately, and that case is not current proof of the new rail);

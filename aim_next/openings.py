@@ -101,7 +101,7 @@ class Openings:
         if len(self._recipients(db, participants, require_enabled=False)) != len(participants):
             raise Refusal("INVALID_ARGUMENT", "Name each participant once")
         payload = {"title": _body(args["title"]), "participants": participants, "body": _body(args["body"]),
-                   "attachments": self._attachment_refs(db, actor, args["attachments"])}
+                   "attachments": self._attachment_refs(db, actor, args["attachments"], workspace_id=workspace_id)}
         if args.get("folder_id") is not None:
             payload["folder_id"] = _identifier(args["folder_id"], "folder_id")
         if "no_tldr" in args:

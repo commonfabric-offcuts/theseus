@@ -6,7 +6,7 @@ import { bindImageTile } from './image-window-links.mjs';
 import { wireFileOpen } from './attachment-open.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { openMessageMenu } from './message-menu.mjs';
-import { unfoldMotion } from './fold-motion.mjs';
+import { glideShelf, unfoldMotion } from './fold-motion.mjs';
 
 const kinds = [
   { kind: 'page', label: 'New page', word: 'Page', glyph: 'draft' },
@@ -90,7 +90,7 @@ export class KnowledgeShelf {
     this.more.hidden = this.older.hidden = this.shelf.hidden = true;
     resources.append(this.shelf, this.more, this.older);
     this.cancelDoor = menuDoor(this.grid, target => target.closest('[data-resource-menu]'),
-      (anchor, at) => anchor.showMenu(at), { clearSecondarySelection: true });
+      (anchor, at) => anchor.showMenu(at), { clearSecondarySelection: true, guardSheetRelease: true });
     // Selection and the hold guard run first. Plain presses fold a panel,
     // while modifier presses and explicit Open actions keep the rail route.
     this.grid.addEventListener('click', event => {
@@ -99,7 +99,16 @@ export class KnowledgeShelf {
           event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
       event.preventDefault();
       event.stopPropagation();
-      anchor.togglePanel();
+      // The first click previews immediately. The second native click on
+      // that tile launches it without folding the preview back up.
+      if (event.detail === 2 && this.lastPress === anchor && event.pointerType !== 'touch' &&
+          !this.phone.matches && !win.matchMedia('(hover: none)').matches) {
+        this.lastPress = null;
+        anchor.openResource();
+      } else {
+        this.lastPress = event.detail === 1 ? anchor : null;
+        anchor.togglePanel();
+      }
     }, true);
     this.controls();
   }
@@ -344,12 +353,14 @@ export class KnowledgeShelf {
       anchor.showMenu = at => rail.imageMenus.open(anchor, at);
     } else {
       anchor = rail.links.anchor(item);
-      if (anchor.linkRecord) anchor.showMenu = at => rail.links.menu(anchor, at);
+      anchor.showMenu = at => rail.links.menu(anchor, at);
     }
     row.anchor = anchor;
     anchor.className = page && owner.outcomeSections ? 'outcome-knowledge-page-row' : '';
     anchor.replaceChildren();
-    if (kind !== 'link' || anchor.linkRecord) anchor.dataset.resourceKey = key;
+    // A private share may open, but must stay out of public drafts and storage.
+    const shareable = kind !== 'link' || !!anchor.linkRecord;
+    if (shareable) anchor.dataset.resourceKey = key;
     anchor.title = heading.textContent = name;
     anchor.setAttribute('aria-label', name);
     anchor.setAttribute('aria-expanded', 'false');
@@ -390,6 +401,20 @@ export class KnowledgeShelf {
       }
       return button;
     };
+    if (shareable && owner.discussResource) {
+      const discuss = opener => {
+        if (!owner.active() || !anchor.isConnected) return;
+        owner.discussResource(file ? { kind, name, attachment: item.attachment, source: item.source_ref }
+          : { kind, name, url: page ? anchor.href : item.url }, opener);
+      };
+      const balloon = () => {
+        const button = control('topic-pin-discuss', 'Discuss ' + name, 'conversation', () => discuss(button));
+        button.title = 'Discuss';
+        return button;
+      };
+      line.append(balloon());
+      head.append(balloon());
+    }
     head.append(control('topic-pin-launch', file && item.download ? 'Download file' : 'Open in window', 'openpage', anchor.openResource));
     if (anchor.showMenu) {
       anchor.dataset.resourceMenu = '';
@@ -401,7 +426,7 @@ export class KnowledgeShelf {
       anchor.focus({ preventScroll: true });
       this.toggle(row, false);
     }));
-    if (kind !== 'link' || anchor.linkRecord) {
+    if (shareable) {
       row.storageKey = this.openKey + key;
       row.restore = remember(this.win, row.storageKey) === 'open';
     }
@@ -470,16 +495,9 @@ function glide(shelf, change) {
     tile, rect: tile.getBoundingClientRect(), opacity: Number(win.getComputedStyle(tile).opacity),
   })).filter(entry => entry.opacity > 0);
   for (const motion of shelf.motions ?? []) motion.cancel();
-  const motions = shelf.motions = [];
   change();
   const to = grid.getBoundingClientRect();
-  const moves = [...previous].map(([line, old]) => ({ line, old, rect: line.getBoundingClientRect() }));
-  for (const { line, old, rect } of moves) {
-    const dx = old.left - rect.left, dy = old.top - rect.top;
-    if (dx || dy) motions.push(line.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' },
-      { transform: 'none' }], unfoldMotion));
-  }
-  motions.push(grid.animate([{ height: from.height + 'px' }, { height: to.height + 'px' }], unfoldMotion));
+  const motions = shelf.motions = glideShelf(grid, from, to, previous, previous.keys());
   for (const tile of grid.querySelectorAll('.knowledge-add-tile')) {
     if (Number(win.getComputedStyle(tile).opacity)) motions.push(tile.animate([{ opacity: 0 }, { opacity: 1 }], unfoldMotion));
   }

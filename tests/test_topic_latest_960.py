@@ -5,7 +5,37 @@ from unittest import mock
 
 from aim_next import message_edit
 from aim_next import store as store_module
+from aim_next.topic_preview import opening
 import reader_fixture as fixtures
+
+
+class OpeningFormats(unittest.TestCase):
+    def test_table_openings_keep_cell_words_and_escaped_pipes(self):
+        self.assertEqual(opening(r"| **Tide** | Time \| Zone |" + "\n| :---: | ---: |\n| High | Nine |"),
+                         ("Tide Time | Zone High Nine", False))
+        self.assertEqual(opening("Tide | Time\n--- | :---:\nHigh | Nine"), ("Tide Time High Nine", False))
+        self.assertEqual(opening("| Tide |\n---\n| High |"), ("Tide High", False))
+        self.assertEqual(opening("| --- | :---: |"), ("", False))
+
+    def test_openings_keep_existing_prose_and_their_length_limit(self):
+        text = ("Reply without a quote:\n> Earlier words\n\n"
+                "![Harbor](https://example.invalid/map.png)\n"
+                "## **Plan_A** [now](https://example.invalid/tide)\n- Bring water | snacks")
+        self.assertEqual(opening(text), ("Plan_A now Bring water | snacks", False))
+        self.assertEqual(opening("| Tide | Time |", limit=4), ("Tide", True))
+
+    def test_openings_follow_tables_without_a_dash_row(self):
+        for gap in ("\n", "\n\n"):
+            with self.subTest(gap=gap):
+                table_and_prose = f"Tide | Time | Place{gap}High | Nine | Pier\nWater | snacks"
+                self.assertEqual(opening(table_and_prose, first_line=True), ("Tide Time Place", False))
+                self.assertEqual(opening(table_and_prose), ("Tide Time Place High Nine Pier Water | snacks", False))
+        self.assertEqual(opening("Tide | Time | Place\n\n\nHigh | Nine | Pier"),
+                         ("Tide | Time | Place High | Nine | Pier", False))
+        self.assertEqual(opening("Tide | Time | Place\nHigh | Nine"),
+                         ("Tide | Time | Place High | Nine", False))
+        self.assertEqual(opening("## Tide | Time | Place\nHigh | Nine | Pier"),
+                         ("Tide | Time | Place High | Nine | Pier", False))
 
 
 class LatestTopicCase(fixtures.ReaderCase):

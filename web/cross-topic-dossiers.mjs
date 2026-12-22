@@ -300,6 +300,7 @@ export class CrossTopicDossiers {
           const card = remote.cover.firstElementChild ?? doc.createElement('article');
           const sheet = coverSheet(doc, cover, {
             viewer: this.bootstrap.actor, topicId: state.topic, rootId, nameOf: this.nameOf,
+            dossierName: title,
             readOnly: true, current: remote.current,
           }, card.firstElementChild);
           if (sheet !== card.firstElementChild) card.replaceChildren(sheet);

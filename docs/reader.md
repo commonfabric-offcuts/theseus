@@ -182,7 +182,10 @@ A press or Tab into the field makes it the composer:
   written, the field says it too ("Reply to build-master in the conversation…").
 - **The save status** sits beside the chip: Saved, or what is wrong. The chip
   is as wide as its words, short of the room "Saved to Theseus" needs, and
-  never moves as the status changes. An image
+  never moves as the status changes. While an image uploads, Send or
+  Cmd-Return shows “Sending…” and sends the reply once all selected images
+  are ready. Editing the reply, changing the selection, switching to a note,
+  stepping to another message or closing the Reader cancels that send. An image
   that still needs a choice is named there ("Finish IMG_3307.heic first")
   and Send is dimmed but still pressable: a press says the whole sentence in
   the notice above the composer and opens that image's choices.
@@ -325,7 +328,9 @@ unavailable and the post is refused.
 The `search` view accepts `{query, post_destinations: true, current_topic_id?, limit?}`.
 It returns `destinations` with `{kind, topicId, workspaceId, outcome, topic}` and
 a `partial` flag. The picker matches titles from the first letter, without
-searching message bodies. The current topic leads. Active topics and
+searching message bodies. The picker skips unfollowed outcomes except for
+the current topic, which still leads when its title matches and you can post there.
+Active topics and
 Conversations come before Build and done topics. Within each group a word
 start beats a match inside a word, then recent activity wins. An outcome
 match names its Conversation. The pencil keeps the chosen reference in its

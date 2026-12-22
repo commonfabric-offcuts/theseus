@@ -13,7 +13,7 @@ from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_names, _knowledge_text
 from .for_you_wiki_deadlines import COMMENT_FIELD, queue_deadline_notices
 from .knowledge_pages import _label, wiki_record_sections, wiki_value_condition, wiki_value_slot
-from .message_edit import reading, revision, withheld, words
+from .message_edit import current_words, is_held, reading, revision, withheld, words
 from .research_wikis import QUESTION_SECTION
 from .search_query import match_expression
 from .stacks import MEMBERS, StackRoots
@@ -27,11 +27,13 @@ PROPOSED_PAGE_JOIN = """
     LEFT JOIN knowledge_links spec ON spec.fact_id=f.id AND spec.rel='proposed_page'
         AND spec.target_kind='page_spec' AND f.about IS NULL
 """
-MATCHING_PAGE = """(SELECT p.id FROM knowledge_pages p INDEXED BY knowledge_page_name
+PAGE_BY_NAME = """(SELECT p.id FROM knowledge_pages p INDEXED BY knowledge_page_name
     CROSS JOIN knowledge_wiki_pages membership ON membership.wiki_id=:wiki AND membership.page_id=p.id
-    WHERE p.workspace_id=f.workspace_id AND p.name_key=json_extract(spec.target_id,'$.name_key')
-    AND p.kind=json_extract(spec.target_id,'$.kind') AND p.state='current'
+    WHERE p.workspace_id={workspace} AND p.name_key={name}
+    AND p.kind={kind} AND p.state='current'
     ORDER BY p.id LIMIT 1)"""
+MATCHING_PAGE = PAGE_BY_NAME.format(workspace="f.workspace_id", name="json_extract(spec.target_id,'$.name_key')",
+                                    kind="json_extract(spec.target_id,'$.kind')")
 PROPOSAL_PAGE_ID = "coalesce(f.about,CASE WHEN spec.target_id IS NOT NULL THEN " + MATCHING_PAGE + " END)"
 NO_NAMED_PAGES = " AND spec.target_id IS NULL"
 PROPOSAL_COUNTS = ("SELECT count(*),count(DISTINCT CASE WHEN spec.target_id IS NOT NULL AND "
@@ -145,7 +147,8 @@ RETIRE_EMPTY_RECORDED_PAGES = """
 class WikiProposals:
     def _proposal_wiki(self, db, actor, wiki_id, *, writer_kind=None):
         wiki = db.execute(
-            "SELECT id,workspace_id,topic_id,last_run_ms,mode FROM knowledge_wikis WHERE id=? AND state='current'",
+            "SELECT id,workspace_id,topic_id,last_run_ms,mode,keeper_id,approve_first,name "
+            "FROM knowledge_wikis WHERE id=? AND state='current'",
             (_identifier(wiki_id, "wiki_id"),),
         ).fetchone()
         if wiki is None:
@@ -304,6 +307,15 @@ class WikiProposals:
             task_fields = self._wiki_task_fields(db, wiki["workspace_id"], task)
         else:
             task_fields = None
+        # A direct recording is one addition, not two history entries for
+        # the same operation and fact. Resolve its page before inserting it.
+        if (state == "proposed" and fact_kind == "fact" and placement[1] is not None
+                and not args.keys() & {"task", "answers", "offered_for"}
+                and self._wiki_keeper_id(db, wiki) == actor
+                and self._keeper_source_allows_recording(db, wiki, kind, ref, words, placement[3], date_ms, now)):
+            direct = self._keeper_placement(db, actor, wiki, subject, placement, page_spec, now, affected)
+            if direct is not None:
+                placement, page_spec, state = direct, None, "current"
         fact_id, change = self._insert_knowledge_fact(
             db, actor, envelope["operation_id"], wiki["workspace_id"], topic["id"],
             (dossier, "task" if task_fields is not None else fact_kind, subject, words, ""), {(kind, ref): ""}, 0, now,
@@ -314,7 +326,10 @@ class WikiProposals:
         if passage is not None:
             db.execute("UPDATE knowledge_sources SET revision=?,line_start=?,line_end=? WHERE fact_id=? AND kind=? AND ref=?",
                        (*passage, fact_id, kind, ref))
-        if suggestion is None:
+        if state == "current":
+            if wiki["mode"] == "learns" and placement[1] == COMMENT_FIELD and date_ms is not None:
+                queue_deadline_notices(db, fact_id, placement[0], date_ms, now)
+        elif suggestion is None:
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'proposed_for','wiki',?)",
                        (fact_id, wiki["id"]))
         else:
@@ -341,6 +356,54 @@ class WikiProposals:
         if suggestion is not None:
             result["suggestion_id"] = suggestion[0]
         return result, affected + [change]
+
+    @staticmethod
+    def _keeper_source_allows_recording(db, wiki, kind, ref, text, value, date_ms, now):
+        if kind == "message":
+            if is_held(db, ref, now) or db.execute("SELECT 1 FROM message_removals WHERE message_id=?", (ref,)).fetchone():
+                return False
+        if wiki["approve_first"]:
+            # Timeline dates are separate keeper input. Fields can replace
+            # the statement with the display value, so it must match in full.
+            if date_ms is not None or kind != "message" or not db.execute(
+                "SELECT 1 FROM messages m JOIN workspaces w ON w.id=? AND w.owner_id=m.author_id "
+                "WHERE m.id=? AND m.writer_id IS NULL AND m.private_to IS NULL", (wiki["workspace_id"], ref),
+            ).fetchone():
+                return False
+            statement = current_words(db, ref, plain=True)[0].strip()
+            if (text.strip() != statement or any(line.lstrip().startswith(">") for line in statement.splitlines())
+                    or (value is not None and value.strip() != statement)):
+                return False
+        return True
+
+    def _keeper_placement(self, db, actor, wiki, subject, placement, spec, now, affected):
+        page_id, label, section, value = placement
+        if spec is not None:
+            page_id = db.execute(
+                "SELECT " + PAGE_BY_NAME.format(workspace=":workspace", name=":name", kind=":kind"),
+                dict(wiki=wiki["id"], workspace=wiki["workspace_id"], name=spec["name_key"], kind=spec["kind"]),
+            ).fetchone()[0]
+        if page_id is None:
+            page_id = self._create_proposal_page(db, wiki, spec, self._next_proposal_position(db, wiki), now, affected)
+            field, _ = self._wiki_field(db, wiki["topic_id"], label, None)
+        else:
+            # A same-name page may be shared. Never bypass a second Wiki's
+            # review, or replace a one-value field without a person's choice.
+            page = self._proposal_page(db, actor, wiki, page_id)
+            if db.execute(
+                "SELECT 1 FROM knowledge_wiki_pages m JOIN knowledge_wikis w ON w.id=m.wiki_id "
+                "WHERE m.page_id=? AND w.id<>? AND w.state='current' AND w.approve_first=1 LIMIT 1",
+                (page_id, wiki["id"]),
+            ).fetchone():
+                return None
+            field, cardinality = self._wiki_field(db, page["topic_id"], label, None)
+            if cardinality == "one":
+                sections = wiki_record_sections(db, page_id)
+                slot = wiki_value_slot(sections, page["name"], section, subject)
+                if self._occupied_proposal_field(db, page, field, sections, slot):
+                    return None
+            self._signal_wiki_page(db, page_id, wiki["workspace_id"])
+        return page_id, field, section, value
 
     def _keeps_offer_placement(self, db, actor, wiki, args):
         placement = args.get("placement")
@@ -405,6 +468,16 @@ class WikiProposals:
                     "field": source["field_title"], "section": source["section"],
                 }}
         return rows
+
+    def _signal_proposal_wikis(self, db, fact):
+        # The fact change already signals its origin topic.
+        for (topic_id,) in db.execute(
+            "SELECT DISTINCT w.topic_id FROM knowledge_links link CROSS JOIN knowledge_wikis w ON w.id=link.target_id "
+            "WHERE link.fact_id=? AND link.rel='proposed_for' AND link.target_kind='wiki' "
+            "AND w.workspace_id=? AND w.topic_id<>?",
+            (fact["id"], fact["workspace_id"], fact["topic_id"]),
+        ):
+            self._signal_knowledge_topic(db, topic_id)
 
     def _proposal_fact(self, db, actor, wiki, fact_id):
         fact = self._knowledge_fact(db, actor, fact_id)
@@ -560,7 +633,88 @@ class WikiProposals:
         if set(envelope["target"]) != {"wiki_id"} or set(envelope["args"]) != {"facts"}:
             raise Refusal("INVALID_ARGUMENT", "Name one Wiki and the proposals to record")
         wiki = self._proposal_wiki(db, actor, envelope["target"]["wiki_id"], writer_kind="human")
-        plans, new_pages, pages, record_sections = self._proposed_selection(db, actor, wiki, envelope["args"]["facts"])
+        return self._record_proposed(db, actor, envelope, wiki, envelope["args"]["facts"])
+
+    @staticmethod
+    def _record_option(option, wiki_name=None):
+        label = option.strip().casefold()
+        if label in ("record", "recorded"):
+            return True
+        prefixes = ("record in ", "recorded in ")
+        if wiki_name is None:
+            return label.startswith(prefixes)
+        return any(label == prefix + wiki_name.casefold() for prefix in prefixes)
+
+    def _bind_proposal_choices(self, db, actor, topic, ask_id, subjects):
+        """Pin the server-checked proposal when posting, never from the click."""
+        facts = {s["ref"] for s in subjects if s["kind"] == "fact"}
+        wikis = {s["ref"] for s in subjects if s["kind"] == "wiki"}
+        if not facts:
+            return
+        for link in db.execute("SELECT actor_id,value FROM ask_cover_links WHERE ask_id=?", (ask_id,)).fetchall():
+            question = json.loads(link["value"])
+            options = question["options"]
+            positions = [i for i, option in enumerate(options) if self._record_option(option)]
+            if not positions:
+                continue
+            if len(facts) != 1 or len(positions) != 1 or len(wikis) > 1:
+                raise Refusal("INVALID_ARGUMENT", "Give one proposed fact and one Record option")
+            fact_id, ordinal = next(iter(facts)), positions[0]
+            # The fact's origin topic can differ from the Wiki's own topic.
+            targets = db.execute("SELECT target_id FROM knowledge_links WHERE fact_id=? AND rel='proposed_for' "
+                                 "AND target_kind='wiki' LIMIT 2", (fact_id,)).fetchall()
+            if len(targets) != 1 or (wikis and targets[0][0] not in wikis):
+                raise Refusal("FACT_STATE", "Choose a proposal for this Wiki")
+            wiki = self._proposal_wiki(db, actor, targets[0][0])
+            fact = self._proposal_fact(db, actor, wiki, fact_id)
+            if (wiki["workspace_id"] != topic["workspace_id"] or fact["topic_id"] != topic["id"]
+                    or fact["state"] != "proposed" or fact["kind"] != "fact" or fact["field"] is None):
+                raise Refusal("FACT_STATE", "Choose a proposed fact with a destination in this Wiki")
+            if not self._record_option(options[ordinal], wiki["name"]):
+                raise Refusal("INVALID_ARGUMENT", "Use Record or name the proposal's Wiki")
+            question["record_proposal"] = dict(ordinal=ordinal, wiki_id=wiki["id"], fact_id=fact_id,
+                                                fact_revision=fact["revision"])
+            db.execute("UPDATE ask_cover_links SET value=? WHERE ask_id=? AND actor_id=?",
+                       (_json(question), ask_id, link["actor_id"]))
+
+    def _record_choice(self, db, actor, envelope, topic, question, ordinal):
+        action = question.get("record_proposal")
+        if action is None:
+            # An older tagged Ask has no revision fence. Never take today's
+            # proposal as the one the person saw in that question.
+            if db.execute("SELECT 1 FROM message_data_subjects WHERE message_id=? AND kind='fact'",
+                          (question["ask_id"],)).fetchone():
+                raise Refusal("FACT_STATE", "This Ask has no saved proposal revision. Review the fact in Proposed.")
+            return None, []
+        wiki = self._proposal_wiki(db, actor, action["wiki_id"], writer_kind="human")
+        if (action["ordinal"] != ordinal or wiki["workspace_id"] != topic["workspace_id"]
+                or not self._record_option(question["options"][ordinal], wiki["name"])):
+            raise Refusal("FACT_STATE", "The Wiki proposal changed. Review it in Proposed.")
+        selection = [{"fact_id": action["fact_id"], "fact_revision": action["fact_revision"]}]
+        batch, changes = self._record_proposed(db, actor, envelope, wiki, selection)
+        page = db.execute("SELECT p.name FROM knowledge_facts f JOIN knowledge_pages p ON p.id=f.about "
+                          "WHERE f.id=? AND f.state='current'", (action["fact_id"],)).fetchone()
+        if not page:
+            raise Refusal("PAGE_STATE", "The proposed fact needs a page")
+        return dict(batch, wiki_name=wiki["name"], page_name=page["name"]), changes
+
+    @staticmethod
+    def _next_proposal_position(db, wiki):
+        start = db.execute("SELECT coalesce(max(position),-1)+1 FROM knowledge_wiki_pages WHERE wiki_id=?",
+                           (wiki["id"],)).fetchone()[0]
+        # Research owns position zero even before it creates Home.
+        return max(start, 1) if wiki["mode"] == "learns" else start
+
+    def _create_proposal_page(self, db, wiki, spec, position, now, affected):
+        page_id = self._insert_wiki_page(db, wiki["workspace_id"], wiki["topic_id"], spec["name"], spec["kind"], now)
+        db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,?)",
+                   (wiki["id"], page_id, position))
+        _, changes = self._wiki_page_change(db, wiki["workspace_id"], page_id)
+        affected.extend(changes)
+        return page_id
+
+    def _record_proposed(self, db, actor, envelope, wiki, selection):
+        plans, new_pages, pages, record_sections = self._proposed_selection(db, actor, wiki, selection)
         move_sources = self._record_move_sources(db, wiki, plans, pages, record_sections)
         answer_questions, closers, answer_links = self._record_proposal_answers(db, wiki, plans, move_sources)
         now = _now_ms()
@@ -569,18 +723,9 @@ class WikiProposals:
         changed_pages = set()
         topics = {wiki["topic_id"], *(fact["topic_id"] for fact, _, _, _ in plans)}
         if new_pages:
-            start = db.execute("SELECT coalesce(max(position),-1)+1 FROM knowledge_wiki_pages WHERE wiki_id=?",
-                               (wiki["id"],)).fetchone()[0]
-            if wiki["mode"] == "learns":
-                # The research command owns position zero even before it creates Home.
-                start = max(start, 1)
+            start = self._next_proposal_position(db, wiki)
             for position, (key, spec) in enumerate(new_pages.items(), start):
-                page_id = self._insert_wiki_page(db, wiki["workspace_id"], wiki["topic_id"],
-                                                spec["name"], spec["kind"], now)
-                db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,?)",
-                           (wiki["id"], page_id, position))
-                _, page_changes = self._wiki_page_change(db, wiki["workspace_id"], page_id)
-                affected.extend(page_changes)
+                page_id = self._create_proposal_page(db, wiki, spec, position, now, affected)
                 created[key] = page_id
                 pages[page_id] = {"id": page_id, "workspace_id": wiki["workspace_id"], "name": spec["name"]}
         for fact, page_key, field, single in plans:
@@ -702,10 +847,14 @@ class WikiProposals:
             raise Refusal("INVALID_ARGUMENT", "Name a Wiki and the Record batch to undo")
         wiki = self._proposal_wiki(db, actor, target["wiki_id"], writer_kind="human")
         forward_id = _identifier(target["operation_id"], "operation_id")
-        row = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=? AND kind='knowledge.record_proposed'",
+        row = db.execute("SELECT kind,outcome FROM operations WHERE actor_id=? AND id=? "
+                         "AND kind IN ('knowledge.record_proposed','message.choose')",
                          (actor, forward_id)).fetchone()
         receipt = json.loads(row["outcome"]) if row else {}
         forward = receipt.get("result") or {}
+        choice = forward if row and row["kind"] == "message.choose" else None
+        if choice:
+            forward = forward.get("wiki_record") or {}
         if receipt.get("status") != "committed" or forward.get("wiki_id") != wiki["id"]:
             raise Refusal("FORBIDDEN", "No committed Record batch of yours in this Wiki")
         moved = forward.get("moved", [])
@@ -795,7 +944,12 @@ class WikiProposals:
             self._signal_knowledge_topic(db, topic)
         for page_id in sorted(changed_pages):
             self._signal_wiki_page(db, page_id, wiki["workspace_id"])
-        return {"wiki_id": wiki["id"], "undo_of": forward_id}, affected
+        result = {"wiki_id": wiki["id"], "undo_of": forward_id}
+        if choice:
+            reopened, changes = self._undo_record_choice(db, actor, envelope, choice, forward["facts"][0])
+            result["reopened"] = reopened
+            affected.extend(changes)
+        return result, affected
 
     def _command_knowledge_dismiss_proposed(self, db, actor, envelope):
         return self._decide_proposal(db, actor, envelope, dismiss=True)

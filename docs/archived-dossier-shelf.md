@@ -4,12 +4,17 @@ The Archived shelf reads `dossier_archive` for the selected topic and
 authenticated reader. Its compact results include the canonical root,
 display name or short excerpt, reply and New counts, archive revision,
 and the reader's order key. They stay outside the feed's message runs.
-Archived follows Links and scrolls with the rail, retaining its Grid and
-List views. On a phone the same shelf appears in Pipeline & pages.
+Archived and Trash share a row below the dossiers. Each button opens its
+list below the row. Both lists start folded and remember their state on
+this device. When both are open, Archived appears first. On a phone the
+In this topic sheet keeps its full height as the lists open and close.
+While Archived is open, use ⋯ to choose Grid, List or Auto. Auto uses Grid
+through 18 dossiers and List above 18.
 
 The Archive button, ⌃⌘→ and the dossier menu remove an unstarred row
-from Dossiers before the dossier flies to Archived. On a phone or with a replica
-out of view, the flight ends at the lower right corner. Reduced motion skips the
+from Dossiers before the dossier flies to its replica or the folded Archived
+button. On a phone or with the destination out of view, the flight ends
+at the lower right corner. Reduced motion skips the
 flight. Single Dossier shows the next question, then unread work, or Caught
 up while the save runs. A refused save or Undo restores the row and the
 previous dossier unless the reader has since selected another dossier.
@@ -22,6 +27,13 @@ newer position still goes through the normal refresh. If a live act arrives
 first, the Dock waits up to one second for a matching receipt. A different
 version or a refusal triggers a fresh read. Undo restores the
 old rank until the next read, keeping any newer count and leaving New cleared.
+
+Both `dossier_archive` and `dossier_archive_by_tag` accept an optional
+`fold`. Use `"done"` for dossiers with an `aside_done` mark and `"archived"`
+for those without one. Omit the argument for the combined list. Other
+values, including null, are invalid. The filter applies before the page
+budget. Reuse the same fold and tag with the returned cursor. The cursor
+and `remaining` refer only to that selection.
 
 Read Archive candidates through the existing reader-act index. In topics and Conversations,
 dossiers with one of the reader's stars are kept in the Dock, leaving
@@ -42,8 +54,8 @@ and sort their metadata. Canonical ancestry,
 whisper visibility and the existing latest-other-author rule decide which
 roots still belong on the shelf. New counts probe only the returned
 dossiers' members with the current delivery and mark rules. A bounded
-lookahead yields an exact heading count and “Show N more” when available.
-Otherwise the heading omits the count and the button says “Show more.”
+lookahead yields an exact Archived count and “Show N more” when available.
+Otherwise the count is omitted and the button says “Show more.”
 
 Bring back uses the existing revision-fenced `stack.aside` action. For a
 root outside the feed, a successful restore opens that dossier with the
@@ -84,9 +96,7 @@ When the first Archive page is conclusively empty, the same response can
 also prove Trash empty. The probe seeks up to nine of this reader's Trash
 acts in the topic through the existing recent Trash index, without reading
 message words or traversing dossiers. With eight or fewer positive acts,
-superseded and unsent acts do not prevent proving emptiness. If a sample
-could still contain a usable Trash row or the history exceeds the probe,
-the rail keeps the folded Trash row. With no archives it shows that row
-alone. Opening Trash still reads its first page on demand.
-When an open fold reaches the end with no rows, closing it hides an
-otherwise-empty section. A refresh or access change invalidates that result.
+superseded and unsent acts do not prevent proving emptiness. Both buttons
+remain available even when both lists are empty. Opening Trash reads its
+first page on demand. Its count appears only after the final page arrives.
+Folding Trash retains that count until a refresh or access change.

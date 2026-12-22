@@ -19,6 +19,14 @@ export function waitTotal(counts) {
   return validWaitCounts(counts) ? counts.questions + counts.to_accept : 0;
 }
 
+// Core subtracts the overlap between unread named messages and open Asks.
+// A zero is authoritative. Older saved pages only know about waits.
+export function needsYou(item, fallback = waitTotal(item?.wait_counts)) {
+  return Number.isSafeInteger(item?.needs_you) && item.needs_you >= 0 ? item.needs_you : fallback;
+}
+
+export const needWords = n => n + (n === 1 ? ' needs you' : ' need you');
+
 export function visibleWaitTotal(counts, roots, dismissed) {
   const total = waitTotal(counts);
   if (!dismissed.size || !Array.isArray(roots)) return total;

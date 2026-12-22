@@ -107,7 +107,7 @@ try {
           assert.equal(await page.locator('html').getAttribute('data-look'), look);
           assert.ok(await page.locator('#outline .ol-outcome').count() >= titles.length);
           assert.ok(await page.locator('#outline-only-waiting').isVisible());
-          if (touch) assert.ok((await rail.locator('.guide-open').boundingBox()).height >= 44, key + ' guide');
+          if (touch) assert.ok((await rail.locator('.person-account.rail-tile').boundingBox()).height >= 44, key + ' monogram');
           if (width === 390) await page.screenshot({ path: join(output, key + '.png') });
           if (mode !== '--control' && (touch || width <= 760) && spacing !== 'roomy') {
             assert.equal(g.row.height, 44, key);

@@ -156,9 +156,9 @@ try {
       if (phone) assert.ok(snapshot.update.height >= 44 && snapshot.update.width >= 44);
       assert.ok((await row.allTextContents()).every(title => titles.includes(title)));
       if (state === 'fresh') {
-        assert.equal((await card.locator('.wh-first').innerText()).replace(/\s+/g, ' '), 'No summary of this topic yet · Start · By hand');
+        assert.equal((await card.locator('.wh-first').innerText()).replace(/\s+/g, ' '), 'No summary of this topic yet · Start · After activity · hourly');
         for (let i = 0; i < 2; i++) {
-          await press(card.getByRole('button', { name: 'Summary updates · By hand' }));
+          await press(card.getByRole('button', { name: 'Summary updates · After activity · hourly' }));
           await card.getByRole('menuitemradio', { name: /By hand/ }).waitFor();
           const menu = await card.getByRole('menu').boundingBox();
           const button = await card.locator('.wh-heartbeat').boundingBox();

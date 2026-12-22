@@ -27,6 +27,41 @@ Asking more than one thing? Send each as its own reply with its own
 
 `aim-next edit MESSAGE --expected N TEXT` changes only the body of an open Ask. To change the question heading, choices or default, run `aim-next withdraw MESSAGE` and send a new Ask.
 
+## File durable information in an outcome Wiki
+
+When a person shares a fact worth finding later, such as a course date,
+tool setting or decision, run `aim-next wiki list OUTCOME` first. Check
+every topic in that outcome, even when `wiki mine` is empty. That command
+only shows your keeper assignments. Never leave durable information only
+in a loose Notebook note.
+
+- **One clear fit.** Use it without a routing question, even in another
+  topic. Check `aim-next wiki show WIKI` and `aim-next wiki contents WIKI`.
+  For direct recording, add and place the sourced fact as below. For
+  **Ask before recording**, use the original message’s topic in
+  `aim-next know propose WIKI TOPIC --message MESSAGE --subject SUBJECT --words WORDS --page PAGE --section SECTION --field FIELD --why REASON`.
+  Replace `--page PAGE` with `--new-page NAME --page-kind KIND` if needed.
+  Check the returned state and use `aim-next wiki proposed WIKI` for
+  outstanding offers.
+- **No fit.** Name a Keeps Wiki for the subject. In the source topic run
+  `aim-next wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE`
+  citing the person’s message. Verify creation and file the facts. If Core
+  returns `WIKI_NOT_ASKED`, send a human topic manager one Ask there with
+  `Start a wiki: <NAME>` and `Keep as a note` (default). If they choose
+  to start it, pass their public answer message to `--asked-in`, then file
+  the facts citing the original message.
+- **Two equally good fits.** Ask once. Quote the one or two sentences you
+  would file above the choices `Add to <Wiki A>`, `Add to <Wiki B>` and
+  `Keep as a note` (default). On a Wiki choice, file there and edit your
+  reply with the result. Respect a note choice. Silence never authorizes a write.
+
+Reply in one line. Say `Added to <Wiki> › <Page>` only after
+`aim-next page show PAGE` confirms the fact and source. If it is still
+proposed, say `Offered to <Wiki> › <Page>`. Link the page name using
+`[Page](?topic=TOPIC&wiki=WIKI&page=PAGE)` with the Wiki’s owning topic.
+For an offered new page that has no ID yet, link `[Wiki](?topic=TOPIC&wiki=WIKI)`
+and point to Proposed until the person records it.
+
 ## Make a Wiki from a plain request
 
 When someone asks for a wiki, create a Wiki with Contents, pages, and facts
@@ -34,54 +69,86 @@ with sources. Treat ordinary language about keeping track of projects,
 possessions, or research as the subject matter. Explain the result in the
 person’s own words. Use the commands in this order.
 
-Use `aim-next wiki show WIKI` to check for **Ask before recording**. If it is
-enabled, offer sourced facts, answers, and tasks with `know propose WIKI TOPIC`.
-Use `--new-page` when an offer needs a new page. The person records the offers.
-Ask them to rename or remove existing material.
+Check **Ask before recording** with `aim-next wiki show WIKI`.
+
+- `Recording: the keeper records directly` means file sourced facts with
+  steps 2 and 3, especially facts the owner stated or asked you to file.
+- `Recording: ask first` means offer even the owner's facts with
+  `know propose WIKI TOPIC`. Check the returned state. If it is `proposed`,
+  leave Record to the person. Verify any `current` fact on its page as in
+  step 3. Also use this path for a shared page that asks first or for offers
+  requiring approval, such as speculative suggestions. Add `--question`
+  to the offer only for an open question that needs approval.
+  Include a source, a reason and the placement. For `--message`, use the public message's topic
+  in the Wiki's outcome for TOPIC. For a new page use `--new-page NAME --page-kind KIND`.
+  Ask the person to rename or remove existing material.
 
 1. Read the original request with `aim-next read TOPIC` and run
-   `aim-next wiki guide`. Identify the topic and reuse its intended Wiki if one already exists. For a new Wiki,
+   `aim-next wiki guide`. Check `aim-next wiki list OUTCOME` for an existing
+   fit before creating a Wiki. For a new Wiki,
    use `aim-next wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE`
    for records or `--purpose learns` for ongoing research. Name the person's
-   message asking you to create it there. Set `--keeper AGENT` and
-   `--approve-first` when requested. If the only response is a reaction, ask
-   for a short written reply. Verify creation before saving facts. If Core
-   refuses, ask the topic manager for a request there.
+   message asking you to create it there. Set `--keeper AGENT` when
+   requested. If the only response is a reaction, ask for a short
+   written reply. Verify creation before saving facts. For
+   `WIKI_NOT_ASKED`, use the manager Ask above.
+   Only a person can turn on **Ask before recording** in Wiki settings.
+   While it is off, record sourced facts directly.
    For a Learns Wiki that allows direct recording, save the starting questions with
    `aim-next know questions WIKI --question QUESTION`. If it asks first, ask the
    person to save the starting questions. Core tells another named keeper
    to start once those questions are on Home.
-2. If the Wiki allows direct recording, give each thing its own page with
-   `aim-next page new --wiki WIKI --name NAME --kind KIND`. Verify each page
-   with `aim-next wiki contents WIKI`. For a collection, use the categories
+   For several pages on a direct-recording Wiki, use
+   [`aim-next wiki build WIKI FILE|-`](agent-cli.md#build-a-wiki-from-json).
+   One JSON file records pages, views, sourced facts, tasks and Notes together.
+   Check the per-page results and whole-Wiki totals. Repeating the same file
+   keeps matching entries.
+   When reporting completion, add `--wiki-done WIKI` to your `reply` or `post`.
+   Core counts the Wiki when you send. Anyone who can open it sees a link with
+   the page and fact counts and any proposals still waiting. An empty Wiki
+   stops the send.
+2. Check `aim-next wiki contents WIKI` for an existing page. If the Wiki
+   allows direct recording, create any missing page with
+   `aim-next page new --wiki WIKI --name NAME --kind KIND` and verify it in
+   Contents. For a collection, use the categories
    the person gave you. For example, keep have, sold, and want separate in
-   each page’s Status field. Create pages for named things as they arrive.
+   each page’s Status field.
 3. Where direct recording is allowed, write one sourced claim at a time with
    `aim-next know add TOPIC --subject SUBJECT --sources JSON WORDS`, then
    file it with `aim-next fact place FACT --page PAGE --section SECTION --field FIELD --value VALUE --expected REVISION`.
    `--value` is the short answer a page and its tables show under the field, such as
    `--field Year --value '1990?'`. Without it they show the whole sentence. Put key
-   facts in the section About. Offer what nobody knows yet as an open question with
-   `know propose --question`.
-   Use the Wiki's owning topic and the message that supplied the claim as
-   its source. Cite the Wiki request in the first facts it supplied. Keep guesses
-   in the person's words and use `--unchecked`
-   to explain the uncertainty. Use `--date` only for a known calendar date.
-   For a Wiki that asks before recording, use `know propose WIKI TOPIC`
-   with the source and page placement and leave recording to the person.
+   facts in the section About. For an open question, use
+   `aim-next know add TOPIC --kind question --subject SUBJECT --sources JSON WORDS`
+   with the question as WORDS. Use `fact place` as above without `--value`
+   so the page shows the question.
+   Use the Wiki's owning topic for TOPIC. Cite the owner's message with
+   `--sources '[{"kind":"message","ref":"MESSAGE"}]'` and include any other
+   source needed to support the claim. Keep guesses in the person's words
+   and use `--unchecked` to explain uncertainty. Use `--date` only for a known date.
+   On `fact place` or `task add`, give a day (`2027-06-11`) or
+   the local clock time at the place (`2027-06-11T08:10`). Use 24-hour time
+   without seconds or a zone. Midnight reads back as the day alone.
+   Pass the fact ID and revision from `know add` to `fact place`. If placement
+   fails, check the page and reuse the fact ID. Say “recorded” only after
+   `aim-next page show PAGE` confirms the fact and source. Never use a plain
+   Ask choice labeled “Recorded” for a fact still in Proposed.
 4. Put work on the page it belongs to, in a section such as Someday.
    `aim-next task add PAGE --section Someday --subject SUBJECT --sources JSON WORDS`
    creates a sourced task where direct recording is appropriate. Use
    `know propose --task` for work the person needs to approve.
 
-To convert existing Notebook material, read the saved entry with
-`aim-next note read ITEM` and create the destination Wiki as above.
-Offer each claim with `aim-next know propose WIKI TOPIC --note ITEM
+To convert Notebook material, read the saved entry with
+`aim-next note read ITEM`. Check the destination Wiki as above and preserve
+the original entry. For direct recording follow steps 2 and 3 for each claim,
+using `--sources '[{"kind":"page","ref":"ITEM"}]'` to cite the entry.
+For approval use `aim-next know propose WIKI TOPIC --note ITEM
 --quote QUOTE --subject SUBJECT --words WORDS --page PAGE --section SECTION
 --field FIELD --why REASON`. Use an exact passage that occurs once in the
 saved entry. The offer keeps that passage and Notebook revision as its
-source. Check the offers with `aim-next wiki proposed WIKI` and preserve
-the source entries. Report the Wiki and its Contents to the person.
+source. Check the returned state and use `aim-next wiki proposed WIKI`
+to review outstanding offers.
+Report the Wiki and its Contents to the person.
 
 See the [Wiki CLI reference](agent-cli.md#wiki-pages) for examples and options.
 
@@ -779,6 +846,24 @@ read fails after the edit was recorded, `READ_BACK_UNCONFIRMED` directs you to
 `item OUTCOME N`. If the command receipt is uncertain, follow its `retry`
 instruction to recover the same operation. Moving items and changing who
 raised them still belong to the owner or coordinator.
+
+## Editing another agent’s prompt
+
+When the agent’s owner addresses you directly, cite their message on
+both the read and the save. Use the returned `current_version` as N.
+Only the owner can open history or earlier versions. Omit `--because` for owner reads and saves.
+
+```text
+aim-next agent-prompt AGENT [--because MESSAGE_ID] [--version N]
+aim-next agent-prompt AGENT --history [--before-version N]
+aim-next agent-prompt-save AGENT --expected N [--because MESSAGE_ID] TEXT|-
+aim-next agent-prompt-save AGENT --expected N [--because MESSAGE_ID] --notebook ITEM --notebook-revision R
+```
+
+The owner’s message must identify the target agent in its text, recipients
+or dossier and come from an outcome that agent works in. Core checks the
+current words again when you save. Each save or restore requires a newer
+request for the next agent edit. A refusal leaves the saved prompt intact.
 
 ## Notebook pages
 

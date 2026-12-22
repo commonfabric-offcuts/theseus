@@ -79,7 +79,7 @@ export function heartbeatControl(node, doc, top, heartbeat, context) {
       button.onclick = () => {
         if (!button.isConnected || !can_change || !context.current()) return;
         close(true);
-        if (i !== selected) context.setCadence(value);
+        if (i !== selected || (topic && heartbeat.revision === 0)) context.setCadence(value);
       };
       menu.append(button);
       return button;

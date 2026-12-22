@@ -11,6 +11,7 @@ import { DeckPage, UNDO_LIMIT } from './deck-page.mjs';
 import { applyAct, deckBody, parseDeck, cardText, cardImages, cardRegionShape, imageLine, textCard, findCard, groupEnd, DEEPEST } from './deck.mjs';
 import { WritingInput, commandLetter } from './writing-input.mjs';
 import { selectionCardSplit } from './notebook-card-split.mjs';
+import { notebookField, notebookTools } from './notebook-editor.mjs';
 import { NotebookEditHistory } from './notebook-edit-history.mjs';
 import { NotebookWriting, notebookStore, mergeCardContent } from './notebook-writing.mjs';
 import { NotebookImages } from './notebook-images.mjs';
@@ -21,6 +22,7 @@ import { DRAFT_TIP } from './topic-navigation.mjs';
 import { NotebookViews } from './notebook-view.mjs';
 import { watchNotebookCaret } from './notebook-caret.mjs';
 import { chooseNotebookDestination } from './notebook-transfer.mjs';
+import { notebookCitation, citationRange } from './notebook-passages.mjs';
 import { drawnText, drawnRevision, formatWords, literalWords, composeFormattedWords } from './message-format.mjs';
 import { ActorStarChanges, supportsAdmission } from './freshness.mjs';
 
@@ -44,7 +46,7 @@ export function notebookMenuItems(page,{rail=false,say=rail?null:page.more}={}) 
     const canWriteCards=()=>canWrite()&&page.mode==='cards'&&page.menuCurrent?.()!==false;
     const extras=position=>page.menuExtras?.(position)??[];
     const items=[
-      ...(!rail && page.pagePinItems ? page.pagePinItems(page.item, page.ownerScope()) : []),
+      ...(!rail && page.pagePinItems ? page.pagePinItems(page.item, page.ownerScope(), page.wikiPageId) : []),
       {key:'star',place:'mark',label:state.starred?'Unstar':'Star',glyph:state.starred?'starred':'star',checked:Boolean(state.starred),act:()=>page.pageAction('memory.star',{starred:!state.starred})},
       {key:'draft',place:'mark',label:'Private draft',glyph:'lock',checked:page.drafted(),disabled:!canWrite(),act:()=>{if(canWrite())page.markDraft(!page.drafted());}},
       {key:'copy',place:'mark',label:'Copy link',glyph:'link',act:()=>page.copyLink()},
@@ -90,30 +92,45 @@ export class NotebookPage extends DeckPage {
     // A page in the composer has its own ids, beside the full page's (notebook-sheet.mjs).
     const textId='notebook-text'+(options.idSuffix??'');
     const label=this.node('label','sr-only','Notebook writing'); label.htmlFor=textId;
-    this.text=this.node('textarea','notebook-text'); this.text.id=textId; this.text.rows=18; this.text.setAttribute('autocomplete','off');
+    this.text=notebookField(this,'notebook-text'); this.text.id=textId; this.text.rows=18; this.text.setAttribute('autocomplete','off');
     this.textInput=new WritingInput({field:this.text});
+    // A sheet can mount before its first revision and page actions arrive.
+    this.text.readOnly=true;
+    if (this.text.applySourceEdit) {
+      this.text.setAttribute('aria-label', 'Notebook writing');
+      this.textTools = notebookTools(this, this.text, discard => this.finishText(discard));
+      this.keyLines[0].textContent = this.keyLines[0].textContent.replace('Escape done', 'Escape cancel');
+      this.keyLines[1].textContent = this.keyLines[1].textContent.replace('Escape or ⌘Return done', 'Escape cancel · ⌘Return done');
+      this.stopTextCaret = watchNotebookCaret(this.text, this.host);
+    }
     this.textProjection=new CardTextProjection();
     this.text.addEventListener('beforeinput',event=>{
       if(event.inputType==='historyUndo'||event.inputType==='historyRedo') {
+        if (this.textTools) return;
         event.preventDefault();this.textHistory(event.inputType==='historyUndo'?-1:1);return;
       }
       this.textChange={start:this.text.selectionStart,end:this.text.selectionEnd,inputType:event.inputType};
-    });
+    }, {capture:true});
     this.text.addEventListener('input',event=>{
-      this.textChange={...this.textChange,inputType:event.inputType,
+      this.textChange={...this.textChange,inputType:event.inputType,rendered:Boolean(this.textTools),
         selection:[this.text.selectionStart,this.text.selectionEnd]};
       this.textEdited();
     });
-    // The system clipboard receives the visible textarea selection. Only this
+    // The system clipboard receives the visible selection. Only this
     // opening remembers its raw cut fragment, for one matching paste.
     this.text.addEventListener('cut',()=>{
       if(this.readOnly||!this.textSeen)return;
       this.textEdited();
       this.textProjection.rememberCut(this.text.selectionStart,this.text.selectionEnd);
     });
-    this.text.addEventListener('focus',()=>{if(this.writing)this.writing.active=true;});
+    this.text.addEventListener('focus',()=>{
+      if(this.writing)this.writing.active=true;
+      this.textActive = true;
+      this.textTools?.paint();
+    });
     this.text.addEventListener('blur',()=>{if(this.writing)this.writing.active=false;});
     this.textPanel.append(label,this.text);
+    if (this.textTools) this.textPanel.append(this.textTools.bar);
     this.conflictPanel=this.node('section','notebook-conflict'); this.conflictPanel.hidden=true;
     this.imagePanel=this.node('div','notebook-images'); this.imageRows=this.node('div','notebook-image-rows'); this.imageNodes=new Map();
     this.addImage=this.node('button','',this.attachFiles?'Attach file':'Add image');this.addImage.type='button';
@@ -133,7 +150,7 @@ export class NotebookPage extends DeckPage {
     this.draftNote=this.node('span','notebook-draft-note','Draft');this.draftNote.hidden=true;
     this.draftNote.setAttribute('aria-description', DRAFT.note);
     this.draft.append(this.draftButton,this.draftNote);
-    this.more=this.node('button','notebook-menu quiet','⋯');this.more.type='button';
+    this.more=this.node('button','notebook-menu quiet','⋯');this.more.type='button';this.more.disabled=true;
     this.more.dataset.notebookPageId=this.item;this.more.draggable=true;
     this.more.setAttribute('aria-label','This page');this.more.setAttribute('aria-haspopup','menu');
     this.more.onclick=()=>this.openPageMenu();
@@ -437,6 +454,7 @@ export class NotebookPage extends DeckPage {
   // as on pagehide, and the page's keys and listeners go with it.
   close() {
     this.stopCaret?.(); this.stopCaret = null;
+    this.stopTextCaret?.();this.textTools?.dispose();this.editing?.tools?.dispose();
     this.detached=true;this.listening.abort();this.deleteUI?.release(this);
     this.editing?.history?.close();
     this.textProjection?.close();
@@ -445,6 +463,47 @@ export class NotebookPage extends DeckPage {
       this.storeClosed=this.writing.serial.finally(()=>this.store.close());
     }
     return this.storeClosed ?? this.openingLoad;
+  }
+  async landOnPassage(anchor) {
+    this.citation?.abort();
+    if (anchor.ref && anchor.ref !== this.item || this.editing || this.asking || this.renameSeen || this.text.composing) return;
+    const win = this.doc.defaultView, visit = this.citation = new win.AbortController();
+    const { signal } = visit;
+    const cancel = () => visit.abort();
+    this.listening.signal.addEventListener('abort', cancel, { signal });
+    for (const type of ['pointerdown', 'wheel', 'touchstart', 'keydown', 'input'])
+      this.doc.addEventListener(type, cancel, { signal, capture: true, passive: true });
+    const passage = typeof anchor.text === 'string' ? anchor :
+      await notebookCitation(anchor, this.source, (name, args) => this.read(name, args));
+    if (signal.aborted || !this.host.getClientRects().length) return cancel();
+    if (this.mode !== 'text') this.switchView('text');
+    const field = this.text;
+    const revision = this.source && this.textProjection.body === this.source.body ? this.source.source_ref.revision : null;
+    const range = citationRange(field, passage, revision);
+    if (!range?.getClientRects().length) {
+      this.host.scrollTop = field.scrollTop = 0;
+      // Inline Notes grow with the text. Their beginning can be offscreen
+      // even when both the editor and its sheet are at scrollTop zero.
+      const { top } = field.getBoundingClientRect();
+      revealSelection(field, { selectionRect: { top, bottom: top }, margin: .2 });
+      return cancel();
+    }
+    // The editor and its container can scroll independently. Read the range
+    // again after moving the field, without touching the user's selection.
+    if (field.scrollHeight > field.clientHeight) {
+      revealSelection(field, { onlyOffscreen: true });
+      revealSelection(field, { scroller: field, selectionRect: range.getBoundingClientRect(), margin: .32 });
+    }
+    revealSelection(field, { selectionRect: range.getBoundingClientRect(), margin: .32 });
+    const lights = win.CSS?.highlights;
+    if (!lights || !win.Highlight) return cancel();
+    const name = 'notebook-citation', light = new win.Highlight(range);
+    lights.set(name, light);
+    const timer = win.setTimeout(cancel, 1800);
+    signal.addEventListener('abort', () => {
+      win.clearTimeout(timer);
+      if (lights.get(name) === light) lights.delete(name);
+    }, { once: true });
   }
   readingPassages() {
     // A save receipt can confirm the rendered deck before the next view read.
@@ -512,7 +571,7 @@ export class NotebookPage extends DeckPage {
     // taken between one input listener and the next, and the page drawn from the writing then keeps them.
     if(this.editing)this.save();
     this.textEdited();
-    this.source=w.base.source; this.base={revision:w.base.revision,body:w.base.content.body}; this.readOnly=w.readOnly||w.reading;
+    this.source=w.base.source; this.base={revision:w.base.revision,body:w.base.content.body}; this.readOnly=w.readOnly||w.reading||w.deleted||Boolean(w.actionPending||w.actionRunning);
     if(this.titleControl)this.paintTitle();else if(!this.renameSeen)this.header.title.textContent=w.value.title;
     const drawKept=force || !this.cardsSeen || !this.textSeen;
     if((!w.conflict || drawKept) && (drawKept || deckBody(this.deck)!==w.value.body)) {
@@ -527,15 +586,18 @@ export class NotebookPage extends DeckPage {
     const textBody=cardTextValue(stripDetails(w.value.body));
     if(this.text.value!==textBody&&(!w.conflict || drawKept)) {
       const focused=this.doc.activeElement===this.text,selection=[this.text.selectionStart,this.text.selectionEnd];
+      // A remote body or another view starts a new undo and cancel boundary.
+      if (this.textTools) { this.textOriginal = null; this.textProjection.close(); }
       this.text.value=textBody;
       if(focused)this.text.setSelectionRange(...selection.map(at=>Math.min(at,this.text.value.length)));
     }
     if(!w.conflict || drawKept) {
-      (this.textProjection??=new CardTextProjection()).show(w.value.body,w.base.content.body);
+      (this.textProjection??=new CardTextProjection()).sync(w.value.body,w.base.content.body);
       this.textSeen={revision:w.base.revision,content:structuredClone(w.value)};
       this.cardsSeen={revision:w.base.revision,content:{...structuredClone(w.value),body:this.previewBody()}};
     }
     this.text.readOnly=this.readOnly;
+    this.textTools?.paint();
   }
   // Include the unfinished card without altering its textarea or native undo
   // history. Done later applies this same edit to the visible deck once.
@@ -562,9 +624,30 @@ export class NotebookPage extends DeckPage {
       this.text.value=projection.text;
       this.text.setSelectionRange(...projection.selection);
     }
-    this.textSeen={revision:seen.revision,content:{...seen.content,body}};
-    const edited=this.writing.edit({body},seen,'text');
-    if(edited)this.keepNamed(body);
+    this.applyTextBody(body,seen);
+  }
+  endTextSession() {
+    this.textActive = false;
+    this.textOriginal = null;
+    this.textChange = null;
+    this.text?.clearHistory?.();
+    this.textProjection?.close();
+    this.textTools?.paint();
+  }
+  finishText(discard) {
+    if (this.text.composing || this.readOnly || this.writing?.conflict) return;
+    this.textEdited();
+    // An autosave may already have landed. Restore only the body against
+    // the version actually shown, through the same revision-fenced writer.
+    if (discard && this.textOriginal != null) {
+      const body = this.textProjection.restore(this.textOriginal);
+      this.text.value = this.textProjection.show(body, this.writing.base.content.body);
+      this.applyTextBody(body,this.textSeen);
+    }
+    this.textImages?.close();
+    this.endTextSession();
+    this.text.blur();
+    this.writing.flush();
   }
   textHistory(direction) {
     if(this.readOnly||!this.writing||!this.textSeen)return;
@@ -573,9 +656,13 @@ export class NotebookPage extends DeckPage {
     if(!state)return;
     this.text.value=this.textProjection.text;
     this.text.setSelectionRange(...state.selection);
-    const seen=this.textSeen,body=state.body;
+    this.applyTextBody(state.body,this.textSeen);
+  }
+  applyTextBody(body,seen) {
+    if(this.textTools && body!==seen.content.body)this.textOriginal ??= seen.content.body;
     this.textSeen={revision:seen.revision,content:{...seen.content,body}};
-    const edited=this.writing.edit({body},seen,'text');
+    const mode=this.textProjection.conflicted?'text-conflict':'text';
+    const edited=this.writing.edit({body},seen,mode);
     if(edited)this.keepNamed(body);
   }
   save() {
@@ -596,8 +683,8 @@ export class NotebookPage extends DeckPage {
   writeNext() {
     const e = this.editing, field = e?.field;
     if (!field || !/\S/.test(field.value.slice(field.selectionStart, field.selectionEnd))) {
-      if (!refuseUnavailableWriting(this)) return super.writeNext();
-      return;
+      if (refuseUnavailableWriting(this)) return;
+      return e?.tools ? this.finishCard(false) : super.writeNext();
     }
     if (!this.cardWritable() || e.input.readOnly() || refuseUnavailableWriting(this)) return;
     this.save();
@@ -629,6 +716,21 @@ export class NotebookPage extends DeckPage {
     for(const id of this.namedImages(body))if(this.images.released.has(id))
       this.images.restore(id).catch(error=>{this.imageError=error.message;this.writingChanged();});
   }
+  editorField() { return notebookField(this, 'deck-editor', {cardTitle: true}); }
+  finishCard(discard) {
+    if (this.editing?.field.composing || this.readOnly || this.writing?.conflict) return;
+    const split = this.editing?.selectionSplit;
+    if (discard && split && this.undos.at(-1) === split.undo) {
+      // The source no longer contains the moved selection. Undo the split
+      // as a single act instead of throwing away the new card's words.
+      this.finish();
+      this.undo();
+    } else {
+      this.finish({discard});
+      if (discard) this.save();
+    }
+    this.writing.flush();
+  }
   open(editing) {
     this.stopCaret?.(); this.stopCaret = null;
     this.cardImages?.close();this.cardImages?.list?.remove();
@@ -637,7 +739,21 @@ export class NotebookPage extends DeckPage {
     super.open(editing);
     if(!this.editing)return;
     this.writing.active=true;
-    this.editing.history=new NotebookEditHistory({field:this.editing.field,
+    if (this.editing.field.applySourceEdit) {
+      const e = this.editing;
+      e.tools = notebookTools(this, e.field, discard => this.finishCard(discard));
+      e.bar = e.tools.bar;
+      e.field.after(e.bar);
+      // The split precedes the new field's own history. Let the deck
+      // reverse it when the user has undone all typing in the fresh card.
+      e.field.addEventListener('keydown', event => {
+        if (!e.selectionSplit || e.field.canUndo || e.field.composing || event.defaultPrevented ||
+            event.isComposing || event.keyCode === 229 || event.shiftKey || this.editing !== e ||
+            !commandLetter(event, 'z', event.metaKey) || this.undos.at(-1) !== e.selectionSplit.undo) return;
+        event.preventDefault();
+        this.undo();
+      }, {capture:true});
+    } else this.editing.history=new NotebookEditHistory({field:this.editing.field,
       readOnly:()=>this.readOnly||this.editing?.input.readOnly()||this.writing?.closed});
     this.editing.field.addEventListener('input',()=>this.save());
     this.stopCaret = watchNotebookCaret(this.editing.field, this.host);
@@ -645,6 +761,7 @@ export class NotebookPage extends DeckPage {
   }
   finish({discard=false,target=null} = {}) {
     const selection = this.editing?.selectionSplit;
+    this.editing?.tools?.dispose();
     if (selection && !discard) this.updateSelectionUndo();
     this.stopCaret?.(); this.stopCaret = null;
     this.editing?.history?.close();
@@ -706,7 +823,7 @@ export class NotebookPage extends DeckPage {
   }
   undo() {
     if (refuseUnavailableWriting(this)) return;
-    if (this.editing?.selectionSplit && !this.editing.history?.position && this.cardWritable() && !this.editing.input.readOnly() &&
+    if (this.editing?.selectionSplit && !this.editing.history?.position && !this.editing.field.canUndo && this.cardWritable() && !this.editing.input.readOnly() &&
         this.undos.at(-1) === this.editing.selectionSplit.undo) this.finish();
     const last=this.undos.at(-1);
     if(last?.kind!=='draft'||this.editing||this.asking||this.readOnly)return super.undo();
@@ -899,6 +1016,9 @@ export class NotebookPage extends DeckPage {
     if (this.editing && target === this.editing.field && this.editing.history?.composing) return () => {};
     const picker = this.mode === 'text' ? this.textImages : this.cardImages;
     if (acceptPicker && picker?.open && target === picker.field) return () => picker.close();
+    if (this.mode === 'text' && this.textTools && target === this.text && this.textActive)
+      return () => this.finishText(true);
+    if (this.editing?.tools && target === this.editing.field) return () => this.finishCard(true);
     return this.mode === 'text' ? null : super.escapeAction(target);
   }
   key(event) {
@@ -912,6 +1032,12 @@ export class NotebookPage extends DeckPage {
     if(event.target===picker?.field&&picker.key(event))return;
     if(this.mode==='text') {
       if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.target!==this.text)return;
+      if (this.textTools && !event.altKey && (event.key === 'Escape' ||
+          event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
+        event.preventDefault();
+        this.finishText(event.key === 'Escape');
+        return;
+      }
       const letter=event.key.toLowerCase();
       if(!event.altKey&&(event.metaKey||event.ctrlKey)&&
           (letter==='z'||(letter==='y'&&event.ctrlKey&&!event.shiftKey))) {
@@ -955,7 +1081,7 @@ export class NotebookPage extends DeckPage {
     if(this.mode==='text')this.textEdited();
     if(this.editing)this.finish();
     this.textImages?.close();this.cardImages?.close();
-    this.textProjection?.close();this.textChange=null;
+    this.endTextSession();
     if(this.textInput)this.textInput.moves={done:[],at:0};
     this.mode=mode; this.sync(true); this.drawView();
     this.viewPreference.set(this.item, mode);
@@ -979,11 +1105,13 @@ export class NotebookPage extends DeckPage {
     if (this.editing && !this.readOnly && (w.readOnly || w.reading) && !this.host.closest('dialog[open]')) this.host.style.minHeight = `${this.host.getBoundingClientRect().height}px`;
     if (!w.readOnly && !w.reading) this.host.style.removeProperty('min-height');
     // A person Core does not let write the page reads it: no writing controls, and nothing to pause.
-    this.readOnly=w.readOnly||w.reading||w.deleted||Boolean(w.actionPending); this.text.readOnly=this.readOnly;
+    this.readOnly=w.readOnly||w.reading||w.deleted||Boolean(w.actionPending||w.actionRunning);
+    this.text.readOnly=this.readOnly||!this.textSeen;
     if(this.titleControl)this.paintTitle();
     this.paintPageState();
     if(this.passages)this.readingPassages();
     if(this.editing)this.editing.field.readOnly=this.readOnly;
+    this.textTools?.paint();this.editing?.tools?.paint();
     this.host.classList.toggle('deck-read-only',this.readOnly);
     this.paintDraft();
     const changed=w.conflict;
@@ -995,8 +1123,8 @@ export class NotebookPage extends DeckPage {
       const latest=this.node('pre','notebook-latest',changed.content.title+'\n\n'+stripDetails(changed.content.body));
       const mine=this.node('button','','Save my version'), saved=this.node('button','','Use saved version');
       mine.type=saved.type='button';
-      mine.onclick=async()=>{await w.resolve(true);this.sync();await this.syncScopeHeader();};
-      saved.onclick=async()=>{this.finish({discard:true});this.textImages?.close();await w.resolve(false);this.sync(true);await this.syncScopeHeader();};
+      mine.onclick=async()=>{this.endTextSession();await w.resolve(true);this.sync();await this.syncScopeHeader();};
+      saved.onclick=async()=>{this.endTextSession();this.finish({discard:true});this.textImages?.close();await w.resolve(false);this.sync(true);await this.syncScopeHeader();};
       mine.hidden=!w.hasLocal;
       this.conflictPanel.replaceChildren(title,words,latest,mine,saved);
     }
@@ -1147,7 +1275,7 @@ export class NotebookPage extends DeckPage {
   }
   paintPageState() {
     const w=this.writing;if(!w)return;
-    this.more.disabled=Boolean(w.actionRunning||w.actionPending);this.more.hidden=!w.pageState;
+    this.more.disabled=Boolean(!w.pageState||w.actionRunning||w.actionPending);this.more.hidden=!w.pageState;
     this.pageNotice.replaceChildren();
     if(w.deleted) {
       this.pageNotice.append(this.node('p','','This Notebook page was deleted. Its history and your unfinished writing are kept.'));
@@ -1201,14 +1329,16 @@ export class NotebookPage extends DeckPage {
         } catch(error){this.imageError=error.message;this.writingChanged();}
       }});
     field.addEventListener('input',()=>picker.update());
+    // A file clipboard may also carry its filename as plain text. Claim
+    // the file before the rendered editor handles a plain-text paste.
     field.addEventListener('paste',event=>{
       const files=[...(event.clipboardData?.files??[])];
-      if(!files.length||this.readOnly)return;
+      if(!files.length||this.readOnly||field.readOnly)return;
       // Into a card being written, every file pasted is taken or refused with a line saying why (item 321).
       if(field!==this.text){event.preventDefault();this.addToCard(files,field);return;}
       const file=files.find(file=>file.type.startsWith('image/'));
       if(file){event.preventDefault();this.captureImage(file);}
-    });
+    }, {capture:true});
     return picker;
   }
   // Files pasted, dropped or picked into the card being written (item 321): each is taken or refused at once, before

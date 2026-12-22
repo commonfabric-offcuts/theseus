@@ -3,10 +3,8 @@ import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { SessionRenewal } from '../web/session-renewal.mjs';
 import { Api } from '../web/api.mjs';
-import { ReleaseToasts, releaseToastsFor, RELEASES_TOPIC } from '../web/release-toasts.mjs';
+import { ReleaseToasts, releaseToastsFor } from '../web/release-toasts.mjs';
 import { HealthLight } from '../web/health-light.mjs';
-import { openLinksWith } from '../web/links.mjs';
-import { parseRoute } from '../web/topic-navigation.mjs';
 
 const commit = 'b'.repeat(40), build = 'e'.repeat(20), dossier = 'm-' + 'c'.repeat(32);
 const starting = (more = {}) => ({ phase: 'starting', number: 364, commit, started_ms: 1000, ...more });
@@ -64,49 +62,60 @@ test('1131 a short stop stays silent; an unannounced gap uses the reconnect word
   f.advance(5180); assert.equal(f.toast(), null); assert.equal(f.pending.size, 0);
 });
 
-test('1135 actual shared health read paints Starting, confirmed Live, Releases fallback and in-place dossier upgrade', async t => {
+function checkReload(toast) {
+  assert.equal(toast.getAttribute('data-reload'), '');
+  assert.equal(toast.getAttribute('data-connecting'), null);
+  assert.equal(toast.querySelector('a'), null);
+  assert.equal(toast.querySelector('.connection-desktop-copy').textContent, 'Theseus is updated.');
+  assert.equal(toast.querySelector('.connection-phone-copy').textContent, 'Updated.');
+  const buttons = toast.querySelectorAll('button');
+  assert.deepEqual(buttons.map(button => button.textContent), ['Reload', '×']);
+  assert.equal(buttons[1].getAttribute('aria-label'), 'Dismiss update notice');
+  return buttons;
+}
+
+test('1544 recovery offers only Reload and Dismiss, even after Health supplies the release dossier', async () => {
   const f = fixture();
-  let reloads = 0, prevented = 0;
-  const opened = []; openLinksWith(route => opened.push(route)); t.after(() => openLinksWith(null));
+  let reloads = 0;
   let served = answer(starting()), reads = 0;
   const health = new HealthLight({ link: f.doc.createElement('a'), feed: () => 'live',
     observe: result => f.owner.observe(result), read: async () => { reads++; return served; } });
   await health.load();
   f.owner.start(true, true); f.advance(3000);
-  assert.ok(f.toast());
-  f.owner.offerReload(() => reloads++, build);
+  f.owner.offerReload(() => reloads++);
+  assert.equal(f.toast().getAttribute('data-reload'), null);
   f.owner.recovered();
-  const toast = f.toast(), link = toast.querySelector('a'), buttons = toast.querySelectorAll('button');
-  assert.equal(link.textContent, 'What changed');
-  assert.equal(link.querySelector('.connection-link-prefix').textContent, 'Updated. ');
-  assert.equal(parseRoute(new URL(link.href, 'https://fixture')).id, RELEASES_TOPIC);
+  const toast = f.toast(), buttons = checkReload(toast);
+  assert.equal(f.owner.announcement.textContent, 'Theseus is updated.');
   served = answer(live({ dossier, build }), 11);
   await health.heard({ kind: 'commit', seq: 11, health: { seq: 11, red: [] } });
   assert.equal(reads, 2);
-  assert.equal(parseRoute(new URL(link.href, 'https://fixture')).message, dossier);
-  link.listeners.click({ button: 0, preventDefault() { prevented++; }, stopPropagation() {} });
-  assert.equal(prevented, 1); assert.equal(opened[0].message, dossier);
+  assert.equal(f.owner.release.dossier, dossier);
+  assert.equal(checkReload(f.toast())[0], buttons[0]);
   buttons[0].onclick(); assert.equal(reloads, 1);
   buttons[1].onclick(); assert.equal(f.toast(), null);
   f.owner.observe(answer(live({ dossier }), 12)); assert.equal(f.toast(), null);
 });
 
-test('1131 a reload offer links to Releases until Health names its exact live build', () => {
+test('1544 a repeated offer keeps the buttons and latest action, and only marks the row after reconnect', () => {
   const f = fixture();
-  const older = live({ number: 837, build: 'd'.repeat(20), dossier: 'm-' + 'a'.repeat(32) });
-  const next = { number: 838, commit: 'f'.repeat(40), started_ms: 3000, live_ms: 4000, dossier };
-  f.owner.observe(answer(older));
-  f.owner.offerReload(() => {}, build);
-  const link = f.toast().querySelector('a');
-  const target = () => parseRoute(new URL(link.href, 'https://fixture')).message;
-  assert.equal(target(), undefined, 'the previous release cannot label a new build');
-  f.owner.observe(answer(undefined, 11)); assert.equal(target(), undefined);
-  f.owner.observe(answer(live(next), 12)); assert.equal(target(), undefined, 'a receipt without a build is not enough');
-  f.owner.observe(answer(live({ ...next, build }), 13)); assert.equal(target(), dossier);
-  assert.equal(f.owner.observe(answer(live({ ...next, build: older.build }), 14)), false);
-  assert.equal(target(), dossier, 'a conflicting observation cannot replace the bound build');
-  f.owner.offerReload(() => {}, '9'.repeat(20)); assert.equal(target(), undefined);
-  assert.equal(f.toast().querySelector('a'), link);
+  let reloads = 0;
+  f.owner.observe(answer(live({ dossier, build })));
+  f.owner.offerReload(() => assert.fail('stale reload'));
+  const [button] = checkReload(f.toast());
+  f.owner.offerReload(() => reloads++);
+  assert.equal(checkReload(f.toast())[0], button);
+  assert.equal(f.owner.observe(answer(live({ dossier, build: 'd'.repeat(20) }), 11)), false);
+  button.onclick(); assert.equal(reloads, 1);
+  f.owner.start(false);
+  f.advance(3000);
+  assert.equal(f.toast().getAttribute('data-reload'), null);
+  assert.equal(f.toast().children[0].text, 'Reconnecting to Theseus…');
+  f.owner.recovered();
+  const [reload, dismiss] = checkReload(f.toast());
+  reload.onclick(); assert.equal(reloads, 2);
+  dismiss.onclick(); assert.equal(f.toast(), null);
+  f.owner.start(false); f.owner.recovered(); assert.equal(f.toast(), null);
 });
 
 test('1135 initial already-live, repeated observations and reconnect do not replay historical phases', () => {
@@ -128,7 +137,7 @@ test('1135 the same pending release survives an absent restarted-process sample 
   f.owner.offerReload(() => {});
   f.owner.observe(answer(live(), 13)); assert.equal(f.owner.gap, gap);
   f.owner.recovered(); const completed = f.toast();
-  assert.equal(completed.querySelector('a').textContent, 'What changed');
+  checkReload(completed);
   f.owner.observe(answer(live(), 14)); assert.equal(f.toast(), completed);
 });
 
@@ -140,7 +149,7 @@ test('1135 failed or restored-old state cannot become Live; a fresh retry can la
   assert.equal(f.toast(), null);
   f.owner.observe(answer(starting({ started_ms: 3000 }), 14)); f.owner.offerReload(() => {});
   f.owner.observe(answer(live({ started_ms: 3000, live_ms: 4000 }), 15));
-  assert.ok(f.toast().querySelector('a'));
+  checkReload(f.toast());
 });
 
 test('1135 wrong-commit and older-sequence completion cannot complete the pending identity', () => {
@@ -246,7 +255,7 @@ test('1131 the previous fade cannot dismiss a new-build offer', () => {
   f.owner.recovered();
   f.owner.offerReload(() => {});
   f.advance(3180);
-  assert.equal(f.toast().querySelector('a').textContent, 'What changed');
+  checkReload(f.toast());
 });
 
 test('1135 a read failure and a read from before the live-feed floor deliver no release observation', async () => {
