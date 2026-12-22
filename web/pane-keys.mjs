@@ -112,8 +112,8 @@ export function visibleFeedSelection(doc, host, shown) {
     const surface = entry.matches('.message-fold') ? entry.querySelector('.fold-line') : shown(entry);
     if (returnShown(surface, doc)) return { entry, dossier: surface !== entry && surface?.matches?.('.reply-stack') ? surface : null };
   }
-  // A focused dossier handle draws the whole outline. Its title-bar Reply
-  // owns Return even when focus arrived there after Send or a pointer press.
+  // The title-bar Reply owns Return even when a pointer press or Send
+  // focused the dossier handle without drawing the keyboard ring.
   const dossier = focusedDossier(host, at);
   if (dossier && returnShown(dossier, doc)) {
     const entry = dossier.querySelector(':scope > [data-id]');

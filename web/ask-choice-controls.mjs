@@ -634,6 +634,18 @@ export function askReview(doc, review, context) {
   return { button, position, line: line.childNodes.length ? line : null, status };
 }
 
+export function snoozeLines(doc, timers, context) {
+  return (timers ?? []).map(timer => {
+    const until = snoozeTime(timer.until_ms);
+    const name = context.nameOf?.(timer.actor_id) ?? timer.actor_id;
+    const words = timer.actor_id === context.viewer ? 'You snoozed this until ' + until
+      : name + ' snoozed this until ' + until + ' · not waiting on them until then';
+    const line = text(doc, words, 'ask-snooze-line');
+    line.prepend(glyph('clock', doc, 15));
+    return line;
+  });
+}
+
 export function paintChoiceRows(host, rows, context, { showQuestion = true, ask = null, checks = [] } = {}) {
   const now = clock.now();
   const times = checks.map(check => check.closed_ms == null
@@ -645,15 +657,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
   const panels = [];
   const owner = !context.readOnly && snoozeOwner(context.choices);
   const eligible = Boolean(owner && canSnooze(ask?.question, context.viewer));
-  for (const timer of ask?.question?.snoozed ?? []) {
-    const until = snoozeTime(timer.until_ms);
-    const name = context.nameOf?.(timer.actor_id) ?? timer.actor_id;
-    const words = timer.actor_id === context.viewer ? 'You snoozed this until ' + until
-      : name + ' snoozed this until ' + until + ' · not waiting on them until then';
-    const line = text(doc, words, 'ask-snooze-line');
-    line.prepend(glyph('clock', doc, 15));
-    panels.push(line);
-  }
+  panels.push(...snoozeLines(doc, ask?.question?.snoozed, context));
   let offered = false;
   const reviews = new Map(checks.map(check => [check.reader_id, askReview(doc, { ask, check, now }, context)]));
   for (const row of rows) {

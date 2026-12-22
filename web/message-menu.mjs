@@ -233,6 +233,9 @@ export class MessageMenu {
       if (touchPopPress) event.preventDefault();
       cardToolInput(this.touch);
       pressOf(doc).keyboard = false;
+      // A click can leave the very same header focused, even :focus-visible.
+      // Keep the keys' destination and change only how the folder is painted.
+      host.toggleAttribute('data-dossier-pointer', true);
       // Every tap starts afresh, including the second tap in the rail drawer.
       pointer = this.touch ? null : { x: event.screenX, y: event.screenY };
     }, true);
@@ -344,8 +347,10 @@ export class MessageMenu {
     // Pointer selection need not move DOM focus. Pane movement restores the
     // focused pane's light; Return follows the outline already drawn.
     doc.addEventListener('keydown', event => {
-      if (!event.isComposing && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab', 'Enter', ' '].includes(event.key))
+      if (!event.isComposing && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab', 'Enter', ' '].includes(event.key)) {
+        host.removeAttribute('data-dossier-pointer');
         cardToolInput(false);
+      }
       // Resolve Return before stale DOM focus can restore another pane’s light.
       if (plainReturn(event)) { this.returnKey(event); return; }
       if (!event.isComposing && !['Enter', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) pressOf(doc).keyboard = true;
@@ -570,6 +575,8 @@ export class MessageMenu {
     const entry = header ? null : this.entryOf(at);
     const stop = header ?? (entry && (cardIn(entry).hidden ? entry.querySelector('.fold-line') : cardIn(entry)));
     if (!stop || stop === this.doc.activeElement || !stop.getClientRects().length) return;
+    // A hover can move focus while the browser still considers it keyboard focus.
+    if (!selectDossier) this.host.toggleAttribute('data-dossier-pointer', true);
     if (title) stop.tabIndex = -1;
     stop.focus({ preventScroll: true });
     if (header) this.light(null);
