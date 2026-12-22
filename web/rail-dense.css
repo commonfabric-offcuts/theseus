@@ -15,7 +15,7 @@
        separate from #outcome-page so it cannot outrank the Notebook split. */
     .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr)}
     @media (min-width:1181px){
-      &[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr) 18rem}
+      &[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr) var(--things-width)}
       &[data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards):where(:has(>.rail:not([hidden]))),
       &[data-rails] :where(body[data-topic-knowledge]) .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr)}
     }
@@ -178,7 +178,7 @@
   .rail-resize:focus-visible{outline:none}
   :root[data-rail-w] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-w) minmax(0,1fr)}
   :root[data-rail-w][data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))):has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:var(--rail-w) minmax(0,1fr)}
-  @media (min-width:1181px){:root[data-rail-w][data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-w) minmax(0,1fr) 18rem}
+  @media (min-width:1181px){:root[data-rail-w][data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-w) minmax(0,1fr) var(--things-width)}
     :root[data-rail-w][data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards):where(:has(>.rail:not([hidden]))),
     :root[data-rail-w][data-rails] :where(body[data-topic-knowledge]) .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-w) minmax(0,1fr)}}
   body.rail-resizing{cursor:col-resize;user-select:none}
@@ -207,7 +207,7 @@
     /* Width: Compact's three grid rules at 17.5rem; a dragged width (data-rail-w) still wins. */
     &:not([data-rail-w]) .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr)}
     @media (min-width:1181px){
-      &:not([data-rail-w])[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr) 18rem}
+      &:not([data-rail-w])[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr) var(--things-width)}
       &:not([data-rail-w])[data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards):where(:has(>.rail:not([hidden]))),
       &:not([data-rail-w])[data-rails] :where(body[data-topic-knowledge]) .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr)}
     }
