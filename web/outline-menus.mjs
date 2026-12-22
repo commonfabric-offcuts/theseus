@@ -24,7 +24,7 @@ export class OutlineMenus {
   constructor(outline, { show = openMessageMenu, copy = copyText } = {}) {
     Object.assign(this, { outline, show, copy }); this.serial = 0; this.commands = new RailMenuCommands();
     this.cancelDoor = menuDoor(outline.list, target => this.row(target), (row, at) => this.open(row, at),
-      { clearSecondarySelection: true, ignoreOutsideSelection: row => Boolean(row.dataset.topicId) });
+      { clearSecondarySelection: true, guardSheetRelease: true, ignoreOutsideSelection: row => Boolean(row.dataset.topicId) });
     this.dismissPointer = event => {
       if (this.pending && !this.pending.contains(event.target)) { ++this.serial; this.pending = null; }
     };

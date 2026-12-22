@@ -55,6 +55,17 @@ async function check(browser, origin, look, width) {
     await row.scrollIntoViewIfNeeded();
     const box = await row.boundingBox();
     const at = { pointerType: 'touch', isPrimary: true, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+    if (!before && engine === 'chromium') {
+      // Releasing a hold over the newly opened sheet must not click the row under the finger.
+      const input = await context.newCDPSession(page);
+      try {
+        await input.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.clientX, y: at.clientY }] });
+        try { await menu.waitFor(); }
+        finally { await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
+      } finally { await input.detach(); }
+      await menu.waitFor();
+      return;
+    }
     await row.dispatchEvent('pointerdown', at);
     await menu.waitFor();
     await row.dispatchEvent('pointerup', at);

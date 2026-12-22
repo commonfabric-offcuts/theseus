@@ -91,3 +91,30 @@ test('1631 a batch of selected topics never offers to open a tab', () => {
   menus.selectionMenu(row, null, outcome, () => true);
   assert.equal(shown[1].some(item => item.key === 'open-link-tab'), false);
 });
+
+test('1631 lifting a held rail link cannot click the sheet before a separate tap', t => {
+  const { menus, outline, link, shown, calls } = fixture(true);
+  const row = link('ol-conversation-control', '?conversation=w');
+  menus.row = target => target === row ? row : null;
+  const events = outline.list.listeners;
+  let held;
+  t.mock.method(globalThis, 'setTimeout', callback => { held = callback; return 1; });
+  t.mock.method(globalThis, 'clearTimeout', () => { held = null; });
+  const press = type => {
+    const event = { type, target: row, pointerType: 'touch', isPrimary: true,
+      clientX: 40, clientY: 300, preventDefault() { this.prevented = true; } };
+    events[type]?.(event);
+    return Boolean(event.prevented);
+  };
+  press('pointerdown');
+  press('pointerup');
+  assert.equal(press('touchend'), false, 'ordinary taps still follow the link');
+  press('pointerdown');
+  held();
+  press('pointerup');
+  assert.equal(press('touchend'), true, 'the release cannot generate a compatibility click');
+  assert.deepEqual(calls, []);
+  assert.equal(shown.length, 1);
+  shown[0][0].act();
+  assert.deepEqual(calls, [[row.href, '_blank', 'noopener']]);
+});
