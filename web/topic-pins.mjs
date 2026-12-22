@@ -5,6 +5,7 @@ import { checkedView, readFailure } from './freshness.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { messageLink, pageLink, placeLink } from './links.mjs';
 import { menuDoor } from './menu-door.mjs';
+import { markDoneMenuItem } from './stack-menu-items.mjs';
 import { pinPanel, pinPagePreview, pinWikiPreview } from './pin-panel.mjs';
 import { pinTile } from './pin-tile.mjs';
 import { fileGlyph, fileKind, fileSize } from './file-tile.mjs';
@@ -74,9 +75,9 @@ const panelChanges = new Set([...lostContent, ...topicChanges, 'edit']);
 export class TopicPins {
   constructor({ host, topicId, workspaceId, openWikiPage, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview = openMessage,
     openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed,
-    canUpdate = () => true, hold = paint => paint() }) {
+    canUpdate = () => true, markDone, hold = paint => paint() }) {
     Object.assign(this, { host, topicId, workspaceId, openWikiPage, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview,
-      openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, canUpdate, hold });
+      openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, canUpdate, markDone, hold });
     this.doc = host.ownerDocument;
     this.rows = new Map();
     this.pending = new Set();
@@ -438,6 +439,10 @@ export class TopicPins {
     row.fold = this.control('topic-pin-fold', 'Fold', 'chevdown', () => this.toggle(row));
     row.details = [row.headIcon, row.heading, launch, more];
     row.head.append(launch, more, row.fold);
+    if (pin.kind === 'dossier' || pin.kind === 'cover') {
+      menuDoor(panel, target => target.closest('a, button, input, textarea, select, [contenteditable]') ? null : more,
+        (button, at) => this.menu(row, button, at), { keyboard: false, touchHold: false });
+    }
     host.append(panel);
     return row;
   }
@@ -634,6 +639,15 @@ export class TopicPins {
     return pin.agent_writer && pin.agent_writer !== this.bootstrap.actor && cover?.writer === pin.agent_writer ? cover : null;
   }
 
+  doneTarget(row) {
+    const { pin, items } = row;
+    if (!this.markDone || !row.open || pin.moved || (pin.kind !== 'dossier' && pin.kind !== 'cover')) return null;
+    // A paged pin may contain replies without the opening message.
+    const item = items.get(pin.root_id) ?? items.values().next().value;
+    const position = item?.stack_position;
+    return position?.root_id === pin.root_id && !position.trashed && !(position.below && position.aside_done) ? item : null;
+  }
+
   menu(row, anchor, at) {
     if (!this.available(row)) return;
     const panel = row.open && row.head.contains(anchor);
@@ -670,6 +684,12 @@ export class TopicPins {
           items.push({ ...update, awaiting: pending || busy, act: () => current() && update.act() });
         }
       }
+      const done = panel && this.doneTarget(row);
+      if (done) items.push(markDoneMenuItem(() => this.run(() => {
+        if (!current() || row.pin.root_id !== pin.root_id) return;
+        const item = this.doneTarget(row);
+        if (item) return this.markDone(item, anchor, row.fullTitle || title);
+      })));
       items.push(action('Copy link', 'link', copy));
     }
     items.push(action('Unpin', 'unpin', () => this.unpin(row)));

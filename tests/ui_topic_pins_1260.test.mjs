@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ReadThrough, sightingArgs } from '../web/read-through.mjs';
+import { configureCoverRefresh } from '../web/cover-refresh.mjs';
 import { TopicPins } from '../web/topic-pins.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -759,4 +760,45 @@ test('1550 failed, unchanged and retired pin writes never announce success', asy
   held.resolve({ status: 'committed', result: { changed: true } });
   await pending;
   silent();
+});
+
+test('1599 expanded dossier and cover pins offer Mark done independently of Ask for update and keep the pin', async t => {
+  const cover = { writer: 'guide', by: 'guide', root_id: 'one', revision: 3, stands: 'Open at ten.', waiting: [] };
+  const item = { id: 'one', topic_id: topic, author_kind: 'human', author_id: 'reader',
+    stack_position: { root_id: 'one' }, acts: { cover } };
+  for (const kind of ['dossier', 'cover', 'message']) {
+    const f = renderedPins(t, [source('one', { kind, agent_writer: 'guide' })], () => ({ items: [item] }));
+    const { pins } = f, done = [];
+    let choices;
+    pins.openMenu = ({ items }) => { choices = items; };
+    pins.markDone = (target, opener) => done.push([target.id, opener]);
+    await pins.start();
+    const [row] = pins.rows.values();
+    const offer = () => choices.find(choice => choice.key === 'mark-done');
+    pins.menu(row, row.button);
+    assert.equal(offer(), undefined);
+    await row.button.onclick();
+    configureCoverRefresh(() => ({ bootstrap: pins.bootstrap }));
+    t.after(() => configureCoverRefresh(null));
+    const opener = row.head.querySelector('.topic-pin-menu');
+    pins.menu(row, opener);
+    if (kind === 'message') {
+      assert.equal(offer(), undefined);
+      continue;
+    }
+    const choice = offer();
+    assert.ok(choice, kind);
+    assert.deepEqual([choice.label, choice.keys, choice.glyph], ['Mark done', '⇧⌘→', 'seat-done']);
+    assert.deepEqual(choices.map(x => x.label).slice(-4), [
+      kind === 'cover' ? 'Ask for update' : 'Open in topic', 'Mark done', 'Copy link', 'Unpin']);
+    choice.act();
+    assert.deepEqual(done, [['one', opener]]);
+    assert.ok(row.open);
+    assert.ok(!f.calls.some(call => call[0] === 'write'));
+    row.pin = { ...row.pin, moved: true, destination: { id: 'elsewhere' } };
+    choice.act();
+    assert.equal(done.length, 1, 'a menu opened before a move cannot act on the old target');
+    pins.menu(row, opener);
+    assert.equal(offer(), undefined);
+  }
 });

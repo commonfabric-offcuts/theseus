@@ -59,7 +59,7 @@ export function cardPaletteParts(items, { reader = false } = {}) {
       pick(['Snooze', 'Quote selection', 'Withdraw question']),
     ] : [
       groupRows(pick(['open-reader']), [open]),
-      pick(['keep-dossier']),
+      pick(['keep-dossier', 'mark-done']),
       groupRows(pick(['File to wiki…', ...(opening ? pin.choices.keys() : ['pin-message']), ...quote.choices.keys(), 'split']),
         opening ? [pin, quote] : [quote]),
       pick(['Snooze', 'Show full message', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
