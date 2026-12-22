@@ -121,7 +121,8 @@ try {
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
       document.dispatchEvent(new Event('visibilitychange'));
     });
-    await page.locator('.person-account summary').click();
+    await page.locator('.person-account.rail-tile').tap();
+    await page.locator('#settings-dialog [data-section="You"]').tap();
     await page.evaluate(() => Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true }));
     const signOutRequests = requests.filter(url => url.endsWith('/api/auth/sign-out')).length;
     await page.locator('#person-sign-out').click();
