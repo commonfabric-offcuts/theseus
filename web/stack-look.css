@@ -131,16 +131,18 @@
 #messages.only-new>.reply-stack>.stack-tools{display:flex}
 .only-new .stack-toggle{display:none}
 
-/* A focused dossier handle draws the whole outline. An explicitly selected
-   message draws its own outline once it takes the focus. */
-.reply-stack[data-head-open=false]:not(.only-new *):has(.stack-head-card.lit),
-#messages .reply-stack[data-open-dossier-focus]:not(.only-new *),
-#messages:not(:has(.lit)) .reply-stack:not(.only-new *):has(:is(.stack-toggle,.stack-head,.stack-rename-input,.stack-frame-head .stack-name):focus){
-  box-shadow:0 0 0 2px var(--stack-ring-gap),0 0 0 4px var(--stack-ring),var(--stack-lift);
-  --stack-tab-shadow:0 0 0 2px var(--stack-ring-gap),0 0 0 4px var(--stack-ring);
-  --stack-tab-fillet:radial-gradient(circle at 100% 0,transparent calc(var(--stack-r-tab) - 4.5px),
-    var(--stack-ring) calc(var(--stack-r-tab) - 4px),var(--stack-ring) calc(var(--stack-r-tab) - 2.5px),
-    var(--stack-ring-gap) calc(var(--stack-r-tab) - 2px),var(--stack-ring-gap) calc(var(--stack-r-tab) - .5px),var(--stack-folder) var(--stack-r-tab))}
+/* Selection survives a click, but only the keys draw the folder ring.
+   The rail and compact head can own it without a focused tab. After an
+   archive the explicit input source takes precedence over :focus-visible. */
+#messages:not([data-dossier-pointer],.only-new) .reply-stack[data-head-open=false]:has(.stack-head-card.lit:focus-visible),
+#messages:not([data-dossier-pointer],.only-new) .reply-stack[data-open-dossier-focus],
+#messages:not([data-dossier-pointer],.only-new,:has(.lit)) .reply-stack:has(
+  :is(.stack-toggle,.stack-head,.stack-rename-input,.stack-frame-head .stack-name):is(:focus-visible:not([data-dossier-focus=pointer]),[data-dossier-focus=keyboard]:focus)){
+  --stack-tab-shadow:0 0 0 1px var(--stack-ring-gap),0 0 0 2px var(--line);
+  box-shadow:var(--stack-tab-shadow),var(--stack-lift);
+  --stack-tab-fillet:radial-gradient(circle at 100% 0,transparent calc(var(--stack-r-tab) - 2.5px),
+    var(--line) calc(var(--stack-r-tab) - 2px),var(--line) calc(var(--stack-r-tab) - 1.5px),
+    var(--stack-ring-gap) calc(var(--stack-r-tab) - 1px),var(--stack-ring-gap) calc(var(--stack-r-tab) - .5px),var(--stack-folder) var(--stack-r-tab))}
 
 /* The head's card: no box of its own while it shows only its row; shown whole, it is the first sheet. */
 .reply-stack:not(.only-new *) .stack-head-card{position:static}
@@ -1537,10 +1539,10 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; min-width:0; inline-size:100%;
 }
 /* Reserve the Close target beside the last controls. Choice labels keep the full measuring width. */
-.ask-choice-lines > :is(.ask-choice-other, .cover-answers) {
+.ask-choice-lines > .ask-choice-other:nth-last-child(1 of .ask-choice-chip),
+.ask-choice-lines > .cover-answers {
   margin-inline-end:var(--ask-close-space);
 }
-.ask-choice-lines:has(> .ask-review-trigger) > .ask-choice-other{margin-inline-end:0}
 .ask-choice-lines > .ask-review-trigger{margin-inline-end:var(--ask-close-space)}
 .ask-choice-lines:has(> .ask-choice-chip[data-wrapped]:nth-last-child(1 of .ask-choice-chip)) {
   padding-block-end:var(--ask-close-space);
@@ -1907,7 +1909,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-reader-wait .cover-payload-acceptance{flex-wrap:wrap;gap:.35rem}
 /* Reserve the stale button’s edge without inserting a gap after Other. */
 .cover-reader-wait .ask-choice-lines{--ask-close-space:34px;padding-inline-end:var(--ask-close-space)}
-.cover-reader-wait .ask-choice-lines > .ask-choice-other{margin-inline-end:0}
+.cover-reader-wait .ask-choice-lines > :is(.ask-choice-other,.ask-review-trigger){margin-inline-end:0}
 .cover-reader-wait .ask-choice-lines:has(> .ask-choice-chip[data-wrapped]){padding-block-end:0}
 .cover-reader-wait .ask-choice-other{border-color:transparent;border-style:solid;text-decoration:underline}
 .cover-choice-destination{
@@ -1929,6 +1931,12 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-reader-wait :is(button.ask-choice-chip:has(.ask-choice-suffix:not(:empty)),.cover-accept,[data-answer=yes]):not(:disabled):hover{
   background:color-mix(in srgb,var(--cover-wait-tag) 89%,var(--cover-wait-tag-hover-mix,var(--cover-wait-tag-ink)))
 }
+.cover-reader-waits .cover-wait-snoozed{
+  border-inline-start-color:var(--line);background:var(--soft);color:var(--muted)
+}
+.cover-line.cover-wait-snoozed{color:var(--muted)}
+.cover-wait-snoozed>.topic-state>.glyph{margin-inline-end:.25rem;vertical-align:-.15em}
+.cover-wait-snoozed .ask-snooze-line{margin-block:0}
 .cover-reader-waits .cover-wait-receipt{
   border-inline-start-color:var(--accent);background:color-mix(in srgb,var(--accent) 4%,transparent);
   color:var(--muted);padding-block:.32rem
@@ -3567,7 +3575,6 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 
 /* Snooze uses the same Ask actions, menu surface and For you typography. */
 .ask-choice-chip.ask-snooze { display:inline-flex; align-items:center; gap:.3rem; white-space:nowrap; }
-.ask-choice-lines:has(.ask-snooze) > .ask-choice-other:not(.ask-snooze) { margin-inline-end:0; }
 .ask-snooze-line, .wh-wake { color:var(--muted); font-size:.8rem; line-height:1.4; }
 .ask-snooze-line { display:flex; gap:.4rem; align-items:center; margin-block:.4rem; overflow-wrap:anywhere; }
 .wh-wake:not(:empty)::before { content:' · '; }

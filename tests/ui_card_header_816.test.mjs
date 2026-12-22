@@ -43,8 +43,9 @@ test('816 card menu keeps Close at both widths when offered, with Ask for update
   for (const [parts, close] of [[wide, choices[0]], [folded, narrow[0]]]) {
     const items = rows(parts);
     assert.deepEqual(items.map(x => x.key),
-      ['open-reader','keep-dossier','File to wiki…','Start a new dossier','Start a topic from this']);
+      ['open-reader','keep-dossier','mark-done','File to wiki…','Start a new dossier','Start a topic from this']);
     assert.equal(items[1], close);
+    assert.equal(items[2], choices.find(choice => choice.key === 'mark-done'));
   }
   assert.ok(!rows(cardPaletteParts(choices.slice(1))).some(x => x.key === 'keep-dossier'));
   assert.ok(!rows(cardPaletteParts(choices, { reader: true })).some(x => x.key === 'keep-dossier'));

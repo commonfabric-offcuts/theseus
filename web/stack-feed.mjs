@@ -2464,6 +2464,17 @@ export class StackFeed {
     }
   }
 
+  // A pin or floating card can show a dossier outside the loaded feed.
+  // Its own snapshot carries the root and revision for the usual aside and Undo.
+  markPanelDone(item, focusNode, dossierTitle) {
+    const root = item?.stack_position?.root_id;
+    if (!root) return false;
+    const stack = this.stackFor(item.id) ?? this.stackFor(root);
+    if (stack && stack.dossier !== root) return false;
+    return this.markDone(stack ?? { id: root, dossier: root, head: item, replies: [] },
+      { focus: false, focusId: item.id, focusNode, dossierTitle });
+  }
+
   markDone(stack, { focusId = stack?.id, focusNode = null, ...options } = {}) {
     const position = stack && this.rootOf(stack)?.position;
     if (this.gone || !position || position.trashed || (position.below && position.aside_done) ||

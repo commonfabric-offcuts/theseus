@@ -327,9 +327,10 @@ that question. **More** reads the individual message to show the explanation,
 links, attachments and a link to its dossier. **Less** closes the details.
 A summary refresh uses the viewer’s named waiting messages and keeps open
 details for unchanged questions without reading their full text again.
-Moving lists dossiers with unread news first, each with a dot, then other
-Working dossiers. Each group keeps Dossiers order. Show all reveals any
-titles beyond the first six. In Feed, a live refresh of an expanded list
+Moving lists unread dossiers first. A gold folder and bold title mark each
+unread dossier. Other Working dossiers follow with muted folders. Each
+group keeps Dossiers order. Show all reveals titles beyond the first six.
+In Feed, a live refresh of an expanded list
 keeps up to 40 current titles open. If more remain, **+ N more** opens
 the complete list again. Only an explicit expansion loads continuation
 pages for Moving. The footer opens Dossiers and counts
