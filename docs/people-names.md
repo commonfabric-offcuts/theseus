@@ -31,6 +31,42 @@ leaves the count unless the reader is a named recipient outside the outcome.
 Personal marks do not create deliveries. Refresh separately when refreshing
 outcome counts. The initial `workspaces` read does no People work.
 
+## Person and shared reads
+
+Read `person` with `{person_id, part, cursor?}`. The parts are
+`waiting_on_me`, `waiting_on_them`, `activity` and `tells`. The response
+includes `instance_id`, `person_id`, `part`, `items` and `next_cursor`.
+Pages show up to 50 newest rows first. Pass the returned cursor back
+unchanged until it is null. Activity and Tells scan up to 500 messages by
+author per page, including rows the reader cannot see. An empty filtered
+page can still carry a cursor to older rows.
+
+Each row includes `seq`, `message_id`, `author_id`, `dossier_id`,
+`dossier_title`, `topic_id`, `topic_title`, `workspace_id`,
+`workspace_title`, `sent_ms`, a short `excerpt`, `read`, `is_dm`,
+`go_ahead`, and an `audience` of `reader`, `everyone` or `others`.
+`addressees` lists visible `{id, name}` pairs. Activity excludes the
+private topic. Tells shows their named Tells to the reader, including the
+private topic. Waiting rows include the existing `question` projection and
+the response has the current visible Ask `total`. A sender still sees
+outstanding Asks the other person snoozed, with the other person's timer
+omitted.
+
+Read `person_shared` with `{person_id}`. It returns `instance_id`, `person_id`,
+`topics`, `outcomes`, `wikis`, `dossiers` and the count of each in
+`totals` before the display caps. Topics are drawn from up to 2,000 recent
+messages by that person and require visible writing from both people.
+Each topic includes `id`, `title`, `workspace_id`, `workspace_title`,
+`unread`, `addressed`, `needs_you`, `wait_counts` and its original
+creator as `keeper` (`{id, name}` or null). Outcomes include `id` and
+`title`. Current wikis include `id`, `name`, `topic_id` and
+`workspace_id`. Recent dossiers where both wrote are drawn from their
+latest 500 messages each. Each dossier includes `id`, `title`, `topic_id`,
+`topic_title`, `workspace_id`, `workspace_title` and `sent_ms` for their
+latest visible contribution. Shared places exclude the reserved People
+outcome. Each list is capped at 50 and the response stays within the summary
+byte limit.
+
 ## People in outcomes and topics
 
 The outcome Team and topic Participants panels display each actor's registered
