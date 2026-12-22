@@ -89,7 +89,7 @@ class DossierAncestryParity(unittest.TestCase):
 
 
 def placement_counts(counts):
-    return {name: counts[name] for name in ("open", "archived", "open_dossiers") if name in counts}
+    return {name: counts[name] for name in ("open", "archived", "done", "open_dossiers") if name in counts}
 
 
 class TopicDossiersCase(StackCase):
@@ -209,7 +209,7 @@ class TopicDossiersCase(StackCase):
         first, middle, newest = [self.post("Dossier %d" % n) for n in range(3)]
         replies = [self.post("Reply %d" % n, actor="owner", reply_to=newest) for n in range(32)]
         page = self.page()
-        self.assertEqual(placement_counts(page["counts"]), {"open": 4, "archived": 0})
+        self.assertEqual(placement_counts(page["counts"]), {"open": 4, "archived": 0, "done": 0})
         self.assertEqual([row["root_id"] for row in page["dossiers"]], [newest, middle])
         self.assertCountEqual([row["id"] for row in page["items"]], [newest, middle] + replies[-2:])
         self.assertEqual(page["newest_seq"], page["items"][-1]["seq"])
@@ -482,18 +482,18 @@ class TopicDossiersCase(StackCase):
         self.committed(self.join(joined, destination))
         self.committed(self.command("stack.trash", {"trashed": True}, target={"message_id": trashed},
                                     expected={"trash_revision": 0}, actor="owner"))
-        self.assertEqual(placement_counts(self.page()["counts"]), {"open": 2, "archived": 1})
+        self.assertEqual(placement_counts(self.page()["counts"]), {"open": 2, "archived": 1, "done": 0})
         self.assertEqual(self.counts(), self.page()["counts"])
         self.assertEqual([row["root_id"] for row in self.page()["dossiers"]], [destination, opening])
         self.post("A reply by this reader leaves it in Archive", actor="owner", reply_to=old)
-        self.assertEqual(placement_counts(self.counts()), {"open": 2, "archived": 1})
+        self.assertEqual(placement_counts(self.counts()), {"open": 2, "archived": 1, "done": 0})
         self.post("A reply for the reader brings it back", reply_to=old, addressees=["owner"], intent="tell")
-        self.assertEqual(placement_counts(self.counts()), {"open": 3, "archived": 0})
+        self.assertEqual(placement_counts(self.counts()), {"open": 3, "archived": 0, "done": 0})
 
     def test_counts_and_pages_respect_access_and_bad_cursors(self):
         for name in ("topic_dossiers", "topic_dossier_counts"):
             self.assertIn("error", self.store.view("outsider", name, {"topic_id": "t1"}))
-        self.assertEqual(placement_counts(self.page()["counts"]), {"open": 1, "archived": 0})
+        self.assertEqual(placement_counts(self.page()["counts"]), {"open": 1, "archived": 0, "done": 0})
         self.assertIsNone(self.page()["next_cursor"])
         self.assertIn("error", self.store.view("owner", "topic_dossiers", {"topic_id": "t1", "cursor": [True, 1, 2]}))
 
@@ -527,7 +527,7 @@ class TopicDossiersCase(StackCase):
         args["window"]["root_ids"].append(roots[5])
         self.archive(roots[1])
         counts = self.store.view("owner", "topic_dossier_counts", args)
-        self.assertEqual(placement_counts(counts["counts"]), {"open": 6, "archived": 1})
+        self.assertEqual(placement_counts(counts["counts"]), {"open": 6, "archived": 1, "done": 0})
         self.assertEqual([(row["after"], row["count"]) for row in counts["gaps"]], [(roots[4], 1), (roots[2], 2)])
 
     def test_open_list_pages_canonical_metadata_beyond_the_feed(self):
