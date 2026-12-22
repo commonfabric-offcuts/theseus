@@ -976,7 +976,14 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 .dossier-tag-chip[aria-pressed=true]::before{visibility:visible}
 .message-menu-list.dossier-tag-picker button[aria-pressed=mixed]{border-style:dashed}
 .dossier-tag-chip[aria-pressed=mixed]::before{content:'–';visibility:visible}
-.message-menu-list .menu-heading{padding:.36rem .85rem .48rem;border-bottom:1px solid var(--line);color:var(--muted);font-size:.78rem}
+/* Only the actions set the popup width. Keep the full heading available on hover. */
+.message-menu-list>.menu-heading{
+  /* Bottom padding reveals part of line three. Put the gap outside the clip. */
+  padding:.36rem .85rem 0;border-bottom:.48rem solid transparent;box-shadow:0 1px var(--line);margin-bottom:1px;
+  color:var(--muted);font-size:.78rem;
+  contain:inline-size;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+  overflow:hidden;overflow-wrap:anywhere;white-space:normal;
+}
 .message-menu-list[aria-label="Topic actions"]>.menu-heading{font-variant-caps:all-small-caps}
 .message-menu-list.dossier-tag-picker button.tag-match{border-color:#ded6d9}
 .dossier-tag-picker :is(input,button):focus-visible{outline:2px solid #e1cde4;outline-offset:2px}

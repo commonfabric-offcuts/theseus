@@ -1314,7 +1314,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   if (!items.length) return null;
   const root = element(doc, 'div', { className: 'message-menu-list' });
   root.setAttribute('role', 'menu'); root.setAttribute('aria-label', label);
-  if (heading) root.append(element(doc, 'div', { className: 'menu-heading', textContent: heading }));
+  if (heading) root.append(element(doc, 'div', { className: 'menu-heading', textContent: heading, title: heading }));
   let blockedPress = null;
   let pressedInMenu = !railSelection && !requirePress;
   if (!pressedInMenu) root.addEventListener('pointerdown', () => { pressedInMenu = true; }, true);

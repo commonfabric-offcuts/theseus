@@ -49,7 +49,7 @@ test('the shared cover puts the payload after the open authored fields and keeps
   assert.equal(coverSummary(cover, miniDocument()), 'How do we ship?');
   assert.deepEqual(find(view, 'cover-section-label').map(node => node.text), ['Why', 'What', 'Log']);
   assert.equal(find(view, 'cover-section-peek').length, 0);
-  assert.deepEqual(find(view, 'cover-structured-section').map(node => node.tagName), ['DIV', 'DIV', 'DIV']);
+  assert.deepEqual(find(view, 'cover-structured-section').map(node => node.tagName), ['DETAILS', 'DETAILS', 'DETAILS']);
   assert.match(body.text, /For readers/);
   assert.equal(find(view, 'cover-state-pill')[0].text, 'Ready');
   assert.equal(find(view, 'md-table').length, 1);
