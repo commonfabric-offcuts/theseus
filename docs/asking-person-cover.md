@@ -152,8 +152,12 @@ question open. A go-ahead or a record-owned decision keeps its settlement path.
 On a dossier cover, choosing an option sends the words and files in that
 cover’s Ask field with the answer. The field says “Your note goes with the
 option you pick.” The Ask button and ⌘↵ still send a separate question to the
-keeper. Reply… and Other… move the writing into the reply to the selected Ask.
-An occupied reply composer keeps its own draft, and the cover keeps the note.
+keeper. If the keeper becomes unavailable, the reader can still edit the
+note and remove files before answering. Reply… and Other… move the writing
+into the reply to the selected Ask. If an older question links to a newer
+message and only Reply… is available, the composer opens on that message
+without quoting the old question. An occupied reply composer keeps its own
+draft, and the cover keeps the note.
 
 `message.choose` and `message.answer` accept optional `args.note` and
 `args.attachments`. Supplying either requires words after trimming or at

@@ -111,7 +111,7 @@ export function drawCoverAsk(doc, row) {
   row.append(fieldBox, ask, extras.panel, extras.chips, composer, recoveryBox, status, reply);
   row.onclick = event => event.stopPropagation();
   row.onkeydown = event => event.stopPropagation();
-  return { row, fieldBox, field, mirror, hintName, ask, composer, recoveryBox, recovery, status, reply, ...extras };
+  return { row, fieldBox, field, mirror, placeholder: hint, hintName, ask, composer, recoveryBox, recovery, status, reply, ...extras };
 }
 
 // The cover owns its own draft and uploaded selections until the normal
@@ -363,11 +363,13 @@ export class CoverAsks {
       currentImages(entry.editor ?? {}).some(file => ['capturing', 'memory-only'].includes(file.bytes_state)));
   }
 
-  target(entry, controls) {
+  target(entry, controls, direct = false) {
     const target = entry.writing ?? controls.target;
     const { keeper, quote } = target;
-    if (keeper && quote && keeper !== this.actor && this.eligible(keeper, entry.topicId)) return target;
-    return null;
+    if (!keeper || !quote) return null;
+    // A note answers the selected Ask. Only a separate Ask addresses the keeper.
+    if (!direct && (controls.options || controls.editedReply)) return target;
+    return keeper !== this.actor && this.eligible(keeper, entry.topicId) ? target : null;
   }
 
   paintRecipients(topicId) {
@@ -382,8 +384,9 @@ export class CoverAsks {
     const uploading = blocked && entry.uploads?.selectionWork();
     for (const controls of entry.controls) {
       const { fieldBox, field, mirror, hintName, ask, composer, status, reply } = controls;
-      const keeper = this.target(entry, controls)?.keeper;
+      const keeper = this.target(entry, controls, true)?.keeper;
       const hasTarget = Boolean(keeper);
+      const showField = hasTarget || Boolean(this.target(entry, controls));
       const mayReply = this.available(entry.topicId);
       const name = keeper ? this.nameOf(keeper) : '';
       // Participant reads also arrive after unrelated acts. Avoid rewriting
@@ -394,14 +397,17 @@ export class CoverAsks {
       if (recipientsOnly && previous && previous.keeper === keeper &&
           previous.name === name && previous.mayReply === mayReply) continue;
       controls.recipient = { keeper, name, mayReply };
-      const available = entry.ready && mayReply && hasTarget;
-      fieldBox.hidden = ask.hidden = !hasTarget;
-      reply.hidden = hasTarget || !mayReply;
-      const prompt = name ? `Ask ${name} about this…` : 'Ask about this…';
+      const available = entry.ready && mayReply && showField;
+      fieldBox.hidden = !showField;
+      ask.hidden = !hasTarget;
+      reply.hidden = showField || !mayReply;
+      const prompt = name ? `Ask ${name} about this…` : hasTarget ? 'Ask about this…' : 'Add a note…';
       if (field.placeholder !== prompt) {
         field.placeholder = prompt;
         field.setAttribute('aria-label', prompt);
         hintName.textContent = name;
+        if (hasTarget) controls.placeholder.replaceChildren('Ask ', hintName, ' about this…');
+        else controls.placeholder.textContent = prompt;
       }
       if (field.value !== text) field.value = text;
       mirror.textContent = text + '\u200b';
@@ -410,7 +416,7 @@ export class CoverAsks {
       reply.disabled = busy;
       field.readOnly = busy;
       controls.historyField?.sync();
-      ask.disabled = !available || busy || !typed || Boolean(blocked && !uploading);
+      ask.disabled = !hasTarget || !available || busy || !typed || Boolean(blocked && !uploading);
       composer.disabled = !available || busy || Boolean(blocked);
       composer.hidden = !hasTarget || !typed;
       const cue = controls.options && typed ? 'Your note goes with the option you pick.' : '';
@@ -534,6 +540,7 @@ export class CoverAsks {
   async submit(entry, opener, direct, { send, choice, openChoice } = {}) {
     if (!this.canWrite(entry) || !this.hasWriting(entry)) return;
     const { editor, writing } = entry;
+    if (direct && !send && (writing.keeper === this.actor || !this.eligible(writing.keeper, entry.topicId))) return;
     const imageWork = (direct || choice) && entry.uploads?.selectionWork();
     if (!imageWork && attachmentBlock(entry)) return;
     entry.busy = true;

@@ -261,7 +261,14 @@ export class AskChoices {
       if (this.current() && !this.removed(reply)) return complete(receipt);
     } : null;
     const exact = exactOperation(receipt, request) && receipt.kind === request.kind;
+    const recorded = exact && receipt.recorded === true;
+    const refused = exact && ['rejected', 'retryable'].includes(receipt.status);
+    const missed = refused ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
     if (this.state(row) !== pending) {
+      // An edit can replace the row before the command returns. The original
+      // writing still owns its refusal, guarded against newer drafts.
+      if (refused && note) note.refused(uncertain && !recorded ? ANSWER_UNCONFIRMED :
+        answerRefusal(receipt.error, missed?.kind, note).words);
       // A fresh read can paint this same answer before its command returns.
       if (pending.confirmedReply && pending.confirmedReply === reply) {
         finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
@@ -280,9 +287,6 @@ export class AskChoices {
       }
       return;
     }
-    const recorded = exact && receipt.recorded === true;
-    const refused = exact && ['rejected', 'retryable'].includes(receipt.status);
-    const missed = refused ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
     const confirmedReply = pending.confirmedReply;
     if (!reply && confirmedReply && !this.removed(confirmedReply)) {
       // A current read has already confirmed this choice. Its saved state

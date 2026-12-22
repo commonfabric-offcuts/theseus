@@ -1,4 +1,4 @@
-// Run from the checkout being served. Pass OUT chromium|webkit paper|black [--before] [width].
+// Run from the checkout being served. Pass OUT chromium|webkit paper|black [--before] [--edited] [width].
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
-const [out, engine, look, onlyWidth] = process.argv.slice(2).filter(arg => arg !== '--before');
+const [out, engine, look, onlyWidth] = process.argv.slice(2).filter(arg => !arg.startsWith('--'));
+const edited = process.argv.includes('--edited');
 const before = process.argv.includes('--before');
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['dossier-cover.mjs', 'ask-choice-controls.mjs', 'cover-ask.mjs',
@@ -27,6 +28,7 @@ async function seed(control, actor, agent) {
   const asks = [];
   for (const [kind, text] of [['reply', 'Which ferry works?'], ['go', 'May I share the map?'],
     ['close', 'Which area is complete?'], ['choice', 'Which trail should we mark first?']]) {
+    if (edited && kind !== 'reply') continue;
     const { message_id: root } = await post(actor, 'Plan the ' + kind + ' survey', { divergence_reason: 'A separate trip.' });
     const reply = { reply_to: root, reply_without_quote: 'For the full survey.' };
     const { message_id: first } = await post(agent, 'Both routes are clear.', { ...reply, join: true });
@@ -39,6 +41,18 @@ async function seed(control, actor, agent) {
       ...reply, intent: 'ask', go_ahead: kind === 'go', addressees: [actor], ask_wait: { root_id: root, cover_revision,
         questions: [{ actor_id: actor, text, options, ...(kind === 'close' && {closes:0}), default: options[0] ?? null, reason: options.length ? null : 'Please confirm.' }] },
     } });
+    if (edited) {
+      const source = await control({ method: 'agent_view', actor, name: 'source',
+        args: { source_ref: { kind: 'message', id: ask } } });
+      assert.ok(source.body.endsWith(text));
+      await commit({ method: 'agent_edit', sender: agent, message_id: ask, legacy_ask_revision: true,
+        body: source.body.slice(0, -text.length) + 'The ferry is cancelled. Which bus works?' });
+      const view = await control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id: root } });
+      const wait = view.cover.waiting.find(row => row.ask_id === ask);
+      assert.equal(wait.can_reply_after_edit, true);
+      assert.equal(wait.can_choose, false);
+      assert.equal(wait.revision, 1);
+    }
     asks.unshift({ root, ask, kind });
   }
   await commit({ method: 'agent_pulse', sender: agent, topic_id, args: {
@@ -119,7 +133,7 @@ async function scene(width) {
       await shot(kind+'-empty');
       await field.fill(words);
       await saved(root, words);
-      if (!before) {
+      if (!before && !edited) {
         await status.filter({hasText:cue}).waitFor();
         const ink = el => getComputedStyle(el).color;
         assert.equal(await status.evaluate(ink), await cover.locator('.cover-ask-composer').evaluate(ink));
@@ -143,7 +157,7 @@ async function scene(width) {
         });
         await chooser.setFiles({name:'map.png',mimeType:'image/png',buffer:Buffer.from(buffer,'base64')});
         await cover.locator('.cover-ask-chips .image-open[aria-label*="Ready"]').waitFor();
-        if (!before) await status.filter({hasText:cue}).waitFor();
+        if (!before && !edited) await status.filter({hasText:cue}).waitFor();
         assert.deepEqual(await geometry(), empty);
         await shot(kind+'-image');
       }
@@ -161,10 +175,11 @@ async function scene(width) {
           const composer = page.locator('#reader[open] #writing-body');
           await composer.waitFor();
           step.draft = await composer.inputValue();
-          assert.equal(step.draft, '> Which ferry works?\n\n'+words);
+          assert.equal(step.draft, edited ? words : '> Which ferry works?\n\n'+words);
           const draft = await control({method:'agent_view',actor,name:'editor_state',
             args:{source_ref:{kind:'message',id:ask},topic_id}});
           assert.equal(draft.draft.body, step.draft);
+          if (edited) assert.deepEqual(draft.draft.quotes, []);
           assert.equal(draft.draft.attachments.length, 1);
           assert.deepEqual(draft.draft.addressees, [agent]);
           assert.equal(draft.draft.intent ?? null, null);

@@ -66,7 +66,7 @@ function fixture() {
       ? { answer: 'yes', answer_revision: 1, reply_id: 'sent' }
       : { choice: { option: 'North', ordinal: 0, reply_id: 'sent' } }) },
   });
-  return { mount, press, receipt, choice, requests, reads, moved, api, covers };
+  return { mount, press, receipt, choice, choices, requests, reads, moved, api, covers, doc };
 }
 const turn = () => new Promise(setImmediate);
 for (const go of [false, true]) {
@@ -275,3 +275,82 @@ test('1617 cover reports why the writing was refused and keeps the words for edi
     assert.equal((await a.draft()).body, 'Keep these words');
   }
 });
+
+for (const recover of [false, true]) {
+  test('1617 a note stays visible and editable without the keeper after ' + (recover ? 'recovery' : 'refresh'), async () => {
+    const f = fixture(), a = await f.mount('root');
+    const { controls, entry } = a;
+    await a.write('Read this before sending');
+    f.covers.eligible = () => false;
+    if (recover) {
+      entry.ready = false;
+      entry.writing = null;
+      f.covers.recover(entry);
+      await entry.loading;
+    } else f.covers.paintRecipients('topic');
+    assert.equal(controls.fieldBox.hidden, false);
+    assert.equal(controls.field.value, 'Read this before sending');
+    assert.equal(controls.field.disabled, false);
+    assert.equal(controls.field.readOnly, false);
+    assert.equal(controls.ask.hidden, true);
+    assert.equal(controls.ask.disabled, true);
+    assert.equal(controls.field.placeholder, 'Add a note…');
+    assert.equal(controls.writingInput.admits(), true);
+    await a.write('Send only this');
+    await controls.field.onkeydown({ key: 'Enter', metaKey: true, stopPropagation() {} });
+    await turn();
+    assert.equal(f.moved.length, 0);
+    assert.equal((await a.draft()).body, 'Send only this');
+    const pending = f.press(controls, recover);
+    await turn();
+    const first = f.requests[0];
+    assert.equal(first.request.args.note, 'Send only this');
+    first.resolve(f.receipt(first, recover));
+    await pending;
+    assert.equal(controls.field.value, '');
+    f.covers.eligible = () => true;
+    f.covers.paintRecipients('topic');
+    assert.equal(controls.ask.hidden, false);
+    assert.equal(controls.field.placeholder, 'Ask agent about this…');
+  });
+}
+
+test('1617 attachment removal stays active on an edited reply after the keeper leaves', async () => {
+  const f = fixture(), a = await f.mount('root');
+  await a.write('A new plan');
+  const { controls } = a;
+  controls.options = false;
+  controls.editedReply = true;
+  controls.attachmentsMounted = true;
+  controls.field.ownerDocument = f.doc;
+  controls.closePanel = () => {};
+  controls.mention = { close() {}, refresh() {} };
+  let removable;
+  f.covers.paintAttachments = (_entry, _controls, active) => { removable = active; };
+  f.covers.eligible = () => false;
+  f.covers.paintRecipients('topic');
+  assert.equal(removable, true);
+  assert.equal(controls.plus.hidden, false);
+  assert.equal(controls.fieldBox.hidden, false);
+  assert.equal(controls.status.textContent, '');
+  await controls.replyToChoice(controls.field, { ...f.choice, can_reply_after_edit: true, can_choose: false }, assert.fail);
+  assert.equal(f.moved[0].body, 'A new plan');
+});
+
+for (const edited of [false, true]) {
+  test('1617 an exact refusal after a refresh reaches the note with edited reply ' + edited, async () => {
+    const f = fixture(), a = await f.mount('root');
+    await a.write('Keep this');
+    const pending = f.press(a.controls, false);
+    await turn();
+    const first = f.requests[0];
+    f.choices.learn({ ...f.choice, revision: 2, can_choose: !edited, can_reply_after_edit: edited });
+    assert.equal(f.choices.state(f.choice), undefined);
+    first.resolve({ ...f.receipt(first, false), status: 'rejected', result: null,
+      error: { code: 'QUESTION_CHANGED', message: 'Read the edited request.' } });
+    await pending;
+    assert.match(a.controls.status.textContent, /question changed/i);
+    assert.equal(a.controls.field.readOnly, false);
+    assert.equal((await a.draft()).body, 'Keep this');
+  });
+}

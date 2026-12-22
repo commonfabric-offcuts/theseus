@@ -7160,14 +7160,18 @@ async function transferCoverAsk({ id: rootId, topicId, body, quote, keeper, atta
   // Leave a choice reply on the Reader’s normal Tell / Ask back default.
   const intent = whisper || choice ? null : 'ask';
   if (choice) {
-    if (revisionOf(p.source) !== choice.revision || choice.actor_id !== bootstrap.actor || !recipients.length)
+    // Older linked waits can offer only a written reply to a newer message.
+    // Open that message without inserting or attributing the old question.
+    const revision = revisionOf(p.source);
+    const edited = choice.can_reply_after_edit === true && choice.can_choose === false && revision > choice.revision;
+    if ((!edited && revision !== choice.revision) || choice.actor_id !== bootstrap.actor || !recipients.length)
       throw Error('The Ask changed. Check it again before replying.');
-    quote = { source: { ...p.source.source_ref, revision: choice.revision }, excerpt: choice.text };
+    quote = edited ? null : { source: { ...p.source.source_ref, revision }, excerpt: choice.text };
   }
   // As in the Reader, question wording can differ from the source message.
-  const quotes = choice && !p.source.body?.includes(choice.text) ? [] : [quote];
-  const block = quote.excerpt.split('\n').map(line => '> ' + line).join('\n');
-  const quoted = `${block}\n\n${body}`;
+  const quotes = !quote || (choice && !p.source.body?.includes(choice.text)) ? [] : [quote];
+  const block = quote?.excerpt.split('\n').map(line => '> ' + line).join('\n');
+  const quoted = quote ? `${block}\n\n${body}` : body;
   const writing = { ...noWriting(), body: quoted, quotes, addressees: recipients, attachments, intent, whisper: choice ? null : whisper,
     caret: { start: quoted.length, end: quoted.length, direction: 'none' } };
   const draft = editor.draft;
