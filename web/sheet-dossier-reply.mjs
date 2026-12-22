@@ -384,12 +384,10 @@ export class SheetDossierReply {
     try {
       const refusal = pasteImageError(choice.editor, 'reply', !this.current() || this.plus.disabled);
       if (refusal) throw Error(refusal);
-      if (files.some(file => !file)) throw Error('Could not read the pasted image. Try Add image to choose the file.');
       choice.imageNotice = '';
       const uploads = choice.registry.sessionFor(choice.editor).uploads;
       const results = await Promise.allSettled(files.map(async file => {
-        const named = namedPastedImage(file);
-        await uploads.choose(uploads.reserve(choice.presentation), named);
+        await uploads.choose(uploads.reserve(choice.presentation), file && namedPastedImage(file), { pasted: true });
       }));
       const failure = results.find(result => result.status === 'rejected');
       if (failure) this.imageError(choice, failure.reason);

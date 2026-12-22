@@ -816,9 +816,11 @@ def dossier_unread_rows(db, actor, topic_id, *, roots=None):
             {"actor": actor, "topic": topic_id})
 
 
-def dossier_unread_by_author(db, actor, topic_id):
+def dossier_unread_by_author(db, actor, topic_id, *, eligible=None):
     counts = {}
-    for row in dossier_unread_rows(db, actor, topic_id):
+    if eligible is None:
+        eligible = dossier_unread_rows(db, actor, topic_id)
+    for row in eligible:
         author = row["author_id"]
         counts[author] = counts.get(author, 0) + 1
     return counts

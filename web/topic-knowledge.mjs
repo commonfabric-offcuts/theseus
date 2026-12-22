@@ -115,11 +115,12 @@ class KnowledgeSearch {
 }
 
 export class TopicKnowledge {
-  constructor({ host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion, beginWikiChoice, rememberWiki, outcome }) {
+  constructor({ host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion, discussResource, beginWikiChoice, rememberWiki, outcome }) {
     Object.assign(this, { host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, wikiWriting, beginWikiChoice, rememberWiki });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
     this.discussion = discussion;
+    this.discussResource = discussResource;
     this.outcome = Boolean(outcome);
     this.groups = new Map();
     this.cursors = new Set();

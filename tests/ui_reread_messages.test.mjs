@@ -83,8 +83,8 @@ test('the page has no header bar and no Refresh button; the logo block tops the 
   const rail = html.match(/<nav\b[^>]*\bclass="rail"[^>]*>\s*([\s\S]*?)<\/nav>/)[1];
   assert.match(rail, /^<div class="brand">\s*<a class="wordmark" href="\/" aria-label="Theseus Outcomes">Theseus<span class="presence-dot" aria-hidden="true"><\/span><\/a>\s*<button id="rail-close" type="button" aria-label="Close">✕<\/button>\s*<\/div>/,
     'the wordmark with its presence dot and phone Close top the rail');
-  assert.match(rail, /<section id="skills-navigation"[\s\S]*?<\/section>\s*<div class="rail-foot">\s*<span id="instance-label">[^<]*<\/span>\s*<button [^>]*id="settings-open"[^>]*>[\s\S]*?Settings[\s\S]*?<\/button>\s*<\/div>\s*$/,
-    'the workspace name and Settings end the rail after Skills and tools');
+  assert.match(rail, /<section id="skills-navigation"[\s\S]*?<\/section>\s*<div class="rail-foot">\s*<div class="rail-profile"><details id="instance-label" class="person-account" hidden><\/details><\/div>\s*<button [^>]*id="settings-open"[^>]*>[\s\S]*?Settings[\s\S]*?<\/button>\s*<\/div>\s*$/,
+    'the account and Settings end the rail after Skills and tools');
   assert.doesNotMatch(rail, /id="notify"|id="health-link"|rail-prefs/);
   assert.match(html, /<dialog id="settings-dialog"[^>]*>[\s\S]*?id="health-link"[^>]*href="\?health"[\s\S]*?id="notify"[\s\S]*?<\/dialog>/);
   assert.equal(html.match(/id="instance-label"|id="health-link"/g).length, 2, 'each once');

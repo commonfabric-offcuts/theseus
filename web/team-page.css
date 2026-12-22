@@ -1234,13 +1234,24 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   -webkit-line-clamp: 2;
   max-inline-size: calc(100% - 5.25rem);
   overflow: clip;
-  vertical-align: baseline;
+  vertical-align: bottom;
 }
 .topic-header[data-topic-header-layout] .topic-title-area:has(> #topic-title:not([hidden]) + .open-dossiers-count:not([hidden])) {
   display: grid;
   grid-template-columns: minmax(0, max-content) max-content max-content;
   align-items: last baseline;
-  > #topic-title { min-inline-size: 0; max-inline-size: 100%; }
+  /* WebKit exposes the last hidden line as the grid baseline. Align the
+     clamped box to the count instead. The pencil still shares its baseline. */
+  > #topic-title { min-inline-size: 0; max-inline-size: 100%; align-self: end; }
+  @media (max-width: 760px), (pointer: coarse) {
+    /* Leave room below the text for the 44px count without enlarging the
+       title's focus ring. A one-line touch title also has a 44px minimum. */
+    > #topic-title {
+      margin-block-end: 12px;
+      -webkit-box-pack: end;
+      align-content: end;
+    }
+  }
   > .operator-writing-button { grid-column: 1 / -1; justify-self: start; margin-block-start: max(.45rem, 16px); }
 }
 .topic-header[data-topic-header-layout="phone"] .topic-title-area:has(> #topic-title:not([hidden]) + .open-dossiers-count:not([hidden])) {

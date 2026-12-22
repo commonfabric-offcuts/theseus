@@ -1143,6 +1143,7 @@ MESSAGE_READS = {
                                 "for births, no projection of the old cutoff row, visible Course messages and parents. "
                                 "A legacy notice collision check selects no content", 5),
     "aim_next/team.py": ("card topic reads recheck topic access and choose public, visible posts before the page limit; excerpts use only selected sequence IDs; last-writing and delivery holds use readable public messages; captured delivery range fences private or unreadable hosted turns", 7),
+    "aim_next/media.py": ("reattachment needs a readable, visible and unheld carrier in the destination outcome", 1),
     "aim_next/file_tags.py": ("carrier bookkeeping uses already recorded attachment sources; tag writes apply topic access and visible carriers; availability notifications reach only current public readers or the exact authorized whisper pair", 8),
     "aim_next/dossier_tags.py": ("tag views admit the person and topic and use only the reader's visible dossier roots; "
                                "a Conversation checks reopening only within the root's visible membership; "

@@ -135,7 +135,7 @@ async function exercise(page, origin, control, run) {
   assert.equal(await panel.evaluate(p => p.contains(document.activeElement)), true);
   await page.keyboard.press('Tab');
   assert.equal(await first.evaluate(el => el === document.activeElement), true);
-  for (const section of ['Appearance', 'Reading', 'Side rail', 'Gestures', 'Notifications']) {
+  for (const section of ['Appearance', 'Reading', 'Side rail', 'Gestures', 'Keyboard shortcuts', 'Notifications']) {
     await choose(section);
     await shot(section.toLowerCase().replace(' ', '-'));
     if (section === 'Reading') {

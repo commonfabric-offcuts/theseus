@@ -87,3 +87,13 @@ test('882 pending and refused thumbs keep the prior look; only learned confirmat
     assert.equal(f.reader.disabled, false); assert.deepEqual(visible(), after);
   }
 });
+
+test('1550 the recorded Pin uses the highlight palette and a filled glyph', () => {
+  const pressed = '.message-bar button[data-act=pin][aria-pressed=true]';
+  const declarations = selector => rules(css).find(rule => rule.selectors.includes(selector))?.declarations;
+  const pin = declarations(pressed);
+  assert.equal(pin?.['box-shadow'], 'none');
+  assert.equal(pin?.color, 'var(--highlight-text)');
+  assert.equal(pin?.background, 'var(--highlight-soft)');
+  assert.equal(declarations(pressed + ' .glyph path')?.fill, 'var(--highlight)');
+});

@@ -89,13 +89,18 @@ PHOTOS = ATTACHED + """
 """
 HAS_PHOTOS = ATTACHED + "SELECT EXISTS (SELECT 1 FROM pictures)"
 
+# Shared by the single-page view and the pin strip. The caller admits
+# the Notes item and selects its current revision before applying this rule.
+HERO_AVAILABLE = f"""
+    NOT r.deleted AND (NOT :agent OR NOT r.draft)
+    AND i.inline AND i.content_type IN ({PHOTO_TYPES}) AND {FILE_AVAILABLE}
+    AND EXISTS (SELECT 1 FROM json_each(r.attachments) a WHERE json_extract(a.value,'$.id')=i.id)
+"""
+
 HERO = f"""
     SELECT i.id,i.name,i.content_type,i.size_bytes,i.sha256,i.inline
-    FROM memory_revisions r CROSS JOIN json_each(r.attachments) a
-    CROSS JOIN media_intents i ON i.id=:photo
-    WHERE r.item_id=:note AND r.revision=:revision AND NOT r.deleted
-      AND (NOT :agent OR NOT r.draft) AND json_extract(a.value,'$.id')=i.id
-      AND i.inline AND i.content_type IN ({PHOTO_TYPES}) AND {FILE_AVAILABLE}
+    FROM memory_revisions r CROSS JOIN media_intents i ON i.id=:photo
+    WHERE r.item_id=:note AND r.revision=:revision AND {HERO_AVAILABLE}
 """
 
 CHANGED_NOTE_PAGES = """

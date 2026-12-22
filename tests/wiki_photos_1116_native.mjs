@@ -92,8 +92,11 @@ try {
         if (width < 760) assert.ok((await photos.boundingBox()).height >= 44);
         if (colorScheme === 'light') {
           await frame.getByRole('button', { name: 'Open photo of West Pier', exact: true }).click();
-          await page.locator('#reader[open] #source-body').getByText('Notes from the pier.').waitFor();
-          await page.getByRole('button', { name: 'Close reader', exact: true }).click();
+          const notebook = page.locator('#notebook-sheet-dialog[open]');
+          const text = notebook.locator('.notebook-text:focus');
+          assert.equal(await text.evaluate(el => el.value), 'Notes from the pier.');
+          await notebook.locator('.notebook-sheet-close').click();
+          await notebook.waitFor({ state: 'hidden' });
         }
         if (width < 760) await photos.tap();
         else await photos.click();
