@@ -220,18 +220,19 @@ class WikiDossiers:
             return None
         if done.get("manual"):
             operation = storage_id(writer_for(actor), done["operation_id"])
-            kind = "stack.aside"
+            kinds = ("stack.aside", "stack.batch")
         else:
             reply = db.execute("SELECT operation_id FROM messages WHERE id=? AND author_id=?",
                                (done.get("reply_id"), actor)).fetchone()
             if reply is None:
                 return None
-            operation, kind = reply["operation_id"], "message.choose"
-        row = db.execute(
-            "SELECT outcome FROM operations WHERE actor_id=? AND id=? AND kind=?",
-            (actor, operation, kind),
-        ).fetchone()
-        offer = (json.loads(row["outcome"]).get("result") or {}).get("wiki_offer") if row else None
+            operation, kinds = reply["operation_id"], ("message.choose",)
+        row = db.execute("SELECT kind,outcome FROM operations WHERE actor_id=? AND id=?",
+                         (actor, operation)).fetchone()
+        if row is None or row["kind"] not in kinds:
+            return None
+        result = json.loads(row["outcome"]).get("result") or {}
+        offer = result.get("wiki_offers", {}).get(root) if row["kind"] == "stack.batch" else result.get("wiki_offer")
         if not offer or offer["expires_ms"] <= _now_ms():
             return None
         posted = db.execute("SELECT seq FROM messages WHERE id=? AND topic_id=?",
