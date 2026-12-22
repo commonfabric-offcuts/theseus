@@ -148,6 +148,16 @@ class NeedsYouCase(ReaderCase):
         # One selected and 32 outside payload revisions cross the index probe limit.
         self.check_star_cost(extra_revisions=31)
 
+    def test_personal_stars_cannot_enqueue_interleaved_openings(self):
+        self.check_star_cost(extra_revisions=31, interleave=True)
+
+    def test_interleaved_stars_with_many_distinct_cover_keys(self):
+        # Force the per-topic intersection as well as the small writer lookup.
+        for index in range(31):
+            outside = self.post("Elsewhere %d" % index)
+            self.cover(outside, stands="In progress")
+        self.check_star_cost(extra_revisions=31, interleave=True)
+
     def payload_ticks(self, topic, root):
         ticks = []
         with closing(storage._connect(self.path)[0]) as db:
@@ -156,11 +166,15 @@ class NeedsYouCase(ReaderCase):
             self.assertEqual([row["message_id"] for row in rows], [root])
         return len(ticks)
 
-    def check_star_cost(self, extra_revisions):
+    def check_star_cost(self, extra_revisions, *, interleave=False):
         topic = self.conversation("second")
         outside, _ = self.preview("Outside", "Other preview")
         root, _ = self.preview("Inside", "This preview", topic=topic)
-        messages = [self.post("Comment %d" % index, topic=topic, reply_to=root) for index in range(24)]
+        messages = []
+        for index in range(24):
+            messages.append(self.post("Comment %d" % index, topic=topic, reply_to=root))
+            if interleave:
+                self.post("Separate opening %d" % index, topic=topic, actor="owner")
 
         if extra_revisions:
             self.add_payload_history(outside, extra_revisions)
@@ -186,6 +200,21 @@ class NeedsYouCase(ReaderCase):
             self.post("Unrelated %d" % index, topic=topic, actor="owner")
         self.assertLessEqual(self.payload_ticks(topic, root), before + 3)
 
+    def test_writer_keys_follow_automatic_settlement_and_undo(self):
+        topic = self.conversation("second")
+        outside, _ = self.preview("Outside", "Other preview")
+        self.add_payload_history(outside, 31)
+        root, delivery = self.preview("Inside", "This preview", topic=topic)
+        # Automatic settlement writes a new cover act, but retains the writer.
+        for revision, thumbed in enumerate((True, False)):
+            self.committed(self.command("message.thumb", {"thumbed": thumbed}, {"message_id": delivery},
+                                        {"thumb_revision": revision}))
+            with closing(storage._connect(self.path)[0]) as db:
+                for limit in (32, 1):
+                    with patch("aim_next.covers._TOPIC_PAYLOAD_LIMIT", limit):
+                        rows = self.store._pending_payload_covers(db, "owner", None, [topic])
+                        self.assertEqual([row["message_id"] for row in rows], [] if thumbed else [root])
+
     def test_scoped_payload_lookup_includes_a_reply_split_after_a_move(self):
         folders.WorkspaceTopicFoldersCase.open_topic(self, "t2")
         outside, _ = self.preview("Outside", "Other preview", topic="t2")
@@ -201,8 +230,10 @@ class NeedsYouCase(ReaderCase):
         source = self.post("Delivery", reply_to=reply, intent="tell", addressees=["owner"])
         self.cover(reply, nature="Build", payload={"kind": "preview", "message_id": source, "text": "Delivery"})
         with closing(storage._connect(self.path)[0]) as db:
-            rows = self.store._pending_payload_covers(db, "owner", None, ["t1"])
-            self.assertEqual([row["message_id"] for row in rows], [reply])
+            for limit in (32, 1):
+                with patch("aim_next.covers._TOPIC_PAYLOAD_LIMIT", limit):
+                    rows = self.store._pending_payload_covers(db, "owner", None, ["t1"])
+                    self.assertEqual([row["message_id"] for row in rows], [reply])
 
     def test_topic_scoped_counts_skip_old_act_revisions(self):
         topic = self.conversation("second")

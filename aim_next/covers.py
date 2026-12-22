@@ -357,30 +357,35 @@ class Covers(VisualParts, CoverRuns):
                           "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " ")
             scope = ""
         elif workspace_id is None:
-            # Seek possible cover roots, never the history of personal acts.
-            # A public reply normally follows its parent. A join can redirect
-            # that edge, even across a subsequent dossier move. Include those
-            # exceptions once and let StackRoots check current membership.
-            # Seek the next act, then the next opening at or beyond it. That
-            # skips both runs of replies and openings with no acts, while
-            # always reaching an opening with a cover at its own sequence.
-            prefix = (
-                "WITH RECURSIVE owned_topics(id) AS ("
-                "SELECT t.id FROM json_each(:topics) requested CROSS JOIN topics t ON t.id=requested.value "
-                "CROSS JOIN workspaces w ON w.id=t.workspace_id "
-                "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL), "
-                "openings(topic_id,seq) AS (SELECT id,0 FROM owned_topics UNION ALL "
-                "SELECT c.topic_id,(SELECT min(r.seq) FROM messages r INDEXED BY stack_replies "
-                "WHERE r.reply_to IS NULL AND r.topic_id=c.topic_id AND r.seq>=("
-                "SELECT min(k.seq) FROM message_acts k INDEXED BY topic_acts "
-                "WHERE k.topic_id=c.topic_id AND k.seq>c.seq)) FROM openings c WHERE c.seq IS NOT NULL), "
-                "cover_candidates(seq) AS (SELECT seq FROM openings WHERE seq>0 "
-                "UNION SELECT j.seq FROM owned_topics s CROSS JOIN message_acts j INDEXED BY topic_join_acts "
-                "ON j.topic_id=s.id AND j.kind='join') ")
-            candidates = ("cover_candidates c CROSS JOIN messages m ON m.seq=c.seq "
+            # Every authored payload has a cover_writers key, including
+            # migrated covers. Automatic settlement leaves that key in place,
+            # so always read the latest act rather than the writer's revision.
+            if db.execute("SELECT 1 FROM cover_writers LIMIT 1 OFFSET ?", (limit,)).fetchone() is None:
+                # A handful of covers can account for thousands of revisions.
+                # Start with those keys even in a very long Conversation.
+                keys = "cover_writers c "
+                scope = "AND m.topic_id IN (SELECT value FROM json_each(:topics)) "
+            else:
+                # Intersect scoped openings with indexed cover keys. Personal
+                # acts never pick candidates. Include joined replies since a
+                # move and split can leave a reply heading its own dossier.
+                prefix = (
+                    "WITH owned_topics(id) AS ("
+                    "SELECT t.id FROM json_each(:topics) requested CROSS JOIN topics t ON t.id=requested.value "
+                    "CROSS JOIN workspaces w ON w.id=t.workspace_id "
+                    "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL), "
+                    "cover_candidates(message_id) AS ("
+                    "SELECT k.message_id FROM owned_topics s CROSS JOIN messages r INDEXED BY stack_replies "
+                    "ON r.reply_to IS NULL AND r.topic_id=s.id "
+                    "CROSS JOIN cover_writers k ON k.message_id=r.id "
+                    "UNION SELECT k.message_id FROM owned_topics s CROSS JOIN message_acts j INDEXED BY topic_join_acts "
+                    "ON j.topic_id=s.id AND j.kind='join' "
+                    "CROSS JOIN cover_writers k ON k.message_id=j.message_id) ")
+                keys = "cover_candidates c "
+                scope = ""
+            candidates = (keys + "CROSS JOIN messages m ON m.id=c.message_id "
                           "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " "
                           "CROSS JOIN topics t ON t.id=m.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id ")
-            scope = ""
         else:
             if topics is not None:
                 candidates = ("json_each(:topics) requested "
