@@ -246,9 +246,10 @@ export class ArchiveShelf {
     this.refresh();
   }
   trashChanged({ message_id, trashed, changed }, projected = false) {
+    const wasOpen = this.trash && !this.trash.root.hidden;
     if (changed && this.trash) {
       const total = Math.max(0, (this.counts?.trashed ?? 0) + (trashed ? 1 : -1));
-      const closing = !total && !this.trash.root.hidden;
+      const closing = !total && wasOpen;
       if (closing) this.trash.fold.close();
       this.counts = { ...this.counts, trashed: total };
       this.update(false);
@@ -258,12 +259,13 @@ export class ArchiveShelf {
         else this.focusOpenHeading?.();
       }
     }
+    // A saved open preference already started the first read in show().
+    if (wasOpen) this.trash.reload();
     if (projected) return;
     if (trashed) for (const fold of this.folds) {
       if (fold.projected.delete(message_id)) fold.remaining = null;
     }
     this.refresh();
-    this.trash?.reload();
   }
   // The rail is drawn again by the page as it moves; the shelf goes back in at its foot.
   place() {

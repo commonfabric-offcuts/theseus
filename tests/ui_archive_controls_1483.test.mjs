@@ -30,6 +30,7 @@ test('1483 both controls survive an empty shelf and only opening Trash reads it'
     reads++;
     return { items: [{ message_id: 'old', excerpt: 'Old notes' }], next_cursor: null };
   });
+  shelf.beside = () => true;
   const archive = shelf.archived.toggle, trash = shelf.trash.summary;
   shelf.setDossierCounts({ archived: 0, done: 0, trashed: 0 });
   paint(0);

@@ -346,3 +346,18 @@ for (const [done, archived, target] of [[1, 2, 'done'], [0, 1, 'archived'], [0, 
     assert.equal(requests.length, 1);
   });
 }
+
+test('1636 a saved open Trash fold reads just once on the first move', async () => {
+  const store = new Map([['theseus-shelf-trash', 'open']]);
+  const { shelf, requests } = fixture({ counts: { archived: 0, done: 0, trashed: 0 }, store, read: () => page([]) });
+  assert.equal(requests.length, 0);
+  shelf.trashChanged({ message_id: 'one', trashed: true, changed: true });
+  await settle();
+  assert.equal(shelf.trash.root.hidden, false);
+  assert.equal(shelf.trash.count.textContent, '1');
+  assert.deepEqual(requests.map(r => r.view), ['dossier_trash']);
+  shelf.trashChanged({ message_id: 'two', trashed: true, changed: true }, true);
+  await settle();
+  assert.equal(shelf.trash.count.textContent, '2');
+  assert.deepEqual(requests.map(r => r.view), ['dossier_trash', 'dossier_trash']);
+});
