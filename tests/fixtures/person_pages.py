@@ -50,6 +50,10 @@ def main():
                 if request["method"] == "ready":
                     answer = dict(origin=server.origin, dm=dm, jordan=jordan, shared=shared, incoming=incoming, outgoing=outgoing,
                                   tell=tell, activity=activity, instance=case.store.instance_id)
+                elif request["method"] == "reach":
+                    # The only shared outcome leaves the active rail. Both private topics remain.
+                    case.sql("INSERT INTO outcome_reached VALUES ('w1','Garden ready','[]','owner',1)")
+                    answer = case.view("owner", "workspaces")
                 elif request["method"] == "people":
                     answer = case.people()
                 else:

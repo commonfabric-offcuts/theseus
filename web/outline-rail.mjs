@@ -2349,7 +2349,8 @@ export class OutlineRail {
     this.onlyNew.disabled = !sum.fresh && this.filter !== 'new';
     this.host.dataset.only = this.filter ?? '';
     const anyShown = items.some(item => shownUnder(this.filter, item, this.following));
-    const hideEmpty = !this.pages?.started || anyShown && items.length > 0;
+    const hideEmpty = !this.pages?.started || anyShown ||
+      this.filter === 'waiting' && count(this.peopleRail?.dmWaiting) > 0;
     if (this.empty.hidden !== hideEmpty) this.empty.hidden = hideEmpty;
     const empty = this.filter === 'waiting' ? 'Nothing is waiting on you.' : this.filter === 'new' ? 'Nothing new anywhere.' : 'No outcomes are available yet.';
     if (this.empty.textContent !== empty) this.empty.textContent = empty;

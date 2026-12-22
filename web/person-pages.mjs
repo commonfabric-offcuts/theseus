@@ -171,8 +171,13 @@ export class PeopleRail {
     catch { return; } // Keep the last total until the next background refresh.
     if (!current() || answer.instance_id !== handles.bootstrap.instance_id ||
         !Number.isSafeInteger(answer.count) || answer.count < 0) return;
+    const crossedZero = Boolean(this.dmWaiting) !== Boolean(answer.count);
     this.dmWaiting = answer.count;
-    this.outline.paintWaitingCount();
+    // With no listed outcomes the last private question also controls the
+    // empty message. Reconcile it even if the filter was already pressed.
+    if (crossedZero && this.outline.filter === 'waiting' && !this.outline.outcomes.size)
+      this.outline.paint();
+    else this.outline.paintWaitingCount();
   }
   personButton(person, strip) {
     const doc = this.doc, key = (strip ? 'tile:' : 'row:') + person.id;

@@ -61,6 +61,7 @@ async function check(width, look, strip) {
       });
     }
     await page.addInitScript(({ look, strip }) => {
+      if (location.protocol === "about:") return;
       localStorage.setItem('theseus-look', look);
       localStorage.setItem('theseus-one-outcome', strip ? 'on' : '');
     }, { look, strip });
@@ -210,6 +211,27 @@ async function check(width, look, strip) {
       if (pair) assert.equal(id, pair);
       pair = id;
       await sheet.waitFor({ state: 'hidden' });
+    }
+    if (!report.synthetic) {
+      await page.goto('about:blank');
+      assert.deepEqual((await fixture.control({method:'reach'})).items, []);
+      await page.goto(data.origin + '/?topic=' + data.dm);
+      await page.locator('.person-message:enabled').waitFor();
+      await drawer();
+      await waiting.locator('.n').filter({hasText:/^1$/}).waitFor();
+      await page.locator('#outline .ol-outcome').first().waitFor({state:'detached'});
+      await maya.waitFor();
+      const face = person('third').locator('.person-face');
+      const ink = () => face.evaluate(el => getComputedStyle(el).color);
+      const normal = await ink();
+      await press(waiting);
+      assert.equal(await maya.getAttribute('data-dimmed'), 'false');
+      assert.equal(await person('third').getAttribute('data-dimmed'), 'true');
+      if (strip) assert.notEqual(await ink(), normal);
+      await shot('zero-outcome');
+      assert.equal(await page.locator('#outline .ol-empty').isVisible(), false);
+      await press(waiting);
+      assert.equal(await ink(), normal);
     }
     assert.deepEqual(report.errors, []);
   } catch (error) {
