@@ -433,9 +433,9 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
             : state.includes('folded') ? card(id) + ' > .message-folded > .folded-author' : h.words(id);
           await h.centre(p, target);
           if (selected) {
-            // A folded row unfolds on a phone tap; native keys select the row
-            // without changing the fold. Keys also prove focus remains visible.
-            if (state.includes('folded')) {
+            // Keyboard selection draws the extra dashed focus stroke on a
+            // compact dossier. A pointer leaves only its privacy edge.
+            if (state.includes('folded') || state.includes('header')) {
               await p.key('ArrowDown');
               for (let n = 0; n < 12 && !(await h.lit(p)).includes(id); n++) await p.key('ArrowDown');
             } else if (mobile) await h.tap(p, target); else await p.point(target, 'move');

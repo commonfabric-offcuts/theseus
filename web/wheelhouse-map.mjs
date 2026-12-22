@@ -1,4 +1,5 @@
 import { waitTotal } from './dossier-waits.mjs';
+import { glyph } from './glyphs.mjs';
 import { waitsOn } from './topic-state.mjs';
 import { attachmentTitle, messagePreview } from './message-preview.mjs';
 import { NOTICE_DOCK_ROOT } from './open-dossiers.mjs';
@@ -69,6 +70,7 @@ export function movingList(section, { node, link, current, openDock, more, visit
     if (moving.length) children.push(node('h4', 'wh-label', 'Moving'));
     for (const item of visit.showAll ? moving : moving.slice(0, 6)) {
       const entry = link(item.id, item.title, 'wh-moving-row');
+      entry.prepend(glyph('dossier', doc, 14));
       entry.dataset.whFocus = 'moving:' + item.id;
       if (item.unread) {
         entry.dataset.unread = '';
