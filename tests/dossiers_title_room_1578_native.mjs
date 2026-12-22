@@ -102,6 +102,11 @@ async function check(browser, width, look, spacing) {
     await page.locator('body[data-ready=true]').waitFor();
     result.build = await verifyPencilBuild(page, build);
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
+    // The rail can show the selection before the deep link reveals the
+    // message. Wait for that focus and scroll before taking the rest frame.
+    await page.locator('#messages :focus').waitFor();
+    await page.evaluate(async () => { await document.fonts.ready; document.activeElement.blur(); });
+    await frames(page);
     if (phone) await page.locator('#things-open').tap();
     const pill = row(waiting).locator('..').locator('.open-dossier-unread-action:not([hidden]) [data-signal=waiting]');
     await pill.waitFor();
@@ -109,6 +114,7 @@ async function check(browser, width, look, spacing) {
     if (!phone) {
       await row(current).and(page.locator('[aria-current=true]')).waitFor();
       await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForFunction(() => scrollY === 0 && !document.querySelector('.topic-header-bar[data-pinned]'));
     }
     await shot('rail');
     const metrics = () => rail.evaluate((el, { waiting, fresh }) => {
