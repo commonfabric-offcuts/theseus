@@ -46,7 +46,7 @@ function install(tree, { ids, opened, closed, child }) {
   function send(type, [clientX, clientY], altKey = false) {
     const node = type === 'dragstart' || type === 'dragend' ? source : document.elementFromPoint(clientX, clientY);
     const event = new DragEvent(type, { clientX, clientY, altKey, bubbles: true, cancelable: true, dataTransfer: transfer });
-    measuring = type === 'dragover';
+    measuring = type === 'dragover' || type === 'dragenter';
     try {
       return !node.dispatchEvent(event);
     } finally {
@@ -111,6 +111,9 @@ function install(tree, { ids, opened, closed, child }) {
       const result = { opened: bands(opened), closed: bands(closed), child: over(at(topic(2))),
         header: over(at(tree.querySelector(':scope > .ol-row'))), option: over(at(topic(0)), true),
         outside: over([innerWidth - 30, 100]) };
+      over(at(topic(0)));
+      send('dragenter', [innerWidth - 30, 100]);
+      result.staleCue = !!(marked() || line());
       const stars = tree.querySelector(`.ol-dossiers[data-parent-topic-id="${ids[0]}"]`);
       const top = rect(topic(0)).top, bottom = rect(stars).bottom, middle = (top + bottom) / 2;
       const x = at(topic(0))[0];
@@ -135,6 +138,14 @@ function install(tree, { ids, opened, closed, child }) {
       end(point);
       return result;
     },
+    corner() {
+      start(topic(1));
+      const { reads } = over([795, 599]);
+      // Read the rendered position only after the instrumented handler returns.
+      const { left, top, right, bottom } = rect(document.querySelector('.ol-topic-drag-tag'));
+      end();
+      return { left, top, right, bottom, reads };
+    },
     hover() { start(topic(1)); return over(at(folder(closed))); },
     opened() { return over(at(topic(4))); },
     scroll(direction) {
@@ -158,6 +169,17 @@ function install(tree, { ids, opened, closed, child }) {
         await new Promise(resolve => requestAnimationFrame(resolve));
       }
       return this.state();
+    },
+    async atEnd() {
+      const until = performance.now() + 3000;
+      let settled = 0, previous = rail.scrollTop;
+      while (settled < 5) {
+        if (performance.now() >= until) throw Error('The rail did not stop');
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        settled = previous === rail.scrollTop ? settled + 1 : 0;
+        previous = rail.scrollTop;
+      }
+      return { ...this.state(), bottom: rect(tree).bottom };
     },
     end,
   };
@@ -221,6 +243,7 @@ try {
     assert(['before', 'after'].includes(bands.child.style));
     assert.equal(bands.header.style, 'inside');
     for (const key of ['option', 'outside', 'descendant', 'inert']) assert.equal(bands[key].accepted, false, key);
+    assert.equal(bands.staleCue, false);
     assert(bands.self.line && bands.self.source && bands.before && bands.after);
     for (const kind of ['topic', 'folder']) {
       const result = await page.evaluate(kind => probe.noop(kind), kind);
@@ -249,6 +272,12 @@ try {
     assert.equal(loaded.reads, 0);
     await page.evaluate(() => probe.end());
 
+    await page.setViewportSize({ width: 800, height: 600 });
+    const corner = report.corner = await page.evaluate(() => probe.corner());
+    assert.equal(corner.reads, 0);
+    assert(corner.left >= 8 && corner.top >= 8 && corner.right <= 792 && corner.bottom <= 592,
+      JSON.stringify(corner));
+
     await page.setViewportSize({ width: 1280, height: 360 });
     await tree.evaluate(el => el.scrollIntoView({ block: 'start' }));
     const initial = await page.evaluate(() => probe.state());
@@ -257,10 +286,12 @@ try {
     assert(down.accepted, JSON.stringify(down));
     const lower = await page.evaluate(top => probe.scrolled(top, 45), initial.top);
     await shot('scroll');
+    const end = await page.evaluate(() => probe.atEnd());
+    assert(end.style && end.bottom > down.point[1], JSON.stringify(end));
     const up = await page.evaluate(() => probe.scroll(-1));
     assert(up.accepted, JSON.stringify(up));
-    const upper = await page.evaluate(top => probe.scrolled(top, -25), lower.top);
-    report.scroll = { initial, lower, upper };
+    const upper = await page.evaluate(top => probe.scrolled(top, -25), end.top);
+    report.scroll = { initial, lower, end, upper };
     assert(lower.style && upper.style && !upper.reads);
     await page.evaluate(() => probe.end());
     assert.deepEqual(commands, []);

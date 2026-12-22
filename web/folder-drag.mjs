@@ -63,6 +63,9 @@ export class FolderDrag {
     this.outline = outline;
     this.doc = outline.doc;
     outline.host.addEventListener('dragstart', event => this.start(event));
+    // Crossing nested icons may produce several dragenter events without
+    // any intervening dragover. Clear or update the cue on the first one.
+    this.doc.addEventListener('dragenter', event => this.over(event));
     this.doc.addEventListener('dragover', event => this.over(event));
     this.doc.addEventListener('drop', event => this.drop(event));
     this.doc.addEventListener('dragend', () => this.clear());
@@ -219,6 +222,17 @@ export class FolderDrag {
       }
     }
     edges(boxes);
+    // Selected topics can span lists, or appear as aliases. Their visible
+    // occurrences are no-op targets, never extra siblings in the order.
+    const heldBoxes = boxes.filter(box => box.held);
+    if (!folder) {
+      const selected = new Set(ids);
+      for (const row of this.outline.folderSelection.marked) {
+        if (row.parentElement === host || !selected.has(row.dataset.topicId) || !row.getClientRects().length) continue;
+        const box = topicBox(row);
+        heldBoxes.push({ ...box, before: box.top });
+      }
+    }
     const group = boxes.map(box => box.key);
     const done = [...outcome.li.querySelectorAll('[data-topic-group=done]')]
       .filter(node => node.getClientRects().length).map(node => node.getBoundingClientRect());
@@ -227,7 +241,7 @@ export class FolderDrag {
     this.layout = {
       rail, bottom, clip, top: this.scroller.scrollTop, max: this.scroller.scrollHeight - this.scroller.clientHeight,
       outcome: outcome.li.getBoundingClientRect(), header: outcome.row.getBoundingClientRect(),
-      parent: host.closest('.ol-folder'), folders, children, boxes, group, keys, level, levels, done, archived,
+      parent: host.closest('.ol-folder'), folders, children, boxes, heldBoxes, group, keys, level, levels, done, archived,
       local: !mixed && (folder || keys.every(key => group.includes(key))),
     };
   }
@@ -252,21 +266,22 @@ export class FolderDrag {
     const name = hit && contains(hit.name, y);
     const inside = (folder, mode = 'move') => ({ row: folder?.button ?? outcome.row, folder, style: 'inside', mode });
 
-    const held = boxes.find(box => box.held && contains(box, y));
+    const held = this.layout.heldBoxes.find(box => contains(box, y));
     const same = !root && (hit?.folder.box ?? null) === parent;
     const finished = source.parentElement.dataset.topicGroup === 'done' || done.some(box => contains(box, y));
-    const hiddenFromOpen = source.parentElement.dataset.topicGroup === 'archived' ||
-      this.layout.archived.some(box => contains(box, y));
-    const style = name && band(y, hit);
     const alias = !moving && event.altKey;
-    const positioned = !finished && !hiddenFromOpen && !held && this.positioned(y, hit, style, root, alias);
-    if (positioned) return positioned.blocked ? null : positioned;
-    if (alias) return !held && name && this.canAlias(hit.folder) ? inside(hit.folder, 'alias') : null;
-    if (held && !finished) {
+    if (held) {
+      if (finished || alias) return null;
       // The moving folder's own block is a no-op. A descendant is never a destination.
       if (moving && hit?.folder !== moving) return null;
       return { mode: 'noop', row: held.row, box: held, style: 'before' };
     }
+    const inArchive = source.parentElement.dataset.topicGroup === 'archived' ||
+      this.layout.archived.some(box => contains(box, y));
+    const style = name && band(y, hit);
+    const positioned = !finished && !inArchive && this.positioned(y, hit, style, root, alias);
+    if (positioned) return positioned.blocked ? null : positioned;
+    if (alias) return name && this.canAlias(hit.folder) ? inside(hit.folder, 'alias') : null;
     const sibling = name && boxes.find(box => box.folder === hit.folder);
     if (!moving) {
       if (name && (!sibling || !local || finished || style === 'inside')) return inside(hit.folder);
@@ -348,7 +363,7 @@ export class FolderDrag {
     this.paintTag(this.pointer, to);
     this.target(to);
     this.line.hidden = !to?.box;
-    const { clip, top, max } = this.layout;
+    const { clip, top, max, outcome } = this.layout;
     if (to?.box) {
       const { left, width } = to.box;
       const y = Math.max(clip.top + 1, Math.min(clip.bottom - 1, to.box[to.style]));
@@ -358,8 +373,15 @@ export class FolderDrag {
     const edge = Math.min(40, (clip.bottom - clip.top) / 4);
     const distance = Math.min(y - clip.top, clip.bottom - y);
     const direction = y < clip.top + edge ? -1 : 1;
-    this.speed = to && distance >= 0 && distance < edge && (direction < 0 ? top > 0 : top < max)
-      ? direction * Math.ceil(12 * (1 - distance / edge)) : 0;
+    // At the end of this outcome the rail can still scroll into the next
+    // one. Keep the final target under a stationary pointer. A separately
+    // scrolling topic list already stops at its own content boundaries.
+    let room = direction < 0 ? top : max - top;
+    if (this.scroller !== this.held.outcome.topics) {
+      room = Math.min(room, direction < 0 ? clip.top - outcome.top : outcome.bottom - clip.bottom);
+    }
+    this.speed = to && distance >= 0 && distance < edge && room >= 1
+      ? direction * Math.min(Math.floor(room), Math.ceil(12 * (1 - distance / edge))) : 0;
     if (this.speed && !this.frame) {
       this.frame = this.doc.defaultView.requestAnimationFrame(() => {
         this.frame = null;

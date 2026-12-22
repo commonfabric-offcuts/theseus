@@ -215,9 +215,10 @@ Within a list, the insertion line follows the pointer through gaps and side
 padding. The top half of a topic, including its starred items, targets the
 position before it. The bottom half targets the position after it. The top
 quarter of a folder name targets the position before the folder. The bottom
-quarter of a closed folder name targets the position after it. Hold near
-the top or bottom of the
-list to scroll. Dropping on the rows being dragged leaves them in place.
+quarter of a closed folder name targets the position after it. Hold near the top or bottom of the
+list to scroll. Dropping on any selected topic or its starred items leaves
+the selection in place, even when it spans lists. Dropping a folder on
+itself also leaves it in place.
 Each saved drop offers Undo for six seconds.
 
 Pass the returned `undo.operation_id` as the target of `folder.place_undo`

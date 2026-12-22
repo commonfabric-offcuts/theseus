@@ -57,7 +57,7 @@ function rail() {
     rect(row, start, start + 24);
   }
   drag.rail = drag.scroller = pane;
-  drag.outline = { orderGroup: () => level, folderSelection: { bar: { hidden: true } },
+  drag.outline = { orderGroup: () => level, folderSelection: { marked: new Set(), bar: { hidden: true } },
     loadedTopic: row => ({ id: row.dataset.topicId, home: null, aliases: [] }) };
   drag.held = { outcome, ids: ['held'], source };
   drag.measure();
@@ -96,7 +96,7 @@ test('a multi-topic move names the destination and files the entire selection on
   assert.deepEqual(coords, { '--drag-x': '807px', '--drag-y': '613px' });
   assert(drag.alias.hidden);
   const calls = [];
-  drag.outline.folderSelection = { bar: { hidden: true }, admits: () => true, place: (...args) => calls.push(args) };
+  Object.assign(drag.outline.folderSelection, { admits: () => true, place: (...args) => calls.push(args) });
   drag.tag = null;
   drag.drop({ target: across, clientX: 50, clientY: 202, preventDefault() {},
     dataTransfer: { types: ['application/x-theseus-folder-topics'], getData: () => 'topics' } });
@@ -104,7 +104,9 @@ test('a multi-topic move names the destination and files the entire selection on
 });
 
 test('a mixed selection can be dragged from either occurrence into either list', () => {
-  const { drag, over, root, host, top, home, sibling, other, across } = rail();
+  const { drag, over, root, host, top, home, sibling, other, across, stars, add } = rail();
+  Object.defineProperty(top, 'nextElementSibling', { value: stars });
+  add(stars, 'ol-dossier');
   const { outcome, source } = drag.held;
   const selection = Object.assign(Object.create(FolderSelection.prototype), {
     outcome, outline: drag.outline, folderIds: new Set(), admits: () => true,
@@ -112,10 +114,21 @@ test('a mixed selection can be dragged from either occurrence into either list',
   for (const [row, list, extra] of [[root, host, top], [other.button, other.children, across]]) {
     selection.ids = new Set([source.dataset.topicId, extra.dataset.topicId]);
     selection.marked = new Set([source, extra]);
+    drag.outline.folderSelection.marked = selection.marked;
     for (const link of [source, extra]) {
       const item = { id: link.dataset.topicId, home: null, aliases: [] };
       drag.held = { ...selection.selectForDrag(outcome, item, link), source: link };
+      const key = 'topic:' + item.id;
+      drag.outline.orderGroup = () => ({ key, host: link.parentElement, rows: new Map([[key, link]]) });
       drag.measure();
+      assert.deepEqual(drag.layout.group, [key]);
+      for (const selected of [source, extra]) {
+        const hit = over(selected);
+        assert.equal(hit.mode, 'noop');
+        assert.equal(hit.row, selected);
+        assert.equal(hit.style, 'before');
+      }
+      if (extra === top) assert.equal(over(stars).mode, 'noop');
       assert.equal(over(list, false, 1)?.row, row);
       assert.equal(over(home.children, false, 1)?.row, home.button);
       assert.equal(over(sibling, false, 1)?.style, 'inside');
@@ -125,7 +138,7 @@ test('a mixed selection can be dragged from either occurrence into either list',
 });
 
 test('an alias in another list does not prevent local reordering of a selection', () => {
-  const { drag, home, sibling, across } = rail();
+  const { drag, home, sibling, across, over } = rail();
   const { outcome, source } = drag.held;
   across.dataset.topicId = source.dataset.topicId;
   const selection = Object.assign(Object.create(FolderSelection.prototype), {
@@ -133,7 +146,16 @@ test('an alias in another list does not prevent local reordering of a selection'
     ids: new Set([source.dataset.topicId, sibling.dataset.topicId]), marked: new Set([source, sibling, across]),
   });
   const item = { id: source.dataset.topicId, home: home.folder.id, aliases: ['Other'] };
-  assert.equal(selection.selectForDrag(outcome, item, source).mixed, false);
+  drag.held = { ...selection.selectForDrag(outcome, item, source), source };
+  assert.equal(drag.held.mixed, false);
+  drag.outline.folderSelection.marked = selection.marked;
+  drag.measure();
+  assert.equal(drag.layout.local, true);
+  assert.deepEqual(drag.layout.group, ['topic:held', 'topic:second']);
+  assert.equal(over(across).mode, 'noop');
+  across.getClientRects = () => [];
+  drag.measure();
+  assert.equal(over(across).mode, 'move');
   assert.equal(selection.selectForDrag(outcome, item, across).mixed, true);
 });
 
