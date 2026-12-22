@@ -63,6 +63,12 @@ class BalloonFixture(OutsideFixture):
         if method == "ready":
             return {"origin": self.server.origin, "title": LONG_TITLE,
                     "conversation": self.conversation, "empty_conversation": self.empty_conversation}
+        if method == "wide_membership":
+            target = {"workspace_id": "wide"}
+            version = self.store().view(AGENT, "workspace", target)["workspace"]["version"]
+            return self.command("workspace.member_set", f"team-{version}",
+                                {"actor_id": OWNER, "present": request["present"]}, target,
+                                {"workspace_revision": version}, sender=AGENT)
         if method == "global_waits":
             return self.store().view(OWNER, "for_you", {"window": True, "releases": True})["count"]
         if method == "while_hidden":
