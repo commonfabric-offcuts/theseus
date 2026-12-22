@@ -329,12 +329,14 @@ class AskReview:
         recipients = dict.fromkeys(_identifier(person, "person") for person in recipients)
         if self._actor_kind(db, actor) != "agent":
             return {"instance_id": self.instance_id, "items": []}
+        from . import snoozes
         older_than = _now_ms() - DAY_MS
 
         def candidates():
             for person in recipients:
                 if self._actor_kind(db, person) != "human":
                     continue
+                snoozed = snoozes.read(db, person).active
                 topics = db.execute(
                     "SELECT t.id,t.kind,t.workspace_id FROM topic_waiting q INDEXED BY reader_waiting "
                     "CROSS JOIN topics t ON t.id=q.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id "
@@ -344,7 +346,7 @@ class AskReview:
                     if self._closed(db, topic["workspace_id"]) is not None:
                         continue
                     for ask in self._iter_waiting_asks(db, topic, person, author=actor, skip_settled=True,
-                                                       before_ms=older_than):
+                                                       before_ms=older_than, snoozed=snoozed):
                         ask_id = ask["id"]
                         if ask["private_to"] is not None or withheld(ask_id):
                             continue
