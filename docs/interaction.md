@@ -157,7 +157,9 @@ the usual marks and waits. Follow restores the global counts immediately.
   A click or a tap in a message, or on its bar, moves the keys' place to that
   message, and one on a dossier's header to the dossier, so ↑ ↓, Return and the
   stack keys go on from there; the pointer moving onto a message or a header
-  does the same. Neither scrolls the page. Neither takes the focus from
+  does the same. A pointer press leaves the dossier without a focus ring.
+  Keyboard navigation draws a one-pixel line around the folder and its tab
+  in the card border color. Neither scrolls the page. Neither takes the focus from
   writing, a composer's own controls and panels (its who chip and Who sees
   this message, say), an open menu or the Reader, the places the page's keys
   leave alone (`writing` in `web/pane-keys.mjs`); a press on a message's bar
