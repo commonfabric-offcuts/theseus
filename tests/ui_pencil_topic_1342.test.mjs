@@ -124,15 +124,21 @@ test('Changing and clearing a destination preserve the body and deliberate addre
   assert.deepEqual(editor.draft, before);
 });
 
-test('The Outcome Dossier tab is scoped to the addressed opening, even with a saved destination', () => {
+test('The Outcome Pencil prefers a saved destination over its opening default, including after Search', () => {
   const composer = Object.create(InlineComposer.prototype);
-  composer.presentation = { editors: { reply: { draft: { pencil_destination: target } } } };
-  composer.opening = Symbol();
-  assert.equal(composer.addressedDossier, false);
-  composer.targetedOpening = composer.opening;
-  assert.equal(composer.addressedDossier, true);
-  composer.opening = Symbol();
-  assert.equal(composer.addressedDossier, false);
+  const draft = { pencil_destination: target };
+  composer.presentation = { editors: { reply: { draft } } };
+  composer.outcome = true;
+  composer.mode = 'message';
+  composer.defaultDestination = pencilTarget(workspace, { kind: 'conversation', id: 'room' });
+  assert.equal(composer.selectedPost(), target);
+  composer.mode = 'search';
+  assert.equal(composer.selectedPost(), null);
+  composer.mode = 'message';
+  assert.equal(composer.selectedPost(), target);
+  draft.pencil_destination = null;
+  assert.equal(composer.selectedPost().topicId, 'room');
+  assert.equal(draft.pencil_destination, null);
 });
 
 test('A blocked handoff leaves the entire draft, its prior destination and any unconfirmed send intact', async () => {
@@ -257,9 +263,9 @@ test('1404 a prose name hidden by Whisper does not return in a topic where it is
   assert.equal(f.editor.draft.body, 'Ask @away later.');
 });
 
-test('1404 selecting the current topic from the Conversation picker still addresses the topic', async () => {
+test('1404 selecting the current topic from the Dossier picker still addresses the topic', async () => {
   const f = writing();
-  f.pencil.mode = 'conversation';
+  f.pencil.mode = 'message';
   f.pencil.field = { setSelectionRange() {} };
   f.pencil.input = { deleteSelection() {} };
   const here = { ...target, topicId: 'source' };

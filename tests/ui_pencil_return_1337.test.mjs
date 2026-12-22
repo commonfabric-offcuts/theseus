@@ -24,7 +24,7 @@ function fixture(mode) {
   return { pencil, calls, press };
 }
 
-for (const mode of ['message', 'conversation', 'note-card', 'dossier-reply']) {
+for (const mode of ['message', 'note-card', 'dossier-reply']) {
   test('1337 Command-Return from a control follows the active editor once in ' + mode, () => {
     const { pencil, calls, press } = fixture(mode);
     assert.equal(press(), true);
@@ -62,34 +62,4 @@ test('1337 another hosted Reply, Search, composition and other dialogs retain ow
   assert.equal(calls[0].current(), false);
   press();
   assert.equal(calls.length, 1, 'a changed Reply cannot send the old field or the main draft');
-});
-
-test('1337 Conversation waits for the empty successor and leaves later edits or openings alone', async () => {
-  for (const after of ['unchanged', 'reopen', 'type', 'failed save', 'button']) {
-    const { pencil } = fixture('conversation');
-    const editor = {
-      context: { kind: 'reply' }, draft: { body: 'Question' }, clientCycleId: 'one', localVersion: 0,
-      edit(change) { Object.assign(this.draft, change); ++this.localVersion; },
-    };
-    const closed = [];
-    const opening = pencil.opening;
-    const keepDraft = async () => {
-      assert.equal(editor.draft.body, '');
-      assert.equal(closed.length, 0);
-      if (after === 'reopen') pencil.opening = Symbol();
-      if (after === 'type') editor.edit({ body: 'Second question' });
-      return after !== 'failed save';
-    };
-    Object.assign(pencil, {
-      callbacks: { conversation: { ownsDraft: () => true, keepDraft } },
-      conversation: { send: async () => ({ message_id: 'posted' }), holdsDraft: d => d.body === 'Question', remember() {} },
-      bar: { fold() {} }, paintStatus() {}, drawEditor() {}, destinationMode: () => true,
-      notice(error) { throw error; },
-    });
-    pencil.sheet.close = () => { closed.push(pencil.opening); pencil.sheet.open = false; };
-    const options = after === 'button' ? undefined : { pencilCurrent: () => pencil.opening === opening };
-    await InlineComposer.prototype.sendToConversation.call(pencil, {}, editor, options);
-    assert.deepEqual(closed, after === 'unchanged' ? [opening] : [], after);
-    assert.equal(editor.draft.body, after === 'type' ? 'Second question' : '');
-  }
 });

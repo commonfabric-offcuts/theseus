@@ -128,7 +128,8 @@ export function parseRoute(url) {
   else if ([2,3].includes(keys.length) && (p.has('topic') || p.has('workspace')) && p.has('page') && (keys.length===2 || p.has('revision')) && !(p.has('topic') && p.has('workspace'))) {
     route={kind:p.has('topic')?'topic':'workspace',id:p.get('topic') ?? p.get('workspace'),page:p.get('page'),...(p.has('revision')?{revision:p.get('revision')}:{})};
   }
-  else if (keys.length===1 && p.has('workspace')) route={kind:'workspace',id:p.get('workspace')};
+  else if (p.has('workspace') && (keys.length===1 || keys.length===2 && p.get('legacy')==='1'))
+    route={kind:'workspace',id:p.get('workspace')};
   else if (keys.length===2 && p.has('workspace') && p.has('person')) route={kind:'workspace',id:p.get('workspace'),person:p.get('person')};
   else if (p.has('conversation') && keys.every(key => ['conversation', 'member', 'wait'].includes(key)))
     route={kind:'conversation',id:p.get('conversation'),...(p.has('member')?{member:p.get('member')}:{}),

@@ -10,19 +10,19 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine = 'chromium', filter = '', look = 'black'] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
 const { [engine]: driver } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
-const build = pencilBuild(['inline-composer.mjs', 'cover-ask.mjs', 'sheet-dossier-reply.mjs',
+const build = pencilBuild(['inline-composer.mjs', 'cover-ask.mjs',
   'pencil-conversation.mjs', 'writing-helpers.mjs', 'reader.mjs', 'opening-view.mjs', 'opening.mjs',
   'uploads.mjs', 'upload-state.mjs', 'editor.mjs']);
 const browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-const surfaces = ['dossier', 'reply', 'conversation', 'destination', 'outcome', 'inline',
-  'for-you', 'agent', 'agent-ask', 'pop-out', 'cover', 'posted', 'reader', 'opening'];
+const surfaces = ['dossier', 'reply', 'destination', 'outcome', 'inline',
+  'for-you', 'agent', 'agent-ask', 'pop-out', 'cover', 'reader', 'opening'];
 const teamPage = name => ['agent', 'agent-ask', 'for-you'].includes(name);
 const committed = answer => {
   assert.equal(answer.status, 'committed', JSON.stringify(answer.error));
   return answer.result;
 };
 
-async function open(page, control, name, destinationGate, facts) {
+async function open(page, control, name, facts) {
   const { origin, token, instance_id, agent, actor } = await control({ method: 'ready' });
   const visit = async path => {
     await page.goto(origin + '/?' + path);
@@ -55,7 +55,7 @@ async function open(page, control, name, destinationGate, facts) {
     v: 1, instance_id, operation_id: randomUUID(), kind, target, args,
     expected: { authority: { authority_id, authority_epoch }, ...expected },
   }));
-  if (['conversation', 'outcome', 'posted'].includes(name) || destinationGate) {
+  if (name === 'outcome') {
     const target = { workspace_id: 'w1' };
     const { workspace } = await api.view('workspace', target);
     const member = await command('workspace.member_set', target, { actor_id: agent, present: true }, { workspace_revision: workspace.version });
@@ -84,11 +84,7 @@ async function open(page, control, name, destinationGate, facts) {
     if (name === 'cover') committed(await control({ method: 'stack_act', kind: 'stack.birth', operation_id: randomUUID(),
       sender: agent, message_id: root, args: { reply_id: reply, nature: 'Build', done_when: 'Report the weather.', stands: 'The forecast is ready.' } }));
   }
-  await visit(name === 'outcome' ? 'workspace=w1' : 'topic=' + topic_id);
-  if (destinationGate) await page.route('**/api/view*', async route => {
-    if (route.request().postDataJSON().name === 'conversation') await destinationGate;
-    await route.continue();
-  });
+  await visit(name === 'outcome' ? 'workspace=w1&legacy=1' : 'topic=' + topic_id);
   const stack = page.locator('#messages .reply-stack[data-dossier="' + root + '"]');
   const replyField = '.card-reply-composer textarea[id$="-writing-body"]';
   if (name === 'cover') return stack.locator('.cover-ask-field');
@@ -111,15 +107,9 @@ async function open(page, control, name, destinationGate, facts) {
     await page.locator('#new-message-sheet[open]').getByRole('tab', { name: 'Reply', exact: true }).click();
     return page.locator('#new-message-sheet[open] #inline-center-dossier-reply').locator(replyField);
   }
-  if (['conversation', 'outcome', 'posted'].includes(name) || destinationGate) await page.keyboard.press('Alt+c');
-  else await page.locator('#new-message').click();
+  await page.locator('#new-message').click();
   const field = page.locator('#new-message-sheet[open] #inline-writing-body');
-  if (destinationGate) await page.getByText('Reading Conversation…', { exact: true }).waitFor();
-  if (name === 'posted') {
-    await field.fill('What is the forecast?');
-    await page.locator('#inline-send:enabled').click();
-    return page.locator('.sheet-dossier-reply textarea');
-  }
+  if (name === 'outcome') await page.locator('#inline-post-destination:visible').waitFor();
   if (name === 'destination') {
     await field.fill('#trellis');
     await field.press('End');
@@ -150,9 +140,9 @@ async function paste(field, count = 1, onEnter = false, empty = false) {
   }, { count, onEnter, empty });
 }
 
-async function check(name, held, { reopen = false, slow = false, gap, count = 1, body = '', click = false, edit = false, rejected = false } = {}) {
-  const action = rejected ? 'rejected' : edit ? 'edit' : click ? 'button' : reopen ? 'reopen' : gap != null ? 'gap' + gap : held ? 'uploading' : 'ready';
-  const label = name + (slow ? '-slow-' : '-') + action;
+async function check(name, held, { gap, count = 1, body = '', click = false, edit = false, rejected = false } = {}) {
+  const action = rejected ? 'rejected' : edit ? 'edit' : click ? 'button' : gap != null ? 'gap' + gap : held ? 'uploading' : 'ready';
+  const label = name + '-' + action;
   const child = spawn('/usr/bin/python3', teamPage(name) ? ['-IB', 'tests/fixtures/team_page.py', '--long-agent']
     : ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
   const { control, exit } = fixtureControl(child);
@@ -172,15 +162,13 @@ async function check(name, held, { reopen = false, slow = false, gap, count = 1,
   page.setDefaultTimeout(5500);
   let release;
   const gate = new Promise(resolve => { release = resolve; });
-  let resolveDestination;
-  const destination = new Promise(resolve => { resolveDestination = resolve; });
   const errors = [], commands = [];
   const isSend = request => ['message.send', 'message.post', 'opening.publish'].includes(request.kind);
   const sends = () => commands.filter(isSend);
   page.on('pageerror', error => errors.push(error.message));
   try {
     const facts = {};
-    const field = await open(page, control, name, slow && destination, facts);
+    const field = await open(page, control, name, facts);
     await field.waitFor();
     await field.fill(body);
     page.on('request', request => {
@@ -216,16 +204,12 @@ async function check(name, held, { reopen = false, slow = false, gap, count = 1,
       if (name === 'cover') await page.locator('.cover-ask-chips .image-open[aria-label*="station.png · Ready"]').first().waitFor();
       else await page.locator('.image-choice:visible').filter({ hasText: /station.png · Ready/ }).first().waitFor();
     }
-    const lookup = slow && name === 'destination' && page.waitForResponse(response =>
-      new URL(response.url()).pathname === '/api/view' && response.request().postDataJSON().name === 'conversation');
     if (gap == null) assert.equal(await field.evaluate(node => node === document.activeElement), true, 'paste kept focus');
     if (click) await page.locator(name === 'reader' ? '#send-reply' : '#opening-send').click();
     else await page.keyboard.press('Meta+Enter');
     const elapsed = await page.evaluate(() => window.pasteToEnter);
     if (!click) assert.ok(Number.isFinite(elapsed), 'the page received Cmd-Return after paste');
     assert.ok(await upload, 'paste started the upload');
-    resolveDestination();
-    if (lookup) await (await lookup).finished();
     if (held) {
       assert.equal(sends().length, 0, 'no premature send');
       if (['reader', 'opening'].includes(name)) {
@@ -234,13 +218,6 @@ async function check(name, held, { reopen = false, slow = false, gap, count = 1,
         await page.screenshot({ path: out + '/' + engine + '-' + label + '-waiting.png', animations: 'disabled' });
         if (edit) await field.fill('New writing');
       }
-      if (reopen) {
-        const sheet = page.locator('#new-message-sheet[open]');
-        await page.keyboard.press('Escape');
-        await sheet.waitFor({ state: 'hidden' });
-        await page.keyboard.press('Alt+c');
-        await field.waitFor();
-      }
       release();
     }
     if (edit) {
@@ -248,12 +225,6 @@ async function check(name, held, { reopen = false, slow = false, gap, count = 1,
       await page.locator(name === 'reader' ? '#send-reply:enabled' : '#opening-send:enabled').waitFor();
       assert.equal(await field.inputValue(), 'New writing');
       assert.equal(sends().length, 0, 'editing cancelled the queued send');
-      await field.press('Meta+Enter');
-    }
-    if (reopen) {
-      await page.locator('.sheet-dossier-reply .image-choice').filter({ hasText: /station.png · Ready/ }).waitFor();
-      await page.locator('.sheet-dossier-reply button[type=submit]:enabled').waitFor();
-      assert.equal(sends().length, 0, 'closing cancelled the queued send and kept the picture');
       await field.press('Meta+Enter');
     }
     const response = await sent;
@@ -312,7 +283,6 @@ async function check(name, held, { reopen = false, slow = false, gap, count = 1,
     console.error('FAIL', engine, label, commands.map(command => command.kind), errors, error.message.slice(0, 600));
     process.exitCode = 1;
   } finally {
-    resolveDestination();
     release();
     await page.close();
     child.stdin.end();
@@ -321,7 +291,7 @@ async function check(name, held, { reopen = false, slow = false, gap, count = 1,
 }
 
 try {
-  for (const name of ['reader', 'opening', 'dossier', 'reply', 'conversation', 'destination', 'inline', 'cover', 'posted']) {
+  for (const name of ['reader', 'opening', 'dossier', 'reply', 'destination', 'inline', 'cover']) {
     if ((name + '-gap0').match(filter)) await check(name, true, { gap: 0, count: 2,
       body: ['reader', 'dossier', 'inline'].includes(name) ? '@fixture-notebook-agent Two pictures' : 'Two pictures' });
     if ((name + '-gap30').match(filter)) await check(name, false, { gap: 30 });
@@ -331,9 +301,4 @@ try {
   }
   for (const held of [true, false]) for (const name of surfaces)
     if ((name + '-' + (held ? 'uploading' : 'ready')).match(filter)) await check(name, held);
-  if ('posted-reopen'.match(filter)) await check('posted', true, { reopen: true });
-  if ('destination-slow-uploading'.match(filter)) await check('destination', true, { slow: true });
-  for (const held of [true, false])
-    if (('conversation-slow-' + (held ? 'uploading' : 'ready')).match(filter))
-      await check('conversation', held, { slow: true });
 } finally { await browser.close(); }

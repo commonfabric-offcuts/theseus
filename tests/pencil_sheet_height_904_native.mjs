@@ -172,18 +172,6 @@ try {
   assert.ok((await box()).height < 600, 'reset goes back to the content height');
 
   near(await drag(600), 600, 'dragging again can restore the larger room');
-  await tab('Conversation').click();
-  await writing.fill('A question for the isolated Conversation height test.');
-  await sheet.getByRole('button', { name: 'Send', exact: true }).click();
-  const thread = sheet.locator('#inline-sheet-dossier [data-dossier-scroll]');
-  await thread.locator('article').first().waitFor();
-  const reply = sheet.locator('.sheet-dossier-reply');
-  await reply.getByRole('textbox', { name: 'Reply', exact: true }).waitFor();
-  await reply.getByText('Reading reply draft…', { exact: true }).waitFor({ state: 'hidden' });
-  const threadHeight = (await box(thread)).height;
-  await page.screenshot({ path: out + '/conversation-600.png' });
-  near(await drag(500), 500, 'the sheet can shrink while the Conversation thread is open');
-  near(threadHeight - (await box(thread)).height, 100, 'the Conversation thread takes the extra room');
   assert.deepEqual(faults, []);
   await page.close();
 

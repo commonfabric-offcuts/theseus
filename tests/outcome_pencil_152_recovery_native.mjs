@@ -152,7 +152,10 @@ async function purpose(context, facts, run) {
     const purposeInput = page.getByRole('textbox', { name: 'Purpose of this outcome' });
     await purposeInput.fill(purpose);
     await purposeInput.press('Alt+c');
-    await sheet(page).getByRole('tab', { name: 'Conversation', exact: true, selected: true }).waitFor();
+    assert.equal(await sheet(page).isVisible(), false);
+    await purposeInput.press('Enter');
+    await pencil(page).click();
+    await sheet(page).getByRole('tab', { name: 'Dossier', exact: true, selected: true }).waitFor();
     await page.waitForFunction(words => document.getElementById('topic-description').textContent === words, purpose);
     assert.equal((await facts.api.view('workspace', { workspace_id: 'w1' })).workspace.purpose, purpose);
     await closePencil(page);

@@ -116,13 +116,6 @@
   dialog.composer-home[open]:not(.notebook-mode) #inline-composer .compose-actions>button{
     position:relative;z-index:7
   }
-  dialog.composer-home:not(.notebook-mode) #inline-composer:has(#inline-kind-conversation:not([hidden])){
-    /* Let the tabs wrap inside their own border before their labels collide. */
-    &>.pencil-destination{min-width:0;max-width:100%;flex-wrap:wrap;justify-content:flex-start}
-    &>.pencil-destination>.pencil-kinds{min-width:0;flex-wrap:wrap}
-    &>.pencil-destination>.pencil-kinds button{flex:none;padding-inline:.45rem}
-    &>.compose-head>.save-status{max-width:100%}
-  }
 }
 
 @container composer-audience (inline-size < 6ch) {

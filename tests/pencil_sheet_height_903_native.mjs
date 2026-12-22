@@ -110,16 +110,7 @@ try {
       assert.equal(await editor.inputValue(), draft);
 
       await press(tab('Note'));
-      const note = await bounds(sheet, sheet);
-      await press(tab('Conversation'));
-      await editor.fill('A question from the isolated height test.');
-      await press(sheet.getByRole('button', { name: 'Send', exact: true }));
-      await sheet.locator('#inline-sheet-dossier [data-dossier-cards] article').first().waitFor();
-      const conversation = await bounds(sheet, sheet);
-      assert.ok(conversation.height > note.height, 'the Conversation thread can grow the sheet');
-      assert.ok(Math.abs(conversation.bottom - note.bottom) <= 1, 'the thread keeps the same bottom edge');
-      await press(tab('Note'));
-      same(conversation, await bounds(sheet, sheet), 'Conversation → Note');
+      await bounds(sheet, sheet);
       await page.screenshot({ path: `${out}/note-${width}-${theme}.png` });
       run.motion = await page.evaluate(() => window.sheetGrowth);
       if (theme === 'dark') assert.deepEqual(run.motion, [], 'reduced motion skips the growth animation');
@@ -136,10 +127,8 @@ try {
       if (await taller.getAttribute('aria-pressed') === 'true') await press(taller);
       await press(taller);
       assert.equal(await taller.getAttribute('aria-pressed'), 'true');
-      for (const inactive of ['Search', 'Conversation']) {
-        await press(tab(inactive));
-        await taller.waitFor({ state: 'hidden' });
-      }
+      await press(tab('Search'));
+      await taller.waitFor({ state: 'hidden' });
       await press(tab('Note'));
       await taller.waitFor();
       assert.equal(await taller.getAttribute('aria-pressed'), 'true', 'Taller stays with the draft in writing modes');

@@ -36,7 +36,6 @@ try {
       message: page.locator('#inline-kind-message'),
       note: page.locator('#inline-kind-note-card'),
       search: page.locator('#inline-kind-search'),
-      conversation: page.locator('#inline-kind-conversation'),
     };
     const order = [];
     for (const [kind, tab] of Object.entries(tabs)) if (await tab.count()) order.push(kind);

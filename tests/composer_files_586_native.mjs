@@ -290,21 +290,6 @@ try {
   await verifyRetired(deliveredFile);
   checks.push('Delivered file downloads the original ZIP and releases its link when the cover retires');
 
-  await page.goto(origin + '/?workspace=w1');
-  await ready();
-  await pencil();
-  await press(sheet.getByRole('tab', { name: 'Conversation', exact: true }));
-  await pencilField.fill('Can you review the harbor attachments?');
-  await press(pencilScope.locator('#inline-send'));
-  const dossier = sheet.getByRole('region', { name: 'Posted dossier' });
-  const reply = dossier.getByRole('textbox', { name: 'Reply', exact: true });
-  await reply.waitFor();
-  await exercise({ scope: dossier, plus: dossier.getByRole('button', { name: 'Add to this message', exact: true }), field: reply, label: 'Dossier' });
-  await press(dossier.getByRole('button', { name: 'Send reply', exact: true }));
-  const sheetFile = await openZip(dossier.getByRole('button', { name: `Open ${zipName} in a new tab`, exact: true }));
-  await press(sheet.locator('#new-message-close'));
-  await verifyRetired(sheetFile);
-  checks.push('SheetDossier reply downloads the original ZIP and releases its link when the sheet closes');
   assert.deepEqual(pageErrors, []);
 } catch (error) {
   if (page) checks.push(await page.locator('#inline-composer').evaluate(node => ({

@@ -101,12 +101,12 @@ try {
   await field.fill('Keep the morning report');
   await shot('reply');
   for (let round = 0; round < 2; round++) {
-    for (const name of ['Dossier', 'Note', 'Search', 'Conversation', 'Reply', 'Dossier']) {
+    for (const name of ['Dossier', 'Note', 'Search', 'Reply', 'Dossier']) {
       await page.keyboard.press('Tab');
       await check(name);
     }
     if (!round) await shot('dossier');
-    for (const name of ['Reply', 'Conversation', 'Search', 'Note', 'Dossier', 'Reply']) {
+    for (const name of ['Reply', 'Search', 'Note', 'Dossier', 'Reply']) {
       await page.keyboard.press('Shift+Tab');
       await check(name);
     }
@@ -148,7 +148,7 @@ try {
   await closeTo('Reply');
   await dockedReply.waitFor();
   assert.equal(await dockedReply.inputValue(), 'Keep ');
-  for (const [key, name] of [['Alt+d', 'Dossier'], ['Alt+s', 'Search'], ['Alt+n', 'Note'], ['Alt+c', 'Conversation']]) {
+  for (const [key, name] of [['Alt+d', 'Dossier'], ['Alt+s', 'Search'], ['Alt+n', 'Note']]) {
     await page.locator('#new-message').focus();
     await page.keyboard.press(key);
     await sheet.waitFor();
@@ -176,8 +176,8 @@ try {
   const outcome = await openPage('workspace=w1');
   await outcome.getByRole('button', { name: 'New message', exact: true }).click();
   await outcome.locator('#new-message-sheet[open]').getByRole('tab',
-    { name: 'Conversation', exact: true, selected: true }).waitFor();
-  await outcome.screenshot({ path: out + '/' + engine + '-outcome-conversation.png', animations: 'disabled' });
+    { name: 'Dossier', exact: true, selected: true }).waitFor();
+  await outcome.screenshot({ path: out + '/' + engine + '-outcome-dossier.png', animations: 'disabled' });
   assert.deepEqual(errors, []);
   console.log(engine, 'floating defaults, shortcuts, docked drafts and Cmd-Return passed');
 } finally {

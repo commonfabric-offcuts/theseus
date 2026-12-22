@@ -156,14 +156,6 @@ try {
       await tab('Dossier').click();
       await checkEnd(main, 'Dossier after Search');
       await main.evaluate(input => input.setSelectionRange(1, 1));
-      await tab('Conversation').click();
-      await checkEnd(main, 'New Conversation after a tab press');
-      if (!phone) {
-        await tab('Dossier').click();
-        await main.evaluate(input => input.setSelectionRange(1, 1));
-        await page.keyboard.press('Alt+c');
-        await checkEnd(main, 'New Conversation using the pencil shortcut');
-      }
       await tab('Reply').click();
       await checkEnd(field, 'Reply after Dossier');
       if (phone || viewport.height === 1100) {
