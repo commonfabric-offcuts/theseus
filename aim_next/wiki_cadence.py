@@ -5,6 +5,7 @@ import json
 import re
 from zoneinfo import ZoneInfo
 
+from .cadence_plan import plan_schedule as _plan_schedule
 from .contract import Refusal, _json
 from .health import HEALTH_ACTOR
 from .schedule_timing import _local_timing, plan_local_slot
@@ -19,8 +20,6 @@ SEED = "seed:"
 BATCH = 20
 PACIFIC = "America/Los_Angeles"
 WALL_TIME = "03:00:00"
-MINUTE_MS = 60_000
-HOUR_MS = 60 * MINUTE_MS
 # Drop only the old plan on reconfiguration. Completion history belongs
 # to the Wiki, including while it is paused or running on request.
 PLAN_FIELDS = {"cadence", "weekday", "schedule", "next_due_ms", "ready_by_ms", "last_target_ms",
@@ -152,27 +151,6 @@ def _preserved_weekly_slot(store, db, wiki_id, now, prior):
     # A pause before the first weekly slot must not wake the keeper early.
     due = prior.get("next_due_ms", prior.get("resume_from_ms"))
     return _slot(now if due is None else max(now, due - 1), "weekly", weekday=weekday)
-
-
-def _plan_schedule(state, now):
-    schedule = state["schedule"]
-    timing = {"kind": "daily", "timezone": schedule["timezone"], "at": schedule["at"] + ":00"}
-    ready = schedule["aim"] == "ready"
-    lead = 0
-    if ready:
-        samples = state.get("durations_ms")
-        lead = min(max(samples) + 15 * MINUTE_MS, 12 * HOUR_MS) if samples else HOUR_MS
-    # Plan in target time. A shorter estimate after an early finish must
-    # never wake the same target again, even after pausing and resuming.
-    cutoff = max(now + lead, state.get("last_target_ms", now))
-    if "days" in schedule:
-        target = min(plan_local_slot(dict(timing, kind="weekly", weekday=day), cutoff)["next_due_ms"]
-                     for day in schedule["days"])
-    else:
-        target = plan_local_slot(timing, cutoff)["next_due_ms"]
-    state["next_due_ms"] = target - lead
-    if ready:
-        state["ready_by_ms"] = target
 
 
 def _reschedule(db, wiki_id, prior, state):

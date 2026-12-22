@@ -373,3 +373,33 @@ test('a stale pin cannot start a run, and the current pin may confirm and send e
   await sent;
   assert.match(row.text, /already running/);
 });
+
+for (const order of ['oldest first', 'newest first']) {
+  test(`cover status uses the latest completed reply in ${order} history and ignores skips and timeouts`, t => {
+    const lookups = [];
+    const { draw } = setup(t, { knownReply: id => { lookups.push(id); return source('Latest tide', 2); } });
+    const runs = [completion('failed', now - hour, 1), completion('done', now - 60_000, 2),
+      { outcome: 'no_result', run_message_id: 'timed-out', at_ms: now - 1 },
+      { outcome: 'skipped', reason: 'paused', at_ms: now }];
+    if (order === 'newest first') runs.reverse();
+    const original = [...runs];
+    const row = draw({ runs });
+    assert.equal(row.dataset.phase, 'done');
+    assert.match(row.text, /Latest tide/);
+    assert.match(row.querySelector('a').href, /message=m-run-2/);
+    assert.deepEqual([...new Set(lookups)], ['m-reply-2']);
+    assert.deepEqual(runs, original);
+  });
+}
+
+test('reply-less slots never issue a lookup or paint a successful result', t => {
+  const { draw } = setup(t, { knownReply: () => assert.fail('no reply to look up'),
+    readReply: () => assert.fail('no reply to fetch') });
+  const skip = { outcome: 'skipped', at_ms: now, reason: 'running' };
+  const row = draw({ runs: [skip] });
+  assert.equal(row.dataset.phase, 'ready');
+  assert.equal(row.querySelector('a'), null);
+  draw({ runs: [skip, { outcome: 'no_result', run_message_id: 'm-old', started_ms: now - hour, at_ms: now }] });
+  assert.equal(row.dataset.phase, 'silent');
+  assert.match(row.querySelector('a').href, /message=m-old/);
+});
