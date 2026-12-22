@@ -24,12 +24,27 @@ function shelfFor(store = new Map(), readTrash = async () => ({ items: [], next_
   return { doc, shelf, paint };
 }
 
-test('1483 only opening the populated Trash reads its rows', async () => {
+test('1483 both controls survive an empty shelf and only opening Trash reads it', async () => {
   let reads = 0;
-  const { shelf } = shelfFor(new Map(), async () => { reads++; return { items: [], next_cursor: null }; });
+  const { shelf, paint } = shelfFor(new Map(), async () => {
+    reads++;
+    return { items: [{ message_id: 'old', excerpt: 'Old notes' }], next_cursor: null };
+  });
+  const archive = shelf.archived.toggle, trash = shelf.trash.summary;
+  shelf.setDossierCounts({ archived: 0, done: 0, trashed: 0 });
+  paint(0);
+  assert.equal(shelf.root.hidden, true);
+  assert.equal(archive.hidden, true);
+  assert.equal(trash.hidden, true);
+  shelf.setDossierCounts({ archived: 1, done: 0, trashed: 1 });
+  paint(1);
+  assert.equal(shelf.archived.toggle, archive);
+  assert.equal(shelf.trash.summary, trash);
+  assert.equal(archive.hidden, false);
+  assert.equal(trash.hidden, false);
   assert.equal(shelf.root.hidden, false);
   assert.deepEqual(shelf.head.children.map(el => el.getAttribute('aria-label')), ['Done', 'Archived', 'Trash', 'Archived view']);
-  assert.equal(shelf.archived.count.textContent, '');
+  assert.equal(shelf.archived.count.textContent, '1');
   assert.equal(shelf.trash.count.textContent, '1');
   assert.equal(shelf.view.trigger.hidden, true);
   assert.equal(shelf.archived.toggle.getAttribute('aria-expanded'), 'false');
