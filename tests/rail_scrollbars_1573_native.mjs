@@ -48,11 +48,16 @@ async function check({ origin, instance_id, actor }, width, mode, look, mobile =
       localStorage.setItem('theseus-look', look);
       localStorage.setItem('theseus-one-outcome', mode === 'multi' ? '' : 'on');
       localStorage.setItem('aim-next.outline-open.' + scope, '{"trail-19":true}');
-      if (mode === 'stacked') localStorage.setItem('aim-next.monograms.' + scope, '["trail-0","trail-19"]');
     }, { scope: JSON.stringify([instance_id, actor]), mode, look });
     await page.goto(origin + '/?topic=walk-0');
     await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
     if (phone) await page.locator('#rail-open').tap();
+    if (mode === 'stacked') {
+      await rail.locator('.ol-tile[data-workspace-id="trail-19"]').click({ modifiers: ['Meta'] });
+      await page.reload();
+      await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
+      if (phone && !await page.locator('#rail.open').count()) await page.locator('#rail-open').tap();
+    }
     await current.waitFor();
     assert.equal(await rail.locator('#outline[data-single]').count(), Number(single));
     assert.equal(await rail.locator('#outline > .ol-list[data-stacked]').count(), Number(mode === 'stacked'));
