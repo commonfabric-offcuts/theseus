@@ -392,7 +392,9 @@ Give the source message ID and up to 12 pages. Each page needs a name.
 The default kind is `Guide`. Each section needs a name and may supply a
 [view](knowledge.md#build-a-wiki-in-one-transaction), facts and tasks. Give
 each fact or task a subject and words. The field defaults to `Note`. Facts
-also accept `kind` (including `question`) and `unchecked`. Tasks accept
+also accept `kind` (including `question`) and `unchecked`. Give an answer
+fact `"answers": "QUESTION_ID"` to link it to a question, even when reusing
+a matching fact. The entire build rolls back if the link fails. Tasks accept
 `owner` (actor ID) and `from` (name). Either can override `source` or give
 `date` as a day or local wall time without a zone, or `date_ms` instead.
 
@@ -418,6 +420,13 @@ ID and revision. For `Recording: ask first` or an offer requiring approval, use
 to that offer for an open question. If it is `proposed`,
 leave Record to the person. For any `current` fact, check its placement and
 source with `page show PAGE` before describing it as recorded.
+
+For a Research Wiki, `aim-next know research WIKI` shows Home's page ID,
+the opening questions and the number with current answers. Follow More for
+later questions. For direct recording, add `--answers QUESTION` to
+`know add`. After checking Home, `aim-next wiki ran WIKI` records the run
+and reports how many opening questions still need answers. A positive
+`open_questions` count does not block the run.
 
 Use `aim-next wiki check PAGE` to count page-quality
 findings in the current facts. It flags values longer than 120 characters, dates
@@ -659,7 +668,7 @@ default replies become Asks that a named agent can close for themselves with
 - `wiki proposed WIKI [--set-aside] [--cursor CURSOR] [--limit N]` reads open offers or the Set aside queue.
 - `know propose WIKI TOPIC --why REASON (--message MESSAGE | --note ITEM --quote QUOTE) [--operation ID] ...` offers a change for a person to review. Give a fact's `--subject SUBJECT --words TEXT|-`, add `--question` for an open question, or use `--move FACT` to propose moving a current fact. A placement uses `--page PAGE` or `--new-page NAME --page-kind KIND` with `--field FIELD --section SECTION`. A short field value uses `--value TEXT`. An ordinary fact can take `--date DATE` or `--date-ms MS` without a placement. A task uses `--task`, with either date flag for the due date and `--owner ACTOR`. Use `--answers QUESTION` to name the open question a source answers, and `--aside REASON` to propose into Set aside.
 - For `--note` the CLI finds the unique exact quote in the current saved Notebook revision and submits its inclusive line range. Quotes with no match or more than one match are refused. If the write's confirmation is lost, use `retry OPERATION` to resend the saved request with the exact same revision and lines.
-- `know add TOPIC --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` adds a fact. Sources default to an empty list and may be given as a JSON array of source pointers.
+- `know add TOPIC --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--answers QUESTION] [--operation ID] TEXT|-` adds a fact. With `--answers`, it records the fact and its answer link together or neither. Use the returned revision for placement. Sources default to an empty list and may be given as a JSON array of source pointers.
 - `know supersede FACT --expected REVISION --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` replaces a fact in its topic.
 - `know retire FACT --expected REVISION [--operation ID]` retires a fact.
   Use the same command to withdraw your own pending Wiki offer, even when
