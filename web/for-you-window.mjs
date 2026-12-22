@@ -574,6 +574,8 @@ export class ForYouWindow {
     else this.everywhere = !this.everywhere;
     this.closed = null;
     this.resetEmpty();
+    // A scope change can arrive empty without ever showing a row. A manual open stays open.
+    this.emptyArmed = this.onDesktopOutcome();
     this.resetPages();
   }
 
@@ -1573,7 +1575,6 @@ export class ForYouWindow {
     }
     const elsewhere = this.onDesktopOutcome() && !this.everywhere &&
       (this.elsewhere > 0 || this.elsewhereReleases > 0 || this.elsewhereDeadlines > 0);
-    this.keepElsewhereSummary = elsewhere && !this.scope && !this.outcomeOpener;
     const checking = this.hasChecking;
     const answerRows = this.visibleAnswers();
     const answers = answerRows.length > 0 || this.hasSnoozed;
@@ -1618,6 +1619,11 @@ export class ForYouWindow {
     frame.byline.classList.toggle('for-you-empty-byline', emptyOutcome);
     if (outcomeStarting) {
       frame.byline.textContent = this.readFailed ? ' — Could not read For you' : ' — Loading…';
+    } else if (folded && emptyOutcome) {
+      const parts = this.elsewhereCounts().map(({ count, question, short }) =>
+        count + ' ' + (question ? 'elsewhere' : short));
+      const summary = ' — Nothing here · ' + parts.join(' · ');
+      if (frame.byline.textContent !== summary) frame.byline.textContent = summary;
     } else if (first || (this.scope && !folded) || elsewhere || checking || answers) {
       const peek = isNotice(first) ? noticeHeading(first)
         : first ? `${this.nameOf(first.wait.author_id)}: ${withoutInlineEmphasis(first.wait.text)}` : '';
@@ -1765,7 +1771,7 @@ export class ForYouWindow {
     // A result row is confirmation, not another outstanding wait. Opening
     // an already empty surface must never start the countdown.
     if ((!sheetOpen && this.frame.state.folded) || rows.some(row => row.result && row.replacedWait)) this.resetEmpty();
-    else if (first || answersShown || this.hasChecking || this.cursor != null || (!sheetOpen && this.keepElsewhereSummary)) {
+    else if (first || answersShown || this.hasChecking || this.cursor != null) {
       this.resetEmpty();
       this.emptyArmed = sheetOpen ? Boolean(first?.wait?.ask_id) : Boolean(first || answersShown || this.hasChecking);
     } else if (this.emptyArmed) {
@@ -1970,6 +1976,13 @@ export class ForYouWindow {
         ? 'Show this outcome ›' : `${elsewhere} more in this outcome ›` };
     }
     if (this.everywhere) return { label: 'Only this outcome ›' };
+    const counts = this.elsewhereCounts();
+    // The phone sheet keeps its existing text link.
+    const links = counts.map(part => part.question ? `${part.count}${empty ? '' : ' more'} in other outcomes` : part.words);
+    return { label: links.length ? links.join(' · ') + ' ›' : '', counts };
+  }
+
+  elsewhereCounts() {
     const counts = [];
     if (this.elsewhere) counts.push({ count: this.elsewhere, question: true, short: 'other outcomes',
       words: `${this.elsewhere} waiting on you in other outcomes` });
@@ -1980,9 +1993,7 @@ export class ForYouWindow {
       const short = this.elsewhereDeadlines === 1 ? 'deadline' : 'deadlines';
       counts.push({ count: this.elsewhereDeadlines, short, words: `${this.elsewhereDeadlines} comment ${short} elsewhere` });
     }
-    // The phone sheet keeps its existing text link.
-    const links = counts.map(part => part.question ? `${part.count}${empty ? '' : ' more'} in other outcomes` : part.words);
-    return { label: links.length ? links.join(' · ') + ' ›' : '', counts };
+    return counts;
   }
 
   paintOutcomeButton(label, counts) {

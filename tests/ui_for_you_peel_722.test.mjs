@@ -841,6 +841,68 @@ test('an empty For you window folds once at 600 ms and stays open if deliberatel
   } finally { fy.dispose(); }
 });
 
+test('draining a desktop outcome folds with just the nonzero counts, then manual reopen stays open', async () => {
+  const { fy, timers, setAnswer } = makeEnv(sampleItems());
+  fy.workspace = 'w1';
+  fy.now = () => 0;
+  try {
+    await fy.load();
+    const { title, state, byline } = fy.frame;
+    dispatch(title, 'click');
+    const empty = { count: 0, items: [], next_cursor: null, elsewhere: 9, elsewhere_deadlines: 1 };
+    setAnswer(empty);
+    await fy.load();
+    const fold = timers.get(fy.emptyTimer);
+    assert.equal(fold?.ms, 600);
+    fold.fn();
+    assert.equal(state.folded, true);
+    assert.equal(byline.textContent, ' — Nothing here · 9 elsewhere · 1 deadline');
+    setAnswer({ ...empty, elsewhere: 0, elsewhere_releases: 1, elsewhere_deadlines: 2 });
+    await fy.load();
+    assert.equal(byline.textContent, ' — Nothing here · 1 release · 2 deadlines');
+    dispatch(title, 'click');
+    await fy.load();
+    assert.equal(fy.emptyTimer, null);
+    assert.equal(state.folded, false);
+    assert.equal(fy.outcomeScopeButton.hidden, false);
+  } finally { fy.dispose(); }
+});
+
+test('returning to an empty outcome arms a fresh fold that new rows can cancel', async () => {
+  const { fy, timers, setAnswer } = makeEnv([]);
+  fy.workspace = 'w1';
+  fy.now = () => 0;
+  const empty = { count: 0, items: [], next_cursor: null, elsewhere_releases: 2 };
+  const switchTo = async answer => {
+    setAnswer(answer);
+    fy.changeOutcomeScope();
+    timers.get(fy.refreshTimer).fn();
+    await fy.reload();
+  };
+  try {
+    setAnswer(empty);
+    await fy.load();
+    dispatch(fy.frame.title, 'click');
+    assert.equal(fy.emptyTimer, null);
+    for (const cancel of [true, false]) {
+      await switchTo({ count: 1, items: sampleItems().slice(1), next_cursor: null });
+      await switchTo(empty);
+      const id = fy.emptyTimer;
+      assert.equal(timers.get(id)?.ms, 600);
+      if (cancel) {
+        setAnswer({ count: 1, items: sampleItems().slice(0, 1), next_cursor: null });
+        await fy.load();
+        assert.equal(timers.has(id), false);
+        assert.equal(fy.frame.state.folded, false);
+      } else {
+        timers.get(id).fn();
+        assert.equal(fy.frame.state.folded, true);
+        assert.equal(fy.frame.byline.textContent, ' — Nothing here · 2 releases');
+      }
+    }
+  } finally { fy.dispose(); }
+});
+
 test('new asks, reply drafts, refreshes, close and dispose interrupt a pending For you fold', async () => {
   for (const interrupt of ['arrival', 'draft', 'refresh', 'close', 'dispose']) {
     const { fy, timers, setAnswer, doc } = makeEnv(sampleItems().slice(0, 1));
