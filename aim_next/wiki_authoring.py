@@ -152,8 +152,9 @@ For a Wiki that learns a subject
    Keep that line within 160 characters. For direct recording, use
    know add TOPIC --subject SUBJECT --sources JSON --answers QUESTION WORDS
    File the returned revision with fact place, or give a fact in wiki build
-   the field "answers": "QUESTION_ID". For approval use know propose with
-   --answers QUESTION and leave Record to the person.
+   the field "answers": "QUESTION_ID".
+   When Ask before recording is on, use know propose.
+   Include --answers QUESTION in the offer and leave Record to the person.
 3. Run wiki check PAGE on Home to check every opening answer.
 4. Run wiki ran WIKI to record the run even if some questions remain open.
    Report any gaps. Include --wiki-done WIKI when replying about completion.

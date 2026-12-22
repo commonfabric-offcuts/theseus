@@ -147,9 +147,9 @@ Check **Ask before recording** with `aim-next wiki show WIKI`.
    When direct recording is allowed, use
    `aim-next know add TOPIC --subject SUBJECT --sources JSON --answers QUESTION WORDS`
    and file the returned revision with `fact place`. For a batch, give each
-   answer fact `"answers": "QUESTION_ID"` in `wiki build`. If approval is
-   required, use `know propose` with `--answers QUESTION` and leave Record
-   to the person.
+   answer fact `"answers": "QUESTION_ID"` in `wiki build`.
+   When **Ask before recording** is on, use `know propose`.
+   Include `--answers QUESTION` in the offer and leave Record to the person.
 3. Run `aim-next wiki check PAGE` using Home's page ID. Verify each linked
    answer and source.
 4. Run `aim-next wiki ran WIKI` to record the run. It reports any unanswered
