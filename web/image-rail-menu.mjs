@@ -244,7 +244,7 @@ export class ImageRailMenu {
       const items = [
         ...(row.openResource ? [{ label: image.download ? 'Download file' : 'Open in window', glyph: 'openpage',
           act: () => perform(row.openResource) }] : []),
-        ...(inline ? handles.picturePinItems?.(image) ?? [] : []),
+        ...(handles.picturePinItems?.({ ...image, inline }) ?? []),
         ...attachmentMenuItems({ doc: rail.doc, inline, label, read, open: row.openResource ? null : () => row.click(), current: active,
           address: () => inline ? imageAddress(image) : placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
           notice: words => this.notice(words) }),

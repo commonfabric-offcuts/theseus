@@ -716,7 +716,9 @@ export class PeoplePanel {
   paintTopicUndo(undo) {
     this.clearTopicUndo();
     const remaining = undo.deadline - Date.now();
-    if (remaining <= 0) return;
+    const doc = this.host.ownerDocument;
+    const sheet = doc.getElementById?.('new-message-sheet');
+    if (remaining <= 0 || sheet?.open) return;
     const { person, present, dialog } = undo;
     const label = this.choiceName(person, [...this.people, ...this.candidates()]);
     const words = element('span', { textContent: undo.words ?? (present ? `Added ${label}` : `Removed ${label}`) });
@@ -732,10 +734,19 @@ export class PeoplePanel {
     };
     const notice = element('div', { className: 'release-toast topic-participation-undo' }, words, button);
     this.topicUndo = undo;
-    undo.toast = mountToast(this.host.ownerDocument, notice, {
-      host: dialog?.isConnected && dialog.open ? dialog : this.host.ownerDocument.body,
+    // Pencil can open from several places. Retire just this notice before
+    // the first modal paint, leaving any Undo already requested in flight.
+    const opening = sheet && new doc.defaultView.MutationObserver(() => {
+      if (sheet.open && this.topicUndo === undo) this.clearTopicUndo();
+    });
+    opening?.observe(sheet, { attributes: true, attributeFilter: ['open'] });
+    undo.toast = mountToast(doc, notice, {
+      host: dialog?.isConnected && dialog.open ? dialog : doc.body,
       duration: remaining, undo: true,
-      expire: () => { if (this.topicUndo === undo) this.topicUndo = null; },
+      removed: () => {
+        opening?.disconnect();
+        if (this.topicUndo === undo) this.topicUndo = null;
+      },
     });
   }
 
