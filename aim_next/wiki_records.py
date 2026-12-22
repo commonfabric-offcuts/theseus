@@ -291,24 +291,25 @@ class WikiRecords:
 
     def _command_wiki_update(self, db, actor, envelope):
         args, target = envelope['args'], envelope['target']
-        if set(target) != {'wiki_id'} or not args or set(args) - SETTINGS - {'resume_cadence', 'restore_pause_from'}:
+        if set(target) != {'wiki_id'} or not args or set(args) - SETTINGS - {'resume_cadence', 'restore_cadence_from'}:
             raise Refusal('INVALID_ARGUMENT', 'Name a Wiki and the settings to edit')
         wiki = self._wiki(db, actor, target['wiki_id'])
         topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
         _revision(envelope['expected'], 'topic_revision', topic['version'])
         resume = 'resume_cadence' in args
-        leaving_pause = wiki['cadence'] == 'paused' and (resume or args.get('cadence', 'paused') != 'paused')
-        prior = wiki_cadence.read_state(db, wiki['id']) if leaving_pause or 'schedule' in args else {}
-        restore_pause = None
-        if 'restore_pause_from' in args:
-            if args.get('cadence') != 'paused' or 'schedule' in args or resume:
-                raise Refusal('INVALID_ARGUMENT', 'Restore a pause without setting a new schedule')
-            saved = committed_result(db, actor, args['restore_pause_from'], 'wiki.update')
-            if saved.get('wiki_id') != wiki['id'] or 'previous_pause' not in saved:
-                raise Refusal('FORBIDDEN', 'No committed change of yours away from Paused for this Wiki')
+        restore_plan = None
+        if 'restore_cadence_from' in args:
+            if 'cadence' in args or 'schedule' in args or resume:
+                raise Refusal('INVALID_ARGUMENT', 'Restore a cadence without setting a new one')
+            saved = committed_result(db, actor, args['restore_cadence_from'], 'wiki.update')
+            if saved.get('wiki_id') != wiki['id'] or 'previous_plan' not in saved:
+                raise Refusal('FORBIDDEN', 'No committed cadence change of yours for this Wiki')
             if saved['topic_revision'] != topic['version']:
-                raise Refusal('REVISION_CONFLICT', 'The Wiki changed after leaving Paused')
-            restore_pause = saved['previous_pause']
+                raise Refusal('REVISION_CONFLICT', 'The Wiki changed after this cadence change')
+            restore_plan = saved['previous_plan']['state']
+            args = dict(args, cadence=saved['previous_plan']['cadence'])
+        switching = resume or args.get('cadence', wiki['cadence']) != wiki['cadence']
+        prior = wiki_cadence.read_state(db, wiki['id']) if switching or 'schedule' in args else {}
         if resume:
             if args['resume_cadence'] is not True or 'cadence' in args or 'schedule' in args:
                 raise Refusal('INVALID_ARGUMENT', 'Resume the saved cadence without setting a new one')
@@ -334,13 +335,13 @@ class WikiRecords:
             dict(values, id=wiki['id']),
         )
         keeper_id = self._wiki_keeper_id(db, current) if keeper_changed else None
-        if (schedule_changed or previous != keeper_id
+        if (schedule_changed or restore_plan is not None or previous != keeper_id
                 or wiki_cadence.effective_cadence(wiki) != wiki_cadence.effective_cadence(current)):
             wiki_cadence.configure(self, db, current, now, previous=wiki, resume=resume, schedule=schedule,
-                                   restore_pause=restore_pause)
+                                   restore_plan=restore_plan)
         receipt = {'wiki_id': wiki['id']}
-        if leaving_pause:
-            receipt['previous_pause'] = wiki_cadence.paused_plan(prior)
+        if switching:
+            receipt['previous_plan'] = wiki_cadence.saved_plan(wiki, prior)
         if keeper_changed:
             pending = self._wiki_tell_record(db, wiki['id']).get('waiting_for_questions', False)
             if not pending:

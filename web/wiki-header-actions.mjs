@@ -315,15 +315,13 @@ export class WikiHeaderActions {
       if (keeper.value !== (wiki.keeper_id ?? '')) args.keeper_id = keeper.value || null;
       const previous = Object.fromEntries(Object.keys(args).map(key => [key, wiki[key] ?? null]));
       if (Object.keys(args).every(key => args[key] === previous[key])) return this.closeForm(true);
-      // Undo must restore the plan a cadence change discards. Sending a
-      // projected weekly default would turn its Tell weekday into a fixed day.
-      if (args.cadence !== wiki.cadence && wiki.cadence !== 'paused' && wiki.schedule_explicit) {
-        previous.schedule = wiki.schedule;
-      }
       this.change(this.wikiUpdate(args, revision), 'Wiki settings saved.', (receipt, operation_id) => {
-        // A paused Wiki also needs its original resume cadence and weekday.
-        const undo = wiki.cadence === 'paused' && args.cadence !== 'paused'
-          ? { ...previous, restore_pause_from: operation_id } : previous;
+        // Only Core knows the saved pause, weekly anchor and last completed target.
+        const undo = { ...previous };
+        if (args.cadence !== wiki.cadence) {
+          delete undo.cadence;
+          undo.restore_cadence_from = operation_id;
+        }
         return this.wikiUpdate(undo, receipt.topic_revision);
       });
     });

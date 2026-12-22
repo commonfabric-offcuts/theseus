@@ -811,8 +811,8 @@ time is skipped and a repeated time runs at its first occurrence.
 schedule, the next start in `next_due_ms` and the target in `ready_by_ms`.
 Both UTC millisecond fields are null when inapplicable.
 `schedule_explicit` distinguishes a saved plan from a projected default.
-Undo sends the saved schedule when it restores an active custom cadence.
-It leaves a legacy weekly schedule free to follow its Tell weekday.
+The settings form uses the saved operation for cadence Undo, so it never
+turns an inferred weekly default into a fixed custom schedule.
 
 For `ready`, the first start is one hour before the target.
 Scheduled Tell receipts carry
@@ -827,12 +827,14 @@ to `wiki.update` with the current topic revision. A Wiki paused before
 the runner supported cadence has a null pause date. Resuming one of
 those Wikis defaults to nightly for Records and weekly for Learns.
 
-When a settings change leaves Paused, its receipt records the prior pause
-date, resume cadence and saved plan in `previous_pause`. To undo that change,
-send `cadence: "paused"` and `restore_pause_from` with the original operation
-ID to `wiki.update`. Core accepts only the same editor's committed change to
-this Wiki at the current topic revision. It restores the paused plan without
-queuing a run. Start again plans the next future run from that saved cadence.
+When a settings change switches cadence, its committed result records the
+original cadence and plan in `previous_plan`. To undo that change, pass its
+operation ID as `restore_cadence_from` to `wiki.update`, without `cadence`,
+`schedule` or `resume_cadence`. Core accepts only the same editor's committed
+change to this Wiki at the current topic revision. Undo keeps the original
+weekday and skips completed targets, using the current duration history to
+plan a future run. A restored pause retains its date, schedule and resume
+cadence without queuing a run.
 
 `knowledge_wiki_setup` takes a readable `topic_id` in an outcome the reader
 can access. It returns `instance_id`, `topic_id`, `can_create`,

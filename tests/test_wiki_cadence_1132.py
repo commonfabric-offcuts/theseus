@@ -343,6 +343,37 @@ class WikiCadenceCase(test_agent_cli.AgentCLIBase):
         self.assertEqual(len(self.tells(wiki)), 1)
         self.assertEqual(self.header(wiki)["ready_by_ms"], utc_ms("2026-03-16T04:30:00Z"))
 
+    def test_schedule_active_undo_skips_a_target_that_already_finished(self):
+        clock = {"at": "08:00", "timezone": "UTC", "aim": "ready"}
+        with self.clock("2026-12-14T06:00:00Z"):
+            wiki = self.create("learns", cadence="daily", schedule=clock)
+        self.renew("2026-12-14T06:00:00Z")
+        self.renew("2026-12-14T07:00:00Z")
+        self.read_tell(self.records(wiki)["keeper_tell"]["message_id"])
+        with self.clock("2026-12-14T07:10:00Z"):
+            ran = self.committed(self.command("wiki.ran", {}, wiki, actor="agent-a"))
+            original = self.schedule(wiki)
+            changed = self.committed(self.command("wiki.update", {"cadence": "on_request"}, wiki,
+                                                  {"topic_revision": ran["topic_revision"]}, op="manual"))
+            self.update(wiki, restore_cadence_from="manual")
+            self.assertNotIn("next_due_ms", changed["previous_plan"]["state"])
+            self.assertEqual(self.schedule(wiki), original)
+        self.renew("2026-12-14T07:35:00Z")
+        self.assertEqual(len(self.tells(wiki)), 1)
+        self.assertEqual(self.header(wiki)["ready_by_ms"], utc_ms("2026-12-15T08:00:00Z"))
+
+    def test_schedule_active_undo_on_tuesday_keeps_monday_without_pinning_a_default(self):
+        with self.clock("2026-12-14T11:00:00Z"):
+            wiki = self.create("learns", cadence="weekly")
+            original = self.schedule(wiki)
+        with self.clock("2026-12-15T12:00:00Z"):
+            version = self.store.view("owner", "knowledge_wiki", wiki)["topic_revision"]
+            self.committed(self.command("wiki.update", {"cadence": "on_request"}, wiki,
+                                        {"topic_revision": version}, op="manual"))
+            self.update(wiki, restore_cadence_from="manual")
+            self.assertEqual(self.schedule(wiki), original)
+            self.assertFalse(self.records(wiki)["schedule_explicit"])
+
     def test_schedule_undo_restores_paused_plan_before_resume(self):
         clock = {"at": "07:15", "timezone": "Asia/Tokyo", "aim": "ready", "days": [1, 3, 5]}
         with self.clock("2026-12-14T06:00:00Z"):
@@ -361,13 +392,14 @@ class WikiCadenceCase(test_agent_cli.AgentCLIBase):
                 version = self.store.view("owner", "knowledge_wiki", wiki)["topic_revision"]
                 change = self.committed(self.command("wiki.update", {"cadence": replacement}, wiki,
                                                      {"topic_revision": version}, op=replacement))
-                self.assertNotIn("durations_ms", change["previous_pause"])
-                self.assertNotIn("last_completed_tell_id", change["previous_pause"])
-                undo = {"cadence": "paused", "restore_pause_from": replacement}
+                self.assertNotIn("durations_ms", change["previous_plan"]["state"])
+                self.assertNotIn("last_completed_tell_id", change["previous_plan"]["state"])
+                undo = {"restore_cadence_from": replacement}
                 expected = {"topic_revision": change["topic_revision"]}
-                self.rejected(self.command("wiki.update", dict(undo, schedule=clock), wiki, expected),
-                              "INVALID_ARGUMENT")
-                self.rejected(self.command("wiki.update", dict(undo, restore_pause_from="missing"), wiki, expected),
+                for extra in ({"cadence": "paused"}, {"schedule": clock}, {"resume_cadence": True}):
+                    self.rejected(self.command("wiki.update", dict(undo, **extra), wiki, expected),
+                                  "INVALID_ARGUMENT")
+                self.rejected(self.command("wiki.update", dict(undo, restore_cadence_from="missing"), wiki, expected),
                               "FORBIDDEN")
                 restored = self.committed(self.command("wiki.update", undo, wiki, expected))
                 self.assertEqual(self.schedule(wiki), paused)
@@ -388,7 +420,7 @@ class WikiCadenceCase(test_agent_cli.AgentCLIBase):
         with self.clock("2026-12-15T06:00:00Z"):
             changed = self.committed(self.command("wiki.update", {"cadence": None}, wiki,
                                                   {"topic_revision": change["topic_revision"]}, op="unschedule"))
-            undo = {"cadence": "paused", "restore_pause_from": "unschedule"}
+            undo = {"restore_cadence_from": "unschedule"}
             expected = {"topic_revision": changed["topic_revision"]}
             self.rejected(self.command("wiki.update", undo, other, expected), "FORBIDDEN")
             self.committed(self.command("wiki.update", undo, wiki, expected))

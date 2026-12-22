@@ -155,6 +155,7 @@ try {
     undo.click(),
   ]);
   await undoSettings();
+  assert.equal(commands.at(-1).args.restore_cadence_from, undefined);
   assert.equal(commands.at(-1).args.schedule, undefined);
   await checkPlan(original.keeps);
   await openSettings();
@@ -169,7 +170,8 @@ try {
   assert.equal(manual.next_due_ms, null);
   assert.equal(manual.ready_by_ms, null);
   await undoSettings();
-  assert.deepEqual(commands.at(-1).args.schedule, schedule);
+  assert.equal(commands.at(-1).args.restore_cadence_from, commands.at(-2).operation_id);
+  assert.equal(commands.at(-1).args.schedule, undefined);
   await checkPlan(original.keeps);
   await openSettings();
   assert.equal(await cadence.inputValue(), 'daily');
@@ -183,6 +185,7 @@ try {
   await save();
   assert.equal((await wiki(learns)).schedule, null);
   await undoSettings();
+  assert.equal(commands.at(-1).args.restore_cadence_from, commands.at(-2).operation_id);
   const restored = await wiki(learns);
   assert.equal(restored.cadence, 'paused');
   assert.deepEqual(restored.schedule, schedule);

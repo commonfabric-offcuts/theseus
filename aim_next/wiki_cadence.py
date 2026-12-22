@@ -188,19 +188,24 @@ def anchor_weekly(db, wiki, told):
         _reschedule(db, wiki["id"], prior, dict(prior, **_slot(told, "weekly")))
 
 
-def paused_plan(state):
-    # Undo restores the pause, never a queued run or old completion samples.
-    return {key: state[key] for key in PLAN_FIELDS - {"next_due_ms", "ready_by_ms"} if key in state}
+def saved_plan(wiki, state):
+    # Recompute future deadlines at Undo. Keep a legacy weekly slot as an
+    # earliest allowed wake, and never roll back completion history.
+    plan = {key: state[key] for key in PLAN_FIELDS - {"next_due_ms", "ready_by_ms"} if key in state}
+    if "weekday" in plan and "next_due_ms" in state:
+        plan["resume_from_ms"] = state["next_due_ms"]
+    return {"cadence": wiki["cadence"], "state": plan}
 
 
 def configure(store, db, wiki, now, *, previous=None, resume=False, preserve_slot=False, schedule=None,
-              restore_pause=None):
+              restore_plan=None):
     wiki_id = wiki["id"]
     prior = read_state(db, wiki_id)
     cadence = effective_cadence(wiki)
     state = {key: value for key, value in prior.items() if key not in PLAN_FIELDS}
-    if restore_pause is not None:
-        state.update(restore_pause)
+    plan = prior if restore_plan is None else restore_plan
+    if cadence == "paused" and restore_plan is not None:
+        state.update(plan)
     elif cadence == "paused":
         state = dict(prior)
         state.pop("next_due_ms", None)
@@ -214,17 +219,17 @@ def configure(store, db, wiki, now, *, previous=None, resume=False, preserve_slo
         elif previous is None:
             state.update(paused_ms=now)
     elif cadence in SCHEDULED:
-        if schedule is None and prior.get("cadence") == cadence:
-            schedule = prior.get("schedule")
+        if schedule is None and plan.get("cadence") == cadence:
+            schedule = plan.get("schedule")
         if schedule is not None:
             state.update(cadence=cadence, schedule=schedule)
-            if schedule == prior.get("schedule") and "last_target_ms" in prior:
-                state["last_target_ms"] = prior["last_target_ms"]
+            if schedule == plan.get("schedule") and "last_target_ms" in plan:
+                state["last_target_ms"] = plan["last_target_ms"]
             if _scheduled_cadence(wiki) and wiki["state"] == "current":
                 _plan_schedule(state, now)
         elif _scheduled_cadence(wiki):
-            if cadence == "weekly" and (resume or preserve_slot):
-                state.update(_preserved_weekly_slot(store, db, wiki_id, now, prior))
+            if cadence == "weekly" and (resume or preserve_slot or restore_plan is not None):
+                state.update(_preserved_weekly_slot(store, db, wiki_id, now, plan))
             else:
                 state.update(_slot(now, cadence))
             if wiki["state"] != "current":
