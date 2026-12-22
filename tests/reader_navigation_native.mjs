@@ -238,7 +238,7 @@ export async function navigationChecks({ check, page, until, root, evidencePath,
     // Start on the account tile. Shift-Tab passes back into the outline,
     // which is one Tab stop on the topic being read, and ↓ moves on to the next (docs/interaction.md,
     // "Keys across the panes").
-    await p.point('.person-account summary'); await p.key('Escape');
+    await p.point('.person-account.rail-tile'); await p.key('Escape');
     const tabLimit = await p.evaluate('document.querySelectorAll("a[href],button,input,textarea,select,[tabindex]").length + 2');
     for (let n = 0; n < tabLimit && !await p.evaluate('document.activeElement?.dataset.topicId'); ++n) await p.key('Tab', 8);
     assert.equal(await p.evaluate('document.activeElement?.dataset.topicId'), 't1', 'Shift-Tab reaches the outline on the topic being read');

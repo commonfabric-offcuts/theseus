@@ -717,8 +717,7 @@ html body .message-menu-list.dock-join-menu{z-index:96}
   font-size:.7rem;font-weight:700;pointer-events:none
 }
 
-/* Keep a single footer in the page shell. The account menu and tooltips
-   can overhang the strip without being clipped by its scrollport. */
+/* Keep the tooltip outside the strip scrollport so it can overhang. */
 .rail-foot {
   --tile-size:28px;
   align-items:center;gap:.6rem;
@@ -727,13 +726,12 @@ html body .message-menu-list.dock-join-menu{z-index:96}
 }
 #rail {
   --tile-size:28px;
-  --tile-gap:.55rem;
   --tile-pad:calc(.5rem + env(safe-area-inset-bottom));
-  --tile-stack:calc(3 * var(--tile-size) + 2 * var(--tile-gap) + .6rem + var(--tile-pad));
+  --tile-stack:calc(var(--tile-size) + .6rem + var(--tile-pad));
   --foot-height:calc(var(--tile-size) + 1.25rem + env(safe-area-inset-bottom))
 }
 @media(max-width:760px),(pointer:coarse){
-  #rail,.rail-foot { --tile-size:44px;--tile-gap:.1rem }
+  #rail,.rail-foot { --tile-size:44px }
 }
 @media(min-width:761px){
   #rail:not([hidden]) { height:100dvh;display:flex;flex-direction:column }
@@ -760,7 +758,7 @@ html body .message-menu-list.dock-join-menu{z-index:96}
 #rail>#outline[data-single]:not([hidden]) { margin-bottom:calc(-1 * var(--tile-stack)) }
 #rail>#outline[data-single]:not([hidden])~.rail-foot {
   width:var(--ol-strip-width);margin-left:-.2rem;
-  gap:var(--tile-gap);padding:.6rem 0 var(--tile-pad)
+  padding:.6rem 0 var(--tile-pad)
 }
 .rail-foot .rail-tile {
   position:relative;display:grid;place-items:center;flex:none;
@@ -772,7 +770,6 @@ html body .message-menu-list.dock-join-menu{z-index:96}
   display:grid;place-items:center;width:28px;height:28px;border-radius:50%;
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 22%,transparent)
 }
-#settings-open.rail-tile>span:first-child { font:1rem/1 system-ui,sans-serif }
 .rail-foot .rail-tile>.person-initial:first-child {
   background:color-mix(in srgb,var(--ink) 13%,var(--paper));color:var(--ink);box-shadow:none;font-size:.78rem
 }
@@ -780,15 +777,6 @@ html body .message-menu-list.dock-join-menu{z-index:96}
   color:var(--ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 45%,transparent)
 }
 #rail .rail-foot .rail-tile:focus-visible { outline:2px solid var(--focus);outline-offset:-1px }
-.person-account { position:relative;flex:none }
-.person-account summary::-webkit-details-marker { display:none }
-.person-account-menu { position: absolute; z-index: 5; bottom: calc(100% + .25rem); left: 0; width: max-content; min-width: 11rem; max-width: min(13rem, 80vw); max-height: calc(100dvh - var(--foot-height, 5rem) - var(--folder-selection-height, 0px) - 1rem); overflow: auto; padding: .4rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--panel); box-shadow: 0 .35rem 1rem #0002; }
-.person-account-label, .person-account-error { padding: .45rem .75rem; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
-.person-account-error { color: var(--alert); }
-.person-account-menu #person-sign-out { width: 100%; min-height: 2.75rem; padding-inline: .75rem; border: 0; border-block-start: 1px solid var(--line); border-radius: 0; font-size: 1rem; text-align: left; }
-.person-account-grants { padding: .25rem .75rem .65rem; }
-.person-account-grants p { margin: .45rem 0; }
-.person-account-grants button { min-height: 2.75rem; text-align: left; }
 #people-signed-out {
   position: sticky;
   top: 0;
@@ -1108,7 +1096,6 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 }
 .rail-tile:focus-visible::before { content:attr(data-tip) }
 @media(hover:hover){ .rail-tile:hover::before { content:attr(data-tip) } }
-.person-account[open]>.rail-tile::before { content:none }
 @media(max-width:760px),(pointer:coarse){
   #outline[data-single]>.ol-strip{gap:.35rem}
   #rail .ol-strip>.ol-tile{width:44px;height:44px}
