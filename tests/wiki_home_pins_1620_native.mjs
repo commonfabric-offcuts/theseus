@@ -103,10 +103,16 @@ async function check(width, look) {
     const panel = first.locator('.topic-pin-panel');
     await panel.getByText('Open page ›').waitFor();
     await capture('preview');
-    await press(panel.locator('.topic-pin-menu'));
+    // On wider panels the expanded actions can expose Unpin directly.
+    let unpin = panel.locator('[data-pin-action=unpin]');
+    row.directUnpin = await unpin.isVisible();
+    if (!row.directUnpin) {
+      await press(panel.locator('.topic-pin-menu'));
+      unpin = page.getByRole('menuitem', { name: 'Unpin', exact: true });
+    }
     const [response] = await Promise.all([
       page.waitForResponse(res => res.url().endsWith('/api/command') && res.request().postDataJSON()?.kind === 'topic_pin.set'),
-      press(page.getByRole('menuitem', { name: 'Unpin', exact: true })),
+      press(unpin),
     ]);
     const request = response.request().postDataJSON();
     assert.ok(committed(await response.json()).changed);
