@@ -140,7 +140,7 @@ async function fixture(t, { storage = memory(), monograms = null, actor = 'reade
     }
     assert.fail('Unexpected read: ' + name);
   };
-  const outline = new OutlineRail({ host, doc, storage, read, open: (target, title) => { moves.push([target, title]); return true; } });
+  const outline = new OutlineRail({ host, doc, storage, tabStorage: monograms?.tabStorage, read, open: (target, title) => { moves.push([target, title]); return true; } });
   if (monograms) outline.list.before = node => host.insertBefore(node, outline.list);
   const handles = id => ({ bootstrap: { instance_id: instance, actor }, workspaceId: id, workspaceTitle: 'Outcome ' + id,
     route: { kind: 'workspace', id }, navigationCurrent, view: read, api: { command() { assert.fail('Disclosure sent a command'); } } });
@@ -158,7 +158,10 @@ async function fixture(t, { storage = memory(), monograms = null, actor = 'reade
     if (openingTiming) outline.startStars(next);
     await flush();
   };
-  if (!openingTiming) await arrive(here);
+  if (monograms?.home) {
+    outline.begin(false);
+    outline.ready({ ...handles(null), route: { kind: 'root' } });
+  } else if (!openingTiming) await arrive(here);
   return { outline, doc, storage, reads, moves, rows, arrive, flush,
     outcome: id => outline.outcomes.get(id), click: (node, options) => emit(node, 'click', options),
     key: (node, key, options) => emit(node, 'keydown', { key, ...options }), refuseTopics: () => { refuseTopics = true; } };
@@ -1156,9 +1159,9 @@ test('1505 scoped read marks load the newly visible unread tree without changing
 });
 
 test('1505 a reloaded document restores the exact set once, then explicit On includes the current topic', async t => {
-  const storage = memory();
-  storage.setItem('aim-next.monograms.["fixture-902","reader"]', '["w2"]');
-  const f = await fixture(t, { storage, monograms: { on: true, navigation: 'reload' } });
+  const storage = memory(), tabStorage = memory();
+  tabStorage.setItem('aim-next.monograms.["fixture-902","reader"]', '["w2"]');
+  const f = await fixture(t, { storage, monograms: { on: true, navigation: 'reload', tabStorage } });
   const { doc, outline } = f;
   assert.deepEqual([...outline.single.open], ['w2']);
   doc.documentElement.dataset.oneOutcome = '';
@@ -1171,10 +1174,85 @@ test('1505 a reloaded document restores the exact set once, then explicit On inc
 });
 
 test('1505 first enable after reloading with the switch Off also includes the current outcome', async t => {
-  const storage = memory();
-  storage.setItem('aim-next.monograms.["fixture-902","reader"]', '["w2"]');
-  const f = await fixture(t, { storage, monograms: { on: false, navigation: 'reload' } });
+  const storage = memory(), tabStorage = memory();
+  tabStorage.setItem('aim-next.monograms.["fixture-902","reader"]', '["w2"]');
+  const f = await fixture(t, { storage, monograms: { on: false, navigation: 'reload', tabStorage } });
   f.doc.documentElement.dataset.oneOutcome = 'on';
   f.outline.paint();
   assert.deepEqual([...f.outline.single.open], ['w1', 'w2']);
+});
+
+const monogramKey = 'aim-next.monograms.["fixture-902","reader"]';
+const selection = store => JSON.parse(store.getItem(monogramKey));
+const inTab = (t, storage, tabStorage, navigation, here = 'w1', home = false) =>
+  fixture(t, { storage, here, monograms: { on: true, navigation, tabStorage, home } });
+
+test('1610 reload and history keep this tab’s single or stacked choice after a second tab changes', async t => {
+  const device = memory(), a = memory(), b = memory();
+  const first = await inTab(t, device, a, 'navigate');
+  const second = await inTab(t, device, b, 'navigate', 'w2');
+  assert.deepEqual(selection(device), ['w2']);
+  assert.deepEqual(selection(a), ['w1']);
+  assert.deepEqual([...(await inTab(t, device, a, 'reload')).outline.single.open], ['w1']);
+  await first.outline.pressMonogram('w3', 'toggle');
+  assert.deepEqual(selection(device), ['w1', 'w3']);
+  await second.outline.pressMonogram('w1', 'toggle');
+  assert.deepEqual(selection(b), ['w2', 'w1']);
+  for (const type of ['reload', 'back_forward']) {
+    const restored = await inTab(t, device, a, type, 'w2');
+    assert.deepEqual([...restored.outline.single.open], ['w1', 'w3']);
+    assert.deepEqual(selection(device), ['w2', 'w1'], 'restoring is not a new choice');
+  }
+});
+
+test('1610 a restored stack reveals the current topic even when its outcome comes second', async t => {
+  const device = memory(), tab = memory();
+  device.setItem(monogramKey, '["w2"]');
+  tab.setItem(monogramKey, '["w1","w3"]');
+  for (const type of ['reload', 'back_forward']) {
+    const { single } = (await inTab(t, device, tab, type, 'w3')).outline;
+    assert.deepEqual([...single.open], ['w1', 'w3']);
+    assert.equal(single.id, 'w3');
+    assert.deepEqual(selection(tab), ['w1', 'w3']);
+    assert.deepEqual(selection(device), ['w2']);
+  }
+});
+
+test('1610 a fresh destination replaces both inherited and device selections, then arrivals add', async t => {
+  const device = memory(), tab = memory();
+  device.setItem(monogramKey, '["w2"]');
+  tab.setItem(monogramKey, '["w3"]');
+  const f = await inTab(t, device, tab, 'navigate', 'w1');
+  assert.deepEqual([...f.outline.single.open], ['w1']);
+  assert.deepEqual(selection(tab), ['w1']);
+  assert.deepEqual(selection(device), ['w1']);
+  await f.arrive('w2', 'topic');
+  assert.deepEqual([...f.outline.single.open], ['w1', 'w2']);
+  assert.deepEqual(selection(tab), ['w1', 'w2']);
+  assert.deepEqual(selection(device), ['w1', 'w2']);
+});
+
+test('1610 home copies last used once, before any destination opens a rail', async t => {
+  const device = memory(), tab = memory();
+  tab.setItem(monogramKey, '["w3"]');
+  device.setItem(monogramKey, '["w1","w2"]');
+  const f = await inTab(t, device, tab, 'navigate', null, true);
+  assert.deepEqual(selection(tab), ['w1', 'w2']);
+  device.setItem(monogramKey, '["w3"]');
+  await f.arrive('w1', 'topic');
+  assert.deepEqual([...f.outline.single.open], ['w1', 'w2']);
+  assert.deepEqual(selection(tab), ['w1', 'w2']);
+  assert.deepEqual(selection(device), ['w3']);
+});
+
+test('1610 absent or malformed tab state on reload never reads another tab’s choice', async t => {
+  const device = memory(), tab = memory();
+  device.setItem(monogramKey, '["w2"]');
+  for (const value of ['null', '{', '[42,null]']) {
+    tab.setItem(monogramKey, value);
+    const f = await inTab(t, device, tab, 'reload');
+    assert.deepEqual([...f.outline.single.open], ['w1']);
+    assert.deepEqual(selection(tab), ['w1']);
+    device.setItem(monogramKey, '["w2"]');
+  }
 });
