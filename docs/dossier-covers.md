@@ -205,7 +205,15 @@ a cover status. The current step in How appears on one line beside **NOW**.
 Without a current step, the line is absent.
 Day covers keep their live release charts in view.
 
-The reader's open questions follow, oldest first. Each shows the author and
+The reader's open questions follow, oldest first. On an Ask addressed to you,
+**Snooze** follows the reply or answer controls. The question's **⋯** menu offers
+**Snooze…** before Pin or Unpin, or **Wake now** while snoozed. The question
+stays in place with a muted timestamp and leaves the waiting count until it
+wakes. In Deep dive, other readers see **Snoozed by** and the recipient’s
+name beside a clock. The question dims until it wakes. The copied cover uses
+the same status. Collapsed pills stay compact.
+
+Each question shows the author and
 time, the question, and its answers. **Reply…** opens the same composer as
 **Other…** on the original Ask. A preview awaiting your acceptance appears
 with your questions. A dot after the closed switch indicates changes to the
@@ -470,6 +478,10 @@ cover reader the ordered definitions with the current `open` (default
 `owner` is the outcome's owner, whose 👍 or named reply gives Done. A reader
 is told Done, not the `done_by` the writer named. Only the dossier's first
 message carries a cover in its acts.
+
+A visible `waiting` entry linked to a snoozed Ask includes
+`snoozed: [{actor_id, until_ms}]` for that recipient. This read uses the same
+active timer as the original Ask. Hidden links and expired timers omit it.
 
 The cover also rides with the dossier's place, as its name does: every
 message's `stack_position` (on `topic_messages` and the `stack_positions` view)

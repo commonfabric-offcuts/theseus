@@ -6,11 +6,35 @@ from bisect import bisect_right
 from datetime import datetime, timezone
 from itertools import accumulate
 from shlex import quote
+from zoneinfo import ZoneInfo
 
 from .contract import Refusal, StoreError, _json
-from .wiki_build_input import MAX_BYTES, build_args
 from .wiki_authoring import GUIDE, iso_day, shown_day
+from .wiki_build_input import MAX_BYTES, build_args
+from .wiki_cadence import PACIFIC, WALL_TIME
 from .wiki_quality import FINDINGS, page_quality_counts
+from .wiki_records import CADENCES
+
+
+def _wiki_days(text):
+    days = text.split(",")
+    if any(day not in ("1", "2", "3", "4", "5", "6", "7") for day in days):
+        raise ArgumentTypeError("Use comma-separated weekdays from 1 (Monday) through 7 (Sunday)")
+    return [int(day) for day in days]
+
+
+def _wiki_schedule_args(options):
+    args = {}
+    if options.cadence is not None:
+        args["cadence"] = options.cadence
+    if any(value is not None for value in (options.at, options.tz, options.aim, options.days)):
+        schedule = {"at": options.at if options.at is not None else WALL_TIME[:5],
+                    "timezone": options.tz if options.tz is not None else PACIFIC,
+                    "aim": options.aim or "start"}
+        if options.days is not None:
+            schedule["days"] = options.days
+        args["schedule"] = schedule
+    return args
 
 
 def register(verb):
@@ -105,6 +129,19 @@ def register(verb):
     # Keep old invocations readable so Core can explain how to record directly.
     create.add_argument("--approve-first", action="store_true", help=SUPPRESS)
     create.add_argument("--operation")
+    update = wiki.add_parser("update", help="Set or pause a Wiki schedule")
+    update.add_argument("wiki_id")
+    update.add_argument("--resume", action="store_true", help="Resume the saved schedule")
+    update.add_argument("--expected", type=int, metavar="TOPIC_REVISION")
+    update.add_argument("--operation")
+    for command in (create, update):
+        command.add_argument("--cadence", choices=CADENCES)
+        command.add_argument("--at", metavar="HH:MM", help="Replace the schedule using this local time")
+        command.add_argument("--tz", metavar="IANA", help="Time zone (default America/Los_Angeles)")
+        command.add_argument("--days", type=_wiki_days, metavar="1,2,3,4,5", help="Monday 1 to Sunday 7")
+        aim = command.add_mutually_exclusive_group()
+        aim.add_argument("--start", dest="aim", action="store_const", const="start")
+        aim.add_argument("--ready-by", dest="aim", action="store_const", const="ready")
     for action in ("ran", "tell"):
         command = wiki.add_parser(action)
         command.add_argument("wiki_id")
@@ -233,6 +270,7 @@ class KnowledgeVerbs:
             return
         if options.wiki_action == "create":
             args = {"name": options.name, "purpose": options.purpose, "approve_first": options.approve_first}
+            args.update(_wiki_schedule_args(options))
             for key in ("keeper_id", "keeps", "asked_in"):
                 value = getattr(options, key)
                 if value is not None:
@@ -246,6 +284,19 @@ class KnowledgeVerbs:
         if options.wiki_action in ("mine", "contents", "proposed"):
             return self._read_keeper_wiki()
         target = {"wiki_id": self.options.wiki_id}
+        if options.wiki_action == "update":
+            args = _wiki_schedule_args(options)
+            if options.resume:
+                args["resume_cadence"] = True
+            revision = options.expected
+            if revision is None:
+                if options.operation is not None:
+                    self.refuse("INVALID_ARGUMENT", "Give --expected TOPIC_REVISION with --operation")
+                revision = self.view("knowledge_wiki", target, emit=False)["topic_revision"]
+            result = self.command("wiki.update", target, args, {"topic_revision": revision},
+                                  operation=self.operation_of())
+            self.out.plain(f"Saved schedule for {result['wiki_id']}")
+            return
         if options.wiki_action == "build":
             return self._build_wiki(target)
         if self.options.wiki_action == "show":
@@ -258,6 +309,7 @@ class KnowledgeVerbs:
             else:
                 self.out.plain("Recording: the keeper records directly")
                 self.out.plain(f"Use `know add {wiki['topic_id']} …` then `fact place FACT …` for sourced facts.")
+            self._show_wiki_schedule(wiki)
             if wiki["keeps"]:
                 self.out.plain(wiki["keeps"])
             return
@@ -279,6 +331,27 @@ class KnowledgeVerbs:
             return
         result = self.command("wiki.ran", target, {}, operation=self.operation_of())
         self.out.plain(f"Recorded run for {result['wiki_id']}")
+
+    def _show_wiki_schedule(self, wiki):
+        schedule = wiki.get("schedule")
+        if not schedule:
+            self.out.plain(f"Schedule · {wiki['cadence'] or 'unscheduled'}")
+            return
+        zone = ZoneInfo(schedule["timezone"])
+        days = ", ".join(("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[day - 1]
+                         for day in schedule.get("days", []))
+        aim = "ready by" if schedule["aim"] == "ready" else "starts at"
+        cadence = wiki["cadence"] or "nightly"
+        if days:
+            cadence += " " + days
+        self.out.plain(f"Schedule · {cadence} · {aim} {schedule['at']} {zone.key}")
+        if wiki["next_due_ms"] is not None:
+            start = datetime.fromtimestamp(wiki["next_due_ms"] / 1000, zone)
+            line = f"Next · starts {start:%Y-%m-%d %H:%M %Z}"
+            if wiki["ready_by_ms"] is not None:
+                ready = datetime.fromtimestamp(wiki["ready_by_ms"] / 1000, zone)
+                line += f" · ready by {ready:%Y-%m-%d %H:%M %Z}"
+            self.out.plain(line)
 
     def _build_wiki(self, target):
         spec = self.json_input(self.options.file, MAX_BYTES,
