@@ -20,21 +20,18 @@ async function scene(width, look) {
   const key = width + '-' + look, phone = width === 390;
   const sample = { key, targets: [], confirmations: [], errors: [] };
   result.cases.push(sample);
-  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 960 },
-    isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', colorScheme: look === 'black' ? 'dark' : 'light' });
+  const options = { viewport: { width, height: phone ? 844 : 960 },
+    isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', colorScheme: look === 'black' ? 'dark' : 'light' };
+  const pages = [];
+  let page;
   const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
   const { control, exit, errors } = fixtureControl(fixture);
   const press = element => phone ? element.tap() : element.click();
   const snap = name => page.screenshot({ path: join(out, key + '-' + name + '.png'), animations: 'disabled' });
-  page.setDefaultTimeout(9000);
-  page.on('pageerror', error => sample.errors.push(error.message));
   try {
     const { origin, agent } = await control({ method: 'ready' });
     const topics = [{ id: 'harbor', title: 'Harbor notes' }, { id: 'archive', title: 'Route archive' }];
     await control({ method: 'navigation_topics', topics });
-    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
-    const bar = page.locator('#reply-target'), field = page.locator('#writing-body');
-    const dialog = page.locator('#reply-target-confirm');
     for (const { id, title } of topics) {
       const archived = id === 'archive';
       const message = await control({ method: 'agent_message', sender: agent, topic_id: id, join: true,
@@ -42,12 +39,22 @@ async function scene(width, look) {
       assert.equal(message.status, 'committed', JSON.stringify(message));
       if (archived) assert.equal((await control({ method: 'topic_state', operation_id: 'close-report',
         topic_id: id, args: { archived: true } })).status, 'committed');
+      // Keep both views open. Replacing a document interrupts its background reads in WebKit.
+      page = await browser.newPage(options);
+      pages.push(page);
+      page.setDefaultTimeout(9000);
+      page.on('pageerror', error => sample.errors.push(error.message));
+      await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+      const bar = page.locator('#reply-target'), field = page.locator('#writing-body');
+      const dialog = page.locator('#reply-target-confirm');
       await page.goto(origin + '/?topic=' + id + '&message=' + message.result.message_id);
       await field.waitFor();
       await bar.waitFor();
       await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
-      sample.served ??= await verifyPencilBuild(page, build);
+      const served = await verifyPencilBuild(page, build);
+      if (sample.served) assert.deepEqual(served, sample.served);
+      sample.served = served;
       const value = await bar.textContent();
       assert.equal(value, 'Reply in ' + title + (archived ? ' · Archived' : '') + ' · “' + expected + '”');
       const bounds = await bar.boundingBox();
@@ -72,11 +79,13 @@ async function scene(width, look) {
     assert.deepEqual(sample.errors, []);
     console.log(engine, key, 'two targets and two canceled confirmations');
   } catch (error) {
-    await snap('failure');
-    sample.visible = (await page.locator('body').innerText()).slice(0, 1800);
+    if (page) {
+      await snap('failure');
+      sample.visible = (await page.locator('body').innerText()).slice(0, 1800);
+    }
     throw error;
   } finally {
-    await page.close();
+    for (const view of pages) await view.close();
     fixture.stdin.end();
     assert.equal((await exit).code, 0, errors());
   }
