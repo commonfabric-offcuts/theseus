@@ -42,9 +42,9 @@ test('1060 a page moved to an outcome retains its own scoped rail menu',async()=
 });
 
 test('862 a Topic row opens its named shared menu without navigating or sending', async () => {
-  const f = fixture('topic'); await f.menus.open(f.row);
+  const f = fixture('topic'); f.row.href = '?topic=t'; await f.menus.open(f.row);
   assert.deepEqual(f.reads, [['topic', { topic_id: 't' }]]);
-  assert.deepEqual(f.shown[0].items.map(x => x.label), ['Mark Done', 'Archive', 'Mark all read', 'Rename', 'Topic settings…', 'Copy Link', 'Move up', 'Move down']);
+  assert.deepEqual(f.shown[0].items.map(x => x.label), ['Open in new tab', 'Mark Done', 'Archive', 'Mark all read', 'Rename', 'Topic settings…', 'Copy Link', 'Move up', 'Move down']);
   assert.deepEqual(f.sent, []);
 });
 
@@ -65,7 +65,13 @@ test('862 a Conversation row from the actual topic list opens no empty menu', as
   assert.equal(row.dataset.topicId, 't'); assert.equal(f.menus.row(row), row);
   await f.menus.open(row);
   assert.deepEqual(f.reads, [['topic', { topic_id: 't' }]]);
-  assert.equal(f.shown.length, 0); assert.deepEqual(f.sent, []); assert.equal(f.menus.pending, null);
+  assert.equal(f.shown.length, 1);
+  assert.deepEqual(f.shown[0].items.map(item => item.label), ['Open in new tab']);
+  const tabs = [];
+  f.doc.defaultView.open = (...args) => tabs.push(args);
+  f.shown[0].items[0].act();
+  assert.deepEqual(tabs, [[row.href, '_blank', 'noopener']]);
+  assert.deepEqual(f.sent, []); assert.equal(f.menus.pending, null);
 });
 
 test('862 a starred Notebook row opens the existing list from one named read', async () => {
