@@ -89,10 +89,13 @@ test('live counts, labels, colour and ordering update in place and do not move t
   strip.counts(items[0], 7, 3);
   strip.counts(items[1], 3, 0);
   assert.equal(a.dataset.dot, undefined);
+  assert.equal(a.firstChild.dataset.needs, undefined);
+  assert.equal(b.firstChild.dataset.needs, undefined);
   assert.equal(b.dataset.dot, 'new');
   strip.counts(items[1], 3, 1);
   assert.equal(b.dataset.dot, 'waiting');
-  assert.equal(b.getAttribute('aria-label'), 'Blue sky · 3 new · 1 waiting on you');
+  assert.equal(b.firstChild.dataset.needs, '1');
+  assert.equal(b.getAttribute('aria-label'), 'Blue sky · 3 new · 1 needs you');
   assert.equal(b.text, 'BS');
   strip.counts(items[2], 0, 0);
   assert.equal(c.getAttribute('aria-label'), items[2].title);
@@ -103,6 +106,7 @@ test('live counts, labels, colour and ordering update in place and do not move t
   assert.equal(strip.id, 'a');
   strip.counts(items[1], 0, 0);
   assert.equal(b.dataset.dot, undefined);
+  assert.equal(b.firstChild.dataset.needs, undefined);
   items.pop();
   outline.paint();
   assert.deepEqual([...strip.strip.children], [c, b, strip.plus]);
@@ -313,7 +317,7 @@ test('1534 title waits 1500 ms, follows renames and retains spoken counts and th
   assert.equal(strip.tip.hidden, false);
   assert.equal(strip.tip.textContent, 'Blue sky');
   assert.equal(b.dataset.dot, 'waiting');
-  assert.equal(b.getAttribute('aria-label'), 'Blue sky · 3 new · 1 waiting on you');
+  assert.equal(b.getAttribute('aria-label'), 'Blue sky · 3 new · 1 needs you');
   strip.counts({ ...items[1], title: 'Blue · sky', title_truncated: true }, 4, 1);
   assert.equal(strip.tip.textContent, 'Blue · sky…');
   b.onmouseleave();

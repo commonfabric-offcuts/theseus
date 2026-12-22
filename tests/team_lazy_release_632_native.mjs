@@ -56,6 +56,11 @@ async function check(engine, width, theme, action, failure) {
     const teamEntry = directTeam ? await markEntry() : null;
     const initialLength = await page.evaluate(() => history.length);
     if (action !== 'Agents' && !directTeam) { await press(agents); await card.waitFor(); }
+    const showShelf = async () => {
+      const shelf = page.locator('.topic-roster-toggle');
+      if (await shelf.getAttribute('aria-expanded') === 'false') await press(shelf);
+    };
+    if (action === 'New' || failure === 'superseded') await showShelf();
     if (directTeam) await press(all);
     const open = () => press(action === 'Agents' ? agents : action === 'Day' ? card.getByRole('button', { name: 'Builder', exact: true }) : add);
     const shown = () => (action === 'Agents' ? card : action === 'Day' ? day : form).waitFor();
@@ -146,6 +151,7 @@ async function check(engine, width, theme, action, failure) {
         await shown();
         assert.ok(result.requests.some(r => r.path.includes('/b/' + result.release.after + '/') && r.path.endsWith('/' + asset)));
         if (action === 'Agents') {
+          await showShelf();
           await page.getByRole('heading', { name: /^In this topic · \d+$/ }).waitFor();
           await add.waitFor();
         }

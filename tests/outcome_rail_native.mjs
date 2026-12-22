@@ -618,7 +618,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.equal((await view('topic', { topic_id: id })).topic.workspace_id, 'w1', at + ': the topic is in the outcome whose pencil was tapped');
       const after = await top(p);
       assert.deepEqual([(await drawer(p)).open, after.rail, after.main[0]], [false, [], 'topic-header'], at + ': with the rail folded and the new topic first');
-      await until(() => p.evaluate(`document.querySelector('.topic-roster-heading[data-pick-topic-agents] h2')?.textContent === 'Agents and people'`),
+      await until(() => p.evaluate(`document.querySelector('.topic-roster-heading[data-pick-topic-agents] h2 .knowledge-small-caps')?.textContent === 'Agents and people'`),
         at + ': the new topic opens on the Agents picker');
       assert.equal(await p.evaluate("document.querySelectorAll('dialog[open]').length"), 0);
       await shot(p, 'rail-new-topic-started-' + width + '-' + theme);

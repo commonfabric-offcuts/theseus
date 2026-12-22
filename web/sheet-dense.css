@@ -479,8 +479,8 @@ dialog.composer-home[open]:not(.notebook-mode){
 #new-message-sheet.composer-home:not(.notebook-mode) > #inline-composer:has(>.compose-head #inline-post-destination:not([hidden])) {
   grid-template-columns: var(--plus-width,1.75rem) minmax(0,1fr) auto auto;
   grid-template-areas:
-    "kinds kinds kinds close"
-    "who who status status"
+    var(--route-controls, "kinds kinds kinds close")
+    var(--route-status, "who who status status")
     "act act act act"
     "review review review review"
     "notice notice notice notice"
@@ -488,6 +488,14 @@ dialog.composer-home[open]:not(.notebook-mode){
     "strip strip strip strip"
     "plus field field field";
   grid-template-rows: repeat(7,minmax(min-content,auto)) minmax(min-content,1fr);
+
+  /* Use the same stacking threshold as the sheet without a destination. */
+  @container pencil-sheet (width >= 584px) {
+    grid-template-columns: var(--plus-width,1.75rem) auto minmax(0,1fr) auto;
+    >.compose-head>.who-chip { justify-self:start; }
+    --route-controls: "kinds kinds who close";
+    --route-status: "status status status status";
+  }
 
   >.compose-head>.compose-actions { display:flex; min-width:0; justify-self:stretch; }
   >.compose-head>.to-note { display:none; }
@@ -507,12 +515,11 @@ dialog.composer-home[open]:not(.notebook-mode){
   font-size:.78rem;
   line-height:1.25;
   text-align:left;
-  white-space:normal;
-  overflow-wrap:anywhere;
+  white-space:nowrap;
 }
 .pencil-post-destination:not([hidden]) { display:flex; }
 .pencil-post-destination:hover { background:var(--soft); }
-.pencil-post-destination>span:first-child { min-width:0; }
+.pencil-post-destination>span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .pencil-post-destination>span:last-child { flex:none; color:var(--sheet-quiet); }
 /* Reserve the writing row for the caret and its list. The footer stays outside it. */
 #new-message-sheet[open] #inline-composer > .field-box:has(> .pencil-post-options:not([hidden])) {
