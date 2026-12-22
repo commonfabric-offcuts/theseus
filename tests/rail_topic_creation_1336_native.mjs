@@ -191,7 +191,7 @@ try {
       const id = await page.evaluate(() => window.measuring.id);
       await row(id).waitFor();
       trial.linkInk = await ink(row(id));
-      await page.getByRole('heading', { name: 'Pick who works here', exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Agents and people', exact: true }).waitFor();
       await page.screenshot({ path: out + '/' + level + '-' + density + '-open.png' });
       if (!filed) {
         await page.locator('#topic-title').click();

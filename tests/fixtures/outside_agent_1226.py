@@ -1,5 +1,7 @@
 """Private stdin controls for the outside-agent browser check."""
 
+from __future__ import annotations
+
 import json
 from pathlib import Path
 import sys
@@ -22,12 +24,21 @@ TOPIC = "t1"
 class OutsideFixture:
     def __init__(self, root, *, extra_agents=(), live=False):
         self.path = root / "outside.sqlite3"
-        people = [{"id": OWNER, "kind": "human"}, {"id": "fixture-agent", "kind": "agent"}]
+        self.roster = "--topic-roster" in sys.argv[1:]
+        previous_web = next((arg.removeprefix("--previous-web=") for arg in sys.argv[1:]
+                             if arg.startswith("--previous-web=")), None)
+        self.web_root = Path(previous_web).resolve() if self.roster and previous_web else REPO / "web"
+        local_agent = {"id": "fixture-agent", "kind": "agent"}
+        if self.roster:
+            local_agent["name"] = "Local helper"
+        people = [{"id": OWNER, "kind": "human"}, local_agent]
         people.extend(extra_agents)
         participants = ["fixture-agent"]
-        if "--invite-reader" in sys.argv[1:]:
+        if self.roster or "--invite-reader" in sys.argv[1:]:
             people.append({"id": READER, "kind": "human"})
             participants.append(READER)
+        if self.roster:
+            participants = [READER]
         self.binding = initialize(
             self.path, INSTANCE, people,
             authority_path=root / "control" / "authority.json",
@@ -35,13 +46,16 @@ class OutsideFixture:
         self.key = None
         self.token = None
         self.agent = None
-        self.command("workspace.create", "workspace", {"id": "w1", "title": "Isolated wiring", "team": []})
+        self.command("workspace.create", "workspace", {
+            "id": "w1", "title": "Isolated wiring", "team": [READER, "fixture-agent"] if self.roster else [],
+        })
         self.command("opening.save", "save", {
             "workspace_id": "w1", "topic_id": TOPIC, "title": "Read here",
-            "body": "An ordinary message in the fixture topic.", "participants": participants, "attachments": [],
+            "body": "" if self.roster else "An ordinary message in the fixture topic.",
+            "participants": participants, "attachments": [],
         }, {"opening_id": "opening"}, {"opening_revision": 0})
         self.command("opening.publish", "publish", {}, {"opening_id": "opening"}, {"opening_revision": 1})
-        self.server = create_server(self.store, INSTANCE, OWNER, REPO / "web", port=0,
+        self.server = create_server(self.store, INSTANCE, OWNER, self.web_root, port=0,
                                     live=(self.path, (root / "control" / "authority.json",)) if live else None)
 
     def store(self):
@@ -63,7 +77,7 @@ class OutsideFixture:
             return {"origin": self.server.origin}
         if method == "reader_origin":
             if not getattr(self, "reader", None):
-                self.reader = create_server(self.store, INSTANCE, READER, REPO / "web", port=0)
+                self.reader = create_server(self.store, INSTANCE, READER, self.web_root, port=0)
                 self.reader_thread = threading.Thread(target=self.reader.serve_forever, daemon=True)
                 self.reader_thread.start()
             return self.reader.origin
@@ -90,6 +104,16 @@ class OutsideFixture:
 
         assert request["agent_id"] == self.agent
         target = {"agent_id": self.agent}
+        if self.roster and method == "roster_state":
+            topic = self.store().view(READER, "topic", {"topic_id": TOPIC})
+            outside = next((row for row in topic["participants"] if row["actor_id"] == self.agent), None)
+            return {
+                "reader_manages": topic["topic"]["reader_manages"],
+                "receiving": outside["receiving"] if outside else None,
+            }
+        if self.roster and method == "outside_revoke":
+            self.command("outside_agent.revoke", "revoke", {}, target)
+            return True
         if method == "outside_connect":
             self.key = self.store().exchange_outside_key(self.token)["key"]
             self.token = None

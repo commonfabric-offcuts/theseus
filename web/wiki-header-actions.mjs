@@ -103,7 +103,8 @@ export class WikiHeaderActions {
       item('Wiki settings…', 'settings', () => this.settings()),
       item('Archive wiki…', 'archive', () => this.confirmArchive()),
     ];
-    return [...this.links.items(phone), ...editItems];
+    const pins = page ? this.writing?.wikiPagePinItems?.(page.id, this.writing.workspaceId) : null;
+    return [...(pins ?? []), ...this.links.items(phone), ...editItems];
   }
 
   open() {
