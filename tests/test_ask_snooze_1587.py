@@ -74,6 +74,49 @@ class SnoozeCase(ReaderCase):
         self.assertEqual(self.for_you("other-reader")["count"], 0)
         self.assertEqual(set(self.question(ask)["waiting_on"]), {"owner", "other-reader"})
 
+    def test_stale_undo_and_retry_cannot_clear_a_replacement(self):
+        ask = self.ask()
+        later = self.until + DAY
+        target = {"message_id": ask}
+        self.committed(self.snooze(ask))
+        self.committed(self.snooze(ask, until_ms=later))
+        before = self.timers()
+        for _ in range(2):
+            refusal = self.command("ask.unsnooze", {"if_until_ms": self.until}, target)
+            self.rejected(refusal, "SNOOZE_CHANGED")
+            self.assertTrue(refusal["recorded"])
+            self.assertEqual(self.timers(), before)
+            self.assertEqual(self.for_you()["snoozed"]["items"][0]["until_ms"], later)
+        for bad in (None, 0, False, str(later)):
+            self.rejected(self.command("ask.unsnooze", {"if_until_ms": bad}, target), "INVALID_ARGUMENT")
+        for changed in (True, False):
+            result = self.committed(self.command("ask.unsnooze", {"if_until_ms": later}, target))
+            self.assertEqual(result["changed"], changed)
+
+    def test_reader_wake_stays_on_the_ask_after_for_you_selects_a_new_prompt(self):
+        first = inbox.ForYouCase.ask(self, "First")
+        self.committed(self.snooze(first))
+        now = self.until + 1000
+        with patch("time.time", return_value=now / 1000):
+            self.run_due(now)
+        with patch("time.time", return_value=(now + 1000) / 1000):
+            second = inbox.ForYouCase.ask(self, "Later", author="agent-b", root=first)
+            rows = self.for_you(window=True, releases=True)["items"]
+            self.assertEqual([row["wait"]["ask_id"] for row in rows], [second])
+            self.assertNotIn("snooze", rows[0]["wait"])
+            for _ in range(2):
+                page = self.store.view("owner", "topic_messages", {"topic_id": "t1", "message_ids": [first, second]})
+                by_id = {m["id"]: m["question"] for m in page["items"]}
+                self.assertEqual(by_id[first]["snooze"], {"until_ms": self.until, "woke_ms": now})
+                self.assertNotIn("snooze", by_id[second])
+            self.assertNotIn("snooze", self.question(first, "agent-a"))
+            before = self.timers()
+            stale = self.command("ask.unsnooze", {"if_until_ms": self.until}, {"message_id": first})
+            self.rejected(stale, "SNOOZE_CHANGED")
+            self.assertEqual(self.timers(), before)
+            self.committed(self.snooze(first, until_ms=now + DAY))
+            self.assertNotIn("snooze", self.question(first))
+
     def test_named_unread_stays_but_topic_outcome_and_attention_agree(self):
         first = self.ask()
         self.assert_rail(1, 1, 1)

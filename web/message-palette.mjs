@@ -56,13 +56,13 @@ export function cardPaletteParts(items, { reader = false } = {}) {
       groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
       groupRows(pick(['pin-message', ...quote.choices.keys(), 'File to wiki…']), [readerPin, quote]),
       groupRows(pick([...layout.choices.keys()]), [layout]),
-      pick(['Quote selection', 'Withdraw question']),
+      pick(['Snooze', 'Quote selection', 'Withdraw question']),
     ] : [
       groupRows(pick(['open-reader']), [open]),
       pick(['keep-dossier']),
       groupRows(pick(['File to wiki…', ...(opening ? pin.choices.keys() : ['pin-message']), ...quote.choices.keys(), 'split']),
         opening ? [pin, quote] : [quote]),
-      pick(['Show full message', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
+      pick(['Snooze', 'Show full message', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
     ],
     keys: reader ? pick(readerKeys.flatMap(([, keys]) => keys)) : [], link: null, danger: [],
   };
@@ -77,7 +77,7 @@ function dossierPaletteParts(items, showRename) {
     marks: pick(['star', 'Mark unread', 'Mark read', COVER_REQUEST_KEY, 'Edit', 'Copy Link', 'Copy text']),
     sections: [
       groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
-      pick(['keep-dossier', 'mark-done', 'aside', 'trash']),
+      pick(['Snooze', 'keep-dossier', 'mark-done', 'aside', 'trash']),
       groupRows(pick(['File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
         ...(showRename ? ['rename'] : [])]), [pin, quote, move]),
       [...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined), ...pick(['select'])],

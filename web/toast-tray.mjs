@@ -272,6 +272,8 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
   function menuOpen() {
     const layer = toastLayer(doc, host);
     for (const menu of layer.querySelectorAll?.('.message-menu-list') ?? []) {
+      // A dialog loses [open] before its close handler removes the menu.
+      if (menu.closest('dialog:not([open])')) continue;
       if (toastLayer(doc, menu.closest('dialog[open]') ?? doc.body) === layer) return true;
     }
     return false;
