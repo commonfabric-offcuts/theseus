@@ -34,6 +34,8 @@ async function seed() {
   return { ...facts, api, actor, authority, topic: workspace.conversation_id };
 }
 
+const copperTitle = sheet => sheet.getByRole('option').locator('strong', { hasText: /^Copper trail report$/ });
+
 async function verify(context, facts, run) {
   const page = await context.newPage();
   page.setDefaultTimeout(7000);
@@ -119,7 +121,8 @@ async function verify(context, facts, run) {
   try {
     await visit(baseline ? 'workspace=w1' : 'workspace=w1&legacy=1');
     run.served = await verifyPencilBuild(page, build);
-    await page.locator('#new-message[data-outcome-pencil]').waitFor();
+    await page.getByRole('button', { name: 'New message', exact: true })
+      .and(page.locator('#new-message[data-outcome-pencil]')).waitFor();
     await page.keyboard.press('Alt+KeyS');
     await query.waitFor();
     await page.keyboard.insertText('ß');
@@ -127,11 +130,12 @@ async function verify(context, facts, run) {
     assert.equal(await tab('Search').getAttribute('aria-selected'), 'true');
     await activate(sheet.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: 'Isolated wiring', exact: true }));
     await query.fill('copper');
-    await sheet.getByRole('option').filter({ hasText: /Copper trail report/ }).first().waitFor();
+    await copperTitle(sheet).first().waitFor();
     assert.equal(requests.some(request => request.name === 'editor_state'), false);
     assert.equal(requests.filter(request => request.name === 'search').at(-1).args.workspace_id, 'w1');
     await capture('search');
     await query.press('Alt+KeyD');
+    assert.equal(await tab(baseline ? 'Conversation' : 'Dossier').getAttribute('aria-selected'), 'true');
     await field.waitFor();
     if (!baseline) {
       assert.deepEqual(await sheet.getByRole('tab').allTextContents(), ['Dossier', 'Search']);
@@ -140,8 +144,12 @@ async function verify(context, facts, run) {
       await capture('default');
       await field.fill('Preserved during Search');
       await field.press('Shift+Tab');
+      assert.equal(await tab('Search').getAttribute('aria-selected'), 'true');
+      assert.equal(await query.isVisible(), true);
       assert.equal(await query.inputValue(), 'copper');
       await query.press('Alt+KeyM');
+      assert.equal(await tab('Dossier').getAttribute('aria-selected'), 'true');
+      assert.equal(await field.isVisible(), true);
       assert.equal(await field.inputValue(), 'Preserved during Search');
       await close();
       await activate(pencil);
@@ -177,7 +185,7 @@ async function verify(context, facts, run) {
     assert.equal(await tab('Note').getAttribute('aria-selected'), 'true');
     await activate(tab('Search'));
     await query.fill('copper');
-    await sheet.getByRole('option').filter({ hasText: /Copper trail report/ }).first().waitFor();
+    await copperTitle(sheet).first().waitFor();
     await activate(tab('Dossier'));
     await pick();
     await publish('t-152-copper', 'topic-sent');
@@ -275,7 +283,7 @@ async function missingConversation(facts) {
     assert.equal(await sheet.getByRole('button', { name: 'Send', exact: true }).isDisabled(), true);
     await sheet.getByRole('tab', { name: 'Search', exact: true }).click();
     await sheet.getByRole('combobox').fill('copper');
-    await sheet.getByRole('option').filter({ hasText: /Copper trail report/ }).first().waitFor();
+    await copperTitle(sheet).first().waitFor();
     assert.equal(reads.includes('editor_state'), false);
   } finally { await context.close(); }
 }
