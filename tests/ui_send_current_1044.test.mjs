@@ -34,6 +34,7 @@ for(const flag of ['authorityRecovery','conflict','unavailable','adopting'])test
 for(const different of [false,true])test('1044 recovery control says Check recovery for saved differences='+different,()=>{
  const{e,r}=fixture();if(!different)r.snapshot.draft=copy(e.draft);else r.snapshot.localVersion++;
  if(!different)r.availability='open-in-another-tab';
+ r.uploadPresent=true; // Only an outstanding file needs attention in another tab.
  const candidates=new Map([[e.key,{items:[r]}]]),source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
  const code=source.slice(source.indexOf('const reviewState = editor =>'),source.indexOf('const paintVersionButton ='));
  const scope={candidates,differences:editor=>reviewDifferences(editor,[r]),editor:e};vm.runInNewContext(code+';globalThis.state=reviewState(editor);',scope);assert.equal(scope.state.hidden,false);assert.equal(scope.state.text,'Check recovery');

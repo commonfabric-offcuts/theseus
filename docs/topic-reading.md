@@ -163,6 +163,10 @@ leaves it read), and as unread while it is marked unread (`readNow`, `web/card-r
 light and less than a third in dark, so read and unread differ at a glance on a
 phone's screen as well as a laptop's.
 
+In floating windows and expanded pin panels, cards keep their full background
+when read or marked unread. The New and Unread pills still show reading
+state. The Grey setting for agent cards still applies.
+
 The dossier header shows one red **N for you** count for the unread
 messages shown in that dossier. It uses Core's unread facts and unread
 marks. The existing on-screen read report clears its confirmed messages
@@ -672,18 +676,24 @@ checkpoints bind the authenticated reader and authority. Core uses the same
 visibility, exposure and removal checks as the separate reads.
 
 `editor` is the topic composer's ordinary editor state with up to 20 unsent
-submissions, or null when it cannot fit. The complete projection has one
-128 KiB JSON limit. If the required views cannot fit, Core refuses the combined
+submissions, or null when it cannot fit. The bundled feed admits up to 32
+message rows. The complete projection has one 128 KiB JSON limit. Sparse replies
+use space left after the ordinary feed and editor. If the required views cannot fit, Core refuses the combined
 read and the browser uses the separate reads. Links that first resolve a
 message or Notebook page retain their own opening paths.
 
 `topic_dossiers {topic_id, limit?, cursor?}` returns a page in the reader's
 dossier order, starting with their highest-ranked dossiers. A cursor is the
 last admitted root's `[order_key, order_tie, seq]`. A page contains the root
-and up to two recent visible replies for each of at most eight selected dossiers. `items` are
-the existing message previews, oldest first. `dossiers` lists the admitted
-roots in page order, each with `root_id` and a `message_cursor` when more
-replies are available. `newest_seq` is the topic's latest visible message
+and up to two recent visible replies for each of at most eight selected dossiers.
+Within the page and opening limits, the page also includes up to six older replies
+per dossier, using up to 16 KiB of JSON per dossier for these additions. Open Asks that still wait on the reader get space first, followed by the
+oldest eligible unread replies. Both use the reader's current dossier membership
+and the same eligibility as the counts. `items` are the existing message previews,
+oldest first. `dossiers` lists the admitted roots in page order, each with `root_id`
+and a `message_cursor` when more replies are available. The cursor starts from the
+contiguous recent replies, so an older preview can appear again in an earlier page.
+Clients merge these pages by message ID. `newest_seq` is the topic's latest visible message
 sequence, even when the initial dossier page does not include that message.
 `unread_dossier_id` is the canonical root of the oldest unread message, when
 there is one.
@@ -698,9 +708,13 @@ acts.
 
 The counts use the same reader-specific canonical roots, visibility and
 archive boundary as the feed. `counts.open` is the feed total and
-`counts.archived` is the Archived total. `counts.open_dossiers` includes
-dossiers kept outside the feed. An archived dossier with a reader's star
-is kept, as is a dossier hidden by that reader's aside act with
+`counts.archived` includes every dossier on the reader's archive shelf.
+`counts.done` counts the subset marked Done, including zero. Subtract it
+from `counts.archived` to get the ordinary Archived total. The same counts
+on a tag-filtered Dock read cover only roots with that tag.
+`counts.open_dossiers` includes dossiers kept outside the feed. A star
+keeps a dossier in the Dock unless an Ask choice marked it Done. The Dock
+also keeps a dossier hidden by that reader's aside act with
 `keep: true`. When no dossiers are kept, the rail uses `counts.open`.
 For a person, a closed or archived dossier returns when a newer message from
 someone else names the reader or replies to one of their messages. Other

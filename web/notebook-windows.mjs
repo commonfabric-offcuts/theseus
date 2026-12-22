@@ -504,15 +504,18 @@ export class NotebookWindows {
     if (!this.canOpen(id)) return false;
     const existing = this.windows.get(id);
     if (existing) {
+      const cited = options.passage && !options.card;
       if (options.point) {
         Object.assign(existing.frame.state, { x: options.point.x - 8, y: options.point.y - 8, folded: false });
         existing.frame.place();
-      } else if (options.bottomRight && existing.frame.state.folded) {
+      } else if ((options.bottomRight || cited) && existing.frame.state.folded) {
         existing.frame.state.folded = false;
         existing.frame.place();
       }
       if (!options.saved) existing.focus();
       await existing.loading;
+      // Unfolding starts a refresh. Let it finish rendering before locating the citation.
+      if (cited && existing.refreshing) await existing.refreshing;
       if (!existing.current()) return false;
       if (options.mode) existing.page.switchView(options.mode);
       if (options.card) existing.page.pickCardId(options.card);

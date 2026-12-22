@@ -342,7 +342,7 @@ export class TeamInlineSetup {
     this.row = row;
     this.name = row.name || this.actor;
     if (this.pill && this.pill.textContent !== this.name) this.pill.textContent = this.name;
-    this.editor?.showApplied(row.prompt?.applied_version);
+    this.editor?.showUpdates(row);
     if (seatChanged && this.harnessHost) {
       this.harnessHost.replaceChildren(this.harness());
       void this.readSettings();

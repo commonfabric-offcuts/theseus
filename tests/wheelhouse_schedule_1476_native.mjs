@@ -92,7 +92,7 @@ try {
         results.push({ topic_id, missing: true });
         return;
       }
-      const rest = await checkLine('By hand');
+      const rest = await checkLine('After activity · hourly');
       await press(chip);
       await menu.waitFor();
       assert.deepEqual(await menu.locator('small').allTextContents().then(words => words.slice(0, 3)), [
@@ -110,6 +110,11 @@ try {
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'detached' });
       assert.ok(await chip.evaluate(el => document.activeElement === el));
+      // Choosing the projected default pins it once, even before the first tick.
+      await press(chip);
+      await press(menu.getByRole('menuitemradio').filter({ hasText: 'After activity' }));
+      await page.locator('.wh-heartbeat[aria-busy=true]').waitFor({ state: 'detached' });
+      assert.equal((await api.view('topic_pulse', { topic_id })).heartbeat.revision, 1);
       for (const [choice, label] of [['Every morning', 'Every morning'], ['By hand', 'By hand'],
         ['After activity', 'After activity · hourly']]) {
         await press(chip);
@@ -124,7 +129,7 @@ try {
       assert.ok(afterMargins.every(value => value >= -1), JSON.stringify(afterMargins));
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'detached' });
-      assert.deepEqual(writes, ['morning', 'hand', 'after_activity']);
+      assert.deepEqual(writes, ['after_activity', 'morning', 'hand', 'after_activity']);
       assert.equal((await api.view('topic_pulse', { topic_id })).heartbeat.cadence, 'after_activity');
       // Use fresh pages so navigation never cancels a live view read in the previous one.
       for (const state of ['reader', 'archived']) {

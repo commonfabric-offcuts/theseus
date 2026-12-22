@@ -160,6 +160,34 @@ test('moving an open topic sheet to desktop immediately shows the expanded bylin
   }
 });
 
+test('a deadline can leave a kept outcome through the drawer without reactivating reads or following a stale link', async () => {
+  for (const stale of [false, true]) {
+    const { fy, doc, calls } = makeEnv([]);
+    try {
+      fy.chip = doc.createElement('button');
+      fy.phone.matches = true;
+      fy.desktop.matches = false;
+      let samePage = true;
+      fy.current = ({ leavingRail = false } = {}) => samePage && (leavingRail || Boolean(fy.resumeRail));
+      fy.sheet = fy.makeSheet();
+      fy.sheet.showModal = () => { fy.sheet.open = true; };
+      fy.sheet.close = () => { fy.sheet.open = false; if (stale) samePage = false; };
+      assert.equal(fy.openRail(doc.createElement('button'), () => assert.fail('following a link reopened the drawer')), true);
+      const entry = fy.drawDeadline({ title: 'Tide', topic_id: 't2',
+        wiki_deadline: { id: 'd1', date_ms: 1805155200000, fact_id: 'f1' } });
+      fy.rows.set(entry.element.dataset.noticeId, entry);
+      fy.list.append(entry.element);
+      await entry.element.querySelector('a').onclick({ preventDefault() {} });
+      assert.equal(fy.sheet.open, false);
+      assert.equal(fy.available(), false);
+      assert.deepEqual(calls, stale ? [] : [{ kind: 'navigate', title: 'Tide',
+        target: { kind: 'topic', id: 't2', act: 'wiki-deadline-fact', choice: 'f1' } }]);
+    } finally {
+      fy.dispose();
+    }
+  }
+});
+
 test('For you can open a reply even when its dossier is already open', async () => {
   const env = makeEnv(sampleItems());
   const opened = [];

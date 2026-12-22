@@ -12,7 +12,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const { [engine]: driver } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse.css', 'fold-motion.mjs']);
+const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse.css', 'fold-motion.mjs', 'topic-pins.mjs']);
 await mkdir(out, { recursive: true });
 const browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 const result = { engine, version: browser.version(), before, build, cases: [] };
@@ -93,6 +93,12 @@ async function scene(width, look) {
       assert.equal(answer.status, 'committed', JSON.stringify(answer));
       return answer.result;
     };
+    const pinned = await commit({ method: 'agent_message', sender: 'person', source: 'topic',
+      topic_id: conversation.topic_id, body: 'Meet beside the trail map.' });
+    const pin = await api.command({ v: 1, instance_id, operation_id: crypto.randomUUID(), kind: 'topic_pin.set',
+      target: { topic_id: conversation.topic_id, message_id: pinned.message_id }, args: { kind: 'message', pinned: true },
+      expected: { authority: { authority_id, authority_epoch } } });
+    assert.equal(pin.status, 'committed', JSON.stringify(pin.error));
     const worker = 'fixture-planning-agent';
     const post = (topic_id, body, post_args = {}, sender = agent) => commit({ method: 'agent_message', sender, member: sender === worker, topic_id, body,
       whole_topic: true, read: true, post_args: { divergence_reason: 'Separate trail report.', ...post_args } });
@@ -184,16 +190,26 @@ async function scene(width, look) {
     const toggle = async (rich, reduced = false) => {
       // Reload can restore the reader at a dossier. Measure the gesture from
       // a visible control, after returning to it as the reader would.
-      await depth.scrollIntoViewIfNeeded();
+      // A schedule receipt can replace the whole card while scrolling.
+      await depth.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        if (rect.top < 0 || rect.bottom > innerHeight)
+          el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      });
       await settle();
-      const top = await host.evaluate(el => { window.moves = []; return el.getBoundingClientRect().top; });
+      const top = await host.evaluate(el => {
+        window.moves = [];
+        el.addEventListener('click', () => { window.clickTop = el.getBoundingClientRect().top; }, { capture: true, once: true });
+        return el.getBoundingClientRect().top;
+      });
       if (reduced && !phone) await depth.press('Enter');
       else await press(depth);
       await card.locator('.wh-depth[aria-expanded="' + rich + '"]').waitFor();
       assert.ok(await depth.evaluate(el => document.activeElement === el),
         await page.evaluate(() => document.activeElement.outerHTML.slice(0, 180)));
-      const moved = await host.evaluate(el => ({ top: el.getBoundingClientRect().top, moves: window.moves }));
+      const moved = await host.evaluate(el => ({ top: el.getBoundingClientRect().top, clickTop: window.clickTop, moves: window.moves }));
       log.transitions.push({ rich, reduced, delta: moved.top - top, ...moved });
+      assert.ok(Math.abs(moved.top - moved.clickTop) < 2, JSON.stringify({ top, moved }));
       assert.ok(Math.abs(moved.top - top) < 2, JSON.stringify({ top, moved }));
       const animation = moved.moves.find(a => a.target.includes(rich ? 'wheelhouse' : 'fold-ghost'));
       if (reduced) assert.deepEqual(moved.moves, []);
@@ -206,6 +222,57 @@ async function scene(width, look) {
       await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations === 1).map(a => a.finished.catch(() => {}))));
       assert.equal(await page.locator('.wheelhouse.fold-ghost').count(), 0);
       assert.ok(Math.abs(await host.evaluate(el => el.getBoundingClientRect().top) - top) < 2);
+    };
+    const checkSchedule = async () => {
+      const chip = card.locator('.wh-heartbeat'), menu = card.getByRole('menu');
+      await press(chip);
+      await menu.waitFor();
+      assert.equal(await menu.getByRole('menuitemradio').count(), 3);
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
+      assert.ok(await chip.evaluate(el => document.activeElement === el));
+    };
+    log.schedules = [];
+    const saveSchedule = async scope => {
+      const chip = card.locator('.wh-heartbeat');
+      const [value, label] = (await chip.getAttribute('aria-label')).endsWith('Every morning')
+        ? ['hand', 'By hand'] : ['morning', 'Every morning'];
+      await press(chip);
+      const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' &&
+        r.request().postDataJSON().kind === scope + '.pulse_cadence');
+      await press(card.getByRole('menuitemradio').filter({ hasText: label }));
+      const receipt = await (await response).json();
+      assert.equal(receipt.status, 'committed');
+      assert.equal(receipt.result.cadence, value);
+      await card.locator('.wh-heartbeat[aria-busy=false][aria-label$="' + label + '"]').waitFor();
+      log.schedules.push({ scope, value, rich: await depth.getAttribute('aria-expanded') });
+      return label;
+    };
+    const checkPin = async () => {
+      const strip = page.locator('#topic-pins'), panel = strip.locator('.topic-pin-panel');
+      await press(strip.locator('.topic-pin[data-kind=message] .topic-pin-open'));
+      await panel.locator('[data-pin-message]').waitFor();
+      assert.match(await panel.innerText(), /Meet beside the trail map/);
+      if (before) {
+        assert.equal(await card.count(), 0);
+        await shot('pin-control');
+        return;
+      }
+      // The outcome answer leaves the light card showing. Keep this very
+      // panel mounted while the Wheelhouse grows and shrinks twice.
+      const opened = await panel.elementHandle();
+      log.pinSwitches = [];
+      for (const rich of [true, false, true, false]) {
+        await toggle(rich);
+        await checkSchedule();
+        assert.equal(await card.count(), 1);
+        assert.ok(await opened.isVisible());
+        const gap = await opened.evaluate(el => el.getBoundingClientRect().top -
+          document.querySelector('#feed-wheelhouse .wheelhouse').getBoundingClientRect().bottom);
+        assert.ok(gap >= -1, 'Wheelhouse must stay above the open pin');
+        log.pinSwitches.push({ rich, gap });
+        await shot('pin-' + log.pinSwitches.length);
+      }
     };
     for (const [scope, id, askId] of [['topic', topic, topicAsk], ['outcome', conversation.topic_id, outcomeAsk]]) {
       const outcome = scope === 'outcome';
@@ -220,6 +287,7 @@ async function scene(width, look) {
         await settle();
         assert.equal(await card.count(), Number(!outcome));
         assert.equal(await depth.count(), 0);
+        if (outcome) await checkPin();
         await shot(scope + '-default');
         continue;
       }
@@ -234,11 +302,16 @@ async function scene(width, look) {
         log.lateWorker = worker;
       }
       await check(scope + '-default', outcome);
+      await checkSchedule();
+      const initial = await saveSchedule(scope);
       await waiting.waitFor();
       if (outcome) assert.ok((await card.locator('.wh-tile').count()) > 0);
       else assert.equal(await card.locator('.wh-wait').count(), 1);
       await toggle(!outcome);
       await check(scope + '-changed', !outcome);
+      assert.equal(await card.locator('.wh-heartbeat-label').textContent(), initial);
+      await checkSchedule();
+      const saved = await saveSchedule(scope);
       if (!outcome) {
         assert.equal(await card.locator('.wh-map').count(), 0);
         assert.match(await card.locator('.wh-open-count').innerText(), /open dossiers/);
@@ -248,6 +321,7 @@ async function scene(width, look) {
       }
       await navigate(() => page.reload());
       await check(scope + '-remembered', !outcome);
+      assert.equal(await card.locator('.wh-heartbeat-label').textContent(), saved);
       await toggle(outcome);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await toggle(!outcome, true);
@@ -260,6 +334,7 @@ async function scene(width, look) {
       await card.locator('.wh-headline').waitFor();
       assert.equal(await waiting.count(), 0);
       await shot(scope + '-answered');
+      if (outcome) await checkPin();
     }
     await visit('new');
     if (before) await card.locator('.wh-first').waitFor();

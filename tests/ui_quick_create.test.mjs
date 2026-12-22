@@ -164,6 +164,29 @@ test('The line: Return submits what is typed, once; Escape submits nonempty writ
   assert.equal(submitted.filter(text => text !== 'cancelled').length, 3, 'a held Return sends nothing more');
 });
 
+test('the visible New outcome control owns dismissal, even if the layout changes while editing', t => {
+  dom(t);
+  const rail = Object.assign(new Element('nav'), { root: true }), heading = new Element('div');
+  const button = new Element('button'), tile = new Element('button');
+  heading.append(button); rail.append(heading, tile);
+  let visible = tile;
+  const line = new OneLine({ id: 'outline-new-outcome-title', label: 'Title', submit: assert.fail });
+  let reveals = 0;
+  line.input.scrollIntoView = () => { reveals++; };
+  lineFromButton({ button, after: heading, line, trigger: () => visible });
+  button.onclick();
+  assert.equal(reveals, 1);
+  assert.equal(tile.getAttribute('aria-expanded'), 'true');
+  line.input.listeners.keydown(key('Escape'));
+  assert.equal(document.activeElement, tile);
+  assert.equal(tile.getAttribute('aria-expanded'), 'false');
+  button.onclick();
+  visible = button;
+  button.onclick();
+  assert.equal(document.activeElement, button);
+  assert.equal(line.root.isConnected, false);
+});
+
 test('A rail button opens its line under its heading; a second press or Escape closes it and gives the focus back', t => {
   dom(t);
   const rail = Object.assign(new Element('nav'), { root: true }), heading = new Element('div'), button = new Element('button'), after = new Element('ul');

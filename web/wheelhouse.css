@@ -125,6 +125,7 @@
 .wh-writer { border-top: 1px solid var(--line); margin: 4px 6px 0; padding: 10px 4px 7px 30px; }
 .wheelhouse:has(.wh-heartbeat-menu) { min-height: min(25rem, calc(65dvh + 6rem)); }
 .wh-update[aria-disabled="true"] { cursor: default; opacity: 1; }
+.wh-update:disabled { opacity: .55; }
 .wh-update[aria-disabled="false"]:hover { border-color: var(--accent); }
 .wh-update .item-waiting { padding: 0; }
 .wh-mark, .wh-label { font-size: .6875rem; font-weight: 650; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
@@ -465,6 +466,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
 .wh-topic .wh-update svg { width: 13px; height: 13px; }
 .wh-summary .wh-update { margin-inline-start: 5px; }
 .wh-byline .wh-heartbeat { font: inherit; }
+.wh-first-control { display: inline-flex; align-items: center; gap: inherit; }
 .wh-first .wh-update { color: var(--ink); font-weight: 650; }
 .wh-first .wh-heartbeat-menu { inset-inline: min(12rem, max(0px, 100% - 268px)) auto; }
 .wh-byline .wh-heartbeat-menu { inset-inline: min(7rem, max(0px, 100% - 268px)) auto; }

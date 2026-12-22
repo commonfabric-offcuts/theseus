@@ -123,3 +123,119 @@ test('the retry selects only the captured command when a later draft also change
   sheet.attempts.prompt = {};
   assert.deepEqual(sheet.changes(), {roles: false, prompt: true});
 });
+
+function setupEditor(fields = {}) {
+  return editor({
+    attempts: {}, roleRevision: 1, savedRoles: new Set(['build']), roles: new Set(['build']),
+    prompt: {current_version: 1, prompt: {body: 'Saved'}}, promptReady: true,
+    roleWrite: {note: {}}, promptWrite: {note: {}}, text: {value: 'Saved', focus() {}},
+    saveButton: {focus() {}}, ...fields,
+  });
+}
+
+test('1494 restoring a prompt makes a draft against the latest revision and keeps original line endings', async () => {
+  const calls = [];
+  const sheet = setupEditor({
+    async read(name, args) {
+      calls.push({name, args});
+      return {actor_id: 'workshop-agent', instance_id: 'workshop', current_version: 3,
+        prompt: {version: 1, body: 'First\r\nsecond'}};
+    },
+    roleRevision: 3, prompt: {current_version: 3, prompt: {body: 'Saved'}},
+  });
+  await sheet.restorePrompt(1);
+  assert.deepEqual(calls, [{name: 'agent_prompt', args: {actor_id: 'workshop-agent', version: 1}}]);
+  assert.deepEqual(sheet.changes(), {roles: false, prompt: true});
+  assert.equal(sheet.roleRevision, 3);
+  assert.equal(sheet.prompt.current_version, 3);
+  assert.equal(sheet.promptBody(), 'First\r\nsecond');
+  assert.equal(sheet.prompt.prompt.body, 'Saved');
+  assert.deepEqual([...sheet.savedRoles], ['build']);
+});
+
+test('1494 a late or mismatched version cannot overwrite a draft or move a save to a different agent', async () => {
+  const sheet = setupEditor({
+    async read() { return {instance_id: 'workshop', actor_id: 'other', prompt: {version: 1, body: 'Other'}}; },
+  });
+  await sheet.restorePrompt(1);
+  assert.match(sheet.promptWrite.note.textContent, /could not be confirmed/);
+  assert.equal(sheet.text.value, 'Saved');
+  sheet.read = async () => {
+    sheet.current = () => false;
+    return {instance_id: 'workshop', actor_id: 'workshop-agent', prompt: {version: 1, body: 'Old'}};
+  };
+  await sheet.restorePrompt(1);
+  assert.equal(sheet.text.value, 'Saved');
+});
+
+test('1494 live changes refresh a clean editor but guard both drafts and pending retries', () => {
+  const calls = [];
+  const sheet = setupEditor({
+    refreshPrompt() { calls.push(['prompt']); },
+  });
+  const row = {role_revision: 2, prompt: {version: 2}};
+  sheet.showUpdates({role_revision: 1, prompt: {version: 1}});
+  assert.deepEqual(calls, []);
+  sheet.showUpdates(row);
+  assert.deepEqual(calls, [['prompt']]);
+  sheet.text.value = 'Local draft';
+  sheet.roles.add('audit');
+  sheet.showUpdates(row);
+  assert.equal(sheet.promptReady, false);
+  assert.equal(sheet.keepPromptDraft, true);
+  assert.equal(sheet.text.value, 'Local draft');
+  assert.deepEqual([...sheet.roles], ['build', 'audit']);
+  assert.equal(calls.length, 1);
+
+  const retry = setupEditor({attempts: {prompt: {id: 'same-operation'}},
+    refreshRoles() { assert.fail('unexpected reload'); }, refreshPrompt() { assert.fail('unexpected reload'); }});
+  retry.showUpdates(row);
+  assert.equal(retry.attempts.prompt.id, 'same-operation');
+});
+
+test('1494 a read newer than the save receipt clears the prior success note', async () => {
+  const sheet = setupEditor({
+    promptWrite: {note: {textContent: 'Saved as v2.'}}, comparison: {replaceChildren() {}},
+    paintHistory() {},
+    async readPromptVersions() {
+      const target = {instance_id: 'workshop', actor_id: this.actor};
+      return {prompt: {...target, current_version: 3, prompt: {body: 'Later'}}, history: {...target, items: []}};
+    },
+  });
+  await sheet.refreshPrompt(false, 2);
+  assert.equal(sheet.text.value, 'Later');
+  assert.equal(sheet.promptWrite.note.textContent, '');
+});
+
+test('1494 history and comparison link the editor to the readable request only', () => {
+  const doc = { createElement(tag) {
+    return { tag, children: [], setAttribute(k, v) { this[k] = v; }, append(...nodes) { this.children.push(...nodes); } };
+  } };
+  const sheet = setupEditor({ doc });
+  const version = { version: 3, editor_name: 'Alex', recorded_ms: 1, because_message_id: 'm-2' };
+  assert.equal(sheet.versionSource(version).children.length, 0);
+  const cited = { ...version, because_topic_id: 'a & b' };
+  const source = sheet.versionSource({ ...cited, because_author_name: 'Morgan' });
+  assert.match(source.textContent, /v3 · Alex/);
+  const link = source.children.find(node => node.tag === 'a');
+  assert.equal(link.href, '?topic=a+%26+b&message=m-2');
+  assert.equal(link.target, '_blank');
+  assert.equal(link.rel, 'noopener');
+  assert.equal(link.textContent, 'Morgan’s message');
+  assert.equal(link['aria-label'], 'Morgan’s message for v3 (opens in a new tab)');
+  assert.equal(sheet.versionSource(cited, true).children.at(-1).textContent, 'Owner’s message');
+});
+
+test('1494 restore preserves a declined draft and a pending save', async () => {
+  const sheet = setupEditor({
+    read() { assert.fail('no version should load'); },
+    doc: { defaultView: { confirm: () => false } },
+    text: { value: 'In progress' },
+  });
+  await sheet.restorePrompt(1);
+  assert.equal(sheet.text.value, 'In progress');
+  sheet.attempts.prompt = { id: 'retry-me' };
+  sheet.doc.defaultView.confirm = () => true;
+  await sheet.restorePrompt(1);
+  assert.equal(sheet.attempts.prompt.id, 'retry-me');
+});

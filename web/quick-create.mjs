@@ -259,31 +259,39 @@ export function saveRailNameOnExit(root, leave, pencil = null, listen = (node, .
 }
 
 // The pencil opens its title line. Pressing it again settles the title in place.
-export function lineFromButton({ button, after, line }) {
+export function lineFromButton({ button, after, line, trigger = () => button }) {
   let stop;
+  // The outline has two layouts. Resolve its visible control again on close.
+  const expanded = value => {
+    button.setAttribute('aria-expanded', value);
+    const visible = trigger();
+    if (visible !== button) visible.setAttribute('aria-expanded', value);
+  };
   const close = (restoreFocus = true) => {
     stop?.(); stop = null;
-    line.root.remove(); line.clearPendingTopic(); button.setAttribute('aria-expanded', 'false');
-    if (restoreFocus) button.focus();
+    line.root.remove(); line.clearPendingTopic(); expanded('false');
+    if (restoreFocus) trigger().focus();
   };
   const settle = (fromPencil = false) => {
     // Opening a folded ancestor is not consent to retry a hidden draft.
     if (line.busy || line.pendingTopic || line.awaitingFocus || line.root.closest?.('[hidden]')) return;
     if (hasTitle(line.input.value)) {
       void line.go(true);
-      if (fromPencil) button.focus();
+      if (fromPencil) trigger().focus();
     } else line.cancel(fromPencil);
   };
   line.cancel = close;
-  button.setAttribute('aria-expanded', 'false');
+  expanded('false');
   button.onclick = () => {
     if (line.root.isConnected) { settle(true); return; }
     const list = line.beforeList?.();
     if (list) list.before(line.root);
     else after.after(line.root);
-    button.setAttribute('aria-expanded', 'true');
-    stop = saveRailNameOnExit(line.root, settle, button, line.listen);
+    expanded('true');
+    const visible = trigger();
+    stop = saveRailNameOnExit(line.root, settle, visible, line.listen);
     line.focus();
+    if (visible !== button) line.input.scrollIntoView({ block: 'center' });
   };
   return close;
 }
