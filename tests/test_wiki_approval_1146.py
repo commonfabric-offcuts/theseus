@@ -11,7 +11,7 @@ class WikiApprovalCase(ReaderCase):
     def wiki(self, name, *, protected=False, mode="keeps"):
         return self.committed(self.command("wiki.create", {
             "name": name, "purpose": mode, "keeper_id": "agent-a", "approve_first": protected,
-        }, {"topic_id": "t1"}, actor="agent-a"))["wiki_id"]
+        }, {"topic_id": "t1"}))["wiki_id"]
 
     def checked_write(self, kind, args, target, expected=None, *, protected, removing=False):
         attempt = self.command(kind, args, target, expected, actor="agent-a")
@@ -313,6 +313,25 @@ class WikiApprovalCase(ReaderCase):
         self.committed(self.command("knowledge.link", self.link_args(question), previous, {"fact_revision": 2}))
         self.checked_write("knowledge.place", self.place_args(page), {"fact_id": self.new_fact()},
                            {"fact_revision": 1}, protected=True)
+
+    def test_only_a_person_can_enable_approval_on_update(self):
+        target = {"wiki_id": self.wiki("Direct", protected=False)}
+        before = self.store.view("agent-a", "knowledge_wiki", target)
+        self.assertFalse(before["wiki"]["approve_first"])
+        expected = {"topic_revision": before["topic_revision"]}
+        refused = self.command("wiki.update", {"approve_first": True, "name": "Renamed"},
+                               target, expected, actor="agent-a")
+        self.rejected(refused, "FORBIDDEN")
+        self.assertIn("Only a person", refused["error"]["message"])
+        self.assertEqual(self.store.view("agent-a", "knowledge_wiki", target), before)
+        self.committed(self.command("wiki.update", {"approve_first": True}, target, expected))
+        for settings in ({"keeps": "Stations"}, {"approve_first": True, "name": "Renamed"}):
+            current = self.store.view("agent-a", "knowledge_wiki", target)
+            self.assertTrue(current["wiki"]["approve_first"])
+            self.committed(self.command("wiki.update", settings, target,
+                                        {"topic_revision": current["topic_revision"]}, actor="agent-a"))
+        saved = self.store.view("owner", "knowledge_wiki", target)["wiki"]
+        self.assertEqual((saved["name"], saved["keeps"], saved["approve_first"]), ("Renamed", "Stations", True))
 
     def test_setting_and_recording_an_offer(self):
         wiki = self.wiki("Protected", protected=True)

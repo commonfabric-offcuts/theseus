@@ -431,12 +431,12 @@ question for a current answer whose first line contains text and fits within
 `aim-next wiki check WIKI` form reports the first opening answer as before.
 Use `aim-next wiki guide` for the ordered authoring steps. Create a Wiki on a
 topic with `aim-next wiki create TOPIC --name NAME --purpose keeps|learns
-[--asked-in MESSAGE] [--keeps TEXT] [--keeper AGENT] [--approve-first] [--operation ID]`.
+[--asked-in MESSAGE] [--keeps TEXT] [--keeper AGENT] [--operation ID]`.
 If a person who manages the topic asked you to create it there, use
 `--asked-in MESSAGE` with their actual request. A topic manager creating
 directly can omit it. The optional `--keeps` describes the Wiki's scope.
-Set Ask before recording at creation with `--approve-first` and use offers
-for facts that need the person's approval.
+Only a person can turn on **Ask before recording** in Wiki settings.
+While it is off, record sourced facts directly.
 
 `aim-next page new --wiki WIKI --name NAME --kind KIND [--operation ID]` creates
 a page that immediately appears in `aim-next wiki contents WIKI`. The original
@@ -467,6 +467,13 @@ offset. For example, `--date 2027-06-11T08:10` reads back as `2027-06-11 08:10`
 in `page show`. Midnight reads back as a whole day.
 `know propose` accepts the same date flag or `--date-ms`.
 The millisecond value encodes the same calendar fields in UTC.
+
+If `fact place` reports `FIELD_OCCUPIED`, the field holds a different
+subject's value. To keep both, save a table with `--rows records` on the
+section and retry with the same fact. Use `fact place --replace` only
+when the new fact should supersede the old one. A same-subject update
+needs no flag. In either case the receipt prints `Replaced SUBJECT: WORDS`
+for each superseded fact.
 
 `page view PAGE --section SECTION` reads the saved view setting. Use
 `--kind timeline|table|checklist|chart` to set it and read it back, with
