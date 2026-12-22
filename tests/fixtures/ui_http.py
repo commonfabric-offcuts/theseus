@@ -2584,14 +2584,8 @@ def main():
                         answer = command("message.thumb", request["operation_id"], {"thumbed": request.get("thumbed", True)},
                                          {"message_id": request["message_id"]}, {"thumb_revision": revision}, sender=request["sender"])
                     elif freshness and request["method"] == "archive_for":
-                        sender, request_id = request["sender"], request["request_id"]
-                        source = store().view(sender, "source", {"source_ref": {"kind": "message", "id": request_id}})
-                        args = {"request_id": request_id}
-                        if "done" in request:
-                            args["done"] = request["done"]
-                        answer = command("stack.archive_for", request["operation_id"], args,
-                                         {"message_id": request["root"], "reader_id": actor},
-                                         {"request_revision": source["revision"]}, sender=sender, refusable=True)
+                        from fixtures.requested_archive import archive_for
+                        answer = archive_for(request, store(), command, actor)
                     elif freshness and request["method"] == "stack_act":
                         # A star, a stack's short name, a join, a place or a dossier's cover, as another person or
                         # an agent makes it through Core (docs/reply-stacks.md, docs/dossier-covers.md), fenced on
