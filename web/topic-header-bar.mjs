@@ -445,7 +445,10 @@ export class TopicHeaderBar {
     this.knowledgeBadge.hidden = value == null;
   }
 
-  setAnswerCount(value) { this.answerCount = value; }
+  setAnswerCount(value, snoozed = false) {
+    this.answerCount = value;
+    this.hasSnoozed = snoozed;
+  }
 
   setKnowledgeUnread(value) {
     if (!this.knowledgeUnread) return;
@@ -484,8 +487,9 @@ export class TopicHeaderBar {
     const waitingByAuthor = attention?.waiting_by_author;
     this.coverWaits = waitingByAuthor ? Object.values(waitingByAuthor).map(wait => wait.first_message_id).filter(Boolean) : [];
     const answers = this.answerCount ?? 0;
-    const answerWords = answerCountWords(answers, waiting);
-    const waitHidden = !waiting && !answers;
+    const snoozedOnly = !waiting && !answers && this.hasSnoozed;
+    const answerWords = snoozedOnly ? 'For you' : answerCountWords(answers, waiting);
+    const waitHidden = !waiting && !answers && !snoozedOnly;
     const waitingText = String(waiting);
     const waitWordsText = waiting ? `${waitingText} for you${answerWords}` : answerWords;
     const reviewHidden = topic.state !== 'review' || !canDone;
