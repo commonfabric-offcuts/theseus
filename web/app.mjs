@@ -143,7 +143,7 @@ import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine }
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
 import { followTeamCommits, HealthTeamLink, loadTeamAgentDay, loadTeamCardViews, showTeamLoadFailure, TeamPage } from './team-page.mjs';
-import { topicWorker } from './topic-agent-roster.mjs';
+import { topicHasNoDossiers, topicWorker } from './topic-agent-roster.mjs';
 import { glyph } from './glyphs.mjs';
 import { PeopleAdminPage } from './people-admin-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
@@ -206,7 +206,7 @@ import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
 import { movesInPlace } from './in-place-navigation.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
-import { endPeopleSession, personAccount, showAccountName } from './person-account.mjs';
+import { endPeopleSession } from './person-account.mjs';
 import { endOperatorGrant, operatorWriting } from './operator-delegation.mjs';
 import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from './people-signed-out.mjs';
 import { changePeopleSession, readPeopleSessionMarker } from './people-session-change.mjs';
@@ -238,6 +238,7 @@ keepWindowScroll($('message-windows'), $('reader'));
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
 const deviceSettings = railPrefs(document);
+const guide = new InteractionGuide(deviceSettings.openHelp);
 const node = (tag, text, className) => {
   const element = document.createElement(tag); if (text !== undefined) element.textContent = text;
   if (className) element.className = className; return element;
@@ -281,7 +282,6 @@ const headerArrivalEntries = new WeakSet();
 const feedMessages = () => dossierHeads?.messages(views.messages) ?? views.messages;
 // A press held down on the page: the repaints that would move the list under it wait for it to end (press-hold.mjs).
 const pressHold = new PressHold(document);
-const guide = new InteractionGuide(document, from => deviceSettings.openShortcuts(from));
 const halfShown = new Set(), atMiddle = new Set();
 // Only observer-selected current entries, not every retained card.
 const seenEntries = new Map();
@@ -8697,6 +8697,7 @@ function paintDossierCounts(answer, paging, updateAnswers = true, repaintWaits =
   if (answer.commit_seq < paging.countAt) return;
   paging.countAt = answer.commit_seq;
   paging.counts = counts;
+  if (views?.dossierPaging === paging) topicAgents?.page?.topicRoster?.paintFirst();
   desktopTopicBar?.setKnowledgeUnread(counts.knowledge_unread ?? 0);
   if (updateAnswers) {
     paging.answerCount = counts.answer_count ?? 0;
@@ -11145,7 +11146,7 @@ async function initialize() {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') run(() => healthLight.load()); });
     run(() => healthLight.load());
   }
-  personAccount($('instance-label'), bootstrap.person, displayActor(bootstrap.actor), async () => {
+  deviceSettings.account(bootstrap, displayActor(bootstrap.actor), async () => {
     await peopleWriting('keepPeopleWriting');
     await changePeopleSession(window, signal => endPeopleSession(api, undefined, signal));
     await pausePeopleSession('signed-out');
@@ -11163,7 +11164,6 @@ async function initialize() {
     },
     end: grant => endOperatorGrant(api, bootstrap, grant),
   });
-  guide.offer($('instance-label'));
   document.addEventListener('focusin', event => {
     if (releaseToasts.host) releaseToasts.place();
     const list = event.target?.getAttribute?.('list');
@@ -13195,7 +13195,7 @@ async function refreshDirectory(fresh = false) {
     outsideDirectory = new Map(items.filter(person => person.outside === true).map(person => [actorId(person), person]));
     directoryNames = new Map(items.map(person => [actorId(person), person.name]));
     fillNames($('directory-names'), items, personChoice);
-    if (!bootstrap.person) showAccountName($('instance-label'), displayActor(bootstrap.actor));
+    if (!bootstrap.person) deviceSettings.renameViewer(displayActor(bootstrap.actor));
     teamPanel?.paintPeople(); teamPanel?.paintChoices();
     const onTopic = topic && shell.handles?.topic?.id === topic.id;
     const hasParticipants = onTopic && views?.participants;
@@ -15004,7 +15004,7 @@ function restoreTopicAgents(arrival, stillArriving) {
 }
 
 function emptyTopicForFirstMessage() {
-  return topic?.kind === 'topic' && !topic.archived && views.messageTarget === null && !views.messages.size;
+  return topic?.kind === 'topic' && !topic.archived && topicHasNoDossiers(views);
 }
 
 async function showTopicAgents({ member = null, gridMember = null, opener = null, setup = false, sourceName = null, outside = false,
@@ -15153,6 +15153,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       { actor_id, present: true }, { workspace_revision }, operation),
     topicAgents: { topicId: topic.id, setup, sourceName, outside, startCreation: startAction,
       roster: topic.kind === 'conversation' ? null : {
+        instanceId: bootstrap.instance_id,
+        empty: () => topicHasNoDossiers(views),
+        pencilOpener: () => inline?.popReturnFocus,
         firstMessage: !returnToTeam && topic.kind === 'topic' ? {
           empty: emptyTopicForFirstMessage,
           title: () => topic.title,
@@ -15179,9 +15182,17 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         personMenu: (person, label, onTeam, anchor) => {
           if (current()) return openTopicPillMenu(anchor, { person, label, onTeam, visiting: false }, agentTab());
         },
-        address: person => {
-          if (current() && inline?.admits() && closeTopicAgents(false))
-            inline.popAddressed(person.actor_id, person.kind === 'agent' ? 'ask' : 'tell', agentTab(), { explicit: true });
+        address: (person, button) => {
+          if (!current() || showing.day || !inline?.admits() || inline.editor.context.topicId !== topicId) return;
+          if (person.kind !== 'agent') {
+            if (closeTopicAgents(false)) inline.popAddressed(person.actor_id, 'tell', agentTab(), { explicit: true });
+            return;
+          }
+          const access = listAccessEpoch;
+          inline.popAgentCardAsk(person.actor_id, button, (id, writingCurrent) => {
+            if (current() && !showing.day)
+              return openKnowledgePost(id, () => undoCurrent() && access === listAccessEpoch && writingCurrent());
+          });
         },
         change: (person, present, options) => current() && participantsPanel?.changeTopic(person, present, options),
         openWait: wait => {
@@ -16790,6 +16801,7 @@ window.addEventListener('pagehide', () => { anchorWatch?.stop(); live?.stop(); s
 // ? opens the short guide to the pointer and keys, on every page (interaction-guide.mjs).
 document.addEventListener('keydown', event => { if (asksForGuide(event)) { event.preventDefault(); guide.open(); } });
 function begin(starting = start) {
+  guide.offer($('instance-label'));
   return Promise.resolve().then(starting).then(() => true, error => {
     const again = node('button', 'Reload this page'); again.type = 'button'; again.id = 'start-reload'; again.onclick = () => shell.leave();
     status([error, again]);

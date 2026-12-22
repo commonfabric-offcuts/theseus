@@ -1,11 +1,9 @@
 # How Theseus answers the pointer, keys and taps
 
-One short page of the rules every screen follows. The page itself is in the
-app: press ? anywhere outside writing, or the small "? Pointer, keys and taps"
-under who you are at the foot of the side rail, below its last section, at
-the end of what "☰ Outcomes" or "☰ Topics" opens on a phone, and at the end of
-the page on a page with no rail (`web/interaction-guide.mjs`, the same words;
-docs/rails.md, "The rail's foot"). Each rule there names
+Press **?** anywhere outside writing, or open Settings from your monogram
+at the foot of the rail and choose **Pointer, keys and taps** under Help
+(`web/interaction-guide.mjs`, [rail foot](rails.md#the-rails-foot)).
+Each rule there names
 the pointer's way, the keys' and the phone's.
 
 ## Dimming the left rail
@@ -351,7 +349,10 @@ the usual marks and waits. Follow restores the global counts immediately.
 
 ## Writing
 
-- ⇧⌘-click a topic to write to it in the pencil sheet.
+- ⇧⌘-click a topic or Conversation balloon to write to it in the pencil sheet.
+  You can also hover over it and press ⇧⌘Return outside writing and dialogs.
+  Escape returns focus to the previous control, or to the hovered link if
+  the page itself had focus.
 - **Send history.** Up in an empty main pencil or cover Ask field recalls
   a confirmed send on this device. Keep pressing Up for older sends. Down
   moves toward newer sends and back to the empty field. Escape clears recalled
@@ -643,7 +644,7 @@ rule above. (`web/arrow-reach.mjs`)
 - **Past a pane's edge.** ↑ above the outline's first row, New outcome (the
   Outcomes heading's pencil), goes on up the side rail: "N new" and "N waiting
   on you", then the logo block (the wordmark, Turn on notifications); ↓ below
-  its last row reaches the account, guide and Settings tiles. → from
+  its last row reaches the Settings monogram. → from
   New outcome, a row with nothing under it, goes on into the messages, as
   from a topic. ↑ above the right rail's first section
   moves to the nearest control above it; there is no name row or scope switch. ↓ past the
@@ -899,7 +900,7 @@ The arrows everywhere are pressed by `tests/outcome_rail_native.mjs`
 and pressing every arrow from each, natively, to show the arrows reach them
 all and none loses the focus to the page: past the outline's edges, "rail
 arrows ↑ above the outline's first row goes on up the side rail …" (↓ below
-the last row reaches the account, guide and Settings tiles); the right
+the last row reaches the Settings monogram); the right
 rail, "rail arrows ↑ above the right rail's first section reaches …" (its
 old name-row and scope-chip expectation is retired by 788; native repointing
 is tracked separately, and that case is not current proof of the new rail);

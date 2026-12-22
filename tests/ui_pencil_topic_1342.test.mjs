@@ -4,11 +4,60 @@ import { miniDocument } from './fixtures/mini_dom.mjs';
 import { planMove, undoMove } from '../web/draft-move.mjs';
 import { Editor, noWriting } from '../web/editor.mjs';
 import { InlineComposer } from '../web/inline-composer.mjs';
+import { feedKey } from '../web/panes.mjs';
 import { TopicRail, bindPencilLink, isPencilClick, pencilTarget, topicBehindPencil } from '../web/topic-navigation.mjs';
 
 const workspace = { id: 'field', title: 'Field team' };
 const item = { id: 'reports', title: 'Daily reports' };
 const target = { kind: 'topic', topicId: 'reports', workspaceId: 'field', outcome: 'Field team', topic: 'Daily reports' };
+
+test('1576 Shift-Command-Return uses the current hovered Pencil binding once and returns to the prior focus', () => {
+  const calls = [], focus = { isConnected: true };
+  const link = { closest: () => null, getClientRects: () => [{}] };
+  let hovered = link, available = true, modal = false;
+  const doc = { body: {}, activeElement: focus,
+    querySelector: selector => selector === 'dialog[open]:not(.notebook-docked)' && modal,
+    querySelectorAll: selector => selector.includes(':hover') && hovered ? [hovered] : [] };
+  const press = (options = {}, expected = false) => {
+    let prevented = 0;
+    const event = { key: 'Enter', metaKey: true, shiftKey: true, target: doc.body,
+      preventDefault() { prevented++; }, ...options };
+    assert.equal(feedKey(event, doc), expected);
+    assert.equal(prevented, Number(expected));
+  };
+  press(); // A matching anchor without a Pencil binding.
+  bindPencilLink(link, opener => calls.push(opener), () => available);
+  press({}, true);
+  press({ repeat: true }, true);
+  doc.activeElement = doc.body;
+  press({}, true);
+  doc.activeElement = { isConnected: false };
+  press({}, true);
+  assert.deepEqual(calls, [focus, link, link]);
+
+  doc.activeElement = focus;
+  for (const options of [{ ctrlKey: true }, { altKey: true }, { metaKey: false },
+    { isComposing: true }, { keyCode: 229 }, { defaultPrevented: true }]) press(options);
+  for (const field of ['input', 'textarea', 'select', '[contenteditable]', '.composer', '[role="menu"]']) {
+    const writing = { closest: selector => selector.split(', ').includes(field) };
+    press({ target: writing });
+    doc.activeElement = writing;
+    press();
+    doc.activeElement = focus;
+  }
+  modal = true; press(); modal = false;
+  hovered = null; press(); press({ repeat: true }); hovered = link;
+  link.getClientRects = () => []; press(); link.getClientRects = () => [{}];
+  for (const attribute of ['[hidden]', '[inert]']) {
+    link.closest = selector => selector.includes(attribute);
+    press();
+  }
+  link.closest = () => null;
+  available = false; press(); available = true;
+  bindPencilLink(link, null);
+  press();
+  assert.equal(calls.length, 3);
+});
 
 test('Shift-Command-click takes precedence over row selection, waiting and unread navigation, including a card opener', () => {
   const link = {}, card = {}, events = [];
