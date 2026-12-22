@@ -1484,7 +1484,8 @@ export class InlineComposer {
     this.bar.writes(this.cardReply ? this.editor.key : p.topic.id);
     this.clearAgentSendReceipt?.();
     this.field.disabled = false; showLine(this.$('notice'), '');
-    this.$('destination').textContent = `To ${p.topic.outcome_title ?? p.topic.title}`;
+    this.$('destination').textContent = p.topic.workspace_id === 'w-people'
+      ? `To ${p.topic.title} · private` : `To ${p.topic.outcome_title ?? p.topic.title}`;
     if (keepOpen && this.selectedPost()) this.recoverConversationWriting();
     if (keepOpen && this.selectedPost()) this.checkSelectedPost();
     this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice();

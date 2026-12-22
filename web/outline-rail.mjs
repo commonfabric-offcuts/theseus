@@ -1,3 +1,4 @@
+import { PeopleRail } from './person-pages.mjs';
 import { RailForYou } from './rail-for-you.mjs';
 import { SoftMonograms } from './soft-monograms.mjs';
 import { swipeLanding } from './after-paint.mjs';
@@ -344,6 +345,7 @@ export class OutlineRail {
     const key = element(doc, 'p', { className: 'topics-key muted ol-key' }, element(doc, 'span', { className: 'topic-work' }), ' Posted in or worked on in the last hour, or waiting on an answer');
     key.setAttribute('aria-hidden', 'true');
     this.host.replaceChildren(sums, heading, this.list, this.empty, this.message, this.retry, this.more, key);
+    this.peopleRail = new PeopleRail(this, heading);
     this.host.hidden = true;
   }
   // A run of the page starts (in-place-navigation.mjs): the outline shows on
@@ -393,7 +395,7 @@ export class OutlineRail {
   // live feed. handles: { view(name, args), live, api, bootstrap, workspaceId,
   // topic (the open topic, or null on a Conversation), route }.
   ready(handles) {
-    if (!['topic', 'conversation', 'workspace'].includes(handles.route?.kind)) return;
+    if (!['topic', 'conversation', 'workspace', 'person'].includes(handles.route?.kind)) return;
     this.handles = handles;
     this.syncForYou();
     this.starsPaused = Boolean(handles.deferOutlineStars);
@@ -586,6 +588,7 @@ export class OutlineRail {
     this.notebookStars.saved = null;
   }
   clearRows() {
+    this.peopleRail?.clear();
     this.single?.dispose();
     this.single = null;
     this.topicRename?.clear();
@@ -700,7 +703,7 @@ export class OutlineRail {
   }
 
   get oneOutcome() { return this.doc.documentElement?.dataset?.oneOutcome === 'on'; }
-  get here() { return this.handles?.workspaceId ?? null; }
+  get here() { return this.handles?.personPage ? null : this.handles?.workspaceId ?? null; }
   get phone() { return this.doc.defaultView.matchMedia('(max-width: 760px)').matches; }
   currentTopicIn(id) { const topic = this.handles?.route?.kind === 'topic' ? (this.handles.currentTopic?.() ?? this.handles.topic) : null; return topic && topic.workspace_id === id ? topic : null; }
   // Whether an outcome shows its topics (Opened): the one being read, a peek, or every one a chip shows.
@@ -776,7 +779,7 @@ export class OutlineRail {
     if (!handles) return true;
     const openBefore = this.single?.open;
     const starReads = new Set([...this.dossiers.states.values(), ...this.notebookStars.states.values(), ...this.imageStars.states.values()].map(state => state.busy).filter(Boolean));
-    const view = this.own(handles), read = args => view('workspaces', args), here = handles.workspaceId, max = handles.pageMax ?? PAGE;
+    const view = this.own(handles), read = args => view('workspaces', args), here = this.here, max = handles.pageMax ?? PAGE;
     const wants = key => !dirty || dirty.has(key);
     const previewVersion = this.forYou?.version;
     // Keep the card list on the outcome home even when the rail is folded.
@@ -810,7 +813,7 @@ export class OutlineRail {
       if (!mine()) return true;
       book.learn(scopeOf(null), this.pages.order);
       // The outcome being read is in the outline, however far down the list it is.
-      while (wants('outcomes') && mine() && !this.pages.loaded.has(here) && this.pages.next !== null) this.pages.accept(await read({ limit: max, cursor: this.pages.next }), this.pages.next);
+      while (!handles.personPage && wants('outcomes') && mine() && !this.pages.loaded.has(here) && this.pages.next !== null) this.pages.accept(await read({ limit: max, cursor: this.pages.next }), this.pages.next);
       if (!mine()) return true;
       // A list read already carries these facts. Ordinary commits refresh only
       // the loaded rows' counts, leaving list metadata and paging untouched.
@@ -834,6 +837,7 @@ export class OutlineRail {
       }
       this.failed = error; this.listRead = true; this.paint(); this.restoreSnapshotScroll(true); return false;
     }
+    if (wants('outcomes') || wants('counts') || wants('following')) this.peopleRail?.refresh(handles);
     this.listRead = true;
     this.restored = false;
     this.paint();
@@ -2276,7 +2280,7 @@ export class OutlineRail {
     const shown = new Set();
     // Keep the ordinary rail for a single outcome. A filter can narrow a
     // larger list to one or zero without changing the remembered folds.
-    const available = this.oneOutcome && items.length > 1
+    const available = this.oneOutcome && (items.length > 1 || this.peopleRail?.items.length)
       ? items.filter(item => shownUnder(this.filter, item, this.following)) : null;
     if (available) {
       this.single ??= new SoftMonograms(this, { restoreSelection: this.restoreMonograms });
@@ -2335,6 +2339,7 @@ export class OutlineRail {
     }
     arrange(this.list, items.map(item => this.outcomes.get(item.id).li), focused);
     this.single?.paint(available);
+    this.peopleRail?.paint();
     const sum = totals(this.followedItems());
     if (this.newCount.textContent !== String(sum.fresh)) this.newCount.textContent = String(sum.fresh);
     this.onlyNew.setAttribute('aria-pressed', String(this.filter === 'new'));

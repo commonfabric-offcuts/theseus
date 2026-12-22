@@ -1,0 +1,558 @@
+import { goAheadFor } from './wheelhouse.mjs';
+import { afterPaint } from './after-paint.mjs';
+import { AGENT_PALETTE } from './author-colors.mjs';
+import { glyph } from './glyphs.mjs';
+import { arrange, topicWikiTarget } from './topic-navigation.mjs';
+import { choiceControls } from './ask-choice-controls.mjs';
+import { coverAnswers } from './cover-answers.mjs';
+
+export const personTarget = person => person.dm_topic_id
+  ? { kind: 'topic', id: person.dm_topic_id } : { kind: 'person', id: person.id };
+export const privatePartner = (topic, participants, reader) => topic.workspace_id === 'w-people'
+  ? participants.find(p => p.actor_id !== reader)?.actor_id ?? null : null;
+export const personBadge = person => ({ pip: person.new > 0, count: person.asks_waiting || 0 });
+export function personInitials(person) {
+  const names = person.name.trim().split(/\s+/);
+  return person.initials || (Array.from(names[0])[0] + (names.length > 1 ? Array.from(names.at(-1))[0] : '')).toUpperCase();
+}
+const first = name => name.trim().split(/\s+/)[0];
+const number = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+const clock = ms => ms ? new Date(ms).toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit' }) : '';
+export function personDay(ms, now = new Date()) {
+  if (!ms) return 'Earlier';
+  const day = new Date(ms), yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (day.toDateString() === now.toDateString()) return 'Today';
+  if (day.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return day.toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' }).replace(',', '');
+}
+export function personAudience(row) {
+  if (row.audience === 'reader') return 'to you';
+  if (row.audience === 'everyone') return 'everyone';
+  return 'to ' + (row.addressees.filter(p => p.name).map(p => first(p.name)).join(', ') || 'others');
+}
+export const personNudge = (row, id) => ({
+  reply_to: row.message_id, body: 'A quick reminder about this question.', intent: 'tell', addressees: [id],
+});
+
+function node(doc, tag, cls, ...children) {
+  const el = doc.createElement(tag);
+  el.className = cls;
+  if (tag === 'button') el.type = 'button';
+  el.append(...children);
+  return el;
+}
+function button(doc, cls, press, ...children) {
+  const el = node(doc, 'button', cls, ...children);
+  el.onclick = () => press(el);
+  return el;
+}
+
+// Cursors are opaque. The server may stop at its scan limit before finding
+// a visible row. Only a null cursor means we reached the end.
+export class PersonReads {
+  constructor(id, read) {
+    this.id = id;
+    this.read = read;
+    this.pages = new Map();
+    this.requests = new Map();
+  }
+  async load(part, more = false) {
+    const before = this.pages.get(part);
+    if (more && before?.next_cursor == null) return;
+    const request = {};
+    this.requests.set(part, request);
+    const shared = part === 'person_shared';
+    const args = { person_id: this.id, ...(!shared && { part }), ...(more && { cursor: before.next_cursor }) };
+    const answer = await this.read(shared ? part : 'person', args);
+    if (this.requests.get(part) !== request) return;
+    if (answer.person_id !== this.id || (!shared && (answer.part !== part || !Array.isArray(answer.items))))
+      throw Error('Could not confirm this person.');
+    const page = more ? { ...answer, items: before.items.concat(answer.items) } : answer;
+    this.pages.set(part, page);
+    return page;
+  }
+}
+
+// Retained by the outline. Never include a reader's people in its local snapshot.
+export class PeopleRail {
+  constructor(outline, heading) {
+    this.outline = outline;
+    this.doc = outline.doc;
+    this.buttons = new Map();
+    this.items = [];
+    this.wide = node(this.doc, 'section', 'people-wide');
+    this.wide.hidden = true;
+    heading.before(this.wide);
+    this.column = node(this.doc, 'section', 'person-column');
+    this.column.hidden = true;
+    outline.list.before(this.column);
+  }
+  clear() {
+    this.cancel?.();
+    this.cancel = null;
+    this.job = null;
+    this.items = [];
+    this.buttons.clear();
+    this.wide.replaceChildren();
+    this.wide.hidden = this.column.hidden = true;
+    this.column.replaceChildren();
+  }
+  refresh(handles) {
+    if (handles.bootstrap.actor_kind !== 'human' || this.job?.handles === handles && this.cancel) return;
+    this.cancel?.();
+    const job = this.job = { handles };
+    const current = () => this.job === job && this.outline.handles === handles && handles.current?.() !== false;
+    this.cancel = afterPaint(this.doc.defaultView, () => {
+      this.cancel = null;
+      if (!current()) return;
+      handles.view('people', {}, 'background').then(answer => {
+        if (!current() || answer.instance_id !== handles.bootstrap.instance_id) return;
+        this.items = answer.items;
+        const page = handles.personPage;
+        page?.update(this.items.find(p => p.id === page.id));
+        this.outline.paint();
+      }).catch(error => {
+        if (!current()) return;
+        this.items = [];
+        handles.personPage?.unavailable();
+        this.outline.paint();
+      });
+    });
+  }
+  personButton(person, strip) {
+    const doc = this.doc, key = (strip ? 'tile:' : 'row:') + person.id;
+    let el = this.buttons.get(key);
+    if (!el) {
+      el = button(doc, strip ? 'ol-tile person-tile' : 'person-row', () => {
+        const page = this.outline.handles?.personPage;
+        if (page?.id === el.person.id) page.show('messages', true);
+        else this.outline.open(personTarget(el.person), el.person.name);
+      }, node(doc, 'span', 'person-face'), node(doc, 'b', 'person-count'));
+      if (!strip) el.firstChild.after(node(doc, 'span', 'person-name'));
+      el.dataset.personId = person.id;
+      if (strip) {
+        el.onmouseenter = el.onfocus = () => strip.showTip(el);
+        el.onmouseleave = el.onblur = () => strip.hideTip();
+      }
+      this.buttons.set(key, el);
+    }
+    el.person = person;
+    const { pip, count } = personBadge(person);
+    el.firstChild.textContent = personInitials(person);
+    el.firstChild.className = 'person-face' + (AGENT_PALETTE.includes(person.color) ? ' agent-' + person.color : '');
+    if (!strip) el.children[1].textContent = person.name;
+    el.lastChild.hidden = !count;
+    el.lastChild.textContent = String(count);
+    el.dataset.tip = person.name;
+    el.setAttribute('aria-label', [person.name, ...(pip ? [person.new + ' new'] : []), ...(count ? [count + ' waiting on you'] : [])].join(', '));
+    el.setAttribute('aria-pressed', String(this.outline.handles?.personPage?.id === person.id));
+    el.toggleAttribute('data-person-new', pip);
+    return el;
+  }
+  tiles(strip) {
+    if (this.strip !== strip) {
+      this.buttons.clear();
+      this.strip = strip;
+    }
+    const tiles = this.items.map(person => this.personButton(person, strip));
+    tiles.at(-1)?.setAttribute('data-last-person', '');
+    for (const tile of tiles.slice(0, -1)) tile.removeAttribute('data-last-person');
+    return tiles;
+  }
+  paint() {
+    const { single, handles, host } = this.outline;
+    const page = handles?.personPage;
+    host.toggleAttribute('data-person', Boolean(page));
+    this.wide.hidden = Boolean(single) || !this.items.length;
+    if (!this.wide.hidden) {
+      this.heading ??= node(this.doc, 'div', 'rail-heading ol-heading', node(this.doc, 'h2', '', 'People'));
+      arrange(this.wide, [this.heading, ...this.items.map(p => this.personButton(p))], this.doc.activeElement);
+    }
+    this.column.hidden = !page || !single;
+    if (page && single) {
+      if (this.column.previousElementSibling !== single.strip) single.strip.after(this.column);
+      page.attachColumn(this.column);
+    }
+    else this.column.replaceChildren();
+  }
+}
+
+const tabs = { messages:'conversation', activity:'activity', waiting:'agents', shared:'knowledge' };
+const titleCase = text => text[0].toUpperCase() + text.slice(1);
+const place = row => row.is_dm ? 'Messages' : row.workspace_title + ' › ' + row.topic_title;
+const destination = row => ({ kind:'topic', id:row.topic_id, message:row.message_id });
+const parts = { messages:[], activity:['activity'], waiting:['waiting_on_me','waiting_on_them'], shared:['person_shared'] };
+
+export class PersonPage {
+  constructor(options) {
+    Object.assign(this, options);
+    const { doc, id } = options;
+    this.reads = new PersonReads(id, this.read);
+    this.attempts = new Map();
+    this.tab = 'messages';
+    this.tells = node(doc, 'section', 'person-tells');
+    this.chip = button(doc, 'chip person-message', el => this.message(el), glyph('pencil', doc, 14), node(doc,'span',''));
+    this.chip.disabled = true;
+    const title = doc.getElementById('topic-title');
+    title.closest('.topic-title-area').after(this.chip);
+    this.eyebrow = button(doc, 'person-eyebrow', () => this.people(), 'People');
+    doc.getElementById('workspace-name').after(this.eyebrow);
+    const header = title.closest('.topic-header');
+    this.tabs = node(doc, 'div', 'topic-header-tabs');
+    this.tabs.setAttribute('role','tablist');
+    this.tabs.setAttribute('aria-label', 'Person view');
+    for (const [tab, icon] of Object.entries(tabs)) {
+      const tabButton = button(doc, 'topic-header-tab', () => this.show(tab), glyph(icon, doc, 16), titleCase(tab));
+      tabButton.dataset.tab = tab;
+      tabButton.setAttribute('role','tab');
+      tabButton.id = 'person-' + tab;
+      tabButton.setAttribute('aria-controls', tab === 'messages' && this.dm ? 'messages' : 'person-content');
+      if (tab === 'waiting') {
+        this.badge = node(doc, 'span', 'person-count');
+        this.badge.hidden = true;
+        tabButton.append(this.badge);
+      }
+      this.tabs.append(tabButton);
+    }
+    this.tabs.onkeydown = event => {
+      const keys = ['ArrowLeft','ArrowRight','Home','End'];
+      if (!keys.includes(event.key)) return;
+      event.preventDefault();
+      const buttons = [...this.tabs.children], start = buttons.indexOf(event.target);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+        : (start + buttons.length + (event.key === 'ArrowRight' ? 1 : -1)) % buttons.length;
+      buttons[next].focus();
+      buttons[next].click();
+    };
+    this.wait = button(doc, 'topic-header-wait', () => this.show('waiting', true),
+      node(doc, 'span', 'topic-header-wait-mark', '?'), node(doc,'span',''));
+    this.wait.hidden = true;
+    this.bar = node(doc,'div','topic-header-bar person-bar',this.tabs,this.wait);
+    this.panel = node(doc,'section','person-content');
+    this.panel.id = 'person-content';
+    this.panel.setAttribute('role','tabpanel');
+    this.notice = node(doc, 'div', 'notice person-notice');
+    this.notice.setAttribute('role', 'status');
+    this.notice.hidden = true;
+    header.after(this.bar, this.notice, this.panel);
+    doc.body.dataset.personPage = '';
+    this.show('messages');
+  }
+  dispose() {
+    this.dead = true;
+    delete this.doc.body.dataset.personPage;
+    delete this.doc.body.dataset.personTab;
+    this.tells.remove();
+    this.column?.replaceChildren();
+  }
+  say(words) {
+    this.notice.textContent = words;
+    this.notice.hidden = !words;
+  }
+  unavailable() {
+    this.person = null;
+    this.chip.disabled = true;
+    this.reads = new PersonReads(this.id, this.read);
+    this.panel.replaceChildren();
+    this.tells.replaceChildren();
+    this.column?.replaceChildren();
+    this.say('People could not be refreshed. Reopen this page to try again.');
+  }
+  update(person) {
+    if (!person) return this.unavailable();
+    if (!this.dm && person.dm_topic_id) {
+      this.open(personTarget(person), person.name);
+      return;
+    }
+    const changed = this.person?.name !== person.name;
+    this.person = person;
+    this.name = first(person.name);
+    this.chip.disabled = false;
+    this.chip.lastChild.textContent = 'Message ' + this.name;
+    this.chip.setAttribute('aria-label', 'Message ' + person.name);
+    if (!this.dm) this.doc.getElementById('topic-title').textContent = person.name;
+    this.badge.textContent = person.asks_waiting;
+    this.wait.lastChild.textContent = person.asks_waiting + ' for you';
+    this.wait.hidden = this.badge.hidden = !person.asks_waiting;
+    this.drawColumn();
+    if (changed) this.render();
+    for (const part of new Set(['person_shared','tells', ...parts[this.tab]])) this.load(part);
+  }
+  async load(part, more = false) {
+    const reads = this.reads;
+    try {
+      const page = await reads.load(part, more);
+      if (!page || !this.current() || this.reads !== reads) return;
+      if (part === 'tells') this.renderTells();
+      else {
+        if (part === 'person_shared') this.drawColumn();
+        if (part === 'person_shared' || parts[this.tab].includes(part)) this.render();
+      }
+    } catch (error) {
+      if (this.current() && this.reads === reads) {
+        this.say('Could not load ' + part.replaceAll('_',' ') + '. ');
+        this.notice.append(button(this.doc, 'chip', () => { this.say(''); this.load(part, more); }, 'Retry'));
+      }
+    }
+  }
+  async act(key, command, target, args) {
+    let request = this.attempts.get(key);
+    if (request?.busy) return;
+    if (!request) {
+      request = { operation: this.doc.defaultView.crypto.randomUUID(), command, target, args };
+      this.attempts.set(key, request);
+    }
+    request.busy = true;
+    try {
+      const receipt = await this.send(request.command, request.target, request.args, {}, request.operation);
+      if (receipt.recorded === true || receipt.status === 'committed') this.attempts.delete(key);
+      if (!this.current()) return;
+      if (receipt.status === 'committed') return receipt.result;
+      this.say(receipt.error?.message || 'Could not confirm the action. Try again.');
+    } catch {
+      if (this.current()) this.say('Could not confirm the action. Try again.');
+    } finally { request.busy = false; }
+  }
+  async message(opener) {
+    if (!this.person || !this.current()) return;
+    const result = await this.act('dm', 'dm.open', {}, { person_id:this.id });
+    if (!result?.topic_id || !this.current()) return;
+    if (this.dm && result.topic_id !== this.dm) return this.say('Could not confirm the private topic.');
+    this.show('messages');
+    this.write(result.topic_id, this.person, opener);
+  }
+  show(tab, land = false) {
+    this.tab = tab;
+    this.doc.body.dataset.personTab = tab;
+    for (const el of this.tabs.children) {
+      const active = tab === el.dataset.tab;
+      el.setAttribute('aria-selected', String(active));
+      el.tabIndex = active ? 0 : -1;
+    }
+    this.panel.setAttribute('aria-labelledby','person-' + tab);
+    if (land) this.land();
+    if (this.person) {
+      this.render();
+      for (const part of parts[tab]) if (!this.reads.pages.has(part)) this.load(part);
+    }
+  }
+  attachColumn(host) {
+    if (this.column === host && host.firstChild) return;
+    this.column = host;
+    this.drawColumn();
+  }
+  drawColumn() {
+    const { doc, column, person } = this;
+    if (!column || !person) return;
+    const topics = this.reads.pages.get('person_shared')?.topics ?? [];
+    const dm = this.counts();
+    const signature = JSON.stringify([person.name, person.asks_waiting, dm, topics]);
+    if (this.columnKey === signature && column.firstChild) return;
+    this.columnKey = signature;
+    const light = node(doc, 'span', 'outcome-light');
+    if (person.asks_waiting) light.dataset.light = 'waiting';
+    const pencil = button(doc,'person-pencil', el => this.message(el),glyph('pencil',doc,15));
+    pencil.setAttribute('aria-label','Message ' + person.name);
+    const heading = node(doc,'div','person-column-head',light,node(doc,'strong','',person.name),pencil);
+    const row = (data, label, press) => {
+      const item = button(doc,'nav-item person-topic',press,node(doc,'span','',label));
+      if (data.workspace_title) item.append(node(doc,'small','',data.workspace_title));
+      if (data.unread) item.append(node(doc,'span','person-new-count',String(data.unread)));
+      const waiting = data.wait_counts?.questions ?? data.needs_you;
+      if (waiting) item.append(node(doc,'span','person-row-wait',waiting + ' ?'));
+      return item;
+    };
+    const messages = row(dm, 'Messages', () => this.show('messages', true));
+    messages.setAttribute('aria-current', 'page');
+    column.replaceChildren(heading, messages, node(doc, 'h3', 'wh-label', 'Shared with ' + this.name),
+      ...topics.map(t => row(t, t.title, () => this.open({ kind:'topic', id:t.id },t.title))));
+  }
+  more(part, label) {
+    const page = this.reads.pages.get(part);
+    if (page?.next_cursor == null) return [];
+    return [button(this.doc, 'wh-more', async el => {
+      el.disabled = true;
+      try { await this.load(part, true); } finally { el.disabled = false; }
+    }, label + ' ›')];
+  }
+  summary(shared) {
+    const { doc, name } = this, activity = this.tab === 'activity';
+    const head = node(doc,'div','wh-first person-summary', node(doc,'strong','',activity ? 'Everything ' + name + ' posts' : 'Private'),
+      activity ? ' in topics you share · @everyone included · newest first' : ' · only you and ' + name + ' read this');
+    if (shared) {
+      const { topics, outcomes } = shared.totals;
+      head.append(' · ', button(doc,'person-link', () => this.show('shared'),
+        activity ? number(topics,'topic') + ' · ' + number(outcomes,'outcome') + ' ›' : number(topics,'shared topic') + ' ›'));
+    }
+    return head;
+  }
+  render() {
+    const { panel, doc, tab } = this, pages = this.reads.pages, shared = pages.get('person_shared');
+    if (tab === 'messages') {
+      panel.replaceChildren(this.summary(shared));
+      if (!this.dm) panel.append(node(doc,'p','muted','No messages yet.'));
+    } else if (tab === 'activity') this.renderActivity(pages.get(tab), shared);
+    else if (tab === 'shared') this.renderShared(shared);
+    else {
+      // Keep the registered editor and its selection alive while a reply is open.
+      if (panel.querySelector('.person-reply:not(:empty)')) return;
+      panel.replaceChildren(...parts.waiting.map(part => this.waiting(part, pages.get(part))));
+    }
+  }
+  renderActivity(page, shared) {
+    const { doc, panel } = this;
+    panel.replaceChildren(this.summary(shared));
+    if (!page) return;
+    const groups = new Map();
+    for (const row of page.items) {
+      if (row.is_dm) continue;
+      const day = personDay(row.sent_ms);
+      if (!groups.has(day)) groups.set(day, []);
+      groups.get(day).push(row);
+    }
+    for (const [day, rows] of groups) {
+      panel.append(node(doc,'h4','wh-label person-heading',day + ' · ' + rows.length));
+      for (const row of rows) {
+        const audience = node(doc,'span','topic-state' + (row.audience === 'reader' ? ' mine' : ''), personAudience(row));
+        const message = node(doc,'span','person-excerpt');
+        const lead = row.excerpt.match(/^@\S+/u)?.[0];
+        if (lead) message.append(node(doc,'strong','',lead));
+        message.append(row.excerpt.slice(lead?.length ?? 0) || (lead ? '' : row.dossier_title));
+        const entry = button(doc,'person-activity', () => this.open(destination(row),row.topic_title),
+          this.dot(row), node(doc,'time','',clock(row.sent_ms)),message,
+          node(doc,'span','person-place','in ',node(doc,'span','person-link',place(row))),audience);
+        panel.append(entry);
+      }
+    }
+    if (!groups.size && page.next_cursor == null) panel.append(node(doc,'p','muted','No activity yet.'));
+    panel.append(...this.more('activity','Older activity'));
+  }
+  dot(row) {
+    const dot = node(this.doc,'span','open-dossier-unread');
+    if (!row.read) { dot.dataset.signal = 'new'; dot.setAttribute('aria-label','New'); }
+    return dot;
+  }
+  renderTells() {
+    const { doc, tells } = this, page = this.reads.pages.get('tells');
+    const title = node(doc,'h3','wh-label person-heading','From ' + this.name, node(doc,'span','',String(page.items.length)));
+    tells.replaceChildren(title);
+    for (const row of page.items) {
+      const words = row.excerpt.split('\n')[0] || row.dossier_title;
+      const detail = (row.is_dm ? 'Messages' : row.topic_title + ' · ' + row.workspace_title) + ' · ' + clock(row.sent_ms);
+      const entry = button(doc,'open-dossier-row person-tell', () => this.open(destination(row), row.topic_title),
+        glyph('dossier-open',doc,14), node(doc,'span','',node(doc,'span','',words),node(doc,'small','',detail)),this.dot(row));
+      if (!row.read) entry.dataset.signal = 'new';
+      tells.append(entry);
+    }
+    if (!page.items.length && page.next_cursor == null) tells.append(node(doc,'p','muted','No messages yet.'));
+    tells.append(...this.more('tells','Older messages'));
+  }
+  waiting(part, page) {
+    const { doc, viewer, name } = this, incoming = part === 'waiting_on_me';
+    const section = node(doc, 'section', 'wheelhouse wh-topic person-waiting');
+    const heading = 'Waiting on ' + (incoming ? 'you' : name);
+    section.append(node(doc,'h3','wh-status', heading + (page ? ' · ' + page.total : '')));
+    if (!incoming) section.classList.add('outgoing');
+    if (!page) return section;
+    for (const row of page.items) {
+      const entry = node(doc,'div','wh-wait');
+      entry.dataset.ask = row.message_id;
+      const link = () => this.open(destination(row),row.topic_title);
+      const detail = node(doc,'div','wh-detail',incoming ? this.person.name : 'You asked ' + name, ' · ',
+        clock(row.sent_ms),' · in ',button(doc,'person-link',link,place(row)));
+      const actions = node(doc,'div','wh-actions');
+      const replyHost = node(doc,'div','person-reply');
+      const prompt = node(doc,'div','wh-question',row.excerpt);
+      const current = () => this.current() && entry.isConnected;
+      if (incoming) {
+        const reply = opener => this.reply(row,replyHost,opener,current);
+        const choice = row.question?.choice_rows?.find(c => c.actor_id === viewer && c.ask_id === row.message_id);
+        const context = { viewer, current, topicId:row.topic_id, otherReply:(_, opener) => reply(opener),
+          committing: () => () => this.refresh(), answering: () => () => this.refresh() };
+        const controls = choice ? choiceControls(doc, choice, context) : null;
+        if (controls) actions.append(controls);
+        if (!controls && row.go_ahead) {
+          // The list excerpt alone is insufficient authority to answer a permission ask.
+          this.read('topic_messages', { topic_id:row.topic_id, message_ids:[row.message_id] }).then(answer => {
+            if (!current()) return;
+            const item = answer.items.find(m => m.id === row.message_id && m.topic_id === row.topic_id);
+            const grant = item && goAheadFor(item, item.stack_position?.cover?.waiting?.find(w =>
+              w.ask_id === item.id && w.actor_id === viewer), viewer, row.excerpt);
+            const answers = grant && coverAnswers(doc, grant, context);
+            if (answers) actions.prepend(answers);
+          }).catch(() => {}); // The source link remains available.
+        }
+        if (!controls?.querySelector('.ask-choice-other')) actions.append(button(doc,'wh-reply',reply,'Reply…'));
+        const more = button(doc,'wh-disclosure',async el => {
+          if (extra.hidden && !extra.childNodes.length) {
+            el.disabled = true;
+            try {
+              const source = await this.read('source',{source_ref:{kind:'message', id:row.message_id}});
+              if (!current()) return;
+              if (source.topic_id !== row.topic_id || source.source_ref?.id !== row.message_id ||
+                  source.removal || source.withdrawal || source.withheld) throw Error();
+              extra.append(node(doc,'div','wh-explanation',source.body),button(doc,'person-link',link,'Open question ›'));
+            } catch { if (current()) this.say('Could not open that question.'); return; }
+            finally { el.disabled = false; }
+          }
+          extra.hidden = !extra.hidden;
+          el.textContent = extra.hidden ? 'More' : 'Less';
+          el.setAttribute('aria-expanded', String(!extra.hidden));
+        },'More');
+        const extra = node(doc,'div','wh-expanded');
+        extra.hidden = true;
+        more.setAttribute('aria-expanded','false');
+        actions.append(more);
+        entry.append(detail,prompt,actions,extra,replyHost);
+      } else {
+        const nudge = button(doc,'chip', async el => {
+          el.disabled = true;
+          const sent = await this.act(row.message_id,'message.post',{topic_id:row.topic_id},personNudge(row,this.id));
+          if (sent?.message_id) this.say('Reminder sent.');
+          el.disabled = false;
+        },'Nudge ' + name);
+        const withdraw = button(doc,'chip', async el => {
+          el.disabled = true;
+          if (await this.withdraw(row.message_id)) this.refresh();
+          el.disabled = false;
+        },'Withdraw');
+        actions.append(nudge,withdraw);
+        entry.append(detail,prompt,actions);
+      }
+      section.append(entry);
+    }
+    section.append(...this.more(part,'Older questions'));
+    return section;
+  }
+  renderShared(data) {
+    const { panel, doc, name } = this;
+    panel.replaceChildren();
+    if (!data) return;
+    const { totals } = data;
+    panel.append(node(doc,'h3','wh-label person-heading','Shared with ' + name + ' · ' +
+      ['topics','outcomes','wikis'].map(key => number(totals[key],key.slice(0,-1))).join(' · ')));
+    const group = (key, title, draw) => {
+      const shelf = node(doc,'section','person-shelf person-' + key, node(doc,'h4','wh-label person-heading',title + ' · ' + totals[key]));
+      shelf.append(node(doc,'div','knowledge-shelf',...data[key].map(draw)));
+      return shelf;
+    };
+    panel.append(group('topics','Topics', t => {
+      const waits = t.wait_counts?.questions || t.needs_you;
+      const state = waits ? waits + ' waiting on you' : t.unread ? t.unread + ' new' :
+        t.keeper?.name ? first(t.keeper.name) + ' keeps it' : '';
+      return button(doc,'person-shared-row',() => this.open({kind:'topic',id:t.id}, t.title),
+        node(doc,'span','muted','#'),node(doc,'span','',t.title,node(doc,'small','',t.workspace_title)),
+        node(doc,'small',waits ? 'person-gold' : '',state));
+    }));
+    panel.append(node(doc,'div','person-shelves',
+      group('outcomes','Outcomes', w => button(doc,'person-shared-row',() => this.open({kind:'workspace',id:w.id},w.title),
+        node(doc,'span','person-monogram',personInitials({name:w.title})),w.title)),
+      group('wikis','Wikis', w => button(doc,'person-shared-row',() => this.open(topicWikiTarget(w.topic_id,w.id), w.name),
+        glyph('knowledge',doc,22),node(doc,'span','',w.name, node(doc,'small','',
+          [w.editor?.name,w.edited_ms && 'edited ' + personDay(w.edited_ms).toLowerCase()].filter(Boolean).join(' · ')))))));
+    panel.append(group('dossiers','Recent dossiers together', row =>
+      button(doc, 'person-shared-row', () => this.open({kind:'topic',id:row.topic_id,message:row.id,land:'dossier'},row.topic_title),
+        glyph('dossier-open',doc,16),node(doc,'span','',row.title,node(doc,'small','',place(row))),node(doc,'small','',clock(row.sent_ms)))));
+  }
+}

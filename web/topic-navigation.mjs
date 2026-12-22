@@ -40,7 +40,7 @@ export const topicWikiTarget = (id, wiki = null, page = null, section = null) =>
   ...(section === null ? {} : { wikiSection: section }),
 });
 export function routeKey(route) {
-  const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
+  const fields = {root:[],health:[],people:[],person:['id'],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
   const validField = key => {
     if (key === 'land') return [true, 'dossier', 'waiting', 'question'].includes(route[key]);
@@ -77,6 +77,7 @@ export function routeHref(route) {
   routeKey(route);
   const page = route.page ? {page:route.page,...(route.revision?{revision:route.revision}:{})} : {};
   if (route.kind === 'work-through') return '?work-through';
+  if (route.kind === 'person') return '?' + new URLSearchParams({ person: route.id });
   if (route.kind === 'people') return route.person ? '?people&' + new URLSearchParams({person: route.person}) : '?people';
   if (route.kind === 'team') return '?' + new URLSearchParams({ team: route.id, ...(route.member ? { member: route.member } : {}), ...(route.newAgent ? { new: 'agent' } : {}) });
   if (route.kind === 'conversation') return '?' + new URLSearchParams({ conversation: route.id,
@@ -106,6 +107,7 @@ export function parseRoute(url) {
   else if (keys.length===2 && p.has('image') && p.has('message')) route={kind:'image',id:p.get('image'),message:p.get('message')};
   // The instance's Health page (docs/health.md).
   else if (keys.length===1 && p.get('health')==='') route={kind:'health'};
+  else if (keys.length===1 && p.has('person')) route={kind:'person',id:p.get('person')};
   else if (keys.length===1 && p.get('people')==='') route={kind:'people'};
   else if (keys.length===2 && p.get('people')==='' && p.has('person')) route={kind:'people',person:p.get('person')};
   else if (keys.length===1 && p.has('team')) route={kind:'team',id:p.get('team')};
