@@ -67,6 +67,27 @@ test('a design or answer change updates the open card without a text revision', 
   assert.deepEqual(dropped, painted.map(p => p.card));
 });
 
+test('an open pin drops and restores a Wiki receipt without a message revision', async t => {
+  const { pins, row, draw, painted, dropped } = await panel(t);
+  const completed = { ...message, wiki_done: { wiki_id: 'routes', topic_id: 'harbor', workspace_id: 'w1',
+    name: 'Harbor routes', pages: 2, facts: 3, proposed: 1 } };
+  draw(completed);
+  for (const next of [message, completed]) {
+    const prior = painted.at(-1);
+    row.refreshPanel = false;
+    pins.changed({ resource_kind: 'topic', resource_id: 'harbor' });
+    assert.ok(row.refreshPanel);
+    draw(next);
+    assert.equal(painted.at(-1).item.wiki_done, next.wiki_done);
+    assert.equal(prior.current(), false);
+    assert.equal(dropped.at(-1), prior.card);
+    assert.ok(painted.at(-1).current());
+  }
+  draw(structuredClone(completed));
+  assert.equal(painted.length, 3);
+  assert.equal(dropped.length, 2);
+});
+
 test('a cross-dossier answer refreshes just the matching open pin without a text revision', async t => {
   const { pins, row, draw, painted, dropped } = await panel(t, 'dossier');
   const reply = { ...message, id: 'b', seq: 2 };
