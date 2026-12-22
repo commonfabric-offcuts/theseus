@@ -504,7 +504,7 @@ export class FolderSelection {
       kind, target, args, expected: { authority: { authority_id, authority_epoch }, ...expected } };
   }
 
-  place(mode, dest, name, selection = null) {
+  place(mode, dest, name, selection = null, position = null) {
     const handles = this.outline.handles, outcome = selection?.outcome ?? this.outcome;
     const topic_ids = selection?.ids ?? [...this.ids];
     const folder_ids = selection ? selection.folderIds ?? [] : [...this.folderIds];
@@ -512,7 +512,8 @@ export class FolderSelection {
         mode === 'alias' && folder_ids.length) return;
     const entries = folder_ids.length ? { topic_ids, folder_ids } : { topic_ids };
     const envelope = this.envelope(handles, kindOf(mode), { workspace_id: outcome.id },
-      mode === 'create' ? { name: 'New folder', ...entries } : { mode, dest, ...entries });
+      mode === 'create' ? { name: 'New folder', ...entries } : { mode, dest, ...entries, ...position?.args },
+      position ? { order_revision: position.revision } : {});
     const anchors = mode === 'create' ? this.outline.creationAnchors(outcome, selection?.source ?? this.anchor?.link) : undefined;
     void this.submit({ outcome, envelope, mode, name, anchors });
   }
@@ -734,9 +735,9 @@ export class FolderSelection {
     }
     if (mode === 'undo') {
       this.keep();
-      const restoredFolders = result.folder_changes?.length > 0;
-      const restored = restoredFolders || result.changes.length > 0;
-      const restoredWords = restoredFolders ? 'Restored the original placements.' : 'Restored the original topic placements.';
+      const restored = result.folder_changes?.length > 0 || result.changes.length > 0 || !!result.order;
+      const restoredWords = result.order ? 'Restored the original placement and order.'
+        : result.folder_changes?.length ? 'Restored the original placements.' : 'Restored the original topic placements.';
       this.outline.tree.say(restored ? restoredWords : 'Removed the new folder.');
       await this.refresh(outcome, result);
       if (!restored && sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
@@ -751,7 +752,7 @@ export class FolderSelection {
       if (sameRun && (focused === this.doc.body || this.bar.contains(focused))) returnTo?.focus({ preventScroll: true });
     }
     const placed = placementWords(result.changes?.length, result.folder_changes?.length);
-    if (!placed && !inside) {
+    if (!placed && !inside && !result.order) {
       this.keep();
       this.outline.tree.say(action.envelope.args.folder_ids?.length ? 'The selection is already there.' : 'The topics are already there.');
       return;
@@ -759,6 +760,7 @@ export class FolderSelection {
     const change = { outcome, operationId: result.undo?.operation_id, folder: result.folder };
     const words = mode === 'create' ? `Made folder “${result.folder.name}” with ${placed}`
       : inside ? `Made a folder inside “${name}”`
+      : !placed ? `Reordered items in ${name}`
       : mode === 'move' ? `Moved ${placed} to ${name}`
       : mode === 'unalias' ? `Removed alias from ${name}` : `Aliased ${placed} in ${name}`;
     this.undoNotice = { words, change, expires: Date.now() + UNDO_MS };

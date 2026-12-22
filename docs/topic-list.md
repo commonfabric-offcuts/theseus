@@ -195,20 +195,23 @@ delete it. Undo removes the new subfolder if it is still empty. Deletion moves
 the folder’s home topics and direct subfolders up to its parent.
 
 On desktop, dragging a selected row carries all selected topics. Dragging
-another row selects just that topic. To move topics, drop on a folder or
-outcome name, or on a child row or gap in the destination list. The heading
-lights up and the tag beside the pointer names the destination, even when
-the heading is offscreen. Hover over a folded folder for 600 ms to open it.
-Hold Option over a folder name to add aliases. Option over a topic row or
-gap does nothing. Dropping between rows reorders topics for the reader
-when the whole selection is in that list. If the selection spans lists,
-dragging any selected row moves the group to the destination list.
+another row selects just that topic. Drop a topic or folder into a different
+open level to insert it at the line. The tag beside the pointer names the
+destination, even when its heading is offscreen. The lower three quarters
+of an open folder name targets its first child slot. An outcome name targets
+its first root slot for a move from inside a folder. The line is indented to
+the destination level. A closed folder's center band still files the drop
+inside. Hover there for 600 ms to open the folder. Hold Option to add topic
+aliases at the shown slot in an open folder or inside a closed folder.
+Dropping between rows reorders topics for the reader when the whole
+selection is in that list. When the selection spans lists, dragging any
+selected row moves the group to the destination list.
 Within a list, the insertion line follows the pointer through gaps and side
 padding. The top half of a topic, including its starred items, targets the
 position before it. The bottom half targets the position after it. The top
 quarter of a folder name targets the position before the folder. The bottom
-quarter of a closed folder name targets the position after it. The rest of
-the name moves the selection inside. Hold near the top or bottom of the
+quarter of a closed folder name targets the position after it. Hold near
+the top or bottom of the
 list to scroll. Dropping on the rows being dragged leaves them in place.
 Each saved drop offers Undo for six seconds.
 

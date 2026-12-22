@@ -1399,8 +1399,12 @@ export class OutlineRail {
     const host = node.parentElement, parent = host?.closest('.ol-folder')?.dataset.folderId;
     const rail = parent ? outcome.folders.rows.get(parent)?.rail : outcome.rail;
     if (!rail?.pages.order?.level || !rail.lists.some(list => list.host === host)) return null;
+    const rows = this.orderRows(outcome, host);
+    const key = [...rows].find(([, row]) => row === el)?.[0];
+    return { scope: rail.scope, host, rows, key };
+  }
+  orderRows(outcome, host) {
     const rows = new Map();
-    let key;
     for (const child of host.children) {
       const folder = outcome.folders.rows.get(child.dataset.folderId);
       let id;
@@ -1411,9 +1415,8 @@ export class OutlineRail {
         id = rowKey('topic', item.id);
       }
       rows.set(id, folder?.button ?? child);
-      if (child === node) key = id;
     }
-    return { scope: rail.scope, host, rows, key };
+    return rows;
   }
   creationAnchors(outcome, source) {
     const group = source && this.orderGroup(outcome, source);
@@ -1902,10 +1905,10 @@ export class OutlineRail {
       rail.removePlacements(receipt.changes.filter(change => leavesPlacement(change, receipt.dest, scope))
         .map(change => change.topic_id));
       const ids = reversed.filter(change => leavesPlacement(change, receipt.dest, scope)).map(change => change.topic_id);
-      if (!ids.length) continue;
-      rail.restorePlacements(ids);
-      // The root and cards already reload below. An open receiving folder
-      // needs the same explicit read even if a background refresh is busy.
+      if (ids.length) rail.restorePlacements(ids);
+      if (!ids.length && !(receipt.order && receipt.dest === scope)) continue;
+      // The root and cards already reload below. Read an open receiving
+      // folder explicitly for arrivals and changes to its mixed order.
       const row = scope && outcome.folders.rows.get(scope);
       if (row && !row.body.hidden && !row.box.closest('[hidden]') && this.isOpen(outcome.id))
         restored.push(rail.load(false, true));
