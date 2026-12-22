@@ -80,7 +80,12 @@ async function check(origin, width, look) {
       assert.ok(await last.evaluate(el => el.matches(':focus')));
       await page.keyboard.press(engine === 'webkit' ? 'ArrowDown' : 'Tab');
       await visible(plus);
-    } else await pencil.focus();
+    } else {
+      // Return belongs to the outline when the pencil has its keyboard ring.
+      await rail.locator('.ol-outcome:not([hidden]) > .ol-row > .ol-name').first().focus();
+      await page.keyboard.press('ArrowUp');
+      await visible(pencil);
+    }
     await shot(mode);
     for (const byKey of [true, false]) for (let i = 0; i < 2; i++) {
       const round = { mode, byKey, i };
@@ -101,9 +106,10 @@ async function check(origin, width, look) {
   }
   let leaving = false;
   page.on('pageerror', error => {
-    if (leaving && engine === 'webkit' && error.stack?.split('\n')[0] === 'Fetch API cannot load ' + origin + '/api/view due to access control checks.')
-      (result.cancelledAtClose ??= []).push(error.message);
-    else result.errors.push(error.stack ?? error.message);
+    const message = error.stack?.split('\n')[0] || error.message;
+    if (leaving && engine === 'webkit' && message === 'Fetch API cannot load ' + origin + '/api/view due to access control checks.')
+      (result.cancelledAtClose ??= []).push(message);
+    else result.errors.push({ leaving, message: error.message, stack: error.stack });
   });
   try {
     await page.addInitScript(value => {
