@@ -363,8 +363,11 @@ for permissions, late results and history.
 Check **Ask before recording** with `aim-next wiki show WIKI`.
 For `Recording: the keeper records directly`, use `know add` and `fact place`
 for sourced facts, including those the owner stated or requested. Cite their
-message. For `Recording: ask first` or an offer requiring approval, use
-`know propose WIKI TOPIC` and check the returned state. If it is `proposed`,
+message. For an open question, use `know add TOPIC --kind question` with
+the subject, sources and question text, then `fact place` with the returned
+ID and revision. For `Recording: ask first` or an offer requiring approval, use
+`know propose WIKI TOPIC` and check the returned state. Add `--question`
+to that offer for an open question. If it is `proposed`,
 leave Record to the person. For any `current` fact, check its placement and
 source with `page show PAGE` before describing it as recorded.
 
@@ -404,8 +407,13 @@ a distinct name.
 `fact place FACT --page PAGE --field FIELD --section SECTION --expected REVISION`
 places or moves the same fact. Use `--cardinality one` when first defining a
 one-value field. `--value VALUE` supplies its short display value, and
-`--clear-value` clears it. `--date YYYY-MM-DD` records a calendar date in UTC.
+`--clear-value` clears it. On `fact place` or `task add`, give
+`--date YYYY-MM-DD` for a whole day or `--date YYYY-MM-DDTHH:MM` for a local
+clock time at the place. Use a 24-hour time without seconds, a zone or an
+offset. For example, `--date 2027-06-11T08:10` reads back as `2027-06-11 08:10`
+in `page show`. Midnight reads back as a whole day.
 `know propose` accepts the same date flag or `--date-ms`.
+The millisecond value encodes the same calendar fields in UTC.
 
 `page view PAGE --section SECTION` reads the saved view setting. Use
 `--kind timeline|table|checklist|chart` to set it and read it back, with
@@ -416,7 +424,7 @@ one-value field. `--value VALUE` supplies its short display value, and
 or the returned `--cursor`.
 
 `task add PAGE --section SECTION --subject SUBJECT [--from NAME]
-[--date YYYY-MM-DD] [--sources JSON] WORDS|-` adds a task. From may name someone
+[--date DATE] [--sources JSON] WORDS|-` adds a task. From may name someone
 outside Theseus. `--owner ACTOR` separately assigns a task to someone in the outcome.
 
 To file a claim from a saved Notebook entry directly, use
@@ -589,7 +597,7 @@ default replies become Asks that a named agent can close for themselves with
 - `wiki mine [--section wikis|topics] [--cursor CURSOR] [--limit N]` lists the bound keeper's current Wikis and reading topics in readable outcomes. Continue each list with its section and JSON cursor.
 - `wiki contents WIKI [--cursor CURSOR] [--limit N]` reads current accessible member pages.
 - `wiki proposed WIKI [--set-aside] [--cursor CURSOR] [--limit N]` reads open offers or the Set aside queue.
-- `know propose WIKI TOPIC --why REASON (--message MESSAGE | --note ITEM --quote QUOTE) [--operation ID] ...` offers a change for a person to review. Give a fact's `--subject SUBJECT --words TEXT|-`, add `--question` for an open question, or use `--move FACT` to propose moving a current fact. A placement uses `--page PAGE` or `--new-page NAME --page-kind KIND` with `--field FIELD --section SECTION`. A short field value uses `--value TEXT`. An ordinary fact's date uses `--date-ms MS` and can be given without a placement. A task uses `--task`, with optional `--date-ms MS` for the due date and `--owner ACTOR`. Use `--answers QUESTION` to name the open question a source answers, and `--aside REASON` to propose into Set aside.
+- `know propose WIKI TOPIC --why REASON (--message MESSAGE | --note ITEM --quote QUOTE) [--operation ID] ...` offers a change for a person to review. Give a fact's `--subject SUBJECT --words TEXT|-`, add `--question` for an open question, or use `--move FACT` to propose moving a current fact. A placement uses `--page PAGE` or `--new-page NAME --page-kind KIND` with `--field FIELD --section SECTION`. A short field value uses `--value TEXT`. An ordinary fact can take `--date DATE` or `--date-ms MS` without a placement. A task uses `--task`, with either date flag for the due date and `--owner ACTOR`. Use `--answers QUESTION` to name the open question a source answers, and `--aside REASON` to propose into Set aside.
 - For `--note` the CLI finds the unique exact quote in the current saved Notebook revision and submits its inclusive line range. Quotes with no match or more than one match are refused. If the write's confirmation is lost, use `retry OPERATION` to resend the saved request with the exact same revision and lines.
 - `know add TOPIC --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` adds a fact. Sources default to an empty list and may be given as a JSON array of source pointers.
 - `know supersede FACT --expected REVISION --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` replaces a fact in its topic.

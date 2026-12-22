@@ -8,7 +8,7 @@ from .contract import Refusal, _bounded_page, _identifier, _json, _page_size, _r
 from .delivery import _now_ms
 from .invite import name_key
 from .knowledge import RECALL_READABLE, TEXT_LIMIT, _knowledge_result, _knowledge_text, _validation_status
-from .knowledge_pages import WIKI_ANSWER, _label, _wiki_date, wiki_record_key
+from .knowledge_pages import WIKI_ANSWER, _add_date_precision, _label, _wiki_date, wiki_record_key
 from .wiki_recording import require_page_recording
 
 
@@ -460,8 +460,10 @@ class WikiViews:
 
         def project(row):
             amount, unit = parse_chart_value(row["value"])
-            return dict(row, amount=amount, unit=unit, proposed=bool(row["proposed"]),
+            item = dict(row, amount=amount, unit=unit, proposed=bool(row["proposed"]),
                         sources=self._knowledge_read_sources(db, actor, actor_kind, row["fact_id"], 1))
+            _add_date_precision(item)
+            return item
 
         return rows, project, lambda item: [item["date_ms"], item["fact_id"]]
 
@@ -538,6 +540,7 @@ class WikiViews:
             item = dict(row, owner_id=owners.get(row["id"]),
                         sources=self._knowledge_read_sources(db, actor, actor_kind, row["id"], 1))
             item["fact_id"] = item.pop("id")
+            _add_date_precision(item)
             if item["from_name"] is None:
                 del item["from_name"]
             if timeline:

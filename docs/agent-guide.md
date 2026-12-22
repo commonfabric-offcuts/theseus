@@ -77,7 +77,8 @@ Check **Ask before recording** with `aim-next wiki show WIKI`.
   `know propose WIKI TOPIC`. Check the returned state. If it is `proposed`,
   leave Record to the person. Verify any `current` fact on its page as in
   step 3. Also use this path for a shared page that asks first or for offers
-  requiring approval, such as open questions or speculative suggestions.
+  requiring approval, such as speculative suggestions. Add `--question`
+  to the offer only for an open question that needs approval.
   Include a source, a reason and the placement. For `--message`, use the public message's topic
   in the Wiki's outcome for TOPIC. For a new page use `--new-page NAME --page-kind KIND`.
   Ask the person to rename or remove existing material.
@@ -106,12 +107,17 @@ Check **Ask before recording** with `aim-next wiki show WIKI`.
    file it with `aim-next fact place FACT --page PAGE --section SECTION --field FIELD --value VALUE --expected REVISION`.
    `--value` is the short answer a page and its tables show under the field, such as
    `--field Year --value '1990?'`. Without it they show the whole sentence. Put key
-   facts in the section About. Offer what nobody knows yet as an open question with
-   `know propose --question`.
+   facts in the section About. For an open question, use
+   `aim-next know add TOPIC --kind question --subject SUBJECT --sources JSON WORDS`
+   with the question as WORDS. Use `fact place` as above without `--value`
+   so the page shows the question.
    Use the Wiki's owning topic for TOPIC. Cite the owner's message with
    `--sources '[{"kind":"message","ref":"MESSAGE"}]'` and include any other
    source needed to support the claim. Keep guesses in the person's words
    and use `--unchecked` to explain uncertainty. Use `--date` only for a known date.
+   On `fact place` or `task add`, give a day (`2027-06-11`) or
+   the local clock time at the place (`2027-06-11T08:10`). Use 24-hour time
+   without seconds or a zone. Midnight reads back as the day alone.
    Pass the fact ID and revision from `know add` to `fact place`. If placement
    fails, check the page and reuse the fact ID. Say “recorded” only after
    `aim-next page show PAGE` confirms the fact and source. Never use a plain
