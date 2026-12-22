@@ -21,7 +21,15 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 },
   colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
 page.setDefaultTimeout(6500);
 await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
-page.on('pageerror', error => report.errors.push(error.message));
+let reloading = false;
+report.navigationCancellations = [];
+page.on('pageerror', error => {
+  const line = error.stack?.split('\n')[0] || error.message;
+  if (engine === 'webkit' && reloading &&
+      line === 'Fetch API cannot load ' + new URL(page.url()).origin + '/api/view due to access control checks.')
+    report.navigationCancellations.push(line);
+  else report.errors.push(line);
+});
 page.on('request', request => {
   if (!request.url().endsWith('/api/command')) return;
   const { kind, target, args } = request.postDataJSON();
@@ -32,6 +40,12 @@ const centered = id => center.and(page.locator('[data-dossier="' + id + '"]'));
 const rail = id => page.locator('button[data-open-dossier="' + id + '"]:visible').first();
 const notices = page.locator('.kept-dossier-toast:visible');
 const waitForGold = (id, gold) => rail(id).locator('..').locator('[data-signal="waiting"]').waitFor({ state: gold ? 'visible' : 'detached' });
+const counts = async count => {
+  const value = new RegExp('^' + count + '$');
+  await page.locator('.topic-header-wait[aria-label="' + count + ' for you"]').waitFor();
+  await page.locator('#outline-only-waiting .n').filter({ hasText: value }).waitFor({ state: 'attached' });
+  await page.locator('#outline a.nav-item[data-topic-id=t1] .rail-need').filter({ hasText: value }).waitFor({ state: 'attached' });
+};
 const shot = async label => {
   await page.screenshot({ path: join(out, label + '.png') });
   report.steps.push({ label, root: await center.evaluateAll(nodes => nodes.map(n => n.dataset.dossier)),
@@ -88,6 +102,11 @@ const undo = async (id, expected = id) => {
   if (expected) {
     await centered(expected).waitFor();
     await waitForGold(id, true);
+    if (expected === id) {
+      await centered(id).locator('.ask-snooze-line, .cover-wait-snoozed').first().waitFor({ state: 'detached' });
+      await centered(id).locator('.ask-snooze:visible').first().waitFor();
+      assert.doesNotMatch(await centered(id).innerText(), /You snoozed this until|Snoozed ·/);
+    }
   }
   assert.ok(!(await run('view')).snoozed.items.some(item => item.message_id === id));
 };
@@ -100,8 +119,10 @@ try {
   await shot('before');
   for (const [index, kind] of ['options', 'options', 'plain', 'go'].entries()) {
     await snooze(ids[kind]);
+    await counts(4);
     await shot(kind + '-' + index + '-snoozed');
     await undo(ids[kind]);
+    await counts(5);
     await shot(kind + '-' + index + '-undo');
   }
   if (mode !== 'control') {
@@ -118,7 +139,9 @@ try {
     await changeTopic('t1');
     await waitForGold(ids.options, true);
     assert.equal(await run('only-options'), 4);
-    await page.reload();
+    reloading = true;
+    try { await page.reload(); }
+    finally { reloading = false; }
     await page.locator('body[data-ready=true]').waitFor();
     await snooze(ids.options, { last: true });
     await shot('caught-up');
@@ -130,6 +153,8 @@ try {
     await snooze(ids.options, { stay: true });
     await waitForGold(ids.options, true);
     assert.deepEqual((await run('view')).items.map(row => row.wait.ask_id), [later]);
+    await counts(1);
+    await center.locator('.ask-snooze-line').filter({ hasText: 'You snoozed this until' }).first().waitFor({ state: 'attached' });
     await shot('second-awake');
     await undo(ids.options);
   }

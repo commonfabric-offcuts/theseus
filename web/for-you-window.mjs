@@ -2065,7 +2065,7 @@ export class ForYouWindow {
     }
     const entry = { item, element, result: false, checkTier };
     const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
-    const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
+    const context = { viewer: reader, topicId: topic, rootId: item.root_id, nameOf, replyAfterEdit: true,
       current: () => this.available() && currentRow(), otherReply: (_row, opener) => openReply(opener),
       committing: () => () => this.settle(entry, '', 'chip'),
       answering: () => receipt => {
@@ -2216,7 +2216,7 @@ export class ForYouWindow {
     entry.replyButton = reply;
     let snooze = actions.querySelector('.ask-snooze');
     if (reply && allowSnooze && !snooze) {
-      snooze = snoozeChip(doc, wait.ask_id, owner, context.current);
+      snooze = snoozeChip(doc, wait.ask_id, owner, context.current, item.root_id);
       reply.after(snooze);
     }
     if (reply && wait.ask_id && this.thumbAsk) {

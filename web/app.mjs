@@ -12162,19 +12162,25 @@ async function initialize() {
       refreshReactionViews();
     }, reading: id => reading('reaction:' + id) });
   const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, human: bootstrap.actor_kind === 'human',
-    snoozed: id => {
+    prepareSnooze: (id, rootId) => {
       const feed = stackFeed, view = singleDossier, root = view?.root;
       if (!view?.enabled || !root) return;
-      // A cover can expose a reply outside the loaded message window.
-      if (id !== root && feedMessages().get(id)?.stack_position?.root_id !== root &&
-          !feed.dossierCover(root, { alone: true })?.cover.waiting?.some(wait => wait.ask_id === id)) {
-        openDossiers.invalidate();
-        return;
-      }
-      return feed.singleDossierWorkflow.snoozed(root, () => {
-        const section = view.section();
-        return section && feed.departSingleDossier(section);
-      });
+      // For you and Wheelhouse know the root even for a paged-out reply.
+      // A cover can also expose a wait outside the loaded message window.
+      const source = rootId ?? feedMessages().get(id)?.stack_position?.root_id;
+      const here = source ? source === root : id === root ||
+        feed.dossierCover(root, { alone: true })?.cover?.waiting?.some(wait => wait.ask_id === id);
+      const workflow = feed.singleDossierWorkflow, current = workflow.sameSelection();
+      return () => {
+        if (!here || !current() || !workflow.centered(root)) {
+          if (askChoices.current()) openDossiers.invalidate();
+          return;
+        }
+        return workflow.snoozed(root, () => {
+          const section = view.section();
+          return section && feed.departSingleDossier(section);
+        });
+      };
     },
     woke: () => { if (askChoices.current() && singleDossier?.enabled) openDossiers.invalidate(); },
     authority: () => reactionRegistry.runtime.current,

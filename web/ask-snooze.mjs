@@ -143,18 +143,18 @@ export async function wakeAsk(doc, owner, id, until, restore) {
   }
 }
 
-export function snoozeChip(doc, id, owner, current) {
+export function snoozeChip(doc, id, owner, current, rootId) {
   const chip = node(doc, 'button', 'ask-choice-chip ask-choice-other ask-snooze', 'Snooze');
   chip.prepend(glyph('clock', doc, 15));
   chip.setAttribute('aria-haspopup', 'dialog');
   chip.onclick = event => {
     event.stopPropagation();
-    if (current()) openSnooze(chip, id, owner, current);
+    if (current()) openSnooze(chip, id, owner, current, rootId);
   };
   return chip;
 }
 
-export function openSnooze(opener, id, owner, current = () => true) {
+export function openSnooze(opener, id, owner, current = () => true, rootId) {
   const doc = opener.ownerDocument, win = doc.defaultView;
   const dialog = node(doc, 'dialog', 'message-menu-list ask-snooze-menu');
   dialog.setAttribute('aria-label', 'Snooze until');
@@ -193,10 +193,11 @@ export function openSnooze(opener, id, owner, current = () => true) {
     saving = true;
     dialog.setAttribute('aria-busy', 'true');
     try {
+      const committed = owner.prepareSnooze?.(id, rootId);
       const saved = await sendTimer(owner, id, until);
       if (saved && owner.current()) {
         dialog.close();
-        const restore = owner.snoozed?.(id, until);
+        const restore = committed?.();
         snoozeUndo(doc, owner, id, until, restore);
       }
     } catch (error) {

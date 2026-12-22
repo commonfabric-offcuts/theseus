@@ -785,6 +785,14 @@ active `question.snoozed` entries with `actor_id` and `until_ms`. The CLI
 prints these in local time. An answer clears the answering reader's timer.
 Resolution, withdrawal and removal clear all timers for that Ask.
 
+In One-Dossier mode, Web checks the refreshed Dossiers list after a
+successful Snooze. If the centered dossier has no remaining wait for this
+reader, Web puts it away through the last displayed message and moves to
+the next dossier or Caught up. A second awake Ask keeps the dossier open.
+The single Snooze notice offers Undo. It wakes the Ask and returns to the
+original dossier if the reader is still at the automatic destination.
+Choosing another dossier or topic keeps that new reading position.
+
 For you returns `snoozed` with a count and up to 50 visible items ordered
 by deadline. Each has `message_id`, `topic_id`, `workspace_id`, `asked_by`,
 `line`, `topic_title` and `until_ms`. Both plain and release-aware

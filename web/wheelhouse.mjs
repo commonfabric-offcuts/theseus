@@ -363,7 +363,7 @@ function cardFor(doc, data, context) {
     const owner = snoozeOwner();
     if (question?.snooze?.woke_ms) detail.append(node('span', 'wh-wake', wakeWords(question.snooze)));
     const actions = node('div', 'wh-actions');
-    const controls = { viewer, topicId: workspaceId ? ask.topic_id : topicId, nameOf, current: () => current() && card.isConnected, showReason: false };
+    const controls = { viewer, rootId: root, topicId: workspaceId ? ask.topic_id : topicId, nameOf, current: () => current() && card.isConnected, showReason: false };
     let answers;
     const canReply = !readOnly && item && !question.archived && !ask.checking;
     if (canReply) {
@@ -392,7 +392,7 @@ function cardFor(doc, data, context) {
       topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context });
     }
     if (owner && canReply && !actions.querySelector('.ask-snooze')) {
-      const chip = snoozeChip(doc, ask.message_id, owner, controls.current);
+      const chip = snoozeChip(doc, ask.message_id, owner, controls.current, root);
       const more = actions.querySelector('.wh-disclosure');
       if (more) more.before(chip);
       else actions.append(chip);

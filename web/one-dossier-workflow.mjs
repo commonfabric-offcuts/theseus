@@ -436,12 +436,19 @@ export class OneDossierWorkflow {
     const center = this.dismissal(root), current = this.sameSelection();
     let awake = false;
     const still = () => !awake && current() && this.centered(root);
+    const snooze = { still, advance: center.putAway };
     this.view.dock.refreshedWait(root).then(waits => {
       if (waits !== false || !still()) return;
-      return this.putAway({ departure: departure(), snooze: flight => still() && center.putAway(flight) });
+      return this.putAway({ departure: departure(), snooze });
     }).catch(error => { if (still()) this.failed(error); });
     return () => {
       awake = true;
+      // A previous swipe may still own the write slot. Cancel this exact
+      // queued Put-away before it can clear the now-awake dossier's New.
+      if (this.followUp?.snooze === snooze) {
+        this.discardFollowUp();
+        if (this.view.putAwayRoot === root) this.view.putAwayRoot = null;
+      }
       center.restored();
     };
   }
@@ -489,8 +496,10 @@ export class OneDossierWorkflow {
       if (!advance || root === this.pendingPreview || (root !== this.pendingRoot && !archived && !trash)) {
         this.discardFollowUp();
         view.putAwayRoot = root;
+        const current = this.sameInteraction();
         const queued = this.followUp = {
-          root, archived, archiveChoice, trash, advance, departure, observedMessage: through, snooze, still: this.sameInteraction(),
+          root, archived, archiveChoice, trash, advance, departure, observedMessage: through, snooze,
+          still: () => current() && (!snooze || snooze.still()),
         };
         // Until this Close starts saving, Undo cancels just the queued act.
         if (!advance) queued.undo = this.undo(() => {
@@ -596,7 +605,7 @@ export class OneDossierWorkflow {
         // A snoozed Ask must be eligible again when it wakes. Skip the
         // session's passed-over list and the ordinary Put-away Undo.
         if (snooze && advance) {
-          await snooze(departure);
+          if (snooze.still()) await snooze.advance(departure);
           return true;
         }
         restoreQueue = this.queue.putAway(this.topic, root, observed);

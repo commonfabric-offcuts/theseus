@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
 import { OneDossierQueue, OneDossierWorkflow } from '../web/one-dossier-workflow.mjs';
-import { AskChoices } from '../web/ask-choice-controls.mjs';
+import { AskChoices, choiceControls } from '../web/ask-choice-controls.mjs';
 import { OpenDossiers } from '../web/open-dossiers.mjs';
 import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
 import { clock } from '../web/times.mjs';
-import { keepSnoozeUndos, openSnooze, resumeSnoozeUndos, wakeAsk } from '../web/ask-snooze.mjs';
+import { keepSnoozeUndos, openSnooze, resumeSnoozeUndos, snoozeChip, wakeAsk } from '../web/ask-snooze.mjs';
 
 function scenario({ waits = Promise.resolve(false), saving = Promise.resolve(20), next = 'next' } = {}) {
   const events = [];
@@ -21,7 +21,7 @@ function scenario({ waits = Promise.resolve(false), saving = Promise.resolve(20)
     notify() {},
   };
   const flow = new OneDossierWorkflow({
-    view, topic: 'here', queue: new OneDossierQueue(),
+    view, topic: 'here', queue: new OneDossierQueue(), onChange: () => {},
     sameSelection: () => { const mark = selection; return () => selection === mark; },
     clearNew(root, through) { events.push(['read', root, through]); return saving; },
     leaving(root, flight) { events.push(['leave', root, flight]); },
@@ -83,6 +83,30 @@ test('1614 Undo or a later selection can supersede either the Core refresh or a 
   }
 });
 
+test('1614 waking a queued Snooze cancels its read boundary before the earlier Put-away saves', async () => {
+  const first = Promise.withResolvers();
+  const { flow, view, events } = scenario({ waits: Promise.resolve(true), saving: first.promise });
+  await settle();
+  flow.preloaded = () => true;
+  const saving = flow.putAway();
+  assert.equal(view.root, 'next');
+  view.dock.refreshedWait = async () => false;
+  const wake = flow.snoozed('next', () => 'second');
+  await settle();
+  const queued = flow.followUp;
+  assert.equal(queued.root, 'next');
+  assert.equal(view.putAwayRoot, 'next');
+  wake();
+  assert.equal(queued.still(), false);
+  assert.equal(flow.followUp, null);
+  assert.equal(view.putAwayRoot, null);
+  first.resolve(20);
+  await saving;
+  await settle();
+  assert.equal(view.root, 'next');
+  assert.deepEqual(events.filter(([kind]) => kind === 'read'), [['read', 'ask', 'last']]);
+});
+
 test('1614 failed Put-away keeps the dossier and leaves Undo free to wake it', async () => {
   const { view, events, wake } = scenario({ saving: Promise.resolve(null) });
   await settle();
@@ -92,6 +116,42 @@ test('1614 failed Put-away keeps the dossier and leaves Undo free to wake it', a
   assert.equal(events.some(([kind]) => kind === 'open'), false);
 });
 
+function snoozeDocument() {
+  const doc = escapeDocument(), create = doc.createElement, find = doc.querySelector;
+  doc.querySelector = selector => selector === 'dialog:modal' ? null : find(selector);
+  doc.createElement = tag => {
+    const node = create(tag);
+    if (tag === 'dialog') {
+      node.showModal = () => { node.open = true; };
+      node.close = () => { node.open = false; node.onclose(); };
+    }
+    return node;
+  };
+  return doc;
+}
+
+test('1614 a paged-out Ask carries its source root through both chip paths and waits for the receipt', async t => {
+  t.mock.method(globalThis, 'setTimeout', () => 0);
+  for (const choice of [false, true]) {
+    const doc = snoozeDocument(), calls = [], receipt = Promise.withResolvers();
+    const owner = new AskChoices({ viewer: 'reader', prepareSnooze: (id, root) => {
+      calls.push([id, root]);
+      return () => { calls.push('committed'); };
+    } });
+    owner.review = () => receipt.promise;
+    const button = choice ? choiceControls(doc,
+      { ask_id: 'older', actor_id: 'reader', text: 'Ready?', revision: 1, can_choose: true, options: ['Yes', 'No'] },
+      { viewer: 'reader', choices: owner, rootId: 'outside', current: () => true, snooze: true })
+      .querySelector('.ask-snooze') : snoozeChip(doc, 'older', owner, () => true, 'outside');
+    button.onclick({ stopPropagation() {} });
+    const saved = doc.querySelector('.ask-snooze-menu').querySelector('button').onclick();
+    assert.deepEqual(calls, [['older', 'outside']]);
+    receipt.resolve(true);
+    await saved;
+    assert.deepEqual(calls, [['older', 'outside'], 'committed']);
+  }
+});
+
 test('1614 navigation can only restore an unexpired offer for the same reader and authority', async t => {
   let now = Date.now();
   t.mock.method(clock, 'now', () => now);
@@ -99,20 +159,11 @@ test('1614 navigation can only restore an unexpired offer for the same reader an
   const identity = { viewer: 'reader', instanceId: 'here', authority: () => ({ authority_id: 'a', authority_epoch: 1 }) };
   for (const change of [{ viewer: 'another' }, { instanceId: 'there' }, { human: false },
     { authority: () => ({ authority_id: 'a', authority_epoch: 2 }) }, { expired: true }, {}]) {
-    const doc = escapeDocument(), create = doc.createElement, find = doc.querySelector;
-    doc.querySelector = selector => selector === 'dialog:modal' ? null : find(selector);
-    doc.createElement = tag => {
-      const node = create(tag);
-      if (tag === 'dialog') {
-        node.showModal = () => { node.open = true; };
-        node.close = () => { node.open = false; node.onclose(); };
-      }
-      return node;
-    };
+    const doc = snoozeDocument();
     const calls = [];
     const old = { ...identity, current: () => true, review: async () => true,
-      snoozed: () => () => calls.push('old selection') };
-    openSnooze(create('button'), 'ask', old);
+      prepareSnooze: () => () => () => calls.push('old selection') };
+    openSnooze(doc.createElement('button'), 'ask', old);
     await doc.querySelector('.ask-snooze-menu').querySelector('button').onclick();
     keepSnoozeUndos(doc, old);
     doc.body.replaceChildren();
