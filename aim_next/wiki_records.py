@@ -11,6 +11,7 @@ from .invite import name_key
 from .knowledge import RESEARCH_AGENT_KEY, _knowledge_text
 from .delivery import _now_ms
 from .operation_records import committed_result
+from .research_wikis import wiki_question_counts
 from .wiki_recording import require_person_to_disable, require_person_to_enable, require_wiki_recording
 
 
@@ -406,7 +407,7 @@ class WikiRecords:
         if setup:
             body = f"The wiki **{name}** is being set up. Its starting questions are still being prepared."
         elif wiki['mode'] == 'learns':
-            body = f"Please start on the wiki **{name}**. Its questions are on its Home page."
+            body = f"Please work on **{name}**: answer each open question on its Home page in plain English, then record the run."
         else:
             body = f"Please look after the wiki **{name}**."
         snapshot = self._writing({'body': body, 'addressees': [keeper_id], 'intent': 'tell'})
@@ -492,7 +493,9 @@ class WikiRecords:
         last_run_ms = max(_now_ms(), wiki['last_run_ms'] or 0)
         db.execute("UPDATE knowledge_wikis SET last_run_ms=? WHERE id=?", (last_run_ms, wiki['id']))
         version, affected = self._wiki_changed(db, topic, wiki['id'])
-        return {'wiki_id': wiki['id'], 'last_run_ms': last_run_ms, 'topic_revision': version}, affected
+        counts = wiki_question_counts(db, wiki['id'])
+        return {'wiki_id': wiki['id'], 'last_run_ms': last_run_ms, 'topic_revision': version,
+                'open_questions': counts['total'] - counts['answered']}, affected
 
     def _command_wiki_reading_mode_set(self, db, actor, envelope):
         args, target = envelope['args'], envelope['target']

@@ -178,7 +178,7 @@ class WikiCadenceCase(test_agent_cli.AgentCLIBase):
         self.renew("2026-03-15T10:00:00Z")
         [(message, _)] = self.tells(wiki)
         self.assertEqual(self.sql("SELECT body FROM messages WHERE id=?", (message,)),
-                         [("Please start on the wiki **Tide records**. Its questions are on its Home page.",)])
+                         [("Please work on **Tide records**: answer each open question on its Home page in plain English, then record the run.",)])
 
     def test_legacy_wikis_seed_without_replaying_the_release_slot(self):
         legacy = self.create()
