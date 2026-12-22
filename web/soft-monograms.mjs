@@ -56,6 +56,18 @@ export class SoftMonograms {
     this.strip.className = 'ol-strip';
     this.strip.setAttribute('role', 'group');
     this.strip.setAttribute('aria-label', 'Show outcomes');
+    // This final button has no outcome ID, selection state or saved position.
+    const plus = this.plus = doc.createElement('button');
+    plus.type = 'button';
+    plus.className = 'ol-tile ol-plus';
+    plus.title = 'New outcome';
+    plus.setAttribute('aria-label', plus.title);
+    plus.setAttribute('aria-expanded', String(Boolean(outline.outcomeNameLine?.root.isConnected)));
+    const face = doc.createElement('span');
+    face.textContent = '+';
+    plus.append(face);
+    plus.onfocus = () => { if (this.strip.clientHeight) this.showTile(plus); };
+    plus.onclick = () => outline.newOutcome.click();
     this.tip = doc.createElement('div');
     this.tip.className = 'ol-strip-tip';
     this.tip.hidden = true;
@@ -68,7 +80,7 @@ export class SoftMonograms {
       event.preventDefault();
       event.stopPropagation();
       const next = event.key === 'ArrowDown' ? event.target.nextElementSibling : event.target.previousElementSibling;
-      if (next && (next !== this.plus || next.getClientRects().length)) {
+      if (next) {
         if (this.strip.clientHeight) this.showTile(next);
         // Before the row sticks, the strip may extend below the drawer.
         if (outline.forYou && this.rail.classList.contains('open')) next.scrollIntoView({ block: 'nearest' });
@@ -99,7 +111,15 @@ export class SoftMonograms {
     this.rail.addEventListener('scroll', this.scrolled);
     // The brand and notices are replaced during in-place moves. Reconnect
     // to the current top block each time the shell hands over a new page.
-    this.sizes = new doc.defaultView.ResizeObserver(() => this.fit());
+    // Fitting the strip also resizes its observed sibling list. Wait until
+    // the next frame so the title line and list finish the same delivery.
+    const win = doc.defaultView;
+    this.sizes = new win.ResizeObserver(() => {
+      this.fitFrame ??= win.requestAnimationFrame(() => {
+        this.fitFrame = null;
+        this.fit();
+      });
+    });
     this.arrive();
     // A reload keeps the exact choice, even if the reader is looking
     // at a different tree from the topic in the main pane.
@@ -115,6 +135,8 @@ export class SoftMonograms {
       if (child === this.strip) break;
       if (child !== host) this.sizes.observe(child);
     }
+    // The title line is inserted above the strip only while it is open.
+    if (this.outline.outcomeNameLine) this.sizes.observe(this.outline.outcomeNameLine.root);
     this.sizes.observe(list);
     this.revealTile = true;
   }
@@ -123,6 +145,7 @@ export class SoftMonograms {
     this.outline.doc.removeEventListener?.('keydown', this.escape, true);
     this.outline.list.removeAttribute('data-stacked');
     this.sizes.disconnect();
+    if (this.fitFrame != null) this.outline.doc.defaultView.cancelAnimationFrame(this.fitFrame);
     this.rail.removeEventListener('scroll', this.scrolled);
     this.outline.list.removeEventListener('scroll', this.fade, true);
     for (const { topics } of this.outline.outcomes.values()) topics.removeAttribute('data-scrolled');
@@ -158,7 +181,8 @@ export class SoftMonograms {
     const stacked = this.open.size > 1, port = stacked ? this.outline.list : outcome?.topics;
     if (!tile || !port?.clientHeight) return;
     if (this.revealTile) {
-      this.showTile(tile);
+      // Closing the title line grows the strip. Keep keyboard focus in sight.
+      this.showTile(this.outline.doc.activeElement === this.plus ? this.plus : tile);
       this.revealTile = false;
     }
     if (!this.restoreTree) return;
@@ -200,10 +224,8 @@ export class SoftMonograms {
       this.revealTile = this.restoreTree = true;
     }
     this.open = next;
-    // Let the ordinary empty state take the whole width. The group keeps
-    // its anchor, per-tree scrolls and selection until New has rows again.
-    this.strip.hidden = !next.size;
-    this.outline.host.toggleAttribute('data-single', next.size > 0);
+    // Keep New outcome available even when a filter hides every initial.
+    this.outline.host.toggleAttribute('data-single', true);
     this.outline.list.toggleAttribute('data-stacked', next.size > 1);
   }
   rememberSelection() {
@@ -446,26 +468,7 @@ export class SoftMonograms {
       if (this.holdButton === button) this.cancelHold();
       this.tiles.delete(id);
     }
-    // The last control is a shortcut to the outline's own title field.
-    // It has no outcome ID, selection state or place in the saved order.
-    if (this.outline.forYou) {
-      if (!this.plus) {
-        const plus = this.plus = doc.createElement('button');
-        plus.type = 'button';
-        plus.className = 'ol-tile ol-plus';
-        plus.setAttribute('aria-label', 'New outcome');
-        const face = doc.createElement('span');
-        face.textContent = '+';
-        plus.append(face);
-        plus.onclick = () => {
-          const { newOutcome, outcomeNameLine } = this.outline;
-          if (!outcomeNameLine.root.isConnected) newOutcome.click();
-          else outcomeNameLine.focus();
-          outcomeNameLine.input.scrollIntoView({ block: 'center' });
-        };
-      }
-      buttons.push(this.plus);
-    }
+    buttons.push(this.plus);
     arrange(this.strip, buttons, doc.activeElement);
   }
   counts(item, fresh, waiting) {

@@ -87,9 +87,15 @@ It previews the newest wait and opens the sheet across all outcomes, with
 the current topic first. Close, Escape and Back return to the same rail
 position. The header chip still opens the current topic alone.
 
+With initials showing, **+** (New outcome) follows the last initial on
+desktop and phone. The Outcomes heading still names the tree for screen
+readers. The heading and its pencil stay out of sight. Press **+** or
+use Return on it to focus the title field above the strip. Escape on an
+empty title or another press on **+** closes it and returns focus to **+**.
+
 The phone drawer scrolls as one list with either setting. Initials stay
 beside the trees, above the account, guide and Settings tiles. Only a strip too tall to fit scrolls on its
-own. The last **+** opens the same New outcome field as the pencil.
+own.
 
 On desktop, selected trees share one scroll in outcome order. The strip
 scrolls separately. Each tree keeps its own place when shown alone until reload.
@@ -157,7 +163,7 @@ vanishes under the hand.
   new topic there: a press opens the New topic title line under the row,
   folded or open, and Return starts the topic and opens it (docs/openings.md,
   "Client behavior"). The press opens and folds nothing, and the page stays.
-  The pencil beside the Outcomes heading is New outcome: a press opens its
+  Without initials, the pencil beside Outcomes opens the New outcome
   title line under the heading. On a laptop a pencil shows while the pointer
   is on its row (or the heading) or the keys are on that row or on the pencil,
   and while its title line is open. On a phone, creation controls show at the
@@ -284,8 +290,8 @@ rail.
   Return on a balloon opens the outcome's Conversation or
   its older page. Right on a folded outcome opens its topics, and Right from
   the open outcome name reaches the balloon. Return on its pencil opens
-  the New topic line. Up from the first outcome lands on
-  the Outcomes heading's pencil, where Return opens the New outcome line.
+  the New topic line. Up from the first outcome lands on **+** with
+  initials or the heading pencil without them. Return opens New outcome.
   ⌘Return starts a new message in the row's topic or the outcome's
   Conversation. A click or a tap on a row leaves the keys on it, wearing their
   ring (item 462). Settings → Keyboard shortcuts lists them in plain words.
