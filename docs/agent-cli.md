@@ -395,7 +395,12 @@ a page that immediately appears in `aim-next wiki contents WIKI`. The original
 `aim-next page new TOPIC --name NAME --kind KIND` still creates a topic-only
 page and warns if the topic has a Wiki. Use `aim-next page show PAGE` to read
 its sections, values, dates and first readable source. Use `--history` to
-include earlier values or `--cursor` to continue. `page rename PAGE --name NAME`,
+include earlier values. Each read shows up to 20 facts by default. Change
+that with `--limit N`. When more facts remain, the last line shows how many
+you received and the total matching count. Append the printed `--cursor`
+argument to the same command to continue. JSON includes `total_count`
+on every read and a null `next_cursor` on the last one.
+`page rename PAGE --name NAME`,
 `page retire PAGE`, and `page done PAGE [--clear]` change the page.
 
 `page duplicates WORKSPACE NAME` checks matching page names and current facts
