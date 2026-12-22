@@ -867,8 +867,9 @@ class MessageEdit:
             raise Refusal("EMPTY_MESSAGE", EMPTY)
         # Two scheduled runs can have identical wall times. The new counted
         # receipt and its choices still need their own revision fence.
-        if body == now_words and not added_images and completion_question is None:
-            raise Refusal("INVALID_ARGUMENT", UNCHANGED)
+        if body == now_words:
+            if not added_images and completion_question is None:
+                raise Refusal("INVALID_ARGUMENT", UNCHANGED)
         asked = self._asked_by_edit(db, actor, message, now_words, body, args["asks"]) if "asks" in args else []
         if added_images:
             self._append_message_images(db, message, attachments, added_images)
