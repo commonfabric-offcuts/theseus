@@ -18,6 +18,15 @@ export function addressingChoice(choice) {
   return { whisper: false, intent: choice };
 }
 
+// The first attachment counts as writing. A Send waiting for that attachment
+// must expect the same names and intent as the edit that attaches it.
+export function offeredAddressing(draft, offered, addressing) {
+  return {
+    addressees: [...offered, ...draft.addressees.filter(name => !offered.includes(name))],
+    ...(addressing && draft.intent == null && draft.whisper == null ? addressingChoice(addressing.intent) : {}),
+  };
+}
+
 // Whether there is anything to send: words (a quote is words in the field) or
 // an image. With nothing written Send is dimmed, 👍 stands beside it, and the
 // quiet line shows no Draft. Who the reply goes to, how it asks and where it
@@ -190,11 +199,9 @@ export class Editor {
       else if (Object.hasOwn(patch, field)) this.draft[field] = copy(patch[field]);
     }
     if (offered.length && holdsWriting(this.draft)) {
-      this.draft.addressees = [...offered, ...this.draft.addressees.filter(name => !offered.includes(name))];
-      if (addressing && this.draft.intent == null && this.draft.whisper == null) {
-        Object.assign(this.draft, addressingChoice(addressing.intent));
-        addressing.applied = true;
-      }
+      const choice = offeredAddressing(this.draft, offered, addressing);
+      Object.assign(this.draft, choice);
+      if (Object.hasOwn(choice, 'intent')) addressing.applied = true;
     }
     if (addressing?.applied && this.draft.addressees.every(name => addressing.names.includes(name)) &&
         !holdsWriting({ ...this.draft, addressees: [] })) {

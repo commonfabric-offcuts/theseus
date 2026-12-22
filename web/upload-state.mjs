@@ -24,6 +24,15 @@ export function copyNeedsImageReview(row, editor) {
 export function currentImages(editor) {
   return (Array.isArray(editor.uploadState?.entries) ? editor.uploadState.entries : []).filter(e => e?.owner?.kind === 'cycle' && e.owner.id === editor.clientCycleId && e.selected);
 }
+// A later selection can finish first. Insert ahead of it, keeping existing
+// references in their original order.
+export function insertAttachment(refs, id, selectedIds) {
+  const later = selectedIds.slice(selectedIds.indexOf(id) + 1);
+  const next = refs.findIndex(ref => later.includes(ref.id));
+  const result = [...refs];
+  result.splice(next < 0 ? result.length : next, 0, { id });
+  return result;
+}
 export function readableUploads(snapshot) {
   try {
   const s = snapshot?.uploadState;
@@ -46,8 +55,15 @@ export function readableUploads(snapshot) {
         ['captured', 'prepared', 'begin-unknown', 'begun', 'publish-unknown', 'ready', 'refused', 'authority-blocked'].includes(a.phase)));
   } catch { return false; }
 }
+// Refused clipboard data has no bytes or journal row. Its warning belongs
+// only to the writing that was active when the paste was attempted.
+export function rejectedPaste(editor) {
+  const failed = editor?.rejectedPaste;
+  return failed && failed.cycle === editor.clientCycleId ? failed : null;
+}
 export function imageBarrier(editor) {
   if (editor.context.kind === 'note') return null;
+  if (rejectedPaste(editor)) return 'Remove the failed paste before sending.';
   if (editor.openingRecovery === 'checking') return 'Checking for interrupted sends and files.';
   if (editor.openingRecovery === 'retry') return 'Could not check for interrupted sends or files. Retry before sending.';
   if (editor.imageStorageError) return 'The image change is not saved on this device. Retry before sending.';
