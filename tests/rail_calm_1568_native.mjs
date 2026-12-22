@@ -192,9 +192,16 @@ try {
         localStorage.setItem('theseus-one-outcome', single ? 'on' : '');
         localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), '{"w1":true}');
       }, { instance, actor, look, single });
+      // The URL can change before the new page has finished closing the drawer.
+      const openOutline = async () => {
+        await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
+        if (phone) {
+          await page.locator('#rail-open').tap();
+          await page.locator('#rail.open').waitFor();
+        }
+      };
       await page.goto(origin + '/?topic=t1');
-      await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
-      if (phone) await page.locator('#rail-open').tap();
+      await openOutline();
       const outcome = page.locator('#outline .ol-outcome[data-workspace-id="w1"]');
       const topic = outcome.locator('a[data-topic-id="mixed"]');
       await topic.waitFor();
@@ -303,17 +310,17 @@ try {
           await page.waitForURL(url => url.searchParams.get('topic') === 'mixed');
           await page.locator('#messages').waitFor();
           data.destination = new URL(page.url()).search;
+          await openOutline();
         }
         // Keep the selected child separate from the Tell so opening the
         // child does not clear the folder's only count.
         const checkCurrent = async (id, name, current) => {
-          if (phone && !await page.locator('#rail.open').count()) await page.locator('#rail-open').tap();
           if (id === 'map') await folderRow.click();
           const title = outcome.locator(`a[data-topic-id="${id}"] .topic-rail-title`);
           if (phone) await title.tap();
           else await title.click();
           await page.waitForURL(url => url.searchParams.get('topic') === id);
-          if (phone) await page.locator('#rail-open').tap();
+          await openOutline();
           await folderRow.waitFor();
           if (await folderRow.getAttribute('aria-expanded') === 'true') await folderRow.click();
           await current.locator('.rail-need').waitFor();

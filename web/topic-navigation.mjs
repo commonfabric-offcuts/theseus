@@ -1184,7 +1184,8 @@ export const UNREAD_TIP = 'Show the oldest unread message';
 // the row's ordinary destination and chooses unread by pressing its count.
 export const landsOnUnread = (target, event = null) => Boolean(
   target?.closest?.('.rail-pip[data-lands]') || target?.closest?.('.unread-count[data-lands]') ||
-  event?.detail === 0 && (target?.querySelector?.('.rail-pip[data-lands]') || target?.querySelector?.('.unread-count[data-lands]')));
+  event?.detail === 0 && target?.querySelector?.('.rail-pip[data-lands]') ||
+  event?.detail === 0 && target?.querySelector?.('.unread-count[data-lands]'));
 export const landsOnWaiting = target => Boolean(target?.closest?.('.rail-need[data-lands]') || target?.closest?.('.topic-state[data-lands]'));
 export const hasReaderWait = (item, reader) => waitTotal(item?.wait_counts) > 0 || waitsOn(item).includes(reader);
 // Only the left outline uses the three states. Keep the unread destination
