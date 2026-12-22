@@ -148,13 +148,13 @@ try {
   ] });
   const names = { yesterday: 'Trip notes', bulletin: 'Latest news', ask: 'Launch date',
     read: 'Which campsite?', mixed: 'Travel arrangements', nine: 'Group tickets', ten: 'Packing list',
-    filed: 'Field notes', garden: 'Harvest', park: 'Gate hours' };
+    filed: 'Field notes', map: 'Trail map', garden: 'Harvest', park: 'Gate hours' };
   for (const receipt of await control({ method: 'navigation_topics', topics: Object.entries(names)
     .map(([id, title]) => ({ id, title, workspace_id: ['garden', 'park'].includes(id) ? id : 'w1' })) })) {
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
   }
   const { folder } = await commit({ method: 'folder', kind: 'folder.create', target: { workspace_id: 'w1' },
-    args: { name: 'Field trips', topic_ids: ['filed'] } });
+    args: { name: 'Field trips', topic_ids: ['filed', 'map'] } });
   async function post(id, intent, read = false) {
     const ask_wait = { root_id: null, cover_revision: 0, questions: [
       { actor_id: actor, text: 'Which day?', options: ['Monday', 'Tuesday'], default: 'Monday', reason: null },
@@ -252,23 +252,85 @@ try {
       }
       await folderRow.click();
       await child.waitFor({ state: 'hidden' });
-      if (!before && single && phone && look === 'paper') {
-        // Update the open page twice via real Core commits. Reading clears
-        // the named Tell but leaves the older, unanswered Ask on this row.
-        data.transitions = [];
-        for (let attempt = 0; attempt < 2; ++attempt) {
-          await post('mixed', undefined, true);
-          await topic.locator('.rail-pip:not([data-lands])').waitFor();
-          data.transitions.push(await topic.locator('.rail-need').textContent());
-          await post('mixed', 'tell');
-          await topic.locator('.rail-pip[data-lands]').waitFor();
-          data.transitions.push(await topic.locator('.rail-need').textContent());
+      if (!before) {
+        // An unread named Tell needs attention but no answer. Waiting and
+        // an explicit dim must both quiet the folded folder that contains it.
+        const folderTitle = folderRow.locator('.ol-folder-title');
+        const quiet = async () => {
+          await page.mouse.move(width - 1, 1);
+          const state = await folderRow.evaluate(button => {
+            const style = selector => getComputedStyle(button.querySelector(selector));
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--dim-ink)';
+            button.append(probe);
+            const dim = getComputedStyle(probe).color;
+            probe.remove();
+            return [style('.ol-folder-title').color === dim, style('.rail-pip').visibility,
+              style('.rail-need').visibility];
+          });
+          assert.deepEqual(state, [true, 'hidden', 'hidden'], 'dimmed folder');
+          return state;
+        };
+        if (!phone) {
+          const toggle = () => folderTitle.click({ modifiers: ['Alt'] });
+          await toggle();
+          await outcome.locator('.ol-folder-name[data-dimmed=true]').waitFor();
+          data.dimmed = await quiet();
+          await toggle();
+          await outcome.locator('.ol-folder-name[data-dimmed=false]').waitFor();
         }
-        assert.deepEqual(data.transitions, ['1', '2', '1', '2']);
-        await topic.locator('.rail-need').tap();
-        await page.waitForURL(url => url.searchParams.get('topic') === 'mixed');
-        await page.locator('#messages').waitFor();
-        data.destination = new URL(page.url()).search;
+        const waiting = page.locator('#outline-only-waiting');
+        await waiting.click();
+        await page.locator('#outline[data-only=waiting]').waitFor();
+        data.waiting = await quiet();
+        await waiting.click();
+        await folderRow.locator('.rail-need').waitFor();
+
+        if (single && phone && look === 'paper') {
+          // Update the open page twice via real Core commits. Reading clears
+          // the named Tell but leaves the older, unanswered Ask on this row.
+          data.transitions = [];
+          for (let attempt = 0; attempt < 2; ++attempt) {
+            await post('mixed', undefined, true);
+            await topic.locator('.rail-pip:not([data-lands])').waitFor();
+            data.transitions.push(await topic.locator('.rail-need').textContent());
+            await post('mixed', 'tell');
+            await topic.locator('.rail-pip[data-lands]').waitFor();
+            data.transitions.push(await topic.locator('.rail-need').textContent());
+          }
+          assert.deepEqual(data.transitions, ['1', '2', '1', '2']);
+          await topic.locator('.rail-need').tap();
+          await page.waitForURL(url => url.searchParams.get('topic') === 'mixed');
+          await page.locator('#messages').waitFor();
+          data.destination = new URL(page.url()).search;
+        }
+        // Keep the selected child separate from the Tell so opening the
+        // child does not clear the folder's only count.
+        const checkCurrent = async (id, name, current) => {
+          if (phone && !await page.locator('#rail.open').count()) await page.locator('#rail-open').tap();
+          if (id === 'map') await folderRow.click();
+          const title = outcome.locator(`a[data-topic-id="${id}"] .topic-rail-title`);
+          if (phone) await title.tap();
+          else await title.click();
+          await page.waitForURL(url => url.searchParams.get('topic') === id);
+          if (phone) await page.locator('#rail-open').tap();
+          await folderRow.waitFor();
+          if (await folderRow.getAttribute('aria-expanded') === 'true') await folderRow.click();
+          await current.locator('.rail-need').waitFor();
+          await page.mouse.move(width - 1, 1);
+          await page.evaluate(() => document.fonts.ready);
+          const active = await page.evaluate(measure);
+          const row = active.rows[name];
+          assert.equal(await current.evaluate(el => getComputedStyle(el).backgroundColor), active.gold);
+          assert.deepEqual(row.count, ['1', 22, 22, active.rows.ask.count[3], active.black,
+            active.gold, 'tabular-nums'], name + ' inverted count');
+          assert.deepEqual(row.pip, data.rows[name].pip);
+          assert.equal(await current.locator('.rail-need').evaluate(el => getComputedStyle(el).opacity), '1');
+          await page.screenshot({ path: join(output, label + '-current-' + name + '.png'), animations: 'disabled' });
+          return row.count;
+        };
+        data.currentTopic = await checkCurrent('read', 'read', outcome.locator('a[data-topic-id=read][aria-current=page]'));
+        data.currentFolder = await checkCurrent('map', 'folder', outcome.locator('.ol-folder-name[data-current-topic]'));
       }
       console.log(label, 'pass');
     } catch (error) {

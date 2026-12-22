@@ -2,7 +2,7 @@ import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OutlineRail, Opened } from '../web/outline-rail.mjs';
-import { TopicPages, TopicRail, paintUnread } from '../web/topic-navigation.mjs';
+import { TopicPages, TopicRail, landsOnUnread, paintUnread } from '../web/topic-navigation.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 // Real outcome creation, paint, disclosure and Topic rows. Only the DOM,
@@ -206,7 +206,7 @@ test('1164 disclosure preserves focused outcome name navigation and its pencil',
   assert.deepEqual(f.navigated, []);
 });
 
-test('1164 outcome standing and aggregate questions survive light removal', async t => {
+test('1164 outcome standing waiting light and aggregate questions survive badge removal', async t => {
   const f = fixture(t, { phone: true, expanded: false, items: [
     { id: 'w1', title: 'Waiting outcome', unread: 8, addressed: 3, build: { unread: 4 },
       light: { light: 'waiting', short: { kind: 'asks', count: 2 } }, cover_waiting: 1 },
@@ -230,6 +230,8 @@ test('1568 the outline repaints the same row for a needs-only change and preserv
   assert.equal(link.querySelector('.topic-state'), null);
   assert.equal(link.querySelector('.unread-count'), null);
   assert.equal(link.querySelector('.rail-pip').dataset.lands, 'unread');
+  assert.equal(landsOnUnread(link, { detail: 0 }), true, 'Return recognizes the painted unread pip');
+  assert.equal(landsOnUnread(link, { detail: 1 }), false, 'a pointer must hit the mark');
   assert.equal(rail.row({ ...row, needs_you: 2 }) === link, true);
   assert.equal(link.querySelector('.rail-need').textContent, '2', 'a read Ask and a new Tell both count');
   const moves = [];
@@ -240,6 +242,7 @@ test('1568 the outline repaints the same row for a needs-only change and preserv
   assert.deepEqual(moves, ['unread', 'waiting']);
   const read = { ...row, addressed: 0, unread: 0 };
   rail.row({ ...read, needs_you: 1 });
+  assert.equal(landsOnUnread(link, { detail: 0 }), false, 'a read Ask has no unread destination');
   assert.equal(link.querySelector('.rail-pip').dataset.lands, undefined, 'a read Ask stays bright without being new');
   assert.equal(link.querySelector('.rail-need').textContent, '1');
   rail.row({ ...read, needs_you: 0 });

@@ -160,6 +160,8 @@
 #outline .ol-folder:has(>.ol-folder-name[data-current-topic]:not([aria-selected=true])){
   --folder-create-fill:var(--highlight)
 }
+#outline :is(.ol-topics,.ol-adopted) a.nav-item[aria-current=page]:not(.topic-group *,[aria-selected=true],[data-folder-alias])>.rail-need,
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true]) .rail-need,
 #outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]) .ol-conversation-waiting{
   background:var(--highlight-ink);color:var(--highlight)
 }

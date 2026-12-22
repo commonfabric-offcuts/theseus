@@ -127,7 +127,10 @@ The left rail uses three states for topics, folded folders and outcomes.
   requests for you, counting an unread Ask once. Reading clears a Tell.
   An Ask stays until answered, withdrawn or settled. Older pages without
   this field use their waiting count. The two header chips still count
-  new messages and waits separately.
+  new messages and waits separately. On a highlighted topic or a folded
+  folder containing the current topic, the count reverses its colors and
+  the pip keeps its ink. Dimmed folders hide both marks. Waiting also dims
+  folded folders with unread messages but no open waits.
 
 Pressing a topic opens its oldest unread message when there is one. Press
 the gold count to reach a waiting question, or the oldest unread message
