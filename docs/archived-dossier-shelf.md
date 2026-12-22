@@ -28,6 +28,13 @@ first, the Dock waits up to one second for a matching receipt. A different
 version or a refusal triggers a fresh read. Undo restores the
 old rank until the next read, keeping any newer count and leaving New cleared.
 
+Both `dossier_archive` and `dossier_archive_by_tag` accept an optional
+`fold`. Use `"done"` for dossiers with an `aside_done` mark and `"archived"`
+for those without one. Omit the argument for the combined list. Other
+values, including null, are invalid. The filter applies before the page
+budget. Reuse the same fold and tag with the returned cursor. The cursor
+and `remaining` refer only to that selection.
+
 Read Archive candidates through the existing reader-act index. In topics and Conversations,
 dossiers with one of the reader's stars are kept in the Dock, leaving
 the Archived page and its remaining count. The dossier menu’s Mark done

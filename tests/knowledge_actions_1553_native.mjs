@@ -9,8 +9,10 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [output, engine = 'chromium', pick = 'all'] = process.argv.slice(2);
 const before = process.argv.includes('--before');
+const beforeDiscuss = process.argv.includes('--before-discuss');
+const center = process.argv.includes('--center');
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['knowledge-shelf.mjs', 'aim.css', 'stack-look.css', 'inline-composer.mjs', 'uploads.mjs']);
+const build = pencilBuild([...(before ? [] : ['knowledge-draft.mjs', 'editor.mjs']), 'knowledge-shelf.mjs', 'aim.css', 'stack-look.css', 'inline-composer.mjs', 'uploads.mjs']);
 await mkdir(output, { recursive: true });
 const browser = await browserType.launch({ executablePath: engine === 'chromium' ? process.env.AIM_CHROME : process.env.AIM_WEBKIT });
 const url = 'https://example.invalid/pier#@fixture-other-person';
@@ -24,7 +26,10 @@ async function setup(control) {
   const { origin, token, instance_id } = await control({ method: 'ready' });
   const api = new Api(token, (path, init) => fetch(new URL(path, origin),
     { ...init, headers: { ...init.headers, Origin: origin } }));
-  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+  const { authority: { authority_id, authority_epoch }, steady_dossier_order: order } = await api.bootstrap();
+  if (!before && order.enabled !== center)
+    committed(await api.command({ v: 1, instance_id, operation_id: crypto.randomUUID(), kind: 'dossier_order.set',
+      target: {}, args: { enabled: center }, expected: { authority: { authority_id, authority_epoch }, order_revision: order.revision } }));
   await control({ method: 'item_757', action: 'knowledge_resource_pages', topic: 't1', count: 1 });
   committed(await api.command({ v: 1, instance_id, operation_id: crypto.randomUUID(), kind: 'workspace.link_set',
     target: { workspace_id: 'w1' }, args: { url, title: 'Pier guide', removed: false },
@@ -70,7 +75,8 @@ async function check(page, phone, setup, frame, result) {
   await page.goto(feed);
   await ready();
   result.assets = await verifyPencilBuild(page, build);
-  for (const kind of ['link', 'file', 'picture', 'page']) {
+  if (!before) assert.equal(await page.locator('#messages[data-single-dossier-view]').count(), Number(center));
+  for (const kind of beforeDiscuss || center ? [] : ['link', 'file', 'picture', 'page']) {
     phase = 'preview ' + kind;
     const tile = await tileFor(kind);
     // Exercise the real click sequence. Stop only the external URL and download.
@@ -135,19 +141,21 @@ async function check(page, phone, setup, frame, result) {
     assert.deepEqual(result.errors, []);
     return;
   }
-  async function discuss(kind, words, capture) {
+  async function discuss(kind, words, capture, panel = phone) {
     const tile = await tileFor(kind), name = await tile.getAttribute('aria-label');
     const balloon = tile.locator('..').locator('.topic-pin-discuss');
-    const label = 'Discuss ' + name + ' in the Feed';
+    const label = 'Discuss ' + name + (beforeDiscuss ? ' in the Feed' : '');
     assert.equal(await balloon.getAttribute('aria-label'), label);
-    if (phone) {
-      assert.equal(await balloon.isVisible(), false);
+    assert.equal(await balloon.getAttribute('title'), beforeDiscuss ? label : 'Discuss');
+    if (panel) {
+      if (phone) assert.equal(await balloon.isVisible(), false);
       if (await tile.getAttribute('aria-expanded') !== 'true') await press(tile);
       const head = page.locator('.knowledge-panels .topic-pin-head:visible').filter({ hasText: name }).first();
       const button = head.getByRole('button', { name: label, exact: true });
       await button.waitFor();
       await head.evaluate(el => el.scrollIntoView({ block: 'center' }));
-      assert.deepEqual(await button.evaluate(el => [el.offsetWidth, el.offsetHeight, el.nextElementSibling.className]),
+      assert.equal(await button.getAttribute('title'), beforeDiscuss ? label : 'Discuss');
+      if (phone) assert.deepEqual(await button.evaluate(el => [el.offsetWidth, el.offsetHeight, el.nextElementSibling.className]),
         [44, 44, 'topic-pin-launch']);
       if (capture) await frame(kind + '-preview');
       await press(button);
@@ -162,7 +170,9 @@ async function check(page, phone, setup, frame, result) {
     await sheet.waitFor();
     await chip.first().waitFor();
     await send.waitFor();
-    assert.equal(await grid.isVisible(), false);
+    assert.equal(await grid.isVisible(), !beforeDiscuss);
+    assert.equal(await tile.isVisible(), !beforeDiscuss);
+    assert.equal(await page.locator('body[data-topic-knowledge]').count(), beforeDiscuss ? 0 : 1);
     assert.equal(await field.inputValue(), words);
     assert.ok(await field.evaluate(el => el === document.activeElement));
     assert.equal(await chip.count(), 1);
@@ -171,8 +181,19 @@ async function check(page, phone, setup, frame, result) {
     else assert.equal(await chip.locator('.image-open').getAttribute('title'), name + (kind === 'link' ? ' · Link' : ' · Page'));
     if (capture) await frame(kind + '-chip');
   }
+  if (beforeDiscuss) {
+    await discuss('page', '', true);
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'detached' });
+    assert.equal(await grid.isVisible(), false);
+    result.earlyFeed = true;
+    await frame('early-feed');
+    return;
+  }
+
+  const command = url => url.pathname === '/api/command';
   const saved = (words, refs) => page.waitForResponse(response => {
-    if (!response.url().endsWith('/api/command')) return false;
+    if (!command(new URL(response.url()))) return false;
     const c = response.request().postDataJSON();
     return c.kind === 'draft.save' && c.args.body === words && JSON.stringify(c.args.attachments) === JSON.stringify(refs);
   }).then(async response => committed(await response.json()));
@@ -194,7 +215,7 @@ async function check(page, phone, setup, frame, result) {
     await send.waitFor();
     assert.equal(await field.inputValue(), words);
     if (kind === 'picture') await chip.locator('img.image-thumb').waitFor();
-    if (await sheet.getByText('Check recovery', { exact: true }).isVisible()) result.recoveryOnReload.push(kind);
+    if (await sheet.locator('#inline-review-versions').isVisible()) result.recoveryOnReload.push(kind);
     await frame(kind + '-reload');
     await Promise.all([saved(words, []), press(chip.locator('button[data-method=remove]'))]);
     await chip.waitFor({ state: 'detached' });
@@ -202,10 +223,69 @@ async function check(page, phone, setup, frame, result) {
     await page.keyboard.press('Escape');
     await sheet.waitFor({ state: 'detached' });
     phase = 'send ' + kind;
-    await discuss(kind, words, false);
-    await press(send);
+    await discuss(kind, words, false, true);
+    if (kind === 'page' || kind === 'file') await press(page.locator('#new-message-close'));
+    else await page.keyboard.press('Escape');
     await sheet.waitFor({ state: 'detached' });
-    await page.locator('#messages').getByText(words, { exact: false }).first().waitFor();
+    assert.ok(await grid.isVisible());
+    await discuss(kind, words, false);
+    phase = 'failed ' + kind;
+    const refuse = ['page', 'file'].includes(kind) ? 'submission.prepare' : 'message.send';
+    let rejected = false;
+    const failOnce = async route => {
+      const call = route.request().postDataJSON();
+      if (call.kind !== refuse || rejected) return route.continue();
+      rejected = true;
+      if (refuse === 'message.send') {
+        // Let Core settle this missing send before the delayed POST arrives.
+        // A synthetic rejection here would leave the real reservation open.
+        committed(await api.command({ ...call, operation_id: crypto.randomUUID(), kind: 'submission.resolve',
+          args: { submission_id: call.args.submission_id, send_operation_id: call.operation_id } }));
+        return route.continue();
+      }
+      return route.fulfill({ json: { instance_id: call.instance_id, operation_id: call.operation_id,
+        kind: call.kind, status: 'rejected', recorded: true, error: { code: 'FIXTURE_REFUSAL', message: 'Try sending again.' } } });
+    };
+    await page.route(command, failOnce);
+    const failure = page.waitForResponse(r => command(new URL(r.url())) && r.request().postDataJSON().kind === refuse);
+    await press(send);
+    assert.equal((await (await failure).json()).status, 'rejected');
+    await page.unroute(command, failOnce);
+    await chip.first().waitFor();
+    await send.waitFor();
+    assert.ok(await grid.isVisible());
+    assert.ok(await sheet.isVisible());
+    assert.equal(await field.inputValue(), words);
+    assert.equal(await chip.count(), 1);
+    await frame(kind + '-refused');
+    phase = 'retry ' + kind;
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    const isSend = request => command(new URL(request.url())) && request.postDataJSON().kind === 'message.send';
+    const delaySend = async route => {
+      if (isSend(route.request())) await held;
+      return route.continue();
+    };
+    await page.route(command, delaySend);
+    const retry = async () => {
+      try {
+        await Promise.all([page.waitForRequest(isSend), press(send)]);
+        assert.ok(await grid.isVisible());
+        assert.ok(await sheet.isVisible());
+      } finally { release(); }
+    };
+    const [receipt] = await Promise.all([page.waitForResponse(r => isSend(r.request())), retry()]);
+    const { message_id: id } = committed(await receipt.json());
+    await page.unroute(command, delaySend);
+    await sheet.waitFor({ state: 'detached' });
+    const lit = page.locator('#messages .message-card.waiting-landing[data-id="' + id + '"]');
+    await lit.waitFor();
+    assert.equal(await grid.isVisible(), false);
+    const rect = await lit.boundingBox();
+    assert.ok(rect.y >= 0 && rect.y < page.viewportSize().height, JSON.stringify(rect));
+    await frame(kind + '-landing');
+    const card = page.locator('#messages .message-card[data-id="' + id + '"]');
+    await card.getByText(words, { exact: false }).first().waitFor();
     // A pending card can be visible before the transaction commits.
     let sent;
     for (let n = 0; n < 30; n++) {
@@ -217,9 +297,10 @@ async function check(page, phone, setup, frame, result) {
     assert.equal(sent.length, 1, body);
     assert.deepEqual(sent[0].attachments.map(ref => ({ id: ref.id })), refs);
     assert.deepEqual(sent[0].addressees, []);
-    const post = { kind, body, refs, addressees: sent[0].addressees };
+    assert.equal(sent[0].id, id);
+    const post = { kind, id, rect, refuse, body, refs, addressees: sent[0].addressees };
     if (!ids[kind]) {
-      const named = page.locator('#messages').getByRole('link', { name: label, exact: true }).first();
+      const named = card.getByRole('link', { name: label, exact: true }).first();
       await named.waitFor();
       post.link = await named.evaluate(a => ({ label: a.textContent, target: a.href }));
       assert.deepEqual(post.link, { label, target });
@@ -231,7 +312,7 @@ async function check(page, phone, setup, frame, result) {
     phase = 'confirm ' + kind;
     await navigate(() => page.goto(feed));
     await ready();
-    await page.locator('#messages').getByText(words, { exact: false }).first().waitFor({ state: 'attached' });
+    if (!center) await page.locator('#messages').getByText(words, { exact: false }).first().waitFor({ state: 'attached' });
   }
   assert.equal(result.uploads, 0);
   assert.deepEqual(result.errors, []);
@@ -247,12 +328,12 @@ try {
       hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
     page.setDefaultTimeout(10000);
     const frame = name => page.screenshot({ path: join(output, key + '-' + name + '.png'), animations: 'disabled' });
-    const result = { key, gestures: {}, errors: [], resizeNotices: [], cancelledOnNavigation: [], recoveryOnReload: [], uploads: 0, posts: [] };
+    const result = { key, center, browser: browser.version(), phone, look, gestures: {}, errors: [], resizeNotices: [], cancelledOnNavigation: [], recoveryOnReload: [], uploads: 0, posts: [] };
     page.on('request', req => { if (req.url().includes('/api/media/upload')) result.uploads++; });
     try {
       await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
       await check(page, phone, await setup(control), frame, result);
-      console.log(key, before ? 'Control, no balloon or launch' : 'Passed', result.posts.length);
+      console.log(key, before ? 'Control, no balloon or launch' : beforeDiscuss ? 'Reproduced early Feed' : 'Passed', result.posts.length);
     } catch (error) {
       result.failure = String(error);
       await frame('failure');
