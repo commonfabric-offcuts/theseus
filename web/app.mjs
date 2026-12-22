@@ -7362,6 +7362,24 @@ function openMessageMore(item, more, anchor = more, at = null) {
   const keep = menu?.keepChoice?.(item);
   if (keep) choices.push({ key: 'keep-dossier', label: keep.putAway ? 'Put away · stays in Dossiers' : 'Close · stays in Dossiers',
     glyph: 'close', keys: '⌘→', act: () => menu?.keepChoice?.(item)?.act() });
+  // A floating card keeps its keyboard action even after the feed unloads its dossier.
+  const floating = anchor?.closest('.message-window');
+  const target = current => {
+    if (!current || topicUnavailable || current.topic_id !== topic?.id || holdCardReplyRestores) return null;
+    if (floating ? !messageWindows?.eligible(current) : !menu?.keepChoice?.(current)) return null;
+    const stack = stackFeed?.stackFor(current.id);
+    const position = stack ? positionOf(stack) : floating && current.stack_position;
+    if (!position?.root_id || position.trashed || (position.below && position.aside_done)) return null;
+    if (current.stack_position && current.stack_position.root_id !== position.root_id) return null;
+    return { stack, root: position.root_id };
+  };
+  const offered = target(item);
+  if (offered) choices.push(markDoneMenuItem(() => {
+    const current = target(feedMessages().get(item.id));
+    if (current?.root !== offered.root) return;
+    if (floating) return messageWindows.markDossierDone(item.id, anchor);
+    return stackFeed.markDone(current.stack, { focusId: item.id });
+  }));
   if (copy) choices.push(copy);
   return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), card: true, label: 'This message', sheet: true, fit: true });
 }
@@ -7987,6 +8005,17 @@ function messageContextMenu(event) {
     return;
   }
   if (event.target.closest('a, input, textarea, select, [contenteditable]') || window.getSelection()?.isCollapsed === false) return;
+  const at = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null;
+  const windowHeader = event.target.closest('.message-window-header');
+  if (windowHeader) {
+    const panel = windowHeader.closest('.message-window');
+    if (!panel || panel.hasAttribute('data-cross-topic-window')) return;
+    const { windowDossier, windowCover, windowMessage } = panel.dataset;
+    const item = feedMessages().get(windowDossier ?? windowCover ?? windowMessage);
+    if (!item || !messageWindows?.eligible(item)) return;
+    event.preventDefault();
+    return openWindowMenu(item, windowHeader.querySelector('.message-window-more') ?? windowHeader, at);
+  }
   // A message on its own or in a reply stack (reply-stacks.mjs).
   const section = event.target.closest('.reply-stack');
   const cover = event.target.closest('.dossier-cover');
@@ -7996,12 +8025,12 @@ function messageContextMenu(event) {
     : header ? section.querySelector(':scope > [data-id]')
     : menu?.entryOf(event.target) ?? entryOf($('messages'), event.target);
   const entry = found?.dataset.windowReference ? messageEntries.get(found.dataset.id) : found;
-  const item = entry && views?.messages.get(entry.dataset.id);
+  const messages = event.target.closest('.message-window') ? feedMessages() : views?.messages;
+  const item = entry && messages?.get(entry.dataset.id);
   if (!item) return;
   if (header && item.stack_position?.root_id && item.stack_position.root_id !== item.id) return;
   event.preventDefault();
   const card = cardIn(entry), shown = !card.hidden, anchor = cover ?? (shown ? card : entry.querySelector('.fold-line') ?? entry);
-  const at = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null;
   if (header) return openTopicDossierMenu(item, anchor, [], at);
   if (floatingCover) return openWindowMenu(item, anchor, at);
   return openMessageMore(item, menu?.moreFor(entry) ?? null, anchor, at);
@@ -12222,8 +12251,7 @@ async function initialize() {
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
       dossierWindowChanged: root => { if (current()) openDossiers?.syncDossierRow(root); },
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
-      markDossierDone: (id, target) => current() && stackFeed?.markDone(stackFeed.stackFor(id),
-        { focus: false, focusId: id, focusNode: target }),
+      markDossierDone: (id, target) => current() && stackFeed?.markPanelDone(feedMessages().get(id), target),
       coverUpdate: (cover, existing, windowStatus) =>
         refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowStatus }, existing),
       paintAuthor: (card, item) => {
@@ -12807,6 +12835,7 @@ async function initialize() {
       !registry.disposed && topic?.id === readerTopic && listAccessEpoch === pinEpoch;
     topicPins = new TopicPins({ host: $('topic-pins'), topicId: readerTopic, workspaceId: topic.workspace_id, bootstrap, current, run,
       canUpdate: kind => !outcomeReached && (kind !== 'cover' || !topic?.archived),
+      markDone: (item, anchor, title) => current() && stackFeed?.markPanelDone(item, anchor, title),
       read: (name, args, options) => api.view(name, args, options),
       send: (target, args) => {
         const { authority_id, authority_epoch } = registry.runtime.current;
