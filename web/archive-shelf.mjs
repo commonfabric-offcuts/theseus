@@ -126,8 +126,9 @@ export class ArchiveShelf {
   // drawn (the rail moved beside the page or away), outside any redraw of the feed.
   constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null, readTrashCounts = null,
     readTags = null, tagArchived = null, tagSwitches = null, tagFailed = () => {}, nameOf = id => id, filingItem = null,
-    allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null, markDone = null, replyItem = null }) {
+    allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null, focusOpenHeading = null, markDone = null, replyItem = null }) {
     this.moveToTrash = moveToTrash;
+    this.focusOpenHeading = focusOpenHeading;
     this.markDone = markDone;
     this.replyItem = replyItem;
     this.tagArchived = tagArchived;
@@ -244,7 +245,20 @@ export class ArchiveShelf {
     this.paint(this.given.filter(each => dossierOf(each.stack) !== id), this.suppress, true);
     this.refresh();
   }
-  trashChanged({ message_id, trashed }) {
+  trashChanged({ message_id, trashed, changed }, projected = false) {
+    if (changed && this.trash) {
+      const total = Math.max(0, (this.counts?.trashed ?? 0) + (trashed ? 1 : -1));
+      const closing = !total && !this.trash.root.hidden;
+      if (closing) this.trash.fold.close();
+      this.counts = { ...this.counts, trashed: total };
+      this.update(false);
+      if (closing) {
+        const target = this.folds.find(fold => !fold.toggle.hidden)?.toggle;
+        if (!this.root.hidden && target) target.focus({ preventScroll: true });
+        else this.focusOpenHeading?.();
+      }
+    }
+    if (projected) return;
     if (trashed) for (const fold of this.folds) {
       if (fold.projected.delete(message_id)) fold.remaining = null;
     }
@@ -278,14 +292,16 @@ export class ArchiveShelf {
   // everywhere else the feed keeps Archived (N), as before the shelf.
   inPanel() { return Boolean(this.read && this.doc.documentElement?.hasAttribute?.('data-things-open')); }
   update(notify, beside = this.beside()) {
-    const hasRows = !this.unavailable && Boolean(this.list.length || this.totals?.archived || this.folds.some(f => f.cursor || f.error));
+    const hasRows = !this.unavailable && (this.split && this.totals ? this.totals.archived > 0 :
+      Boolean(this.list.length || this.totals?.archived || this.folds.some(f => f.cursor || f.error)));
     const drawn = hasRows && beside, was = this.drawn;
     const panel = this.inPanel();
     const visible = !this.unavailable && (beside || panel);
     // Filtering by tag hides Trash without changing its stored preference.
     this.drawn = drawn;
-    const showEmpty = this.pickedTag ? !this.split : (this.split || this.archiveReady) && this.trash;
-    this.root.hidden = !(visible && (hasRows || showEmpty));
+    const showEmpty = this.pickedTag && !this.split;
+    const showTrash = Boolean(this.trash && !this.pickedTag && this.counts?.trashed > 0);
+    this.root.hidden = !(visible && (hasRows || showEmpty || showTrash));
     if (this.root.hidden) {
       this.view.close();
       this.root.style.removeProperty('min-height');
@@ -294,7 +310,7 @@ export class ArchiveShelf {
       this.tagPanel.hidden = !(visible && this.tags.hasRows);
       this.tags.show(visible);
     }
-    this.trash?.show(!this.root.hidden && !this.pickedTag);
+    this.trash?.show(visible && showTrash, this.counts?.trashed);
     if (drawn) this.doc.body.dataset.archiveShelf = 'on'; else delete this.doc.body.dataset.archiveShelf;
     if (notify && drawn !== was) this.changed(drawn);
     if (this.read && !this.unavailable && (beside || panel)) {
@@ -331,7 +347,12 @@ export class ArchiveShelf {
     }
   }
   setDossierCounts(counts, paint = true) {
-    if (!counts || this.counts?.archived === counts.archived && this.counts?.done === counts.done) return;
+    // Arranging the feed replays the same snapshot. Keep receipt feedback
+    // until a fresh counts read confirms or corrects it.
+    if (!counts || counts === this.reportedCounts) return;
+    this.reportedCounts = counts;
+    if (this.counts?.archived === counts.archived && this.counts?.done === counts.done &&
+        this.counts?.trashed === counts.trashed) return;
     const previous = this.counts;
     this.counts = counts;
     if ((previous?.done === undefined) !== (counts.done === undefined)) {
@@ -567,7 +588,8 @@ export class ArchiveShelf {
     }
     if (lostFocus && (!this.doc.activeElement || this.doc.activeElement === this.doc.body)) {
       const fallback = this.pickedTag ? this.tagPanel?.querySelector('.tag-switch[aria-pressed=true]') ??
-        this.root.parentElement?.querySelector('.rail-tag-clear') : this.folds.find(f => !f.toggle.hidden)?.toggle ?? this.trash?.summary;
+        this.root.parentElement?.querySelector('.rail-tag-clear') : this.folds.find(f => !f.toggle.hidden)?.toggle ??
+        (this.trash?.visible ? this.trash.summary : null);
       (this.folds.find(f => !f.panel.hidden && f.list.length)?.row.querySelector('.shelf-dossier') ?? fallback)?.focus({ preventScroll: true });
     }
     this.showView();

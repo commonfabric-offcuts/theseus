@@ -12,7 +12,7 @@ const tags = { items: [tag], next_cursor: null, next_count: 0, total: 1 };
 const entry = (fold, i) => ({ message_id: fold + i, seq: i + 1, order_key: i + 1, aside_revision: 1,
   aside_done: fold === 'done', name: 'Record ' + i, latest: i + 1, count: 1, unread: 1 });
 const page = (items, next_cursor = null, remaining = 0) => ({ items, next_cursor, remaining });
-function fixture({ counts = { archived: 25, done: 1 }, picked = null, store = new Map(), read, tagged = counts, readTags = () => tags, learnCount, readCounts = async () => tagged } = {}) {
+function fixture({ counts = { archived: 25, done: 1, trashed: 1 }, picked = null, store = new Map(), read, tagged = counts, readTags = () => tags, learnCount, readCounts = async () => tagged } = {}) {
   const { list } = renderer799(), doc = list.ownerDocument, requests = [];
   doc.body = doc.createElement('body');
   doc.body.root = true;
@@ -51,13 +51,16 @@ test('1570 Done is optional during rollout and otherwise bounded by the mixed to
   const counts = { open: 0, archived: 25 }, answer = { topic_id: 'survey', counts };
   assert.equal(validate(answer, 'survey'), counts);
   for (counts.done of [0, 1, 25]) assert.equal(validate(answer, 'survey'), counts);
+  for (counts.trashed of [0, 1, 26]) assert.equal(validate(answer, 'survey'), counts);
+  for (counts.trashed of [-1, 0.1, null, '1', Infinity, NaN]) assert.throws(() => validate(answer, 'survey'), /counts/);
+  delete counts.trashed;
   for (counts.done of [-1, 26, 0.1, null, '1', Infinity, NaN]) assert.throws(() => validate(answer, 'survey'), /counts/);
 });
 
 for (const done of [1, 24]) for (const picked of [null, tag]) {
   test('1570 only the requested fold is read with ' + done + ' done ' + (picked ? 'under a tag' : 'in the topic'), async () => {
     const sizes = { done, archived: 25 - done };
-    const { shelf, requests } = fixture({ counts: { done, archived: 25 }, picked,
+    const { shelf, requests } = fixture({ counts: { done, archived: 25, trashed: 1 }, picked,
       read: ({ fold }) => page(Array.from({ length: sizes[fold] }, (_, i) => entry(fold, i))) });
     await settle();
     assert.equal(requests.length, 0);
@@ -288,3 +291,58 @@ test('1570 a late failure cannot offer retry for another tag or change its count
   assert.equal(shelf.done.count.textContent, '2');
   assert.equal(shelf.tags.more.hidden, true);
 });
+
+test('1636 the empty shelf disappears and a receipt survives arranging the same snapshot', async () => {
+  const counts = { archived: 0, done: 0, trashed: 0 };
+  const { shelf, requests, keys, choose } = fixture({ counts });
+  assert.equal(shelf.root.hidden, true);
+  shelf.paint([{ stack: { id: 'stale', dossier: 'stale', head: { id: 'stale', seq: 1, body: 'Previous replica' }, replies: [] } }]);
+  assert.equal(shelf.root.hidden, true);
+  shelf.paint([]);
+  assert.equal(shelf.trash.summary.hidden, true);
+  assert.ok(!keys().includes('trash'));
+  const result = { message_id: 'one', trashed: true, changed: true };
+  shelf.trashChanged(result, true);
+  shelf.setDossierCounts(counts, false);
+  shelf.paint([]);
+  assert.equal(counts.trashed, 0);
+  assert.equal(shelf.root.hidden, false);
+  assert.equal(shelf.trash.count.textContent, '1');
+  assert.ok(keys().includes('trash'));
+  shelf.trashChanged({ ...result, changed: false });
+  assert.equal(shelf.trash.count.textContent, '1');
+  shelf.setDossierCounts({ ...counts, trashed: 35 });
+  assert.equal(shelf.trash.count.textContent, '35');
+  choose(tag);
+  await settle();
+  assert.equal(shelf.trash.summary.hidden, true);
+  choose(null);
+  assert.equal(shelf.trash.count.textContent, '35');
+  assert.equal(requests.length, 0);
+  shelf.setDossierCounts({ ...counts });
+  assert.equal(shelf.root.hidden, true);
+});
+
+for (const [done, archived, target] of [[1, 2, 'done'], [0, 1, 'archived'], [0, 0, 'heading']]) {
+  test('1636 last restore focuses ' + target + ' and Undo leaves Trash folded', async () => {
+    const { doc, shelf, requests } = fixture({ counts: { done, archived, trashed: 1 }, read: () => page([]) });
+    const heading = doc.createElement('button');
+    doc.body.append(heading);
+    shelf.focusOpenHeading = () => heading.focus();
+    await shelf.trash.summary.onclick();
+    shelf.trash.summary.focus();
+    assert.equal(shelf.trash.root.hidden, false);
+    assert.equal(shelf.trash.count.textContent, '1');
+    const result = { message_id: 'one', trashed: false, changed: true };
+    shelf.trashChanged(result);
+    assert.equal(shelf.root.hidden, !archived);
+    assert.equal(shelf.trash.summary.hidden, true);
+    assert.equal(shelf.trash.root.hidden, true);
+    assert.equal(doc.activeElement, target === 'heading' ? heading : shelf[target].toggle);
+    shelf.trashChanged({ ...result, trashed: true });
+    assert.equal(shelf.trash.summary.hidden, false);
+    assert.equal(shelf.trash.summary.getAttribute('aria-expanded'), 'false');
+    assert.equal(shelf.trash.count.textContent, '1');
+    assert.equal(requests.length, 1);
+  });
+}

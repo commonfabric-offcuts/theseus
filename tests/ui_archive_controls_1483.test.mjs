@@ -13,6 +13,7 @@ function shelfFor(store = new Map(), readTrash = async () => ({ items: [], next_
   } };
   const shelf = new ArchiveShelf({ doc, readTrash });
   doc.body.append(shelf.root);
+  shelf.setDossierCounts({ trashed: 1 });
   const paint = n => {
     shelf.paint(Array.from({ length: n }, (_, i) => ({ stack: {
       id: 'd' + i, dossier: 'd' + i, head: { id: 'd' + i, seq: i + 1, body: 'Record ' + i }, replies: [],
@@ -23,13 +24,13 @@ function shelfFor(store = new Map(), readTrash = async () => ({ items: [], next_
   return { doc, shelf, paint };
 }
 
-test('1483 both controls survive an empty shelf and only opening Trash reads it', async () => {
+test('1483 only opening the populated Trash reads its rows', async () => {
   let reads = 0;
   const { shelf } = shelfFor(new Map(), async () => { reads++; return { items: [], next_cursor: null }; });
   assert.equal(shelf.root.hidden, false);
   assert.deepEqual(shelf.head.children.map(el => el.getAttribute('aria-label')), ['Done', 'Archived', 'Trash', 'Archived view']);
   assert.equal(shelf.archived.count.textContent, '');
-  assert.equal(shelf.trash.count.textContent, '');
+  assert.equal(shelf.trash.count.textContent, '1');
   assert.equal(shelf.view.trigger.hidden, true);
   assert.equal(shelf.archived.toggle.getAttribute('aria-expanded'), 'false');
   shelf.archived.toggle.onclick();
@@ -37,14 +38,14 @@ test('1483 both controls survive an empty shelf and only opening Trash reads it'
   assert.equal(reads, 0);
   await shelf.trash.summary.onclick();
   assert.equal(reads, 1);
-  assert.equal(shelf.trash.count.textContent, '');
+  assert.equal(shelf.trash.count.textContent, '1');
   assert.equal(shelf.trash.root.hidden, false);
   shelf.archived.toggle.onclick();
   assert.equal(shelf.archived.panel.hidden, true);
   assert.equal(shelf.trash.root.hidden, false);
   shelf.trash.summary.onclick();
   assert.equal(shelf.root.hidden, false);
-  assert.equal(shelf.trash.count.textContent, '');
+  assert.equal(shelf.trash.count.textContent, '1');
 });
 
 test('1483 the stored choices survive hiding the rail, tag filters and a fresh page', async () => {

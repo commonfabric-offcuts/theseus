@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import sqlite3
+
+from aim_next.dossier_feed import addressed_open_roots, page_roots, public_open_roots
 from reader_fixture import ReaderCase
 from tests.historical_fixture import post_fields
 
@@ -22,6 +25,39 @@ class TrashCase(ReaderCase):
         result = self.store.view(actor, "stack_positions", {"topic_id": "t1", "message_ids": [message]})
         self.assertNotIn("error", result, result)
         return result["items"][0]["stack_position"]
+
+    def test_front_page_counts_follow_personal_trash_restore_and_undo(self):
+        root = self.committed(self.command("message.post", {"body": "Count the root once", "addressees": ["agent-a"]},
+                                           target={"topic_id": "t1"}))["message_id"]
+        self.post("A reply", reply_to=root)
+        self.committed(self.command("stack.tag", {"name": "Project", "applied": True},
+                                    {"message_id": root}, {"tag_revision": 0}))
+        for revision, trashed in enumerate((False, True, False, True)):
+            if revision:
+                self.committed(self.trash(root, trashed, revision - 1))
+            for actor in ("owner", "agent-a"):
+                expected = int(trashed and actor == "owner")
+                self.assertEqual(len(self.page(actor)["items"]), expected)
+                # The count and list reads reuse the front page populated by the feed.
+                for view in ("topic_dossiers", "topic_dossier_counts", "topic_open_dossiers"):
+                    counts = self.store.view(actor, view, {"topic_id": "t1"})["counts"]
+                    self.assertEqual(counts["trashed"], expected, (actor, view, revision))
+                    self.assertEqual((counts["archived"], counts["done"]), (0, 0))
+            tagged = self.store.view("owner", "topic_open_dossiers_by_tag", {"topic_id": "t1", "name": "Project"})
+            self.assertEqual(tagged["counts"], {"open": int(not trashed), "done": 0, "archived": 0})
+            with sqlite3.connect(str(self.path)) as db:
+                db.row_factory = sqlite3.Row
+                topic = {"id": "t1"}
+                trace = []
+                db.set_trace_callback(trace.append)
+                selected, counts, _ = page_roots(db, "owner", topic, limit=1)
+                db.set_trace_callback(None)
+                self.assertEqual(len(trace), 1, trace)
+                self.assertEqual(counts["trashed"], int(trashed))
+                self.assertEqual(root in [row["id"] for row in selected], not trashed)
+                for rows in (public_open_roots(db, "owner", topic, "owner"),
+                             addressed_open_roots(db, "owner", topic, "agent-a")):
+                    self.assertEqual(root in [row["id"] for row in rows], not trashed)
 
     def test_trash_reads_the_observed_dossier_and_shows_newer_replies_as_new(self):
         root = self.post("Unread dossier")
@@ -68,6 +104,7 @@ class TrashCase(ReaderCase):
         removed = trashed("Erase the unsent title.")
         act = self.committed(self.command("message.retract", target={"message_id": retracted}))["removal"]
         self.committed(self.command("message.unsend", target={"message_id": removed}))
+        self.assertEqual(self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]["trashed"], 1)
         row, = self.page()["items"]
         self.assertEqual((row["message_id"], row["excerpt"], row["removal"]), (retracted, "Keep the retracted title.", act))
 
@@ -167,6 +204,7 @@ class TrashCase(ReaderCase):
         self.committed(self.command("stack.join", {"into": parent}, target={"message_id": joined},
                                     expected={"join_revision": 0}))
         first = self.page(limit=1)
+        self.assertEqual(self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]["trashed"], 1)
         self.assertEqual(first["items"], [])
         self.assertIsNotNone(first["next_cursor"])
         self.assertEqual([row["message_id"] for row in self.page(limit=1, cursor=first["next_cursor"])["items"]], [other])

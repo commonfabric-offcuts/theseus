@@ -117,7 +117,7 @@ class KeptStarredDossiersCase(StackCase):
         self.assertFalse(any(row.get("kept") for row in other["items"]))
         self.archive(root, "agent-a")
         self.assertEqual(self.ids(self.read("dossier_archive", "agent-a"), field="message_id"), [root])
-        self.assertEqual(self.read("topic_open_dossiers")["counts"], expected)
+        self.assertEqual(self.read("topic_open_dossiers")["counts"], dict(expected, trashed=0))
 
     def test_quiet_work_preserves_the_archive_and_only_relevant_replies_return_it(self):
         for starred in (False, True):
@@ -226,7 +226,7 @@ class KeptStarredDossiersCase(StackCase):
 
         self.assertNotIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
         rail = self.read("topic_open_dossiers")
-        self.assertEqual(rail["counts"], {"open": 1, "archived": 0, "done": 0, "open_dossiers": 2})
+        self.assertEqual(rail["counts"], {"open": 1, "archived": 0, "done": 0, "trashed": 0, "open_dossiers": 2})
         row = next(row for row in rail["items"] if row["root_id"] == root)
         self.assertTrue(row.get("kept"))
         self.assertFalse(row["starred"])
