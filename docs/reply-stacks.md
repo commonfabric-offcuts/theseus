@@ -1219,7 +1219,9 @@ While the page reads a long end card, its excerpt fades at the cut. After
 two seconds it says “Loading the rest…”. A busy or offline read retries in
 the background after 2, 8 and 30 seconds, only while the same revision is
 visible. Reconnecting resets that sequence. Lighting or focusing the waiting
-card can read it in the foreground. After the last miss, “Couldn't load the
+card can read it in the foreground. If a background read is still running,
+a hover or focus asks for one foreground read if it misses. The loading
+line stays in place through that attempt. After the last miss, “Couldn't load the
 rest · Retry” offers a foreground read. A refusal such as lost permission
 gets no automatic retry.
 

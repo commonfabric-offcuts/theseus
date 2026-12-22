@@ -1,5 +1,5 @@
 // A real dossier, with only the latest source request interrupted.
-// Usage: node tests/dossier_end_1608_native.mjs OUTPUT chromium|webkit [control]
+// Usage: node tests/dossier_end_1608_native.mjs OUTPUT chromium|webkit [control|overlap]
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -8,7 +8,7 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine, side] = process.argv.slice(2);
-const control = side === 'control';
+const control = side === 'control', overlap = side === 'overlap';
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['app.mjs', 'message-menu.mjs', 'card-scroll.mjs', 'aim.css']);
 await mkdir(out, { recursive: true });
@@ -34,7 +34,7 @@ try {
     const body = Array.from({ length: 14 }, (_, i) =>
       'Survey ' + (i + 1) + '. We followed the trail east from the lighthouse. The water was calm and clear enough to see the rocky shelf below the pier.').join('\n\n');
     const last = await send('last', body, root);
-    const mode = colorScheme === 'dark' ? 'button' : phone ? 'focus' : 'hover';
+    const mode = !overlap && colorScheme === 'dark' ? 'button' : phone ? 'focus' : 'hover';
     const row = { id, mode, lanes: [], faults: [] };
     results.push(row);
     const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: phone, isMobile: phone,
@@ -42,7 +42,8 @@ try {
     page.setDefaultTimeout(9000);
     page.on('pageerror', e => row.faults.push(e.message));
     const shot = name => page.screenshot({ path: join(out, id + '-' + name + '.png') });
-    let deliver;
+    let deliver, releaseRetry;
+    const retryHeld = new Promise(resolve => { releaseRetry = resolve; });
     const foreground = new Promise(resolve => { deliver = resolve; });
     try {
       await page.clock.install();
@@ -52,6 +53,7 @@ try {
         if (!source(req)) return route.continue();
         const lane = req.headers()['x-aim-read-class'];
         row.lanes.push(lane);
+        if (overlap && row.lanes.length === 4) await retryHeld;
         if (lane === 'background') return route.fulfill({ status: 503, json: {
           error: { code: 'SERVER_BUSY', message: 'The fixture read lane is busy.' },
         } });
@@ -90,10 +92,10 @@ try {
       }
       assert.equal(await cue.isVisible(), false);
       assert.equal(await show.isVisible(), false);
-      for (const ms of mode === 'button' ? [2000, 8000, 30000] : [2000]) {
-        const refused = miss();
+      for (const ms of mode === 'button' || overlap ? [2000, 8000, 30000] : [2000]) {
+        const step = overlap && ms === 30000 ? page.waitForRequest(source) : miss();
         await page.clock.fastForward(ms + 150);
-        await refused; await settle();
+        await step; await settle();
         if (ms === 2000) {
           const loading = card.getByText('Loading the rest…', { exact: true });
           await loading.waitFor();
@@ -120,6 +122,25 @@ try {
       // Native focus may scroll the card into view. Isolate the effect of
       // replacing the excerpt by holding the response until focus settles.
       await settle();
+      if (overlap) {
+        // The third retry is still in flight at focus or hover. Only that
+        // gesture may request one foreground read, without flashing Retry.
+        assert.deepEqual(row.lanes, Array(4).fill('background'));
+        await card.evaluate(node => {
+          window.sawFailure = false;
+          new MutationObserver(changes => {
+            if (node.dataset.endRead === 'failed' || changes.some(change => change.oldValue === 'failed')) window.sawFailure = true;
+          }).observe(node, { attributeFilter: ['data-end-read'], attributeOldValue: true });
+        });
+        const requested = page.waitForRequest(r => source(r) && r.headers()['x-aim-read-class'] === 'foreground');
+        releaseRetry();
+        await requested; await settle();
+        assert.equal(await card.getAttribute('data-end-read'), 'loading');
+        assert.equal(await retry.count(), 0);
+        assert.equal(await show.isVisible(), false);
+        assert.equal(await page.evaluate(() => window.sawFailure), false);
+        await shot('overlap');
+      }
       row.before = await top();
       deliver();
       await preview.getByText('Survey 14.', { exact: false }).waitFor();
@@ -132,14 +153,14 @@ try {
       assert.equal(await card.getAttribute('data-whole'), 'shown');
       await page.clock.fastForward(42000);
       await settle();
-      assert.deepEqual(row.lanes, [...Array(mode === 'button' ? 4 : 2).fill('background'), 'foreground']);
+      assert.deepEqual(row.lanes, [...Array(mode === 'button' || overlap ? 4 : 2).fill('background'), 'foreground']);
       assert.deepEqual(row.faults, []);
       console.log(id, mode, row.lanes, row.before, row.after);
     } catch (error) {
       await shot('error').catch(() => {});
       console.error(id, row.lanes, row.faults);
       throw error;
-    } finally { deliver(); await page.close(); }
+    } finally { releaseRetry(); deliver(); await page.close(); }
   }
 } finally {
   await browser.close();

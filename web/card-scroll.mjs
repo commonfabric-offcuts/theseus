@@ -219,7 +219,12 @@ export class CardScroll {
     const Observer = view?.IntersectionObserver;
     if (!Observer) { queueMicrotask(() => this.readDossierEnd(card)); return; }
     this.endObserver ??= new Observer(entries => {
-      for (const entry of entries) if (entry.isIntersecting) this.readDossierEnd(entry.target);
+      for (const entry of entries) {
+        const end = this.ends.get(entry.target);
+        if (!end) continue;
+        end.visible = entry.isIntersecting;
+        if (end.visible) this.readDossierEnd(entry.target);
+      }
     });
     this.endObserver.unobserve(card);
     this.endObserver.observe(card);
@@ -366,7 +371,13 @@ export class CardScroll {
       current = () => valid() && this.ends.get(card) === endpoint;
     }
     const pending = this.loading.get(card);
-    if (pending) return pending;
+    if (pending) {
+      // A focus and its hover can both arrive during the same background
+      // retry. Remember one request for this read, never a passive repaint.
+      if (endpoint && (options?.intent || options?.readClass === 'foreground')) endpoint.requested = true;
+      return pending;
+    }
+    if (endpoint) endpoint.requested = false;
     const epoch = this.epochs.get(item.id);
     const reading = this.expandCard(card, item, current, options);
     this.loading.set(card, reading);
@@ -402,13 +413,16 @@ export class CardScroll {
     try {
       try { body = await this.whole(item.id, readClass); }
       catch (error) {
-        // A busy read-ahead lane must not strand the card the person is
-        // reading. Only its current focus may borrow one foreground attempt;
-        // leaving, hiding or editing it ends that claim before another read.
-        const active = card.ownerDocument?.activeElement;
-        if (automatic || readClass === 'foreground' || !isBusy(error) || !card.isConnected || !current() || this.epochs.get(item.id) !== epoch ||
-            !shown()?.getBoundingClientRect().height || card.dataset.full === 'shown' ||
-            active !== card && !card.contains(active)) throw error;
+        if (readClass === 'foreground' || !card.isConnected || !current() || this.epochs.get(item.id) !== epoch ||
+            !shown()?.getBoundingClientRect().height || card.dataset.full === 'shown') throw error;
+        if (automatic) {
+          // An already focused card alone never promotes an automatic read.
+          // Fulfil a new request before displaying a failure or arming a timer.
+          if (!readingEnd?.requested || readingEnd.visible === false || !transientRead(error)) throw error;
+        } else {
+          const active = card.ownerDocument?.activeElement;
+          if (!isBusy(error) || active !== card && !card.contains(active)) throw error;
+        }
         body = await this.whole(item.id, 'foreground');
       }
     } catch (error) {

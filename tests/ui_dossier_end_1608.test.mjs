@@ -228,3 +228,41 @@ test('1608 cancelling the read itself clears the hint and permits a later read w
   assert.deepEqual(f.reads, [['background', 0], ['background', 41000]]);
   assert.equal(f.card.dataset.whole, 'shown');
 });
+
+for (const outcome of ['success', 'busy', 'hidden', 'demoted', 'refused', 'already loaded']) {
+  test(`1608 explicit intent during the last background retry is consumed once (${outcome})`, async t => {
+    let finishRetry, finishForeground;
+    const f = fixture(t, n => {
+      if (n === 4) return new Promise((resolve, reject) => {
+        finishRetry = () => {
+          if (outcome === 'already loaded') resolve(source);
+          else if (outcome === 'refused') reject(new AttemptError('Denied', 403, { error: { code: 'FORBIDDEN' } }));
+          else reject(busy());
+        };
+      });
+      if (n === 5) return new Promise((resolve, reject) => {
+        finishForeground = () => outcome === 'busy' ? reject(busy()) : resolve(source);
+      });
+      throw busy();
+    });
+    for (const ms of [0, 2000, 8000, 30000]) await f.tick(ms);
+    assert.equal(f.reads.length, 4);
+    const first = f.light(), second = f.light();
+    f.draw();
+    if (outcome === 'hidden') f.visible(false);
+    if (outcome === 'demoted') f.scroll.dossierEnds(new Map());
+    finishRetry(); await settle();
+    if (outcome === 'success' || outcome === 'busy') {
+      assert.deepEqual(f.reads[4], ['foreground', 40000]);
+      assert.match(f.card.text, /Loading the rest…/);
+      assert.doesNotMatch(f.card.text, /Couldn't load|Retry/);
+      assert.equal(f.full(), false);
+      finishForeground();
+    }
+    await Promise.all([first, second]);
+    await f.tick(42000);
+    assert.equal(f.reads.length, outcome === 'success' || outcome === 'busy' ? 5 : 4);
+    if (outcome === 'busy') assert.match(f.card.text, /Couldn't load the rest · Retry/);
+    if (outcome === 'success' || outcome === 'already loaded') assert.equal(f.card.dataset.whole, 'shown');
+  });
+}

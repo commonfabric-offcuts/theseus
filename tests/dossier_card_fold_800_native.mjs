@@ -6,7 +6,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, select = ''] = process.argv.slice(2);
+// Isolate a first tap without prior focus, for example with OUTPUT webkit-390-light --unlit-middle.
+const [output, select = '', mode] = process.argv.slice(2);
+const unlitMiddle = mode === '--unlit-middle';
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const observations = [];
 await mkdir(output, { recursive: true });
@@ -48,7 +50,7 @@ try {
             new Promise(resolve => releases.set(message, resolve))]));
           await page.route('**/api/view', async route => {
             const request = route.request(), view = request.postDataJSON();
-            if (view?.name === 'source' && request.headers()['x-aim-read-class'] === 'background') {
+            if (!unlitMiddle && view?.name === 'source' && request.headers()['x-aim-read-class'] === 'background') {
               const message = view.args.source_ref.id;
               await pendingReads.get(message);
               if (pendingReads.has(message)) return route.abort();
@@ -70,6 +72,26 @@ try {
               height: node.clientHeight, overflow: node.scrollHeight - node.clientHeight, endpoint: node.dataset.dossierEnd ?? null };
           });
           const showAll = message => card(message).getByRole('button', { name: 'Show all', exact: true });
+          const expandMiddle = async () => {
+            await (phone ? showAll(middle).tap() : showAll(middle).click());
+            await words(middle).getByText('Middle paragraph 74 for the workshop.', { exact: true }).waitFor();
+            const { overflow } = await geometry(middle);
+            assert.ok(overflow <= 1, `${id}: Show all left ${overflow} px clipped`);
+          };
+          if (unlitMiddle) {
+            // Run independently of the retry and fold cases, including on releases
+            // that predate the retry UI. Wait only for the two ends to settle.
+            for (const message of [first, last]) {
+              await header(message).scrollIntoViewIfNeeded();
+              await card(message).and(page.locator('[data-whole="shown"]')).waitFor();
+            }
+            assert.equal((await geometry(middle)).endpoint, null);
+            assert.equal(await card(middle).evaluate(node => node.classList.contains('lit') || node.hasAttribute('data-whole')), false);
+            await expandMiddle();
+            observations.push({ id, unlitMiddle: true });
+            console.log(id, 'unlit middle passed');
+            continue;
+          }
           const retryEnd = async (message, fromMenu) => {
             const sourceOfEnd = request => request.url().endsWith('/api/view') &&
               request.postDataJSON()?.args?.source_ref?.id === message;
@@ -138,9 +160,7 @@ try {
             await card(middle).focus();
             await words(middle).getByText('Middle paragraph 74 for the workshop.', { exact: true }).waitFor();
           }
-          await (phone ? showAll(middle).tap() : showAll(middle).click());
-          await words(middle).getByText('Middle paragraph 74 for the workshop.', { exact: true }).waitFor();
-          assert.ok((await geometry(middle)).overflow <= 1, id);
+          await expandMiddle();
 
           const byline = header(middle), cue = card(middle).locator(':scope > .message-header-fold-glyph');
           await byline.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
