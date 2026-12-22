@@ -361,3 +361,49 @@ test('1636 a saved open Trash fold reads just once on the first move', async () 
   assert.equal(shelf.trash.count.textContent, '2');
   assert.deepEqual(requests.map(r => r.view), ['dossier_trash', 'dossier_trash']);
 });
+
+for (const n of [1, 2]) for (const first of ['receipt', 'counts']) {
+  test(`1636 restoring one of ${n} with ${first} first applies once and preserves focus through Undo`, async () => {
+    const counts = { archived: 0, done: 0, trashed: n, commit_seq: 10 };
+    const store = new Map();
+    const { doc, shelf } = fixture({ counts, store, read: () => page([]) });
+    const heading = doc.createElement('button');
+    doc.body.append(heading);
+    let handoffs = 0;
+    shelf.focusOpenHeading = () => { handoffs++; heading.focus(); };
+    await shelf.trash.summary.onclick();
+    shelf.trash.summary.focus();
+    const move = (trashed, commit) => {
+      const receipt = () => shelf.trashChanged({ message_id: 'one', changed: true, trashed, trash_commit_seq: commit });
+      const refresh = () => shelf.setDossierCounts({ ...counts, trashed: trashed ? n : n - 1, commit_seq: commit });
+      const expected = trashed ? n : n - 1;
+      for (const deliver of first === 'receipt' ? [receipt, refresh] : [refresh, receipt]) {
+        deliver();
+        assert.equal(shelf.counts.trashed, expected);
+        assert.equal(shelf.trash.summary.hidden, !expected);
+        assert.equal(shelf.trash.root.hidden, n === 1);
+        assert.equal(store.get('theseus-shelf-trash'), n === 1 ? 'closed' : 'open');
+        assert.equal(handoffs, n === 1 ? 1 : 0);
+        if (n === 1) assert.equal(doc.activeElement, heading);
+      }
+    };
+    move(false, 11);
+    await settle();
+    move(true, 12);
+  });
+}
+
+test('1636 a delayed count confirms only the moves in that snapshot', () => {
+  const counts = { archived: 0, done: 0, trashed: 0, commit_seq: 1 };
+  const { shelf } = fixture({ counts });
+  const trash = { message_id: 'one', changed: true, trashed: true, trash_commit_seq: 3 };
+  shelf.trashChanged(trash);
+  shelf.trashChanged({ ...trash, message_id: 'two', trash_commit_seq: 5 });
+  shelf.setDossierCounts({ ...counts, commit_seq: 2 });
+  assert.equal(shelf.counts.trashed, 2);
+  shelf.setDossierCounts({ ...counts, trashed: 1, commit_seq: 4 });
+  assert.equal(shelf.counts.trashed, 2);
+  shelf.setDossierCounts({ ...counts, trashed: 2, commit_seq: 6 });
+  shelf.trashChanged(trash);
+  assert.equal(shelf.counts.trashed, 2);
+});

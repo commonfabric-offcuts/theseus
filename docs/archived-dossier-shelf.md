@@ -101,5 +101,9 @@ superseded and unsent acts do not prevent proving emptiness.
 The unfiltered front page counts the reader’s trashed roots in the same
 query as Done and Archived. Opening Trash reads its first page on demand.
 Filtering by tag hides Trash. A committed move updates its count immediately.
+A changed `stack.trash` receipt includes `trash_commit_seq`, the commit of
+the original move, also on replay. The shelf adds only moves newer than
+the front page’s `commit_seq`. A refresh can therefore arrive before or
+after the receipt without counting a move twice.
 Restoring the last dossier closes Trash and moves focus to Done, Archived
 or the Dossiers heading, in that order. Undo brings back the folded button.

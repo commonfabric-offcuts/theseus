@@ -34,7 +34,9 @@ class TrashCase(ReaderCase):
                                     {"message_id": root}, {"tag_revision": 0}))
         for revision, trashed in enumerate((False, True, False, True)):
             if revision:
-                self.committed(self.trash(root, trashed, revision - 1))
+                result = self.committed(self.trash(root, trashed, revision - 1))
+                page = self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})
+                self.assertEqual(result["trash_commit_seq"], page["commit_seq"])
             for actor in ("owner", "agent-a"):
                 expected = int(trashed and actor == "owner")
                 self.assertEqual(len(self.page(actor)["items"]), expected)

@@ -8814,7 +8814,7 @@ function validDossierCounts(answer, topicId) {
   return counts;
 }
 function paintDossierCounts(answer, paging, updateAnswers = true, repaintWaits = false) {
-  const counts = validDossierCounts(answer, paging.topicId);
+  const counts = { ...validDossierCounts(answer, paging.topicId), commit_seq: answer.commit_seq };
   if (answer.commit_seq < paging.countAt) return;
   paging.countAt = answer.commit_seq;
   paging.counts = counts;

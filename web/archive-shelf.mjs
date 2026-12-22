@@ -167,6 +167,7 @@ export class ArchiveShelf {
       this.tagPanel.append(tagHead, this.tags.root);
     }
     if (readTrash) {
+      this.trashDeltas = new Map();
       this.trash = new ArchiveTrash({ doc, read: readTrash, readCounts: readTrashCounts, afterRead, act: trashAction });
       head.append(this.trash.summary);
       this.root.append(this.trash.root);
@@ -245,19 +246,14 @@ export class ArchiveShelf {
     this.paint(this.given.filter(each => dossierOf(each.stack) !== id), this.suppress, true);
     this.refresh();
   }
-  trashChanged({ message_id, trashed, changed }, projected = false) {
+  trashChanged({ message_id, trashed, changed, trash_commit_seq: commit }, projected = false) {
     const wasOpen = this.trash && !this.trash.root.hidden;
-    if (changed && this.trash) {
-      const total = Math.max(0, (this.counts?.trashed ?? 0) + (trashed ? 1 : -1));
-      const closing = !total && wasOpen;
-      if (closing) this.trash.fold.close();
-      this.counts = { ...this.counts, trashed: total };
+    // Counts can arrive before the corresponding receipt, including on a retry.
+    if (changed && this.trash && !(commit <= this.reportedCounts?.commit_seq || this.trashDeltas.has(commit))) {
+      const delta = trashed ? 1 : -1;
+      if (Number.isSafeInteger(commit)) this.trashDeltas.set(commit, delta);
+      this.counts = { ...this.counts, trashed: Math.max(0, (this.counts?.trashed ?? 0) + delta) };
       this.update(false);
-      if (closing) {
-        const target = this.folds.find(fold => !fold.toggle.hidden)?.toggle;
-        if (!this.root.hidden && target) target.focus({ preventScroll: true });
-        else this.focusOpenHeading?.();
-      }
     }
     // A saved open preference already started the first read in show().
     if (wasOpen) this.trash.reload();
@@ -303,6 +299,10 @@ export class ArchiveShelf {
     this.drawn = drawn;
     const showEmpty = this.pickedTag && !this.split;
     const showTrash = Boolean(this.trash && !this.pickedTag && this.counts?.trashed > 0);
+    // Whichever arrives first, hand off once as the open fold actually empties.
+    const closing = visible && !this.pickedTag && this.counts?.trashed === 0 && this.trash && !this.trash.root.hidden;
+    const handoff = closing && (this.doc.activeElement === this.doc.body || this.root.contains(this.doc.activeElement));
+    if (closing) this.trash.fold.close();
     this.root.hidden = !(visible && (hasRows || showEmpty || showTrash));
     if (this.root.hidden) {
       this.view.close();
@@ -313,6 +313,11 @@ export class ArchiveShelf {
       this.tags.show(visible);
     }
     this.trash?.show(visible && showTrash, this.counts?.trashed);
+    if (handoff) {
+      const target = this.folds.find(fold => !fold.toggle.hidden)?.toggle;
+      if (!this.root.hidden && target) target.focus({ preventScroll: true });
+      else this.focusOpenHeading?.();
+    }
     if (drawn) this.doc.body.dataset.archiveShelf = 'on'; else delete this.doc.body.dataset.archiveShelf;
     if (notify && drawn !== was) this.changed(drawn);
     if (this.read && !this.unavailable && (beside || panel)) {
@@ -353,6 +358,13 @@ export class ArchiveShelf {
     // until a fresh counts read confirms or corrects it.
     if (!counts || counts === this.reportedCounts) return;
     this.reportedCounts = counts;
+    // A read may include some but not all of the confirmed moves.
+    let delta = 0;
+    for (const [commit, change] of this.trashDeltas ?? []) {
+      if (commit <= counts.commit_seq) this.trashDeltas.delete(commit);
+      else delta += change;
+    }
+    if (delta) counts = { ...counts, trashed: Math.max(0, (counts.trashed ?? 0) + delta) };
     if (this.counts?.archived === counts.archived && this.counts?.done === counts.done &&
         this.counts?.trashed === counts.trashed) return;
     const previous = this.counts;

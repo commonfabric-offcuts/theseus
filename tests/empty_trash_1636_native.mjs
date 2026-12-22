@@ -1,4 +1,4 @@
-// Run from either checkout with OUT chromium|webkit [--before] [WIDTH-LOOK].
+// Run from either checkout with OUT chromium|webkit [--before|--race] [WIDTH-LOOK].
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -7,6 +7,7 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine, ...flags] = process.argv.slice(2);
+const race = flags.includes('--race');
 const before = flags.includes('--before'), only = flags.find(flag => !flag.startsWith('--'));
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['archive-shelf.mjs', 'archive-controls.mjs', 'archive-trash.mjs', 'stack-feed.mjs', 'open-dossiers.mjs']);
@@ -52,6 +53,86 @@ async function check({ origin, actor }, width, look, focus) {
     await rail.locator('.dock-heading').waitFor();
     await frames();
   };
+  // Exercise the actual acts refresh before and after delivery of a committed
+  // restore. With two rows the fold must stay open on the remaining dossier.
+  if (race) {
+    const two = focus.startsWith('two'), countsFirst = focus.endsWith('counts');
+    let remaining;
+    if (two) {
+      remaining = (await post('Marsh baseline')).message_id;
+      await command({ method: 'stack_act', kind: 'stack.trash', message_id: remaining, args: { trashed: true } });
+    }
+    await command({ method: 'stack_act', kind: 'stack.trash', message_id, args: { trashed: true } });
+    await post('Active survey');
+    let resume;
+    const held = new Promise(resolve => { resume = resolve; });
+    const isTrash = request => new URL(request.url()).pathname === '/api/command' &&
+      request.postDataJSON()?.kind === 'stack.trash';
+    try {
+      await page.goto(origin + '/?topic=' + topic_id);
+      await page.locator('body[data-ready=true]').waitFor();
+      report.served ??= await verifyPencilBuild(page, build);
+      await openRail();
+      await trash.waitFor();
+      await press(trash);
+      const action = panel.locator('li[data-id="' + message_id + '"] .archive-trash-action');
+      const other = panel.locator('li[data-id="' + remaining + '"]');
+      await action.waitFor();
+      if (two) await other.waitFor();
+      assert.equal(await count.textContent(), two ? '2' : '1');
+      if (countsFirst) {
+        await page.route('**/api/command', async route => {
+          if (!isTrash(route.request())) return route.continue();
+          const response = await route.fetch();
+          await held;
+          await route.fulfill({ response });
+        });
+      } else {
+        await page.route('**/api/view', async route => {
+          const name = route.request().postDataJSON()?.name;
+          if (['topic_dossiers', 'topic_dossier_counts', 'topic_open_dossiers'].includes(name)) await held;
+          await route.continue();
+        });
+      }
+      const ack = page.waitForResponse(response => isTrash(response.request()));
+      await press(action);
+      await press(page.getByRole('menuitem', { name: 'Move out of trash', exact: true }));
+      const restored = async () => {
+        if (two) {
+          await count.filter({ hasText: /^1$/ }).waitFor();
+          assert.equal(await trash.getAttribute('aria-expanded'), 'true');
+          await other.waitFor();
+        } else {
+          await trash.waitFor({ state: 'hidden' });
+          assert.equal(await shelf.isVisible(), false);
+          assert.equal(await page.evaluate(() => localStorage.getItem('theseus-shelf-trash')), 'closed');
+          const active = await page.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent);
+          assert.match(active, /Dossiers/i);
+        }
+        assert.equal(await trash.getAttribute('aria-expanded'), String(two));
+      };
+      if (!countsFirst) await ack;
+      await restored();
+      resume();
+      const receipt = await (await ack).json();
+      assert.equal(receipt.status, 'committed');
+      assert.equal(receipt.result.trashed, false);
+      const undo = page.locator('.kept-dossier-toast:visible').getByRole('button', { name: 'Undo', exact: true }).last();
+      await undo.waitFor();
+      await action.waitFor({ state: 'hidden' });
+      await rail.locator('button[data-open-dossier="' + message_id + '"]').waitFor();
+      await restored();
+      const reverted = page.waitForResponse(response => isTrash(response.request()));
+      await press(undo);
+      assert.equal((await (await reverted).json()).result.trashed, true);
+      await count.filter({ hasText: two ? /^2$/ : /^1$/ }).waitFor();
+      assert.equal(await trash.getAttribute('aria-expanded'), String(two));
+      assert.deepEqual(row.errors, []);
+      row.phase = 'passed';
+      console.log(label, focus, row.phase);
+    } finally { resume(); await context.close(); }
+    return;
+  }
   const shot = async stage => {
     if (focus !== 'heading') return;
     await frames();
@@ -108,7 +189,8 @@ async function check({ origin, actor }, width, look, focus) {
       await frames();
     }
     else await stack.hover();
-    if (phone) await trigger.press('Enter'); else await press(trigger);    await page.getByRole('menuitem', { name: /^Move to Trash/i }).waitFor();
+    if (phone) await trigger.press('Enter'); else await press(trigger);
+    await page.getByRole('menuitem', { name: /^Move to Trash/i }).waitFor();
     await move(page.getByRole('menuitem', { name: /^Move to Trash/i }), true);
     await openRail();
     await trash.waitFor();
@@ -180,7 +262,9 @@ try {
   report.version = browser.version();
   for (const width of [1440, 390]) for (const look of ['paper', 'black']) {
     if (only && only !== width + '-' + look) continue;
-    for (const focus of before ? ['heading'] : ['heading', 'done', 'archive']) await check(ready, width, look, focus);
+    const cases = race ? ['one-counts', 'two-counts', 'one-receipt', 'two-receipt'] :
+      before ? ['heading'] : ['heading', 'done', 'archive'];
+    for (const focus of cases) await check(ready, width, look, focus);
   }
   assert.ok(report.cases.length);
 } finally {
