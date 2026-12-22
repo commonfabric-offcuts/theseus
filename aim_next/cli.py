@@ -231,7 +231,8 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| work-context (--outcome OUTCOME | --piece PIECE | --topic TOPIC) "
          "| know add|search|supersede|retire|questions|research|link|propose ... | page new|rename|retire|done|show|picture|view|duplicates|kinds ... | fact place ... | task add ... "
          "| pipeline OUTCOME [--section S] | item OUTCOME N | item-edit OUTCOME N [--title T] [--size S] [--group G] [--needs N,M] [--bundle-slices N,M | --track-slices N,M] [--words FILE|-] "
-         "| wiki create|guide|mine|show|contents|proposed|ran|tell ... | pipeline-report OUTCOME --day YYYY-MM-DD [--window HH:MM-HH:MM] "
+         "| wiki list OUTCOME [--cursor CURSOR] [--limit N] | wiki create|guide|mine|show|contents|proposed|ran|tell ... "
+         "| pipeline-report OUTCOME --day YYYY-MM-DD [--window HH:MM-HH:MM] "
          "| clock PIECE | clock-record PIECE --expected N [--operation ID] FILE|- | predictions OUTCOME --pieces P,Q "
          "| clock-run PIECE --attempt ID --source MESSAGE --source-revision N --argv JSON [--phase test|command] [--timeout SECONDS] "
          "| pipeline-on OUTCOME [--title T] [--unit one,many] [--unsized] [--releases] [--off] "
@@ -811,6 +812,11 @@ def _ends_with_alternatives(body):
             start = boundary.end()
     question = question[start:]
     return re.search(r"\bor\b", question, re.IGNORECASE) is not None
+
+
+def _snooze_text(timer):
+    when = time.strftime("%a %b %-d %-I:%M %p", time.localtime(timer["until_ms"] / 1000))
+    return "snoozed by %s until %s" % (timer["actor_id"], when)
 
 
 def _since(ms):
@@ -1604,6 +1610,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 stands += " on " + ", ".join(item["waiting_on"])
             for ask in item.get("asks") or ():
                 stands += ", asked %s %s" % (ask["actor_id"], _since(ask["since_ms"]))
+                if ask.get("until_ms"):
+                    stands += ", " + _snooze_text(ask)
             if item.get("state_note"):
                 stands += ": " + _one_line(item["state_note"], 80)
             self.out.plain("%s  %s  [%s]  (%s messages, latest #%s)" % (
@@ -1727,6 +1735,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         line = "%s is %s" % (result["topic_id"], result["state"])
         if result["waiting_on"]:
             line += " on " + ", ".join(result["waiting_on"])
+        for timer in result.get("snoozed", ()):
+            line += ", " + _snooze_text(timer)
         if result["note"]:
             line += ": " + _one_line(result["note"], 80)
         self.out.plain(line)
@@ -1902,6 +1912,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         # A message of attachments alone, such as a screenshot, has no words to print.
         for line in body.split("\n") if body else ():
             self.out.plain("  " + line)
+        for timer in (item.get("question") or {}).get("snoozed", ()):
+            self.out.plain("  (" + _snooze_text(timer) + ")")
         for line in (item.get("question") or {}).get("check_guidance", ()):
             self.out.plain("  " + line)
         for attachment in item["attachments"]:

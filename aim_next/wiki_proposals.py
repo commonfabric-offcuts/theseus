@@ -469,6 +469,16 @@ class WikiProposals:
                 }}
         return rows
 
+    def _signal_proposal_wikis(self, db, fact):
+        # The fact change already signals its origin topic.
+        for (topic_id,) in db.execute(
+            "SELECT DISTINCT w.topic_id FROM knowledge_links link CROSS JOIN knowledge_wikis w ON w.id=link.target_id "
+            "WHERE link.fact_id=? AND link.rel='proposed_for' AND link.target_kind='wiki' "
+            "AND w.workspace_id=? AND w.topic_id<>?",
+            (fact["id"], fact["workspace_id"], fact["topic_id"]),
+        ):
+            self._signal_knowledge_topic(db, topic_id)
+
     def _proposal_fact(self, db, actor, wiki, fact_id):
         fact = self._knowledge_fact(db, actor, fact_id)
         if fact["workspace_id"] != wiki["workspace_id"] or not db.execute(

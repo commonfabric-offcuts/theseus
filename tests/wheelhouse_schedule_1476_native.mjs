@@ -113,7 +113,7 @@ try {
       // Choosing the projected default pins it once, even before the first tick.
       await press(chip);
       await press(menu.getByRole('menuitemradio').filter({ hasText: 'After activity' }));
-      await page.waitForFunction(() => !document.querySelector('.wh-heartbeat[aria-busy=true]'));
+      await page.locator('.wh-heartbeat[aria-busy=true]').waitFor({ state: 'detached' });
       assert.equal((await api.view('topic_pulse', { topic_id })).heartbeat.revision, 1);
       for (const [choice, label] of [['Every morning', 'Every morning'], ['By hand', 'By hand'],
         ['After activity', 'After activity · hourly']]) {
@@ -156,7 +156,10 @@ try {
           if (state === 'reader') {
             assert.equal(await byline.locator('.wh-cadence-label').innerText(), 'After activity · hourly');
             assert.ok(await byline.locator('.wh-update').isVisible());
-          } else assert.equal(await byline.locator('button, .wh-cadence-label').count(), 0);
+          } else {
+            assert.equal(await byline.locator('.wh-update, .wh-heartbeat, .wh-cadence-label').count(), 0);
+            assert.equal(await byline.locator('.wh-depth').count(), Number(feed));
+          }
           await shot(state, view);
         } finally { await view.close(); }
       }

@@ -24,8 +24,12 @@ from .search_index import CURRENT_MESSAGE
 from .search_query import (
     MAX_EXCERPT_CHARACTERS, QUERY_PARTS, SEARCH_TOKENIZER, marked_excerpt, match_expression, tag_filter,
 )
-from .search_tags import place_candidates, suggestions, tagged_candidates, tagged_resources, word_suggestion
+from .search_tags import (
+    archived_query, outcome_filter, place_candidates, place_query, resource_query, suggestions,
+    tagged_candidates, tagged_query, tagged_resources, word_suggestion,
+)
 from .stacks import StackRoots, current_acts, dossier_members
+from .unfollow import unfollowed_outcomes
 from .whispers import VISIBLE
 from .wiki_proposals import PROPOSAL_PAGE_ACCESS
 
@@ -63,6 +67,7 @@ SELECT CASE t.kind WHEN 'topic' THEN 'topic' ELSE 'outcome' END AS kind,
        CASE WHEN t.creator_id IN (SELECT id FROM actors WHERE kind='agent') THEN t.id IN builds ELSE 0 END AS is_build
 FROM {{source}}
 WHERE t.archived=0 AND t.replaced_by IS NULL AND title_rank>0 AND {READABLE}
+  AND (t.id=:current_topic_id OR {outcome_filter()})
   AND (t.kind='topic' OR (t.kind='conversation' AND w.coordinator_id IS NOT NULL
       AND (w.owner_id=:actor OR EXISTS (
           SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor))))
@@ -101,7 +106,7 @@ SELECT {SEARCH_FIELDS},
             ELSE snippet(search_fts,0,:open,:close,'…',24) END AS marked
 """
 NOTEBOOK_COLUMNS = SEARCH_COLUMNS + ", " + NOTEBOOK_FIELDS
-MATCH = NOTEBOOK_COLUMNS + f"""
+MATCH_FROM = f"""
 FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
 LEFT JOIN topics t ON d.scope_kind='topic' AND t.id=d.scope_id
 LEFT JOIN workspaces w ON w.id=CASE d.scope_kind WHEN 'topic' THEN t.workspace_id WHEN 'workspace' THEN d.scope_id END
@@ -127,6 +132,7 @@ WHERE search_fts MATCH :expression
        ELSE saved.draft IS NOT 1
        END)
 """
+MATCH = NOTEBOOK_COLUMNS + MATCH_FROM + ' AND ' + outcome_filter()
 
 # Fact keys use a separate allowance so new Knowledge hits cannot crowd out
 # existing groups. Fetch snippets and source previews only for returned hits.
@@ -143,7 +149,7 @@ WIKI_FACT_SCOPE = """
       AND (origin.owner_id=:actor OR EXISTS (
            SELECT 1 FROM workspace_members m WHERE m.workspace_id=origin.id AND m.actor_id=:actor)))
 """
-KNOWLEDGE_KEYS = "SELECT d.id,d.source_id " + KNOWLEDGE_FROM + """
+KNOWLEDGE_MATCH = KNOWLEDGE_FROM + """
 WHERE search_fts MATCH :expression AND d.source=:fact_kind AND d.kind=:fact_kind
   AND f.state=:fact_state
   AND (:topic IS NULL OR f.topic_id=:topic OR f.workspace_id<>:linked_home AND EXISTS (
@@ -156,6 +162,7 @@ WHERE search_fts MATCH :expression AND d.source=:fact_kind AND d.kind=:fact_kind
   AND (w.owner_id=:actor OR EXISTS (
        SELECT 1 FROM workspace_members s WHERE s.workspace_id=w.id AND s.actor_id=:actor))
 """
+KNOWLEDGE_KEYS = "SELECT d.id,d.source_id " + KNOWLEDGE_MATCH + ' AND ' + outcome_filter()
 WIKI_PAGE_COLUMNS = """
 SELECT d.id,d.source,d.source_id,d.kind,d.scope_id,d.field,0 AS archived,
        p.name AS wiki_page_name,p.created_ms AS wiki_page_created,
@@ -327,7 +334,7 @@ WHERE v.deleted=0 AND (:agent=0 OR v.draft=0)
 """
 
 
-TAG_MATCH = dossier_members("SELECT value FROM json_each(:tagged)") + SEARCH_COLUMNS + f"""
+TAG_MATCH_FROM = f"""
 FROM members p CROSS JOIN messages m ON m.id=p.id
 CROSS JOIN search_documents d INDEXED BY search_document_source
   ON d.source IN ('message','cover') AND d.source_id=m.id AND d.scope_id=m.topic_id
@@ -336,6 +343,12 @@ JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
 {LATEST_EDIT}
 WHERE search_fts MATCH :expression AND d.kind='dossier'
 """
+TAG_MATCH = dossier_members("SELECT value FROM json_each(:tagged)") + SEARCH_COLUMNS + TAG_MATCH_FROM
+TAG_ONLY_FROM = f"""
+JOIN messages m ON m.id=p.value
+JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
+{LATEST_EDIT}
+"""
 TAG_ONLY = f"""
 SELECT m.seq AS id,'message' AS source,m.id AS source_id,'dossier' AS kind,
        'topic' AS scope_kind,m.topic_id AS scope_id,'tag' AS field,'' AS ref,
@@ -343,9 +356,7 @@ SELECT m.seq AS id,'message' AS source,m.id AS source_id,'dossier' AS kind,
        CASE WHEN {CURRENT_MESSAGE}
             THEN substr(coalesce(edited.body,m.body),1,{MAX_EXCERPT_CHARACTERS})
             ELSE '' END AS marked
-FROM json_each(:tagged) p JOIN messages m ON m.id=p.value
-JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
-{LATEST_EDIT}
+FROM json_each(:tagged) p {TAG_ONLY_FROM}
 """
 
 
@@ -508,6 +519,11 @@ def _label(text):
     return ' '.join((text or '').split())[:160]
 
 
+def _unfollowed(db, actor):
+    ids = unfollowed_outcomes(db, actor)
+    return _json(sorted(ids)) if ids else None
+
+
 class SearchResults:
     def __init__(self, db, actor):
         self.db, self.actor = db, actor
@@ -519,25 +535,33 @@ class SearchResults:
             self.acts[identity] = current_acts(self.db, self.actor, [identity], source_items=False).get(identity, {})
         return self.acts[identity]
 
-    def _message(self, row, *, tagged_file=False):
-        mid, topic = row['source_id'], row['scope_id']
+    def message_state(self, mid, source, field, waiting_words, topic_archived):
+        """Shared by result projection and the empty-search existence check."""
         if withheld(mid):
             return None
         root = self.roots.root(mid)
         acts = self._acts(root)
-        if row['source'] == 'cover' and row['field'] != 'name':
+        if source == 'cover' and field != 'name':
             cover = self._acts(mid).get('cover') or {}
-            field = row['field']
             if field == 'done':
                 shown = (cover.get('payload') or {}).get('done')
             elif field == 'waiting':
                 waits = plain(cover.get('waiting') or [])
-                shown = waits and row['waiting_words'] == ' '.join(w['text'] + ' ' + w['default'] for w in waits)
+                shown = waits and waiting_words == ' '.join(w['text'] + ' ' + w['default'] for w in waits)
             else:
                 shown = cover.get(field)
             if not shown:
                 return None
-        archived = bool(row['archived'] or (acts.get('aside') is not None and not acts.get('aside_keep')))
+        archived = bool(topic_archived or (acts.get('aside') is not None and not acts.get('aside_keep')))
+        return root, acts, archived
+
+    def _message(self, row, *, tagged_file=False):
+        mid, topic = row['source_id'], row['scope_id']
+        waiting = row['waiting_words'] if row['field'] == 'waiting' else None
+        state = self.message_state(mid, row['source'], row['field'], waiting, row['archived'])
+        if state is None:
+            return None
+        root, acts, archived = state
         trashed = bool(acts.get('trashed'))
         title = (acts.get('name') or {}).get('text') or row['topic_title']
         group = 'trash' if trashed and not tagged_file else row['kind']
@@ -618,6 +642,112 @@ class SearchResults:
             author = item['raised_by']
             key = scope + ':' + key
         return row['kind'], key, title, author, updated, archived, match, location
+
+
+# The existence check shares the search predicates. In particular, an FTS
+# hit is insufficient for a trashed dossier, a held message or hidden card
+# markup. Apply these projection rules before the single outer LIMIT.
+_PROBE_MESSAGE = """search_message(m.id,d.source,d.field,
+                     CASE WHEN d.field='waiting' THEN d.words END,t.archived,d.kind)"""
+_PROBE_PAGE = """(d.source<>'page' OR d.field<>'page' OR instr(d.words,'<!-- theseus-card: ')=0
+                  OR search_cards(saved.title,saved.body))"""
+
+
+def _probe_roots(params, place):
+    if not place:
+        return tagged_query(params, hidden=True)
+    acts = place_query(place, hidden=True)
+    roots = f"SELECT search_root(message_id) AS target_id FROM ({acts}) WHERE eligible"
+    if place != 'Starred':
+        roots += " AND message_id=search_root(message_id)"
+    if place == 'Archived':
+        roots += f" UNION ALL SELECT search_root(id) FROM ({archived_query(hidden=True)})"
+    return roots
+
+
+def _probe_tagged(params, groups, place):
+    if 'dossier' in groups or 'trash' in groups:
+        roots = _probe_roots(params, place)
+        if params['expression']:
+            yield f"SELECT 1 FROM ({dossier_members(roots)} SELECT 1 {TAG_MATCH_FROM} AND {_PROBE_MESSAGE})"
+        else:
+            yield f"""SELECT 1 FROM (SELECT target_id AS value FROM ({roots})) p {TAG_ONLY_FROM}
+                WHERE search_message(m.id,'message','tag',NULL,t.archived,'dossier')"""
+    for kind in TAG_RESOURCE_KINDS:
+        if kind not in groups:
+            continue
+        targets = resource_query(params, kind, hidden=True)
+        source = f"(WITH targets(id,source,source_id,scope_id,ref) AS ({targets}) SELECT * FROM targets) p"
+        if kind == 'file':
+            # A retracted carrier can still have a visible, tagged file.
+            yield f"""SELECT 1 FROM {source} JOIN media_intents i ON i.id=p.ref
+                WHERE :expression IS NULL OR search_filename(i.name)"""
+        else:
+            query = f"""SELECT 1 FROM {source}
+                CROSS JOIN search_documents d INDEXED BY search_document_source
+                  ON d.source=p.source AND d.source_id=p.source_id AND d.scope_id=p.scope_id
+                  AND d.kind='{kind}' AND d.ref=p.ref AND d.field<>'draft_title'"""
+            if params['expression']:
+                query += f""" {NOTEBOOK_JOIN} CROSS JOIN search_fts ON search_fts.rowid=d.id
+                    WHERE search_fts MATCH :expression AND {_PROBE_PAGE}"""
+            yield query
+
+
+def _unfollowed_matches(db, params, projector, groups, placeholders, tag, place, archived_only, expire):
+    if tag is None or (place in ('Archived', 'Trash') and params['expression']):
+        queries = []
+        if placeholders:
+            queries.append(f"""SELECT 1 {MATCH_FROM} AND {outcome_filter(hidden=True)}
+                AND d.kind IN ({placeholders}) AND {_PROBE_PAGE}
+                AND CASE WHEN m.id IS NOT NULL THEN {_PROBE_MESSAGE}
+                         ELSE d.kind<>'file' OR :want_files END""")
+        if 'knowledge' in groups:
+            if 'fact_floor' not in params:
+                # The fact index was empty. Use an empty interval in this branch.
+                params = dict(params, fact_floor=1, fact_ceiling=0, fact_kind='knowledge', fact_state='current')
+            queries.append(f"SELECT 1 {KNOWLEDGE_MATCH} AND {outcome_filter(hidden=True)}")
+    else:
+        queries = list(_probe_tagged(params, groups, place))
+    if not queries:
+        return False
+
+    def shown(mid, source, field, waiting, archived, kind):
+        state = projector.message_state(mid, source, field, waiting, archived)
+        if state is None:
+            return False
+        _, acts, archived = state
+        group = 'trash' if acts.get('trashed') else kind
+        return group in groups and (group != 'dossier' or not archived_only or archived)
+
+    notebook = NotebookMatches(expire)
+    filenames = None
+
+    def filename(name):
+        nonlocal filenames
+        if filenames is None:
+            filenames = _local_fts(expire)
+        filenames.execute('DELETE FROM local_fts')
+        filenames.execute('INSERT INTO local_fts(words) VALUES (?)', (name,))
+        match = filenames.execute('SELECT 1 FROM local_fts WHERE local_fts MATCH :expression', params)
+        return match.fetchone() is not None
+
+    def cards(title, body):
+        return notebook.read(title, body, params)[0] is not None
+
+    functions = [('search_root', 1, projector.roots.root), ('search_message', 6, shown),
+                 ('search_cards', 2, cards), ('search_filename', 1, filename)]
+    try:
+        for name, arity, callback in functions:
+            db.create_function(name, arity, callback)
+        sql = 'SELECT 1 /* unfollowed_matches */ FROM (' + ' UNION ALL '.join(queries) + ') LIMIT 1'
+        bindings = dict(params, place_limit=MAX_MATCH_ROWS, want_files='file' in groups)
+        return db.execute(sql, bindings).fetchone() is not None
+    finally:
+        for name, arity, _ in functions:
+            db.create_function(name, arity, None)
+        notebook.close()
+        if filenames is not None:
+            filenames.close()
 
 
 class Search:
@@ -829,7 +959,7 @@ class Search:
             return 2
 
         db.create_function('destination_match', 1, rank, deterministic=True)
-        params = {'current_topic_id': topic_id, 'actor': actor, 'limit': limit}
+        params = {'current_topic_id': topic_id, 'actor': actor, 'limit': limit, 'unfollowed': _unfollowed(db, actor)}
         # A common short prefix often fills the page with active, non-Build
         # word starts. Only then is it impossible for an older title to win.
         # Otherwise rank the complete set, including sparse and mid-word hits.
@@ -843,6 +973,9 @@ class Search:
         ]}
 
     def _view_search(self, db, actor, args):
+        include_unfollowed = args.get('include_unfollowed', False)
+        if 'include_unfollowed' in args and (type(include_unfollowed) is not bool or args.get('everywhere') is not True):
+            raise Refusal('INVALID_ARGUMENT', 'Include unfollowed outcomes only in an everywhere search')
         outcome_knowledge = args.get('outcome_knowledge', False)
         if 'outcome_knowledge' in args and (outcome_knowledge is not True or 'workspace_id' not in args
                                           or {'post_destinations', 'current_topic_id'} & args.keys()):
@@ -906,7 +1039,10 @@ class Search:
             kinds = ('dossier',) if 'dossier' in kinds else ()
         elif tag is not None:
             kinds = tuple(kind for kind in kinds if kind in ('dossier', *TAG_RESOURCE_KINDS))
+        unfollowed = _unfollowed(db, actor) if scope.get('everywhere') and not include_unfollowed else None
         statement_key = [self.instance_id, actor, expression, scope, kinds, archived_only]
+        if scope.get('everywhere'):
+            statement_key.append([include_unfollowed, unfollowed])
         if outcome_knowledge:
             statement_key.append('outcome_knowledge')
         if 'knowledge_page' in kinds:
@@ -932,7 +1068,7 @@ class Search:
         opening = '‹' + secrets.token_hex(8) + '‹'
         closing = '›' + opening[1:-1] + '›'
         actor_kind = self._actor(db, actor)['kind']
-        params = {'expression': expression, 'actor': actor, 'agent': actor_kind == 'agent',
+        params = {'expression': expression, 'actor': actor, 'agent': actor_kind == 'agent', 'unfollowed': unfollowed,
                   'open': opening, 'close': closing, 'topic': scope.get('topic'), 'workspace': scope.get('outcome')}
         params['linked_home'] = None
         if wiki:
@@ -968,7 +1104,7 @@ class Search:
             suggestion_deadline = min(deadline, time.monotonic() + TAG_SUGGESTION_SECONDS)
             db.set_progress_handler(lambda: int(time.monotonic() >= suggestion_deadline), 250)
             try:
-                suggestion = word_suggestion(db, actor, scope, query)
+                suggestion = word_suggestion(db, actor, scope, query, unfollowed)
                 if suggestion is not None:
                     answer['tag_suggestion'] = suggestion
             except sqlite3.OperationalError as error:
@@ -999,8 +1135,7 @@ class Search:
                                                      (params['topic'],)).fetchone()[0]
                 roots = []
                 if place:
-                    roots, too_many_tags = place_candidates(db, actor, params['topic'], params['workspace'],
-                                                           place, MAX_MATCH_ROWS, projector.roots)
+                    roots, too_many_tags = place_candidates(db, params, place, MAX_MATCH_ROWS, projector.roots)
                 elif 'dossier' in groups:
                     roots, too_many_tags = tagged_candidates(db, params, MAX_MATCH_ROWS)
                 if roots:
@@ -1176,5 +1311,15 @@ class Search:
             output.append({'kind': kind, 'total': None if partial else len(rows), 'more': more,
                            'results': [{key: value for key, value in row.items() if key not in ('_ordinal', '_exact_name')}
                                        for row in page]})
+        if unfollowed and cursor is None and not any(group['results'] for group in output) and not expire():
+            db.set_progress_handler(expire, 250)
+            try:
+                if _unfollowed_matches(db, params, projector, groups, placeholders, tag, place, archived_only, expire):
+                    answer['unfollowed_matches'] = True
+            except sqlite3.OperationalError as error:
+                if not budget_finished or str(error) not in ('interrupted', 'user-defined function raised exception'):
+                    raise
+            finally:
+                db.set_progress_handler(None, 0)
         answer.update(partial=any_partial, groups=output)
         return answer
