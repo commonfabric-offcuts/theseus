@@ -41,7 +41,9 @@ async function check(browser, actor, origin, look, long) {
   const key = engine + '-' + look + (long ? '-long' : ''), workspace_id = 'trails-' + key;
   const title = long ? 'Trail maintenance '.repeat(17).slice(0, 300) : 'Trail maintenance';
   const { ids, parent, source, other } = await setup(workspace_id, title, actor);
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  // Leave room for earlier fixture outcomes and the sticky selection bar.
+  // The offscreen case below still shrinks the viewport to 580 px.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1100 } });
   await context.addInitScript(look => {
     localStorage.setItem('theseus-look', look);
     localStorage.setItem('theseus-rail-spacing', 'roomy');

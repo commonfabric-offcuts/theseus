@@ -63,6 +63,9 @@ export class FolderDrag {
     this.outline = outline;
     this.doc = outline.doc;
     outline.host.addEventListener('dragstart', event => this.start(event));
+    // Crossing nested icons may produce several dragenter events without
+    // any intervening dragover. Clear or update the cue on the first one.
+    this.doc.addEventListener('dragenter', event => this.over(event));
     this.doc.addEventListener('dragover', event => this.over(event));
     this.doc.addEventListener('drop', event => this.drop(event));
     this.doc.addEventListener('dragend', () => this.clear());
@@ -293,7 +296,7 @@ export class FolderDrag {
     this.paintTag(this.pointer, to);
     this.target(to);
     this.line.hidden = !to?.box;
-    const { clip, top, max } = this.layout;
+    const { clip, top, max, outcome } = this.layout;
     if (to?.box) {
       const { left, width } = to.box;
       const y = Math.max(clip.top + 1, Math.min(clip.bottom - 1, to.box[to.style]));
@@ -303,8 +306,15 @@ export class FolderDrag {
     const edge = Math.min(40, (clip.bottom - clip.top) / 4);
     const distance = Math.min(y - clip.top, clip.bottom - y);
     const direction = y < clip.top + edge ? -1 : 1;
-    this.speed = to && distance >= 0 && distance < edge && (direction < 0 ? top > 0 : top < max)
-      ? direction * Math.ceil(12 * (1 - distance / edge)) : 0;
+    // At the end of this outcome the rail can still scroll into the next
+    // one. Keep the final target under a stationary pointer. A separately
+    // scrolling topic list already stops at its own content boundaries.
+    let room = direction < 0 ? top : max - top;
+    if (this.scroller !== this.held.outcome.topics) {
+      room = Math.min(room, direction < 0 ? clip.top - outcome.top : outcome.bottom - clip.bottom);
+    }
+    this.speed = to && distance >= 0 && distance < edge && room >= 1
+      ? direction * Math.min(Math.floor(room), Math.ceil(12 * (1 - distance / edge))) : 0;
     if (this.speed && !this.frame) {
       this.frame = this.doc.defaultView.requestAnimationFrame(() => {
         this.frame = null;
