@@ -1748,6 +1748,21 @@ Creating the index includes existing placements. New placement acts
 enter it in the transaction that records them. Rolling back to schema
 104 drops the index and leaves the placement records intact.
 
+### Wiki completion receipts
+
+`post` and `reply` accept `--wiki-done WIKI`, the optional Wiki ID in
+`message.post`’s `args.wiki_done`. The writer must be able to read the Wiki.
+Core counts it with `wiki_totals` inside the send transaction and refuses
+`WIKI_EMPTY` if there are no pages. For a successful send, the metadata key
+`wiki_done.v1:<message_id>` stores `wiki_id`, `name`, `pages`, `facts`, `tasks`,
+`proposed` and the message time in `at_ms`. The receipt survives edits unchanged.
+
+Feed and Reader look up a page of receipts by key. The optional `wiki_done`
+on each visible message adds the current `workspace_id` and `topic_id` for
+navigation. Only readers who can open the Wiki see the receipt. It can link
+across topics without adding a discussion subject. The chip displays pages,
+section facts and any pending proposals as counted when sent.
+
 ### Messages about data
 
 `message.post` accepts `subjects` with up to 16 `{kind, ref}` entries in

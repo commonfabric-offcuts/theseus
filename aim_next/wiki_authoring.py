@@ -57,6 +57,9 @@ Recording: the keeper records directly
   Views are set before facts. Repeating a file keeps matching entries.
   Check each page and the Wiki totals. Split by page above 12 pages,
   300 facts and tasks combined or 256 KiB.
+  When you report completion, add --wiki-done WIKI to reply or post.
+  Core counts the pages, facts and pending proposals when you send.
+  The link is visible to readers with Wiki access. With no pages, nothing is sent.
 Recording: ask first
   Ask before recording is on. Use know propose even for facts the owner
   supplied. Also use it for a shared page that asks first or an offer

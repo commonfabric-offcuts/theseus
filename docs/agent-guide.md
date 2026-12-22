@@ -103,6 +103,10 @@ Check **Ask before recording** with `aim-next wiki show WIKI`.
    One JSON file records pages, views, sourced facts, tasks and Notes together.
    Check the per-page results and whole-Wiki totals. Repeating the same file
    keeps matching entries.
+   When reporting completion, add `--wiki-done WIKI` to your `reply` or `post`.
+   Core counts the Wiki when you send. Anyone who can open it sees a link with
+   the page and fact counts and any proposals still waiting. An empty Wiki
+   stops the send.
 2. Check `aim-next wiki contents WIKI` for an existing page. If the Wiki
    allows direct recording, create any missing page with
    `aim-next page new --wiki WIKI --name NAME --kind KIND` and verify it in
