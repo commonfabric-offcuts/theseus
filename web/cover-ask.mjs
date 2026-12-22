@@ -415,6 +415,7 @@ export class CoverAsks {
       composer.hidden = !hasTarget || !typed;
       const cue = controls.options && typed ? 'Your note goes with the option you pick.' : '';
       status.textContent = entry.notice || (uploading ? entry.busy ? 'Sending…' : 'Uploading images…' : blocked || cue);
+      status.classList.toggle('cover-note', Boolean(cue && status.textContent === cue));
       if (controls.attachmentsMounted) {
         controls.plus.hidden = !available || !(typed || fieldBox.contains(field.ownerDocument.activeElement) ||
           controls.panel.contains(field.ownerDocument.activeElement));
@@ -541,8 +542,8 @@ export class CoverAsks {
     let moved;
     try {
       if (imageWork && (!await imagesReadyForSend(editor, imageWork) || entry.editor !== editor ||
-          entry.writing !== writing || !opener.isConnected || !this.eligible(writing.keeper, entry.topicId) ||
-          attachmentBlock(entry))) return;
+          entry.writing !== writing || !opener.isConnected ||
+          (!send && !choice && !this.eligible(writing.keeper, entry.topicId)) || attachmentBlock(entry))) return;
       await entry.saving;
       if (entry.saveFailed) await this.save(entry);
       if (entry.saveFailed || !this.available(entry.topicId)) return;

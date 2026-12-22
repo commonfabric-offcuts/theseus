@@ -119,8 +119,11 @@ async function scene(width) {
       await shot(kind+'-empty');
       await field.fill(words);
       await saved(root, words);
-      if (!before) await status.filter({hasText:cue}).waitFor();
-      else assert.equal(await status.textContent(), '');
+      if (!before) {
+        await status.filter({hasText:cue}).waitFor();
+        const ink = el => getComputedStyle(el).color;
+        assert.equal(await status.evaluate(ink), await cover.locator('.cover-ask-composer').evaluate(ink));
+      } else assert.equal(await status.textContent(), '');
       const typed = await geometry();
       assert.deepEqual(typed, empty);
       await shot(kind+'-typed');
@@ -149,6 +152,9 @@ async function scene(width) {
       if (reply) {
         await press(button);
         if (before) {
+          const composer = page.locator('#reader[open] #writing-body');
+          await composer.waitFor();
+          assert.ok(!(await composer.inputValue()).includes(words));
           await saved(root,words);
         } else {
           await saved(root,'');

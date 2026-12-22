@@ -1369,8 +1369,9 @@ export function coverSheet(doc, cover, context, previous = null) {
         excerpt, start: 0, end: Array.from(excerpt).length, section: 'Decided' } : null;
       askField = kept?.scope === scope && kept.askField || drawCoverAsk(doc, row);
       if (row !== askField.row) preferred.set(row, askField.row);
-      askField.options = asks.some(wait => !wait.answer && !wait.go_ahead_changed &&
-        (wait.go_ahead || wait.can_choose && wait.options?.length));
+      // Follow the reader's actual answer buttons, including local settlement before the next cover read.
+      askField.options = readerWaits.some(({ node, answerWait, sourceId }) => answerWait?.ask_id &&
+        !answerWait.answer && !waitState.receipts.has(sourceId) && node.querySelector('button[data-option],button[data-answer]'));
       coverActions.writeAsk(askField, { id: ctx.rootId, topicId: ctx.topicId,
         keeper: writer ?? ctx.namer, quote: writer ? askQuote : decisionQuote });
     }

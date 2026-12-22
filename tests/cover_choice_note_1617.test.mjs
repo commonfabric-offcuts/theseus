@@ -3,6 +3,9 @@ import test from 'node:test';
 import { AttemptError } from '../web/api.mjs';
 import { AskChoices } from '../web/ask-choice-controls.mjs';
 import { CoverAsks, drawCoverAsk } from '../web/cover-ask.mjs';
+import { configureCoverActions, coverSheet } from '../web/dossier-cover.mjs';
+import { configureCoverAnswers } from '../web/cover-answers.mjs';
+import { clock } from '../web/times.mjs';
 import { Reactions } from '../web/reactions.mjs';
 import { RecoveryJournal } from '../web/journal.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -73,6 +76,7 @@ for (const go of [false, true]) {
     await a.write('  Saturday works.  ');
     await b.write('Keep this here.');
     assert.equal(a.controls.status.textContent, 'Your note goes with the option you pick.');
+    assert.ok(a.controls.status.classList.contains('cover-note'));
     const pending = f.press(a.controls, go);
     await turn();
     const first = f.requests[0];
@@ -99,6 +103,7 @@ for (const go of [false, true]) {
     assert.equal(a.controls.field.value, 'Try later');
     assert.equal(a.controls.field.readOnly, false);
     assert.match(a.controls.status.textContent, /question changed/i);
+    assert.ok(!a.controls.status.classList.contains('cover-note'));
     assert.equal((await a.draft()).body, 'Try later');
   });
   test('1617 ' + kind + ' retries the original operation and keeps newer writing', async () => {
@@ -162,39 +167,98 @@ test('1617 Reply and Other transfer the cover draft to the selected child Ask on
   assert.equal(f.requests.length, 0);
 });
 
-test('1617 an image-only answer waits for selection and persistence before sending a ready ref', async () => {
-  const f = fixture(), a = await f.mount('root');
-  const { editor } = a.entry;
-  const cycle = editor.clientCycleId;
-  const file = { selection_id: 'map', origin: 'file', binding: { captured_cycle_id: cycle },
-    owner: { kind: 'cycle', id: cycle }, selected: true, version: 1, bytes_state: 'durable',
-    bytes_ref: 'saved-map', file: { name: 'map.png' }, choice: 0, attempts: [] };
-  editor.uploadState = { format: 2, revision: 1, client_cycle_id: cycle, entries: [file], submission_links: {} };
-  let uploaded, persisted;
-  const upload = new Promise(resolve => { uploaded = resolve; });
-  a.entry.uploads = { current: () => [file], removing: new Set(),
-    selectionWork: () => ({ tasks: [upload], selections: [file] }) };
-  await a.write('');
-  const pending = f.press(a.controls, false);
-  assert.equal(a.controls.status.textContent, 'Sending…');
-  await turn();
-  assert.equal(f.requests.length, 0);
-  file.ready_descriptor = { media_id: 'map-image', state: 'ready', media_revision: 2 };
-  file.association = { cycle_id: cycle, media_id: 'map-image' };
-  editor.edit({ attachments: [{ id: 'map-image' }] });
-  await f.covers.save(a.entry);
-  a.entry.saving = new Promise(resolve => { persisted = resolve; });
-  uploaded();
-  await turn();
-  assert.equal(f.requests.length, 0);
-  persisted();
-  await turn();
-  const first = f.requests[0];
-  assert.deepEqual(first.request.args, { ordinal: 0, attachments: [{id: 'map-image'}] });
-  assert.deepEqual((await a.draft()).attachments, [{ id: 'map-image' }]);
-  first.resolve(f.receipt(first, false));
-  await pending;
-  assert.deepEqual((await a.draft()).attachments, []);
+for (const action of ['choice', 'go-ahead', 'Reply', 'Ask']) {
+  test('1617 ' + action + ' checks the right target when the keeper becomes ineligible during upload', async () => {
+    const f = fixture(), a = await f.mount('root');
+    const { editor } = a.entry;
+    const cycle = editor.clientCycleId;
+    const file = { selection_id: 'map', origin: 'file', binding: { captured_cycle_id: cycle },
+      owner: { kind: 'cycle', id: cycle }, selected: true, version: 1, bytes_state: 'durable',
+      bytes_ref: 'saved-map', file: { name: 'map.png' }, choice: 0, attempts: [] };
+    editor.uploadState = { format: 2, revision: 1, client_cycle_id: cycle, entries: [file], submission_links: {} };
+    let uploaded, persisted;
+    const upload = new Promise(resolve => { uploaded = resolve; });
+    a.entry.uploads = { current: () => [file], removing: new Set(),
+      selectionWork: () => ({ tasks: [upload], selections: [file] }) };
+    await a.write('');
+    const go = action === 'go-ahead';
+    const pending = action === 'Reply' ? a.controls.replyToChoice(a.controls.field, f.choice, assert.fail)
+      : action === 'Ask' ? f.covers.submit(a.entry, a.controls.field, true) : f.press(a.controls, go);
+    f.covers.eligible = () => false;
+    assert.equal(a.controls.status.textContent, 'Sending…');
+    await turn();
+    assert.equal(f.requests.length, 0);
+    file.ready_descriptor = { media_id: 'map-image', state: 'ready', media_revision: 2 };
+    file.association = { cycle_id: cycle, media_id: 'map-image' };
+    editor.edit({ attachments: [{ id: 'map-image' }] });
+    await f.covers.save(a.entry);
+    a.entry.saving = new Promise(resolve => { persisted = resolve; });
+    uploaded();
+    await turn();
+    assert.equal(f.requests.length, 0);
+    persisted();
+    await turn();
+    const attachments = [{ id: 'map-image' }];
+    if (action === 'Ask') {
+      await pending;
+      assert.equal(f.requests.length, 0);
+      assert.equal(f.moved.length, 0);
+      assert.deepEqual((await a.draft()).attachments, attachments);
+      return;
+    }
+    if (action === 'Reply') {
+      await pending;
+      assert.equal(f.requests.length, 0);
+      assert.equal(f.moved.length, 1);
+      assert.equal(f.moved[0].choice.ask_id, 'ask');
+      assert.deepEqual(f.moved[0].attachments, attachments);
+    } else {
+      assert.equal(f.requests.length, 1);
+      const first = f.requests[0];
+      assert.deepEqual(first.request.args, { ...(go ? { answer: 'yes' } : { ordinal: 0 }), attachments });
+      assert.deepEqual((await a.draft()).attachments, attachments);
+      first.resolve(f.receipt(first, go));
+    }
+    await pending;
+    assert.deepEqual((await a.draft()).attachments, []);
+  });
+}
+
+test('1617 the hint follows available choices and disappears on local settlement before a fresh read', async t => {
+  const doc = miniDocument(), original = clock.setTimeout;
+  const create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
+  doc.getSelection = () => null;
+  const ctx = { viewer: 'owner', topicId: 'topic', rootId: 'root', nameOf: id => id,
+    choices: new AskChoices({ human: false }) };
+  const ask = { actor_id: 'owner', ask_id: 'ask', revision: 1, text: 'Which ferry?' };
+  const choice = { ...ask, options: ['Early', 'Late'], can_choose: true };
+  const go = { ...ask, go_ahead: true, answer_revision: 0 };
+  let controls, expire;
+  clock.setTimeout = callback => { expire = callback; };
+  configureCoverActions({ writeAsk: field => { controls = field; } });
+  configureCoverAnswers(() => ({ reactions: { answer: async () => ({ status: 'committed' }) }, changed() {} }));
+  t.after(() => {
+    clock.setTimeout = original;
+    configureCoverActions(null);
+    configureCoverAnswers(null);
+  });
+  const draw = wait => coverSheet(doc, { owner: 'owner', waiting: [wait], revision: 1 }, ctx);
+  for (const wait of [{ ...choice, met: true }, { ...choice, revision: 0 },
+    { ...go, answer_revision: undefined }, { ...go, go_ahead_changed: true }]) {
+    draw(wait);
+    assert.equal(controls.options, false, JSON.stringify(wait));
+  }
+  draw(choice);
+  assert.equal(controls.options, true);
+  const sheet = draw(go);
+  doc.byId('root').append(sheet);
+  assert.equal(controls.options, true);
+  await sheet.querySelector('button[data-answer]').onclick({ stopPropagation() {} });
+  assert.ok(sheet.querySelector('.cover-wait-receipt'));
+  assert.equal(controls.options, false);
+  expire();
+  assert.equal(controls.options, false);
 });
 
 test('1617 cover reports why the writing was refused and keeps the words for editing', async () => {
