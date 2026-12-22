@@ -16,6 +16,7 @@ import { revisionOf } from './message-edit-writing.mjs';
 import { parseRoute, routeHref, topicTarget, topicWikiTarget } from './topic-navigation.mjs';
 
 const keyFor = (id, kind, attachmentId) => JSON.stringify([id, kind, attachmentId]);
+const dossierPin = pin => !pin.moved && (pin.kind === 'cover' || pin.kind === 'dossier');
 const attachmentPin = kind => kind === 'picture' || kind === 'file';
 const pinKey = pin => keyFor(pin.id, pin.kind, pin.attachment_id);
 const pictureKey = pin => {
@@ -197,7 +198,9 @@ export class TopicPins {
         // the tile is hidden. Remove all unverified content and actions.
         this.hold(() => {
           const focused = row.panel.contains(this.doc.activeElement);
-          for (const part of row.details) part.remove();
+          this.closeMenu(row);
+          for (const part of [...row.head.children]) if (part !== row.fold) part.remove();
+          row.actions.clear();
           this.panelBody(row);
           if (focused) this.focusPin(row);
         });
@@ -379,6 +382,7 @@ export class TopicPins {
   control(className, label, icon, act) {
     const button = this.button('', () => act(button));
     button.className = className;
+    button.title = label;
     button.setAttribute('aria-label', label);
     if (icon) button.append(glyph(icon, this.doc));
     else button.textContent = '⋯';
@@ -432,17 +436,15 @@ export class TopicPins {
     host.append(line);
     if (pin.kind === 'file') return row;
     const { panel } = Object.assign(row, pinPanel(this, symbol));
-    const launch = this.control('topic-pin-launch', wiki ? 'Open page' : 'Open in window',
-      wiki ? 'openpage' : 'copy', anchor => this.launch(row, anchor));
-    const more = this.control('topic-pin-menu', 'Pin actions', null, menu);
-    more.setAttribute('aria-haspopup', 'menu');
+    row.actions = new Map();
+    row.overflow = this.control('topic-pin-menu', 'Pin actions', null, anchor => this.menu(row, anchor, null, true));
+    row.overflow.setAttribute('aria-haspopup', 'menu');
     row.fold = this.control('topic-pin-fold', 'Fold', 'chevdown', () => this.toggle(row));
-    row.details = [row.headIcon, row.heading, launch, more];
-    row.head.append(launch, more, row.fold);
-    if (pin.kind === 'dossier' || pin.kind === 'cover') {
-      menuDoor(panel, target => target.closest('a, button, input, textarea, select, [contenteditable]') ? null : more,
-        (button, at) => this.menu(row, button, at), { keyboard: false, touchHold: false });
-    }
+    row.head.append(row.overflow, row.fold);
+    // A context menu needs a visible focus return even when overflow is hidden.
+    menuDoor(panel, target => target.closest('a, button, input, textarea, select, [contenteditable]') ? null :
+      row.actions.get('open')?.button, (button, at) => this.menu(row, button, at),
+      { keyboard: false, touchHold: false });
     host.append(panel);
     return row;
   }
@@ -517,7 +519,10 @@ export class TopicPins {
       else row.button.setAttribute('aria-expanded', String(Boolean(row.open)));
       if (this.list.children[index] !== row.host) this.list.insertBefore(row.host, this.list.children[index] ?? null);
       if (row.thumb) this.paintThumbnail(row, show);
-      if (row.open && pin.kind === 'picture' && row.panel.contains(row.heading)) this.pictureActivity(row);
+      if (row.open && row.panel.contains(row.heading)) {
+        this.paintActions(row);
+        if (pin.kind === 'picture') this.pictureActivity(row);
+      }
       if (row.panel && show && !pin.moved && !row.open) this.restore(row);
     }
   }
@@ -611,7 +616,7 @@ export class TopicPins {
     const { pin } = row;
     if (pin.moved) return pin.destination && this.openTopic(pin.destination, pin.id, opener);
     const still = () => this.available(row) && !row.pin.moved && row.pin.root_id === pin.root_id;
-    if ((pin.kind === 'cover' || pin.kind === 'dossier') && await this.center?.(pin.root_id, still)) return;
+    if (dossierPin(pin) && await this.center?.(pin.root_id, still)) return;
     if (still()) return this.openMessage(pin.id, opener, still);
   }
 
@@ -641,15 +646,14 @@ export class TopicPins {
 
   doneTarget(row) {
     const { pin, items } = row;
-    if (!this.markDone || !row.open || pin.moved || (pin.kind !== 'dossier' && pin.kind !== 'cover')) return null;
+    if (!this.markDone || !row.open || !dossierPin(pin)) return null;
     // A paged pin may contain replies without the opening message.
     const item = items.get(pin.root_id) ?? items.values().next().value;
     const position = item?.stack_position;
     return position?.root_id === pin.root_id && !position.trashed && !(position.below && position.aside_done) ? item : null;
   }
 
-  menu(row, anchor, at) {
-    if (!this.available(row)) return;
+  pinActions(row, anchor) {
     const panel = row.open && row.head.contains(anchor);
     const pin = panel && row.pin.kind === 'picture' ? panelPicture(row.pin) : row.pin;
     const target = panel && this.updateTarget(row);
@@ -662,37 +666,78 @@ export class TopicPins {
         (pin.kind !== 'picture' || panelPicture(row.pin).attachment_id === pin.attachment_id)) &&
       row.pin.revision === pin.revision && row.pin.destination?.id === pin.destination?.id &&
       row.pin.moved === pin.moved && row.pin.scope_id === pin.scope_id && row.pin.scope_kind === pin.scope_kind;
-    const action = (label, glyph, run) => ({ label, glyph, act: () => this.run(() => current() && run()) });
     const items = [];
-    if (pin.kind === 'wiki_page') {
-      items.push(action('Open page', 'openpage', () => this.launch(row, anchor)),
-        action('Copy link', 'link', () => this.wikiLink(row, route => this.copyLink(placeLink(route)))));
-    } else if (!pin.moved || pin.destination) {
-      // A Notebook page has only its reader. A moved message has only its
-      // destination topic, but a moved picture still has a separate viewer.
+    const action = (key, label, glyph, run) => items.push({ key, label, glyph,
+      act: (opener = anchor) => current() && run(opener) });
+    if (!pin.moved || pin.destination) {
+      const page = pin.kind === 'page' || pin.kind === 'wiki_page';
+      const direct = !pin.moved && (page || pin.kind === 'file');
+      const label = pin.moved ? 'Open in topic' : page ? 'Open page' : pin.kind === 'file' ? 'Open file' :
+        dossierPin(pin) ? 'Open dossier' : 'Open message';
+      action('open', label, 'openpage', opener => direct ? this.launch(row, opener) : this.visit(row, opener));
+      // A file tile also links to its source message. A moved picture retains its viewer.
       if (pin.kind === 'file' && !pin.moved) {
-        items.push(action('Open file', 'openpage', () => this.launch(row, anchor)));
-      } else if (!pin.moved || pin.kind === 'picture') {
-        items.push(action('Open in window', 'copy', () => this.launch(row, anchor)));
+        action('source', 'Open message', 'openpage', opener => this.visit(row, opener));
+      } else if ((!direct && !pin.moved) || pin.kind === 'picture') {
+        action('window', 'Open in window', 'copy', opener => this.launch(row, opener));
       }
-      if (pin.kind !== 'page') items.push(action('Open in topic', 'openpage', () => this.visit(row, anchor)));
       if (target) {
         const update = pin.kind === 'cover' ? coverUpdateMenuItem(this.doc, target)
           : updateMenuItem(this.doc, target, this.updateContext());
         if (update) {
           const { pending, busy } = update.state();
-          items.push({ ...update, awaiting: pending || busy, act: () => current() && update.act() });
+          items.push({ ...update, key: 'update', awaiting: pending || busy, act: () => current() && update.act() });
         }
       }
-      const done = panel && this.doneTarget(row);
-      if (done) items.push(markDoneMenuItem(() => this.run(() => {
+      if (panel && this.doneTarget(row)) items.push(markDoneMenuItem((opener = anchor) => {
         if (!current() || row.pin.root_id !== pin.root_id) return;
         const item = this.doneTarget(row);
-        if (item) return this.markDone(item, anchor, row.fullTitle || title);
-      })));
-      items.push(action('Copy link', 'link', copy));
+        if (item) return this.markDone(item, opener, row.fullTitle || title);
+      }));
+      action('copy', 'Copy link', 'link', pin.kind === 'wiki_page'
+        ? () => this.wikiLink(row, route => this.copyLink(placeLink(route))) : copy);
     }
-    items.push(action('Unpin', 'unpin', () => this.unpin(row)));
+    action('unpin', 'Unpin', 'unpin', () => this.unpin(row));
+    return { items, title, current };
+  }
+
+  paintActions(row) {
+    const { items } = this.pinActions(row, row.head);
+    // Preserve focus and an in-progress press across background reads.
+    for (const [key, entry] of row.actions) if (!items.some(item => item.key === key)) {
+      if (entry.button === this.doc.activeElement) this.focusPin(row);
+      entry.button.remove();
+      row.actions.delete(key);
+    }
+    for (const [index, item] of items.entries()) {
+      let entry = row.actions.get(item.key);
+      if (!entry) {
+        const launch = item.key === 'window' || (item.key === 'open' && ['page', 'wiki_page'].includes(row.pin.kind));
+        const button = this.control(launch ? 'topic-pin-launch' : 'topic-pin-action', item.label, item.glyph,
+          opener => row.head.contains(opener) && entry.act(opener));
+        button.dataset.pinAction = item.key;
+        entry = { button };
+        row.actions.set(item.key, entry);
+      }
+      entry.act = item.act;
+      const { button } = entry;
+      const before = row.head.children[index + 2];
+      if (before !== button) row.head.insertBefore(button, before);
+      if (item.keys) button.title = item.label + ' (' + item.keys + ')';
+      if (item.bindUpdate) item.bindUpdate(button, () => {
+        const { pending, busy } = item.state();
+        button.title = pending || busy ? 'Update asked' : item.label;
+        button.setAttribute('aria-disabled', String(pending || busy));
+      });
+    }
+  }
+
+  menu(row, anchor, at, overflow = false) {
+    if (!this.available(row)) return;
+    const { pin } = row;
+    const { items: actions, title, current } = this.pinActions(row, anchor);
+    const items = actions.filter(item => !overflow || item.key !== 'open')
+      .map(item => ({ ...item, act: () => this.run(item.act) }));
     const menu = this.openMenu({ anchor, at, heading: row.fullTitle || title, label: 'Pin actions', items,
       sheet: true, selectRow: false, markExpanded: anchor !== row.button, requirePress: Boolean(at) });
     this.menuState = menu ? { menu, row, current } : null;
@@ -755,8 +800,9 @@ export class TopicPins {
   async load(row, cursor, still, pageCount = 1, readClass = 'foreground') {
     const { pin } = row;
     if (!row.head.contains(row.heading)) {
-      for (const part of row.details) row.head.insertBefore(part, row.fold);
+      for (const part of [row.headIcon, row.heading, row.overflow]) row.head.insertBefore(part, row.fold);
     }
+    this.paintActions(row);
     const request = ++row.read;
     const current = () => still() && row.read === request;
     try {
@@ -780,6 +826,7 @@ export class TopicPins {
       } while (next !== null && loaded < pageCount);
       row.pages = (cursor === null ? 0 : row.pages) + loaded;
       row.items = items;
+      this.paintActions(row);
       if (this.menuState?.row === row && !this.menuState.current()) this.closeMenu(row);
       this.hold(() => this.paintPanel(row, next, still));
       this.doc.defaultView?.requestAnimationFrame(() => this.readShown());
@@ -873,6 +920,7 @@ export class TopicPins {
     foot.append(link);
     this.hold(() => {
       row.heading.textContent = row.fullTitle = (wiki ? page.page.name : page.title) || pin.title;
+      this.paintActions(row);
       this.panelBody(row, preview, foot);
       fade?.();
     });

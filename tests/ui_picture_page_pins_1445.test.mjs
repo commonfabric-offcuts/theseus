@@ -304,16 +304,46 @@ test('the pin menu offers only distinct destinations after a move and on a Noteb
     for (const item of items) if (item.label.startsWith('Open')) await item.act();
     return items.map(item => item.label);
   };
-  assert.deepEqual(await actions(rows()[0]), ['Open in window', 'Copy link', 'Unpin']);
-  assert.deepEqual(await actions(rows()[1]), ['Open in window', 'Open in topic', 'Copy link', 'Unpin']);
+  assert.deepEqual(await actions(rows()[0]), ['Open page', 'Copy link', 'Unpin']);
+  assert.deepEqual(await actions(rows()[1]), ['Open in topic', 'Open in window', 'Copy link', 'Unpin']);
   assert.deepEqual(await actions(rows()[2]), ['Open in topic', 'Copy link', 'Unpin']);
-  assert.deepEqual(opened, [['page', page.id], ['picture', destination.id, 'map'],
-    ['topic', destination.id, 'plan'], ['topic', destination.id, 'former']]);
+  assert.deepEqual(opened, [['page', page.id], ['topic', destination.id, 'plan'],
+    ['picture', destination.id, 'map'], ['topic', destination.id, 'former']]);
 });
 
 const filePin = (id, bytes) => ({
   ...picture('reply', id), kind: 'file', title: id + '.pdf', size_bytes: bytes,
   attachment: { id, name: id + '.pdf', content_type: 'application/pdf', size_bytes: bytes, sha256: id },
+});
+
+test('1601 file tiles keep both the attachment and its source message until a move', async t => {
+  const f = await fixture(t, [filePin('east', 4096)]);
+  const [row] = f.rows();
+  const opened = [];
+  f.pins.openMessage = (id, anchor) => opened.push([id, anchor]);
+  let items;
+  f.pins.openMenu = menu => { items = menu.items; };
+  const menu = () => {
+    f.pins.menu(row, row.button);
+    return items.map(item => item.label);
+  };
+  assert.deepEqual(menu(), ['Open file', 'Open message', 'Copy link', 'Unpin']);
+  const [file, source] = items;
+  for (let pass = 0; pass < 2; pass++) {
+    await file.act();
+    assert.equal(f.opened.pop()[0].attachment.id, 'east');
+    await source.act();
+    assert.deepEqual(opened.pop(), ['reply', row.button]);
+  }
+  const destination = { id: 'coast', title: 'Coast' };
+  f.records[0] = { kind: 'file', id: 'reply', attachment_id: 'east', moved: true, destination };
+  await f.pins.refresh();
+  await file.act();
+  await source.act();
+  assert.deepEqual([f.opened, opened], [[], []]);
+  assert.deepEqual(menu(), ['Open in topic', 'Copy link', 'Unpin']);
+  await items[0].act();
+  assert.deepEqual(f.opened.pop(), [destination, 'reply', row.button]);
 });
 
 test('1582 file pins on one message open distinct attachments directly and unpin independently', async t => {
@@ -453,11 +483,18 @@ test('the open picture menu mutes an in-flight update and rechecks the outcome o
   await stale.act();
   assert.equal(sent.length, 0);
   open = true;
+  const button = row.head.querySelector('[data-pin-action=update]');
+  assert.equal(button.title, 'Ask for update');
   const sending = ask().act();
+  assert.equal(button.title, 'Update asked');
+  assert.equal(button.getAttribute('aria-disabled'), 'true');
+  await button.onclick();
   assert.equal(sent.length, 1);
   assert.equal(ask().awaiting, true);
   finish({ ...sent[0], status: 'rejected', recorded: true, error: { message: 'The outcome is closed.' } });
   await sending;
+  assert.equal(button.title, 'Ask for update');
+  assert.equal(button.getAttribute('aria-disabled'), 'false');
   assert.equal(ask().awaiting, false);
 });
 

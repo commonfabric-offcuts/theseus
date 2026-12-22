@@ -187,9 +187,19 @@ const coverTarget = cover => ({ type: 'cover', first: !writtenCover(cover), id: 
   refresh: cover.refresh, refresh_revision: cover.refresh_revision });
 export const coverRequestLine = (doc, cover, context) => refreshLine(doc, coverTarget(cover), context);
 
+// Header controls share the activity line's immediate busy and receipt updates.
+function updateChoice(request) {
+  return { label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state,
+    bindUpdate(node, draw) {
+      node.dataset.coverRefresh = request.key;
+      painters.set(node, draw);
+      draw();
+    } };
+}
+
 export function coverUpdateMenuItem(doc, cover) {
   const request = refreshRequest(doc, coverTarget(cover));
-  return request && { label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state };
+  return request && updateChoice(request);
 }
 
 function windowUpdateState({ refresh, pending, busy }, nameOf, writer, field = 'message') {
@@ -343,7 +353,7 @@ export function updateMenuItem(doc, item, context) {
   if (!mayAskForUpdate(item, context.viewer)) return null;
   const request = refreshRequest(doc, messageTarget(item));
   return request ? {
-    label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state,
+    ...updateChoice(request),
     windowState: state => windowUpdateState(state, context.nameOf, item.author_id ?? item.author),
   } : null;
 }

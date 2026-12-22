@@ -1,4 +1,5 @@
 // Run this driver from both checkouts with --before on the control.
+import { openPinMenu } from './pin_action_controls.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -117,8 +118,8 @@ async function check(label, width, look) {
       }
       assert.equal(await done.count(), 1, rows.join(' | '));
       if (card) assert.equal(rows.indexOf('mark-done'), rows.indexOf('keep-dossier') + 1);
-      if (name === 'cover') assert.equal(rows.at(-4), 'Ask for update');
-      if (name === 'cover' || name === 'dossier') assert.deepEqual(rows.slice(-3), ['mark-done', 'Copy link', 'Unpin']);
+      if (name === 'cover') assert.equal(rows.at(-4), 'update');
+      if (name === 'cover' || name === 'dossier') assert.deepEqual(rows.slice(-3), ['mark-done', 'copy', 'unpin']);
       assert.match(await done.innerText(), /Mark done/);
       assert.equal(await done.locator('.menu-keys').innerText(), '⇧⌘→');
       const act = async (node, undo) => {
@@ -155,7 +156,7 @@ async function check(label, width, look) {
         await ready(bare);
         await run(kind, root, async () => {
           const panel = await openPin(kind);
-          if (phone || before || i === 0) await press(panel.locator('.topic-pin-menu'));
+          if (phone || before || i === 0) await openPinMenu(panel, press);
           else await right(panel.locator('.topic-pin-heading'));
         });
         await press(page.locator('.topic-pin-panel:visible .topic-pin-fold').first());
