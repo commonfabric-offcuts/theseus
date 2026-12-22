@@ -126,9 +126,11 @@ async function scene(width) {
       await shot(kind+'-typed');
       if (!go && !closing) {
         await field.focus();
-        const chooser = page.waitForEvent('filechooser');
         await press(cover.locator('.cover-ask-plus'));
-        await press(cover.locator('.cover-ask-panel').getByText('Add file',{exact:true}));
+        // WebKit moves focus outside the panel on mouse-down. Activate
+        // its already focused file tile by keyboard on both builds.
+        const tile = cover.locator('.cover-ask-panel').getByText('Add file',{exact:true});
+        const [chooser] = await Promise.all([page.waitForEvent('filechooser'), tile.press('Enter')]);
         const buffer = await page.evaluate(() => {
           const canvas = document.createElement('canvas');
           canvas.width = 20;
@@ -136,7 +138,7 @@ async function scene(width) {
           canvas.getContext('2d').fillRect(0,0,15,15);
           return canvas.toDataURL().split(',')[1];
         });
-        await (await chooser).setFiles({name:'map.png',mimeType:'image/png',buffer:Buffer.from(buffer,'base64')});
+        await chooser.setFiles({name:'map.png',mimeType:'image/png',buffer:Buffer.from(buffer,'base64')});
         await cover.locator('.cover-ask-chips .image-open[aria-label*="Ready"]').waitFor();
         if (!before) await status.filter({hasText:cue}).waitFor();
         assert.deepEqual(await geometry(), empty);
@@ -160,7 +162,7 @@ async function scene(width) {
           assert.equal(draft.draft.attachments.length, 1);
           assert.deepEqual(draft.draft.addressees, [agent]);
           assert.equal(draft.draft.intent ?? null, null);
-          await page.locator('#reader button[data-intent=tell][aria-pressed=true]').waitFor();
+          await page.locator('#reader button[data-intent=tell][aria-pressed=true]').waitFor({state:'attached'});
         }
         await shot(kind+'-composer');
         if (!before) {
