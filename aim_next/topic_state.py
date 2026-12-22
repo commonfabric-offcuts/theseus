@@ -24,7 +24,7 @@ from .for_you_checks import pending_checks
 from .whispers import VISIBLE, redact_topic
 from .message_edit import mark, revision, words, withheld
 from .standing_conversation import excerpt, is_conversation
-from . import owner_signal
+from . import owner_signal, snoozes
 
 
 STATES = ("active", "waiting", "review", "done")
@@ -286,6 +286,11 @@ class TopicState:
             wait_source = next(iter(wait_sources.values()))
         if wait_source:
             result["wait_message_id"] = wait_source["message_id"]
+        if waiting:
+            timers = snoozes.badges(db, ((who, wait_sources[who]["message_id"])
+                                          for who in waiting if who in wait_sources))
+            if timers:
+                result["snoozed"] = [{"actor_id": who, "until_ms": until} for (who, _), until in timers.items()]
         if warnings:
             result["warnings"] = warnings
         if exception is not None:
@@ -373,6 +378,7 @@ class TopicState:
                             {"actor": member, "scope": scope_id}).fetchall()
         unwaited = []
         for topic in topics:
+            snoozes.clear_topic(db, member, topic["id"])
             for link in db.execute("SELECT ask_id FROM ask_cover_links WHERE topic_id=? AND actor_id=? AND active=1", (topic["id"], member)).fetchall():
                 self._set_linked_wait(db, member, link["ask_id"], False)
             db.execute("DELETE FROM topic_waiting WHERE topic_id=? AND actor_id=?", (topic["id"], member))
@@ -401,7 +407,8 @@ class TopicState:
         return newly
 
     def _iter_waiting_asks(self, db, topic, actor, include_archived=False, *, after=0, author=None,
-                           skip_settled=False, with_revision=False, authors=None, before_ms=None, uncovered_by=None):
+                           skip_settled=False, with_revision=False, authors=None, before_ms=None, uncovered_by=None,
+                           snoozed=None):
         """Yield the eligible asks to this reader in one waiting place, without message bodies.
 
         The addressee key bounds candidates to this topic and reader; _ask_waits
@@ -419,6 +426,8 @@ class TopicState:
             if is_conversation(topic):
                 settled += (" AND EXISTS (SELECT 1 FROM conversation_waits q "
                             "WHERE q.ask_id=m.id AND q.actor_id=:actor)")
+        if snoozed:
+            settled += " AND m.id NOT IN (SELECT value FROM json_each(:snoozed))"
         if uncovered_by:
             from .unfollow import COVERED_ASK
             settled += " AND NOT " + COVERED_ASK
@@ -435,15 +444,15 @@ class TopicState:
             + (" AND m.author_id IN (SELECT value FROM json_each(:authors))" if authors is not None else "") + settled
             + (" AND m.sent_ms<:before_ms" if before_ms is not None else "")
             + " ORDER BY a.seq", {"topic": topic["id"], "actor": actor, "after": after, "author": author,
-                                  "before_ms": before_ms,
+                                  "before_ms": before_ms, "snoozed": _json(list(snoozed)) if snoozed else None,
                                   "authors": _json(authors), **(uncovered_by or {})})
         for row in rows:
             if self._ask_waits(db, topic, row, actor, include_archived=include_archived):
                 yield row
 
-    def _waiting_asks(self, db, topic, actor, include_archived=False, *, visibility=None):
+    def _waiting_asks(self, db, topic, actor, include_archived=False, *, visibility=None, snoozed=None):
         return [{"actor_id": actor, "message_id": row["id"], "by": row["author_id"], "since_ms": row["sent_ms"]}
-                for row in self._iter_waiting_asks(db, topic, actor, include_archived)
+                for row in self._iter_waiting_asks(db, topic, actor, include_archived, snoozed=snoozed)
                 if visibility is None or visibility.includes(topic["id"], row["id"])]
 
     def _view_open_ask_replies(self, db, actor, args):
@@ -489,15 +498,18 @@ class TopicState:
 
         waits = {topic_id: ([], []) for topic_id in topic_ids}
         own_asks = []
+        now = _now_ms()
         visibility = VisibleWaitDossiers(db, reader) if reader is not None else None
         if topic_ids:
             marks = ",".join("?" * len(topic_ids))
             for row in db.execute("SELECT q.topic_id,q.actor_id,q.said,q.ask_message_id,t.kind,m.author_id,m.sent_ms,"
+                                  "json_extract(z.value,'$.until_ms') AS until_ms,"
                                   "CASE WHEN m.private_to IS NULL THEN " + words("m", chars=1024, plain=True) + " ELSE '' END AS body," + revision("m") + " AS revision "
                                   "FROM topic_waiting q JOIN topics t ON t.id=q.topic_id LEFT JOIN messages m ON m.id=q.ask_message_id "
+                                  "LEFT JOIN metadata z ON z.key=?||q.actor_id||':'||m.id "
                                   "WHERE q.topic_id IN (%s) AND (t.kind!='conversation' OR EXISTS "
                                   "(SELECT 1 FROM conversation_waits c WHERE c.ask_id=q.ask_message_id AND c.actor_id=q.actor_id)) ORDER BY q.topic_id,q.actor_id" % marks,
-                                  list(topic_ids)):
+                                  [snoozes.RECORD, *topic_ids]):
                 said, asks = waits[row["topic_id"]]
                 if row["said"] and row["kind"] != "conversation":
                     said.append(row["actor_id"])
@@ -506,8 +518,12 @@ class TopicState:
                     questions = self._waiting_asks(db, topic, reader, include_archived=True, visibility=visibility)
                     for ask in questions:
                         preview = db.execute("SELECT CASE WHEN m.private_to IS NULL THEN " + words("m", chars=1024, plain=True)
-                                             + " ELSE '' END AS body," + revision("m") + " AS revision FROM messages m WHERE m.id=?",
-                                             (ask["message_id"],)).fetchone()
+                                             + " ELSE '' END AS body," + revision("m") + " AS revision,"
+                                             "json_extract(z.value,'$.until_ms') AS until_ms FROM messages m "
+                                             "LEFT JOIN metadata z ON z.key=? WHERE m.id=?",
+                                             (snoozes.record_key(reader, ask["message_id"]), ask["message_id"])).fetchone()
+                        if (preview["until_ms"] or 0) > now:
+                            ask["until_ms"] = preview["until_ms"]
                         ask["excerpt"] = mark(ask["message_id"], preview["revision"], excerpt(preview["body"]))
                         ask["withheld"] = withheld(ask["message_id"])
                     asks.extend(questions)
@@ -517,16 +533,20 @@ class TopicState:
                                  "by": row["author_id"], "since_ms": row["sent_ms"],
                                  "excerpt": mark(row["ask_message_id"], row["revision"], excerpt(row["body"])),
                                  "withheld": withheld(row["ask_message_id"])})
+                    if (row["until_ms"] or 0) > now:
+                        asks[-1]["until_ms"] = row["until_ms"]
         checking = pending_checks(db, reader, {ask["message_id"] for ask in own_asks})
         for ask in own_asks:
             if ask["message_id"] in checking:
                 ask["checking"] = True
         return waits
 
-    def _waiting_on_reader(self, db, actor, workspace_id=None, limit=5, *, quiet=(), uncovered=None):
+    def _waiting_on_reader(self, db, actor, workspace_id=None, limit=5, *, quiet=(), uncovered=None, snoozed=None):
         """Count the reader's visible waiting topics and show the newest few."""
         from .dossier_feed import VisibleWaitDossiers
 
+        if snoozed is None:
+            snoozed = snoozes.read(db, actor).active
         visibility = VisibleWaitDossiers(db, actor)
         rows = db.execute(
             "SELECT t.id,t.kind,t.workspace_id,q.said,q.ask_message_id,q.state_ms "
@@ -541,8 +561,8 @@ class TopicState:
                     continue
                 ask_id, state_ms = visible["id"], visible["sent_ms"]
                 row = dict(row, said=False)
-            elif ask_id is not None and not visibility.includes(row["id"], ask_id):
-                visible = next((ask for ask in self._iter_waiting_asks(db, row, actor)
+            elif ask_id is not None and (ask_id in snoozed or not visibility.includes(row["id"], ask_id)):
+                visible = next((ask for ask in self._iter_waiting_asks(db, row, actor, snoozed=snoozed)
                                 if visibility.includes(row["id"], ask["id"])), None)
                 ask_id = visible["id"] if visible is not None else None
                 if visible is not None and not row["said"]:

@@ -360,11 +360,56 @@ for permissions, late results and history.
 
 ## Wiki pages
 
+### Build a Wiki from JSON
+
+Use `aim-next wiki build WIKI FILE|- [--operation ID]` on a Wiki that allows
+direct recording. Supply one UTF-8 JSON object in a file or on standard input.
+
+```json
+{
+  "source": "m-example",
+  "pages": [{
+    "name": "Travel", "kind": "Guide", "description": "Train connections",
+    "sections": [{
+      "name": "Departures",
+      "view": {"kind": "table", "rows": "records", "columns": ["Platform"]},
+      "facts": [{"subject": "Westbound", "words": "Leaves from platform 4.",
+                 "field": "Platform", "value": "4", "one": true, "date": "2027-06-11T08:10"}],
+      "tasks": [{"subject": "Tickets", "words": "Collect the tickets.", "date": "2027-06-10"}]
+    }],
+    "notes": "Bring the booking reference."
+  }]
+}
+```
+
+Give the source message ID and up to 12 pages. Each page needs a name.
+The default kind is `Guide`. Each section needs a name and may supply a
+[view](knowledge.md#build-a-wiki-in-one-transaction), facts and tasks. Give
+each fact or task a subject and words. The field defaults to `Note`. Facts
+also accept `kind` (including `question`) and `unchecked`. Tasks accept
+`owner` (actor ID) and `from` (name). Either can override `source` or give
+`date` as a day or local wall time without a zone, or `date_ms` instead.
+
+The command sets views before adding rows and prints a line per page,
+then current Wiki totals. Use the page’s `description` for its subtitle.
+A one-value `Description` in `About` can be a section fact only in a records
+table with a subject distinct from the page. A repeat keeps matching views,
+Descriptions and Notes. It keeps facts by page, section, field, subject and words, and tasks
+by page, section and subject. To correct existing entries, use the individual
+editing commands. Unknown keys identify their path. Above 12 pages, 300 facts
+and tasks combined, or 256 KiB, split the file by page. A refused build leaves
+the Wiki unchanged.
+
+### Record individual changes
+
 Check **Ask before recording** with `aim-next wiki show WIKI`.
 For `Recording: the keeper records directly`, use `know add` and `fact place`
 for sourced facts, including those the owner stated or requested. Cite their
-message. For `Recording: ask first` or an offer requiring approval, use
-`know propose WIKI TOPIC` and check the returned state. If it is `proposed`,
+message. For an open question, use `know add TOPIC --kind question` with
+the subject, sources and question text, then `fact place` with the returned
+ID and revision. For `Recording: ask first` or an offer requiring approval, use
+`know propose WIKI TOPIC` and check the returned state. Add `--question`
+to that offer for an open question. If it is `proposed`,
 leave Record to the person. For any `current` fact, check its placement and
 source with `page show PAGE` before describing it as recorded.
 
@@ -392,7 +437,12 @@ a page that immediately appears in `aim-next wiki contents WIKI`. The original
 `aim-next page new TOPIC --name NAME --kind KIND` still creates a topic-only
 page and warns if the topic has a Wiki. Use `aim-next page show PAGE` to read
 its sections, values, dates and first readable source. Use `--history` to
-include earlier values or `--cursor` to continue. `page rename PAGE --name NAME`,
+include earlier values. Each read shows up to 20 facts by default. Change
+that with `--limit N`. When more facts remain, the last line shows how many
+you received and the total matching count. Append the printed `--cursor`
+argument to the same command to continue. JSON includes `total_count`
+on every read and a null `next_cursor` on the last one.
+`page rename PAGE --name NAME`,
 `page retire PAGE`, and `page done PAGE [--clear]` change the page.
 
 `page duplicates WORKSPACE NAME` checks matching page names and current facts
@@ -404,8 +454,13 @@ a distinct name.
 `fact place FACT --page PAGE --field FIELD --section SECTION --expected REVISION`
 places or moves the same fact. Use `--cardinality one` when first defining a
 one-value field. `--value VALUE` supplies its short display value, and
-`--clear-value` clears it. `--date YYYY-MM-DD` records a calendar date in UTC.
+`--clear-value` clears it. On `fact place` or `task add`, give
+`--date YYYY-MM-DD` for a whole day or `--date YYYY-MM-DDTHH:MM` for a local
+clock time at the place. Use a 24-hour time without seconds, a zone or an
+offset. For example, `--date 2027-06-11T08:10` reads back as `2027-06-11 08:10`
+in `page show`. Midnight reads back as a whole day.
 `know propose` accepts the same date flag or `--date-ms`.
+The millisecond value encodes the same calendar fields in UTC.
 
 `page view PAGE --section SECTION` reads the saved view setting. Use
 `--kind timeline|table|checklist|chart` to set it and read it back, with
@@ -416,7 +471,7 @@ one-value field. `--value VALUE` supplies its short display value, and
 or the returned `--cursor`.
 
 `task add PAGE --section SECTION --subject SUBJECT [--from NAME]
-[--date YYYY-MM-DD] [--sources JSON] WORDS|-` adds a task. From may name someone
+[--date DATE] [--sources JSON] WORDS|-` adds a task. From may name someone
 outside Theseus. `--owner ACTOR` separately assigns a task to someone in the outcome.
 
 To file a claim from a saved Notebook entry directly, use
@@ -438,7 +493,8 @@ When following a search cursor, repeat the Wiki scope and inclusion choice.
 uses the same Core search as the server. The default scope is the hosted
 seat's outcome or the actor's single readable outcome. When scope is
 ambiguous, choose `--outcome` or `--topic`. Use `--everywhere` to search
-across everything the actor can read. Knowledge leads the default groups.
+across readable outcomes you follow and instance-wide people. You can still
+search an unfollowed outcome or topic directly. Knowledge leads the default groups.
 A Knowledge hit carries `outcome: {id, title}`, `match.fact_id`, `match.revision`,
 and up to two `sources: [{kind, ref, label}]`. Its URL opens the fact's topic.
 Knowledge uses the existing outcome membership rule, including in a topic's
@@ -588,11 +644,14 @@ default replies become Asks that a named agent can close for themselves with
 - `wiki mine [--section wikis|topics] [--cursor CURSOR] [--limit N]` lists the bound keeper's current Wikis and reading topics in readable outcomes. Continue each list with its section and JSON cursor.
 - `wiki contents WIKI [--cursor CURSOR] [--limit N]` reads current accessible member pages.
 - `wiki proposed WIKI [--set-aside] [--cursor CURSOR] [--limit N]` reads open offers or the Set aside queue.
-- `know propose WIKI TOPIC --why REASON (--message MESSAGE | --note ITEM --quote QUOTE) [--operation ID] ...` offers a change for a person to review. Give a fact's `--subject SUBJECT --words TEXT|-`, add `--question` for an open question, or use `--move FACT` to propose moving a current fact. A placement uses `--page PAGE` or `--new-page NAME --page-kind KIND` with `--field FIELD --section SECTION`. A short field value uses `--value TEXT`. An ordinary fact's date uses `--date-ms MS` and can be given without a placement. A task uses `--task`, with optional `--date-ms MS` for the due date and `--owner ACTOR`. Use `--answers QUESTION` to name the open question a source answers, and `--aside REASON` to propose into Set aside.
+- `know propose WIKI TOPIC --why REASON (--message MESSAGE | --note ITEM --quote QUOTE) [--operation ID] ...` offers a change for a person to review. Give a fact's `--subject SUBJECT --words TEXT|-`, add `--question` for an open question, or use `--move FACT` to propose moving a current fact. A placement uses `--page PAGE` or `--new-page NAME --page-kind KIND` with `--field FIELD --section SECTION`. A short field value uses `--value TEXT`. An ordinary fact can take `--date DATE` or `--date-ms MS` without a placement. A task uses `--task`, with either date flag for the due date and `--owner ACTOR`. Use `--answers QUESTION` to name the open question a source answers, and `--aside REASON` to propose into Set aside.
 - For `--note` the CLI finds the unique exact quote in the current saved Notebook revision and submits its inclusive line range. Quotes with no match or more than one match are refused. If the write's confirmation is lost, use `retry OPERATION` to resend the saved request with the exact same revision and lines.
 - `know add TOPIC --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` adds a fact. Sources default to an empty list and may be given as a JSON array of source pointers.
 - `know supersede FACT --expected REVISION --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` replaces a fact in its topic.
 - `know retire FACT --expected REVISION [--operation ID]` retires a fact.
+  Use the same command to withdraw your own pending Wiki offer, even when
+  the Wiki asks before recording. The offer leaves `wiki proposed WIKI`.
+  Only a person can record or dismiss an offer.
 - `know search QUERY [--outcome OUTCOME | --all] [--limit N] [--operation ID]` searches current facts and records a use for each result. The default scope is the agent's working outcome. This command returns the recall receipt and reads its results back under current membership.
 
 Use `work-context --topic TOPIC` or `work-context --piece PIECE` for up to

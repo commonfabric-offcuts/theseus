@@ -472,7 +472,7 @@ and reopens. Fold all and Open all change the visit alone.
 ## Personal pins in a topic or Conversation
 
 A signed-in person can pin a dossier, its cover, an opening card or reply,
-a picture, a Notebook page or a wiki page to the top of a topic or an outcome’s
+a picture, a file, a Notebook page or a wiki page to the top of a topic or an outcome’s
 Conversation. Each reader has a separate list for each feed. Pinning and
 unpinning leave stars, feed order, unread counts and other readers’ pins
 alone. They never answer a Conversation item or change who can answer it,
@@ -489,6 +489,7 @@ access to the source topic, even when the target is gone.
 | `dossier`, `cover` | `{topic_id, message_id}` | Opening message |
 | `message` | `{topic_id, message_id}` | Opening card or reply |
 | `picture` | `{topic_id, message_id, attachment_id}` | Available inline picture on the opening or a reply |
+| `file` | `{topic_id, message_id, attachment_id}` | Available attachment on the opening or a reply |
 | `page` | `{topic_id, item_id}` | Readable page in this topic’s Notebook or its outcome’s Notebook |
 | `wiki_page` | `{topic_id, page_id}` | Current wiki page in the feed’s outcome |
 
@@ -500,7 +501,7 @@ pin and keeps its slot until restore. Inaccessible whispers disappear.
 `topic_pins {topic_id}` returns `topic_id`, `pins` in insertion order and
 `has_trashed_pins`. Each pin has `kind`, `id` and `pinned_ms`. A Notebook pin
 uses the item ID and a wiki pin uses the wiki page ID (`kp-…`). All other
-pins use the message ID. A picture also keeps `attachment_id` so two pictures
+pins use the message ID. Picture and file pins also keep `attachment_id` so two files
 on one message pin independently.
 
 Unnamed dossiers and covers use the first readable line of the opening card
@@ -511,13 +512,13 @@ as their title. A table line uses the words from its cells.
   independently on the same ID. Message rows use the card’s first readable line as
   the title and give `author_id`, `author_name` and `replies`. Their reply
   and unread counts include only visible descendants.
-- Local pictures give `root_id`, filename as `title`, `mime_type` and the
-  `source_ref` and `attachment` descriptor used by the picture viewer.
-  Core checks the current message attachment list and skips removed,
-  withdrawn or unavailable pictures.
+- Local pictures and files give `root_id`, filename as `title`, `mime_type` and the
+  `source_ref` and `attachment` descriptor used to open the attachment.
+  Files also give `size_bytes`. Core checks the current message attachment
+  list and skips removed, withdrawn or unavailable attachments.
 - Moved messages give `moved` and a `destination` with id, workspace_id
-  and title when readable, otherwise null. Moved pictures appear only
-  for a readable destination and carry no picture content.
+  and title when readable, otherwise null. Moved pictures and files appear only
+  for a readable destination and carry no attachment name, size or content.
 - Notebook pages give the current title preview in `title` (up to 512
   characters, with `title_cut` for longer titles),
   the first 160 characters in `excerpt`, the revision’s `edited_ms`, `revision`,
@@ -536,6 +537,10 @@ as their title. A table line uses the words from its cells.
 
 The page requests one summary after the reply box is ready. **Pin to top**
 and **Unpin** lead the picture, Notebook page and wiki page menus.
+Both the message attachment menu and the Files rail offer these actions for
+PDFs and other files. A file tile shows its name, type and size. Pressing
+it opens the attachment directly, just as it opens from the message.
+A moved file takes the reader to its message in the destination topic.
 A wiki header and its popped-out Notes window pin the wiki page to the
 current Feed. From outcome Knowledge, that Feed belongs to the outcome’s
 Conversation, even when the wiki belongs to another topic. Opening the
@@ -550,7 +555,7 @@ deletion empties the strip. Undoing the deletion brings the tile back if
 Core still returns the pin. **Unpin** stops watching that page.
 
 The strip shows five icons in pin order. **+N more** reveals the rest.
-Press an icon to open its panel under the icons, or press again to fold it.
+For pins with a panel, press the icon to open the panel or press again to fold it.
 Several panels can stay open in pin order. Each panel has controls to open
 the pin, show its menu and fold. Hover or focus an icon for its menu
 and ×. On touch, hold the icon for the menu. Delete on a focused icon also
@@ -1846,7 +1851,24 @@ counts in the chosen outcome or topic, together with Starred, Archived and Trash
 Choosing an option fills the filter; the search field stays ready for
 matching words. These places use the reader’s existing acts and search
 visibility. Search everywhere seeks the same named tag in each readable
-outcome and keeps the same candidate and time limits.
+outcome you follow and keeps the same candidate and time limits.
+
+The Core `search` view with `everywhere: true` skips unfollowed outcomes
+before counting matches, including tags, places and suggestions. People
+remain searchable. Only an empty first page can return `unfollowed_matches: true`,
+when the same search finds a readable match in an unfollowed outcome.
+An empty continuation never triggers this check.
+Repeat the request with `include_unfollowed: true` to include those outcomes
+for that search. This boolean is valid only with `everywhere: true`. Explicit
+outcome, topic and Wiki searches retain their own scopes. Start a fresh
+search when the set of excluded outcomes or the inclusion choice changes.
+
+In the topic and outcome Search sheets, an empty everywhere search with
+`unfollowed_matches: true` offers **Include unfollowed** beside “Nothing in
+outcomes you follow”. Tab from the search box focuses the button. It repeats
+the query with `include_unfollowed: true`, including on further pages and
+fact refreshes for that run. Editing the query, switching scope or leaving
+Search clears the choice. It never changes which outcomes you follow.
 
 Ordinary search can include one `tag_suggestion` with the reader’s tag name
 and its count. An exact name wins, otherwise the most recently used name

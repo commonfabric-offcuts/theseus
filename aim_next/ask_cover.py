@@ -329,6 +329,11 @@ class AskCover:
     def _set_linked_wait(self, db, actor, ask_id, active, *, by=None, notify_writer=True):
         from .stale_asks import silence_closed
 
+        # Replies, choices, withdrawals, removals and global closure all release
+        # this reader's wait here, even for an Ask without a linked cover.
+        if not active:
+            from . import snoozes
+            snoozes.clear(db, actor, ask_id)
         # actor identifies the person asked. Withdrawal is the asker's act,
         # while the ordinary answer/recovery path belongs to that person.
         row = db.execute('SELECT * FROM ask_cover_links WHERE ask_id=? AND actor_id=?', (ask_id, actor)).fetchone()
