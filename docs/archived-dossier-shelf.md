@@ -66,30 +66,41 @@ from the feed's older-message cursor. Terminal removal clears its shelf
 row immediately. Loss of topic access clears the shelf and rejects
 responses begun before the access change.
 
-## Archive at a reader’s request
+## Done and Archive at a reader’s request
 
-A reader can address an agent with an explicit directive such as “Please
-archive dossiers m-… and m-…”. Use the first message IDs or site-relative
+When a reader asks an agent in writing to mark dossiers done or archive
+them, the agent runs `aim-next archive-dossier ROOT --for READER --request MESSAGE`
+once for each requested dossier, adding `--done` to mark it done. The agent
+reports what it changed in a reply to the request. Core accepts
+`stack.archive_for` with `request_id` and optionally `done: true`. Omit
+`done` for Archive. A retry uses the same operation ID and arguments.
+
+Core checks the current request revision, human author and agent addressee.
+Both must still be able to read the dossier and agree on its root. Dossiers
+in the reader’s Trash are unavailable. In the request’s topic, any dossier
+that already existed at the original send qualifies without a list of links
+or particular wording. Editing the request cannot extend this grant.
+
+An explicit request such as “Please archive dossiers m-… and m-…” can
+also name dossiers in other topics. Use the first message IDs or site-relative
 links of the form `/?topic=TOPIC&message=ROOT`. With a copied full URL, use
-the ID from its `message` field. The agent
-runs `aim-next archive-dossier ROOT --for READER --request MESSAGE` once per
-named dossier.
+the ID from its `message` field.
 
-Core checks the request’s current revision, its human author and addressee,
-and that it names the canonical root. Both must be able to read the dossier.
-The archive belongs to the requester and has the agent’s attribution. The
+The shelf shows “Done by” or “Archived by” with the agent’s name. The
 record keeps the request ID, current revision and exact text, the revision
-that authorized the dossier, and the archiving agent. Each dossier’s boundary
-is the newest visible member at the first revision that named it continuously
-through the current request. Adding a dossier in an edit uses that edit’s
-boundary. The archive clears the requester’s unread deliveries and marks in
+that authorized the dossier, and the acting agent. The boundary is the
+newest shared visible member at the original send for a topic grant. For
+an explicitly named dossier, use the first revision that named it continuously
+through the current request. Adding an explicit name in an edit uses that
+edit’s boundary. Both actions clear the requester’s unread deliveries and marks in
 that dossier through the same boundary. The command receipt reports the
 boundary and counts only cleared messages in that dossier in the agent’s view
 in `cleared_new`. Other readers keep their unread state, and later replies can
 still return the dossier. For edits predating the recorded boundary, only
 replies with a timestamp strictly earlier than the edit
-can advance it beyond the original send. Bring back leaves the request used for
-that dossier, even if the requester edits it again.
+can advance it beyond the original send. A later personal placement takes
+precedence. Bring back leaves the request used for that dossier across both
+actions, even if the requester edits it again.
 Personal Archive, Bring back and Trash keep their existing commands.
 
 When the first Archive page is conclusively empty, the same response can

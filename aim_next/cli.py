@@ -208,7 +208,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
          "| research-agent OUTCOME (AGENT | --clear) [--operation ID] "
          "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
-         "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | react MESSAGE EMOJI [--off] [--operation ID] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--attach FILE]... TEXT|- "
+         "| archive-dossier ROOT --for READER --request MESSAGE [--done] [--operation ID] | thumb MESSAGE [--off] | react MESSAGE EMOJI [--off] [--operation ID] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--attach FILE]... TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
          "| cover-trial OUTCOME AGENT [on|off] [--operation ID] "
@@ -443,6 +443,7 @@ def _parser(verbs_out=None):
     archive.add_argument("root")
     archive.add_argument("--for", dest="archive_reader", required=True)
     archive.add_argument("--request", required=True)
+    archive.add_argument("--done", action="store_true")
     archive.add_argument("--operation")
     thumb = verb("thumb")
     thumb.add_argument("message")
@@ -2950,6 +2951,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
     def do_archive_dossier(self):
         target = {"message_id": self.options.root, "reader_id": self.options.archive_reader}
         args = {"request_id": self.options.request}
+        if self.options.done:
+            args["done"] = True
         operation = self.operation_of()
         if operation is not None and (self.outbox() / (operation + ".request.json")).exists():
             directory, request, envelope = self._saved_operation()
@@ -2959,8 +2962,9 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         else:
             source = self.view("source", {"source_ref": {"kind": "message", "id": self.options.request}})
             result = self.command("stack.archive_for", target, args, {"request_revision": source["revision"]}, operation=operation)
-        self.out.plain("Archived %s for %s by %s through #%d" %
-                       (result["message_id"], result["reader_id"], result["archived_by"], result["through"]))
+        action = "Marked done" if self.options.done else "Archived"
+        self.out.plain("%s %s for %s by %s through #%d" %
+                       (action, result["message_id"], result["reader_id"], result["archived_by"], result["through"]))
 
     def do_thumb(self):
         """A thumbs-up: read and understood, said without a message (docs/thumbs.md)."""

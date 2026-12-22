@@ -2586,7 +2586,10 @@ def main():
                     elif freshness and request["method"] == "archive_for":
                         sender, request_id = request["sender"], request["request_id"]
                         source = store().view(sender, "source", {"source_ref": {"kind": "message", "id": request_id}})
-                        answer = command("stack.archive_for", request["operation_id"], {"request_id": request_id},
+                        args = {"request_id": request_id}
+                        if "done" in request:
+                            args["done"] = request["done"]
+                        answer = command("stack.archive_for", request["operation_id"], args,
                                          {"message_id": request["root"], "reader_id": actor},
                                          {"request_revision": source["revision"]}, sender=sender, refusable=True)
                     elif freshness and request["method"] == "stack_act":

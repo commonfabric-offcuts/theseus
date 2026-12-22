@@ -27,6 +27,27 @@ const dossier = (id, replies = []) => ({ id, dossier: id,
 const paint = (f, stacks) => f.shelf.paint(stacks.map(stack => ({ stack, section: null })));
 const mark = (f, id) => f.shelf.replicas.get(id).querySelector('.shelf-new');
 
+test('1619 Done and Archive name the acting agent on live and paged shelf rows', () => {
+  const f = fixture(), stack = dossier('a');
+  f.shelf.nameOf = id => id === 'agent-a' ? 'Harbor' : '';
+  const archive = { aside_revision: 1, archived_by: 'agent-a' };
+  const done = { ...archive, aside_revision: 2, aside_done: { manual: true, operation_id: 'finish' } };
+  stack.head.acts = archive;
+  paint(f, [stack]);
+  const replica = f.shelf.replicas.get('a'), by = replica.querySelector('.shelf-attribution');
+  assert.equal(by.textContent, 'Archived by Harbor');
+  assert.equal(f.shelf.look(stack, null, false, done).attribution, 'Done by Harbor');
+  stack.head.acts = done;
+  paint(f, [stack]);
+  assert.equal(by.textContent, 'Done by Harbor');
+  assert.match(replica.getAttribute('aria-label'), /^Done, .*Done by Harbor$/);
+  assert.equal(f.shelf.look(stack, null, false, archive).attribution, 'Archived by Harbor');
+  stack.head.acts = { aside_revision: 3, aside_done: done.aside_done };
+  paint(f, [stack]);
+  assert.equal(by.hidden, true);
+  assert.doesNotMatch(replica.getAttribute('aria-label'), /by Harbor/);
+});
+
 test('1053 a new reply in a read archived dossier appears on its replica and Archived count', () => {
   const f = fixture(['reply']), stack = dossier('a', ['reply']); paint(f, [stack]);
   assert.equal(mark(f, 'a')?.textContent, '1 new'); assert.equal(mark(f, 'a').hidden, false);
