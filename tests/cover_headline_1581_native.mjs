@@ -77,9 +77,18 @@ async function check(origin, sample, key, width, look) {
   report.served ??= await verifyPencilBuild(page, build);
   result.heading = await heading.textContent();
   assert.equal(result.heading, expected);
-  await card.scrollIntoViewIfNeeded();
-  const bounds = await heading.boundingBox();
-  assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= page.viewportSize().height);
+  // The phone feed can restore its initial position while the fonts load.
+  await heading.evaluate(async element => {
+    await document.fonts.ready;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      element.scrollIntoView({ block: 'center', behavior: 'instant' });
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const { top, bottom } = element.getBoundingClientRect();
+      if (top >= 48 && bottom <= innerHeight) return;
+    }
+    throw new Error('Cover heading did not settle in the viewport');
+  });
   await shot('cover');
   const toggle = card.locator('.cover-deep-toggle');
   await press(toggle);
