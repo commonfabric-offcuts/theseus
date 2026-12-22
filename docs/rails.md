@@ -105,8 +105,11 @@ the strip off it sits at the left of the foot. It opens Settings.
 Opening a topic elsewhere adds its outcome to the selection.
 
 The switch defaults to Off on this device (`theseus-one-outcome`). The
-device remembers the selected outcomes separately for each person and
-instance. Turning the switch off restores the usual disclosures.
+selection belongs to this tab, person and instance. Reloading or going back
+or forward restores this tab’s selection. A new tab opened on a link starts
+with that outcome alone. Opening Home in a new tab copies the device’s last
+selection once. Later changes in another tab leave this one alone.
+Turning the switch off restores the usual disclosures.
 
 Outcome and folder rows reveal New folder and New topic on hover or keyboard
 focus. On a phone both controls show on an open outcome. Right from an open

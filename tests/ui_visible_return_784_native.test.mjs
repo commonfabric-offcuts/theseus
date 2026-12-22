@@ -46,7 +46,9 @@ test('784 RING_WIDTH_EPS=0.25 accepts engine drift and still rejects a one-pixel
   assert.throws(() => assertPaint(model({ ring: 0 })), /actual CSS ring/);
   const state = model({ ring: 0, shadow: 'rgb(230, 230, 230) 0px 0px 0px 2px, rgb(30, 30, 30) 0px 0px 0px 4px, rgba(0, 0, 0, 0.2) 0px 3px 10px 8px' });
   assert.deepEqual(ringWidths(state), [2, 4]);
-  assertPaint(state, 'dossier');
+  assert.throws(() => assertPaint(state, 'dossier'), /actual CSS ring/);
+  assert.throws(() => assertPaint(model({ ring: 0, shadow: 'rgb(230, 230, 230) 0px 0px 0px 1px' }), 'dossier'), /actual CSS ring/);
+  assertPaint(model({ ring: 0, shadow: 'rgb(230, 230, 230) 0px 0px 0px 1px, rgb(30, 30, 30) 0px 0px 0px 2px' }), 'dossier');
   assert.throws(() => assertPaint(model({ ring: 0, shadow: 'rgba(0, 0, 0, 0) 0px 0px 0px 4px' }), 'dossier'), /actual CSS ring/);
 });
 

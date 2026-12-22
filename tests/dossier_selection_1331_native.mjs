@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ringWidths } from './visible_return_784_native.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [output, engine = 'chromium', look = 'black', colorScheme = 'dark'] = process.argv.slice(2);
@@ -10,7 +12,8 @@ await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
 let browser, page;
-const states = {};
+const states = { errors: [] };
+const build = pencilBuild(['aim.css', 'look.css', 'stack-look.css', 'message-menu.mjs']);
 try {
   const { origin, agent, token, instance_id } = await control({ method: 'ready' });
   const headers = { Authorization: 'Bearer ' + token, Origin: origin, 'Content-Type': 'application/json' };
@@ -39,34 +42,56 @@ try {
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     return receipt.result.message_id;
   };
+  // Leave space below the tall folder so its last edge can scroll clear of the footer.
+  for (let i = 0; i < 4; i++) await fixtureMessage('Earlier trail log ' + (i + 1));
   const older = await fixtureMessage('Trail conditions for the morning');
-  await fixtureMessage('Another observation on the trail', older);
+  for (const place of ['Trailhead', 'Creek', 'Ridge', 'Lookout', 'Lake', 'Camp']) {
+    await fixtureMessage(place + '\n\n' + 'The trail is clear. Watch for loose stones near the water. '.repeat(9), older);
+  }
   const solo = await fixtureMessage('A standalone trail notice');
   browser = await type.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme, reducedMotion: 'reduce' });
   await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
-  page = await context.newPage();
-  page.setDefaultTimeout(10_000);
-  const single = page.locator('#messages[data-single-dossier-view]');
   const openMode = async enabled => {
+    // Finish the old document before switching views so its outstanding
+    // reads cannot be cancelled by a navigation in the new test.
+    await page?.close();
     await setMode(enabled);
+    page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    page.on('pageerror', error => states.errors.push(error.message));
+    const single = page.locator('#messages[data-single-dossier-view]');
     await page.goto(topicUrl);
     await page.locator('body[data-ready=true]').waitFor();
     await single.waitFor({ state: enabled ? 'attached' : 'detached' });
+    return single;
   };
   const dossier = root => page.locator('#messages .reply-stack[data-dossier="' + root + '"]:visible');
-  const wholeSelection = async (label, section) => {
+  const wholeSelection = async (label, section, keyboard = false) => {
     await section.waitFor();
     const state = await section.evaluate(node => {
       const active = document.activeElement;
-      const ring = getComputedStyle(node).boxShadow;
-      const probe = getComputedStyle(active);
-      return { wholeRing: ring.includes('0px 0px 0px 4px'), focusWithin: node.contains(active),
+      const folder = getComputedStyle(node), probe = getComputedStyle(active);
+      const tab = node.querySelector('.stack-head-card > .stack-head');
+      const sample = document.createElement('span');
+      sample.style.cssText = 'position:absolute;color:var(--line)';
+      node.append(sample);
+      const line = getComputedStyle(sample).color;
+      sample.remove();
+      return { line, shadow: folder.boxShadow, tab: getComputedStyle(tab, '::before').boxShadow,
+        fillet: getComputedStyle(tab, '::after').backgroundImage,
+        focusWithin: node.contains(active),
         focusClass: active.className, focusedOutline: probe.outlineStyle,
         litMessage: Boolean(node.querySelector('.message-card.lit')) };
     });
     states[label] = state;
-    assert.equal(state.wholeRing, true, label + ': the dossier has the full outline');
+    const widths = shadow => ringWidths({ outline: { style: 'none' }, shadow });
+    assert.deepEqual(widths(state.shadow), keyboard ? [1, 2] : [], label + ': folder gap and hairline');
+    if (keyboard) {
+      assert.ok(state.shadow.startsWith(state.tab + ','), label + ': the tab and body have the same ring');
+      assert.ok(state.tab.includes(state.line + ' 0px 0px 0px 2px'), label + ': card line color');
+    } else assert.equal(state.tab, 'none', label + ': no tab shadow');
+    assert.equal(state.fillet.includes(state.line), keyboard, label + ': fillet follows the ring');
     assert.equal(state.focusWithin, true, label + ': keys stay in the dossier');
     assert.equal(state.focusedOutline, 'none', label + ': the tab has no separate focus outline');
     assert.equal(state.litMessage, false, label + ': no individual message takes the outline');
@@ -85,12 +110,13 @@ try {
     await head.focus();
     await page.keyboard.press(await section.getAttribute('data-head-open') === 'true' ? 'ArrowUp' : 'ArrowDown');
     await section.locator(':scope > .stack-toggle:focus').waitFor();
-    await wholeSelection(label + '-keyboard', section);
+    await wholeSelection(label + '-keyboard', section, true);
     await message.hover();
-    await wholeSelection(label + '-keyboard-hover', section);
+    await wholeSelection(label + '-keyboard-hover', section, true);
   };
 
-  await openMode(true);
+  const single = await openMode(true);
+  states.assets = await verifyPencilBuild(page, build);
   await page.locator('#new-message').click();
   await page.locator('#inline-kind-message').click();
   const words = 'A new dossier about the south trail';
@@ -110,6 +136,21 @@ try {
   await exercise('single-existing', dossier(older));
 
   await openMode(false);
+  // On desktop the shelf in the right rail has its own curved lower edge,
+  // independent of the dossier ring. Only light Paper gets a bright inset.
+  if (look === 'paper' || look === 'black') {
+    const shelf = page.locator('#things .things-sec[data-key=dossiers]');
+    await shelf.waitFor();
+    states.shelf = await shelf.evaluate((node, opacity) => {
+      const probe = document.createElement('span');
+      probe.style.cssText = `position:absolute;box-shadow:inset 0 -1px 0 rgb(255 255 255 / ${opacity})`;
+      node.append(probe);
+      const expected = getComputedStyle(probe).boxShadow;
+      probe.remove();
+      return { shadow: getComputedStyle(node).boxShadow, expected };
+    }, look === 'paper' && colorScheme === 'light' ? .9 : .05);
+    assert.ok(states.shelf.shadow.includes(states.shelf.expected), JSON.stringify(states.shelf));
+  }
   await exercise('feed', dossier(older));
   await dossier(older).locator('.stack-count:visible').click();
   await wholeSelection('feed-tab-metadata', dossier(older));
@@ -134,7 +175,49 @@ try {
     node.dataset.dossierFocus = 'keyboard';
     node.focus();
   });
-  await wholeSelection('feed-standalone-keyboard', standalone);
+  await wholeSelection('feed-standalone-keyboard', standalone, true);
+
+  // A click and Tab select the same expanded folder. Scroll without moving
+  // focus, including when only the bottom edge is left in the viewport.
+  const section = dossier(older), toggle = section.locator(':scope > .stack-toggle');
+  const title = section.locator('.stack-head .stack-name').first();
+  const frame = async (label, keyboard, bottom) => {
+    const rect = await section.evaluate(async (node, bottom) => {
+      const box = node.getBoundingClientRect();
+      window.scrollBy({ top: bottom ? box.bottom - 410 : box.top - 245, behavior: 'instant' });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const { top, bottom: edge } = node.getBoundingClientRect();
+      return { top, edge, height: innerHeight, look: document.documentElement.dataset.look };
+    }, bottom);
+    assert.equal(rect.look, look);
+    if (bottom) assert.ok(rect.top < -100 && rect.edge > 100 && rect.edge < rect.height - 100, JSON.stringify(rect));
+    else assert.ok(rect.top > 0 && rect.top < rect.height, JSON.stringify(rect));
+    await wholeSelection(label, section, keyboard);
+    states[label].rect = rect;
+    await page.screenshot({ path: join(output, label + '.png') });
+  };
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    for (let n = 0; n < 3 && await toggle.getAttribute('data-state') !== 'open'; n++) await toggle.click();
+    assert.equal(await toggle.getAttribute('data-state'), 'open');
+    const earlier = section.locator('.stack-run[aria-expanded=false]').first();
+    if (await earlier.isVisible()) await earlier.click();
+    await section.locator('.stack-run[aria-expanded=true]').first().waitFor();
+    await title.click();
+    await frame(width + '-clicked', false, false);
+    await frame(width + '-clicked-bottom', false, true);
+    await toggle.focus();
+    // WebKit on macOS uses Option-Tab to include buttons in the tab order.
+    const tabKey = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
+    await page.keyboard.press(tabKey);
+    await page.keyboard.press('Shift+' + tabKey);
+    await section.locator(':scope > .stack-toggle:focus').waitFor();
+    await frame(width + '-tabbed', true, false);
+    await frame(width + '-tabbed-bottom', true, true);
+    await toggle.click();
+    await wholeSelection(width + '-clicked-after-keys', section);
+  }
+  assert.deepEqual(states.errors, []);
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png'), timeout: 3000 }).catch(() => {});
   throw error;

@@ -3484,14 +3484,16 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const p=await open(topic,device,topic,ids.root);
       await p.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});
       const strong=()=>p.evaluate(`(()=>{const probe=document.createElement('i');probe.style.color='var(--focus)';document.body.append(probe);const color=getComputedStyle(probe).color;probe.remove();
-        return [...document.querySelectorAll('#messages .reply-stack,#messages .message-card,#messages .fold-line,#messages .stack-toggle')].filter(e=>{const b=e.getBoundingClientRect();if(!b.width||!b.height)return false;const s=getComputedStyle(e);return s.boxShadow.includes(color)||(s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>0&&s.outlineColor===color)||s.borderColor===color}).map(e=>e.classList.contains('reply-stack')?'stack:'+e.dataset.stack:e.dataset.id||e.parentElement.dataset.id||e.className)})()`);
+        return [...document.querySelectorAll('#messages .reply-stack,#messages .message-card,#messages .fold-line,#messages .stack-toggle')].filter(e=>{const b=e.getBoundingClientRect();if(!b.width||!b.height)return false;const s=getComputedStyle(e);
+          if(e.matches('.reply-stack') && s.boxShadow.includes(' 0px 0px 0px 2px')) return true;
+          return s.boxShadow.includes(color)||(s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>0&&s.outlineColor===color)||s.borderColor===color}).map(e=>e.classList.contains('reply-stack')?'stack:'+e.dataset.stack:e.dataset.id||e.parentElement.dataset.id||e.className)})()`);
       if(device==='laptop') await keyTo(p,ids.one); else await light(p,device,ids.one);
       await becomes(strong,[ids.one],device+' '+theme+': selected unread message alone has the ring');
       await light(p,device,ids.two);
       await becomes(strong,[ids.two],device+' '+theme+': pointer/tap moves the only ring, leaving earlier focus quiet');
       await shot(p,'one-highlight-message-'+device+'-'+theme);
       await light(p,device,ids.root);
-      await becomes(strong,['stack:'+ids.root],device+' '+theme+': compact header selects just the stack');
+      await becomes(strong,[],device+' '+theme+': pointing at a compact header selects it without an outline');
       if(device==='laptop') {
         await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root))}).focus({preventScroll:true})`);
         await p.key('Tab');
@@ -3506,9 +3508,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await p.key('ArrowLeft');
         assert.equal(await p.evaluate("Boolean(document.activeElement.closest('#outline'))"), true, 'Left at latest plus unread moves into the outline');
         await becomes(strong, [], 'the outline leaves no strong feed ring');
-        // The pointer moving onto the dossier takes the only ring, and the keys' place with it (item 387): the outline lets go.
+        // Hover moves the keys to the dossier without a keyboard ring.
         await light(p, device, ids.root);
-        await becomes(strong, ['stack:' + ids.root], 'hover takes the only ring');
+        await becomes(strong, [], 'hover leaves the dossier quiet');
         assert.equal(await focusedOn(p), ids.root, 'and the keys: they are on the dossier the pointer moved onto');
         await p.key('ArrowLeft');
         assert.equal(await p.evaluate("Boolean(document.activeElement.closest('#outline'))"), true, 'Left from there moves into the outline again');

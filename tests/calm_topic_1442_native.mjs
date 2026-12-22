@@ -199,6 +199,11 @@ try {
         await card.locator('.wh-moving-row[data-unread]').nth(1).waitFor();
         assert.equal(await card.locator('.wh-moving-row[data-unread]').count(), 2);
         assert.deepEqual(new Set((await row.allTextContents()).slice(0, 2)), new Set([titles[0], 'Camp permits']));
+        const folders = await row.evaluateAll(links => links.map(link => {
+          const icons = link.querySelectorAll('svg[data-glyph="dossier"][aria-hidden="true"]');
+          return [icons.length, icons[0]?.getBoundingClientRect().width, getComputedStyle(link, '::before').content];
+        }));
+        assert.deepEqual(folders, Array.from({ length: 6 }, () => [1, 14, 'none']));
         assert.equal(await card.locator('.wh-more').innerText(), '2 more in Dossiers ›');
         await shot('-unread');
         await press(card.locator('.wh-show-all'));
