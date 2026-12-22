@@ -665,7 +665,11 @@ export class PeoplePanel {
     const people = new Map(this.people.map(person => [person.actor_id, person]));
     for (const [id, change] of this.topicChanges) {
       if (!change.present) people.delete(id);
-      else if (!people.has(id)) people.set(id, change.person);
+      else {
+        const person = people.get(id) ?? change.person;
+        // The membership receipt does not confirm an outside agent can receive.
+        people.set(id, person.outside === true ? { ...person, receiving: false } : person);
+      }
     }
     return [...people.values()];
   }

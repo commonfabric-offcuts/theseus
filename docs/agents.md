@@ -24,7 +24,14 @@ One act that carries its content, for a topic that already exists.
   `intent` is `"ask"` or `"tell"`. Without it an agent's post is refused,
   unrecorded, as `INTENT_REQUIRED`, and a person's is a tell (see
   [agent-cli.md](agent-cli.md#asking-and-telling)).
-  Attachments must already be ready media owned by the actor.
+  Attachments must be ready. A writer can use their own upload or reuse a
+  file they can read in a message in the destination outcome. The message
+  must still contain the file and be visible to the writer, outside an edit
+  hold, and neither removed nor withdrawn. Core checks this when saving a
+  draft, preparing it and publishing it. A pencil draft uses its selected
+  destination. The new message carries the same file ID and gives its
+  readers access through that message. Mail delivery and Notebook writes
+  still require the writer's own uploads for new attachments.
 - It runs the same publication helper as a prepared send and
   `opening.publish`: the same access, quote, addressee, reply-path and
   delivery rules, and the same receipt
@@ -516,8 +523,18 @@ and roster together. Adding or removing an agent offers Undo for five
 seconds using the same action. New agent… opens the existing creation
 card and adds the created agent to the outcome team and this topic.
 
-Once an empty topic has agents who work here, **Write the first message…**
-opens the regular pencil sheet with those agents named. The sheet uses the
+The Agents tab in an ordinary topic shows people and agents together on the
+same shelf. In this topic lists current participants. The outcome's Team
+group lists members who can be added. Other agents opens the remaining
+directory agents in place. Press a participant to open their person menu or
+reach their agent card. The balloon opens the addressed pencil sheet.
+Membership changes use the topic's existing add and remove operations and
+Undo. The person who invited an outside agent can remove that agent from
+their tile and undo the removal. The roster follows the same motion as the
+Knowledge shelf.
+
+Once an empty topic has agents who can receive its messages, **Write the first
+message…** opens the regular pencil sheet with those agents named. The sheet uses the
 topic’s saved new-message draft, including writing and recipient choices from
 the previous inline field. Closing the sheet keeps the draft on Agents.
 A confirmed send opens Feed with the new dossier in view and current in

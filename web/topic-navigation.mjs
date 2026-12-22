@@ -181,8 +181,8 @@ export class WorkspacePages {
 }
 
 // An outcome's topics come in three lists (docs/topic-list.md): the ones that
-// are neither done nor archived, the done ones and the archived ones, each
-// newest stable position first. A topic's place is DONE:LIST_POSITION:ID.
+// are neither done nor archived, the done ones and the archived ones.
+// Only the Done list uses completion time for the position in DONE:POSITION:ID.
 // Where the right rail shows an outcome's Build topics (item 297, docs/rails.md),
 // the open list leaves them out (apart): a Build topic not done or archived is in none of the three.
 export const TOPIC_LISTS = { active: {}, done: { done: true }, archived: { archived: true } };
@@ -190,7 +190,13 @@ const listOf = (item, apart = false) => item.archived === true ? 'archived' : it
 // What a list asks Core for: an open list kept apart from the Build topics leaves them out.
 export const listArgs = (list, apart = false) => list === 'active' && apart ? { build: false } : TOPIC_LISTS[list];
 const doneFlag = item => item.state === 'done' ? 1 : 0;
-export const topicPosition = item => `${doneFlag(item)}:${item.list_position}:${item.id}`;
+// Open and Archived use their stable key even when the state or activity
+// timestamp changes. Only unarchived Done rows use the time of completion.
+const key = item => [doneFlag(item), Number.isSafeInteger(item.list_position) ? item.list_position : 0, item.id];
+const completionTime = item => Number.isSafeInteger(item.state_ms) ? item.state_ms : 0;
+const listKey = item => listOf(item) === 'done' ? [1, completionTime(item), item.id] : key(item);
+export const topicPosition = item => listOf(item) === 'done'
+  ? `1:${completionTime(item)}:${item.id}` : `${doneFlag(item)}:${item.list_position}:${item.id}`;
 function position(cursor) {
   const first = cursor.indexOf(':'), second = cursor.indexOf(':', first + 1);
   return [Number(cursor.slice(0, first)), Number(cursor.slice(first + 1, second)), cursor.slice(second + 1)];
@@ -201,7 +207,6 @@ function position(cursor) {
 function compare([doneA, positionA, idA], [doneB, positionB, idB]) {
   return doneA - doneB || positionB - positionA || (idA === idB ? 0 : afterId(idA, idB) ? -1 : 1);
 }
-const key = item => [doneFlag(item), Number.isSafeInteger(item.list_position) ? item.list_position : 0, item.id];
 export const hasPlacement = item => (item?.home === null || validId(item?.home)) && Array.isArray(item.aliases);
 
 // The standing Conversation sits beside the first active page, outside its
@@ -282,7 +287,7 @@ export class TopicPages {
       const title = topicListTitle(item.title, this.titleLimit);
       return title === item.title ? item : { ...item, title, title_truncated: true };
     });
-    return projectClosingTopics(this.instanceId, this.workspaceId, projected.sort((a, b) => compare(key(a), key(b))));
+    return projectClosingTopics(this.instanceId, this.workspaceId, projected.sort((a, b) => compare(listKey(a), listKey(b))));
   }
   accept(answer, cursor = null) {
     if (cursor !== null && (!this.started || cursor !== this.next)) return false;
@@ -295,8 +300,8 @@ export class TopicPages {
     for (const item of answer.items) {
       if (!item || typeof item.id !== 'string' || !item.id || ids.has(item.id) || item.workspace_id !== this.workspaceId ||
           typeof item.title !== 'string' || !Number.isSafeInteger(item.list_position) || item.list_position < 0 || listOf(item, this.apart) !== this.list ||
-          previous !== null && compare(previous, key(item)) >= 0) fail();
-      previous = key(item); ids.add(item.id);
+          previous !== null && compare(previous, listKey(item)) >= 0) fail();
+      previous = listKey(item); ids.add(item.id);
     }
     if (answer.next_cursor !== null && (!answer.items.length || answer.next_cursor !== topicPosition(answer.items.at(-1)))) fail();
     // The person's own order of the outcome's topics, which every page carries (outline-order.mjs).
@@ -344,8 +349,8 @@ export async function readOutcomeUnread(read, instanceId, workspaceId, current) 
   const done = new TopicPages(instanceId, workspaceId, null, 'done');
   const select = () => {
     for (const pages of active.groups?.done === 0 ? [active] : [active, done]) {
-      const items = pages.items, saved = pages.order?.ids;
-      const topic = arrangeItems(items, saved).find(hasUnread);
+      const items = pages.items, saved = pages === done ? undefined : pages.order?.ids;
+      const topic = (saved ? arrangeItems(items, saved) : items).find(hasUnread);
       // A placed topic may still be on a later Core page and precede this one.
       const missingPlace = saved?.some(id => !pages.loaded.has(id) && id !== pages.conversation?.id);
       if (pages.started && topic && (!missingPlace || pages.next === null)) return { topic };
@@ -579,6 +584,7 @@ export class TopicRail {
     for (const [name, parts] of [['done', done], ['archived', archived]]) {
       if (!parts) continue;
       const list = { name, pages: new TopicPages(pages.instanceId, pages.workspaceId, pages.current, name, pages.apart, pages.titleLimit, pages.folderId), ...parts };
+      list.host.dataset.topicGroup = name;
       this.lists.push(list);
       list.details.open = kept[name] === true;
       list.more.onclick = () => this.load(list);
@@ -896,11 +902,11 @@ export class TopicRail {
       const held = owner.get(item.id);
       if (!held || list.pages.readAt > held.pages.readAt) owner.set(item.id, list);
     }
-    // Each list in the person's own order; what they never placed where the list puts it.
+    // Done always follows completion time. Keep saved ranks intact for reopening.
     const saved = book.ids(this.scope), mixed = this.pages.order?.level;
     const rows = this.lists.map(list => {
       const items = list.pages.items.filter(item => owner.get(item.id) === list && this.creating.get(item.id)?.confirmed !== false);
-      return (mixed ? items : arrangeItems(items, saved)).map(item => this.row(item));
+      return (mixed || list.name === 'done' ? items : arrangeItems(items, saved)).map(item => this.row(item));
     });
     // Folder labels and disclosure facts update even while the pointer
     // holds the current arrangement of topic rows.
@@ -925,7 +931,7 @@ export class TopicRail {
           nodes = [...nodes]; nodes.splice(Math.min(links.indexOf(focused), nodes.length), 0, focused);
         }
         const folders = index === 0 ? folderRows : [];
-        if (mixed) {
+        if (mixed && list.name !== 'done') {
           const folderNodes = new Map(folders.map(({ folder, box }) => [rowKey('folder', folder.id), box]));
           const topicNodes = new Map(nodes.map(node => [rowKey('topic', node.dataset.topicId), node]));
           nodes = placeLevel([...folderNodes.keys()], [...topicNodes.keys()], saved)

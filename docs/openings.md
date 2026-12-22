@@ -64,8 +64,10 @@ Refusals are recorded unless the code is `INVALID_ARGUMENT`.
 - Result: `{opening_id, opening_revision, state: "open"}`. The change feed
   records `("actor", actor, "opening", opening_id, revision)`.
 - A duplicate participant is `INVALID_ARGUMENT`, an unknown one
-  `INVALID_RECIPIENT`, and too many `TOO_MANY_PARTICIPANTS`. Another actor's
-  media is `FORBIDDEN`.
+  `INVALID_RECIPIENT`, and too many `TOO_MANY_PARTICIPANTS`. A writer can
+  reuse another actor's ready file through a visible message in the same
+  outcome under the [message attachment rules](agents.md). Core checks
+  access again on publication.
 
 ### `opening.publish`
 
@@ -385,8 +387,10 @@ The browser client (`web/opening.mjs`, `web/opening-view.mjs`,
   upload route under the reserved publish operation ID. The opening stores
   only `{id}` references. The image bytes stay in page memory, so after a
   reload an unfinished image shows "Upload not finished" and must be
-  removed and chosen again. Send refuses, with the reason, until every
-  image is ready.
+  removed and chosen again. Send or Cmd-Return during an upload shows
+  “Sending…” and waits for all the images selected at that press. Editing
+  the opening, changing participants or images, or leaving cancels that
+  send. A failed upload must be retried or removed before sending.
 - Discard asks for confirmation on the page, not in a browser dialog. A
   pending save is settled first. An opening Core never saved is discarded
   on the device alone, without a command.

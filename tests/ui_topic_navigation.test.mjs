@@ -558,3 +558,26 @@ test('item 641 the current topic and a page cursor keep their positions when act
   pages.accept({ instance_id: 'i1', items: [{ ...a, activity_ms: 1000 }], next_cursor: null }, cursor);
   assert.deepEqual(pages.items.map(item => item.id), ['b', 'a'], 'More lists the same topics once');
 });
+
+test('Done pages use completion time for receipt placement, page validation and cursors', () => {
+  const closed = (id, state_ms) => ({ ...topic(id), state: 'done', state_ms });
+  const done = new TopicPages('i1', 'w1', null, 'done');
+  const time = 1750000000000;
+  assert.equal(topicPosition(closed('z', time)), '1:1750000000000:z');
+  done.accept(answer([closed('z', time), closed('a', time)], '1:1750000000000:a'));
+  done.accept(answer([closed('b', time - 1), closed('d', null)], '1:0:d'), done.next);
+  done.accept(answer([closed('c', undefined)]), done.next);
+  assert.equal(done.last(), '1:0:c');
+  assert.equal(topicPosition(closed('x', Number.MAX_SAFE_INTEGER + 1)), '1:0:x');
+  assert.deepEqual(done.items.map(row => row.id), ['z', 'a', 'b', 'd', 'c']);
+  assert.throws(() => done.accept(answer([closed('a', time - 1), closed('z', time)])));
+  assert.throws(() => done.accept(answer([closed('z', time)], '1:878:z')));
+  const reopened = { ...closed('z', null), state: 'active' };
+  done.current = reopened;
+  assert.deepEqual(done.items.map(row => row.id), ['a', 'b', 'd', 'c']);
+  assert.equal(topicPosition(reopened), topicPosition(topic('z')));
+  const archived = new TopicPages('i1', 'w1', null, 'archived');
+  const older = { ...closed('z', time), archived: true }, newer = { ...closed('a', 1), archived: true };
+  archived.accept(answer([newer, older]));
+  assert.equal(archived.last(), '1:878:z');
+});

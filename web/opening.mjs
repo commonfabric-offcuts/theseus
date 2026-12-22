@@ -1,5 +1,5 @@
 import { hasTitle, validActorId } from './creation.mjs';
-import { imageTypes } from './upload-state.mjs';
+import { imageTypes, insertAttachment } from './upload-state.mjs';
 
 // A new topic is one actor-private opening owned by Core: saved whole with its
 // expected revision and published once. This device keeps only writing Core has
@@ -109,6 +109,7 @@ export class OpeningDraft {
     return this.phase;
   }
   async adopt(server,row) {
+    this.imageSend=null;
     this.deviceRow=row;this.recovering=false;
     this.base=server?.revision??0;this.writing=server?writingOf(server):blankWriting();this.receipt=server?.receipt??null;
     if(server)this.source=server.source;
@@ -178,11 +179,12 @@ export class OpeningDraft {
     return {open:'Saved',published:'Topic created',discarded:'This opening was discarded'}[server.state];
   }
 
-  edit(patch) {
+  edit(patch,{upload=false}={}) {
     if(!this.editable)throw Error(this.phase==='unknown'?'Check the unconfirmed send before changing this opening.':'This opening cannot be changed now.');
     if(!patch||Object.keys(patch).some(key=>!fields.includes(key)))throw Error('Only the title, participants, message and images can change.');
     const next={...this.writing,...copy(patch)};
     if(!validWriting(next))throw Error('This change is not valid opening writing.');
+    if(!upload)this.imageSend=null;
     this.recovering=false;this.writing=next;this.localVersion++;this.refusal=null;
     this.persist({input:true}).catch(()=>{});
     this.schedule();
@@ -310,10 +312,26 @@ export class OpeningDraft {
     const waiting=w.attachments.map(ref=>this.media.get(ref.id)??{name:'attachment'}).find(m=>m.state!=='ready');
     if(waiting)return `Finish or remove the image ${waiting.name} before sending.`;
     if([...this.media.values()].some(m=>m.state==='uploading'))return 'Wait for the image upload to finish before sending.';
+    if([...this.media.values()].some(m=>m.state==='failed'))return 'Remove or retry the failed image before sending.';
     return null;
   }
   async send() {
     if(!this.editable)throw Error(this.phase==='unknown'?'Check the earlier send, or Send again with its identical request.':'This opening cannot be sent now.');
+    if(this.imageSend)return;
+    // The upload owns its selection from the paste, before media.begin has
+    // created an attachment reference. Only those exact uploads may finish this send.
+    const pending=[...this.media].filter(([,entry])=>entry.state==='uploading'&&entry.task);
+    if(pending.length){
+      this.imageSend=pending;this.changed();
+      try{
+        const results=await Promise.allSettled(pending.map(([,entry])=>entry.task));
+        if(this.imageSend!==pending||!this.editable||results.some(result=>result.status==='rejected')||
+            pending.some(([id,entry])=>this.media.get(id)!==entry||entry.state!=='ready'||
+              !this.writing.attachments.some(ref=>ref.id===id)))return;
+      }finally{
+        if(this.imageSend===pending){this.imageSend=null;this.changed();}
+      }
+    }
     const problem=this.sendProblem();if(problem)throw Error(problem);
     this.phase='sending';this.refusal=null;this.notice=null;this.changed();
     try {
@@ -386,7 +404,7 @@ export class OpeningDraft {
 
   async discard() {
     if(!this.editable)throw Error('Only an unsent opening can be discarded.');
-    this.cancelSave();this.discarding=true;this.notice=null;this.changed();
+    this.imageSend=null;this.cancelSave();this.discarding=true;this.notice=null;this.changed();
     try {
       if(this.pendingSave){await this.save();if(this.pendingSave)throw Error('An earlier save is not confirmed. Retry before discarding.');}
       if(this.phase!=='editing')return this.phase;
@@ -408,6 +426,7 @@ export class OpeningDraft {
     this.leftover=null;await this.persist();
   }
   async leave(destination,title) {
+    if(this.imageSend){this.imageSend=null;this.changed();}
     const previous=this.departure;this.departure=null;
     if(this.phase==='sending'||this.discarding)throw Error('Wait for Send to finish before leaving.');
     if([...this.media.values()].some(m=>m.state==='uploading'))throw Error('Wait for the image upload to finish, or remove it, before leaving.');
@@ -465,17 +484,40 @@ export class OpeningDraft {
 
   // Image adapter over the existing media commands. Bytes stay in memory until
   // Core confirms them ready; the opening keeps only {id} references.
-  async attach(file) {
-    if(!this.editable)throw Error('This opening cannot be changed now.');
+  async attach(file) {return (await this.attachFiles([file]))[0];}
+  checkFiles(files) {
     const l=this.bootstrap.limits;
-    if(!(file instanceof Blob)||!Number.isInteger(file.size)||file.size<1)throw Error('An empty image cannot be attached.');
-    if(!imageTypes.has(file.type))throw Error('Choose a PNG, JPEG, GIF or WebP image.');
-    if(!file.name||new TextEncoder().encode(file.name).length>l.media_name_utf8_bytes)throw Error('The image name is too long or empty.');
-    if(file.size>l.image_bytes)throw Error('This image exceeds the attachment size limit.');
+    for(const file of files){
+      if(!file)throw Error('Could not read the pasted image. Use Add image.');
+      if(!(file instanceof Blob)||!Number.isInteger(file.size)||file.size<1)throw Error('An empty image cannot be attached.');
+      if(!imageTypes.has(file.type))throw Error('Choose a PNG, JPEG, GIF or WebP image.');
+      if(!file.name||new TextEncoder().encode(file.name).length>l.media_name_utf8_bytes)throw Error('The image name is too long or empty.');
+      if(file.size>l.image_bytes)throw Error('This image exceeds the attachment size limit.');
+    }
     const count=new Set([...this.writing.attachments.map(ref=>ref.id),...[...this.media].filter(([,m])=>m.state==='uploading').map(([id])=>id)]).size;
-    if(count>=l.attachment_count)throw Error('Remove an image before adding another.');
-    const mediaId=this.id(),entry={name:file.name,state:'uploading',message:'',file};
-    this.media.set(mediaId,entry);this.changed();
+    if(count+files.length>l.attachment_count)throw Error('Remove an image before adding another.');
+  }
+  async attachFiles(files) {
+    if(!this.editable)throw Error('This opening cannot be changed now.');
+    this.imageSend=null;
+    try{this.checkFiles(files);}
+    catch(error){
+      // A title alone can publish. Keep one removable error for the refused
+      // batch so the shortcut after paste cannot publish without the images.
+      this.media.set(this.id(),{name:files.length===1?files[0]?.name||'Image':'Images',state:'failed',message:error.message});
+      this.changed();throw error;
+    }
+    const tasks=files.map(file=>{
+      const mediaId=this.id(),entry={name:file.name,state:'uploading',message:'',file};
+      this.media.set(mediaId,entry);
+      entry.task=this.beginUpload(mediaId,entry);
+      return entry.task;
+    });
+    this.changed();
+    return Promise.all(tasks);
+  }
+  async beginUpload(mediaId,entry) {
+    const {file}=entry;
     try {
       const sha256=await digest(file),publishId=this.id(),target={media_id:mediaId};
       const begin=this.envelope('media.begin',{media_revision:0},{name:file.name,content_type:file.type,size_bytes:file.size,sha256,publish_operation_id:publishId},target);
@@ -483,7 +525,7 @@ export class OpeningDraft {
       if(!this.exact(begun,begin)||begun.status!=='committed'||begun.result?.media_id!==mediaId||begun.result.media_revision!==1)throw Error(begun?.error?.message??'The image upload could not be started.');
       if(this.media.get(mediaId)!==entry)return null;
       entry.upload={envelope:this.envelope('media.publish',{media_revision:1},{},target,publishId),sha256};
-      this.edit({attachments:[...this.writing.attachments,{id:mediaId}]});
+      this.edit({attachments:insertAttachment(this.writing.attachments,mediaId,[...this.media.keys()])},{upload:true});
       await this.upload(mediaId,entry);
       return mediaId;
     } catch(error){if(this.media.get(mediaId)===entry){entry.state='failed';entry.message=error.message;}throw error;}
@@ -499,12 +541,14 @@ export class OpeningDraft {
   async retryUpload(mediaId) {
     const entry=this.media.get(mediaId);
     if(!entry?.upload||!entry.file||entry.state!=='failed')throw Error('This image cannot be retried here. Remove it and choose the file again.');
-    try{await this.upload(mediaId,entry);}
+    this.imageSend=null;
+    try{entry.task=this.upload(mediaId,entry);await entry.task;}
     catch(error){if(this.media.get(mediaId)===entry){entry.state='failed';entry.message=error.message;}throw error;}
     finally{this.changed();await this.followIfOwed();}
   }
   detach(mediaId) {
     if(!this.editable)throw Error('This opening cannot be changed now.');
+    this.imageSend=null;
     this.media.delete(mediaId);
     if(this.writing.attachments.some(ref=>ref.id===mediaId))this.edit({attachments:this.writing.attachments.filter(ref=>ref.id!==mediaId)});
     else this.changed();

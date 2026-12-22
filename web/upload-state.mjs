@@ -24,6 +24,15 @@ export function copyNeedsImageReview(row, editor) {
 export function currentImages(editor) {
   return (Array.isArray(editor.uploadState?.entries) ? editor.uploadState.entries : []).filter(e => e?.owner?.kind === 'cycle' && e.owner.id === editor.clientCycleId && e.selected);
 }
+// A later selection can finish first. Insert ahead of it, keeping existing
+// references in their original order.
+export function insertAttachment(refs, id, selectedIds) {
+  const later = selectedIds.slice(selectedIds.indexOf(id) + 1);
+  const next = refs.findIndex(ref => later.includes(ref.id));
+  const result = [...refs];
+  result.splice(next < 0 ? result.length : next, 0, { id });
+  return result;
+}
 export function readableUploads(snapshot) {
   try {
   const s = snapshot?.uploadState;
@@ -31,7 +40,9 @@ export function readableUploads(snapshot) {
     known(s, ['format','revision','client_cycle_id','entries','submission_links']) &&
     Number.isInteger(s.revision) && Array.isArray(s.entries) && s.submission_links && typeof s.submission_links === 'object' &&
     s.entries.every(e => typeof e.selection_id === 'string' && ['file', 'retained-ref'].includes(e.origin) &&
-      known(e, ['selection_id','origin','binding','owner','version','selected','file','bytes_ref','bytes_state','choice','attempts','ready_descriptor','association','local_error','retained_ref','discarded','moved_to','remove_requested']) &&
+      known(e, ['selection_id','origin','binding','owner','version','selected','file','bytes_ref','bytes_state','choice','attempts','ready_descriptor','association','local_error','retained_ref','carrier','discarded','moved_to','remove_requested']) &&
+      (!Object.hasOwn(e, 'carrier') || e.origin === 'retained-ref' && known(e.carrier, ['kind', 'id']) &&
+        e.carrier.kind === 'message' && typeof e.carrier.id === 'string' && e.carrier.id.length > 0) &&
       known(e.binding, ['instance_id','actor_id','editor_key','source_ref','topic_id','captured_cycle_id','authority','draft_at_selection']) &&
       known(e.owner, ['kind','id']) && (!e.file || known(e.file, ['name','size','type','last_modified','sha256'])) &&
       ['cycle', 'submission'].includes(e.owner?.kind) && typeof e.owner.id === 'string' && typeof e.selected === 'boolean' &&
@@ -44,8 +55,15 @@ export function readableUploads(snapshot) {
         ['captured', 'prepared', 'begin-unknown', 'begun', 'publish-unknown', 'ready', 'refused', 'authority-blocked'].includes(a.phase)));
   } catch { return false; }
 }
+// Refused clipboard data has no bytes or journal row. Its warning belongs
+// only to the writing that was active when the paste was attempted.
+export function rejectedPaste(editor) {
+  const failed = editor?.rejectedPaste;
+  return failed && failed.cycle === editor.clientCycleId ? failed : null;
+}
 export function imageBarrier(editor) {
   if (editor.context.kind === 'note') return null;
+  if (rejectedPaste(editor)) return 'Remove the failed paste before sending.';
   if (editor.openingRecovery === 'checking') return 'Checking for interrupted sends and files.';
   if (editor.openingRecovery === 'retry') return 'Could not check for interrupted sends or files. Retry before sending.';
   if (editor.imageStorageError) return 'The image change is not saved on this device. Retry before sending.';

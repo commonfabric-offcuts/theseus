@@ -857,8 +857,12 @@ class MessageEdit:
         if body != now_words:
             body = self._checked_edited_links(db, actor, message, body, protected)
         # 6-7. Words or an attachment, and words that differ.
-        attachments = json.loads(db.execute("SELECT attachments FROM messages WHERE id=?", (message["id"],)).fetchone()[0])
-        added_images = self._edit_images(db, actor, args["attachments"], attachments) if "attachments" in args else []
+        stored, workspace_id = db.execute(
+            "SELECT m.attachments,t.workspace_id FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?",
+            (message["id"],)).fetchone()
+        attachments = json.loads(stored)
+        added_images = (self._edit_images(db, actor, args["attachments"], attachments, workspace_id)
+                        if "attachments" in args else [])
         if not body.strip() and not (attachments or added_images):
             raise Refusal("EMPTY_MESSAGE", EMPTY)
         if body == now_words:

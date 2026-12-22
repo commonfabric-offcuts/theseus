@@ -585,7 +585,7 @@
   margin:0 0 var(--stack-sheet-gap);padding:5px 10px;border:1px dashed var(--line);border-radius:6px;
   -webkit-tap-highlight-color:transparent
 }
-.stack-run::before{content:none}
+.stack-run::before,.stack-more-waiting::before{content:none}
 .stack-run-count{color:var(--stack-cover-accent);font-weight:650;white-space:nowrap}
 .stack-run-detail{min-width:0;overflow:hidden;color:var(--stack-meta-ink);white-space:nowrap;text-overflow:ellipsis;font-weight:400}
 .stack-run-detail time{font-family:ui-monospace,monospace}
@@ -2160,13 +2160,15 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window[data-window-message] :is(.message-card[data-floating-root],[data-floating-root]>.message-card)>.message-reactions
   >:is([data-thumb-chip],.reaction-pending,.message-emoji),
 .message-window[data-window-message] :is(.message-card[data-floating-root],[data-floating-root]>.message-card)
-  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-emoji))){display:none}
+  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-reply-slot,.message-emoji))){display:none}
 .message-window-footer-actions :is(.message-window-reply,.reaction-first[data-thumb-chip]),.message-card-reply{
   --window-action-size:32px;display:inline-grid;grid-auto-flow:column;place-content:center;align-items:center;gap:.12rem;
   inline-size:var(--window-action-size);block-size:var(--window-action-size);min-block-size:var(--window-action-size);
   padding:0;border:1px solid #879598;
   border-radius:50%;background:transparent;color:inherit;font:inherit;line-height:1;opacity:1
 }
+/* A moved card can retain its feed Reply pill. The window owns Reply. */
+.message-window :is(.message-reply-slot,.message-card-reply[data-reply-pill]){display:none}
 .message-window-footer-actions .reaction-ungiven-emoji{filter:grayscale(1) brightness(1.55)}
 .message-window-footer-actions .message-window-reply{align-self:end;flex:none}
 .message-window-footer-actions .message-window-reply[hidden]{display:none}
@@ -2354,7 +2356,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)>.message-reactions
   >:is([data-thumb-chip],.reaction-pending,.message-emoji),
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)
-  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-emoji))){display:none}
+  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-reply-slot,.message-emoji))){display:none}
 .cover-window-popped-out{border:1px dashed var(--line);border-radius:.35rem}
 .message-window-jump.cover-window-popped-out{
   padding:.15rem .4rem;border-color:#5f6e72;
@@ -3374,6 +3376,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   overflow-wrap: anywhere;
   white-space: normal;
 }
+.topic-pin[data-kind=wiki_page] .topic-pin-title { -webkit-line-clamp: 1; }
+.topic-pin-kind { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .topic-pin[data-dimmed] .topic-pin-title { color: color-mix(in srgb, var(--ink) 82%, var(--pin-fill)); }
 .topic-pin[data-dimmed] .topic-pin-icon > .glyph { opacity: .65; }
 .topic-pin-icon:has(.topic-pin-thumbnail:not([hidden])) > .glyph { display: none; }
@@ -3428,7 +3432,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   white-space: nowrap;
   box-shadow: 0 0 0 1px var(--pin-fill);
 }
-.topic-pin-line :is(.topic-pin-remove,.topic-pin-actions) {
+.topic-pin-line :is(.topic-pin-remove,.topic-pin-actions,.topic-pin-discuss) {
   position: absolute;
   top: .05rem;
   display: grid;
@@ -3444,9 +3448,10 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   line-height: 1;
   opacity: 0;
 }
-.topic-pin-remove { left: .6rem; }
+.topic-pin-remove, .topic-pin-line .topic-pin-discuss { left: .6rem; }
+.topic-pin-line .topic-pin-discuss .glyph { width: 12px; height: 12px; }
 .topic-pin-actions { right: .6rem; }
-.topic-pin-line:is(:hover, :focus-within) :is(.topic-pin-remove, .topic-pin-actions) { opacity: 1; }
+.topic-pin-line:is(:hover, :focus-within) :is(.topic-pin-remove, .topic-pin-actions, .topic-pin-discuss) { opacity: 1; }
 .topic-pin-panel {
   order: 1;
   flex: 0 0 calc(100% + var(--lead));
@@ -3502,6 +3507,10 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   object-fit: contain;
 }
 .topic-pin-preview { max-height: 15.5rem; overflow: hidden; padding: .1rem .55rem 0; font-size: .92rem; line-height: 1.5; overflow-wrap: anywhere; }
+.topic-pin-wiki { max-height: 15.5rem; overflow: auto; padding: .1rem .55rem; font-size: .92rem; line-height: 1.5; overflow-wrap: anywhere; }
+.topic-pin-wiki h3 { margin: .45rem 0 .15rem; font-size: .8rem; }
+.topic-pin-fact { white-space: pre-wrap; }
+.topic-pin-fact + .topic-pin-fact { margin-top: .3rem; }
 .topic-pin-preview[data-fade] { mask-image: linear-gradient(black calc(100% - 3rem), transparent); }
 .topic-pin-page-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .3rem; padding: .35rem .55rem 0; font-size: .8rem; }
 .topic-pin-page-foot button { background: transparent; border: 0; padding: .2rem 0; color: var(--accent); font: inherit; font-weight: 600; }
@@ -3530,7 +3539,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 }
 .topic-pins .topic-pins-more:hover { background: var(--row-hover); }
 @media (max-width: 760px), (hover: none) {
-  .topic-pin-line .topic-pin-actions { display: none; }
+  .topic-pin-line :is(.topic-pin-actions, .topic-pin-discuss) { display: none; }
   .topic-pin-line .topic-pin-remove {
     left: auto;
     right: calc(50% - var(--pin-icon) / 2 - .35rem);

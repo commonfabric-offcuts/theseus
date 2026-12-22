@@ -7993,6 +7993,112 @@ for (const change of ['none', 'body', 'offer', 'hide', 'opening', 'failed captur
   });
 }
 
+test('1561 the first pencil shortcut can precede the upload notification repaint', async () => {
+  const f = await imageNote926(), sent = [];
+  f.choose('message');
+  f.write('');
+  f.inline.paintStatus();
+  assert.equal(f.get('inline-send').disabled, true);
+  f.inline.callbacks.send = async editor => { sent.push(structuredClone(editor.draft)); };
+  const paste = f.inline.field.handlers.paste({ clipboardData: { files: [f.file] }, preventDefault() {} });
+  assert.ok(f.inline.state().imageWork);
+  assert.equal(f.get('inline-send').disabled, true, 'the button still shows the empty state');
+  const sending = f.inline.sendFromPencil();
+  await Promise.all([paste, sending]);
+  assert.deepEqual(sent.map(draft => draft.attachments.length), [1]);
+});
+
+test('1561 a recipient offer and an already addressed draft keep every name once on attachment', async () => {
+  const f = await imageNote926();
+  f.editor.edit({ addressees: ['existing', 'station'] });
+  // Exercise the offer/attachment boundary independently of when a surface offers names.
+  Object.defineProperty(f.editor, 'offeredAddressees', { value: ['station', 'dispatcher'] });
+  const upload = f.uploads.add(f.file);
+  const ready = writing.imagesReadyForSend(f.editor, f.uploads.selectionWork());
+  await upload;
+  assert.deepEqual(f.editor.draft.addressees, ['station', 'dispatcher', 'existing']);
+  assert.equal(await ready, true);
+});
+
+for (const change of ['none', 'body', 'removed', 'added', 'mode', 'step', 'close', 'cycle', 'failed', 'invalid file',
+  'add and remove', 'change recipient and undo', 'unreadable paste', 'add and resend', 'readdress and resend',
+  'remove and resend', 'only unreadable', 'only empty']) {
+  test('1561 Reader queues one send from the first paste until both images finish — ' + change, async () => {
+    const f = await imageNote926(), { editor, uploads, file } = f;
+    const sent = [], gate = defer(), capture = uploads.journal.capture;
+    uploads.journal.capture = async (...args) => {
+      await gate.promise;
+      if (change === 'failed' && args[3] === first) throw Error('Device full');
+      return capture(...args);
+    };
+    editor.edit({ body: 'Two pictures' });
+    const reader = Object.assign(Object.create(RealReader.prototype), {
+      mode: 'reply', sessions: { reply: editor }, presentation: f.p, viewToken: 1,
+      dialog: { open: true }, writingReadOnly: () => false, disarm() {}, notice() {}, paintStatus() {}, $: () => ({ children: [] }),
+      compose: { holdSend: () => false }, names: () => [], answering: () => ({}),
+      callbacks: { uploads: () => uploads, send: editor => sent.push(structuredClone(editor.draft)),
+        error: error => { throw error; } },
+    });
+    const empty = new File([], 'empty.png', { type: 'image/png' });
+    if (change.startsWith('only')) {
+      const paste = reader.addImages([change === 'only empty' ? empty : null]);
+      await Promise.all([paste, reader.send(false)]);
+      assert.deepEqual(sent, [], 'a rejected paste cannot send only the caption');
+      const [failure] = writing.imageChoices(uploads);
+      assert.equal(failure.needsAttention, true);
+      await uploads.remove(failure.id);
+      await reader.send(false);
+      assert.equal(sent.length, 1, 'removing the refusal allows sending the caption');
+      return;
+    }
+    const paste = reader.addImages([file, change === 'invalid file' ? empty : file]);
+    const [first] = uploads.current();
+    assert.equal(uploads.current().length, change === 'invalid file' ? 1 : 2);
+    const send = reader.send(false);
+    await reader.send(false);
+    assert.deepEqual(sent, []);
+    if (change === 'body') editor.edit({ body: 'Later' });
+    if (change === 'change recipient and undo') {
+      editor.edit({ addressees: ['dispatcher'] });
+      editor.edit({ addressees: [] });
+    }
+    if (change === 'removed') first.selected = false;
+    const another = ['added', 'add and remove'].includes(change) && uploads.add(file);
+    if (change === 'unreadable paste') await reader.addImages([null]);
+    const extra = change === 'add and resend' && reader.addImages([file]);
+    if (change === 'remove and resend') await uploads.remove(first.selection_id);
+    if (change === 'readdress and resend') editor.edit({ addressees: ['dispatcher'] });
+    const resend = change.endsWith('resend') && reader.send(false);
+    if (change === 'add and remove') await uploads.remove(uploads.current().at(-1).selection_id);
+    if (change === 'mode') ++reader.viewToken;
+    if (change === 'step') reader.presentation = {};
+    if (change === 'close') reader.dialog.open = false;
+    if (change === 'cycle') editor.clientCycleId = 'next';
+    gate.resolve();
+    await Promise.all([paste, send, another, extra, resend]);
+    assert.deepEqual(sent.map(draft => [draft.body, draft.attachments.length]),
+      change === 'none' || resend ? [['Two pictures', change === 'remove and resend' ? 1 : extra ? 3 : 2]] : []);
+    if (change === 'readdress and resend') assert.deepEqual(sent[0].addressees, ['dispatcher']);
+  });
+}
+
+test('1561 a late first media.begin preserves paste order even when the second file uploads first', async () => {
+  const { uploads, editor, file } = await imageNote926();
+  const gate = defer(), command = uploads.api.command;
+  uploads.api.command = async request => {
+    if (request.args.name === file.name) await gate.promise;
+    return command(request);
+  };
+  const first = uploads.add(file);
+  const second = uploads.add(new File(['second'], 'second.png', { type: file.type }));
+  const ready = writing.imagesReadyForSend(editor, uploads.selectionWork());
+  await second;
+  gate.resolve();
+  await first;
+  assert.equal(await ready, true);
+  assert.deepEqual(editor.draft.attachments, uploads.current().map(entry => ({ id: entry.association.media_id })));
+});
+
 test('1315 a changed # destination cancels the picture send', async () => {
   const f = await imageNote926();
   f.editor.edit({ pencil_destination: { topicId: 'station' } });
@@ -9688,8 +9794,7 @@ test('1117 actual pagehide owner releases document URLs and fences a late read',
   assert.equal(x.tabs[1].closed, true);
 });
 
-//1131 keeps the existing shared health read and guarded Releases link.
-test('1135 actual app background health read shows the phases and upgrades its link without changing newer writing or focus', async () => {
+test('1544 background health reads keep the update controls, newer writing and focus when a release dossier arrives', async () => {
   const f = fixture(), base = f.api.view, reads = [];
   let release = { phase: 'starting', number: 364, commit: 'b'.repeat(40), started_ms: 1000, build: 'e'.repeat(20) }, seq = 10;
   f.api.view = (name, args, options) => {
@@ -9708,12 +9813,17 @@ test('1135 actual app background health read shows the phases and upgrades its l
   await f.runObservation('healthLight.load()'); await drain();
   assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
   f.runObservation('releaseToasts.recovered()');
-  const toast = notices()[0], link = toast.children[1];
-  assert.equal(link.textContent, 'What changed'); assert.equal(new URL(link.href, 'https://fixture').searchParams.has('message'), false);
+  const toast = notices()[0], [, reload, dismiss] = toast.children;
+  assert.equal(toast.children[0].children[0].textContent, 'Theseus is updated.');
+  assert.equal(linksIn(toast).length, 0);
+  assert.equal(reload.textContent, 'Reload');
+  assert.equal(dismiss.getAttribute('aria-label'), 'Dismiss update notice');
   release = { ...release, dossier: 'm-' + 'c'.repeat(32) }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
-  assert.equal(notices()[0], toast); assert.equal(toast.children[1], link);
-  assert.equal(new URL(link.href, 'https://fixture').searchParams.get('message'), release.dossier);
+  assert.equal(f.runObservation('releaseToasts.release.dossier'), release.dossier);
+  assert.equal(notices()[0], toast);
+  assert.equal(linksIn(toast).length, 0);
+  assert.equal(toast.children[1], reload); assert.equal(toast.children[2], dismiss);
   assert.equal(writing.value, 'newer unsent writing'); assert.equal(f.document.activeElement, writing);
   assert.ok(reads.every(r => r.options.readClass === 'background')); assert.equal(reads.length, 3);
   f.runObservation('releaseToasts.dispose()');
