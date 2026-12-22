@@ -59,21 +59,29 @@ def read(db, reader, *, now=None):
     return Timers(human, active, woken)
 
 
-def badges(db, pairs):
+def for_pairs(db, pairs):
     """Fetch timers for a bounded page of (reader, Ask) pairs by exact key."""
     keys = {record_key(reader, ask): (reader, ask) for reader, ask in pairs}
     if not keys:
-        return {}
-    return {keys[key]: until for key, until in db.execute(
-        "SELECT key,json_extract(value,'$.until_ms') AS until_ms FROM metadata "
-        "WHERE key IN (SELECT value FROM json_each(?)) AND until_ms>?", (_json(list(keys)), _now_ms()))}
+        return
+    for key, until, woke in db.execute(
+            "SELECT key,json_extract(value,'$.until_ms'),json_extract(value,'$.woke_ms') FROM metadata "
+            "WHERE key IN (SELECT value FROM json_each(?))", (_json(list(keys)),)):
+        yield keys[key], until, woke
 
 
-def clear(db, reader, message):
+def badges(db, pairs):
+    now = _now_ms()
+    return {pair: until for pair, until, _ in for_pairs(db, pairs) if until > now}
+
+
+def clear(db, reader, message, *, if_until_ms=None):
     key = record_key(reader, message)
     old = _get(db, key)
     if old is None:
         return False
+    if if_until_ms is not None and (old["until_ms"] != if_until_ms or "woke_ms" in old or if_until_ms <= _now_ms()):
+        raise Refusal("SNOOZE_CHANGED", "This snooze changed. Check the current timer in For you.")
     if "woke_ms" in old:
         from . import owner_signal
         owner_signal.cancel_ask(db, reader, message, old["woke_ms"])
@@ -103,8 +111,12 @@ def set_timer(store, db, reader, envelope, *, remove=False):
     from . import owner_signal
 
     args = envelope["args"]
-    if set(args) != (set() if remove else {"until_ms"}):
-        raise Refusal("INVALID_ARGUMENT", "Name a single snooze deadline, or no arguments to wake")
+    if remove:
+        guard = args.get("if_until_ms")
+        if args and (set(args) != {"if_until_ms"} or type(guard) is not int or guard <= 0):
+            raise Refusal("INVALID_ARGUMENT", "Wake takes an optional positive deadline in milliseconds")
+    elif set(args) != {"until_ms"}:
+        raise Refusal("INVALID_ARGUMENT", "Name a single snooze deadline")
     if store._actor_kind(db, reader) != "human":
         raise Refusal("NOT_WAITING", "Only a person waiting on this Ask can snooze it")
     message = store._reacted_message(db, reader, envelope["target"])
@@ -112,7 +124,7 @@ def set_timer(store, db, reader, envelope, *, remove=False):
     topic = store._topic(db, reader, message["topic_id"])
     result = {"message_id": ask, "changed": True}
     if remove:
-        if not clear(db, reader, ask):
+        if not clear(db, reader, ask, if_until_ms=guard):
             return dict(result, changed=False), []
     else:
         now, until = _now_ms(), args["until_ms"]

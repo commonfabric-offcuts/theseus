@@ -13,6 +13,7 @@
 import { shippedUnwatched } from './fixtures/shipped_unwatched_865.mjs';
 
 export const GLYPH_OF = Object.freeze({
+  Snooze: 'clock',
   'Copy text':'copy', 'Copy selected text':'copy', 'Copy selected cards':'copy', 'Copy to…':'moveto', 'Copy link':'link', 'Set color':'palette',
   'Open as a full page':'openpage', Done:'pencil', 'Show as text':'text', 'Show as cards':'stack', 'Private Draft':'draft', 'Choose dossier…':'dossier', 'Add image…':'image', 'Side by side':'layout', Star:'star', Delete:'drop', 'Undo delete':'undo',
   'Star for me': 'star', Unstar: 'starred', Rename: 'pencil', 'Show all messages': 'all', 'Show latest and unread replies': 'latest',
@@ -47,6 +48,7 @@ export const glyphOf = label => (Object.hasOwn(GLYPH_OF, label) ? GLYPH_OF[label
 // today's web/glyphs.mjs, so a drawing blanked, swapped or redrawn there fails these checks (misdrawn below).
 const folderPlus = { d: 'M3 7V4h7l3 3h8v13H3Z M3 7h18 M12 10v7 M8.5 13.5h7' };
 export const APPROVED = Object.freeze({
+  clock: { sw: '1.7', d: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 6.5V12l4 2.5' },
   // Item 807's saved-answer tick, approved in #16679.
   'answer-saved': { vb: '0 0 16 16', sw: '2', d: 'M3.5 8.5l3 3 6-7' },
   // Item 605, four rounded 5×5 squares on the topic Agents control.
