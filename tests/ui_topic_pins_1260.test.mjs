@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ReadThrough, sightingArgs } from '../web/read-through.mjs';
+import { paintCardWords } from '../web/message-card-content.mjs';
 import { TopicPins } from '../web/topic-pins.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -207,7 +208,7 @@ function renderedPins(t, records, messages) {
   const { doc } = f.pins, create = doc.createElement, read = f.pins.read;
   doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: { setProperty() {} } });
   f.pins.nameOf = id => id;
-  f.pins.displayRules = () => [];
+  f.pins.paintCard = (card, item) => { paintCardWords(card, item); };
   f.pins.read = async (name, args, options) => name === 'topic_messages'
     ? { instance_id: instance, topic_id: topic, next_cursor: null, ...messages(args) }
     : read(name, args, options);
