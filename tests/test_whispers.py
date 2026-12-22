@@ -1078,6 +1078,7 @@ VIEW_PATHS = {
     "topic": "summaries, waits and participation are untouched by a whisper; the message that reopened or started it through redact_topic",
     "workspace_topics": "summaries, activity, order and waits are untouched by a whisper; each topic's reopening and source through redact_topic; latest_message reads only the public summary message with private_to IS NULL",
     "workspaces": "per-reader delivery counts",
+    "people": "shared people, the reader's own private topics, visible waits and their own pending deliveries",
     "outcome_light": "reads asks and summaries, which a whisper never writes",
     "source_topics": "_message_access applies visible()",
     "reactions": "visible() on the message before its reactions",
@@ -1133,6 +1134,8 @@ VIEW_PATHS = {
 }
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
+    "aim_next/people.py": ("the recipient's active pending deliveries grouped by visible message author, "
+                           "with VISIBLE before counting and no message words or IDs returned", 1),
     "aim_next/image_stars.py": ("_topic admits the reader, then visible() checks each current message before its "
                                 "picture, removal or star can be returned or changed", 1),
     "aim_next/pulse_cadence.py": ("the last sequence is an internal watermark only. A refresh requires a public, "

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .people import reader_title
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
@@ -248,10 +249,10 @@ def _reply_words_preview(whole, cut, basis):
     return {"tail": body[visible:], "partial": len(body) < len(words)}
 
 
-def _topic_display_title(db, topic):
+def _topic_display_title(db, actor, topic):
     if topic["kind"] == "conversation":
         return db.execute("SELECT title FROM workspaces WHERE id=?", (topic["workspace_id"],)).fetchone()[0]
-    return topic["title"]
+    return reader_title(db, actor, topic["workspace_id"], topic["id"], topic["title"])
 
 
 class Conversation:
@@ -1286,7 +1287,7 @@ class Conversation:
 
     def _view_reply_destination(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
-        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": _topic_display_title(db, topic),
+        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": _topic_display_title(db, actor, topic),
                 "archived": bool(topic["archived"])}}
 
     def _view_topic(self, db, actor, args):
@@ -1330,8 +1331,8 @@ class Conversation:
         if retired_revision is not None:
             topic['retired_revision'] = retired_revision
         topic = derived_conversation(topic, asks)
-        if topic["kind"] == "conversation":
-            topic["outcome_title"] = _topic_display_title(db, topic)
+        field = "outcome_title" if topic["kind"] == "conversation" else "title"
+        topic[field] = _topic_display_title(db, actor, topic)
         # D10: the outcome's target, closed, above the conversation; None for an outcome to keep with no target and no checks.
         target = None if self._outside_access is not None else self._outcome_target_line(db, actor, topic["workspace_id"])
         return {"instance_id": self.instance_id, "topic": topic, "participants": participants, "summary": summary,
@@ -1803,7 +1804,7 @@ class Conversation:
                   "relevant_versions": {"topic": topic["version"]}, **self._new_line(db, actor, topic["id"])}
         if args.get("window_snapshot"):
             from .stacks import _seen_seq
-            answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, topic),
+            answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, actor, topic),
                           newest_seq=_seen_seq(db, actor, topic["id"]))
         # The early body bound cannot account for reaction, removal, reading,
         # private-writing and act fields added afterward. Bound the final plain

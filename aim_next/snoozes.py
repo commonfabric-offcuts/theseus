@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import NamedTuple
 
+from .people import reader_title
 from .contract import READABLE, Refusal, _json, _prefix
 from .delivery import _now_ms
 
@@ -203,5 +204,6 @@ def section(db, reader, active, workspace, excluded_workspace, routes):
             count += 1
             if len(items) < 50:
                 items.append(dict(message_id=ask, topic_id=topic, workspace_id=outcome, asked_by=author,
-                                  topic_title=_prefix(title)[0], line=first_line(body), until_ms=active[ask]))
+                                  topic_title=reader_title(db, reader, outcome, topic, _prefix(title)[0], preview=True),
+                                  line=first_line(body), until_ms=active[ask]))
     return {"count": count, "items": items}
