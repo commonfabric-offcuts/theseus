@@ -3376,7 +3376,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.topic-pin[data-kind=wiki_page] .topic-pin-title { -webkit-line-clamp: 1; }
+.topic-pin[data-kind=wiki_page] .topic-pin-title,
+.topic-pin[data-kind=file] .topic-pin-title { -webkit-line-clamp: 1; }
 .topic-pin-kind { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .topic-pin[data-dimmed] .topic-pin-title { color: color-mix(in srgb, var(--ink) 82%, var(--pin-fill)); }
 .topic-pin[data-dimmed] .topic-pin-icon > .glyph { opacity: .65; }

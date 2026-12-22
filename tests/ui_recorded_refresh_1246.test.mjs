@@ -70,6 +70,17 @@ const all = [...recordedReads()].sort();
 const sorted = values => [...values].sort();
 async function ready(f) { await f.reload(); f.loads.length = 0; f.calls.length = 0; }
 
+test('section changes refresh the outcome Wheelhouse only in Conversation Feed', async () => {
+  for (const [kind, feed, expected] of [['topic', true, 0], ['conversation', true, 1], ['conversation', false, 0]]) {
+    const f = fixture();
+    let refreshed = 0;
+    f.context.topic.kind = kind;
+    f.context.singleDossier = { wheelhouse: { visit: { feed }, refresh: () => refreshed++ } };
+    await f.reload();
+    assert.equal(refreshed, expected);
+  }
+});
+
 test('1246 supported initial load follows baseline and paints folded section counts immediately', async () => {
   const f = fixture(); await f.reload();
   assert.deepEqual(sorted(f.loads), all); assert.equal(f.state.shownCount, 3); assert.equal(f.state.folded, true);

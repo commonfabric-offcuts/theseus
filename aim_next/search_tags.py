@@ -14,10 +14,18 @@ PLACE_ACTS = {
     'Trash': ('trash', "json_extract(a.value,'$.trashed')=1"),
 }
 
+
+def outcome_filter(column='w.id', *, hidden=False):
+    ids = '(SELECT value FROM json_each(:unfollowed))'
+    if hidden:
+        return f'{column} IN {ids}'
+    return f'(:unfollowed IS NULL OR {column} IS NULL OR {column} NOT IN {ids})'
+
+
 # Skip between workspaces with a current tag for this reader. The partial
 # index excludes cleared history and names with only resting assignments.
 # The dossier lookup below checks read access for every candidate.
-TAG_WORKSPACES = """
+_ACTIVE_WORKSPACES = """
     WITH RECURSIVE scopes(id) AS (
       SELECT (SELECT workspace_id FROM tag_names INDEXED BY tag_names_recent
               WHERE actor_id=:actor AND shown_count>0 ORDER BY workspace_id LIMIT 1)
@@ -27,8 +35,10 @@ TAG_WORKSPACES = """
               ORDER BY workspace_id LIMIT 1)
       FROM scopes WHERE id IS NOT NULL
     )
-    SELECT id FROM scopes WHERE id IS NOT NULL
+    SELECT id FROM scopes s WHERE id IS NOT NULL AND
 """
+TAG_WORKSPACES = _ACTIVE_WORKSPACES + outcome_filter('s.id')
+HIDDEN_TAG_WORKSPACES = _ACTIVE_WORKSPACES + outcome_filter('s.id', hidden=True)
 
 TAGGED_CANDIDATES = f"""
     SELECT g.target_id
@@ -83,13 +93,13 @@ def _topic_suggestion(db, row, params):
     return answer
 
 
-def word_suggestion(db, actor, scope, words):
+def word_suggestion(db, actor, scope, words, unfollowed=None):
     name = _normalize(words)
     if not 1 <= len(name) <= NAME_LENGTH:
         return None
     prefix = name.casefold()
     params = {'actor': actor, 'prefix': prefix, 'upper': _prefix_end(prefix), 'topic': scope.get('topic'),
-              'workspace': scope.get('outcome')}
+              'workspace': scope.get('outcome'), 'unfollowed': unfollowed}
     source = 'FROM tag_names n INDEXED BY tag_names_prefix'
     if params['topic'] is not None:
         params['workspace'] = db.execute('SELECT workspace_id FROM topics WHERE id=:topic', params).fetchone()[0]
@@ -117,9 +127,10 @@ def word_suggestion(db, actor, scope, words):
     return dict(name=row['name'], count=row['count'])
 
 
-def tagged_candidates(db, params, limit):
+def tagged_query(params, *, hidden=False):
     if params['workspace'] is None:
-        source = (f"FROM ({TAG_WORKSPACES}) s CROSS JOIN target_tags g "
+        scopes = HIDDEN_TAG_WORKSPACES if hidden else TAG_WORKSPACES
+        source = (f"FROM ({scopes}) s CROSS JOIN target_tags g "
                   "INDEXED BY target_tags_applied")
         workspace = 's.id'
     else:
@@ -128,7 +139,12 @@ def tagged_candidates(db, params, limit):
     query = TAGGED_CANDIDATES.format(source=source, workspace=workspace)
     if params['topic'] is not None:
         query += ' AND g.topic_id=:topic'
-    rows = db.execute(query + ' LIMIT :tag_limit', dict(params, tag_limit=limit + 1)).fetchall()
+    return query
+
+
+def tagged_candidates(db, params, limit):
+    rows = db.execute(tagged_query(params) + ' LIMIT :tag_limit',
+                      dict(params, unfollowed=params.get('unfollowed'), tag_limit=limit + 1)).fetchall()
     return [row[0] for row in rows[:limit]], len(rows) > limit
 
 
@@ -162,26 +178,30 @@ _RESOURCE_SCOPES = {
 }
 
 
-def tagged_resources(db, params, limit, kinds):
+def resource_query(params, kind, *, hidden=False):
+    template = _RESOURCE_SCOPES[kind]
     scoped = params['workspace'] is not None
+    scopes = HIDDEN_TAG_WORKSPACES if hidden else TAG_WORKSPACES
     source = ("FROM tag_names n INDEXED BY tag_names_prefix" if scoped else
-              f"FROM ({TAG_WORKSPACES}) s CROSS JOIN tag_names n INDEXED BY tag_names_prefix")
+              f"FROM ({scopes}) s CROSS JOIN tag_names n INDEXED BY tag_names_prefix")
     workspace = ':workspace' if scoped else 's.id'
     source += " CROSS JOIN workspaces w ON w.id=n.workspace_id"
     name = ("n.actor_id=:actor AND n.workspace_id=" + workspace +
             " AND n.name_key=:tag_key AND n.shown_count>0 AND n.resource_shown_count>0")
     targets = (" CROSS JOIN resource_tags g INDEXED BY resource_tags_shown"
                " ON g.actor_id=n.actor_id AND g.workspace_id=n.workspace_id AND g.name_key=n.name_key"
-               " AND g.target_kind=:kind AND g.state='applied'")
+               f" AND g.target_kind='{kind}' AND g.state='applied'")
     topic_filter = " AND g.topic_id=:topic" if params['topic'] is not None else ""
     topics = " CROSS JOIN topics t ON t.id=g.topic_id AND t.workspace_id=w.id"
+    target_scope = source + targets + (" AND g.topic_id IS NULL" if kind == 'link' else topic_filter + topics)
+    return template.format(source=target_scope, tag=name)
+
+
+def tagged_resources(db, params, limit, kinds):
     result = []
     for kind in kinds:
-        target_scope = source + targets + (" AND g.topic_id IS NULL" if kind == 'link' else topic_filter + topics)
         seen = set()
-        for identity, owner, source_id, scope_id, ref in db.execute(
-            _RESOURCE_SCOPES[kind].format(source=target_scope, tag=name), dict(params, kind=kind)
-        ):
+        for identity, owner, source_id, scope_id, ref in db.execute(resource_query(params, kind), params):
             if identity in seen:
                 continue
             if len(result) == limit:
@@ -191,7 +211,7 @@ def tagged_resources(db, params, limit, kinds):
     return result, False
 
 
-def place_candidates(db, actor, topic, workspace, place, limit, roots):
+def place_query(place, *, hidden=False):
     """Bound the reader's act history before resolving current state or ancestry."""
     kind, applied = PLACE_ACTS[place]
     # Hide and Back to the feed use aside acts too. Keep those rows out of
@@ -201,19 +221,34 @@ def place_candidates(db, actor, topic, workspace, place, limit, roots):
         SELECT a.message_id,a.revision,a.value
         FROM message_acts a INDEXED BY reader_stars
         JOIN topics t ON t.id=a.topic_id JOIN workspaces w ON w.id=t.workspace_id
-        WHERE a.owner=:actor AND a.kind=:kind AND {READABLE} {archive_filter}
+        WHERE a.owner=:actor AND a.kind='{kind}' AND {READABLE} {archive_filter}
+          AND {outcome_filter(hidden=hidden)}
           AND (:topic IS NULL OR a.topic_id=:topic)
           AND (:workspace IS NULL OR t.workspace_id=:workspace)
-        ORDER BY a.id DESC LIMIT :limit
+        ORDER BY a.id DESC LIMIT :place_limit
     """
-    params = {'actor': actor, 'topic': topic, 'workspace': workspace, 'kind': kind, 'limit': limit + 1}
-    acts = db.execute(f"""
+    return f"""
         WITH candidates AS MATERIALIZED ({source})
         SELECT a.message_id,(({applied}) AND {VISIBLE} AND a.revision=(
           SELECT max(b.revision) FROM message_acts b
-          WHERE b.message_id=a.message_id AND b.kind=:kind AND b.owner=:actor)) AS eligible
+          WHERE b.message_id=a.message_id AND b.kind='{kind}' AND b.owner=:actor)) AS eligible
         FROM candidates a JOIN messages m ON m.id=a.message_id
-    """, params).fetchall()
+    """
+
+
+def archived_query(*, hidden=False):
+    return f"""
+        SELECT m.id FROM topics t JOIN workspaces w ON w.id=t.workspace_id
+        CROSS JOIN messages m INDEXED BY topic_messages ON m.topic_id=t.id
+        WHERE t.archived AND {READABLE} AND {VISIBLE} AND {outcome_filter(hidden=hidden)}
+          AND (:topic IS NULL OR t.id=:topic)
+          AND (:workspace IS NULL OR t.workspace_id=:workspace)
+        LIMIT :place_limit
+    """
+
+
+def place_candidates(db, params, place, limit, roots):
+    acts = db.execute(place_query(place), dict(params, place_limit=limit + 1)).fetchall()
     partial = len(acts) > limit
     found = {}
     for row in acts[:limit]:
@@ -225,14 +260,7 @@ def place_candidates(db, actor, topic, workspace, place, limit, roots):
     if place == 'Archived' and not partial:
         # A readable archived topic also gives its dossiers the existing
         # Archived search kind. Read its messages through the topic index.
-        rows = db.execute(f"""
-            SELECT m.id FROM topics t JOIN workspaces w ON w.id=t.workspace_id
-            CROSS JOIN messages m INDEXED BY topic_messages ON m.topic_id=t.id
-            WHERE t.archived AND {READABLE} AND {VISIBLE}
-              AND (:topic IS NULL OR t.id=:topic)
-              AND (:workspace IS NULL OR t.workspace_id=:workspace)
-            LIMIT :limit
-        """, dict(params, limit=limit + 1 - len(acts))).fetchall()
+        rows = db.execute(archived_query(), dict(params, place_limit=limit + 1 - len(acts))).fetchall()
         partial = len(acts) + len(rows) > limit
         for row in rows[:limit - len(acts)]:
             found[roots.root(row[0])] = None
