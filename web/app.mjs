@@ -4,7 +4,7 @@ import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { afterPaint, holdAfterPaint } from './after-paint.mjs';
 import { TopicPins, picturePagePin } from './topic-pins.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, finishUnpainted, timingCall } from './action-timing.mjs';
-import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
+import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, fileOpenActions, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
 import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
@@ -12730,6 +12730,8 @@ async function initialize() {
           kind: 'topic_pin.set', target, expected: { authority: { authority_id, authority_epoch } }, args });
       },
       openPicture: openImageWindow,
+      openFile: (pin, opener, still) => fileOpenActions(opener, { attachment: pin.attachment, source: pin.source_ref,
+        topicId: readerTopic, api, instanceId: bootstrap.instance_id, current: still, notice: status }).open(),
       openPage: (id, opener) => openNotebook(id, { opener }),
       openMenu: openMessageMenu, copyLink: copyLinkOnPage,
       openWindow: async (pin, opener, still) => {
