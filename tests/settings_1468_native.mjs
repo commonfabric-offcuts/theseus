@@ -59,8 +59,8 @@ async function exercise(page, origin, control, run) {
   assert.equal(await page.locator('#rail .rail-prefs, #rail #notify, #rail #health-link').count(), 0);
   const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
   const shortcut = mac ? 'Meta+,' : 'Control+,';
-  assert.equal(await start.locator('kbd').textContent(), mac ? '⌘,' : 'Ctrl+,');
-  assert.match(await start.textContent(), /⚙\s*Settings/);
+  assert.equal(await start.locator('kbd').count(), 0);
+  assert.equal(await start.locator('.person-initial').count(), 1);
   // Exercise the real document listener with ordinary writing, another
   // open dialog, then the same shortcut with neither blocking it.
   await page.evaluate(() => {
@@ -107,8 +107,9 @@ async function exercise(page, origin, control, run) {
   await drawer();
   await start.scrollIntoViewIfNeeded();
   // Only the tooltip should lay out the shortcut glyphs, on hover or focus.
-  assert.equal(await start.locator('kbd').evaluate(el => el.getClientRects().length), 0);
-  assert.equal(await start.getAttribute('data-tip'), mac ? 'Settings ⌘,' : 'Settings Ctrl+,');
+  const label = await start.getAttribute('aria-label');
+  assert.match(label, /^.+, Settings$/);
+  assert.equal(await start.getAttribute('data-tip'), label.slice(0, -10) + ' · Settings ' + (mac ? '⌘,' : 'Ctrl+,'));
   assert.equal(await start.getAttribute('aria-keyshortcuts'), shortcut);
   await page.waitForFunction(() => document.getElementById('health-link').textContent === 'Health');
   assert.equal(await page.locator('#settings-open.red').count(), 0);
@@ -120,6 +121,9 @@ async function exercise(page, origin, control, run) {
   assert.match(await start.getAttribute('aria-description'), /attention/);
   await shot('alert');
   await press(start);
+  await panel.locator('#settings-you').waitFor();
+  assert.equal(await heading.innerText(), label.slice(0, -10));
+  await list();
   await panel.locator('#health-link.red').waitFor();
   for (const locator of [start, panel.locator('#health-link')]) {
     assert.deepEqual(await locator.evaluate(el => {
@@ -189,7 +193,7 @@ async function exercise(page, origin, control, run) {
   await page.keyboard.press('Escape');
   await panel.waitFor({ state: 'hidden' });
   await page.waitForFunction(() => document.activeElement.id === 'settings-open');
-  await press(start);
+  await page.keyboard.press(shortcut);
   if (phone) assert.equal(await heading.isVisible(), false);
   else assert.equal(await heading.innerText(), 'Reading');
   assert.equal(await page.evaluate(() => localStorage.getItem('theseus-settings-section')), 'Reading');
@@ -305,6 +309,7 @@ try {
             await page.locator('body[data-ready=true]').waitFor();
             if (phone) await page.locator('#rail-open').tap();
             await page.locator('#settings-open').click();
+            if (phone) await page.locator('.settings-back').tap();
             await page.locator('#health-link').waitFor();
             assert.equal(await page.locator('#settings-people').isVisible(), false);
             assert.equal(await page.locator('#settings-people').getAttribute('href'), null);

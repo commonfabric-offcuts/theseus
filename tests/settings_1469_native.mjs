@@ -50,6 +50,7 @@ async function exercise(page, origin, run) {
   if (phone) await press(page.locator('#rail-open'));
   await press(page.locator('#settings-open'));
   await dialog.waitFor();
+  await list();
   assert.equal(await dialog.locator('#settings-people').isVisible(), operator);
   const before = run.reads.filter(name => name === 'health').length;
   const helper = dialog.getByRole('button', { name: 'Passkey helper', exact: true });
@@ -159,6 +160,7 @@ async function exercise(page, origin, run) {
   assert.equal(new URL(page.url()).search, '?topic=t1');
   if (phone && !await page.locator('#settings-open').isVisible()) await press(page.locator('#rail-open'));
   await press(page.locator('#settings-open'));
+  await list();
   const count = peopleReads().length;
   await search.fill('passkey');
   assert.equal(await hit.count(), 1);

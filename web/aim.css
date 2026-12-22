@@ -436,7 +436,6 @@ button.choice-chip[aria-pressed=true]:hover{background:var(--accent);filter:brig
 main>.brand{margin-bottom:.6rem}
 main>.rail-foot{margin-top:2rem}
 main>#outcomes-home{margin-bottom:.4rem}
-/* On a phone the rail's foot keeps the row the logo block gave it: who you are on its own line, then the guide's ? and Health side by side. */
 @media(max-width:760px){.brand{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem;row-gap:.3rem;margin-bottom:.6rem}.brand #notify{grid-column:1/-1;justify-self:start}}
 /* "← Outcomes" inside an outcome: the lit light, and its words, when another outcome waits on the reader. */
 #outcomes-home .outcome-light{margin-left:.45rem;vertical-align:.02rem}
@@ -802,13 +801,7 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 #thumb-source{flex-shrink:0;min-width:2.75rem}
 .reader-reactions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .45rem;margin:0;padding:.3rem .2rem 0;color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
 #thumb-source[aria-pressed=true]{background:var(--soft);font-weight:700}
-dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;max-height:calc(100dvh - 2rem);padding:1rem 1.25rem 1.25rem;overflow:auto}
-.interaction-guide header{display:flex;align-items:center;justify-content:space-between;gap:1rem}
-.interaction-guide h2{margin:0;font-size:1.05rem}
-.interaction-guide dl{margin:.75rem 0 0}
-.interaction-guide dt{font-weight:650;margin-top:.7rem}
-.interaction-guide dd{margin:.15rem 0 0;color:var(--ink);font-size:.92rem}
-@media(max-width:760px){.message-bar button{min-height:2.5rem;padding:.1rem .7rem}dialog.interaction-guide{width:calc(100% - 1.5rem);height:fit-content;max-height:calc(100dvh - 1.5rem);margin:auto;border:1px solid var(--line);border-radius:1rem}}
+@media(max-width:760px){.message-bar button{min-height:2.5rem;padding:.1rem .7rem}}
 /* A finger can hold the thumbs-up count for names. The message controls
    keep a 44px target, and a cut-off card scrolls under the finger. */
 .reaction-who{display:none}
@@ -816,7 +809,7 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 /* CardScroll retains the same touch cap when a new reply demotes an endpoint. */
 @media(pointer:coarse){.message-card{--card-excerpt-height:60dvh}}
 @media(pointer:coarse){button:is(.reaction-count:not(.reaction-stale),.reaction-first){min-width:2.75rem;min-height:2.75rem}}
-@media(hover:none){.reaction-count:hover,.reaction-choice:hover,.message-bar button:hover:not([aria-pressed=true]){background:transparent}.message-bar button,.guide-open{-webkit-tap-highlight-color:transparent}}
+@media(hover:none){.reaction-count:hover,.reaction-choice:hover,.message-bar button:hover:not([aria-pressed=true]){background:transparent}.message-bar button{-webkit-tap-highlight-color:transparent}}
 /* How a topic reads (docs/topic-reading.md). A card the person has read sits back on a quieter fill; talk between agents is dimmed until the pointer or focus is on it; a reply arrow says the person replied; replies gather in stacks; words show their Markdown. No coloured edge anywhere. */
 :root{--read-card:#eeefec;--read-hover:#e6e8e5;--read-tint:25%;--tip-bg:#222a30;--tip-ink:#fff}
 @media(prefers-color-scheme:dark){:root{--read-card:#12181a;--read-hover:#1f282b;--read-tint:30%;--tip-bg:#e0e8e5;--tip-ink:#151c1f}}
@@ -2886,13 +2879,5 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 .outside-invite p:empty { display: none; }
 .outside-invite-key { user-select: all; overflow-wrap: anywhere; padding: .65rem; background: var(--paper); }
 
-/* The profile groups account and guide in the phone row. In the
-   monogram stack each control occupies a separate line. */
 .rail-foot{display:flex}
-.rail-profile{display:contents}
-#outline[data-single]:not([hidden])~.rail-foot{display:flex;flex-direction:column;}
-@media(max-width:760px),(pointer:coarse){
-  #rail:not(:has(>#outline[data-single]:not([hidden])))>.rail-foot{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem;row-gap:.3rem}.rail-foot #instance-label{grid-column:1/-1;min-width:0}
-  .rail-foot>.rail-profile{display:grid;grid-template-columns:auto;grid-auto-flow:column;gap:.8rem}
-  #outline[data-single]:not([hidden])~.rail-foot>.rail-profile{display:contents}
-}
+#outline[data-single]:not([hidden])~.rail-foot{justify-content:center}

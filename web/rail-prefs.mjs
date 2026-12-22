@@ -2,6 +2,8 @@ import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { healthTitles } from './health.mjs';
 import { KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS } from './pane-keys.mjs';
+import { showGuide, TITLE } from './interaction-guide.mjs';
+import { personAccount, showAccountName } from './person-account.mjs';
 import { newPersonLook } from './new-person-appearance.mjs';
 
 const defaults = {
@@ -62,6 +64,12 @@ export function notificationState(permission) {
 // inspect passkey details or read Health on a keystroke. Resolve a hit again
 // after the view loads because a refresh replaces the actual row elements.
 export function settingsPageRows(name, group) {
+  if (name === 'You') {
+    const who = group.querySelector('.account-name').textContent;
+    return [{ title: who, help: group.querySelector('#person-sign-out') ? 'Account and sign out' : 'Account',
+      find: () => group.querySelector('.account-row') }];
+  }
+  if (name === 'Help') return [{ title: TITLE, help: 'Help', find: () => group }];
   if (name === 'Keyboard shortcuts') return [{ title: name, find: () => group }];
   if (name === 'Health') {
     const rendered = [...group.querySelectorAll('.health-line')];
@@ -110,7 +118,7 @@ function searchResults(doc, groups, query, jump) {
       if (!row.querySelector('[role=group]:not([hidden]), .notification-choice')) continue;
       match(row.querySelector('strong').textContent, () => row, row.querySelector('[id]').textContent);
     }
-    for (const { title, find } of settingsPageRows(name, group)) match(title, find);
+    for (const { title, find, help } of settingsPageRows(name, group)) match(title, find, help);
     if (list.childElementCount) {
       const heading = doc.createElement('h3');
       heading.textContent = name;
@@ -147,7 +155,6 @@ export function railPrefs(doc) {
   const start = doc.getElementById('settings-open');
   const mac = /Mac|iPhone|iPad/.test(win.navigator.platform);
   const shortcut = mac ? '⌘,' : 'Ctrl+,';
-  start.querySelector('kbd').textContent = shortcut;
   start.dataset.tip = 'Settings ' + shortcut;
   showShortcuts(doc, doc.getElementById('keyboard-shortcuts'));
   start.setAttribute('aria-keyshortcuts', mac ? 'Meta+,' : 'Control+,');
@@ -161,7 +168,7 @@ export function railPrefs(doc) {
   const scroll = panel.querySelector('.settings-scroll');
   const phone = win.matchMedia('(max-width: 760px)');
   const available = name => sections.some(button => !button.hidden && button.dataset.section === name);
-  let section = sections[0].dataset.section, opener, flash, timer, pages, active, landing;
+  let section = 'Appearance', opener, flash, timer, pages, active, landing, account;
   let generation = 0;
   try {
     const last = win.localStorage.getItem(sectionKey);
@@ -196,12 +203,13 @@ export function railPrefs(doc) {
 
   function visiblePage() {
     if (!panel.open || search.value.trim() || (phone.matches && !panel.hasAttribute('data-drilled'))) return;
-    return section === 'Health' || section === 'People' ? section : undefined;
+    return ['Health', 'People', 'You', 'Help'].includes(section) ? section : undefined;
   }
 
   function render(person) {
     const query = search.value.trim();
-    heading.textContent = query ? 'Search: ' + query : section;
+    heading.textContent = query ? 'Search: ' + query : section === 'Help' ? TITLE
+      : section === 'You' ? panel.querySelector('.account-name').textContent : section;
     panel.toggleAttribute('data-searching', Boolean(query));
     for (const button of sections) {
       if (!query && button.dataset.section === section) button.setAttribute('aria-current', 'true');
@@ -213,9 +221,11 @@ export function railPrefs(doc) {
     if (query) results.append(searchResults(doc, groups.filter(group => available(group.getAttribute('aria-label'))), query, choose));
     scroll.scrollTop = 0;
     const next = visiblePage();
-    if (pages && active !== next) {
+    if (active !== next) {
       active = next;
-      if (next) return pages.show(next, person);
+      if (next === 'Help') return showGuide(panel.querySelector('.interaction-guide dl'));
+      if (next === 'You') { account?.open(); return; }
+      if (next) return pages?.show(next, person);
     }
   }
 
@@ -269,6 +279,7 @@ export function railPrefs(doc) {
   const open = (from, event, target, person) => {
     if (panel.open || doc.querySelector('dialog:modal, [aria-modal=true]:not([hidden])')) return;
     event?.preventDefault();
+    active = undefined;
     opener = from;
     search.value = '';
     panel.removeAttribute('data-drilled');
@@ -279,7 +290,8 @@ export function railPrefs(doc) {
     // Don't raise a phone keyboard before the person taps Search.
     (phone.matches ? panel.querySelector('.settings-close') : search).focus();
   };
-  start.onclick = () => open(start);
+  start.onclick = () => open(start, null, 'You');
+  panel.querySelector('.guide-shortcuts').onclick = () => choose('Keyboard shortcuts');
   panel.onclose = () => {
     flash?.classList.remove('settings-match');
     if (panel.open) return;
@@ -348,14 +360,27 @@ export function railPrefs(doc) {
 
   return {
     showing: name => visiblePage() === name,
-    openShortcuts: from => open(from ?? start, null, 'Keyboard shortcuts'),
+    openHelp: () => open(doc.activeElement === doc.body ? start : doc.activeElement, null, 'Help'),
+    account(bootstrap, viewer, signOut, grants) {
+      account = personAccount(start, panel, bootstrap, viewer, shortcut, signOut, grants);
+      if (visiblePage() === 'You' || (panel.open && search.value.trim())) {
+        active = undefined;
+        render();
+      }
+    },
+    renameViewer(name) {
+      showAccountName(start, panel, name, shortcut);
+      if (visiblePage() === 'You') heading.textContent = name;
+    },
     refreshSearch() { if (panel.open && search.value.trim()) render(); },
     signedOut() {
       const link = panel.querySelector('#settings-people');
       link.hidden = true;
       link.removeAttribute('href');
       panel.querySelector('.health-ways a[href="?people"]')?.remove();
-      if (section === 'People') section = sections[0].dataset.section;
+      account?.clear();
+      account = undefined;
+      if (section === 'People') section = 'Appearance';
       if (panel.open) panel.close();
       results.replaceChildren();
     },

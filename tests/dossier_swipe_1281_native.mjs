@@ -97,6 +97,7 @@ try {
         step = 'preference ' + name;
         if (phone) await press(page.locator('#rail-open'));
         await press(page.locator('#settings-open'));
+        if (phone) await page.locator('#settings-dialog .settings-back').tap();
         await press(page.locator('#settings-dialog [data-section=Gestures]'));
         await pref.scrollIntoViewIfNeeded();
         assert.equal(await choice(before).getAttribute('aria-pressed'), 'true');

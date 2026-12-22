@@ -112,6 +112,7 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
     .map(k => [k, localStorage.getItem(k)]));
   const toggle = async value => {
     await page.locator('#settings-open').click();
+    if (phone) await page.locator('#settings-dialog .settings-back').tap();
     await page.locator('[data-section="Side rail"]').click();
     await page.locator(pref + ' button[data-value="' + value + '"]').click();
     assert.equal(await page.evaluate(k => localStorage.getItem(k) || '', key), value);

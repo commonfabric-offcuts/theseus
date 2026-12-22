@@ -85,6 +85,7 @@ for (const { name, engine, width, scheme } of cases.filter(item => item.name.inc
     const highlight = page.locator('.look-switch[data-switch="highlight"]');
     if (phone) await press(page.locator('#rail-open'));
     await press(page.locator('#settings-open'));
+    if (phone) await page.locator('#settings-dialog .settings-back').tap();
     await press(page.locator('#settings-dialog [data-section=Appearance]'));
     await press(highlight.getByRole('button', { name: 'White', exact: true }));
     const white = await checkTint('#ededed', '#45c08a');

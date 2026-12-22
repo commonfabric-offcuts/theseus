@@ -94,15 +94,13 @@ use Return on it to focus the title field above the strip. Escape on an
 empty title or another press on **+** closes it and returns focus to **+**.
 
 The phone drawer scrolls as one list with either setting. Initials stay
-beside the trees, above the account, guide and Settings tiles. Only a strip too tall to fit scrolls on its
+beside the trees, above your Settings monogram. Only a strip too tall to fit scrolls on its
 own.
 
 On desktop, selected trees share one scroll in outcome order. The strip
 scrolls separately. Each tree keeps its own place when shown alone until reload.
-The three tiles stay at the bottom of the strip or phone drawer. With
-the strip off they form a row across the foot. The initial opens the account,
-**?** opens Pointer, keys and taps, and the gear opens Settings. Keyboard
-shortcuts follows Gestures under This device. The guide links there too.
+Your monogram stays at the bottom of the strip or phone drawer. With
+the strip off it sits at the left of the foot. It opens Settings on You.
 Opening a topic elsewhere adds its outcome to the selection.
 
 The switch defaults to Off on this device (`theseus-one-outcome`). The
@@ -375,16 +373,20 @@ existing editor and recovery controls (`web/command-checks.mjs`,
 
 ### The rail's foot
 
-The foot has three 28 px tiles with 44 px targets on phones. It stays
-at the bottom of the monogram column as outcomes scroll above it. When
-the column is absent, the tiles sit in a row across the rail or drawer.
-On pages without a rail, such as Outcomes, that row ends the main column. The shell keeps one copy as the reader moves between
-pages (`in-place-navigation.mjs` and `placeBrand` in `outcome-scope.mjs`).
+The foot has one 28 px user monogram with a 44 px target on phones and
+coarse pointers. It stays at the bottom of the monogram column while the
+outcomes scroll above it. Without a strip it sits at the left of the foot.
+On pages without a rail, the foot ends the main column. The shell keeps
+one copy as the reader moves between pages.
 
+Press the monogram to open Settings on You. It shows your name and this
+Theseus instance. A signed-in person can also stop an operator from posting
+on their behalf or sign out of this browser. The Settings shortcut (⌘, or
+Ctrl+,) keeps the last section. Press **?** outside writing to open Help.
 The guide links to Settings → Keyboard shortcuts. The three lists come
 from `pane-keys.mjs`, followed by the reader's current Option-number
 assignments. `tests/rail_tiles_1559_native.mjs` checks these paths and
-the signed-in menu in both drawer and desktop layouts.
+the signed-in account in both drawer and desktop layouts.
 
 The Settings button and the Health entry inside it share the same alert
 dot. [Health](health.md#where-it-is) opens inside Settings. Operators can
@@ -678,8 +680,8 @@ between topics, Conversations, outcomes and Outcomes home goes like this:
    right rail and the drawer's backdrop stay as the same elements. The rail
    that holds the outline is never taken out of the page, so it keeps its
    scroll and its focus. The logo block above the outline and the rail's foot
-   under it are put back as they read, the guide's ? included until the new
-   run puts its own in its place, so the rail never grows shorter during the
+   under it are put back as they read, including the account monogram,
+   so the rail never grows shorter during the
    move: scrolled near its end, it would otherwise be pulled up to that end and
    carried past where it was.
    The retired run keeps finding its own elements by id, so work it still had

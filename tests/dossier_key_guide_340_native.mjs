@@ -50,6 +50,7 @@ try {
     if (phone) await page.locator('#rail-open').tap();
     const legend = page.locator('#keyboard-shortcuts');
     await page.locator('#settings-open').click();
+    if (phone) await page.locator('#settings-dialog .settings-back').tap();
     await page.locator('[data-section="Keyboard shortcuts"]').click();
     const feed = legend.getByText('In the messages', { exact: true }).locator('xpath=following-sibling::dl[1]');
     const rail = legend.getByText('In Dossiers', { exact: true }).locator('xpath=following-sibling::dl[1]');

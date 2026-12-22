@@ -84,9 +84,8 @@
       <div id="skills-links" aria-labelledby="skills-heading"></div>
       </section>
       <div class="rail-foot">
-        <div class="rail-profile"><details id="instance-label" class="person-account" hidden></details></div>
-        <button type="button" id="settings-open" class="rail-tile" aria-haspopup="dialog" aria-controls="settings-dialog">
-          <span aria-hidden="true">⚙</span><span class="sr-only">Settings <kbd hidden aria-hidden="true"></kbd></span>
+        <button type="button" id="settings-open" class="rail-tile person-account" aria-label="Settings" aria-haspopup="dialog" aria-controls="settings-dialog">
+          <span class="person-initial" aria-hidden="true"></span>
         </button>
       </div>
     </nav>
@@ -347,6 +346,10 @@
         <input type="search" placeholder="Search" aria-label="Search settings" autocomplete="off">
       </label>
       <nav aria-label="Settings sections">
+        <button type="button" data-section="You">
+          <span class="person-initial" aria-hidden="true"></span>
+          <span class="account-summary"><strong class="account-name">You</strong><small>Account</small></span>
+        </button>
         <h3>This device</h3>
         <button type="button" data-section="Appearance"><span aria-hidden="true">◐</span>Appearance</button>
         <button type="button" data-section="Reading"><span aria-hidden="true">¶</span>Reading</button>
@@ -357,6 +360,8 @@
         <h3>This Theseus</h3>
         <a id="settings-people" data-section="People" hidden><span aria-hidden="true">☺</span>People</a>
         <a id="health-link" class="health-link" href="?health">Health · checking</a>
+        <h3>Help</h3>
+        <button type="button" data-section="Help"><span aria-hidden="true">?</span>Pointer, keys and taps</button>
       </nav>
       <div class="prefs-footer">Kept on this device: Appearance, Reading, Side rail, Gestures.
         <button type="button">Reset to defaults</button>
@@ -369,6 +374,13 @@
         <button type="button" class="settings-close" aria-label="Close Settings">×</button>
       </div>
       <div class="settings-scroll">
+        <section class="settings-page prefs-group" aria-label="You" id="settings-you" hidden>
+          <div class="account-row">
+            <span class="person-initial" aria-hidden="true"></span>
+            <div><strong class="account-name"></strong><small class="person-account-label"></small></div>
+          </div>
+          <div class="account-row"><div><strong>This Theseus</strong><small class="account-instance"></small></div></div>
+        </section>
         <section class="prefs-group" aria-label="Appearance" hidden>
           <div class="pref-row" data-pref="look">
             <strong>Look</strong>
@@ -449,6 +461,13 @@
         <section class="settings-page" aria-label="People" data-people-page hidden>
           <button id="settings-add-person" type="button" class="primary" aria-expanded="false" disabled>+ Add a person</button>
           <div id="settings-directory"></div>
+        </section>
+        <section class="settings-page prefs-group interaction-guide" aria-label="Help" hidden>
+          <div class="account-row">
+            <span>The <kbd>?</kbd> key opens this page anywhere outside writing.</span>
+            <button type="button" class="guide-shortcuts">Keyboard shortcuts</button>
+          </div>
+          <dl></dl>
         </section>
         <div class="settings-results" aria-live="polite" hidden></div>
       </div>

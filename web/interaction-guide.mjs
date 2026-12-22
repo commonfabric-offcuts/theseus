@@ -1,10 +1,4 @@
-// How Theseus answers the pointer, the keyboard and a finger, on one short
-// page (docs/interaction.md holds the same rules and the checks that keep
-// them). Each rule says the pointer's way, the keys' and the phone's. It opens
-// quietly: the ? key anywhere outside writing, or the ? beside your
-// account at the foot of the side rail (on a phone, the end of its drawer or of the page).
-import { closeOnOutsideClick } from './dismiss.mjs';
-
+// Settings → Help and the ? key share the interaction rules in docs/interaction.md.
 export const TITLE = 'Pointer, keys and taps';
 export const RULES = [
   ['Light a message', 'Point at it, or Tab or ↑ ↓ to it; on a phone, tap it. Its corner shows Pin and ⋯, plus ✅ 🚫 for a go-ahead, Ask for update when available, Show full message on clipped cards and ✕ on a dossier opening with replies. Tab reaches the ☆ in the header, the bar and the controls on the card. Pointing at it or clicking in it also puts the keys there, so ↑ ↓ and Return go on from it, without scrolling and never out of your writing. Click it once it is lit to open it in the Reader; on a phone, tap it again, or tap anywhere else to let the light go.'],
@@ -27,67 +21,23 @@ export const RULES = [
   ['Swipe a dossier', 'On a laptop, swipe right with two fingers on a dossier’s feed title, at least 80 pixels across. On a phone, swipe the title at least 80 pixels to the right and lift. The dossier closes into Dossiers. Hold ⌘ while swiping to archive it or ⇧⌘ to move it to Trash. Swiping right on a starred message also closes its dossier. Swiping right on a closed row in Dossiers flashes that row. Other messages still swipe to fold or unfold.'],
   ['Moving lines', 'In writing, ⌥↑ and ⌥↓ move the line, list item or paragraph you are on, or those selected, above or below its neighbour; ⌘Z puts it back. A phone has no such key.'],
   ['Escape', 'Closes what is open, keeping your writing; so does ✕. A click or tap outside a pop-up closes it too.'],
-  ['?', 'The ? key opens this page, and so does the ? tile next to your account. Keyboard shortcuts opens the full list in Settings.'],
+  ['?', 'The ? key opens this page, and so does Help in Settings.'],
 ];
 
-export class InteractionGuide {
-  constructor(doc = document, shortcuts) { this.doc = doc; this.shortcuts = shortcuts; this.dialog = null; }
-  build() {
-    const doc = this.doc, dialog = doc.createElement('dialog');
-    dialog.className = 'interaction-guide'; dialog.setAttribute('aria-labelledby', 'interaction-guide-title');
-    const header = doc.createElement('header'), title = doc.createElement('h2'), close = doc.createElement('button');
-    title.id = 'interaction-guide-title'; title.textContent = TITLE;
-    close.type = 'button'; close.textContent = '✕'; close.setAttribute('aria-label', 'Close'); close.onclick = () => dialog.close();
-    header.append(title, close);
-    const list = doc.createElement('dl');
-    for (const [term, words] of RULES) {
-      const dt = doc.createElement('dt'), dd = doc.createElement('dd');
-      dt.textContent = term; dd.textContent = words; list.append(dt, dd);
-    }
-    dialog.append(header);
-    if (this.shortcuts) {
-      const link = doc.createElement('button');
-      link.type = 'button';
-      link.className = 'guide-shortcuts';
-      link.textContent = 'Keyboard shortcuts';
-      link.setAttribute('aria-haspopup', 'dialog');
-      link.setAttribute('aria-controls', 'settings-dialog');
-      link.onclick = () => { dialog.close(); this.shortcuts(this.opener); };
-      dialog.append(link);
-    }
-    dialog.append(list);
-    closeOnOutsideClick(dialog, () => dialog.close(), doc.defaultView);
-    doc.body.append(dialog);
-    return dialog;
-  }
-  open(from = this.doc.activeElement) {
-    this.dialog ??= this.build();
-    if (this.dialog.open) return;
-    this.opener = from && from !== this.doc.body ? from : this.button;
-    this.dialog.showModal();
-  }
-  // Keep the guide between the account and Settings across in-place moves.
-  // One the page before drew, put back with the rail's foot by a move in place
-  // (in-place-navigation.mjs), gives its place to this one.
-  offer(label) {
-    const there = label?.parentElement.querySelector('.guide-open');
-    if (!label || (there && there === this.button)) return;
-    const button = this.button = this.doc.createElement('button');
-    button.type = 'button'; button.className = 'guide-open rail-tile';
-    button.dataset.tip = TITLE;
-    button.setAttribute('aria-haspopup', 'dialog');
-    const face = this.doc.createElement('span');
-    face.textContent = '?';
-    button.append(face);
-    button.setAttribute('aria-label', 'How Theseus answers the pointer, keys and taps');
-    button.onclick = () => this.open(button);
-    if (there) there.replaceWith(button); else label.after(button);
+// Build the long list only on the first visit to Help.
+export function showGuide(list) {
+  if (list.childElementCount) return;
+  for (const [term, words] of RULES) {
+    const dt = list.ownerDocument.createElement('dt'), dd = list.ownerDocument.createElement('dd');
+    dt.textContent = term;
+    dd.textContent = words;
+    list.append(dt, dd);
   }
 }
 
 // Whether a key press is the ? that opens the guide: not while writing or in a pop-up.
 export function asksForGuide(event, doc = document) {
-  if (event.key !== '?' || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return false;
+  if (event.defaultPrevented || event.key !== '?' || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return false;
   const at = doc.activeElement;
   if (at && (at.matches?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]'))) return false;
   return !doc.querySelector('dialog[open]');
