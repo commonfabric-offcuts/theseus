@@ -34,6 +34,10 @@ async function withDraft(use, route = '?topic=t1', touch = false) {
       await page.locator('body[data-ready=true]').waitFor();
       if (route.startsWith('?topic=')) await page.locator('#topic-team-link').click();
       if (resume) return page.locator('[data-creation-setup]');
+      if (route.startsWith('?topic=')) {
+        const shelf = page.locator('.topic-roster-toggle[aria-expanded]');
+        if (await shelf.getAttribute('aria-expanded') === 'false') await shelf.click();
+      }
       await page.getByRole('button', { name: route.startsWith('?topic=') ? 'New agent…' : '+ New agent', exact: true }).click();
       const draft = page.locator('[data-agent-draft]');
       await draft.locator('[data-outcome="health-work"]').waitFor();

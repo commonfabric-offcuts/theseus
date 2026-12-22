@@ -1246,6 +1246,23 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .rail:not(.open)>:not(.notice,.page-notices){display:none!important}
 .rail:not(.open)>.notice:not([hidden]),.rail:not(.open) #page-notices>.notice:not([hidden]){margin:.6rem 1rem 0}
 }
+/* Only the topic link owns the ellipsis. Let its pill and focus ring
+   extend into the gutter while keeping the text aligned with the title. */
+#main #workspace-name:has(>.workspace-eyebrow-link){display:flex;min-width:0;overflow:visible;text-indent:0;margin-inline-start:0}
+.workspace-eyebrow-link{display:block;max-width:100%;margin:-.2rem 0 -.2rem -.5rem;padding:.2rem .5rem;
+  overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:999px;color:inherit;text-decoration:none}
+.workspace-eyebrow-link:focus-visible{background-color:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink)}
+@media(hover:hover){
+  .workspace-eyebrow-link:hover{background-color:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink)}
+}
+@media(max-width:760px),(pointer:coarse){
+  /* Grow the hit area equally above and below the line, without moving the
+     title. Keep the painted pill and ring clear of the neighboring controls. */
+  .workspace-eyebrow-link{--hit-pad:max(0px,15px - .5lh);min-width:44px;min-height:44px;
+    border:7px solid transparent;background-clip:padding-box;padding-block:var(--hit-pad);
+    margin-block:calc(-7px - var(--hit-pad));margin-inline:calc(-.5rem - 7px) -7px;max-width:calc(100% + 14px)}
+  .workspace-eyebrow-link:focus-visible{outline-offset:-6px}
+}
 @media(min-width:761px) and (pointer:coarse){
 .workspace-layout:has(.topic-header[data-topic-header-layout="phone"])>main{grid-column:2}
 .workspace-layout:not(:has(>.rail[hidden])) .topic-header[data-topic-header-layout="phone"] #rail-open{display:inline-flex;align-items:center;flex:none;padding:.3rem .8rem;border-radius:1.4rem;font-size:.85rem;color:var(--accent)}

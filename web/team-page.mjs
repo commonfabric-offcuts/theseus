@@ -774,6 +774,7 @@ export class TeamPage {
       entry.append(name, el(this.doc, 'p', 'agent-card-kind', 'Writes in this topic · not on this team'));
       this.grid.before(entry);
     }
+    this.topicRoster?.reveal();
     const destination = card ?? this.visitingAuthor;
     destination.tabIndex = -1;
     lightRosterTarget(destination);

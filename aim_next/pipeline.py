@@ -338,7 +338,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             self._touch_topic(db, db.execute("SELECT * FROM topics WHERE id=?", (topic_id,)).fetchone())
 
     def _build_counts(self, counts, builds):
-        """{unread, addressed} summed over the Build topics given, from _unread's {topic_id: [unread, addressed, workspace_id]}."""
+        """Sum a complete rail batch, or the delivery totals of a paged Build list."""
+        from .rail_counts import RailCounts
+        if isinstance(counts, RailCounts):
+            return counts.totals(builds)
         found = [counts[topic] for topic in builds if topic in counts]
         return {"unread": sum(entry[0] for entry in found), "addressed": sum(entry[1] for entry in found)}
 

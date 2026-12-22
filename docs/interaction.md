@@ -349,7 +349,10 @@ the usual marks and waits. Follow restores the global counts immediately.
 
 ## Writing
 
-- ⇧⌘-click a topic to write to it in the pencil sheet.
+- ⇧⌘-click a topic or Conversation balloon to write to it in the pencil sheet.
+  You can also hover over it and press ⇧⌘Return outside writing and dialogs.
+  Escape returns focus to the previous control, or to the hovered link if
+  the page itself had focus.
 - **Send history.** Up in an empty main pencil or cover Ask field recalls
   a confirmed send on this device. Keep pressing Up for older sends. Down
   moves toward newer sends and back to the empty field. Escape clears recalled
