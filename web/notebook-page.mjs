@@ -22,6 +22,7 @@ import { DRAFT_TIP } from './topic-navigation.mjs';
 import { NotebookViews } from './notebook-view.mjs';
 import { watchNotebookCaret } from './notebook-caret.mjs';
 import { chooseNotebookDestination } from './notebook-transfer.mjs';
+import { notebookCitation, citationRange } from './notebook-passages.mjs';
 import { drawnText, drawnRevision, formatWords, literalWords, composeFormattedWords } from './message-format.mjs';
 import { ActorStarChanges, supportsAdmission } from './freshness.mjs';
 
@@ -45,7 +46,7 @@ export function notebookMenuItems(page,{rail=false,say=rail?null:page.more}={}) 
     const canWriteCards=()=>canWrite()&&page.mode==='cards'&&page.menuCurrent?.()!==false;
     const extras=position=>page.menuExtras?.(position)??[];
     const items=[
-      ...(!rail && page.pagePinItems ? page.pagePinItems(page.item, page.ownerScope()) : []),
+      ...(!rail && page.pagePinItems ? page.pagePinItems(page.item, page.ownerScope(), page.wikiPageId) : []),
       {key:'star',place:'mark',label:state.starred?'Unstar':'Star',glyph:state.starred?'starred':'star',checked:Boolean(state.starred),act:()=>page.pageAction('memory.star',{starred:!state.starred})},
       {key:'draft',place:'mark',label:'Private draft',glyph:'lock',checked:page.drafted(),disabled:!canWrite(),act:()=>{if(canWrite())page.markDraft(!page.drafted());}},
       {key:'copy',place:'mark',label:'Copy link',glyph:'link',act:()=>page.copyLink()},
@@ -462,6 +463,47 @@ export class NotebookPage extends DeckPage {
       this.storeClosed=this.writing.serial.finally(()=>this.store.close());
     }
     return this.storeClosed ?? this.openingLoad;
+  }
+  async landOnPassage(anchor) {
+    this.citation?.abort();
+    if (anchor.ref && anchor.ref !== this.item || this.editing || this.asking || this.renameSeen || this.text.composing) return;
+    const win = this.doc.defaultView, visit = this.citation = new win.AbortController();
+    const { signal } = visit;
+    const cancel = () => visit.abort();
+    this.listening.signal.addEventListener('abort', cancel, { signal });
+    for (const type of ['pointerdown', 'wheel', 'touchstart', 'keydown', 'input'])
+      this.doc.addEventListener(type, cancel, { signal, capture: true, passive: true });
+    const passage = typeof anchor.text === 'string' ? anchor :
+      await notebookCitation(anchor, this.source, (name, args) => this.read(name, args));
+    if (signal.aborted || !this.host.getClientRects().length) return cancel();
+    if (this.mode !== 'text') this.switchView('text');
+    const field = this.text;
+    const revision = this.source && this.textProjection.body === this.source.body ? this.source.source_ref.revision : null;
+    const range = citationRange(field, passage, revision);
+    if (!range?.getClientRects().length) {
+      this.host.scrollTop = field.scrollTop = 0;
+      // Inline Notes grow with the text. Their beginning can be offscreen
+      // even when both the editor and its sheet are at scrollTop zero.
+      const { top } = field.getBoundingClientRect();
+      revealSelection(field, { selectionRect: { top, bottom: top }, margin: .2 });
+      return cancel();
+    }
+    // The editor and its container can scroll independently. Read the range
+    // again after moving the field, without touching the user's selection.
+    if (field.scrollHeight > field.clientHeight) {
+      revealSelection(field, { onlyOffscreen: true });
+      revealSelection(field, { scroller: field, selectionRect: range.getBoundingClientRect(), margin: .32 });
+    }
+    revealSelection(field, { selectionRect: range.getBoundingClientRect(), margin: .32 });
+    const lights = win.CSS?.highlights;
+    if (!lights || !win.Highlight) return cancel();
+    const name = 'notebook-citation', light = new win.Highlight(range);
+    lights.set(name, light);
+    const timer = win.setTimeout(cancel, 1800);
+    signal.addEventListener('abort', () => {
+      win.clearTimeout(timer);
+      if (lights.get(name) === light) lights.delete(name);
+    }, { once: true });
   }
   readingPassages() {
     // A save receipt can confirm the rendered deck before the next view read.

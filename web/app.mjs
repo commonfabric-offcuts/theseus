@@ -206,7 +206,7 @@ import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
 import { movesInPlace } from './in-place-navigation.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
-import { endPeopleSession, personAccount } from './person-account.mjs';
+import { endPeopleSession, personAccount, showAccountName } from './person-account.mjs';
 import { endOperatorGrant, operatorWriting } from './operator-delegation.mjs';
 import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from './people-signed-out.mjs';
 import { changePeopleSession, readPeopleSessionMarker } from './people-session-change.mjs';
@@ -281,7 +281,7 @@ const headerArrivalEntries = new WeakSet();
 const feedMessages = () => dossierHeads?.messages(views.messages) ?? views.messages;
 // A press held down on the page: the repaints that would move the list under it wait for it to end (press-hold.mjs).
 const pressHold = new PressHold(document);
-const guide = new InteractionGuide(document);
+const guide = new InteractionGuide(document, from => deviceSettings.openShortcuts(from));
 const halfShown = new Set(), atMiddle = new Set();
 // Only observer-selected current entries, not every retained card.
 const seenEntries = new Map();
@@ -5871,9 +5871,9 @@ function jumpTopicAgentQuestion(id) {
   if (target && closeTopicAgents(false)) return landOnMessage(target, { question: true, exact: true });
 }
 
-function openTopicPillMenu(name) {
+function openTopicPillMenu(name, subject = name.pillMenuPerson, returnToFeed = null) {
   const panel = participantsPanel, bar = desktopTopicBar;
-  const { person, label, visiting, onTeam } = name.pillMenuPerson;
+  const { person, label, visiting, onTeam } = subject;
   const id = person.actor_id, agent = person.kind === 'agent';
   const current = () => name.isConnected && participantsPanel === panel && bar.active && panel.topicAdd.current();
   if (!current()) return;
@@ -5885,7 +5885,7 @@ function openTopicPillMenu(name) {
     return act();
   });
   const address = intent => go(() => {
-    if (closeTopicAgents(false)) inline?.popAddressed(id, intent, opener, { explicit: true });
+    if (closeTopicAgents(false)) inline?.popAddressed(id, intent, returnToFeed ?? opener, { explicit: true });
   });
   const items = [];
   if (id !== bootstrap.actor && person.enabled !== false && !person.seat_ended) {
@@ -11113,8 +11113,7 @@ async function initialize() {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') run(() => healthLight.load()); });
     run(() => healthLight.load());
   }
-  $('instance-label').textContent = `${displayActor(bootstrap.actor)} · ${bootstrap.instance_id}`;
-  personAccount($('instance-label'), bootstrap.person, async () => {
+  personAccount($('instance-label'), bootstrap.person, displayActor(bootstrap.actor), async () => {
     await peopleWriting('keepPeopleWriting');
     await changePeopleSession(window, signal => endPeopleSession(api, undefined, signal));
     await pausePeopleSession('signed-out');
@@ -12668,7 +12667,7 @@ async function initialize() {
     const readerTopic = topic.id, pinEpoch = listAccessEpoch;
     const current = () => !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending() &&
       !registry.disposed && topic?.id === readerTopic && listAccessEpoch === pinEpoch;
-    topicPins = new TopicPins({ host: $('topic-pins'), topicId: readerTopic, bootstrap, current, run,
+    topicPins = new TopicPins({ host: $('topic-pins'), topicId: readerTopic, workspaceId: topic.workspace_id, bootstrap, current, run,
       read: (name, args, options) => api.view(name, args, options),
       send: (target, args) => {
         const { authority_id, authority_epoch } = registry.runtime.current;
@@ -12696,7 +12695,9 @@ async function initialize() {
           throw Error('This pinned message cannot be opened in a window.');
         }
       },
-      thumbnail: pin => cardImageBytes(pin.id)(pin.attachment),
+      openWikiPage: (route, opener) => openDestination(route, 'the wiki page', opener),
+      thumbnail: pin => pin.kind === 'wiki_page'
+        ? pageImage(pin.photo.attachment, pin.photo.source_ref) : cardImageBytes(pin.id)(pin.attachment),
       nameOf: displayActor, displayRules, onScreen, active: readingAllowed,
       see: (item, revision) => readThrough.seenMessage(item.topic_id, { id: item.id, seq: item.seq, revision }),
       openTopic: (destination, message, opener) => openDestination({ ...topicTarget(destination.id, message), land: 'dossier' },
@@ -13163,7 +13164,7 @@ async function refreshDirectory(fresh = false) {
     outsideDirectory = new Map(items.filter(person => person.outside === true).map(person => [actorId(person), person]));
     directoryNames = new Map(items.map(person => [actorId(person), person.name]));
     fillNames($('directory-names'), items, personChoice);
-    $('instance-label').textContent = `${displayActor(bootstrap.actor)} · ${bootstrap.instance_id}`;
+    if (!bootstrap.person) showAccountName($('instance-label'), displayActor(bootstrap.actor));
     teamPanel?.paintPeople(); teamPanel?.paintChoices();
     const onTopic = topic && shell.handles?.topic?.id === topic.id;
     const hasParticipants = onTopic && views?.participants;
@@ -14364,7 +14365,7 @@ function knowledgeControls(current) {
     current, pressHold, beginTiming, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
     wikiWriting: {
       api, bootstrap,
-      notebookSheet: wikiNotebookSheet,
+      notebookSheet: wikiNotebookSheet, wikiPagePinItems,
       tell: (wiki, page, options) => {
         if (current() && topic?.id === wiki.topic_id && !outcomeReached && !authorityReviewPending()) {
           inline?.popWikiMessage(wiki, page, options);
@@ -14392,7 +14393,8 @@ function knowledgeControls(current) {
     openSource: (source, opener) => run(async () => {
       const attached = () => current() && opener.isConnected;
       if (source.kind === 'page') {
-        if (attached()) await openNotebook(source.ref, { opener });
+        const passage = source.revision && (source.text || source.line_start && source.line_end) ? source : null;
+        if (attached()) await openNotebook(source.ref, { opener, passage });
         return;
       }
       if (source.kind === 'message') {
@@ -14979,6 +14981,17 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
   if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
   if (closeTopicKnowledge() === false) return false;
   if (topicAgents) {
+    if (outside && !topicAgents.day && !topicAgents.directMember) {
+      const showing = topicAgents;
+      if (!showing.page?.answer) await showing.loading;
+      const roster = showing.page?.topicRoster;
+      if (roster?.page.current()) {
+        const opening = roster.showOther(true);
+        roster.focus();
+        await opening;
+      }
+      return;
+    }
     if (!gridMember) {
       if (member) {
         const showing = topicAgents;
@@ -15118,15 +15131,27 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
             return jumpOpenDossier(message, () => undoCurrent() && !topicAgents && writingCurrent());
           }),
         } : null,
+        reader: bootstrap.actor,
         state: () => ({
           people: participantsPanel?.presentPeople() ?? [],
           busy: participantsPanel?.busy,
           mayAdd: participantsPanel?.mayAdd,
+          manage: participantsPanel?.manage,
           error: participantsPanel?.error,
         }),
         directory: () => directoryPeople,
         readDirectory: () => refreshDirectory(true),
         color: participantPill,
+        openPeople: () => {
+          if (current() && participantsPanel?.mayAdd) participantsPanel.toggle(true);
+        },
+        personMenu: (person, label, onTeam, anchor) => {
+          if (current()) return openTopicPillMenu(anchor, { person, label, onTeam, visiting: false }, agentTab());
+        },
+        address: person => {
+          if (current() && inline?.admits() && closeTopicAgents(false))
+            inline.popAddressed(person.actor_id, person.kind === 'agent' ? 'ask' : 'tell', agentTab(), { explicit: true });
+        },
         change: (person, present, options) => current() && participantsPanel?.changeTopic(person, present, options),
         openWait: wait => {
           const message = wait?.first_message_id;
@@ -15847,7 +15872,14 @@ function waitingAskMenu(topicId, id) {
   };
 }
 
-function pagePinItems(id, scope) {
+function wikiPagePinItems(id, workspaceId) {
+  return topicPins?.wikiPageItems(id, workspaceId) ?? [];
+}
+
+function pagePinItems(id, scope, wikiPageId) {
+  // Only the Notes editor carried out of a wiki has a parent page.
+  // An independently opened Notebook item still pins its own revision stream.
+  if (wikiPageId && scope?.kind === 'workspace') return wikiPagePinItems(wikiPageId, scope.id);
   return topicPins?.pageItems(id, scope, topic?.workspace_id) ?? [];
 }
 
@@ -16322,6 +16354,13 @@ async function keepNotebookRenames() {
 }
 
 async function openNotebook(id, options = {}) {
+  const opened = await showNotebook(id, options);
+  // All three surfaces have now loaded, restored scroll and focused the page.
+  if (opened && options.passage && !options.card) await openedNotebook(id)?.landOnPassage(options.passage);
+  return opened;
+}
+
+async function showNotebook(id, options) {
   const retiring = wikiNotebookLeaving?.get(id);
   if (retiring) await retiring;
   const inline = wikiNotebookSheets?.get(id);
@@ -16329,6 +16368,13 @@ async function openNotebook(id, options = {}) {
     const page = inline.current;
     if (page.openingLoad) await page.openingLoad;
     if (inline.current !== page || !inline.showing) return false;
+    // On phones the fact card makes the inline editor inert. Its normal
+    // close path can refuse to leave an unfinished discussion.
+    if (options.passage && !options.card) {
+      const card = options.opener?.closest('dialog.wiki-fact-card-host[open]');
+      card?.requestClose();
+      if (card?.open) return false;
+    }
     if (options.mode) page.switchView(options.mode);
     if (options.card) page.pickCardId(options.card);
     if (options.write === 'first') page.focusAfterRename();
@@ -16348,7 +16394,7 @@ async function openNotebook(id, options = {}) {
   if (!windows.current()) return false;
   if (windows.windows.has(id)) {
     if (reader?.dialog.open) await reader.close('parent');
-    return windows.windows.has(id) ? windows.open(id, options) : openNotebook(id, options);
+    return windows.windows.has(id) ? windows.open(id, options) : showNotebook(id, options);
   }
   if (windows.draft?.dockedDraft) windows.draft.requestClose();
   if (windows.draft?.dockedDraft) return false;
@@ -16466,7 +16512,7 @@ function wikiNotebookSheet(id, host, { make, prepareAdopt, current, onMove, open
   sheets.set(id, sheet);
   return {
     options: {
-      viewPreference: notebookViewsOf(), deleteUI: notebookDeleting, askIn: notebookAskIn,
+      pagePinItems, viewPreference: notebookViewsOf(), deleteUI: notebookDeleting, askIn: notebookAskIn,
       startNotebook: options => notebookStartsOf().show(options),
       place: async scope => ({ href: routeHref({ ...scope, page: id }), title: '' }),
       passages: notebookPassagesOf(),

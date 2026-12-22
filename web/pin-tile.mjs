@@ -13,5 +13,5 @@ export function pinTile(doc, button) {
   const title = span('topic-pin-title');
   name.append(title);
   button.append(icon, name);
-  return { icon, title };
+  return { icon, name, title };
 }

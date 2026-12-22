@@ -1,7 +1,7 @@
 import { waitForRead } from './api.mjs';
 import { rememberCarrier, mediaCarrier } from './knowledge-draft.mjs';
 import { pngPicture, shownSize } from './card-picture-layout.mjs';
-import { currentImages, fileAttachmentType, imageBarrier, imageTypes, pair, samePin, readableUploads } from './upload-state.mjs';
+import { currentImages, fileAttachmentType, imageBarrier, imageTypes, insertAttachment, pair, rejectedPaste, samePin, readableUploads } from './upload-state.mjs';
 const copy = structuredClone;
 export const fileDigest = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
 const newAttempt = (role, contentType) => ({ role, media_id: crypto.randomUUID(), begin_operation_id: crypto.randomUUID(),
@@ -28,13 +28,15 @@ export class Uploads {
   pinned(e) { return samePin(e.binding.authority, this.session.authority) && samePin(e.binding.authority, this.registry.runtime.current) && !this.editor.authorityRecovery; }
   selectionWork() {
     const editor = this.editor;
-    if (editor.imageReservation || editor.imageStorageError || editor.uploadOpaque ||
+    if (rejectedPaste(editor) || editor.imageReservation || editor.imageStorageError || editor.uploadOpaque ||
         editor.openingRecovery === 'checking' || editor.openingRecovery === 'retry') return null;
     const selections = this.current();
     const tasks = selections.map(e => this.adding.get(e.selection_id) ?? this.running.get(e.selection_id));
     if (!tasks.some(Boolean) || selections.some((e, index) =>
       !this.selected(e) || e.local_error || (!tasks[index] && !e.association))) return null;
-    return { selections, tasks: tasks.filter(Boolean) };
+    const { lastAddition } = this;
+    return { selections, tasks: tasks.filter(Boolean),
+      unchanged: () => this.lastAddition === lastAddition && selections.every(entry => this.selected(entry)) };
   }
   async settleForReplyClear(clear) {
     this.stoppingReplyUploads = true;
@@ -93,9 +95,9 @@ export class Uploads {
     this.cancel(token);
     if (!valid) throw Error(expired);
   }
-  async choose(token, file) {
+  async choose(token, file, { pasted = false } = {}) {
     this.takeReservation(token, 'That image selection has expired. Choose it again in the current reply.');
-    return file ? this.add(file) : null;
+    return file || pasted ? this.add(file, { pasted }) : null;
   }
   async chooseFiles(token, files) {
     this.takeReservation(token, 'That file selection has expired. Choose it again in the current writing.');
@@ -144,8 +146,18 @@ export class Uploads {
     editor.passiveImages = false;
     editor.uploadState.revision++;
   }
-  async add(file, { start = true, fromFilePicker = false } = {}) {
-    this.admit(file);
+  async add(file, { start = true, fromFilePicker = false, pasted = false } = {}) {
+    this.lastAddition = Symbol();
+    try {
+      if (pasted && !file) throw Error('Could not read the pasted image. Try Add image.');
+      this.admit(file);
+    } catch (error) {
+      if (pasted) {
+        this.editor.rejectedPaste = { id: crypto.randomUUID(), cycle: this.editor.clientCycleId, message: error.message };
+        this.notify();
+      }
+      throw error;
+    }
     this.editor.passiveImages = false;
     const editor = this.editor, state = this.initialize(), selection_id = crypto.randomUUID();
     const isImage = imageTypes.has(file.type);
@@ -212,6 +224,7 @@ export class Uploads {
   // anything: the file as chosen, else the copy saved on this device, else the
   // verified original read back from Theseus. Null when it is not an image.
   async preview(id) {
+    if (rejectedPaste(this.editor)?.id === id) return null;
     const e = this.find(id), d = e.ready_descriptor;
     if (!imageTypes.has(e.file?.type ?? d?.content_type)) return null;
     const held = this.memory.get(id);
@@ -294,7 +307,9 @@ export class Uploads {
         if (e.attempts[e.choice] === a) e.ready_descriptor = copy(response.result);
         if (associate && e.attempts[e.choice] === a && this.selected(e) && this.pinned(e)) {
           e.association = { cycle_id: this.editor.clientCycleId, media_id: a.media_id };
-          if (!this.editor.draft.attachments.some(r => r.id === a.media_id)) this.editor.edit({ attachments: [...this.editor.draft.attachments, { id: a.media_id }] });
+          const refs = this.editor.draft.attachments;
+          if (!refs.some(r => r.id === a.media_id))
+            this.editor.edit({ attachments: insertAttachment(refs, a.media_id, this.current().map(entry => entry.association?.media_id)) });
         }
       }
       e.version++;
@@ -398,6 +413,11 @@ export class Uploads {
   }
 
   async remove(id) {
+    if (rejectedPaste(this.editor)?.id === id) {
+      this.editor.rejectedPaste = null;
+      this.notify();
+      return;
+    }
     const e = this.find(id);
     if (e.owner.kind !== 'cycle' || e.owner.id !== this.editor.clientCycleId) throw Error('An image frozen in an earlier reply cannot be removed.');
     if (this.localDraft) {

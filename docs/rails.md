@@ -88,12 +88,15 @@ the current topic first. Close, Escape and Back return to the same rail
 position. The header chip still opens the current topic alone.
 
 The phone drawer scrolls as one list with either setting. Initials stay
-beside the trees, above Keys. Only a strip too tall to fit scrolls on its
+beside the trees, above the account, guide and Settings tiles. Only a strip too tall to fit scrolls on its
 own. The last **+** opens the same New outcome field as the pencil.
 
 On desktop, selected trees share one scroll in outcome order. The strip
 scrolls separately. Each tree keeps its own place when shown alone until reload.
-Scroll the rail past the trees for Keys, the account line and Prefs.
+The three tiles stay at the bottom of the strip or phone drawer. With
+the strip off they form a row across the foot. The initial opens the account,
+**?** opens Pointer, keys and taps, and the gear opens Settings. Keyboard
+shortcuts follows Gestures under This device. The guide links there too.
 Opening a topic elsewhere adds its outcome to the selection.
 
 The switch defaults to Off on this device (`theseus-one-outcome`). The
@@ -285,8 +288,7 @@ rail.
   the Outcomes heading's pencil, where Return opens the New outcome line.
   ⌘Return starts a new message in the row's topic or the outcome's
   Conversation. A click or a tap on a row leaves the keys on it, wearing their
-  ring (item 462). A "Keys" line under the
-  outline lists them in plain words.
+  ring (item 462). Settings → Keyboard shortcuts lists them in plain words.
   The row the keys reach comes into view by the one rule for what the keys
   select (docs/interaction.md, "What the keys select comes into view"), in the
   rail's own scrolling, never the page's under it.
@@ -367,11 +369,16 @@ existing editor and recovery controls (`web/command-checks.mjs`,
 
 ### The rail's foot
 
-The foot shows the current person and instance, the guide and **Settings**.
-It sits below the last section in the rail and at the end of the phone
-drawer. On pages without a rail, such as Outcomes, it sits at the end of
-the main column. The shell keeps one copy as the reader moves between
+The foot has three 28 px tiles with 44 px targets on phones. It stays
+at the bottom of the monogram column as outcomes scroll above it. When
+the column is absent, the tiles sit in a row across the rail or drawer.
+On pages without a rail, such as Outcomes, that row ends the main column. The shell keeps one copy as the reader moves between
 pages (`in-place-navigation.mjs` and `placeBrand` in `outcome-scope.mjs`).
+
+The guide links to Settings → Keyboard shortcuts. The three lists come
+from `pane-keys.mjs`, followed by the reader's current Option-number
+assignments. `tests/rail_tiles_1559_native.mjs` checks these paths and
+the signed-in menu in both drawer and desktop layouts.
 
 The Settings button and the Health entry inside it share the same alert
 dot. [Health](health.md#where-it-is) opens inside Settings. Operators can

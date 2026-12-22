@@ -163,15 +163,14 @@ try {
           await card('visitor').waitFor();
           assert.equal(await card('relay').count(), 0, 'a waiting visitor is offered as a choice');
           assert.equal(await page.getByRole('radiogroup', { name: 'Agents shown' }).count(), 0);
-          const title = roster.locator('h2');
-          const count = await cardIds();
-          assert.equal(await title.textContent(), 'In this topic · ' + count.length);
+          const title = roster.locator('.topic-roster-here > h3');
+          const count = await roster.locator('.topic-roster-here [data-roster-actor]').count();
+          assert.equal(await title.textContent(), 'In this topic · ' + count);
           assert.match(await card('visitor').textContent(), /In this topic only · not on Release work's team/);
           assert.equal(await card('visitor').getByText('Its queue').count(), 0);
           await card('visitor').getByRole('button', { name: /^\d+ waiting on you here/ }).waitFor();
-          const pillStyle = await add.evaluate(el => ({ height: el.getBoundingClientRect().height,
-            width: el.getBoundingClientRect().width, color: getComputedStyle(el).backgroundColor }));
-          assert.ok(pillStyle.height >= (phone ? 44 : 30) && (phone || pillStyle.height <= 32));
+          const icon = await add.locator('.topic-pin-icon').boundingBox();
+          assert.equal(icon.width, phone ? 54 : 64);
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
           await roster.evaluate(el => el.scrollIntoView({ block: 'start' }));
           await page.screenshot({ path: join(output, name + '-topic.png') });
@@ -184,14 +183,14 @@ try {
           await press(undo);
           await card('relay').waitFor({ state: 'hidden' });
           await add.waitFor();
-          assert.equal(await title.textContent(), 'In this topic · ' + count.length);
+          assert.equal(await title.textContent(), 'In this topic · ' + count);
 
-          const other = roster.getByRole('button', { name: /^Other agents · \d+ ›$/ });
+          const other = roster.getByRole('button', { name: /^Other agents · \d+/ });
           await press(other);
           const outside = roster.getByRole('button', { name: 'Add Additional agent', exact: true });
           await outside.waitFor();
-          const outline = await outside.evaluate(el => ({ width: el.getBoundingClientRect().width,
-            height: el.getBoundingClientRect().height, border: getComputedStyle(el).borderTopStyle }));
+          const outline = await outside.evaluate(el => ({ height: el.getBoundingClientRect().height,
+            border: getComputedStyle(el.querySelector('.topic-roster-picture')).borderTopStyle }));
           assert.equal(outline.border, 'dashed');
           assert.ok(!phone || outline.height >= 44);
           const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
@@ -264,12 +263,8 @@ try {
           assert.deepEqual(restrictedReads, []);
           assert.deepEqual(errors, []);
           report.count = count;
-          report.pillStyle = pillStyle;
+          report.icon = icon;
           report.passed = true;
-
-          function cardIds() {
-            return gallery.locator('[data-team-actor]').evaluateAll(cards => cards.map(card => card.dataset.teamActor));
-          }
 
           async function assertInView(target) {
             const box = await target.boundingBox();
