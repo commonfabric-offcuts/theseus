@@ -57,7 +57,7 @@ try {
         const fits = box => box.left >= column.left - 1 && box.right <= column.right + 1 &&
           box.top >= column.top - 1 && box.bottom <= column.bottom + 1;
         return { event: row.querySelector('.wiki-timeline-fact').textContent, status: row.dataset.timelineStatus,
-          when: time.dateTime, text: time.innerText.replace(/[\\s\\u202f]+/g, ' ').trim(), width: column.width,
+          when: time.dateTime, text: time.innerText.replace(/\s+/g, ' ').trim(), width: column.width,
           dateLines: range.getClientRects().length, fits: fits(date) && (!clock || fits(clock)),
           clockBelow: clock && clock.top >= date.bottom - 1 };
       }));
@@ -80,6 +80,7 @@ try {
         if (!before) assert.equal(row.clockBelow, !phone);
       }
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (phone) await timeline.locator('li').nth(3).evaluate(row => row.scrollIntoView({ block: 'center' }));
       await page.screenshot({ path: join(out, width + '-' + look + '.png') });
     } catch (error) {
       await page.screenshot({ path: join(out, 'failure.png') });
