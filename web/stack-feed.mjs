@@ -197,13 +197,13 @@ export class StackFeed {
   // the menu a right-click on a message opens, from anchor (a title bar's ⋯). colorOf: as arrangeStacks takes it.
   constructor({ list, messages, viewer, instanceId, authority, send, beginTiming, keep, unread, headerUnread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, status = () => {}, line = () => null,
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, replyToDossier = null, canReplyToDossier = () => true, menu = () => {},
-    earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
+    earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCounts = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null, doneFiling = null, archiveFiling = null,
     focusOpenHeading = null, foldArchive = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
     openCover = null, coverSlot = null, floatingEntry = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
-    Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
+    Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCounts, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.replyToDossier = replyToDossier;
     this.canReplyToDossier = canReplyToDossier;
@@ -533,7 +533,7 @@ export class StackFeed {
            (positionOf(stack)?.aside_keep || this.state.starred.has(dossierOf(stack))))).map(dossierOf));
         for (const { stack } of list) suppress.delete(dossierOf(stack));
         for (const root of this.state.trashedRoots) suppress.add(root);
-        if (this.archiveCount) shelf?.setDossierCount(this.archiveCount(), false);
+        if (this.archiveCounts) shelf?.setDossierCounts(this.archiveCounts(), false);
         shelf?.paint(list, suppress);
         this.state.shelved = Boolean(shelf?.drawn);
         if (this.state.shelved === was) return;
@@ -2281,13 +2281,25 @@ export class StackFeed {
     if (!this.shelf && !this.list.ownerDocument.getElementById('things')) return null;
     // Brought back from the shelf, the dossier keeps the keys, as the feed's own Bring back does.
     this.shelf ??= new ArchiveShelf({ doc: this.list.ownerDocument, unread: this.unread, nameOf: this.nameOf, afterRead: () => this.press.over(),
-      readTags: this.archiveTopic && this.readNamed && this.tagSwitches ? async cursor => {
+      readTags: this.archiveTopic && this.readNamed && this.tagSwitches ? async (cursor, tag) => {
         const topicId = this.archiveTopic;
         const page = checkedView(await this.readNamed('dossier_topic_tags', {
           topic_id: topicId, ...(cursor === null ? {} : { cursor }),
         }), this.instanceId);
         if (page.topic_id !== topicId) throw Error('Could not confirm the topic’s tags.');
-        return confirmTagPage(page, { previous: cursor });
+        confirmTagPage(page, { previous: cursor });
+        // A standalone first page replaces the six tag heads that used to
+        // arrive on the unfiltered archive. Continue after the last shown tag.
+        if (cursor !== null) return page;
+        if (tag) {
+          const selected = page.items.find(row => row.key === tag.key);
+          if (selected || !page.next_cursor)
+            page.selected_count = selected ?? { key: tag.key, count: 0, count_more: false };
+        }
+        if (page.items.length <= 6) return page;
+        const last = page.items[5];
+        return { ...page, items: page.items.slice(0, 6), next_cursor: [last.last_used, last.key],
+          next_count: Math.min(24, page.items.length - 6 + page.next_count) };
       } : null,
       tagFailed: this.status, tagArchived: this.tagArchived, tagSwitches: this.tagSwitches, filingItem: this.archiveFiling,
       readTrash: this.archiveTopic && this.readNamed ? async cursor => {
@@ -2315,13 +2327,14 @@ export class StackFeed {
           throw Error('Could not confirm unread counts for the trashed dossiers.');
         return answer.items;
       } : null,
-      read: this.archiveTopic && this.readNamed ? async (cursor, tag) => {
+      read: this.archiveTopic && this.readNamed ? async (cursor, tag, fold) => {
         const topicId = this.archiveTopic;
         const page = checkedView(await this.readNamed(tag ? 'dossier_archive_by_tag' : 'dossier_archive', {
-          topic_id: topicId, limit: 24, ...(tag ? { name: tag.name } : {}), ...(cursor ? { cursor } : {}),
+          topic_id: topicId, limit: 24, ...(fold && { fold }), ...(tag ? { name: tag.name } : {}), ...(cursor ? { cursor } : {}),
         }), this.instanceId);
         if (page.topic_id !== topicId || tag && page.key !== tag.key ||
             !Array.isArray(page.items) || page.items.length > 24 ||
+            fold && page.items.some(item => Boolean(item.aside_done) !== (fold === 'done')) ||
             page.next_cursor !== null && !Array.isArray(page.next_cursor) ||
             page.remaining !== null && (!Number.isSafeInteger(page.remaining) || page.remaining < 0))
           throw Error('Could not confirm the archived dossiers.');
@@ -2703,7 +2716,7 @@ export class StackFeed {
       displaced = this.doc.activeElement;
     } else if (focus && !keepFocus) {
       // Workspaces without Open dossiers still return focus to their local archive view.
-      const shelved = below ? (this.shelf?.panel?.hidden ? this.shelf.toggle : this.shelf?.replicas.get(stack.id)) : null;
+      const shelved = below ? this.shelf?.archiveTarget(stack.id) : null;
       if (moveFocus) { moveFocus(); displaced = this.doc.activeElement; }
       else if (shelved?.isConnected && shelved.getClientRects().length) shelved.focus({ preventScroll: true });
       else if (below && this.state.more?.isConnected && !shownView(this.state).only) this.state.more.focus({ preventScroll: true });

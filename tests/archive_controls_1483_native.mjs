@@ -107,7 +107,7 @@ async function check(browser, origin, width, look, scheme, n) {
     await page.locator('body[data-ready=true]').waitFor();
     if (phone) await page.locator('#things-open').tap();
     await rail.locator('.dock-heading').waitFor();
-    if (!before) await archive.locator('.ol-footer-count').filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
+    if (!before && n) await archive.locator('.ol-footer-count').filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
     else if (n) await replicas.first().waitFor();
     await pause();
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
@@ -116,7 +116,7 @@ async function check(browser, origin, width, look, scheme, n) {
     assert.equal(await archive.getAttribute('aria-expanded'), String(a));
     assert.equal(await trash.getAttribute('aria-expanded'), String(t));
     assert.equal(await trigger.isVisible(), a);
-    assert.equal(await shelf.locator('.archive-panel').evaluate(el => !el.hidden), a);
+    assert.equal(await shelf.locator('#archive-panel').evaluate(el => !el.hidden), a);
     assert.equal(await bin.evaluate(el => !el.hidden), t);
   };
   const measure = locator => locator.evaluate(el => {
@@ -146,6 +146,22 @@ async function check(browser, origin, width, look, scheme, n) {
     assert.equal(await trash.locator('[data-glyph=trash]').count(), 1);
     assert.equal(await trash.locator('.ol-footer-count').textContent(), '');
     await expanded(false, false);
+    assert.equal(await head.locator('.shelf-topics-done-toggle').isVisible(), false);
+    if (!n) {
+      await trash.waitFor();
+      assert.equal(await archive.isVisible(), false);
+      assert.equal(await archive.locator('.ol-footer-count').textContent(), '');
+      await press(trash);
+      await bin.getByText('Trash is empty.').waitFor();
+      assert.equal(await trash.locator('.ol-footer-count').textContent(), '');
+      await expanded(false, true);
+      await reload();
+      await ready();
+      await bin.getByText('Trash is empty.').waitFor();
+      await expanded(false, true);
+      result.passed = true;
+      return;
+    }
     const size = phone ? 44 : 30;
     for (const control of [archive, trash]) {
       const button = await measure(control);
@@ -176,11 +192,11 @@ async function check(browser, origin, width, look, scheme, n) {
       assert.equal(result.focus.color, result.open.color);
       assert.equal(result.hover.color, result.open.color);
     }
-    assert.equal(await shelf.getAttribute('data-view'), n > 18 ? 'list' : 'grid');
+    assert.equal(await shelf.getAttribute('data-view'), 'list');
     if (n) await replicas.first().waitFor();
     if (n === 30) {
       assert.equal(await replicas.count(), 24);
-      await press(shelf.locator('.archive-panel .archive-shelf-more'));
+      await press(shelf.locator('#archive-panel .archive-shelf-more'));
       await replicas.nth(29).waitFor();
       assert.equal(await replicas.count(), 30);
       await rail.evaluate(el => { el.scrollTop = 0; });
@@ -189,13 +205,13 @@ async function check(browser, origin, width, look, scheme, n) {
     assert.equal(await trigger.getAttribute('aria-haspopup'), 'menu');
     const more = await measure(trigger);
     assert.ok(more.width >= size && more.height >= size);
-    if (n === 7 || n === 30) await shot('auto');
+    if (n === 7 || n === 30) await shot('default');
     await press(trigger);
     await menu.waitFor();
     const items = menu.getByRole('menuitemradio');
-    assert.deepEqual(await items.allTextContents(), ['✓AutoGrid up to 18, List after', 'Grid', 'List']);
+    assert.deepEqual(await items.allTextContents(), ['AutoGrid up to 18, List after', 'Grid', '✓List']);
     assert.equal(await menu.locator('.wh-label').textContent(), 'View');
-    assert.equal(await items.first().getAttribute('aria-checked'), 'true');
+    assert.equal(await items.nth(2).getAttribute('aria-checked'), 'true');
     if (phone) assert.ok(await items.evaluateAll(els => els.every(el => el.getBoundingClientRect().height >= 44)));
     if (n === 7) await shot('menu');
     await page.keyboard.press('Escape');
@@ -226,7 +242,7 @@ async function check(browser, origin, width, look, scheme, n) {
     await press(trash);
     if (n >= 7) await bin.locator('li').nth(1).waitFor();
     else await bin.getByText('Trash is empty.').waitFor();
-    assert.equal(await trash.locator('.ol-footer-count').textContent(), n >= 7 ? '2' : '0');
+    assert.equal(await trash.locator('.ol-footer-count').textContent(), n >= 7 ? '2' : '');
     await expanded(true, true);
     await position();
     if (n === 7) await shot('both');
@@ -243,8 +259,10 @@ async function check(browser, origin, width, look, scheme, n) {
     await reload();
     await ready();
     await expanded(true, true);
+    await replicas.first().waitFor();
+    if (n >= 7) await bin.locator('li').nth(1).waitFor();
     assert.equal(await shelf.getAttribute('data-view'), 'grid');
-    assert.equal(await trash.locator('.ol-footer-count').textContent(), n >= 7 ? '2' : '0');
+    assert.equal(await trash.locator('.ol-footer-count').textContent(), n >= 7 ? '2' : '');
     await press(trigger);
     await press(items.first());
     assert.equal(await shelf.getAttribute('data-view'), n > 18 ? 'list' : 'grid');

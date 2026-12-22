@@ -117,11 +117,13 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 @media(pointer:fine) and (hover:hover) and (min-width:761px){:root:not([data-rail-roomy]) .ol-folder{--folder-header-height:1.5rem;--folder-action-width:1.45rem}:root:not([data-rail-roomy]) .ol-folder-name{padding-block:0}}
 .ol-folder-body{margin-inline-start:.95rem;padding-inline-start:.35rem;border-inline-start:1px solid var(--line)}
 .ol-folder-body[hidden]{display:none}
+/* Keep the same glyph mix when the desktop dock overrides its own paper. */
+:root{--ol-footer-paper:var(--look-deep,var(--paper))}
 .ol-footer-glyphs{display:flex;align-items:center;gap:.15rem}
-:is(.ol-footer-glyphs,.ol-conversation-control){--ol-glyph-rest:color-mix(in srgb,var(--muted) 75%,var(--paper))}
-:root[data-look=black] :is(.ol-footer-glyphs,.ol-conversation-control){--ol-glyph-rest:color-mix(in srgb,var(--muted) 85%,var(--paper))}
+:is(.ol-footer-glyphs,.ol-conversation-control){--ol-glyph-rest:color-mix(in srgb,var(--muted) 75%,var(--ol-footer-paper))}
+:root[data-look=black] :is(.ol-footer-glyphs,.ol-conversation-control){--ol-glyph-rest:color-mix(in srgb,var(--muted) 85%,var(--ol-footer-paper))}
 @media(prefers-color-scheme:light){
-  :root[data-look=paper] :is(.ol-footer-glyphs,.ol-conversation-control){--ol-glyph-rest:color-mix(in srgb,var(--ink) 68%,var(--paper))}
+  :root[data-look=paper] :is(.ol-footer-glyphs,.ol-conversation-control){--ol-glyph-rest:color-mix(in srgb,var(--ink) 68%,var(--ol-footer-paper))}
 }
 :is(.ol-topics,.archive-shelf) .ol-footer-control{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:.15rem;
   min-width:30px;min-height:30px;padding:0 .3rem;border:0;border-radius:.4rem;background:transparent;

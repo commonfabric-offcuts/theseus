@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { returnIntent } from '../web/pane-keys.mjs';
+import { StackFeed } from '../web/stack-feed.mjs';
+import { ThingsRail } from '../web/things-rail.mjs';
+import { renderer799 } from './fixtures/renderer799.mjs';
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const tag = { key: 'coast', name: 'Coast', count: 25, count_more: false };
+const tags = { items: [tag], next_cursor: null, next_count: 0, total: 1 };
+const entry = (fold, i) => ({ message_id: fold + i, seq: i + 1, order_key: i + 1, aside_revision: 1,
+  aside_done: fold === 'done', name: 'Record ' + i, latest: i + 1, count: 1, unread: 1 });
+const page = (items, next_cursor = null, remaining = 0) => ({ items, next_cursor, remaining });
+function fixture({ counts = { archived: 25, done: 1 }, picked = null, store = new Map(), read, tagged = counts } = {}) {
+  const { list } = renderer799(), doc = list.ownerDocument, requests = [];
+  doc.body = doc.createElement('body');
+  doc.body.root = true;
+  const rail = doc.createElement('aside');
+  rail.id = 'things';
+  doc.body.append(rail);
+  const original = doc.getElementById.bind(doc);
+  doc.getElementById = id => doc.body.querySelector('#' + id) ?? original(id);
+  doc.querySelector = selector => selector.startsWith('#things .rail-tag-clear') ? null : doc.body.querySelector(selector);
+  doc.defaultView = { addEventListener() {}, localStorage: {
+    getItem: key => store.get(key), setItem: (key, value) => store.set(key, value),
+  } };
+  const feed = { list, state: {}, archiveTopic: 'survey', instanceId: 'test', arrange() {}, moreChanged() {},
+    press: { over: async () => {} }, pending: new Map(), standIns: new Map(),
+    tagSwitches: { picked: () => picked, readCounts: async () => tagged, choose() {} },
+    readNamed: async (name, args) => {
+      const base = { topic_id: 'survey', instance_id: 'test' };
+      if (name === 'dossier_topic_tags') return { ...base, ...tags };
+      requests.push({ ...args, view: name });
+      const answer = await read(args);
+      return { ...base, ...answer, ...(args.name && { key: 'coast', tag_folds: { ...tags, selected_count: tag } }) };
+    } };
+  const shelf = StackFeed.prototype.archiveShelf.call(feed);
+  shelf.beside = () => true;
+  shelf.setDossierCounts(counts);
+  const keys = () => ThingsRail.prototype.treeRows.call({
+    drawnOnce: true, host: rail, sectionRows: () => [],
+  }, false).map(row => row.key);
+  return { doc, shelf, requests, keys, choose(next) { picked = next; shelf.tagChanged(next); } };
+}
+
+test('1570 Done is optional during rollout and otherwise bounded by the mixed total', () => {
+  const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const validator = source.slice(source.indexOf('function validDossierCounts('), source.indexOf('function paintDossierCounts('));
+  const validate = Function(validator + '\nreturn validDossierCounts;')();
+  const counts = { open: 0, archived: 25 }, answer = { topic_id: 'survey', counts };
+  assert.equal(validate(answer, 'survey'), counts);
+  for (counts.done of [0, 1, 25]) assert.equal(validate(answer, 'survey'), counts);
+  for (counts.done of [-1, 26, 0.1, null, '1', Infinity, NaN]) assert.throws(() => validate(answer, 'survey'), /counts/);
+});
+
+for (const done of [1, 24]) for (const picked of [null, tag]) {
+  test('1570 only the requested fold is read with ' + done + ' done ' + (picked ? 'under a tag' : 'in the topic'), async () => {
+    const sizes = { done, archived: 25 - done };
+    const { shelf, requests } = fixture({ counts: { done, archived: 25 }, picked,
+      read: ({ fold }) => page(Array.from({ length: sizes[fold] }, (_, i) => entry(fold, i))) });
+    await settle();
+    assert.equal(requests.length, 0);
+    assert.equal(shelf.root.dataset.view, 'list');
+    const first = done === 1 ? shelf.done : shelf.archived, second = first === shelf.done ? shelf.archived : shelf.done;
+    for (const fold of [first, second]) {
+      assert.equal(fold.count.textContent, String(sizes[fold.key]));
+      assert.equal(fold.toggle.hidden, false);
+      assert.equal(fold.panel.hidden, true);
+      fold.toggle.onclick();
+      await settle();
+      assert.equal(fold.list.length, sizes[fold.key]);
+      assert.equal(fold.count.textContent, String(sizes[fold.key]));
+      assert.ok(fold.toggle.getAttribute('aria-description').includes('new'));
+      assert.equal(fold.row.querySelectorAll('.shelf-done').length, 0);
+      assert.equal(fold.toggle.getAttribute('aria-expanded'), 'true');
+      assert.equal(fold.more.hidden, true);
+      assert.deepEqual(requests.map(r => r.fold), fold === first ? [first.key] : [first.key, second.key]);
+      assert.equal(requests.at(-1).view, picked ? 'dossier_archive_by_tag' : 'dossier_archive');
+      assert.equal(requests.at(-1).limit, 24);
+    }
+    assert.equal(shelf.replicas.size, 25);
+    first.toggle.onclick();
+    assert.equal(second.list.length, 24);
+    assert.equal(second.panel.hidden, false);
+    assert.equal(shelf.trash.summary.hidden, Boolean(picked));
+  });
+}
+
+test('1570 independent cursors, keyboard parents and retries survive a sibling page', async () => {
+  let wrong = true;
+  const { shelf, requests, keys } = fixture({ counts: { archived: 50, done: 25 }, read: ({ fold, cursor }) => {
+    if (fold === 'done' && wrong) { wrong = false; return page([entry('archived', 100)]); }
+    return cursor ? page([entry(fold, 24)]) : page(Array.from({ length: 24 }, (_, i) => entry(fold, i)), [fold, 1, 2, 3], 1);
+  } });
+  const { done, archived } = shelf;
+  done.toggle.onclick();
+  archived.toggle.onclick();
+  await settle();
+  assert.equal(done.more.textContent, 'Retry');
+  assert.equal(done.list.length, 0);
+  const old = shelf.replicas.get('archived0');
+  await done.more.onclick();
+  assert.equal(done.more.textContent, 'Show 1 more');
+  await done.more.onclick();
+  assert.equal(shelf.replicas.get('archived0'), old);
+  assert.equal(done.list.length, 25);
+  assert.equal(archived.list.length, 24);
+  assert.deepEqual(archived.cursor, ['archived', 1, 2, 3]);
+  await archived.more.onclick();
+  assert.deepEqual(requests.filter(r => r.cursor).map(r => r.cursor[0]), ['done', 'archived']);
+  assert.equal(archived.list.length, 25);
+  assert.ok(keys().includes('done:done24'));
+  assert.ok(keys().includes('archive:archived24'));
+  done.toggle.onclick();
+  assert.ok(!keys().includes('done:done24'));
+  assert.ok(keys().includes('archive:archived24'));
+});
+
+test('1570 closed, superseded and zero-count folds reject late pages and preserve stored choices', async () => {
+  const pending = [], store = new Map();
+  const { shelf, choose } = fixture({ store, read: args => new Promise(resolve => pending.push({ args, resolve })),
+    tagged: { done: 1, archived: 1 } });
+  const { done, archived } = shelf;
+  done.toggle.onclick();
+  await settle();
+  done.toggle.onclick();
+  done.toggle.onclick();
+  archived.toggle.onclick();
+  await settle();
+  choose(tag);
+  await settle();
+  assert.equal(archived.toggle.hidden, true);
+  assert.equal(archived.count.textContent, '');
+  assert.equal(pending.length, 4);
+  assert.equal(pending[3].args.name, 'Coast');
+  pending[3].resolve(page([entry('done', 4)]));
+  pending.slice(0, 3).forEach(({ args, resolve }, i) => resolve(page([entry(args.fold, i)])));
+  await settle();
+  assert.deepEqual([...shelf.replicas.keys()], ['done4']);
+  assert.equal(archived.panel.hidden, true);
+  done.toggle.onclick();
+  const next = fixture({ store, read: ({ fold }) => page([entry(fold, 10)]) });
+  await settle();
+  assert.deepEqual(next.requests.map(r => r.fold), ['archived']);
+  next.shelf.setDossierCounts({ archived: 0, done: 0 });
+  assert.equal(next.shelf.archived.toggle.hidden, true);
+  assert.equal(next.shelf.done.toggle.hidden, true);
+  assert.equal(next.shelf.view.trigger.hidden, true);
+});
+
+test('1570 no Done count retains one mixed read, then a split response discards that cursor', async () => {
+  const { shelf, requests } = fixture({ counts: { archived: 25 }, read: () =>
+    page([entry('done', 1), entry('archived', 2)], ['mixed', 1, 2, 3], null) });
+  await settle();
+  assert.equal(requests.length, 1);
+  assert.ok(!Object.hasOwn(requests[0], 'fold'));
+  assert.equal(shelf.done.toggle.hidden, true);
+  assert.equal(shelf.archived.count.textContent, '25 · 2 new');
+  assert.equal(shelf.archived.list.length, 2);
+  shelf.setDossierCounts({ archived: 25, done: 1 });
+  await settle();
+  assert.equal(shelf.archived.cursor, null);
+  assert.equal(shelf.replicas.size, 0);
+  assert.equal(shelf.done.count.textContent, '1');
+  assert.equal(shelf.archived.count.textContent, '24');
+});
+
+test('1570 a tagged count with no Done field falls back without a filtered read', async () => {
+  const { shelf, requests } = fixture({ picked: tag, tagged: { archived: 2 },
+    read: () => page([entry('done', 1), entry('archived', 2)]) });
+  await settle();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].name, tag.name);
+  assert.ok(!Object.hasOwn(requests[0], 'fold'));
+  assert.equal(shelf.done.toggle.hidden, true);
+  assert.equal(shelf.archived.list.length, 2);
+});
+
+test('1570 Return pages the focused fold after a pointer tag pick even without a keyboard ring', () => {
+  const target = { matches: selector => selector.split(', ').includes('.archive-shelf-more'), closest: () => null };
+  const doc = { activeElement: target, querySelector: () => null };
+  const feed = { contains: () => false, querySelectorAll: () => [] };
+  assert.equal(returnIntent({ key: 'Enter', target }, doc, feed, undefined, false), null);
+});

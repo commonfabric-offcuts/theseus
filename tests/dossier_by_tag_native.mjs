@@ -73,7 +73,9 @@ try {
       const selected = rail.locator('[data-key=dossiers]'), shelf = rail.locator('.archive-shelf');
       const openRows = selected.locator('[data-open-dossier]'), archivedRows = shelf.locator('.shelf-dossier');
       await animateCount('#open-dossiers-count', headerCount);
-      await shelf.locator('.shelf-dossier').first().waitFor({ state: 'attached' });
+      const archive = shelf.locator('.shelf-archive-toggle');
+      await activate(archive);
+      await shelf.locator('.shelf-dossier').first().waitFor();
       assert.equal(reads.some(read => read.tag), false);
       await openRows.first().waitFor();
       await activate(row('fieldwork'));
@@ -131,7 +133,8 @@ try {
       await page.getByRole('menu', { name: 'Archived dossier' }).waitFor();
       await tag(last, 'For follow-up', false);
       await bar.getByText('0 here', { exact: true }).waitFor();
-      await shelf.getByText('Nothing here tagged “For follow-up”').waitFor();
+      await archive.waitFor({ state: 'hidden' });
+      assert.equal(await archivedRows.count(), 0);
       await page.waitForFunction(() => document.activeElement?.dataset.tagKey === 'for follow-up');
       await tag(last, 'For follow-up');
       await activate(row('for open follow-up'));

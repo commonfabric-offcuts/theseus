@@ -230,7 +230,7 @@ export class ArchiveTrash {
   }
 
   paint() {
-    this.count.textContent = this.loaded && this.cursor === null ? String(this.rows.size) : '';
+    this.count.textContent = this.loaded && this.cursor === null && this.rows.size ? String(this.rows.size) : '';
     this.notice.textContent = this.attempt ? 'Loading Trash…' : this.failed ? 'Could not load Trash.'
       : this.loaded && this.cursor === null && this.rows.size === 0 ? 'Trash is empty.' : '';
     this.more.hidden = this.cursor === null && !this.failed;

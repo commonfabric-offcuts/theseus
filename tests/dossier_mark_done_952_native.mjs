@@ -106,9 +106,12 @@ try {
     const notice = markedNotice();
     const undo = () => press(notice.getByRole('button', { name: /Undo/ }));
     const shot = name => page.screenshot({ path: output + '/' + width + '-' + name + '.png' });
-    const seeShelf = async () => {
+    const seeShelf = async icon => {
       const observer = page.locator('#things-open');
       if (phone && await observer.getAttribute('aria-expanded') !== 'true') await press(observer);
+      const toggle = page.locator('#archive-shelf .shelf-' + icon + '-toggle');
+      await toggle.waitFor();
+      if (await toggle.getAttribute('aria-expanded') === 'false') await press(toggle);
     };
     const chooseDone = () => press(option(/^Mark done/));
     const cardMenu = async id => {
@@ -147,8 +150,8 @@ try {
     assert.equal((await view('dossier_cover', { message_id: ask })).cover.waiting[0].ask_id, ask);
     assert.deepEqual(await otherSnapshot(), otherBefore);
     assert.equal(cell.requests.filter(row => row.kind === 'message.choose').length, 0);
-    await seeShelf();
-    await shelf(ask).locator('.shelf-done').waitFor();
+    await seeShelf('topics-done');
+    await shelf(ask).and(page.locator('#done-panel .shelf-dossier')).waitFor();
     await shot('shelf');
     const askRestored = asideReceipt(ask, args => Boolean(args.undo_done));
     await undo();
@@ -179,7 +182,7 @@ try {
     await press(option('Archive'));
     const prior = await archived;
     await page.locator('.kept-dossier-toast:visible').filter({ hasText: /Archived .*Another dossier/ }).waitFor();
-    await seeShelf();
+    await seeShelf('archive');
     await shelf(next).waitFor();
     const shelfButton = shelf(next).locator('..').locator('.shelf-menu');
     if (phone) await press(shelfButton);
@@ -193,7 +196,7 @@ try {
     if (phone) await press(shelfDone);
     else await shelfDone.press('Enter');
     assert.equal((await marked).through, prior.through);
-    await shelf(next).locator('.shelf-done').waitFor();
+    await shelf(next).and(page.locator('#done-panel .shelf-dossier')).waitFor();
     await notice.waitFor();
     const unmarked = asideReceipt(next, args => Boolean(args.undo_done));
     if (phone) await undo();
@@ -207,7 +210,7 @@ try {
       await page.keyboard.press('Enter');
     }
     await unmarked;
-    await shelf(next).locator('.shelf-done').waitFor({ state: 'hidden' });
+    await shelf(next).and(page.locator('#archive-panel .shelf-dossier')).waitFor();
     await shelf(next).and(page.locator(':focus')).waitFor();
     const hand = await position(next);
     assert.equal(hand.through, prior.through);

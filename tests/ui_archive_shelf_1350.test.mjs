@@ -14,17 +14,18 @@ function writes(node, property) {
 
 test('1350 a repeated archive count keeps its text nodes and a changed count still paints', () => {
   const doc = miniDocument();
-  const shelf = Object.assign(Object.create(ArchiveShelf.prototype), { list: [], remaining: 3, cursor: 'next',
-    more: doc.createElement('button'), notice: doc.createElement('p') });
-  shelf.paintPaging();
-  const label = writes(shelf.more, 'textContent'), notice = writes(shelf.notice, 'textContent');
-  shelf.paintPaging();
+  const shelf = Object.create(ArchiveShelf.prototype);
+  const fold = { list: [], remaining: 3, cursor: 'next',
+    more: doc.createElement('button'), notice: doc.createElement('p') };
+  shelf.paintPaging(fold);
+  const label = writes(fold.more, 'textContent'), notice = writes(fold.notice, 'textContent');
+  shelf.paintPaging(fold);
   assert.deepEqual([label(), notice()], [0, 0]);
-  shelf.remaining = 2;
-  shelf.pending = true;
-  shelf.paintPaging();
-  assert.equal(shelf.more.textContent, 'Show 2 more');
-  assert.equal(shelf.notice.textContent, 'Loading archives…');
+  fold.remaining = 2;
+  fold.request = Symbol();
+  shelf.paintPaging(fold);
+  assert.equal(fold.more.textContent, 'Show 2 more');
+  assert.equal(fold.notice.textContent, 'Loading archives…');
 });
 
 test('1350 unchanged Dock rows leave Done alone while a changed row updates it once', () => {

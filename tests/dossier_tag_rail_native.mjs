@@ -75,7 +75,8 @@ try {
       assert.equal(await switches.count(), 6);
       assert.equal(await tagsPanel.locator('details').count(), 0);
       assert.equal(await bar.isHidden(), true);
-      assert.equal(requests.filter(read => read.name !== 'dossier_archive').length, 0);
+      assert.ok(requests.some(read => read.name === 'dossier_topic_tags'));
+      assert.equal(requests.filter(read => read.name !== 'dossier_topic_tags').length, 0);
       const first = switches.first(), second = switches.nth(1);
       await activate(first);
       await bar.waitFor();
@@ -121,7 +122,7 @@ try {
       await page.keyboard.press('Enter');
       await switches.nth(6).waitFor();
       assert.equal(await moreTag.getAttribute('aria-pressed'), 'false');
-      assert.equal(requests.filter(read => read.name === 'dossier_topic_tags').length, 1);
+      assert.equal(requests.filter(read => read.name === 'dossier_topic_tags' && read.args.cursor).length, 1);
       await activate(switches.nth(6));
       assert.equal(await selected.count(), 1);
       assert.equal(await switches.nth(6).getAttribute('aria-pressed'), 'true');
@@ -146,7 +147,7 @@ try {
       await activate(first);
       await activate(clear);
       await bar.waitFor({ state: 'hidden' });
-      const scoped = ['dossier_archive_by_tag', 'topic_open_dossiers_by_tag',
+      const scoped = ['topic_open_dossiers_by_tag',
         'topic_pages_by_tag', 'topic_files_by_tag', 'topic_links_by_tag'];
       const pickedName = await first.locator('.tag-switch-name').textContent();
       const reads = scoped.map(name => page.waitForResponse(response => {
