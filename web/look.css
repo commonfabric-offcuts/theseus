@@ -675,8 +675,9 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       --row-current: color-mix(in srgb, var(--ink) 12%, var(--dock-bench));
     }
     > #things .things-sec {
-      margin: 0 .55rem .6rem;
-      padding: .1rem .55rem .35rem;
+      margin: 0 .3rem .5rem;
+      --shelf-wall: .25rem;
+      padding: .1rem var(--shelf-wall) .3rem;
       border-radius: .9rem;
       background: var(--dock-shelf);
       box-shadow: var(--dock-inset);
