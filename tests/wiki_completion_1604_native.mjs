@@ -99,8 +99,15 @@ async function exercise(width, look, entry, option, proposed, handoff = null) {
       if (handoff === 'clear') {
         const chip = page.locator('#reader[open] #who-chip');
         await chip.waitFor();
-        sample.prompt = await chip.innerText();
+        sample.prompt = (await chip.innerText()).trim();
         assert.equal(sample.prompt, 'No keeper; choose who to tell');
+        assert.equal(await page.locator('#reader[open] #writing-to').isVisible(), false);
+        const action = chip.locator('.who-chip-action');
+        assert.ok(await action.evaluate(text => {
+          const box = text.closest('button').getBoundingClientRect();
+          const label = text.getBoundingClientRect();
+          return text.scrollWidth <= text.clientWidth && label.top >= box.top && label.bottom <= box.bottom;
+        }), 'the entire recipient prompt fits the picker');
       } else {
         sample.keeper = await page.locator('#reader[open] #writing-to').innerText();
         assert.equal(sample.keeper, 'To ' + keeper);

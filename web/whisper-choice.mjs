@@ -281,16 +281,18 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   }
   // Painted on every keystroke: only a change is written, so a screen reader hears it once.
   if (to) { const words = toWords(shownNames, place);
-    const label = prompt || (projection ? wakeDetail(projection, shownNames) : asker && state.choice === 'tell' ? `Answering ${asker}'s question`
-      : asker && state.choice === 'ask' ? `Asking ${asker} back · the question stays open` : words);
+    const label = projection ? wakeDetail(projection, shownNames) : asker && state.choice === 'tell' ? `Answering ${asker}'s question`
+      : asker && state.choice === 'ask' ? `Asking ${asker} back · the question stays open` : words;
     if (to.firstElementChild?.className !== 'to-note-words' || to.textContent !== label) {
       to.replaceChildren(node('span', label, 'to-note-words'));
     }
     if (projection) to.dataset.dossierWake = '';
     else if (to.dataset?.dossierWake !== undefined) delete to.dataset.dossierWake;
-    to.hidden = Boolean(projection) && !label;
+    // The recipient prompt is already on the button that opens the picker.
+    to.hidden = Boolean(prompt) || Boolean(projection) && !label;
   }
   if (chip) {
+    chip.classList.toggle('recipient-prompt', Boolean(prompt));
     const parts = prompt ? [prompt, '', ''] : chipParts(state, shownNames, shownEveryone, audience);
     const words = parts.join('');
     const label = chip.firstElementChild;
