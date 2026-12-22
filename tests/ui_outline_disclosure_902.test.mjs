@@ -1205,6 +1205,19 @@ test('1610 reload and history keep this tab’s single or stacked choice after a
   }
 });
 
+test('1610 a restored stack reveals the current topic even when its outcome comes second', async t => {
+  const device = memory(), tab = memory();
+  device.setItem(monogramKey, '["w2"]');
+  tab.setItem(monogramKey, '["w1","w3"]');
+  for (const type of ['reload', 'back_forward']) {
+    const { single } = (await inTab(t, device, tab, type, 'w3')).outline;
+    assert.deepEqual([...single.open], ['w1', 'w3']);
+    assert.equal(single.id, 'w3');
+    assert.deepEqual(selection(tab), ['w1', 'w3']);
+    assert.deepEqual(selection(device), ['w2']);
+  }
+});
+
 test('1610 a fresh destination replaces both inherited and device selections, then arrivals add', async t => {
   const device = memory(), tab = memory();
   device.setItem(monogramKey, '["w2"]');

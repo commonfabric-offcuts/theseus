@@ -147,9 +147,9 @@ export class SoftMonograms {
       });
     });
     this.arrive();
-    // Reload and history keep the exact choice, even if the reader is looking
-    // at a different tree from the topic in the main pane.
-    if (this.chosen.size && initial?.restoreSelection) this.destination = null;
+    // Reveal the current topic in a restored stack without adding an
+    // outcome the reader left out of this tab’s selection.
+    if (initial?.restoreSelection && this.chosen.size && !this.chosen.has(this.destination)) this.destination = null;
   }
   arrive() {
     const { here, host, list } = this.outline;
