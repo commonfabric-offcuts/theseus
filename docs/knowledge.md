@@ -1298,6 +1298,11 @@ fact keeps its record, sources, and links. Retiring a current or incorrect fact 
 it to `retired`. Both actions remove the original from the search
 projection in the same transaction.
 
+Only the author can use `knowledge.retire` to withdraw a pending Wiki offer.
+The change from `proposed` to `retired` increments the fact revision, records
+the withdrawal in History and refreshes Proposed in the linked Wiki. It
+leaves recorded pages unchanged. Recording and dismissal still require a person.
+
 A current fact can be pinned, unpinned, related to a different current
 fact (`related` with `target_kind: fact`), or linked into another
 outcome (`linked_into` with `target_kind: workspace`). Linking requires
