@@ -39,6 +39,7 @@ async function exercise(origin, width, look, colorScheme) {
     await page.locator('body[data-ready=true]').waitFor();
     await press(agents);
     await roster.getByRole('heading', { name: 'Agents and people' }).waitFor();
+    if (await roster.locator('.topic-roster-toggle[aria-expanded=false]').count()) await press(roster.locator('.topic-roster-toggle'));
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     assert.deepEqual(await here.locator('[data-roster-actor]').evaluateAll(tiles => tiles.map(t => t.hasAttribute('data-person'))),
       [true, true, false, false]);
@@ -223,6 +224,7 @@ async function checkFullTeamAndFirstMessage(context, origin, phone, result) {
   await page.locator('body[data-ready=true]').waitFor();
   await press(agents);
   await roster.getByRole('heading', { name: 'Agents and people' }).waitFor();
+  if (await roster.locator('.topic-roster-toggle[aria-expanded=false]').count()) await press(roster.locator('.topic-roster-toggle'));
   assert.equal(await here.locator('[data-roster-actor]').count(), 12);
   await team.getByText('Everyone on the team is here').waitFor();
   await frame('everyone');
@@ -270,6 +272,8 @@ async function checkFullTeamAndFirstMessage(context, origin, phone, result) {
   assert.deepEqual(posted.map(({ topic_id, addressees, intent }) => [topic_id, addressees, intent]),
     [[createdTopic, ['agent-a'], 'tell']]);
   await press(agents);
+  await roster.locator('.topic-roster-toggle[aria-expanded=false]').filter({ hasText: '· 2 here' }).waitFor();
+  await press(roster.locator('.topic-roster-toggle'));
   await roster.getByRole('heading', { name: 'In this topic · 2' }).waitFor();
   assert.equal(await first.isVisible(), false);
 }
