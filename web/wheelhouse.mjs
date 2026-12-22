@@ -279,13 +279,14 @@ function cardFor(doc, data, context) {
     topicHeader(doc, node, card, data, context);
   } else {
     const top = node('div', 'wh-top');
-    top.append(node('span', 'wh-mark', 'Wheelhouse'), node('span', 'wh-title', '· ' + title));
+    if (!workspaceId)
+      top.append(node('span', 'wh-mark', 'Wheelhouse'), node('span', 'wh-title', '· ' + title));
     if (!readOnly) {
       if (data.heartbeat) context.menu = heartbeatControl(node, doc, top, data.heartbeat, context);
       top.append(updateButton(doc, node, data, context));
     }
     if (context.visit.canChangeDepth) top.append(depthButton(node, context));
-    card.append(top);
+    if (top.childNodes.length) card.append(top);
     if (!pulse) {
       card.append(node('div', 'wh-empty', firstSummaryWords(data)));
       if (!asks?.length) return { card };

@@ -13,6 +13,34 @@ const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-heartbeat.mjs', 'wheelh
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--opaque-people-637']);
 const { control, exit } = fixtureControl(fixture);
+const widths = [1280, 390], looks = ['black', 'paper'];
+const cardFor = page => page.locator('#outcome-wheelhouse .wheelhouse');
+const outcomePage = async (browser, width, look) => {
+  const phone = width === 390;
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1000 },
+    isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(10000);
+  await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+  return page;
+};
+async function checkOutcomeHeader(card, phone, editable = true) {
+  assert.equal(await card.getAttribute('aria-label'), 'Wheelhouse');
+  assert.equal(await card.locator('.wh-mark, .wh-title').count(), 0);
+  const top = card.locator('.wh-top');
+  if (!editable) {
+    assert.equal(await top.count(), 0);
+    return;
+  }
+  const buttons = top.locator('button');
+  assert.deepEqual(await buttons.evaluateAll(nodes => nodes.map(node => node.dataset.whFocus)), ['heartbeat', 'update']);
+  const [schedule, update] = await Promise.all([buttons.first().boundingBox(), buttons.last().boundingBox()]);
+  const row = await top.boundingBox();
+  assert.ok(Math.abs(update.x + update.width - row.x - row.width) <= 1, 'Header controls touch the right edge');
+  const gap = update.x - schedule.x - schedule.width;
+  assert.ok(gap >= 0 && gap <= 12, 'Schedule and Update stay adjacent');
+  if (phone) for (const button of [schedule, update])
+    assert.ok(button.width >= 44 && button.height >= 44, 'Phone controls have 44 px targets');
+}
 let browser;
 try {
   const { origin, token, instance_id, actor, agent } = await control({ method: 'ready' });
@@ -66,7 +94,18 @@ try {
   await commit({ method: 'stack_act', sender: agent, message_id: confirm.message_id, kind: 'stack.name',
     args: { name: 'Opening hours' } });
   const headline = 'The footbridge is open again and one trail decision is ready for you.';
-  const first = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  for (const width of widths) for (const look of looks) {
+    const page = await outcomePage(browser, width, look);
+    try {
+      await page.goto(origin + '/?workspace=w1');
+      const card = cardFor(page);
+      await card.locator('.wh-empty').waitFor();
+      await checkOutcomeHeader(card, width === 390);
+      assert.equal(await page.locator('html').getAttribute('data-look'), look);
+      await card.screenshot({ path: join(out, [engine, 'no-summary', width, look].join('-') + '.png') });
+    } finally { await page.close(); }
+  }
+  const first = await outcomePage(browser, 1280, 'black');
   try {
     await first.goto(origin + '/?workspace=w1');
     await first.locator('#outcome-wheelhouse .wh-empty').waitFor({ timeout: 10000 });
@@ -87,14 +126,11 @@ try {
     const data = await read();
     assert.equal(data.course_kind, mode);
     assert.ok(data.course.length >= 2, JSON.stringify(data.course));
-    for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
+    for (const width of widths) for (const look of looks) {
       const phone = width === 390;
-      const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1000 },
-        isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+      const page = await outcomePage(browser, width, look);
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
-      page.setDefaultTimeout(10000);
-      await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
       const press = button => phone ? button.tap() : button.click();
       const prefix = [engine, mode, width, look].join('-');
       const card = page.locator('#outcome-wheelhouse .wheelhouse');
@@ -104,7 +140,7 @@ try {
         await verifyPencilBuild(page, build);
         assert.equal(await page.locator('html').getAttribute('data-look'), look);
         assert.equal(await card.locator('.wh-headline').textContent(), headline);
-        assert.equal(await card.locator('.wh-mark').textContent(), 'Wheelhouse');
+        await checkOutcomeHeader(card, phone);
         assert.ok((await card.locator('.wh-goal').textContent()).startsWith(target));
         assert.doesNotMatch(await card.locator('.wh-goal').textContent(), /Friday/);
         assert.equal(await page.locator('#target-panel').isVisible(), true);
@@ -277,16 +313,21 @@ try {
   } finally { await livePage.close(); }
 
   await commit({ method: 'item_738_end', state: 'archived' });
-  const archived = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  try {
-    await archived.goto(origin + '/?workspace=w1');
-    const card = archived.locator('#outcome-wheelhouse .wheelhouse');
-    await card.locator('.wh-headline').waitFor({ timeout: 10000 });
-    assert.equal(await card.locator('.wh-heartbeat, .wh-update, .wh-next').count(), 0);
-    assert.equal(await card.locator('[title], title').count(), 0);
-    assert.equal(await archived.locator('#target-panel').isVisible(), true);
-    console.log('PASS', engine, 'archived outcome retains the card without scheduling or writing controls');
-  } finally { await archived.close(); }
+  for (const width of widths) for (const look of looks) {
+    const archived = await outcomePage(browser, width, look);
+    try {
+      await archived.goto(origin + '/?workspace=w1');
+      const card = cardFor(archived);
+      await card.locator('.wh-headline').waitFor();
+      await checkOutcomeHeader(card, width === 390, false);
+      assert.equal(await archived.locator('html').getAttribute('data-look'), look);
+      assert.equal(await card.locator('.wh-heartbeat, .wh-update, .wh-next').count(), 0);
+      assert.equal(await card.locator('[title], title').count(), 0);
+      assert.equal(await archived.locator('#target-panel').isVisible(), true);
+      await card.screenshot({ path: join(out, [engine, 'read-only', width, look].join('-') + '.png') });
+      console.log('PASS', engine, width, look, 'archived outcome retains the card without an empty header');
+    } finally { await archived.close(); }
+  }
 } finally {
   await browser?.close();
   fixture.stdin.end();
