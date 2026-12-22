@@ -628,8 +628,12 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     --dock-gap: .5rem;
     --dock-edge: 0 0 0 1px rgb(255 255 255 / .05);
     --dock-shelf: color-mix(in srgb, var(--look-floor) 93%, #6b6250);
-    --dock-inset: inset 0 2px 4px rgb(60 50 30 / .18), inset 0 1px 1px rgb(60 50 30 / .14), inset 0 -1px 0 rgb(255 255 255 / .9);
-    @media (prefers-color-scheme:light) { --dock-edge: 0 0 0 1px rgb(0 0 0 / .05); }
+    --dock-highlight: rgb(255 255 255 / .05);
+    --dock-inset: inset 0 2px 4px rgb(60 50 30 / .18), inset 0 1px 1px rgb(60 50 30 / .14), inset 0 -1px 0 var(--dock-highlight);
+    @media (prefers-color-scheme:light) {
+      --dock-edge: 0 0 0 1px rgb(0 0 0 / .05);
+      --dock-highlight: rgb(255 255 255 / .9);
+    }
   }
   :root[data-rails]:is([data-look=black], [data-look=paper])
   body:not([data-topic-knowledge], [data-topic-wiki], [data-people-session="other-person"],
