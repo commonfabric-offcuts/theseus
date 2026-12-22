@@ -2,6 +2,7 @@ import { attemptOf, notTaken, NOT_TAKEN, unconfirmed } from './api.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { clock, spokenNode, timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
+import { canSnooze, snoozeChip, snoozeTime } from './ask-snooze.mjs';
 import { glyph } from './glyphs.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit, watchAskReviewAge } from './ask-check-age.mjs';
@@ -21,6 +22,9 @@ function savedChoice(receipt, request, row) {
       choice?.ordinal === ordinal && choice.option === row.options[ordinal] && choice.reply_id) return choice.reply_id;
 }
 let runtime = null;
+export function snoozeOwner(owner = runtime?.()) {
+  return owner?.human === false ? null : owner;
+}
 export const configureAskChoices = provide => { runtime = provide; };
 export const removeChoiceReply = id => runtime?.()?.removeReply(id);
 export const hasChoiceOptions = row => Boolean(row?.ask_id && Array.isArray(row.options) &&
@@ -34,14 +38,14 @@ const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 // One press and one saved operation belong to the Ask and addressed person,
 // whether they press in a cover or in the Reader.
 export class AskChoices {
-  constructor({ api, instanceId, authority, current = () => true, removed = () => false, refresh = () => {},
+  constructor({ api, instanceId, authority, human = true, current = () => true, removed = () => false, refresh = () => {},
     other = () => {}, prepareArchive = () => null, doneFiling, choiceFollowUp }) {
-    Object.assign(this, { api, instanceId, authority, current, removed, refresh, other, prepareArchive, doneFiling, choiceFollowUp });
+    Object.assign(this, { api, instanceId, authority, human, current, removed, refresh, other, prepareArchive, doneFiling, choiceFollowUp });
     this.states = new Map();
     this.staleStates = new Map();
     this.reviewActs = new Map();
   }
-  async review(key, kind, target, args, expected) {
+  async review(key, kind, target, args, expected, confirms) {
     if (!this.current()) return false;
     let act = this.reviewActs.get(key);
     if (act?.busy) return false;
@@ -55,9 +59,15 @@ export class AskChoices {
     act.busy = true;
     try {
       const receipt = await this.api.command(act.request);
-      if (!exactOperation(receipt, act.request)) throw Error('Could not confirm the update. Try again.');
+      if (!exactOperation(receipt, act.request) || (receipt.status === 'committed' && confirms && !confirms(receipt))) {
+        throw Error('Could not confirm the update. Try again.');
+      }
       if (receipt.recorded || receipt.status === 'committed') this.reviewActs.delete(key);
-      if (receipt.status !== 'committed') throw Error(receipt.error?.message ?? 'Could not update the Ask.');
+      if (receipt.status !== 'committed') {
+        const error = Error(receipt.error?.message ?? 'Could not update the Ask.');
+        error.recorded = receipt.recorded === true;
+        throw error;
+      }
       await this.refresh();
       return true;
     } finally {
@@ -605,7 +615,7 @@ export function askReview(doc, review, context) {
     }
   }
   const position = check.confirmed_ms != null ? 'before' : 'after';
-  if (!check.can_check || !owner) return { position, line: line.childNodes.length ? line : null };
+  if (!check.can_check || !owner || ask.question?.snoozed?.some(timer => timer.actor_id === check.reader_id)) return { position, line: line.childNodes.length ? line : null };
   const wait = { ...ask, ...check, ask_id: ask.id };
   const since = askSinceMs(wait);
   watchAskReviewAge(doc, since + checkFreshLimit, since + checkDayLimit);
@@ -628,15 +638,29 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
   const now = clock.now();
   const times = checks.map(check => check.closed_ms == null
     ? askCheckTier({ wait: { ...ask, ...check, ask_id: ask.id } }, now) : now - check.closed_ms >= checkDayLimit);
-  const key = JSON.stringify([context.viewer, rows, showQuestion, context.readOnly, context.replyAfterEdit, checks, times]);
+  const key = JSON.stringify([context.viewer, rows, showQuestion, context.readOnly, context.replyAfterEdit, checks, times, ask?.id, ask?.question?.snoozed, canSnooze(ask?.question, context.viewer)]);
   if (host.dataset.key === key) return;
   host.dataset.key = key;
   const doc = host.ownerDocument;
   const panels = [];
+  const owner = !context.readOnly && snoozeOwner(context.choices);
+  const eligible = Boolean(owner && canSnooze(ask?.question, context.viewer));
+  for (const timer of ask?.question?.snoozed ?? []) {
+    const until = snoozeTime(timer.until_ms);
+    const name = context.nameOf?.(timer.actor_id) ?? timer.actor_id;
+    const words = timer.actor_id === context.viewer ? 'You snoozed this until ' + until
+      : name + ' snoozed this until ' + until + ' · not waiting on them until then';
+    const line = text(doc, words, 'ask-snooze-line');
+    line.prepend(glyph('clock', doc, 15));
+    panels.push(line);
+  }
+  let offered = false;
   const reviews = new Map(checks.map(check => [check.reader_id, askReview(doc, { ask, check, now }, context)]));
   for (const row of rows) {
     const review = reviews.get(row.actor_id);
-    const group = choiceControls(doc, row, { ...context, review });
+    const group = choiceControls(doc, row, { ...context, review, snooze: eligible,
+      otherLabel: eligible ? 'Reply…' : context.otherLabel });
+    if (eligible && group?.querySelector('.ask-snooze')) offered = true;
     if (!group) continue;
     const panel = doc.createElement('div');
     panel.className = 'ask-choice-panel';
@@ -652,6 +676,19 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
     reviews.delete(row.actor_id);
     panels.push(panel);
   }
+  if (eligible && !offered) {
+    const actions = text(doc, '', 'ask-review-actions');
+    if (ask.question.can_answer_by_reply && context.reviewReply) {
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'ask-choice-chip ask-choice-other';
+      button.textContent = 'Reply…';
+      button.onclick = () => context.reviewReply(ask, button);
+      actions.append(button);
+    }
+    actions.append(snoozeChip(doc, ask.id, owner, context.current ?? (() => actions.isConnected)));
+    panels.push(actions);
+  }
   for (const review of reviews.values()) {
     if (review.line) panels.push(review.line);
     if (review.button) {
@@ -665,7 +702,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false, answering, committing, otherReply, review,
+  current = () => true, replyAfterEdit = false, answering, committing, otherReply, review, snooze = false,
   otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
@@ -683,7 +720,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   group.setAttribute('role', 'group'); group.setAttribute('aria-label', withoutInlineEmphasis(row.text));
   const key = keyOf(row), settled = owner?.learn(row);
   const controls = [];
-  let other, close, reopen;
+  let other, close, reopen, timer;
   const buttons = row.options.map((option, ordinal) => {
     const chip = doc.createElement(actionable ? 'button' : 'span');
     chip.className = 'ask-choice-chip';
@@ -734,6 +771,11 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       }
     };
     controls.push(other); lines.append(other);
+    if (snooze) {
+      timer = snoozeChip(doc, row.ask_id, owner, current);
+      controls.push(timer);
+      lines.append(timer);
+    }
   }
   if (review?.button) {
     lines.append(review.button);
@@ -838,6 +880,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
         if (chosen) other.dataset.result = 'other'; else delete other.dataset.result;
         other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : otherLabel;
         other.disabled = Boolean(stalePending || busy || saved || unresolved && !check);
+        if (timer) timer.disabled = Boolean(stalePending || busy || saved || unresolved);
       }
       retry.hidden = !active || !actionable || state?.revision !== row.revision || !state?.canRetry;
       if (close) close.disabled = Boolean(staleAct?.busy || staleAct?.done || busy || saved || unresolved);
