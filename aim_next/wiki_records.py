@@ -11,6 +11,7 @@ from .invite import name_key
 from .knowledge import RESEARCH_AGENT_KEY, _knowledge_text
 from .delivery import _now_ms
 from .operation_records import committed_result
+from .research_wikis import wiki_question_counts
 from .wiki_recording import require_person_to_disable, require_person_to_enable, require_wiki_recording
 
 
@@ -494,11 +495,13 @@ class WikiRecords:
         last_run_ms = max(_now_ms(), wiki['last_run_ms'] or 0)
         db.execute("UPDATE knowledge_wikis SET last_run_ms=? WHERE id=?", (last_run_ms, wiki['id']))
         receipt = self._wiki_keeper_tell(db, wiki['id'], actor)
+        counts = wiki_question_counts(db, wiki['id'])
         if wiki_cadence.completed(db, wiki, receipt, last_run_ms):
-            version, affected = wiki_done.completion_ask(self, db, actor, topic, wiki, receipt, last_run_ms)
+            version, affected = wiki_done.completion_ask(self, db, actor, topic, wiki, receipt, last_run_ms, counts)
         else:
             version, affected = self._wiki_changed(db, topic, wiki['id'])
-        return {'wiki_id': wiki['id'], 'last_run_ms': last_run_ms, 'topic_revision': version}, affected
+        return {'wiki_id': wiki['id'], 'last_run_ms': last_run_ms, 'topic_revision': version,
+                'open_questions': counts['total'] - counts['answered']}, affected
 
     def _command_wiki_reading_mode_set(self, db, actor, envelope):
         args, target = envelope['args'], envelope['target']

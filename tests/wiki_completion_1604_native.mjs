@@ -61,11 +61,12 @@ async function exercise(width, look, entry, option, proposed) {
       await chip.waitFor();
       sample.chip = await chip.textContent();
       assert.match(sample.chip, /Wiki · Harbor routes · 1 page/);
+      assert.match(sample.chip, /0 of 1 answered/);
       assert.equal(sample.chip.includes('1 waiting in Proposed'), proposed);
     }
     const buttons = entry === 'reader' ? page.locator('#reader-ask-choices') :
       entry === 'card' ? card.locator('.message-ask-choices') : host;
-    const button = buttons.getByRole('button', { name: option, exact: true }).first();
+    const button = buttons.locator('button[data-option="' + option + '"]').first();
     await button.waitFor();
     await button.scrollIntoViewIfNeeded();
     await page.evaluate(() => document.fonts.ready);
@@ -80,14 +81,15 @@ async function exercise(width, look, entry, option, proposed) {
     assert.equal(sample.choices.length, 1);
     if (option === 'Needs changes') {
       const field = page.locator('#reader[open] #writing-body');
-      await page.waitForFunction(() => document.querySelector('#reader[open] #writing-body')?.value.includes('Harbor routes is ready.'));
+      await page.locator('#reader[open] #writing-body:focus').waitFor();
       sample.quote = await field.inputValue();
       assert.match(sample.quote, /^> \*\*Harbor routes is ready\.\*\* Ran 5:42–6:58 AM\./);
-      await page.waitForFunction(() => document.activeElement?.id === 'writing-body');
-      sample.keeper = keeper;
+      sample.keeper = await page.locator('#reader[open] #writing-to').innerText();
+      assert.equal(sample.keeper, 'To ' + keeper);
     } else if (option === 'Review proposals') {
       const proposal = page.locator('.wiki-proposal-row').filter({ hasText: 'The ferry moves to Pier 3.' });
       await proposal.first().waitFor();
+      await page.waitForURL(url => url.searchParams.get('wiki') === wiki);
       sample.opened = wiki;
     } else {
       await page.locator('#reader[open]').waitFor({ state: 'hidden' });

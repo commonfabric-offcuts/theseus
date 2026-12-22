@@ -4,7 +4,8 @@ import json
 import time
 from unittest.mock import patch
 
-from aim_next import owner_signal
+from aim_next import owner_signal, wiki_done
+from aim_next.contract import Refusal
 from test_agent_cli import AgentCLIBase
 from test_schedule_timing import utc_ms
 import test_wiki_cadence_1132 as cadence
@@ -24,7 +25,9 @@ class CompletionCase(AgentCLIBase):
         self.participation("agent-a", True)
         with self.clock("2026-12-13T20:00:00Z"):
             self.wiki = self.create("learns", cadence="nightly")
-            self.committed(self.command("knowledge.wiki_questions", {"questions": ["When is high tide?"]}, self.wiki))
+            result = self.committed(self.command("knowledge.wiki_questions", {"questions": ["When is high tide?"]},
+                                                  self.wiki))
+            self.question_id = result["facts"][0]["fact_id"]
         self.renew("2026-12-13T20:00:00Z")
 
     def wake(self, day):
@@ -40,6 +43,11 @@ class CompletionCase(AgentCLIBase):
     def asks(self):
         return [row[0] for row in self.sql(
             "SELECT id FROM messages WHERE topic_id='t1' AND intent='ask' ORDER BY seq")]
+
+    def one_ask(self):
+        ids = self.asks()
+        self.assertEqual(len(ids), 1)
+        return ids[0]
 
     def wait(self, mid):
         cover = self.store.view("owner", "dossier_cover", {"message_id": mid})
@@ -63,8 +71,8 @@ class CompletionCase(AgentCLIBase):
         self.assertIs(tell.get("scheduled"), True)
         with patch.object(owner_signal, "record_ask", wraps=owner_signal.record_ask) as signal:
             first = self.ran(14, "scheduled-finish")
-            self.committed(first)
-            mid, = self.asks()
+            self.assertEqual(self.committed(first)["open_questions"], 1)
+            mid = self.one_ask()
             self.committed(self.ran(14, "scheduled-finish"))
             self.committed(self.ran(14, "another-operation"))
             self.assertEqual(self.asks(), [mid])
@@ -78,11 +86,13 @@ class CompletionCase(AgentCLIBase):
         self.assertEqual(source["question"]["waiting_on"], ["owner"])
         self.assertEqual(source["wiki_done"]["wiki_id"], self.wiki["wiki_id"])
         self.assertTrue(source["wiki_done"]["scheduled"])
+        self.assertEqual(source["wiki_done"]["question_counts"], {"answered": 0, "total": 1})
         self.assertEqual(source["revision"], 1)
         wait = self.wait(mid)
         self.assertEqual(wait["default"], "Looks right")
         self.assertEqual(wait["options"], ["Looks right", "Needs changes"])
-        self.assertIn(mid, json.dumps(self.store.view("owner", "for_you", {})))
+        inbox = self.store.view("owner", "for_you", {})
+        self.assertEqual([item["root_id"] for item in inbox["items"]], [mid])
         counts = self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]
         self.assertEqual(counts["wait_counts"]["questions"], 1)
         self.committed(self.command("ask.snooze", {"until_ms": int(time.time() * 1000) + 3600000},
@@ -92,16 +102,26 @@ class CompletionCase(AgentCLIBase):
     def test_same_wall_time_revises_counts_choices_and_both_views(self):
         self.wake(14)
         self.committed(self.ran(14))
-        mid, = self.asks()
+        mid = self.one_ask()
         self.proposal()
+        fact = self.committed(self.command("knowledge.add", {
+            "subject": "Tide", "words": "High tide is at noon.", "sources": [],
+        }, {"topic_id": "t1"}))["fact_id"]
+        self.committed(self.command("knowledge.link", {
+            "rel": "answers", "target_kind": "fact", "target_id": self.question_id, "linked": True,
+        }, {"fact_id": fact}, {"fact_revision": 1}))
+        previous = self.source({"kind": "message", "id": mid}, actor="owner")["wiki_done"]
+        self.assertEqual(previous["question_counts"], {"answered": 0, "total": 1})
+        self.assertEqual(previous["proposed"], 0)
         self.wake(15)
-        self.committed(self.ran(15))
+        self.assertEqual(self.committed(self.ran(15))["open_questions"], 0)
         self.assertEqual(self.asks(), [mid])
         self.assertEqual(self.wait(mid)["options"], ["Review proposals", "Looks right", "Needs changes"])
         feed = self.store.view("owner", "topic_messages", {"topic_id": "t1", "message_ids": [mid]})
         for row in (feed["items"][0], self.source({"kind": "message", "id": mid}, actor="owner")):
             self.assertEqual(row["revision"], 2)
             self.assertEqual(row["wiki_done"]["proposed"], 1)
+            self.assertEqual(row["wiki_done"]["question_counts"], {"answered": 1, "total": 1})
             self.assertEqual(row["wiki_done"]["at_ms"], utc_ms("2026-12-15T14:58:00Z"))
         self.rejected(self.choose(mid, 1, 0), "REVISION_CONFLICT")
         selected = self.committed(self.choose(mid, 2, 1))
@@ -115,7 +135,7 @@ class CompletionCase(AgentCLIBase):
     def test_refresh_after_pause_then_withdraw_and_resolve(self):
         self.wake(14)
         self.committed(self.ran(14))
-        mid, = self.asks()
+        mid = self.one_ask()
         with self.clock("2026-12-14T20:00:00Z"):
             self.update(self.wiki, cadence="paused")
             self.update(self.wiki, resume_cadence=True)
@@ -131,6 +151,27 @@ class CompletionCase(AgentCLIBase):
             mid = self.asks()[-1]
         self.assertEqual(len(self.asks()), 3)
 
+    def test_failed_receipt_does_not_consume_the_run_or_advance_the_schedule(self):
+        self.wake(14)
+        before = self.schedule(self.wiki)
+        with patch.object(wiki_done, "count", side_effect=Refusal("WIKI_EMPTY", "Empty fixture")):
+            self.rejected(self.ran(14), "WIKI_EMPTY")
+        self.assertIsNone(self.records(self.wiki)["last_run_ms"])
+        self.assertEqual(self.schedule(self.wiki), before)
+        self.assertEqual(self.asks(), [])
+        self.committed(self.ran(14))
+        self.one_ask()
+
+    def test_local_window_handles_midnight_and_the_repeated_hour(self):
+        self.wake(14)
+        # Simulate the explicit time zone saved by the schedule editor.
+        self.sql("UPDATE metadata SET value=json_set(value, '$.schedule.timezone', 'Asia/Tokyo') WHERE key=?",
+                 ("wiki-keeper-schedule:" + self.wiki["wiki_id"],))
+        self.committed(self.ran(14, end="15:08"))
+        self.assertIn("Dec 14, 10:42 PM–Dec 15, 12:08 AM", self.wait(self.one_ask())["text"])
+        self.assertEqual(wiki_done._window(utc_ms("2026-11-01T08:42:00Z"), utc_ms("2026-11-01T09:08:00Z"),
+                                           "America/Los_Angeles"), "1:42 AM PDT–1:08 AM PST")
+
     def test_manual_wakes_do_not_create_or_refresh_an_ask(self):
         self.committed(self.ran(13))
         with self.clock("2026-12-13T21:00:00Z"):
@@ -140,7 +181,7 @@ class CompletionCase(AgentCLIBase):
         self.assertEqual(self.asks(), [])
         self.wake(14)
         self.committed(self.ran(14))
-        mid, = self.asks()
+        mid = self.one_ask()
         self.committed(self.command("wiki.tell_keeper", {"ask_again": True}, self.wiki))
         self.committed(self.ran(15))
         self.assertEqual(self.asks(), [mid])

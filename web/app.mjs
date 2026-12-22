@@ -3842,6 +3842,8 @@ const dataSubjectStrips = new WeakMap();
 function wikiDoneChip(receipt) {
   const { name, pages, facts, proposed, topic_id, wiki_id } = receipt;
   const counts = [pages === 1 ? '1 page' : `${pages} pages`, facts === 1 ? '1 fact' : `${facts} facts`];
+  const questions = receipt.question_counts;
+  if (questions?.total) counts.push(`${questions.answered} of ${questions.total} answered`);
   if (proposed > 0) counts.push(`${proposed} waiting in Proposed`);
   const label = ['Wiki', name, ...counts].join(' · ');
   const button = node('button', label + ' ↗', 'message-data-subject wiki-done');
@@ -6848,7 +6850,7 @@ async function wikiCompletionFollowUp(topicId, ids, current) {
       if (review) return openWikiProposals(wiki, false, current);
       const ref = { kind: 'message', id: ask.id };
       const opened = await openSource(ref, $('main'), marks.capture(ask.id), 'reply', null, { land: true, still: current });
-      if (opened && registry.isCurrent(opened) && reader.source?.source_ref?.revision === ask.revision &&
+      if (opened && registry.isCurrent(opened) && revisionOf(reader.source) === ask.revision &&
           reader.source.body === ask.body) reader.quoteChoiceQuestion(ask.id, ask.body);
     };
   } catch (error) {
@@ -6861,8 +6863,13 @@ async function openWikiProposals(wiki, tonight = true, still = () => true) {
   if (!current()) return;
   await showTopicKnowledge();
   if (!current() || !topicKnowledge) return;
-  const frame = await topicKnowledge.openWiki(wiki);
-  if (current() && frame?.active()) await frame.openProposed({ tonight });
+  // The completion is already a navigation. Starting a second one here
+  // would invalidate the choice before Proposed opens.
+  const frame = tonight ? await topicKnowledge.openWiki(wiki) :
+    await topicKnowledge.openWiki(wiki, null, false, current, false);
+  if (!current() || !frame?.active()) return;
+  await frame.openProposed({ tonight });
+  if (!tonight && current() && frame.active()) rememberTopicView(topicWikiTarget(wiki.topic_id, wiki.id), true);
 }
 async function closeReaderAfterAction(presentation, answer) {
   if (!registry.isCurrent(presentation) ||

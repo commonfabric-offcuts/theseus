@@ -1760,7 +1760,9 @@ Core counts it with `wiki_totals` inside the send transaction and refuses
 When the current keeper records the first `wiki.ran` for a scheduled Tell,
 Core posts a completion Ask to the outcome owner in the Wiki’s topic. The
 Ask shows the run window in the schedule’s time zone and a counted receipt
-with `scheduled: true`. Manual Tells and repeat completions create no Ask.
+with `scheduled: true`. For Research Wikis, the receipt also freezes the
+number of opening questions answered and the total at that run. Manual
+Tells and repeat completions create no Ask.
 The schedule remembers the Ask ID. The next scheduled completion revises
 that keeper’s still-open Ask, including the counts, time and choices, in
 one transaction. An answered, withdrawn or closed Ask stays in history

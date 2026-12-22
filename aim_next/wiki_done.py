@@ -76,14 +76,14 @@ def _open_ask(store, db, actor, topic, mid):
     return bool(question and topic["owner_id"] in question["waiting_on"])
 
 
-def completion_ask(store, db, actor, topic, wiki, tell, end_ms):
+def completion_ask(store, db, actor, topic, wiki, tell, end_ms, counts):
     """Publish or revise one owner Ask in the same transaction as wiki.ran."""
     from .message_edit import current_words
 
     wiki_id, owner = wiki["id"], topic["owner_id"]
     state = wiki_cadence.read_state(db, wiki_id)
     mid = state.get("completion_ask_id")
-    receipt = dict(count(store, db, actor, wiki_id), scheduled=True)
+    receipt = dict(count(store, db, actor, wiki_id), scheduled=True, question_counts=counts)
     zone = state.get("schedule", {}).get("timezone", wiki_cadence.PACIFIC)
     window = _window(tell["told_ms"], end_ms, zone)
     title = " ".join(wiki["name"].split())
