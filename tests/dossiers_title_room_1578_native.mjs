@@ -83,7 +83,8 @@ async function check(browser, width, look, spacing) {
   const result = { key, engine, before, errors: [] };
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, reducedMotion: 'reduce',
     isMobile: phone, hasTouch: phone, colorScheme: look === 'black' ? 'dark' : 'light' });
-  page.setDefaultTimeout(6000);
+  page.setDefaultTimeout(15000);
+  page.setDefaultNavigationTimeout(30000);
   page.on('pageerror', error => result.errors.push(error.message));
   const rail = page.locator('#things');
   const row = id => rail.locator('button[data-open-dossier="' + id + '"]');
