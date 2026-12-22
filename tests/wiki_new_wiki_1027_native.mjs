@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
+import { watchWikiPageErrors } from './wiki_navigation_errors.mjs';
 
 const output = process.argv[2], engine = process.env.AIM_ENGINE ?? 'chromium';
 const { chromium, webkit } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
@@ -12,7 +13,7 @@ await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-new-wiki-fixture']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), engine,
-  checks: [], pageErrors: [], navigationReadCancellations: [] };
+  checks: [], pageErrors: [], navigationReadCancellations: [], shelfNotices: [] };
 let browser;
 async function waitForStorage(check, message) {
   const deadline = Date.now() + 12000;
@@ -32,14 +33,11 @@ try {
   await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
   const reads = [], modules = [], wikiCreates = [];
   let leaving = false;
-  const cancelLine = `Fetch API cannot load ${origin}/api/view due to access control checks.`;
-  const trackErrors = browserPage => browserPage.on('pageerror', error => {
-    const detail = error.stack ?? error.message;
-    if (engine === 'webkit' && leaving && detail.split('\n')[0] === cancelLine) {
-      report.navigationReadCancellations.push(detail);
-    } else report.pageErrors.push(detail);
+  const trackErrors = target => watchWikiPageErrors(target, {
+    engine, origin, leaving: () => leaving, errors: report.pageErrors,
+    cancelledReads: report.navigationReadCancellations, shelfNotices: report.shelfNotices,
   });
-  trackErrors(page);
+  await trackErrors(page);
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (path === '/api/view') reads.push(request.postDataJSON().name);
@@ -243,7 +241,7 @@ try {
   }, staleDraft.key), 'Expected the previous tab to release the editor lock.');
 
   const secondTab = await desktop.newPage();
-  trackErrors(secondTab);
+  await trackErrors(secondTab);
   await site(secondTab);
   await secondTab.getByRole('button', { name: /New wiki/ }).click();
   const otherRetry = secondTab.getByRole('region', { name: 'Unsaved starting questions' });
@@ -337,7 +335,7 @@ try {
 
   await leave(() => page.close());
   const phone = await browser.newPage({ viewport: { width: 390, height: 750 }, hasTouch: true, reducedMotion: 'reduce' });
-  trackErrors(phone);
+  await trackErrors(phone);
   await phone.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
   await leave(async () => {
     await phone.goto(origin + '/?topic=t1');
@@ -358,13 +356,14 @@ try {
   report.checks.push('The phone sheet fills the viewport with sticky actions and closes with Escape');
   const paper = await browser.newPage({ viewport: { width: 900, height: 700 }, colorScheme: 'dark' });
   await paper.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
-  trackErrors(paper);
+  await trackErrors(paper);
   await site(paper);
   await paper.getByRole('button', { name: /New wiki/ }).click();
   const paperDialog = paper.getByRole('dialog', { name: 'New wiki' });
   assert.equal(await paperDialog.evaluate(el => getComputedStyle(el).colorScheme), 'light');
   await paper.screenshot({ path: join(output, 'keeps-paper-900.png') });
   report.checks.push('The Paper sheet keeps its light controls with a dark system appearance');
+  assert.ok(report.shelfNotices.length <= 1, JSON.stringify(report.shelfNotices));
   assert.deepEqual(report.pageErrors, []);
   report.passed = true;
 } catch (error) {

@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
+import { watchWikiPageErrors } from './wiki_navigation_errors.mjs';
 
 const output = process.argv[2];
 const engine = process.env.AIM_ENGINE ?? 'chromium';
@@ -49,10 +50,7 @@ try {
     }
   });
   let changingDocument = false;
-  page.on('pageerror', error => {
-    if (engine === 'webkit' && changingDocument && error.message.endsWith('/api/view due to access control checks.')) return;
-    pageErrors.push(error.message);
-  });
+  await watchWikiPageErrors(page, { engine, origin, leaving: () => changingDocument, errors: pageErrors });
 
   const frame = page.locator('.wiki-page-frame');
   const settings = frame.getByRole('form', { name: 'Wiki settings', exact: true });
@@ -62,8 +60,6 @@ try {
   const openWiki = async id => {
     const route = new URL('/', origin);
     route.search = new URLSearchParams({ topic: 't1', wiki: id });
-    // Let WebKit finish background writes before replacing the document.
-    if (engine === 'webkit' && page.url() !== 'about:blank') await page.waitForLoadState('networkidle');
     changingDocument = true;
     try {
       await page.goto(route.href);
