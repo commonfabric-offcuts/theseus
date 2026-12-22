@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 import uuid
 from tempfile import NamedTemporaryFile
 
@@ -96,13 +97,38 @@ def reading(report, base, candidate, observation):
                                         for number in waiter["items"]}), "observation": observation}
 
 
+def _read_binding(cli):
+    # Exit 75 also covers other temporary failures. Retry only explicit database
+    # contention, and only on this read, before any pending write can be opened.
+    for delay in (0, 0.5, 1):
+        if delay:
+            time.sleep(delay)
+        result = _run([*cli, "binding"])
+        if result.returncode == 75 and not result.stdout.strip():
+            refusal = result.stderr.decode("utf-8", "replace").strip()
+            if refusal.partition(":")[0] == "DATABASE_BUSY":
+                continue
+        wrapper = _answer(result)
+        error = wrapper.get("error")
+        if not result.returncode and error is None:
+            return wrapper
+        if error is not None and (not isinstance(error, dict) or
+                                  any(not isinstance(error.get(key, ""), str) for key in ("code", "message"))):
+            raise Refused("The tool returned an invalid binding error")
+        refusal = _refusal(wrapper)
+        if result.returncode != 75 or (error or {}).get("code") != "DATABASE_BUSY":
+            raise Refused(refusal)
+    raise Refused(refusal)
+
+
 class Recorder:
     def __init__(self, settings):
         self.settings = settings
         self.cli = config.cli(settings)
-        wrapper = _answer(_run([*self.cli, "binding"]))
+        wrapper = _read_binding(self.cli)
         self.binding = wrapper.get("binding")
-        if wrapper.get("v") != 1 or not isinstance(self.binding, dict) or self.binding.get("actor_id") != settings["seat"]:
+        if (type(wrapper.get("v")) is not int or wrapper["v"] != 1
+                or not isinstance(self.binding, dict) or self.binding.get("actor_id") != settings["seat"]):
             raise Refused("The reading needs the configured landing seat binding")
         self.coordinator = Path(settings["coordinator"])
         self.work = Path(settings["work"]) / "landing-path-readings"
