@@ -102,7 +102,7 @@ import { Live, liveOffered, refreshesContent, refreshesReading, reloader } from 
 import { railReadOrder } from './rail-read-order.mjs';
 import { Attention } from './attention.mjs';
 import { TopicStatePanel, activeAskFor, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
-import { paintTopicHeader } from './topic-header.mjs';
+import { paintTopicHeader, paintWorkspaceName } from './topic-header.mjs';
 import { appendOutside, OutsideAgentCard, outsideAudience, paintOutsideWarning } from './outside-agent.mjs';
 import { OutsideAgentInvite } from './outside-agent-invite.mjs';
 import { answerCountWords, TopicHeaderBar } from './topic-header-bar.mjs';
@@ -949,11 +949,11 @@ const dossierSends = new WeakMap();
 
 // Keep a new post tied to the selection at Send. Ordinary input and a
 // repaint of this topic do not choose a different dossier.
-function captureCenterPost(topicId) {
+function captureCenterPost(topicId, current = () => true) {
   const workflow = stackFeed?.singleDossierWorkflow;
   if (!workflow?.view.enabled || workflow.topic !== topicId) return;
   const post = workflow.capturePostSelection(), access = listAccessEpoch, generation = registry.generation;
-  const still = () => workflow === stackFeed?.singleDossierWorkflow && workflow.view.enabled &&
+  const still = () => current() && workflow === stackFeed?.singleDossierWorkflow && workflow.view.enabled &&
     access === listAccessEpoch && generation === registry.generation && canReadOpenDossiers();
   return async id => {
     if (!id || !post.current() || !still()) return false;
@@ -10445,13 +10445,24 @@ async function retrySource() {
     }
   }
 }
+function paintTopicWorkspaceName(workspace) {
+  if (workspace) here.title = workspace.title;
+  paintWorkspaceName($('workspace-name'), here.title, here.conversation, workspace?.id, openDestination);
+}
 function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = null) {
   if (!checkpoint) {
     shell.fileChangesGap?.();
     updateStatus({ kind: 'manual', message: 'Automatic updates need the updated server. Reload this page to see newer messages.' });
     return;
   }
-  const refreshKeys = () => [...views.refreshKeys(), { key: 'actors', version: 0 }, { key: 'workspace_members', version: 0 },
+  // A direct participant can join or leave the team without losing the topic.
+  // Polling and resync must check Conversation access even when Live is down.
+  const showsOutcome = () => here?.workspaceId && !here.conversation;
+  const workspaceKeys = version => [
+    ...(showsOutcome() ? [{ key: 'topic_workspace', version }] : []),
+    { key: 'workspace_members', version },
+  ];
+  const refreshKeys = () => [...views.refreshKeys(), { key: 'actors', version: 0 }, ...workspaceKeys(0),
     { key: 'dossier_draft', version: 0 }, ...(singleDossier?.workflow ? [{ key: 'dossier_view', version: 0 }] : []),
     ...(topicKnowledge ? [{ key: 'knowledge', version: 0 }] : [])];
   const fileCheckpoint = shell.startFileChanges?.(actorCheckpoint) ?? actorCheckpoint;
@@ -10531,7 +10542,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
         return topicKnowledge?.cardId ? [{ key: 'knowledge_card', version: item.seq }] : [];
       }
       return [
-        ...(item.resource_kind === 'workspace' ? [{ key: 'workspace_members', version: item.version }] : []),
+        ...(item.resource_kind === 'workspace' ? workspaceKeys(item.version) : []),
         ...(item.resource_kind === 'topic' && topicKnowledge
           ? [{ key: 'wiki_discussions', version: item.seq }] : []),
         ...views.keys(item),
@@ -10566,6 +10577,18 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
           freshness.invalidate('topic', 0, true);
         }
         await refreshDirectory(true); return current();
+      }
+      if (key === 'topic_workspace') {
+        let workspace;
+        try {
+          workspace = checkedView(await read('workspace', { workspace_id: here.workspaceId }), bootstrap.instance_id).workspace;
+        } catch (error) {
+          if (readFailure(error).kind !== 'forbidden') throw error;
+        }
+        if (!current() || topicUnavailable) return true;
+        here.nameRefreshed = true;
+        paintTopicWorkspaceName(workspace);
+        return true;
       }
       if (key === 'workspace_members') {
         const team = await refreshMembers({ view: read }, current);
@@ -10734,11 +10757,20 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       takeNeighbors(registry.current, result); return true;
     } });
   registry.cleanup.foregroundListeners.add(() => freshness.interrupt());
+  // Renames change the reader's outcome list key, not the topic version.
+  // Read the full name even if the current row is folded, absent or truncated.
+  const checkOutcomeName = () => {
+    if (!live?.outcomes || !showsOutcome() || live.outcomes === here.outcomesKey) return;
+    here.outcomesKey = live.outcomes;
+    freshness.invalidate('topic_workspace', 0, true);
+  };
+  checkOutcomeName();
   // Each new commit asks for a pass; while the stream is down the timer resumes.
   // Back live, Topic settings asks Core about a save whose answer was lost.
   live?.listen(event => {
     if (event.state === 'live') topicState?.reconnected();
     if (refreshesContent(event)) {
+      checkOutcomeName();
       topicPins?.workspaceChanged();
       if (topicKnowledge?.cardId && topicKnowledge.cardTopicId !== topic.id)
         freshness.invalidate('knowledge_card', 0, true);
@@ -11350,7 +11382,8 @@ async function initialize() {
   views.topic = topic; views.participants = result.participants;
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
   railTag = savedRailTag();
-  here = { workspaceId: topic.workspace_id, title: topic.outcome_title ?? topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
+  here = { workspaceId: topic.workspace_id, outcomesKey: live?.outcomes ?? bootstrap.outline_version,
+    title: topic.outcome_title ?? topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
   document.body.toggleAttribute('data-outcome-conversation', here.conversation);
   const dossierPaging = views.dossierPaging = ['topic', 'conversation'].includes(topic.kind) ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
@@ -11516,12 +11549,10 @@ async function initialize() {
   let keptRead = 0;
   const paintWorkspace = workspace => {
     if (workspace && outcomeTitle?.workspace?.version > workspace.version) return;
-    const eyebrow = $('workspace-name');
-    eyebrow.hidden = here.conversation;
-    eyebrow.textContent = workspace?.title ?? here.title;
+    // A live read may have overtaken the deferred opening read.
+    if (!here.nameRefreshed) paintTopicWorkspaceName(workspace);
     if (!workspace) return;
     enableNewTopic(workspace.id);
-    here.title = workspace.title;
     // When an outcome ends it leaves the active list. Its provisional row
     // gets the name from this page, including any rename since arrival.
     if (here.conversation && shell.handles && shell.handles.workspaceId === workspace.id) shell.handles.workspaceTitle = workspace.title;
@@ -14433,6 +14464,16 @@ function knowledgeControls(current) {
   };
 }
 
+async function openKnowledgePost(id, current) {
+  if (!id || !current() || !openFeedTab(true)) return;
+  const openCenter = captureCenterPost(topic.id, current);
+  if (!openCenter) return landOnMessage(id, { exact: true, highlight: true, current });
+  if (await openCenter(id) && current()) {
+    const card = cardIn(messageEntries.get(id));
+    if (card?.getClientRects().length) lightWaitingCard(card);
+  }
+}
+
 function showTopicKnowledge(restoreScroll = false) {
   if (topicKnowledgeOpening) return topicKnowledgeOpening;
   if (topicKnowledge || !topic || retired || topicUnavailable || shell.peopleFenced || api.signedOut ||
@@ -14464,10 +14505,12 @@ function showTopicKnowledge(restoreScroll = false) {
     let keeper, researcher;
     const shown = new TopicKnowledge({
       host, topic, ...controls, discussion: wikiDiscussionControls(current),
-      discussResource: !outcome && !topic.archived && !topic.replaced_by && !outcomeReached ? resource => {
+      discussResource: !outcome && !topic.archived && !topic.replaced_by && !outcomeReached ? (resource, opener) => {
         if (!current() || outcomeReached || topic.archived || topic.replaced_by || !inline?.admits() ||
-            inline.editor.context.topicId !== topicId || !openFeedTab(true)) return;
-        inline.popResource(resource, $('new-message'));
+            inline.editor.context.topicId !== topicId) return;
+        inline.popResource(resource, opener, (id, writingCurrent) => {
+          if (current()) return openKnowledgePost(id, () => placeCurrent() && writingCurrent());
+        });
       } : null,
       outcome: outcome ? {
         makePage: notebookCreator,

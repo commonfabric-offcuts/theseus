@@ -24,7 +24,7 @@ function composer(e) {
     pop: kind => kind === 'message', admits: () => true, selectedPost: () => null,
     canMoveDraft: () => true, field: { value: writingWords(e), focus() {}, setSelectionRange() {} },
     callbacks: { edit() {} }, paintChoice() {}, paintRecipients() {}, paintStatus() {},
-    notice(error) { this.error = error; },
+    notice(error) { this.error = error || undefined; },
   });
 }
 
@@ -189,4 +189,65 @@ test('a refused Send restores the shared file from the frozen selection into the
   assert.equal(imageBarrier(e), null);
   assert.equal(await uploads.preview(uploads.current()[0].selection_id), 'bytes');
   assert.deepEqual(reads[2], ['fixture', 'picture', source]);
+});
+
+test('Discuss waits for the committed message, follows it once, and reuses a chip after Cancel', async () => {
+  const e = editor(), c = composer(e), routes = [];
+  let resolve;
+  const receipt = new Promise(done => { resolve = done; });
+  const item = { status: 'preparing' };
+  Object.assign(c, {
+    opening: Symbol(), kind: 'message', state: () => ({}), names: () => [], $: () => ({}),
+    bar: { holdSend: () => false, close() {}, fold() {} }, naming: { sheet: { open: false } },
+    root: { contains: () => false, ownerDocument: {} },
+    sheet: { open: true, addEventListener(_, listener) { this.closed = listener; }, close() { this.open = false; this.closed(); } },
+  });
+  c.callbacks.send = () => { e.submissions.push(item); return receipt; };
+  c.callbacks.pending = () => { assert.fail('Discuss may not leave for a pending card'); };
+  await c.popResource(page, null, () => assert.fail('The first opening was cancelled'));
+  c.opening = Symbol();
+  await c.popResource(page, null, (id, current) => { if (current()) routes.push(id); });
+  assert.deepEqual(knowledgeLinks(e), [page]);
+  const sent = c.send();
+  assert.equal(c.error, undefined);
+  assert.equal(c.sheet.open, true);
+  assert.deepEqual(routes, []);
+  item.status = 'confirmed';
+  item.receipt = { result: { message_id: 'new-id' } };
+  c.published(item);
+  resolve(item);
+  await sent;
+  assert.equal(c.error, undefined);
+  assert.equal(c.sheet.open, false);
+  assert.deepEqual(routes, ['new-id']);
+});
+
+test('a refusal, closed sheet, new opening or new writing cannot route a stale Discuss receipt', async () => {
+  for (const reason of ['refusal', 'closed', 'new sheet', 'new words', 'detached']) {
+    const e = editor(), c = composer(e);
+    Object.assign(c, { kind: 'message', opening: Symbol(), bar: {}, naming: { sheet: {} } });
+    await c.popResource(link, null, () => assert.fail(reason));
+    const completion = { p: c.presentation, editor: e, opening: c.opening, version: e.localVersion,
+      cycle: e.clientCycleId, openSent: c.resourceSent };
+    if (reason === 'closed') c.sheet.open = false;
+    if (reason === 'new sheet') c.opening = Symbol();
+    if (reason === 'new words') e.edit({ body: 'Next subject' });
+    await c.finishSend(completion, { status: reason === 'refusal' ? 'refused' : 'confirmed',
+      detached: reason === 'detached', receipt: { result: { message_id: 'late' } } });
+    assert.equal(c.sheet.open, reason !== 'closed');
+  }
+});
+
+test('a refused send restores named Knowledge links after drawing the empty successor', () => {
+  const e = editor({ body: 'Keep these words' });
+  changeLinks(e, [page, link]);
+  const item = e.beginPrepare({ prepareOperationId: 'prepare', sendOperationId: 'send', submissionId: 'submission' });
+  assert.equal(writingWords(e), '');
+  assert.deepEqual(knowledgeLinks(e), []);
+  e.draft.generation = 'next';
+  item.status = 'refused';
+  assert.ok(e.restoreRefused(item));
+  assert.equal(writingWords(e), 'Keep these words');
+  assert.deepEqual(knowledgeLinks(e), [page, link]);
+  assert.equal(e.draft.body, item.snapshot.body);
 });
