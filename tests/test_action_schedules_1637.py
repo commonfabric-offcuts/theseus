@@ -182,6 +182,42 @@ class ActionSchedules(CoverCase):
         self.assertEqual(self.finish(active["run_message_id"], NOW + HOUR + MINUTE, "failed")["credit"], "scheduled")
         self.assertNotIn("schedule", self.action())
 
+    def test_refused_activity_consumes_trigger_once_and_respects_gap(self):
+        self.committed(self.config(dict(kind="after_activity", min_gap_hours=2, tz="UTC")))
+        mid = self.post("Try once", reply_to=self.root)
+        first = NOW + MINUTE
+        with patch.object(self.store, "_record_cover", side_effect=Refusal("INVALID_RECIPIENT", "Revoked")):
+            self.tick(first)
+            self.assertEqual(self.state()["activity_seq"], self.sql("SELECT seq FROM messages WHERE id=?", (mid,))[0][0])
+            self.assertEqual(self.state()["next_due_ms"], first + 2 * HOUR)
+            self.tick(first + MINUTE)
+            self.tick(first + 2 * HOUR)
+        self.assertFalse(self.notices())
+        self.assertEqual([r["reason"] for r in self.action()["runs"]], ["unavailable"])
+        self.post("Try again", reply_to=self.root)
+        self.tick(first + 2 * HOUR + MINUTE)
+        self.assertEqual(len(self.notices()), 1)
+
+    def test_projection_edits_and_skips_force_refresh_without_a_cover_revision(self):
+        def current_clock():
+            with self.clock(NOW):
+                page = self.store.view("agent-b", "message_acts", {"topic_id": "t1", "limit": 10})
+            return next(row["acts"] for row in page["items"] if row["message_id"] == self.root)["cover_read_seq"]
+
+        before = self.rows()
+        previous = current_clock()
+        for change in (DAILY, {"paused": True}, None, {"paused": False}):
+            if change is None:
+                self.tick(NOW + HOUR)
+            else:
+                self.committed(self.config(change))
+            current = current_clock()
+            self.assertGreater(current, previous)
+            self.assertEqual(self.sql("SELECT resource_kind FROM changes WHERE scope_kind='actor' AND scope_id='agent-b' "
+                                      "AND resource_id='t1' AND seq=?", (current[1],)), [("source_cover",)])
+            previous = current
+        self.assertEqual(before, self.rows())
+
     def test_partial_notice_rolls_back_and_next_slot_recovers(self):
         self.committed(self.config(HOURLY))
         before = self.rows()

@@ -202,11 +202,16 @@ def project(db, root, actions, now):
 
 
 def notify(store, db, root):
+    from .source_item_covers import notify_topic
+
     # A metadata edit invalidates the projection, without authoring a cover revision.
     version = db.execute("SELECT id FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' "
                          "ORDER BY revision DESC LIMIT 1", (root["id"],)).fetchone()[0]
     for reader in store._message_readers(db, root, root["author_id"]):
+        # Cross-topic windows use the act ID to locate this dossier. The
+        # projection clock also forces a fresh read for same-revision edits.
         store._change(db, "actor", reader, "acts", root["topic_id"], version)
+        notify_topic(store, db, reader, root["topic_id"])
     return [{"kind": "acts", "id": root["topic_id"], "version": version}]
 
 
@@ -328,7 +333,11 @@ def _fire(store, db, root_id, action_id, state, now):
         _remember(state, dict(outcome="skipped", reason=reason, at_ms=now, credit="scheduled"))
         notify(store, db, root)
     else:
-        _launch(store, db, context, state, now)
+        # Keep the consumed activity cursor separate from changes made
+        # by a notice that might still be rolled back.
+        launched = dict(state)
+        _launch(store, db, context, launched, now)
+        state = launched
     return _advance(state, now)
 
 
@@ -348,12 +357,20 @@ def tick(store, db, now):
         # A revoked recipient or closed outcome must not stall runner renewal,
         # publish half a notice, or starve other actions in the same batch.
         db.execute("SAVEPOINT scheduled_action")
+        state = dict(prior)
         try:
-            state = _fire(store, db, root, action, dict(prior), now)
+            state = _fire(store, db, root, action, state, now)
         except Refusal:
             db.execute("ROLLBACK TO scheduled_action")
-            state = dict(prior)
-            _remember(state, dict(outcome="skipped", reason="unavailable", at_ms=now, credit="scheduled"))
+            # Consume a failed trigger once. A closed outcome can refuse
+            # before the poll, in which case there was no observed trigger.
+            activity = state["kind"] == "after_activity"
+            if activity:
+                state["gap_until_ms"] = now + state["min_gap_hours"] * HOUR_MS
+            if not activity or state["activity_seq"] != prior["activity_seq"]:
+                _remember(state, dict(outcome="skipped", reason="unavailable", at_ms=now, credit="scheduled"))
+                message, _ = store._acted_message(db, state["set_by"], {"message_id": root})
+                notify(store, db, message)
             state = _advance(state, now)
         db.execute("RELEASE scheduled_action")
         _save(db, root, action, prior, state, ticking=True)

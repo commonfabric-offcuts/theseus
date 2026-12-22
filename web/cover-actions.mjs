@@ -36,9 +36,16 @@ function age(ms) {
 
 // Older covers arrive in completion order. Newer ones start with the latest
 // entry and can include skipped slots and timeouts without a reply.
-function completions(action) {
-  return action.runs.filter(run => (run.outcome === 'done' || run.outcome === 'failed') &&
-    run.reply_message_id && run.reply_source && run.run_message_id).sort((a, b) => b.at_ms - a.at_ms);
+function runStatus(action) {
+  const history = action.runs.filter(run => run.run_message_id && (run.outcome === 'no_result' ||
+    ((run.outcome === 'done' || run.outcome === 'failed') && run.reply_message_id && run.reply_source)))
+    .sort((a, b) => b.at_ms - a.at_ms);
+  // On older servers a timed-out run remained open. Keep its own notice
+  // link until a newer result or active run takes its place.
+  const last = history[0];
+  const open = action.open ?? (last?.outcome === 'no_result'
+    ? { ...last, at_ms: last.started_ms ?? last.at_ms - hour } : null);
+  return { ...action, open, runs: history.filter(run => run.outcome !== 'no_result') };
 }
 
 function runPhase(action, now) {
@@ -49,7 +56,8 @@ function runPhase(action, now) {
 }
 
 export function runReplyKey(action, services) {
-  const last = !action.open && completions(action)[0];
+  const { open, runs } = runStatus(action);
+  const last = !open && runs[0];
   if (!last) return null;
   const reply = services?.knownReply?.(last.reply_message_id);
   return reply && [reply.revision, reply.current_revision, reply.preview, !!reply.withheld, !!reply.removal, !!reply.withdrawal];
@@ -272,10 +280,7 @@ function createRow(doc) {
     row,
     tick() { if (row.isConnected) paint(); },
     show(next, context, runtime, version) {
-      const runs = completions(next);
-      const timeout = !runs.length && next.runs.find(run => run.outcome === 'no_result' && run.run_message_id);
-      const open = next.open ?? (timeout ? { ...timeout, at_ms: timeout.started_ms ?? timeout.at_ms - hour } : null);
-      next = { ...next, open, runs };
+      next = runStatus(next);
       if (revision !== version) {
         request = confirmed = null;
         busy = false;

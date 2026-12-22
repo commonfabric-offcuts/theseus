@@ -378,8 +378,9 @@ for (const order of ['oldest first', 'newest first']) {
   test(`cover status uses the latest completed reply in ${order} history and ignores skips and timeouts`, t => {
     const lookups = [];
     const { draw } = setup(t, { knownReply: id => { lookups.push(id); return source('Latest tide', 2); } });
-    const runs = [completion('failed', now - hour, 1), completion('done', now - 60_000, 2),
-      { outcome: 'no_result', run_message_id: 'timed-out', at_ms: now - 1 },
+    const runs = [completion('failed', now - hour, 1),
+      { outcome: 'no_result', run_message_id: 'timed-out', at_ms: now - 120_000 },
+      completion('done', now - 60_000, 2),
       { outcome: 'skipped', reason: 'paused', at_ms: now }];
     if (order === 'newest first') runs.reverse();
     const original = [...runs];
@@ -389,6 +390,19 @@ for (const order of ['oldest first', 'newest first']) {
     assert.match(row.querySelector('a').href, /message=m-run-2/);
     assert.deepEqual([...new Set(lookups)], ['m-reply-2']);
     assert.deepEqual(runs, original);
+  });
+  test(`newer timeout keeps its run link over an older completion in ${order} history`, t => {
+    const calls = [];
+    const { draw } = setup(t, { knownReply: id => calls.push(id), readReply: id => calls.push(id) });
+    const runs = [completion('done', now - 24 * hour, 1),
+      { outcome: 'no_result', run_message_id: 'm-no-reply', started_ms: now - hour, at_ms: now },
+      { outcome: 'skipped', reason: 'paused', at_ms: now + 1 }];
+    if (order === 'newest first') runs.reverse();
+    const row = draw({ runs });
+    assert.equal(row.dataset.phase, 'silent');
+    assert.match(row.text, /No result yet/);
+    assert.match(row.querySelector('a').href, /message=m-no-reply/);
+    assert.deepEqual(calls, []);
   });
 }
 
