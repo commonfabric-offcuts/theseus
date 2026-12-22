@@ -205,10 +205,10 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| link-add OUTCOME URL [--title TITLE] | link-rename OUTCOME URL TITLE | link-remove OUTCOME URL "
          "| folder new|move|undo-move|alias|unalias|rename|delete OUTCOME ... "
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ | --dossier ROOT [--before SEQ]] [--limit N] "
-         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
+         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--long REASON] [--attach FILE]... TEXT|- "
          "| research-agent OUTCOME (AGENT | --clear) [--operation ID] "
-         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
-         "| archive-dossier ROOT --for READER --request MESSAGE [--done] [--operation ID] | thumb MESSAGE [--off] | react MESSAGE EMOJI [--off] [--operation ID] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--attach FILE]... TEXT|- "
+         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--long REASON] [--attach FILE]... TEXT|- "
+         "| archive-dossier ROOT --for READER --request MESSAGE [--done] [--operation ID] | thumb MESSAGE [--off] | react MESSAGE EMOJI [--off] [--operation ID] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--long REASON] [--attach FILE]... TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
          "| cover-trial OUTCOME AGENT [on|off] [--operation ID] "
@@ -220,10 +220,10 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "[--hero-from MESSAGE | --no-hero] [--payload TEXT --from MESSAGE [--link URL] [--kind answer|decision|preview|page|release] [--done-by MESSAGE]] [--no-payload] "
          "| action.run ROOT ACTION --expected N [--operation ID] "
          "| action.result ROOT ACTION RUN REPLY done|failed [--operation ID] "
-         "| start OUTCOME --title TITLE [--with A,B] [--from MESSAGE [--seen T1,T2]] [--operation ID] [--attach FILE]... TEXT|- "
+         "| start OUTCOME --title TITLE [--with A,B] [--from MESSAGE [--seen T1,T2]] [--long REASON] [--operation ID] [--attach FILE]... TEXT|- "
          "| pulse TOPIC --headline T [--move ROOT=WORDS]... --expected N [--operation ID] "
          "| outcome-pulse OUTCOME [--headline T --expected N [--move ROOT=WORDS]... [--operation ID]] "
-         "| state TOPIC active|waiting|review|done [--note TEXT] [--waiting-on A,B] | responsible TOPIC TEXT|- | rename TOPIC TITLE "
+         "| state TOPIC active|waiting|review|done [--note TEXT] [--waiting-on A,B] [--long REASON] | responsible TOPIC TEXT|- | rename TOPIC TITLE "
          "| archive TOPIC | unarchive TOPIC "
          "| publish OPENING [--seen T1,T2] | ack DELIVERY... | read-through TOPIC SEQ | watch [--once] | reconcile OPERATION | retry OPERATION | releases [--limit N] | health | attention TEXT | attention --clear | opens [--reader ACTOR] "
          "| attachment ATTACHMENT (--message MESSAGE | --page PAGE) --out FILE "
@@ -246,7 +246,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| piece OUTCOME N,M --stage S [--topic TOPIC | --take-next --clock FILE] [--operation ID] | enter-stage PIECE STAGE [--round N] [--left approved|sent-back|passed|held] "
          "| move-piece PIECE --topic TOPIC --expected N | stage-note PIECE TEXT | combine OUTCOME --release N --pieces P,Q --topic TOPIC [--ask MSG] | finish PIECE "
          "| watch-checks OUTCOME RUN --repo OWNER/NAME --head FULL_SHA [--timeout SECONDS] [--check-run] [--attempt N] "
-         "| checks OUTCOME [--readings] [--live COMMIT] | target OUTCOME [--origin NOTE] [--ask m-… | --ask-in TOPIC --ask-wait JSON --no-tldr REASON] TEXT|- | target-settle OUTCOME REVISION accepted|declined "
+         "| checks OUTCOME [--readings] [--live COMMIT] | target OUTCOME [--origin NOTE] [--ask m-… | --ask-in TOPIC --ask-wait JSON [--no-tldr REASON] [--long REASON]] TEXT|- | target-settle OUTCOME REVISION accepted|declined "
          "| check-define OUTCOME FILE | check-report OUTCOME FILE | accept-worse OUTCOME CHECK RUN TEXT|- "
          "| problem OUTCOME --kind defect|design-miss (--from m-… | --note TEXT) TEXT|- | problem-cover OUTCOME PROBLEM [--item N] [--test T] TEXT|- "
          "| outcome-kind OUTCOME reach|keep | reached OUTCOME [--unmet] TEXT|- | outcome-end OUTCOME archived|completed|open "
@@ -287,6 +287,7 @@ def self_quote_options(parser):
     parser.add_argument("--quote-end", type=int)
     parser.add_argument("--without-quote")
     parser.add_argument("--no-tldr", metavar="REASON")
+    parser.add_argument("--long", metavar="REASON")
 
 
 def _parser(verbs_out=None):
@@ -473,6 +474,7 @@ def _parser(verbs_out=None):
     edit.add_argument("message")
     edit.add_argument("--expected", type=int, required=True)
     edit.add_argument("--attach", action="append", default=[])
+    edit.add_argument("--long", metavar="REASON")
     edit.add_argument("text")
     whisper = verb("whisper")
     whisper.add_argument("topic")
@@ -485,6 +487,7 @@ def _parser(verbs_out=None):
     start.add_argument("--title", required=True)
     start.add_argument("--with", dest="participants", default="")
     start.add_argument("--no-tldr", metavar="REASON")
+    start.add_argument("--long", metavar="REASON")
     # The message the topic answers, and the topics already started from it that the caller has seen.
     start.add_argument("--from", dest="source")
     start.add_argument("--seen")
@@ -527,6 +530,7 @@ def _parser(verbs_out=None):
     state.add_argument("state", choices=STATES)
     state.add_argument("--note")
     state.add_argument("--waiting-on")
+    state.add_argument("--long", metavar="REASON")
     state.add_argument("--no-tldr", metavar="REASON", help="summary exception if the wait sends an Ask")
     responsible = verb("responsible")
     responsible.add_argument("topic")
@@ -1736,6 +1740,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             args["waiting_on"] = _names(options.waiting_on)
         if options.no_tldr is not None:
             args["no_tldr"] = options.no_tldr
+        if options.long is not None:
+            args["long_reason"] = options.long
         result = self.update_topic(args)
         line = "%s is %s" % (result["topic_id"], result["state"])
         if result["waiting_on"]:
@@ -2273,6 +2279,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             args["reply_without_quote"] = options.without_quote
         if options.no_tldr is not None:
             args["no_tldr"] = options.no_tldr
+        if options.long is not None:
+            args["long_reason"] = options.long
 
     def do_post(self):
         options = self.options
@@ -2549,7 +2557,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if exceptions:
             include("--mentions-only", ",".join(exceptions))
         for field in ("reply_to", "divergence_reason", "quote", "quote_revision", "quote_start", "quote_end",
-                      "without_quote", "no_tldr", "exchange", "continues", "default", "open_answer",
+                      "without_quote", "no_tldr", "long", "exchange", "continues", "default", "open_answer",
                       "ask_wait", "no_decision", "subject", "wiki_done", "blocks", "operation"):
             value = getattr(options, field)
             if field == "ask_wait" and update_wait:
@@ -2829,19 +2837,18 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         message unread for them again."""
         options = self.options
         target = {"message_id": options.message}
+        args = {"body": self.text()}
+        if options.long is not None:
+            args["long_reason"] = options.long
         if options.attach:
-            body = self.text()
             source = self.view("source", {"source_ref": {"kind": "message", "id": options.message}})
             if source["author"] != self.actor:
                 self.refuse("FORBIDDEN", "Only whoever wrote a message edits it")
             if source["revision"] != options.expected:
                 self.refuse("REVISION_CONFLICT", "The message is now at revision %d" % source["revision"])
             kept = source["attachments"]
-            attachments = [{"id": item["id"]} for item in kept] + self.attach(kept)
-            result = self.command("message.edit", target, {"body": body, "attachments": attachments},
-                                  {"message_revision": options.expected})
-        else:
-            result = self.command("message.edit", target, {"body": self.text()}, {"message_revision": options.expected})
+            args["attachments"] = [{"id": item["id"]} for item in kept] + self.attach(kept)
+        result = self.command("message.edit", target, args, {"message_revision": options.expected})
         self.out.plain("edited %s to revision %s (corrections: %s; unread again: %s)" % (
             result["message_id"], result["revision"], result["corrections"], result.get("unread_again", 0)))
         self.post_edit_hint({"message_id": result["message_id"], "include_open_ask": True})
@@ -2888,6 +2895,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                    "participants": _names(options.participants), "body": body, "attachments": []}
         if options.no_tldr is not None:
             writing["no_tldr"] = options.no_tldr
+        if options.long is not None:
+            writing["long_reason"] = options.long
         if options.source is not None:
             self.started_from(options.source, seen)
             writing["source_message_id"] = options.source

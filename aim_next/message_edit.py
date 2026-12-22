@@ -842,10 +842,13 @@ class MessageEdit:
         return message
 
     def _command_message_edit(self, db, actor, envelope):
+        from . import agent_prose
+        from .health import HEALTH_ACTOR
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"message_id"} or "body" not in args or set(args) - {"body", "holder", "attachments", "asks"}:
+        if set(target) != {"message_id"} or "body" not in args or set(args) - {"body", "holder", "attachments", "asks", "long_reason"}:
             raise Refusal("INVALID_ARGUMENT", EDIT_ARGUMENTS)
         body = _body(args["body"])
+        override = agent_prose.reason(args["long_reason"]) if "long_reason" in args else None
         holder = _identifier(args["holder"], "holder") if "holder" in args else None
         # 2-4. Reach, the author (a person or an agent, item 614), an outcome not reached.
         message = self._editable(db, actor, target["message_id"], people=False)
@@ -854,11 +857,12 @@ class MessageEdit:
         _revision(envelope["expected"], "message_revision", current)
         from .reply_passages import keep_on_edit
         protected = keep_on_edit(db, message["id"], body)
+        authored = body[protected:]
         if body != now_words:
             body = self._checked_edited_links(db, actor, message, body, protected)
         # 6-7. Words or an attachment, and words that differ.
-        stored, workspace_id = db.execute(
-            "SELECT m.attachments,t.workspace_id FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?",
+        stored, workspace_id, addressed = db.execute(
+            "SELECT m.attachments,t.workspace_id,m.addressees FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?",
             (message["id"],)).fetchone()
         attachments = json.loads(stored)
         added_images = (self._edit_images(db, actor, args["attachments"], attachments, workspace_id)
@@ -873,6 +877,11 @@ class MessageEdit:
             self._append_message_images(db, message, attachments, added_images)
         from . import delivery
         number, edited_ms = current + 1, delivery._now_ms()
+        # Only the author can edit. A person editing a previous delegated send
+        # writes as themselves, independently of the original agent writer.
+        if actor != HEALTH_ACTOR and self._actor_kind(db, actor) == "agent":
+            private = message["private_to"]
+            agent_prose.enforce(db, [private] if private else json.loads(addressed), authored, override, edited_ms)
         echo = write_edit_echo(db, message["id"], number, edited_ms, now_words, body)
         db.execute("INSERT INTO message_revisions(message_id,revision,author_id,operation_id,body,edited_ms,edit_echo) VALUES (?,?,?,?,?,?,?)",
                    (message["id"], number, actor, envelope["operation_id"], body, edited_ms, echo))
