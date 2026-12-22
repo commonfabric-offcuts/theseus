@@ -29,7 +29,7 @@ async function run(width, look, touch = false) {
   const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 },
     isMobile: touch, hasTouch: touch, colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
   page.setDefaultTimeout(7500);
-  const tip = page.locator('.ol-strip-tip'), tiles = page.locator('.ol-tile');
+  const tip = page.locator('.ol-strip-tip'), tiles = page.locator('.ol-tile[aria-controls]');
   const harbor = page.locator(tile('park-2')), school = page.locator(tile('park-3'));
   const order = () => tiles.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-controls').slice('ol-topics-'.length)));
   const selected = () => page.locator('.ol-tile[aria-pressed=true]').evaluateAll(nodes => nodes.map(n => n.dataset.workspaceId));
