@@ -2837,18 +2837,23 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         message unread for them again."""
         options = self.options
         target = {"message_id": options.message}
-        args = {"body": self.text()}
-        if options.long is not None:
-            args["long_reason"] = options.long
+        override = {"long_reason": options.long} if options.long is not None else {}
         if options.attach:
+            body = self.text()
             source = self.view("source", {"source_ref": {"kind": "message", "id": options.message}})
             if source["author"] != self.actor:
                 self.refuse("FORBIDDEN", "Only whoever wrote a message edits it")
             if source["revision"] != options.expected:
                 self.refuse("REVISION_CONFLICT", "The message is now at revision %d" % source["revision"])
             kept = source["attachments"]
-            args["attachments"] = [{"id": item["id"]} for item in kept] + self.attach(kept)
-        result = self.command("message.edit", target, args, {"message_revision": options.expected})
+            attachments = [{"id": item["id"]} for item in kept] + self.attach(kept)
+            result = self.command("message.edit", target, {"body": body, "attachments": attachments, **override},
+                                  {"message_revision": options.expected})
+        elif override:
+            result = self.command("message.edit", target, {"body": self.text(), **override},
+                                  {"message_revision": options.expected})
+        else:
+            result = self.command("message.edit", target, {"body": self.text()}, {"message_revision": options.expected})
         self.out.plain("edited %s to revision %s (corrections: %s; unread again: %s)" % (
             result["message_id"], result["revision"], result["corrections"], result.get("unread_again", 0)))
         self.post_edit_hint({"message_id": result["message_id"], "include_open_ask": True})

@@ -848,8 +848,8 @@ class MessageEdit:
         if set(target) != {"message_id"} or "body" not in args or set(args) - {"body", "holder", "attachments", "asks", "long_reason"}:
             raise Refusal("INVALID_ARGUMENT", EDIT_ARGUMENTS)
         body = _body(args["body"])
-        override = agent_prose.reason(args["long_reason"]) if "long_reason" in args else None
         holder = _identifier(args["holder"], "holder") if "holder" in args else None
+        override = agent_prose.reason(args["long_reason"]) if "long_reason" in args else None
         # 2-4. Reach, the author (a person or an agent, item 614), an outcome not reached.
         message = self._editable(db, actor, target["message_id"], people=False)
         # 5. Fenced on the revision the editor started from.
