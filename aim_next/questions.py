@@ -102,7 +102,13 @@ class Questions(AskReview):
             return value
         waiting = [who for who in json.loads(message['addressees']) if self._ask_waits(db, topic, message, who)]
         may_resolve = bool(waiting) and actor in (message['author_id'], topic['coordinator'])
-        timers = snoozes.badges(db, ((who, message_id) for who in waiting))
+        now = _now_ms()
+        timers = {}
+        for pair, until, woke in snoozes.for_pairs(db, ((who, message_id) for who in waiting)):
+            if until > now:
+                timers[pair] = until
+            elif pair[0] == actor and woke is not None:
+                value["snooze"] = {"until_ms": until, "woke_ms": woke}
         if timers:
             value["snoozed"] = [{"actor_id": who, "until_ms": timers[who, message_id]}
                                 for who in waiting if (who, message_id) in timers]

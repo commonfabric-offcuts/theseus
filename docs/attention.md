@@ -772,8 +772,11 @@ no expected message revision. The Ask must be waiting on that person
 (`NOT_WAITING`). The deadline must be an integer UTC millisecond after now
 and at most 365 days away (`INVALID_ARGUMENT`). Each person can have 200
 active snoozes (`TOO_MANY_SNOOZES`). Replacing one resets its timer.
-`ask.unsnooze` takes the same target and empty args. Wake now and Undo can
-repeat it. Neither action answers the question or reads the message.
+`ask.unsnooze` takes the same target and accepts empty args. Web sends
+`{if_until_ms}` with the displayed deadline for Wake now, Undo and Retry.
+Core checks that deadline when clearing the timer. A different or expired
+timer returns `SNOOZE_CHANGED` without changing it. An absent timer is a
+successful no-op. Waking never answers the question or reads the message.
 
 While the timer runs, that reader's waiting and addressed counts omit the
 Ask. Other addressees, unread counts and agent work checks keep their usual
@@ -799,4 +802,6 @@ Counts return at the deadline. Health processes up to eight due timers at
 a time, checks that each Ask still waits, and queues a fresh Signal notice
 for configured readers. The woken Ask uses its wake time for arrival order
 and carries `wait.snooze` with `until_ms` and `woke_ms` until answered or
-snoozed again. The original message keeps its send time.
+snoozed again. The waiting reader also sees these times on that Ask as
+`question.snooze`, even when For you shows another Ask from the same dossier.
+The original message keeps its send time.
