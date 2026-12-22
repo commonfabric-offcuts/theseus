@@ -31,6 +31,7 @@ writes no record of its own. docs/tools.md describes the config.
 """
 
 import collections
+from contextlib import ExitStack
 import datetime
 import json
 import os
@@ -48,7 +49,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aim_next.contract import Refusal
-from aim_next import backup, passkey_helper, speed_checks
+from aim_next import backup, passkey_helper, release_stop, speed_checks
 from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
@@ -1397,14 +1398,21 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         recheck_backup_volume(config, disk)
         for name, pids in (("server", server_pids),) if keep_host else (("runner", stop), ("server", server_pids)):
             for pid in pids:
-                require(identity(pid) == captured[pid], 'the live %s changed before stop' % name)
-                if name == 'server':
-                    server_stop_ms = time.time_ns() // 1_000_000
-                    server_stop = time.monotonic()
-                os.kill(pid, 15)
-                if name == 'server':
-                    server_signaled = True
-                stopped[name] = (pid, wait_exit(pid))
+                with ExitStack() as stop_scope:
+                    # Supervised TERM goes to the parent. Only the child records a stop.
+                    if name == 'runner' and runner_pids:
+                        try:
+                            stop_scope.enter_context(release_stop.planned(database, runner_pids[0]))
+                        except OSError as error:
+                            raise Refused('could not mark the planned runner stop, nothing was stopped: %s' % error) from error
+                    require(identity(pid) == captured[pid], 'the live %s changed before stop' % name)
+                    if name == 'server':
+                        server_stop_ms = time.time_ns() // 1_000_000
+                        server_stop = time.monotonic()
+                    os.kill(pid, 15)
+                    if name == 'server':
+                        server_signaled = True
+                    stopped[name] = (pid, wait_exit(pid))
     except BaseException:
         if online and not server_signaled:
             try:

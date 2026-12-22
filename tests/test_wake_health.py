@@ -409,6 +409,7 @@ class RoutedFirstCase(runner_tests.RunnerCase):
         # One place on the list: the routed agent takes it, however many unrouted ones sort before it.
         with mock.patch.object(wake_health, "QUIET_LIMIT", 1):
             view = self.store.view("owner", "wakes", {})
+        self.assertEqual(view["runner"], {"live": False, "state": "never_run"})
         self.assertEqual(view["quiet"], [{"actor_id": "agent-b", "waiting": 1, "why": "wakes_paused"}])
         self.assertEqual(view["notice"], {"waiting_agents": 1})
         # With both routed, the one place goes to the first of them.

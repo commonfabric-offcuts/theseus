@@ -68,12 +68,12 @@ class DeployCase(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def deploy(self, host, dry=False, sha=SHA, **release):
+    def deploy(self, host, dry=False, sha=SHA, *, on_exit=None, **release):
         # What the deploy printed, kept for the lines the operator reads, a refusal or not.
         self.printed = io.StringIO()
         with mock.patch.object(deploy, "run", host), \
                 mock.patch.object(deploy.os, "kill", lambda pid, sig: self.kills.append((pid, sig))), \
-                mock.patch.object(deploy, "wait_exit", return_value="exited"), \
+                mock.patch.object(deploy, "wait_exit", return_value="exited", side_effect=on_exit), \
                 mock.patch.object(deploy, "start", side_effect=AssertionError("must not start a process")), \
                 redirect_stdout(self.printed):
             deploy.deploy(self.config, sha, self.evidence, self.summary, dry, **release)
@@ -225,6 +225,51 @@ class Refusals(DeployCase):
                 self.deploy(FakeHost(self.config, **kw), dry=True)
                 live = json.loads((self.evidence / "01-live.json").read_text())
                 self.assertEqual(([pid for pid, _ in live["supervisor"]], [pid for pid, _ in live["runner"]]), ([222], [224]))
+
+    def stop_reasons(self):
+        # Keep TERM and the existing parent/child relationship. Observe the
+        # lock from another process, as POSIX record locks are process-owned.
+        database = deploy.backup_database(self.config)
+        probe = """
+from pathlib import Path
+import json, os, sys
+from unittest.mock import patch
+from aim_next import release_stop
+database = Path(sys.argv[1])
+def reason(pid, path):
+    with patch.object(os, "getpid", return_value=pid):
+        return release_stop.reason(path)
+print(json.dumps([reason(222, database), reason(224, database), reason(224, database.with_name('other.db'))]))
+"""
+        output = subprocess.check_output([deploy.PYTHON, "-c", probe, str(database)], cwd=Path(deploy.__file__).parents[1])
+        return json.loads(output)
+
+    def test_release_intent_spans_only_the_captured_runner_stop(self):
+        for options, expected in (({}, ["release", None, None]),
+                                  (dict(runners=(), supervisors=(222,), children=((224, 222),)), [None, "release", None]),
+                                  (dict(runners=(), supervisors=(222,)), [None, None, None])):
+            with self.subTest(options=options):
+                observed = []
+                def wait(pid):
+                    self.assertEqual(self.kills[-1], (pid, 15))
+                    observed.append((pid, self.stop_reasons()))
+                    return "exited"
+                with self.assertRaisesRegex(deploy.Refused, "migration failed"):
+                    self.deploy(FakeHost(self.config, migrate=1, **options), on_exit=wait)
+                self.assertEqual(observed, [(222, expected), (111, [None, None, None])])
+
+    def test_interrupted_deploy_leaves_no_stop_intent(self):
+        def interrupted(pid):
+            raise InterruptedError()
+        with self.assertRaises(InterruptedError):
+            self.deploy(FakeHost(self.config), on_exit=interrupted)
+        self.assertEqual(self.kills, [(222, 15)])
+        self.assertEqual(self.stop_reasons(), [None, None, None])
+
+    def test_cannot_mark_planned_stop_refuses_before_any_signal(self):
+        with mock.patch.object(deploy.release_stop, "planned", side_effect=OSError("unavailable")):
+            self.assertIn("could not mark the planned runner stop", self.refused(FakeHost(self.config)))
+        self.assertEqual(self.kills, [])
 
     def test_a_supervised_runner_that_did_not_stop_cleanly_is_caught_however_its_path_is_spelled(self):
         # The supervisor starts its child by its own interpreter and resolved checkout path, not the deploy's spelling.

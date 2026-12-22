@@ -40,6 +40,72 @@ class RunnerExitCase(hosted_tests.HostedCase):
         self.assertEqual(self.store.acquire_runner(successor)["status"], "acquired")
         self.assertEqual(self.state()["ended_ms"], None)
 
+    def test_release_grace_tracks_the_stop_and_ends_on_acquisition(self):
+        self.store.stop_runner(self.hosting, self.runner, reason="release")
+        since = self.now
+        self.assertEqual(self.state()["reason_code"], "release")
+        for elapsed in (0, 600_000, 1_740_000, 1_799_999, 1_800_000, 1_860_000):
+            with self.subTest(elapsed=elapsed):
+                self.now = since + elapsed
+                view = self.wakes()
+                self.assertEqual(view["runner"], {"live": False, "state": "stopped", "since_ms": since, "reason": "release"})
+                self.assertEqual(view["quiet"], [{"actor_id": "agent-a", "waiting": 1, "why": "wakes_paused"}])
+                self.assertEqual("notice" in view, elapsed >= 1_800_000)
+        self.assertEqual(self.wakes()["notice"], {"waiting_agents": 1})
+        self.assertNotIn("notice", self.wakes("agent-b"))
+        self.hosting.close()
+        self.token(self.guard("successor"))
+        self.assertIsNone(self.state()["reason_code"])
+        self.assertEqual(self.wakes()["runner"], {"live": True})
+        self.assertNotIn("notice", self.wakes())
+
+    def test_stop_reasons_are_bounded_and_fenced(self):
+        before = self.state()
+        with self.assertRaises(RunnerError):
+            self.store.stop_runner(self.hosting, self.runner, reason="unknown")
+        self.assertEqual(self.store.stop_runner(self.hosting, "r-not-mine", reason="release")["status"], "lost")
+        self.assertEqual(self.state(), before)
+
+    def test_a_plain_stop_gives_the_runner_five_minutes_to_return(self):
+        self.store.stop_runner(self.hosting, self.runner)
+        self.assertEqual(self.wakes()["runner"], {"live": False, "state": "stopped", "since_ms": self.now})
+        self.now += 240_000
+        self.assertNotIn("notice", self.wakes())
+        self.now += 60_000
+        self.assertEqual(self.wakes()["notice"], {"waiting_agents": 1})
+
+    def test_unknown_stop_time_does_not_hide_the_notice(self):
+        self.store.stop_runner(self.hosting, self.runner)
+        self.sql("UPDATE runner_state SET ended_ms=NULL WHERE id=1")
+        self.assertEqual(self.wakes()["notice"], {"waiting_agents": 1})
+
+    def test_recovery_during_grace_cancels_the_deadline_and_the_next_stop_is_ordinary(self):
+        self.store.stop_runner(self.hosting, self.runner, reason="release")
+        self.now += 60_000
+        self.hosting.close()
+        guard = self.guard("successor")
+        token = self.token(guard)
+        self.assertIsNone(self.state()["reason_code"])
+        self.assertNotIn("notice", self.wakes())
+        self.store.stop_runner(guard, token)
+        self.now += 300_000
+        self.assertEqual(self.wakes()["notice"], {"waiting_agents": 1})
+
+    def test_open_pages_get_a_commit_at_the_release_notice_deadline_without_other_work(self):
+        self.store.stop_runner(self.hosting, self.runner, reason="release")
+        deadline = self.now + 1_800_000
+        def due():
+            return int(self.sql("SELECT value FROM metadata WHERE key='health_due'")[0][0])
+        self.now = due()  # the separate Health handover
+        self.assertLess(self.now, deadline)
+        self.assertEqual(self.store.settle_health_due(self.now)["status"], "settled")
+        self.assertEqual(due(), deadline)
+        self.assertNotIn("notice", self.wakes())
+        self.now = deadline
+        self.assertEqual(self.store.settle_health_due(deadline)["status"], "settled")
+        self.assertEqual(self.wakes()["notice"], {"waiting_agents": 1})
+        self.assertEqual(self.store.settle_health_due(deadline)["status"], "unchanged")
+
     def test_a_stale_token_cannot_record_a_stop(self):
         before = self.state()
         self.assertEqual(self.store.stop_runner(self.hosting, "r-not-mine")["status"], "lost")
@@ -109,7 +175,10 @@ class RunnerExitCase(hosted_tests.HostedCase):
         self.store.record_runner_exit(os.getpid(), -9)
         view = self.wakes()
         self.assertEqual(view["runner"], {"live": False, "state": "exited", "reason": "killed", "since_ms": self.now})
-        self.assertEqual(view["notice"], {"waiting_agents": 1})
+        self.now += 299_999
+        self.assertNotIn("notice", self.wakes())
+        self.now += 1
+        self.assertEqual(self.wakes()["notice"], {"waiting_agents": 1})
         # Someone who owns no outcome is not told.
         self.assertNotIn("notice", self.wakes("agent-b"))
 
@@ -120,6 +189,7 @@ class RunnerExitCase(hosted_tests.HostedCase):
         self.assertEqual(created["status"], "committed", created)
         self.send_next("A second for agent-a")
         self.store.record_runner_exit(os.getpid(), -9)
+        self.now += 300_000
         # One agent, however many deliveries wait for it.
         self.assertEqual(self.wakes()["notice"], {"waiting_agents": 1})
         self.assertNotIn("notice", self.wakes("agent-b"))
@@ -129,18 +199,23 @@ class RunnerExitCase(hosted_tests.HostedCase):
         self.now = lease
         view = self.wakes()
         self.assertEqual(view["runner"], {"live": False, "state": "unrenewed", "since_ms": lease})
-        self.assertEqual(view["notice"], {"waiting_agents": 1})
+        self.now += 299_999
+        self.assertNotIn("notice", self.wakes())
+        self.now += 1
+        self.assertEqual(self.wakes()["notice"], {"waiting_agents": 1})
 
     def test_no_notice_while_nothing_waits_for_a_routed_agent(self):
         for item in self.pending()["items"]:
             self.ack(item["id"])
         self.store.stop_runner(self.hosting, self.runner)
+        self.now += 300_000
         view = self.wakes()
         self.assertEqual(view["runner"]["live"], False)
         self.assertNotIn("notice", view)
 
     def test_a_paused_runner_says_why(self):
         self.store.pause_runner(self.hosting, self.runner, "cleanup_failed")
+        self.assertEqual(self.wakes()["notice"], {"waiting_agents": 1})
         self.assertEqual(self.wakes()["runner"], {"live": False, "state": "paused", "reason": "cleanup_failed"})
 
 

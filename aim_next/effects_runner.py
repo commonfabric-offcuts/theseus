@@ -10,7 +10,7 @@ import sys
 import time
 
 from . import broker_routes, checks_poll, codex_host, hosted_notice, machine_health, owner_signal, rollout_archive
-from . import wake_adapter, wake_diagnostics, work_context
+from . import release_stop, wake_adapter, wake_diagnostics, work_context
 from .contract import Refusal, StoreError
 from .authority import AuthorityError, GuardBusy
 from .route_pins import RoutePinError
@@ -785,7 +785,9 @@ class EffectsLoop:
         if self.token is None:
             return self._result('stopped',stop_recorded=False)
         try:
-            recorded = self._response(self._storage(lambda:self.store.stop_runner(self.guard,self.token))).get('status')=='stopped'
+            reason = release_stop.reason(self.profile.db_path)
+            result = self._storage(lambda: self.store.stop_runner(self.guard, self.token, reason=reason))
+            recorded = self._response(result).get('status') == 'stopped'
         except (RunnerError, StoreError, StoreOpenError, AuthorityError, LoopFault):
             # Unrecorded: the supervisor records the clean exit it sees, or else the lease ends.
             recorded = False

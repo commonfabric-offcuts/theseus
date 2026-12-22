@@ -238,7 +238,14 @@ Core records how the runner ended, so a page can say so from facts rather than
 from silence. A graceful stop (TERM or INT, after the host has stopped its
 children) calls `stop_runner`: the state becomes `stopped`, `ended_ms` is set
 and the lease ends at once, so the next runner does not wait one out; the
-result carries `stop_recorded`. A runner that ends any other way cannot say
+result carries `stop_recorded`. During a planned deploy the deploy process holds
+a byte-range lock beside the database, at the offset of the runner PID, while
+it signals the runner or its supervisor and waits for it to exit. The runner
+records `reason_code` as `release` only while that lock is held. The kernel
+releases the lock if deploy dies. The empty lock file carries no intent by
+itself. The next acquisition clears the reason.
+
+A runner that ends any other way cannot say
 so itself, so whatever started it reports the exit it reaped with
 `record_runner_exit(pid, status)`. That write needs no guard (the process is
 gone, and a broker child it left may still hold the guard) and lands only
@@ -284,9 +291,16 @@ not be told, the next commit's read asks again. Proof:
 
 The `wakes` view carries `runner`: `{live: true}`, or `{live: false, state}`
 with `paused` and its reason, `stopped` or `exited` with `since_ms` (and the
-exit's reason), `unrenewed` with `since_ms` the lease's end, or `never_run`.
-While it is not live and work waits for an agent routed here, a reader who
-owns an outcome where that work waits also gets `notice: {waiting_agents}`,
+exit's reason or a planned stop's `release` reason), `unrenewed` with
+`since_ms` the lease's end, or `never_run`. Routed names show wakes paused
+immediately. The owner banner waits 30 minutes after a release stop and five
+minutes after other stops, exits or expired leases. A pause, a runner that has
+never run, or an unknown end time shows the banner immediately. The Health
+clock refreshes open pages when the grace period ends, independently of when
+Health posts to the team.
+
+Once the banner is due, a reader who owns an outcome with work waiting for a
+routed agent gets `notice: {waiting_agents}`,
 counting the agents with work waiting in the reader's outcomes: someone has to
 start the runner again, or see why it stopped. The list holds routed agents
 only, so agents without a route here never crowd one out of its 100 places. The page says it under its header

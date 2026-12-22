@@ -2660,7 +2660,10 @@ def main():
                                 answer = store().acquire_runner(guard, lease_ms=120000)
                             answer = {"status": answer["status"], "lease_until_ms": answer.get("lease_until_ms")}
                         elif action == "runner_killed":
-                            answer = store().record_runner_exit(os.getpid(), -9)
+                            # Show the owner notice after its five-minute grace period.
+                            from unittest.mock import patch
+                            with patch("aim_next.delivery._now_ms", return_value=int(time.time() * 1000) - 300_000):
+                                answer = store().record_runner_exit(os.getpid(), -9)
                         elif action == "park":
                             with sqlite3.connect(str(path)) as db:
                                 db.execute("UPDATE recipient_schedule SET unanswered_wakes=3,unanswered_since_ms=? WHERE recipient_id=?",
