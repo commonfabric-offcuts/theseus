@@ -141,6 +141,11 @@ async function exercise(key, width, look) {
     await press(menu.locator('button').first());
     await feed.waitFor({ state: 'hidden' });
     await counts(4);
+    const oneHour = new Date(report.commands[0].args.until_ms);
+    const sameDay = oneHour.toDateString() === new Date(+oneHour - 3600000).toDateString();
+    const notice = page.locator('.kept-dossier-toast [role=status]').filter({ hasText: 'Snoozed until' });
+    await notice.waitFor();
+    assert.match(await notice.textContent(), sameDay ? /^Snoozed until \d/ : /^Snoozed until [A-Z][a-z]{2} \d/);
     await shot('snoozed');
     await press(undo);
     await counts(5);
@@ -183,7 +188,16 @@ async function exercise(key, width, look) {
     const reader = page.locator('#reader[open]');
     await press(reader.locator('.ask-snooze'));
     await press(menu.locator('button').filter({ hasText: /^Tomorrow[^ ]{3} 9 AM/ }));
-    await reader.locator('.question-state').filter({ hasText: 'Snoozed by' }).waitFor();
+    const personal = async host => {
+      const badge = host.locator('.question-state').filter({ hasText: /^Snoozed · / }).first();
+      await badge.waitFor();
+      const when = (await badge.textContent()).slice('Snoozed · '.length);
+      assert.match(when, /^[A-Z][a-z]{2} \d{1,2}(:\d{2})?\s[AP]M$/);
+      assert.equal(await host.locator('.ask-snooze-line').first().textContent(), 'You snoozed this until ' + when);
+    };
+    await personal(reader);
+    await notice.filter({ hasText: /^Snoozed until [A-Z][a-z]{2} \d/ }).waitFor();
+    await shot('own-reader');
     await counts(4);
     await press(undo);
     await counts(5);
@@ -228,6 +242,7 @@ async function exercise(key, width, look) {
     assert.equal(await run('rest'), 5);
     await ready(topic);
     await header.and(page.locator('[aria-label="For you"][data-answer-only]')).waitFor();
+    await personal(page.locator('#messages .message-card[data-id="' + ids.short + '"]'));
     await press(header);
     await panel.waitFor();
     assert.equal(await panel.locator('.for-you-list-row').count(), 0);

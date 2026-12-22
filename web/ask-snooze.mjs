@@ -1,6 +1,6 @@
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { glyph } from './glyphs.mjs';
-import { clock } from './times.mjs';
+import { clock, dayStart } from './times.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour;
@@ -10,7 +10,11 @@ const time = (ms, minutes = false) => new Date(ms).toLocaleTimeString('en-US', {
 const dateLabel = (ms, full = false) => new Date(ms).toLocaleDateString('en-US', {
   weekday: 'short', ...(full ? { month: 'short', day: 'numeric' } : {}),
 }).replace(',', '');
-export const snoozeTime = ms => dateLabel(ms) + ' ' + time(ms);
+// Only the transient Undo notice shortens today's time. Persistent labels
+// retain the weekday across midnight.
+export function snoozeTime(ms, now = null) {
+  return now != null && dayStart(ms) === dayStart(now) ? time(ms) : dateLabel(ms) + ' ' + time(ms);
+}
 export const wakeWords = snooze => snooze?.woke_ms ? 'Snoozed until ' + time(snooze.until_ms) + ' · back now' : '';
 export const canSnooze = (question, viewer) => question?.state === 'waiting' && !question.archived &&
   question.waiting_on?.includes(viewer);
@@ -140,7 +144,7 @@ export function openSnooze(opener, id, owner, current = () => true) {
       const saved = await sendTimer(owner, id, until);
       if (saved && owner.current()) {
         dialog.close();
-        timerNotice(doc, owner, id, until, 'Snoozed until ' + snoozeTime(until) + ' ·', 'Undo');
+        timerNotice(doc, owner, id, until, 'Snoozed until ' + snoozeTime(until, clock.now()) + ' ·', 'Undo');
       }
     } catch (error) {
       if (dialog.open) {

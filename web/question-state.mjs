@@ -64,7 +64,10 @@ export function questionPill(doc, item, { nameOf = id => id, resolve = null, bus
     const timers = question.snoozed?.filter(timer => waiting.includes(timer.actor_id)) ?? [];
     const awake = waiting.filter(id => !timers.some(timer => timer.actor_id === id));
     const words = [awake.length && 'Waiting on ' + awake.map(nameOf).join(', '),
-      ...timers.map(timer => 'Snoozed by ' + nameOf(timer.actor_id) + ' · ' + snoozeTime(timer.until_ms))].filter(Boolean).join(' · ');
+      ...timers.map(timer => {
+        const label = timer.actor_id === viewer ? 'Snoozed' : 'Snoozed by ' + nameOf(timer.actor_id);
+        return label + ' · ' + snoozeTime(timer.until_ms);
+      })].filter(Boolean).join(' · ');
     node.hidden = waiting.length === 0;
     if (node.textContent !== words) node.textContent = words;
     if (node.type === 'button') node.setAttribute('aria-label', `${words}. Mark resolved`);

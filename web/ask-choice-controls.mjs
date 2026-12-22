@@ -642,9 +642,11 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
   const owner = !context.readOnly && snoozeOwner(context.choices);
   const eligible = Boolean(owner && canSnooze(ask?.question, context.viewer));
   for (const timer of ask?.question?.snoozed ?? []) {
-    const name = (context.nameOf ?? (id => id))(timer.actor_id);
-    const who = name === 'Tony' ? 'him' : 'them';
-    const line = text(doc, name + ' snoozed this until ' + snoozeTime(timer.until_ms) + ' · not waiting on ' + who + ' until then', 'ask-snooze-line');
+    const until = snoozeTime(timer.until_ms);
+    const name = context.nameOf?.(timer.actor_id) ?? timer.actor_id;
+    const words = timer.actor_id === context.viewer ? 'You snoozed this until ' + until
+      : name + ' snoozed this until ' + until + ' · not waiting on ' + (name === 'Tony' ? 'him' : 'them') + ' until then';
+    const line = text(doc, words, 'ask-snooze-line');
     line.prepend(glyph('clock', doc, 15));
     panels.push(line);
   }

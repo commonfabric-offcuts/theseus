@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AskChoices, snoozeOwner } from '../web/ask-choice-controls.mjs';
+import { AskChoices, paintChoiceRows, snoozeOwner } from '../web/ask-choice-controls.mjs';
 import { canSnooze, pickTime, presets, sendTimer, snoozeTime, wakeWords } from '../web/ask-snooze.mjs';
 import { paintSnoozed } from '../web/for-you-snoozed.mjs';
 import { ForYouArrivals } from '../web/for-you-arrivals.mjs';
@@ -35,6 +35,9 @@ test('1588 custom deadlines refuse rollover, invalid, past and overlong dates an
   assert.deepEqual(pickTime('2026-12-23', '09:00', now),
     { until: at(23, 9), preview: 'Wed Dec 23, 9:00 AM · in 1 day, 18 hours' });
   assert.equal(snoozeTime(at(22, 9, 30)), 'Tue 9:30 AM');
+  assert.equal(snoozeTime(at(22, 9, 30), at(22, 8)), '9:30 AM');
+  assert.equal(snoozeTime(at(22, 0), at(21, 23, 59)), 'Tue 12 AM');
+  assert.equal(snoozeTime(at(29, 9), at(22, 8)), 'Tue 9 AM');
 });
 
 test('1588 local 9 AM across daylight changes differs from adding 24 hours', t => {
@@ -61,6 +64,26 @@ test('1588 only a waiting reader can snooze, and badges retain the other readers
     const snooze = { label: 'Snooze', glyph: 'clock' };
     assert.ok(cardPaletteParts([snooze], { reader }).sections.flat().includes(snooze));
   }
+});
+
+test('1588 personal wording follows the signed-in reader id even for readers with the same name', () => {
+  const doc = escapeDocument(), host = doc.createElement('section');
+  const ask = { id: 'a', question: { state: 'waiting', waiting_on: ['first', 'second'], snoozed: [
+    { actor_id: 'first', until_ms: at(22, 9) }, { actor_id: 'second', until_ms: at(23, 15) },
+  ] } };
+  const render = viewer => {
+    const context = { viewer, nameOf: () => 'Dana', readOnly: true };
+    paintChoiceRows(host, [], context, { ask });
+    return [questionPill(doc, ask, context).textContent,
+      ...Array.from(host.querySelectorAll('.ask-snooze-line'), node => node.textContent)];
+  };
+  const first = 'Dana snoozed this until Tue 9 AM · not waiting on them until then';
+  const second = 'Dana snoozed this until Wed 3 PM · not waiting on them until then';
+  assert.deepEqual(render('first'), ['Snoozed · Tue 9 AM · Snoozed by Dana · Wed 3 PM',
+    'You snoozed this until Tue 9 AM', second]);
+  assert.deepEqual(render('second'), ['Snoozed by Dana · Tue 9 AM · Snoozed · Wed 3 PM',
+    first, 'You snoozed this until Wed 3 PM']);
+  assert.deepEqual(render('asker'), ['Snoozed by Dana · Tue 9 AM · Snoozed by Dana · Wed 3 PM', first, second]);
 });
 
 test('1588 a wake is a fresh arrival despite its original send time and is announced once', () => {
