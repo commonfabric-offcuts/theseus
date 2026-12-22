@@ -98,7 +98,7 @@ async function check(browser, width, look, spacing) {
       if (spacing === 'dragged') localStorage.setItem('theseus-rail-width', '330');
       else localStorage.setItem('theseus-rail-spacing', spacing);
     }, { look, spacing });
-    await page.goto(origin + '/?topic=' + topic_id + '&message=' + current);
+    await page.goto(origin + '/?topic=' + topic_id + '&message=' + current + '&land=dossier');
     await page.locator('body[data-ready=true]').waitFor();
     result.build = await verifyPencilBuild(page, build);
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
@@ -106,6 +106,10 @@ async function check(browser, width, look, spacing) {
     const pill = row(waiting).locator('..').locator('.open-dossier-unread-action:not([hidden]) [data-signal=waiting]');
     await pill.waitFor();
     await row(fresh).locator('[data-state=new]').waitFor({ state: 'attached' });
+    if (!phone) {
+      await row(current).and(page.locator('[aria-current=true]')).waitFor();
+      await page.evaluate(() => window.scrollTo(0, 0));
+    }
     await shot('rail');
     const metrics = () => rail.evaluate((el, { waiting, fresh }) => {
       const main = document.getElementById('main');
@@ -119,7 +123,22 @@ async function check(browser, width, look, spacing) {
       const badge = item(waiting).parentElement.querySelector('[data-signal=waiting]');
       const title = item(waiting).querySelector('.open-dossier-title');
       const mark = item(fresh).querySelector('.open-dossier-mark');
-      return { scrollY, grid, rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+      // Measure real glyphs on this fixture. The number that fits depends on the typeface.
+      const range = document.createRange();
+      range.setStart(title.firstChild, 0);
+      const room = title.getBoundingClientRect().width;
+      let capacity = 0;
+      while (capacity < title.textContent.length) {
+        range.setEnd(title.firstChild, capacity + 1);
+        if (range.getBoundingClientRect().width > room) break;
+        capacity++;
+      }
+      const probe = document.createElement('span');
+      probe.style.cssText = 'position:absolute;background:var(--highlight);color:var(--row-current)';
+      shelf.append(probe);
+      const { backgroundColor: gold, color: selected } = getComputedStyle(probe);
+      probe.remove();
+      return { gold, selected, scrollY, grid, rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
         seam: main.getBoundingClientRect().right - el.getBoundingClientRect().x,
         fills: [main, el].map(node => getComputedStyle(node).backgroundColor),
         overflow: el.scrollWidth - el.clientWidth, wall: [getComputedStyle(shelf).marginLeft, getComputedStyle(shelf).paddingLeft].map(parseFloat),
@@ -129,12 +148,13 @@ async function check(browser, width, look, spacing) {
         pipY: box.y + parseFloat(pip.top) + 4 - (label.y + label.height / 2),
         detail: item(fresh).querySelector('.open-dossier-detail').getBoundingClientRect().height,
         pill: [badge.textContent, getComputedStyle(badge).backgroundColor],
-        room: title.getBoundingClientRect().width, clipped: title.scrollWidth > title.clientWidth,
+        room, capacity, clipped: title.scrollWidth > title.clientWidth,
         gap: badge.getBoundingClientRect().left - title.getBoundingClientRect().right };
     }, { waiting, fresh });
     const rest = result.rest = await metrics();
     assert.equal(rest.overflow, 0);
     assert.ok(rest.gap >= 0 && rest.pill[0] === '1');
+    assert.equal(rest.pill[1], rest.gold);
     assert.notEqual(rest.pill[1], 'rgba(0, 0, 0, 0)');
     if (phone) {
       assert.equal(rest.mark, 'flex');
@@ -155,12 +175,9 @@ async function check(browser, width, look, spacing) {
         close(rest.pipY, 0);
         assert.equal(rest.weight, '600');
       }
-      if (await row(current).getAttribute('aria-current') !== 'true') await row(current).click();
-      await row(current).and(page.locator('[aria-current=true]')).waitFor();
-      await page.mouse.move(0, 0);
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await shot('selected');
+      assert.equal(rest.scrollY, 0);
       result.selected = await row(current).evaluate(button => getComputedStyle(button).backgroundColor);
+      assert.equal(result.selected, rest.selected);
       assert.notEqual(result.selected, 'rgba(0, 0, 0, 0)');
       await page.evaluate(() => window.scrollBy(0, 260));
       await page.locator('.topic-header-bar[data-pinned]').waitFor();
