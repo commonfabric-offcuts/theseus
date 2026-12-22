@@ -38,12 +38,19 @@ const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 // One press and one saved operation belong to the Ask and addressed person,
 // whether they press in a cover or in the Reader.
 export class AskChoices {
-  constructor({ api, instanceId, authority, human = true, current = () => true, removed = () => false, refresh = () => {},
-    other = () => {}, prepareArchive = () => null, doneFiling, choiceFollowUp }) {
-    Object.assign(this, { api, instanceId, authority, human, current, removed, refresh, other, prepareArchive, doneFiling, choiceFollowUp });
+  constructor({ api, instanceId, viewer, authority, human = true, current = () => true, removed = () => false, refresh = () => {},
+    other = () => {}, prepareArchive = () => null, doneFiling, choiceFollowUp, snoozed, woke }) {
+    Object.assign(this, { api, instanceId, viewer, authority, human, current, removed, refresh, other,
+      prepareArchive, doneFiling, choiceFollowUp, snoozed, woke });
     this.states = new Map();
     this.staleStates = new Map();
     this.reviewActs = new Map();
+  }
+  // A toast can outlive its topic, but never lend a wake to another reader.
+  wakeOwner() {
+    const next = snoozeOwner();
+    if (next?.current() && next.viewer === this.viewer && next.instanceId === this.instanceId &&
+        samePin(next.authority(), this.authority())) return next;
   }
   async review(key, kind, target, args, expected, confirms) {
     if (!this.current()) return false;

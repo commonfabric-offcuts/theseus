@@ -21,6 +21,9 @@ def main():
         stack.callback(case.doCleanups)
         ids = seed(case)
         case.sql("UPDATE actors SET name='Dana' WHERE id='owner'")
+        if "--single-dossier" in sys.argv:
+            case.committed(case.command("dossier_order.set", {"enabled": True}, {}, {"order_revision": 0}))
+            case.topic("t2", "Other work")
         origins = {}
         for actor in ("owner", "artist"):
             profile = case.path.parent / (actor + ".json")
@@ -38,10 +41,16 @@ def main():
                 answer = {"ids": ids, **origins}
             elif method == "view":
                 answer = case.store.view("owner", "for_you", {"window": True, "releases": True})
-            elif method == "rest":
+            elif method in ("rest", "only-options"):
                 current = case.store.view("owner", "for_you", {"window": True})
                 until = int(time.time() * 1000) + 2 * 3600_000
                 for row in current["items"]:
+                    if method == "only-options":
+                        root = row["root_id"]
+                        if root == ids["options"]:
+                            continue
+                        case.committed(case.command("stack.clear_new", {"through_message_id": root},
+                                                    {"message_id": root}))
                     case.committed(case.command("ask.snooze", {"until_ms": until},
                                                 {"message_id": row["wait"]["ask_id"]}))
                 answer = case.store.view("owner", "for_you", {"window": True})["snoozed"]["count"]

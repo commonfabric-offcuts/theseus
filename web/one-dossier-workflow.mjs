@@ -188,7 +188,7 @@ export class OneDossierWorkflow {
     const allowKept = this.view.inspectingKept;
     const current = this.sameSelection();
     let result, destination, still, preview, cleared;
-    const selectNext = async departure => {
+    const selectNext = async (departure, removed = true) => {
       if (!current() || !this.centered(root)) return this.view.notify();
       // A second swipe can leave its preview while the preceding Dock
       // clear is pending. Skip that root without committing its queue entry.
@@ -197,6 +197,7 @@ export class OneDossierWorkflow {
         // A held center can leave before its original address finishes.
         if (this.view.arriving?.()) this.cancelLanding();
         this.view.clear();
+        if (!removed) this.leaving(root, departure);
         still = this.sameSelection();
         if (this.view.dock?.hasFullRows === false) {
           // Keep Undo able to supersede a cold advance, including while
@@ -211,12 +212,12 @@ export class OneDossierWorkflow {
       // neighbor. A cold load still owns the ordinary clear and refill.
       let opening;
       try {
-        if (result.pending && this.preloaded(destination, departure)) this.promotingArchive = root;
-        opening = this.advance(root, destination, departure, true);
+        if (result?.pending && this.preloaded(destination, departure)) this.promotingArchive = root;
+        opening = this.advance(root, destination, departure, removed);
       } finally { this.promotingArchive = null; }
       // A cold read can outlast the entire Archive flight. Retire the
       // original and its Reply target while the new selection loads.
-      cleared = result.pending && this.centered(root);
+      cleared = result?.pending && this.centered(root);
       if (cleared) this.view.clear();
       // open starts navigation synchronously, even for a cold dossier.
       still = this.sameSelection();
@@ -239,6 +240,7 @@ export class OneDossierWorkflow {
     };
     return {
       release,
+      putAway: departure => selectNext(departure, false),
       // Archive starts the same navigation as a committed dismissal. The
       // receipt only fences stale rows, even if a newer selection now owns the page.
       preview: departure => {
@@ -427,7 +429,24 @@ export class OneDossierWorkflow {
     }
   }
 
-  async putAway({ archived = false, archiveChoice, trash = null, advance = true, departure = null, observedMessage } = {}) {
+  // The Snooze toast owns this Undo. It can wake the Ask even while the
+  // queue is loading, or while clear_new is saving the read boundary.
+  snoozed(root, departure) {
+    if (!root || !this.centered(root)) return;
+    const center = this.dismissal(root), current = this.sameSelection();
+    let awake = false;
+    const still = () => !awake && current() && this.centered(root);
+    this.view.dock.refreshedWait(root).then(waits => {
+      if (waits !== false || !still()) return;
+      return this.putAway({ departure: departure(), snooze: flight => still() && center.putAway(flight) });
+    }).catch(error => { if (still()) this.failed(error); });
+    return () => {
+      awake = true;
+      center.restored();
+    };
+  }
+
+  async putAway({ archived = false, archiveChoice, trash = null, advance = true, departure = null, observedMessage, snooze } = {}) {
     const { view } = this;
     const allowKept = view.inspectingKept;
     const root = view.root, through = observedMessage ?? view.lastMessage();
@@ -471,7 +490,7 @@ export class OneDossierWorkflow {
         this.discardFollowUp();
         view.putAwayRoot = root;
         const queued = this.followUp = {
-          root, archived, archiveChoice, trash, advance, departure, observedMessage: through, still: this.sameInteraction(),
+          root, archived, archiveChoice, trash, advance, departure, observedMessage: through, snooze, still: this.sameInteraction(),
         };
         // Until this Close starts saving, Undo cancels just the queued act.
         if (!advance) queued.undo = this.undo(() => {
@@ -541,7 +560,7 @@ export class OneDossierWorkflow {
           return boundary === through;
         };
         if (!advance) this.pendingClear(through, departure);
-        const next = advance && this.choices().next?.root_id;
+        const next = advance && !snooze && this.choices().next?.root_id;
         if (next && this.preloaded(next, departure)) {
           // Only Core's receipt changes the queue. The resident center can
           // draw while it waits, with its Undo reserved ahead of older acts.
@@ -574,6 +593,12 @@ export class OneDossierWorkflow {
         if (!Number.isSafeInteger(observed) || observed < 1)
           throw Error('Putting this dossier away was not confirmed. Try again.');
         confirmed = true;
+        // A snoozed Ask must be eligible again when it wakes. Skip the
+        // session's passed-over list and the ordinary Put-away Undo.
+        if (snooze && advance) {
+          await snooze(departure);
+          return true;
+        }
         restoreQueue = this.queue.putAway(this.topic, root, observed);
         // A later Dock choice owns the center, even if it reopened this same root.
         if (closeCurrent && (undoRequested || !closeCurrent() || !this.centered(root))) {
@@ -627,7 +652,7 @@ export class OneDossierWorkflow {
       const followUp = this.followUp;
       // A tab change can supersede Close before pagehide saves the center.
       // Keep its confirmed marker unless a real selection already cleared it.
-      if (!confirmed || view.root !== root || view.putAwayRoot !== root) view.putAwayRoot = null;
+      if (snooze || !confirmed || view.root !== root || view.putAwayRoot !== root) view.putAwayRoot = null;
       this.pendingRoot = this.pendingClear = null;
       this.discardFollowUp();
       this.pendingPreview = null;

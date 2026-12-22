@@ -83,31 +83,37 @@ export function retireReplacedTimers(owner, items) {
   }
 }
 
-function timerNotice(doc, owner, id, until, words, label, tone) {
+function timerNotice(doc, owner, id, until, words, label, tone, restore) {
   if (!doc?.body) return;
   if (!notices.has(owner)) notices.set(owner, new Map());
   const active = notices.get(owner);
   active.get(id)?.dismiss();
   const entry = { until, actionable: Boolean(label) };
   active.set(id, entry);
-  const action = label ? () => wakeAsk(doc, owner, id, until) : null;
+  // An in-place topic change retires the old page's command owner.
+  const action = label ? () => {
+    const current = owner.current() ? owner : owner.wakeOwner?.();
+    if (current) return wakeAsk(doc, current, id, until, restore);
+  } : null;
   entry.dismiss = showDossierUndo(doc, words, action, undefined, label, {
     tone,
     removed: () => { if (active.get(id) === entry) active.delete(id); },
   });
 }
 
-export async function wakeAsk(doc, owner, id, until) {
+export async function wakeAsk(doc, owner, id, until, restore) {
   try {
     if (await sendTimer(owner, id, until, true)) {
       const notice = notices.get(owner)?.get(id);
       if (notice?.until === until) notice.dismiss();
+      owner.woke?.(id);
+      restore?.();
     }
   } catch (error) {
     if (!owner.current()) return;
     const notice = notices.get(owner)?.get(id);
     if (notice && notice.until !== until) return;
-    timerNotice(doc, owner, id, until, error.message, error.recorded ? null : 'Retry', 'trouble');
+    timerNotice(doc, owner, id, until, error.message, error.recorded ? null : 'Retry', 'trouble', restore);
     if (error.recorded) await owner.refresh();
   }
 }
@@ -165,7 +171,8 @@ export function openSnooze(opener, id, owner, current = () => true) {
       const saved = await sendTimer(owner, id, until);
       if (saved && owner.current()) {
         dialog.close();
-        timerNotice(doc, owner, id, until, 'Snoozed until ' + snoozeTime(until, clock.now()) + ' ·', 'Undo', 'done');
+        const restore = owner.snoozed?.(id, until);
+        timerNotice(doc, owner, id, until, 'Snoozed until ' + snoozeTime(until, clock.now()) + ' ·', 'Undo', 'done', restore);
       }
     } catch (error) {
       if (dialog.open) {

@@ -1014,6 +1014,14 @@ export class OpenDossiers {
     return pending;
   }
 
+  // A snooze receipt can beat the live refill. Use the same complete queue
+  // as One-Dossier mode, before any optimistic changes to displayed badges.
+  async refreshedWait(root) {
+    this.invalidate();
+    if (this.singleDossier && await this.currentRows() && this.singleDossier)
+      return this.unfiltered.items.get(root)?.waits;
+  }
+
   async currentRows() {
     const page = this.railPage;
     while (page === this.railPage && this.seen(page) && (page.dirty || page.busy)) {

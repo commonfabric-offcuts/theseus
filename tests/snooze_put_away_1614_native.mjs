@@ -1,0 +1,138 @@
+// Run this driver from either checkout. Only the isolated fixture serves the browser.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine = 'chromium', mode = 'candidate', look = 'black'] = process.argv.slice(2);
+const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const build = pencilBuild(['ask-snooze.mjs', 'ask-choice-controls.mjs', 'open-dossiers.mjs', 'one-dossier-workflow.mjs']);
+const fixture = fileURLToPath(new URL('./fixtures/ask_snooze_1588.py', import.meta.url));
+await mkdir(out, { recursive: true });
+const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+const child = spawn('/usr/bin/python3', ['-IB', fixture, '--single-dossier']);
+const core = fixtureControl(child);
+const run = method => core.control({ method });
+const report = { mode, engine, look, commands: [], steps: [], errors: [] };
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 },
+  colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
+page.setDefaultTimeout(6500);
+await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+page.on('pageerror', error => report.errors.push(error.message));
+page.on('request', request => {
+  if (!request.url().endsWith('/api/command')) return;
+  const { kind, target, args } = request.postDataJSON();
+  if (['ask.snooze', 'ask.unsnooze', 'stack.clear_new'].includes(kind)) report.commands.push({ kind, target, args });
+});
+const center = page.locator('#messages .reply-stack[data-center-dossier]:visible');
+const centered = id => center.and(page.locator('[data-dossier="' + id + '"]'));
+const rail = id => page.locator('button[data-open-dossier="' + id + '"]:visible').first();
+const notices = page.locator('.kept-dossier-toast:visible');
+const waitForGold = (id, gold) => rail(id).locator('[data-signal="waiting"]').waitFor({ state: gold ? 'visible' : 'detached' });
+const shot = async label => {
+  await page.screenshot({ path: join(out, label + '.png') });
+  report.steps.push({ label, root: await center.evaluateAll(nodes => nodes.map(n => n.dataset.dossier)),
+    notices: await notices.allTextContents() });
+  console.log(label);
+};
+const open = async id => {
+  if (!await centered(id).count()) await rail(id).click();
+  await centered(id).waitFor();
+  await waitForGold(id, true);
+};
+const snooze = async (id, { stay = false, last = false } = {}) => {
+  await open(id);
+  const before = report.commands.length;
+  await center.locator('.ask-snooze:visible').first().click();
+  await page.locator('dialog.ask-snooze-menu[open] button').first().click();
+  await notices.filter({ hasText: 'Snoozed until' }).waitFor();
+  if (!stay) await waitForGold(id, false);
+  await rail(id).waitFor();
+  if (mode === 'control' || stay) {
+    await centered(id).waitFor();
+  } else {
+    await centered(id).waitFor({ state: 'hidden' });
+    if (last) await page.locator('#messages .one-dossier-caught-up:visible').waitFor();
+    else {
+      await center.waitFor();
+      await waitForGold(await center.getAttribute('data-dossier'), true);
+    }
+  }
+  assert.equal(await notices.count(), 1);
+  assert.match(await notices.textContent(), /^Snoozed until .+ ·Undo$/);
+  assert.equal(await notices.getByRole('button', { name: 'Undo', exact: true }).count(), 1);
+  const acts = report.commands.slice(before);
+  assert.deepEqual(acts.map(x => x.kind), stay || mode === 'control' ? ['ask.snooze'] : ['ask.snooze', 'stack.clear_new']);
+  assert.equal(acts[0].target.message_id, id);
+  if (acts[1]) assert.equal(acts[1].target.message_id, id);
+  assert.ok((await run('view')).snoozed.items.some(item => item.message_id === id));
+};
+const undo = async (id, expected = id) => {
+  const response = page.waitForResponse(res => res.url().endsWith('/api/command') &&
+    res.request().postDataJSON().kind === 'ask.unsnooze');
+  await notices.getByRole('button', { name: 'Undo', exact: true }).click();
+  assert.equal((await (await response).json()).status, 'committed');
+  await notices.waitFor({ state: 'hidden' });
+  if (expected) {
+    await centered(expected).waitFor();
+    await waitForGold(id, true);
+  }
+  assert.ok(!(await run('view')).snoozed.items.some(item => item.message_id === id));
+};
+try {
+  const { owner, ids } = await run('ready');
+  await page.goto(owner + '/?topic=t1');
+  await page.locator('body[data-ready=true]').waitFor();
+  report.served = await verifyPencilBuild(page, build);
+  await open(ids.options);
+  await shot('before');
+  for (const [index, kind] of ['options', 'options', 'plain', 'go'].entries()) {
+    await snooze(ids[kind]);
+    await shot(kind + '-' + index + '-snoozed');
+    await undo(ids[kind]);
+    await shot(kind + '-' + index + '-undo');
+  }
+  if (mode !== 'control') {
+    await snooze(ids.options);
+    const other = await center.getAttribute('data-dossier') === ids.plain ? ids.go : ids.plain;
+    await open(other);
+    await undo(ids.options, other);
+    await shot('another-dossier');
+    await snooze(ids.options);
+    await page.locator('#outline a.nav-item[data-topic-id=t2]').click();
+    await page.waitForURL(/topic=t2/);
+    await page.locator('body[data-ready=true]').waitFor();
+    await undo(ids.options, null);
+    assert.ok(page.url().includes('topic=t2'));
+    await shot('another-topic');
+    await page.locator('#outline a.nav-item[data-topic-id=t1]').click();
+    await page.waitForURL(/topic=t1/);
+    await waitForGold(ids.options, true);
+    assert.equal(await run('only-options'), 4);
+    await page.reload();
+    await snooze(ids.options, { last: true });
+    await shot('caught-up');
+    await undo(ids.options);
+    await shot('back-from-caught-up');
+    const later = await run('later');
+    await page.reload();
+    await snooze(ids.options, { stay: true });
+    await waitForGold(ids.options, true);
+    assert.deepEqual((await run('view')).items.map(row => row.wait.ask_id), [later]);
+    await shot('second-awake');
+    await undo(ids.options);
+  }
+  assert.deepEqual(report.errors, []);
+} catch (error) {
+  await shot('failure').catch(() => {});
+  console.error(report.steps.at(-1), report.commands.slice(-3), report.errors);
+  throw error;
+} finally {
+  await writeFile(join(out, 'report.json'), JSON.stringify(report, null, 2));
+  child.stdin.end();
+  await browser.close();
+  assert.equal((await core.exit).code, 0, core.errors());
+}
