@@ -274,9 +274,11 @@ try {
     await press(choice(second, 0));
     await undo.waitFor();
     await openShelf();
-    const badge = shelfRow(second).locator('.shelf-done');
-    await badge.waitFor();
-    assert.equal(await badge.textContent(), '✓ Done');
+    const doneControl = page.locator('#archive-shelf .shelf-topics-done-toggle');
+    await doneControl.waitFor();
+    if (await doneControl.getAttribute('aria-expanded') === 'false') await press(doneControl);
+    await shelfRow(second).and(page.locator('#done-panel .shelf-dossier')).waitFor();
+    assert.equal(await shelfRow(second).locator('.shelf-done').count(), 0);
     if (phone) await notice.waitFor({ state: 'hidden' });
     await page.locator('.shelf-ghost').waitFor({ state: 'detached' });
     await shelfRow(second).screenshot({ path: output + '/' + width + '-shelf-row.png', animations: 'disabled' });

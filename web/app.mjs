@@ -198,7 +198,7 @@ import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { TopicSharedLinks } from './topic-shared-links.mjs';
-import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover, sameCoverPicture } from './dossier-cover.mjs';
+import { configureCoverActions, copyOfCover, coverLead, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover, sameCoverPicture } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
@@ -5124,7 +5124,7 @@ function feedOf() {
     archiveTopic: topic?.id, keepArchivedStarred: Boolean(views?.dossierPaging), dockShortcuts: Boolean(views?.dossierPaging),
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
     tagSwitches: bootstrap.actor_kind === 'human' && topic?.id
-      ? { choose: chooseRailTag, picked: () => railTag, learnCount: learnRailTagCount } : null,
+      ? { choose: chooseRailTag, picked: () => railTag, learnCount: learnRailTagCount, readCounts: taggedDossierCounts } : null,
     dossierNotice: views?.dossierPaging ? showOpenDossierUndo : null,
     doneFiling: addDoneFiling,
     archiveFiling: (item, at, title) => wikiFilingChoice(item, at, title),
@@ -5140,7 +5140,7 @@ function feedOf() {
       stackFeed?.shelf?.refresh();
       refreshDossierCounts();
     },
-    archiveCount: () => views?.dossierPaging?.counts?.archived,
+    archiveCounts: () => views?.dossierPaging?.counts,
     pageEnd: () => views?.dossierPaging ? windowGapHost : null,
     readCoverRevisions: args => readRecordCover('dossier_cover_revisions', args),
     readCoverRevision: args => readRecordCover('dossier_cover_revision', args),
@@ -6570,8 +6570,9 @@ async function searchCardTitles(rows, current) {
   return titled;
 }
 
-async function readPencilSearch(workspaceId, query, kinds, limit, current, more, everywhere) {
+async function readPencilSearch(workspaceId, query, kinds, limit, current, more, everywhere, includeUnfollowed) {
   const scope = everywhere ? { everywhere: true } : { workspace_id: workspaceId };
+  if (everywhere && includeUnfollowed) scope.include_unfollowed = true;
   const answer = checkedView(await api.view('search', { query, ...scope, kinds, limit, ...(more ? { more } : {}) },
     { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
   const dossiers = answer.groups.find(group => group.kind === 'dossier' || group.kind === 'trash');
@@ -8704,6 +8705,8 @@ function validDossierCounts(answer, topicId) {
       (counts.open_dossiers !== undefined &&
         (!Number.isSafeInteger(counts.open_dossiers) || counts.open_dossiers < counts.open)) ||
       !Number.isSafeInteger(counts.archived) || counts.archived < 0 ||
+      (counts.done !== undefined &&
+        (!Number.isSafeInteger(counts.done) || counts.done < 0 || counts.done > counts.archived)) ||
       (counts.knowledge_unread !== undefined &&
         (!Number.isSafeInteger(counts.knowledge_unread) || counts.knowledge_unread < 0)) ||
       (counts.answer_count !== undefined &&
@@ -8724,7 +8727,7 @@ function paintDossierCounts(answer, paging, updateAnswers = true, repaintWaits =
   }
   paintAgentAttention(counts, paging, answer.commit_seq, repaintWaits);
   openDossiers?.setCount(counts.open_dossiers ?? counts.open, answer.commit_seq);
-  stackFeed?.shelf?.setDossierCount(counts.archived);
+  stackFeed?.shelf?.setDossierCounts(counts);
   paintWindowGaps();
 }
 function paintAgentAttention(counts, paging, commit, repaintWaits = true) {
@@ -9408,6 +9411,16 @@ function chooseRailTag(tag) {
   openDossiers?.setTag(tag);
   stackFeed?.shelf?.tagChanged(tag);
   shell.tagChanged();
+}
+
+// Share the initial tagged Dock read. Shelf actions can change the split
+// without changing any Open row, so never reuse a completed page on refresh.
+async function taggedDossierCounts(tag) {
+  const dock = openDossiers, page = dock?.railPage;
+  const current = () => dock === openDossiers && railTag?.key === tag.key;
+  if (page?.tag?.key === tag.key && !page.counts && await dock.currentRows() && page === dock.railPage && page.counts)
+    return page.counts;
+  if (current()) return (await readOpenDossiers({ limit: 1 }, current, tag)).counts;
 }
 
 function learnRailTagCount({ key, count, count_more: more }) {
@@ -15416,7 +15429,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
           });
           if (accepted && still()) void showing.refresh?.refresh().catch(() => {});
         },
-        title: item => attachmentTitle(item) || item.title || coverOf(item)?.stands?.split('\n')[0] || 'Untitled dossier',
+        title: item => attachmentTitle(item) || item.title || coverLead(document, coverOf(item) ?? {}) || 'Untitled dossier',
         replyTarget: item => item.reply_to ?? item.root_id,
         draw: (item, previous) => {
           const cover = coverOf(item);

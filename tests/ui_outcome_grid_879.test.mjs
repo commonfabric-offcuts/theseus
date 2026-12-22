@@ -219,10 +219,15 @@ const active = (rule, width, dark) => rule.media.every(media => (!/prefers-color
 const styles = (selectors, width = 1440, dark = false) => Object.assign({}, ...sheet.filter(rule => active(rule, width, dark) && rule.selector.split(',').some(selector => selectors.includes(selector.trim()))).map(rule => rule.props));
 const resolve = (value, tokens) => value?.replace(/var\((--[\w-]+)\)/g, (_, name) => resolve(tokens[name], tokens));
 
+function topicTracks() {
+  const layout = styles(['.workspace-layout', '[data-rails] .workspace-layout']);
+  return resolve(layout['grid-template-columns'], layout);
+}
+
 test('879 source layout gives the rail space back and fits four or more cards at 1440, one on phones', () => {
   const outcomeLayout = ['.workspace-layout', '[data-rails] .workspace-layout', '[data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards)'];
   assert.equal(styles(outcomeLayout)['grid-template-columns'], '18rem minmax(0,1fr)', 'no empty right-rail column on an outcome');
-  assert.equal(styles(['.workspace-layout', '[data-rails] .workspace-layout'])['grid-template-columns'], '18rem minmax(0,1fr) 18rem', 'topics keep both rails');
+  assert.equal(topicTracks(), '18rem minmax(0,1fr) 20.2rem', 'topics keep both rails');
   assert.equal(styles(['main', '[data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards) #main'])['max-width'], 'none');
   assert.equal(styles(['.selection-page', '[data-rails] #outcome-page:not([hidden]):has(.outcome-topic-cards)'])['max-width'], 'none');
   const grid = styles(['.outcome-topic-grid']), pattern = /^repeat\(auto-fit,minmax\(min\(100%,([\d.]+)rem\),1fr\)\)$/;
@@ -273,7 +278,7 @@ test('879 width rules require the visible cards host created only by the outcome
     (rule.props['grid-template-columns'] === '18rem minmax(0,1fr)' || rule.props['max-width'] === 'none'));
   const key = '[data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards)';
   assert.deepEqual(overrides.map(rule => rule.selector), [key, key + ' #main', '[data-rails] #outcome-page:not([hidden]):has(.outcome-topic-cards)']);
-  assert.equal(styles(['.workspace-layout', '[data-rails] .workspace-layout'])['grid-template-columns'], '18rem minmax(0,1fr) 18rem');
+  assert.equal(topicTracks(), '18rem minmax(0,1fr) 20.2rem');
   assert.equal(styles(['main'])['max-width'], '75rem');
   assert.equal(styles(['.selection-page'])['max-width'], '50rem');
 });

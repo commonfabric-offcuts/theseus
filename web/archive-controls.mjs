@@ -28,7 +28,9 @@ export function shelfFold(doc, name, icon, panel, changed) {
     panel.hidden = button.hidden || choice.value !== 'open';
     button.setAttribute('aria-expanded', String(!panel.hidden));
   }
-  button.onclick = () => {
+  button.onkeydown = button.onblur = () => { delete button.dataset.pointerFocus; };
+  button.onclick = event => {
+    button.toggleAttribute('data-pointer-focus', event?.detail > 0);
     // A short list can otherwise clamp a scrolled rail back to the top
     // on collapse. Reserve only the visible space below the row.
     const rail = button.closest('#things'), shelf = button.closest('.archive-shelf');
@@ -57,8 +59,8 @@ export function shelfFold(doc, name, icon, panel, changed) {
 export const AUTO_LIST = 18;
 const choices = [['auto', 'Auto'], ['grid', 'Grid'], ['list', 'List']];
 
-export function archivedView(doc, head, changed) {
-  const choice = preference(doc, 'theseus-archive-view', 'auto');
+export function archivedView(doc, head, changed, defaultView = () => 'auto') {
+  const choice = preference(doc, 'theseus-archive-view', null);
   const trigger = doc.createElement('button');
   trigger.className = 'ol-footer-control archive-view';
   trigger.type = 'button';
@@ -112,7 +114,7 @@ export function archivedView(doc, head, changed) {
     if (listeners || trigger.hidden) return;
     listeners = new AbortController();
     trigger.setAttribute('aria-expanded', 'true');
-    const selected = Math.max(0, choices.findIndex(([value]) => value === choice.value));
+    const selected = Math.max(0, choices.findIndex(([value]) => value === (choice.value ?? defaultView())));
     buttons.forEach((button, i) => {
       button.setAttribute('aria-checked', String(i === selected));
       button.firstElementChild.textContent = i === selected ? '✓' : '';
@@ -145,6 +147,6 @@ export function archivedView(doc, head, changed) {
   };
   head.append(trigger);
   return { trigger, buttons, close, get mode() {
-    return choices.some(([value]) => value === choice.value) ? choice.value : 'auto';
+    return choices.some(([value]) => value === choice.value) ? choice.value : defaultView();
   } };
 }
