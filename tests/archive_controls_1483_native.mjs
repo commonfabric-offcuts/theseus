@@ -109,6 +109,7 @@ async function check(browser, origin, width, look, scheme, n) {
     await rail.locator('.dock-heading').waitFor();
     if (!before && n) await archive.locator('.ol-footer-count').filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
     else if (n) await replicas.first().waitFor();
+    else await trash.waitFor(); // An empty topic has no visible archive badge to wait for.
     await pause();
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
   };
@@ -157,7 +158,6 @@ async function check(browser, origin, width, look, scheme, n) {
     if (phone) assert.ok(await rail.evaluate(el => getComputedStyle(el).minHeight === getComputedStyle(el).maxHeight));
     await position();
     if (!n) {
-      await trash.waitFor();
       assert.equal(await archive.isVisible(), false);
       assert.equal(await archive.locator('.ol-footer-count').textContent(), '');
       result.trash = await measure(trash);

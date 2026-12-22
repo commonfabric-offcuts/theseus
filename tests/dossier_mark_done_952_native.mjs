@@ -212,6 +212,10 @@ try {
     await unmarked;
     await shelf(next).and(page.locator('#archive-panel .shelf-dossier')).waitFor();
     await shelf(next).and(page.locator(':focus')).waitFor();
+    // Focus can return before the new counts have repainted the rail.
+    // Finish Undo before scrolling the next menu anchor into view.
+    await page.locator('#archive-shelf .shelf-topics-done-toggle').waitFor({ state: 'hidden' });
+    await page.locator('#archive-shelf .shelf-archive-toggle .ol-footer-count').filter({ hasText: /^1$/ }).waitFor();
     const hand = await position(next);
     assert.equal(hand.through, prior.through);
     assert.equal(hand.aside_done, undefined);
