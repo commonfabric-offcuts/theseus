@@ -3838,19 +3838,37 @@ async function readReaderDesign(host, source, presentation) {
 }
 
 const dataSubjectStrips = new WeakMap();
-function paintDataSubjectLinks(card, item) {
-  const subjects = Array.isArray(item.subjects) && !item.withheld && !item.removal && !item.withdrawal
+function wikiDoneChip(receipt) {
+  const { name, pages, facts, proposed, topic_id, wiki_id } = receipt;
+  const counts = [pages === 1 ? '1 page' : `${pages} pages`, facts === 1 ? '1 fact' : `${facts} facts`];
+  if (proposed > 0) counts.push(`${proposed} waiting in Proposed`);
+  const label = ['Wiki', name, ...counts].join(' · ');
+  const button = node('button', label + ' ↗', 'message-data-subject wiki-done');
+  button.type = 'button';
+  button.title = label + ' · counted when sent';
+  button.setAttribute('aria-label', button.title);
+  button.onclick = event => {
+    event.stopPropagation();
+    run(() => openDestination(topicWikiTarget(topic_id, wiki_id), name, button));
+  };
+  return button;
+}
+
+function paintDataSubjectLinks(card, item, { inReader = false } = {}) {
+  const visible = item && !item.withheld && !item.removal && !item.withdrawal;
+  const receipt = visible && item.wiki_done;
+  const subjects = visible && !inReader && Array.isArray(item.subjects)
     ? item.subjects.filter(subject => subject.kind === 'fact' || subject.kind === 'file') : [];
   let strip = dataSubjectStrips.get(card);
-  if (!subjects.length) {
+  if (!subjects.length && !receipt) {
     if (strip) { strip.remove(); dataSubjectStrips.delete(card); }
     return;
   }
-  const key = JSON.stringify(subjects);
+  const key = JSON.stringify([subjects, receipt]);
   if (strip?.dataset.subjects === key) return;
   if (!strip) {
     strip = node('div', undefined, 'message-data-subjects');
-    card.querySelector(':scope > .message-preview')?.before(strip);
+    (inReader ? card : card.querySelector(':scope > .message-preview'))?.before(strip);
     dataSubjectStrips.set(card, strip);
   }
   strip.dataset.subjects = key;
@@ -3864,6 +3882,7 @@ function paintDataSubjectLinks(card, item) {
     };
     return button;
   }));
+  if (receipt) strip.append(wikiDoneChip(receipt));
 }
 
 async function openWikiDiscussion(subject, opener) {
@@ -6576,8 +6595,9 @@ async function searchCardTitles(rows, current) {
   return titled;
 }
 
-async function readPencilSearch(workspaceId, query, kinds, limit, current, more, everywhere) {
+async function readPencilSearch(workspaceId, query, kinds, limit, current, more, everywhere, includeUnfollowed) {
   const scope = everywhere ? { everywhere: true } : { workspace_id: workspaceId };
+  if (everywhere && includeUnfollowed) scope.include_unfollowed = true;
   const answer = checkedView(await api.view('search', { query, ...scope, kinds, limit, ...(more ? { more } : {}) },
     { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
   const dossiers = answer.groups.find(group => group.kind === 'dossier' || group.kind === 'trash');
@@ -11865,6 +11885,7 @@ async function initialize() {
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
+    paintReceipt: (body, source) => paintDataSubjectLinks(body, source, { inReader: true }),
     paintDesign: (host, source) => paintReaderDesign(host, source),
     readDesign: (host, source, presentation) => readReaderDesign(host, source, presentation),
     paintPendingDesign: source => confirmedReaderDesignItems.get(source)?.paint?.(),
@@ -12745,6 +12766,7 @@ async function initialize() {
     const current = () => !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending() &&
       !registry.disposed && topic?.id === readerTopic && listAccessEpoch === pinEpoch;
     topicPins = new TopicPins({ host: $('topic-pins'), topicId: readerTopic, workspaceId: topic.workspace_id, bootstrap, current, run,
+      canUpdate: kind => !outcomeReached && (kind !== 'cover' || !topic?.archived),
       read: (name, args, options) => api.view(name, args, options),
       send: (target, args) => {
         const { authority_id, authority_epoch } = registry.runtime.current;

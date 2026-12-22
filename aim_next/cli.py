@@ -77,8 +77,11 @@ def _invalid_constant(value):
     raise InvalidRequest()
 
 
-def _read(source):
-    cap = LIMITS["http_envelope_bytes"] + 8192
+class _InputTooLarge(InvalidRequest):
+    pass
+
+
+def _read(source, *, cap):
     raw = bytearray()
     while len(raw) <= cap:
         chunk = source.read(min(65536, cap + 1 - len(raw)))
@@ -88,7 +91,7 @@ def _read(source):
             break
         raw.extend(chunk)
     if len(raw) > cap:
-        raise InvalidRequest()
+        raise _InputTooLarge()
     try:
         value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique,
                            parse_constant=_invalid_constant)
@@ -99,9 +102,9 @@ def _read(source):
         raise InvalidRequest() from error
 
 
-def _input(path, stdin):
+def _input(path, stdin, *, cap=LIMITS["http_envelope_bytes"] + 8192):
     if path == "-":
-        return _read(stdin)
+        return _read(stdin, cap=cap)
     fd = None
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
@@ -109,7 +112,7 @@ def _input(path, stdin):
             raise InvalidRequest()
         with os.fdopen(fd, "rb") as source:
             fd = None
-            return _read(source)
+            return _read(source, cap=cap)
     except OSError as error:
         raise InvalidRequest() from error
     finally:
@@ -202,9 +205,9 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| link-add OUTCOME URL [--title TITLE] | link-rename OUTCOME URL TITLE | link-remove OUTCOME URL "
          "| folder new|move|undo-move|alias|unalias|rename|delete OUTCOME ... "
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ | --dossier ROOT [--before SEQ]] [--limit N] "
-         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
+         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
          "| research-agent OUTCOME (AGENT | --clear) [--operation ID] "
-         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
+         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
          "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | react MESSAGE EMOJI [--off] [--operation ID] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--attach FILE]... TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
@@ -231,7 +234,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| work-context (--outcome OUTCOME | --piece PIECE | --topic TOPIC) "
          "| know add|search|supersede|retire|questions|research|link|propose ... | page new|rename|retire|done|show|picture|view|duplicates|kinds ... | fact place ... | task add ... "
          "| pipeline OUTCOME [--section S] | item OUTCOME N | item-edit OUTCOME N [--title T] [--size S] [--group G] [--needs N,M] [--bundle-slices N,M | --track-slices N,M] [--words FILE|-] "
-         "| wiki list OUTCOME [--cursor CURSOR] [--limit N] | wiki create|guide|mine|show|contents|proposed|ran|tell ... "
+         "| wiki list OUTCOME [--cursor CURSOR] [--limit N] | wiki build WIKI FILE|- [--operation ID] | wiki create|guide|mine|show|contents|proposed|ran|tell ... "
          "| pipeline-report OUTCOME --day YYYY-MM-DD [--window HH:MM-HH:MM] "
          "| clock PIECE | clock-record PIECE --expected N [--operation ID] FILE|- | predictions OUTCOME --pieces P,Q "
          "| clock-run PIECE --attempt ID --source MESSAGE --source-revision N --argv JSON [--phase test|command] [--timeout SECONDS] "
@@ -427,6 +430,7 @@ def _parser(verbs_out=None):
         post.add_argument("--next", dest="cover_next", help="Update the cover's Next row with the reply")
         post.add_argument("--attach", action="append", default=[])
         post.add_argument("--subject")
+        post.add_argument("--wiki-done", metavar="WIKI", help="link a completed Wiki with counts from when you send")
         post.add_argument("text")
     withdraw = verb("withdraw")
     withdraw.add_argument("message")
@@ -1988,6 +1992,14 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             return self.bounded_text(self.stdin)
         return self.bounded_text(io.BytesIO(self.read_file(path, LIMITS["body_utf8_bytes"] + 1)))
 
+    def json_input(self, path, cap, too_large):
+        try:
+            return _input(path, self.stdin, cap=cap)
+        except _InputTooLarge:
+            self.refuse("TOO_LARGE", too_large)
+        except (InvalidRequest, OSError):
+            self.refuse("INVALID_ARGUMENT", "Give a readable UTF-8 JSON file with no duplicate keys")
+
     def read_file(self, path, cap):
         """At most cap bytes of the regular file at path, refused with nothing sent when it cannot be read."""
         try:
@@ -2400,6 +2412,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             args["part"] = True
         if options.go_ahead is not None:
             args["go_ahead"] = options.go_ahead
+        if options.wiki_done is not None:
+            args["wiki_done"] = options.wiki_done
         if options.subject:
             # --subject item:92,item:31: what the post is about, written with it.
             args["subjects"] = [dict(zip(("kind", "ref"), part.strip().split(":", 1))) for part in options.subject.split(",") if part.strip()]
@@ -2535,7 +2549,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             include("--mentions-only", ",".join(exceptions))
         for field in ("reply_to", "divergence_reason", "quote", "quote_revision", "quote_start", "quote_end",
                       "without_quote", "no_tldr", "exchange", "continues", "default", "open_answer",
-                      "ask_wait", "no_decision", "subject", "blocks", "operation"):
+                      "ask_wait", "no_decision", "subject", "wiki_done", "blocks", "operation"):
             value = getattr(options, field)
             if field == "ask_wait" and update_wait:
                 value = "UPDATED_JSON"

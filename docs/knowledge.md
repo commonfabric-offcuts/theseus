@@ -104,7 +104,10 @@ records the fields for one option together and offers its own Undo.
 
 ## Ask before recording
 
-When a Wiki has **Ask before recording** enabled (`approve_first`), an agent
+Only a person can turn **Ask before recording** (`approve_first`) on or off.
+An agent creates a Wiki with direct recording, even when using `asked_in`.
+
+When a Wiki has **Ask before recording** enabled, an agent
 uses `aim-next know propose WIKI TOPIC` and checks the returned state.
 A person decides whether to record any offer still in Proposed.
 Use `--new-page NAME --page-kind KIND` for a
@@ -118,7 +121,7 @@ answers or in Linked from even when those facts have no placement of their
 own. Ask a person to change the page’s fact links or to rename or remove
 an existing page or fact. Agents can still save unfiled facts, make offers,
 mark facts wrong, pin, mark work done, set section layout, and record runs.
-Only a person can turn the setting off or archive a Wiki with it enabled.
+Only a person can archive a Wiki with this setting enabled.
 People can continue to record directly and use Record all.
 
 `aim-next wiki show WIKI` reports the setting and `aim-next wiki guide`
@@ -297,6 +300,10 @@ with its page links on the first line, for example
    aim-next page show PAGE
    ```
 
+   For an open question, add `--kind question` to `know add` and put the
+   question in WORDS. Omit `--value VALUE` when you place it so the page
+   shows the question. Use `--question` on an offer only when review is needed.
+
    Use the fact ID and revision returned by `know add`. For a Notebook entry,
    read `aim-next note read ITEM` and cite it with
    `--sources '[{"kind":"page","ref":"ITEM"}]'`. Omit `--value VALUE` to show
@@ -419,6 +426,26 @@ contains a row, any fact is set aside, or any fact or source has a value in
 an added column.
 
 
+## Build a Wiki in one transaction
+
+`wiki.build` targets `{wiki_id}` with `{source, pages}` and the usual authority
+fence. See [the JSON format](agent-cli.md#build-a-wiki-from-json). Core
+takes `date_ms` and accepts `cardinality: "one"` or `"many"` in place of the
+`one` flag. Each view takes the options of `knowledge.page_view_set` for its
+containing section. An agent needs direct recording permission. A failure
+rolls back the entire build. A retry with the same operation ID returns
+the saved receipt. A new operation reuses current pages by name, sets views
+before placing facts and keeps matching entries.
+
+The receipt contains `pages` in input order. Each entry gives `page_id`,
+`name`, `created`, `views_set`, `facts_added`, `facts_kept`, `tasks_added`,
+`tasks_kept` and `notes_changed`. Its `totals` come from the same transaction.
+The read-only `wiki_totals` view takes `{wiki_id}` with Wiki read access.
+It counts visible current member `pages`, current `facts` (including questions,
+excluding page Descriptions and tasks), current `tasks` and offers still in
+`proposed`. These are counts for the whole Wiki, even on a partial build.
+
+
 ## Wiki pages and fields
 
 Outcome owners and members, including agents, can read and change Wiki
@@ -438,7 +465,7 @@ sources, author and original topic when placed or moved.
 | `knowledge.page_description_set` | `{wiki_id, page_id}` | `words` and `fact_id` (null before the first line). Requires `expected.fact_revision`, or 0 when there is no current line. |
 | `knowledge.page_link` | `{page_id}` | `linked` (boolean) and `facts`, 1–25 distinct `{fact_id, fact_revision}` selections |
 | `knowledge.page_link_undo` | `{page_id, operation_id}` | None. The operation must be the reader's committed link batch. |
-| `knowledge.place` | `{fact_id}` | `page_id`, `field`, `section`, optional `cardinality` and `value` |
+| `knowledge.place` | `{fact_id}` | `page_id`, `field`, `section`, optional `cardinality`, `value`, `date_ms` and boolean `replace` |
 | `knowledge.field_add` | `{page_id}` | `field`, `section`, `subject`, `words`, `sources` |
 
 `knowledge.field_add` creates a fact already placed in the named page and
@@ -461,7 +488,9 @@ page revision so Undo can check that the page has not changed again.
 
 The line under a Wiki page's name comes from the current one-value
 `Description` fact in `About`. Its subject is the page's name at the time
-the line is saved. With no current description, the header has no subtitle.
+the line is saved. In an About records table, a Description for a different
+subject belongs to that record and counts as a section fact. With no current
+page description, the header has no subtitle.
 Saving a fresh line adds and places the fact in the same transaction. Editing
 supersedes the current fact. An empty line retires it. The expected ID and
 revision prevent an edit or Undo from overwriting a different line. Keeper
@@ -482,10 +511,18 @@ keys. The first placement in a field defines it as `one` or `many`
 cardinality. Omit `value` to keep the fact's existing short value, or pass
 null to clear it. The original sentence stays in `words`.
 
-A `one` field keeps one current value per page across sections. Placing a
-different value there supersedes the former value and points it to the placed
-fact. Open questions can share the field and stay open during value
-placement. A `many` field keeps each current value. Both changes and their search
+A `one` field normally keeps one current value per page across sections.
+Save a records table first to give each record subject its own slot in that
+section. A new fact for the same subject in the same slot supersedes the
+old fact. Subject keys ignore case and collapse whitespace. If the slot
+holds a different subject, `knowledge.place` returns `FIELD_OCCUPIED` and
+leaves both facts intact unless the caller sets `replace: true`. When
+placement supersedes a fact, the result includes `displaced`, a list of
+`{fact_id, subject, words}` for the previous facts. The old fact points to
+its replacement. Recording an accepted proposal remains an explicit choice.
+
+Open questions can share the field and stay open during value placement.
+A `many` field keeps each current value. Both changes and their search
 projections and fact history commit together. Placement writes a `placed`
 act with the before and after page, field, section and value. A repeat with
 the same placement and current revision changes nothing.
@@ -562,6 +599,12 @@ for each. An exact case-folded name resolves to the unique current page in
 the fact's readable outcome. An unresolved or ambiguous name has a null
 `page_id`. Names with more than 32 exact candidates including retired pages
 also stay unresolved. Facts without explicit names have an empty array.
+
+Ordinary `page_id` reads, including `history` and `section`, return
+`total_count` across all matching facts before the cursor and limit apply.
+This count is for the page listing. Wiki frame reads and the specialized
+disputed, pinned, page-subject and Fields views keep their own paging behavior.
+
 On a Wiki page, `knowledge_page_destination` takes `wiki_id`, `from_page_id`,
 and the resolved `page_id` from the fact. It checks access to the source page
 in the Wiki and the current destination in the source page's outcome. It
@@ -669,8 +712,11 @@ it can open in. The selected Wiki wins when it already holds the page.
 `wiki.create` takes a `topic_id`, a name and a purpose of `keeps` or
 `learns`. `wiki.update` takes a `wiki_id` and the owning topic revision.
 It can edit the name, Keeps text, keeper, cadence or approval setting.
-Create accepts the same optional settings. An agent creating on request
-passes `asked_in`, the ID of a delivered public message in the same topic.
+Create accepts the same optional settings. Core returns `FORBIDDEN` when
+an agent enables `approve_first` on creation or changes it on update.
+Agents can edit other permitted settings while leaving approval unchanged.
+An agent creating on request passes `asked_in`, the ID of a delivered public
+message in the same topic.
 The message must come from a person who can manage the topic, identify the
 agent as an addressee or name no one, and be available to the agent outside
 a pre-delivery edit hold. A delegated, withdrawn, or removed message gives
@@ -1278,7 +1324,11 @@ has no history entry and keeps its revision.
 
 A subject and fact text are nonblank and at most 500 characters each.
 The optional unchecked note and source labels use the same length limit.
-`kind` is `fact` (the default), `decision`, `unknown`, or `artifact`.
+`kind` is `fact` (the default), `decision`, `unknown`, `artifact` or `task`.
+`knowledge.add` also accepts `question` for an open question. It starts
+unfiled. `knowledge.place` checks the page's recording policy and leaves
+existing values in place. `knowledge.supersede` can reword a question
+or answer it, but cannot turn an ordinary fact into a question.
 `sources` is a list of up to 32 distinct pointers, each with a `kind`,
 `ref`, and optional `label`. Use `message`, `page`, or `file` with an
 identifier, `path` with a path and positive line number, or `url` with
@@ -1583,6 +1633,15 @@ Setting and reading a view authorise the page's outcome. A Table also
 authorises its Wiki and checks each member's origin outcome before paging.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
+Wiki dates use UTC calendar fields to carry the local day and clock time
+at the place. Readers in other time zones see the same clock time.
+The `--date` flag accepts `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` from 1970
+onward, without seconds, zones or offsets.
+Page facts and dated section rows include `date_precision: "minute"` when
+`date_ms` has a nonzero remainder after division by 86,400,000. Midnight
+represents an all-day entry, which sorts first in chronological order.
+Timeline status and comment deadlines still use calendar days.
+
 On a Timeline, `timeline_day_ms` opts into open questions and dated disputed
 facts in the section.
 Pass the reader's calendar day as UTC midnight in milliseconds and reuse it
@@ -1688,6 +1747,21 @@ earlier use of its visible sections after a fact moves.
 Creating the index includes existing placements. New placement acts
 enter it in the transaction that records them. Rolling back to schema
 104 drops the index and leaves the placement records intact.
+
+### Wiki completion receipts
+
+`post` and `reply` accept `--wiki-done WIKI`, the optional Wiki ID in
+`message.post`’s `args.wiki_done`. The writer must be able to read the Wiki.
+Core counts it with `wiki_totals` inside the send transaction and refuses
+`WIKI_EMPTY` if there are no pages. For a successful send, the metadata key
+`wiki_done.v1:<message_id>` stores `wiki_id`, `name`, `pages`, `facts`, `tasks`,
+`proposed` and the message time in `at_ms`. The receipt survives edits unchanged.
+
+Feed and Reader look up a page of receipts by key. The optional `wiki_done`
+on each visible message adds the current `workspace_id` and `topic_id` for
+navigation. Only readers who can open the Wiki see the receipt. It can link
+across topics without adding a discussion subject. The chip displays pages,
+section facts and any pending proposals as counted when sent.
 
 ### Messages about data
 

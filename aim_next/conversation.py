@@ -8,7 +8,7 @@ from . import agent_tldr, reply_passages
 from . import addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
-from . import data_subjects
+from . import data_subjects, wiki_done
 from .wiki_notes import NOTES_PREFIX, visible_notes_quote
 
 import json
@@ -227,7 +227,7 @@ IMAGE_WINDOW = 200
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
-POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr", "cover_check"}
+POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr", "cover_check", "wiki_done"}
 
 
 def _preview(value, size=1024):
@@ -481,7 +481,7 @@ class Conversation:
                 or not isinstance(confirmation, str) or not confirmation.strip() or len(confirmation) > 300):
             raise Refusal("INVALID_ARGUMENT", "A no-decision confirmation names a reason of up to 300 characters for a public Tell")
         snapshot = self._writing({key: value for key, value in args.items()
-                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues", "mail_delivery", "design", "cover_check")},
+                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues", "mail_delivery", "design", "cover_check", "wiki_done")},
                                  mail=delivery is not None)
         # An Ask that asks for a go-ahead offers its people ✅ and 🚫 (reactions.py); only a post says so.
         snapshot["go_ahead"] = go_ahead_flag(args)
@@ -506,11 +506,12 @@ class Conversation:
                 raise Refusal("DESTINATION_AUDIENCE_CHANGED",
                               "The selected destination has different people named in the writing. Your draft is kept.")
         exchange = dossier_exchanges.write_value(self, db, actor, snapshot, args)
+        receipt = wiki_done.count(self, db, actor, args["wiki_done"]) if "wiki_done" in args else None
         deferred_superseded = [] if blocks is not None else None
         deferred_reopened = [] if blocks is not None else None
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot,
                                          mail=delivery is not None, label_key=dossier_exchanges.label_key(exchange),
-                                         cover_check=args.get("cover_check"),
+                                         cover_check=args.get("cover_check"), wiki_receipt=receipt,
                                          deferred_superseded_blocks=deferred_superseded,
                                          deferred_reopened_topics=deferred_reopened)
         if delivery is not None:
@@ -694,7 +695,8 @@ class Conversation:
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
-                 message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False):
+                 message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False,
+                 wiki_receipt=None):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -903,6 +905,8 @@ class Conversation:
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        if wiki_receipt is not None:
+            wiki_done.record(db, message_id, sent_ms, wiki_receipt)
         if keep_watch:
             db.execute("UPDATE health_watches SET closed=0 WHERE source_id=? AND agent_id=?", (parent["id"], actor))
         if dossier is not None:
@@ -1257,6 +1261,8 @@ class Conversation:
         if ref.get("kind") == "message" and not (source.get("withheld") or source.get("removal")):
             self._source_image_stars(db, actor, source)
         if ref.get("kind") == "message" and not (source.get("withheld") or source.get("removal") or source.get("withdrawal")):
+            if self._outside_access is None:
+                wiki_done.enrich(db, actor, {source["source_ref"]["id"]: source})
             current = source["revision"]
             if "edit_history_before" in ref:
                 before = ref["edit_history_before"]
@@ -1723,6 +1729,9 @@ class Conversation:
         self._block_fields(db, items)
         self._withdrawal_fields(db, items)
         self._removal_fields(db, actor, items)
+        if self._outside_access is None:
+            wiki_done.enrich(db, actor, {item["id"]: item for item in items
+                                         if not (item["withheld"] or item["removal"] or item["withdrawal"])})
         self._answered_in_fields(db, actor, items)
         self._mark_message_files(db, actor, topic["id"], items, human=human)
         self._question_fields(db, actor, items)

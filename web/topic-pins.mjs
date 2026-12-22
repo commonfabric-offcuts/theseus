@@ -1,5 +1,6 @@
 import { isPictureAttachment } from './api.mjs';
 import { coverOf, coverSheet } from './dossier-cover.mjs';
+import { coverUpdateMenuItem, mayAskForUpdate, messageUpdateActivity, updateMenuItem } from './cover-refresh.mjs';
 import { checkedView, readFailure } from './freshness.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { messageLink, pageLink, placeLink } from './links.mjs';
@@ -22,6 +23,12 @@ const pictureKey = pin => {
   if (pin.moved || !file?.attachment) return null;
   return JSON.stringify([file.source_ref, file.attachment.id, file.attachment.sha256]);
 };
+
+// A newer picture changes the open preview, never the tile, fold key or unpin target.
+function panelPicture(pin) {
+  const file = pin.latest_attachment;
+  return file ? { ...pin, title: file.name, attachment_id: file.id, attachment: file } : pin;
+}
 
 function pictureSource(pin) {
   return { source_ref: pin.source_ref, attachment: { id: pin.attachment_id, sha256: pin.attachment.sha256 } };
@@ -66,9 +73,10 @@ const panelChanges = new Set([...lostContent, ...topicChanges, 'edit']);
 
 export class TopicPins {
   constructor({ host, topicId, workspaceId, openWikiPage, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview = openMessage,
-    openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, hold = paint => paint() }) {
+    openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed,
+    canUpdate = () => true, hold = paint => paint() }) {
     Object.assign(this, { host, topicId, workspaceId, openWikiPage, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview,
-      openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, hold });
+      openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, canUpdate, hold });
     this.doc = host.ownerDocument;
     this.rows = new Map();
     this.pending = new Set();
@@ -272,7 +280,7 @@ export class TopicPins {
         : pin.kind === 'page' && (pin.revision !== row.pin.revision ||
           pin.scope_kind !== row.pin.scope_kind || pin.scope_id !== row.pin.scope_id);
       if (pageChanged) row.fullTitle = null;
-      if (row.open && (pageChanged || pin.kind === 'picture' && pictureKey(pin) !== row.thumbKey)) {
+      if (row.open && (pageChanged || pin.kind === 'picture' && pictureKey(panelPicture(pin)) !== pictureKey(panelPicture(row.pin)))) {
         row.read++;
         row.refreshPanel = true;
         this.panelBody(row, this.node('p', 'muted', 'Opening…'));
@@ -488,7 +496,7 @@ export class TopicPins {
       if (row.footer) row.footer.textContent = footerText(pin.replies);
       row.title.textContent = pin.moved ? pin.destination ? 'Moved to ' + pin.destination.title + ' ›' : 'Moved' :
         (pin.kind === 'message' && pin.author_id ? (pin.author_id === this.bootstrap.actor ? 'You' : pin.author_name) + ': ' : '') + pin.title;
-      if (row.heading) row.heading.textContent = row.fullTitle || row.title.textContent;
+      if (row.heading) row.heading.textContent = row.fullTitle || (pin.kind === 'picture' && !pin.moved ? panelPicture(pin).title : row.title.textContent);
       row.unread.textContent = pin.unread > 0 ? pin.unread + ' new' : '';
       row.unread.hidden = !(pin.unread > 0);
       if (this.menuState?.row === row && (!show || !this.menuState.current())) this.closeMenu(row);
@@ -504,6 +512,7 @@ export class TopicPins {
       else row.button.setAttribute('aria-expanded', String(Boolean(row.open)));
       if (this.list.children[index] !== row.host) this.list.insertBefore(row.host, this.list.children[index] ?? null);
       if (row.thumb) this.paintThumbnail(row, show);
+      if (row.open && pin.kind === 'picture' && row.panel.contains(row.heading)) this.pictureActivity(row);
       if (row.panel && show && !pin.moved && !row.open) this.restore(row);
     }
   }
@@ -547,7 +556,7 @@ export class TopicPins {
     row.line.hidden = row.line.inert = false;
     row.open = null;
     row.refreshPanel = false;
-    row.cover = row.more = row.footer = null;
+    row.cover = row.more = row.footer = row.activity = null;
     row.items.clear();
     row.nodes.clear();
     row.seen.clear();
@@ -564,7 +573,7 @@ export class TopicPins {
 
   launch(row, opener) {
     if (!this.available(row)) return;
-    const { pin } = row;
+    const pin = row.pin.kind === 'picture' && row.panel.contains(opener) ? panelPicture(row.pin) : row.pin;
     if (pin.moved && !pin.destination) return;
     if (pin.kind === 'wiki_page') return this.wikiLink(row, route => this.openWikiPage(route, opener));
     if (pin.kind === 'page') return this.openPage(pin.id, opener);
@@ -608,14 +617,35 @@ export class TopicPins {
     this.menuState = null;
   }
 
+  updateContext() {
+    return { viewer: this.bootstrap.actor, nameOf: this.nameOf, topicId: this.topicId };
+  }
+
+  updateTarget(row) {
+    const { pin, items } = row;
+    if (pin.moved || !row.open || !this.canUpdate(pin.kind)) return null;
+    if (pin.kind === 'picture') return mayAskForUpdate(pin.update_message, this.bootstrap.actor) ? pin.update_message : null;
+    if (pin.kind !== 'message' && pin.kind !== 'cover') return null;
+    const item = items.get(pin.kind === 'cover' ? pin.root_id : pin.id);
+    if (!item || item.removal || item.withdrawal) return null;
+    if (pin.kind === 'message') return mayAskForUpdate(item, this.bootstrap.actor) ? item : null;
+    // A person can open a dossier whose cover is written by an agent.
+    const cover = coverOf(item);
+    return pin.agent_writer && pin.agent_writer !== this.bootstrap.actor && cover?.writer === pin.agent_writer ? cover : null;
+  }
+
   menu(row, anchor, at) {
     if (!this.available(row)) return;
-    const { pin } = row;
+    const panel = row.open && row.head.contains(anchor);
+    const pin = panel && row.pin.kind === 'picture' ? panelPicture(row.pin) : row.pin;
+    const target = panel && this.updateTarget(row);
     const copy = () => this.copyLink(pin.kind === 'page' ? pageLink({ kind: pin.scope_kind, id: pin.scope_id }, pin.id) :
       pin.kind === 'picture' ? placeLink({ kind: 'image', id: pin.attachment_id, message: pin.id }) :
         messageLink(pin.destination?.id ?? this.topicId, pin.id));
-    const title = row.title.textContent;
-    const current = () => this.available(row) && row.title.textContent === title &&
+    const title = (panel ? row.heading : row.title).textContent;
+    const current = () => this.available(row) && (panel ? row.heading : row.title).textContent === title &&
+      (!panel || row.open && row.panel.contains(anchor) && this.updateTarget(row)?.revision === target?.revision &&
+        (pin.kind !== 'picture' || panelPicture(row.pin).attachment_id === pin.attachment_id)) &&
       row.pin.revision === pin.revision && row.pin.destination?.id === pin.destination?.id &&
       row.pin.moved === pin.moved && row.pin.scope_id === pin.scope_id && row.pin.scope_kind === pin.scope_kind;
     const action = (label, glyph, run) => ({ label, glyph, act: () => this.run(() => current() && run()) });
@@ -632,6 +662,14 @@ export class TopicPins {
         items.push(action('Open in window', 'copy', () => this.launch(row, anchor)));
       }
       if (pin.kind !== 'page') items.push(action('Open in topic', 'openpage', () => this.visit(row, anchor)));
+      if (target) {
+        const update = pin.kind === 'cover' ? coverUpdateMenuItem(this.doc, target)
+          : updateMenuItem(this.doc, target, this.updateContext());
+        if (update) {
+          const { pending, busy } = update.state();
+          items.push({ ...update, awaiting: pending || busy, act: () => current() && update.act() });
+        }
+      }
       items.push(action('Copy link', 'link', copy));
     }
     items.push(action('Unpin', 'unpin', () => this.unpin(row)));
@@ -721,6 +759,7 @@ export class TopicPins {
       } while (next !== null && loaded < pageCount);
       row.pages = (cursor === null ? 0 : row.pages) + loaded;
       row.items = items;
+      if (this.menuState?.row === row && !this.menuState.current()) this.closeMenu(row);
       this.hold(() => this.paintPanel(row, next, still));
       this.doc.defaultView?.requestAnimationFrame(() => this.readShown());
     } catch (error) {
@@ -729,21 +768,33 @@ export class TopicPins {
     }
   }
 
+  pictureActivity(row) {
+    const status = row.pin.update_message && messageUpdateActivity(this.doc, row.pin.update_message, this.updateContext(), row.activity);
+    if (row.activity !== status) row.activity?.remove();
+    row.activity = status;
+    if (status && !row.panel.contains(status)) row.panel.insertBefore(status, row.head.nextSibling);
+  }
+
   paintPicture(row, current) {
-    const { pin } = row;
+    const pin = panelPicture(row.pin);
     const viewer = this.button('', () => this.launch(row, viewer));
     viewer.className = 'topic-pin-picture';
     viewer.setAttribute('aria-label', 'Open ' + pin.title + ' in window');
     viewer.toggleAttribute('data-loading', true);
     const loading = this.node('p', 'muted', 'Opening…');
-    this.hold(() => this.panelBody(row, loading, viewer));
+    this.hold(() => {
+      delete row.headIcon.imageWindowSource;
+      row.headIcon.replaceChildren(glyph('image', this.doc));
+      this.panelBody(row, loading, viewer);
+      this.pictureActivity(row);
+    });
     const unavailable = () => {
       if (current()) this.hold(() => {
         viewer.remove();
         loading.textContent = 'This picture is unavailable.';
       });
     };
-    const key = row.thumbKey;
+    const key = pictureKey(pin);
     if (!this.thumbnail || !key) return unavailable();
     const load = () => current() && this.thumbnail(pin);
     const options = { decorative: true, imageSource: pictureSource(pin) };
@@ -844,11 +895,16 @@ export class TopicPins {
         viewer: this.bootstrap.actor, topicId: this.topicId, rootId: root.id, nameOf: this.nameOf,
         namer: root.acts?.name?.by, dossierName: root.acts?.name?.text || row.fullTitle || pin.title,
         privateRoot: root.whisper === true,
-        readOnly: pin.kind !== 'cover', current,
+        readOnly: pin.kind !== 'cover', pinnedCover: pin.kind === 'cover', current,
       }, card.firstElementChild);
       if (sheet !== card.firstElementChild) card.replaceChildren(sheet);
       nodes.push(card);
     } else if (pin.kind === 'cover') nodes.push(this.node('p', 'muted', 'There is no cover card yet.'));
+    if (pin.kind === 'message') {
+      const item = this.updateTarget(row);
+      row.activity = item && messageUpdateActivity(this.doc, item, this.updateContext(), row.activity);
+      if (row.activity) nodes.push(row.activity);
+    }
     if (cursor !== null) {
       const more = row.more ??= this.button('Earlier replies', () => {});
       more.disabled = false;
