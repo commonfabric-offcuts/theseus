@@ -131,16 +131,18 @@
 #messages.only-new>.reply-stack>.stack-tools{display:flex}
 .only-new .stack-toggle{display:none}
 
-/* A focused dossier handle draws the whole outline. An explicitly selected
-   message draws its own outline once it takes the focus. */
-.reply-stack[data-head-open=false]:not(.only-new *):has(.stack-head-card.lit),
-#messages .reply-stack[data-open-dossier-focus]:not(.only-new *),
-#messages:not(:has(.lit)) .reply-stack:not(.only-new *):has(:is(.stack-toggle,.stack-head,.stack-rename-input,.stack-frame-head .stack-name):focus){
-  box-shadow:0 0 0 2px var(--stack-ring-gap),0 0 0 4px var(--stack-ring),var(--stack-lift);
-  --stack-tab-shadow:0 0 0 2px var(--stack-ring-gap),0 0 0 4px var(--stack-ring);
-  --stack-tab-fillet:radial-gradient(circle at 100% 0,transparent calc(var(--stack-r-tab) - 4.5px),
-    var(--stack-ring) calc(var(--stack-r-tab) - 4px),var(--stack-ring) calc(var(--stack-r-tab) - 2.5px),
-    var(--stack-ring-gap) calc(var(--stack-r-tab) - 2px),var(--stack-ring-gap) calc(var(--stack-r-tab) - .5px),var(--stack-folder) var(--stack-r-tab))}
+/* Selection survives a click, but only the keys draw the folder ring.
+   The rail and compact head can own it without a focused tab. After an
+   archive the explicit input source takes precedence over :focus-visible. */
+#messages:not([data-dossier-pointer],.only-new) .reply-stack[data-head-open=false]:has(.stack-head-card.lit:focus-visible),
+#messages:not([data-dossier-pointer],.only-new) .reply-stack[data-open-dossier-focus],
+#messages:not([data-dossier-pointer],.only-new,:has(.lit)) .reply-stack:has(
+  :is(.stack-toggle,.stack-head,.stack-rename-input,.stack-frame-head .stack-name):is(:focus-visible:not([data-dossier-focus=pointer]),[data-dossier-focus=keyboard]:focus)){
+  --stack-tab-shadow:0 0 0 1px var(--stack-ring-gap),0 0 0 2px var(--line);
+  box-shadow:var(--stack-tab-shadow),var(--stack-lift);
+  --stack-tab-fillet:radial-gradient(circle at 100% 0,transparent calc(var(--stack-r-tab) - 2.5px),
+    var(--line) calc(var(--stack-r-tab) - 2px),var(--line) calc(var(--stack-r-tab) - 1.5px),
+    var(--stack-ring-gap) calc(var(--stack-r-tab) - 1px),var(--stack-ring-gap) calc(var(--stack-r-tab) - .5px),var(--stack-folder) var(--stack-r-tab))}
 
 /* The head's card: no box of its own while it shows only its row; shown whole, it is the first sheet. */
 .reply-stack:not(.only-new *) .stack-head-card{position:static}
@@ -898,10 +900,10 @@
   .dossier-cover .md-table :is(th,td):first-child .md-cell{width:max-content;max-width:min(8rem,25vw)}
 }
 .cover-section{display:block;min-width:0;margin-top:.45rem}
-.cover-section-heading{display:flex;align-items:baseline;gap:.4em;list-style:none;min-width:0}
+.cover-section-heading{display:flex;align-items:baseline;gap:.4em;cursor:pointer;list-style:none;min-width:0}
 .cover-section-heading::-webkit-details-marker{display:none}
-.cover-help>.cover-section-heading::before{content:'›';flex:none;display:inline-block;transform:rotate(0deg);font-size:1.1em;line-height:1;color:var(--muted)}
-.cover-help[open]>.cover-section-heading::before{transform:rotate(90deg)}
+.cover-section-heading::before{content:'›';flex:none;display:inline-block;transform:rotate(0deg);font-size:1.1em;line-height:1;color:var(--muted)}
+.cover-section[open]>.cover-section-heading::before{transform:rotate(90deg)}
 .cover-section-heading>.md-heading{display:block;min-width:0;flex:1;margin:0}
 .cover-section-heading:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:.2rem}
 .cover-section-body{min-width:0}
@@ -1023,7 +1025,7 @@
 .cover-footer-meta .cover-refresh-status{min-width:0}
 .cover-footer-links:has(>.cover-help[open]){flex-basis:100%}
 .cover-help{margin:0}
-.cover-help>.cover-section-heading{cursor:pointer;align-items:center;width:fit-content;min-height:2rem;padding:0 .28rem;
+.cover-help>.cover-section-heading{align-items:center;width:fit-content;min-height:2rem;padding:0 .28rem;
   border-radius:.25rem;-webkit-tap-highlight-color:transparent}
 .cover-help>.cover-section-heading::before{order:1}
 @media(hover:hover) and (pointer:fine){
@@ -1158,14 +1160,22 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:center;
 }
 .cover-section-label{flex:none;font-weight:600}
+.cover-section-peek{min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cover-section-heading>.cover-section-written{order:1;flex:none;margin-inline-start:auto;color:var(--muted);
+  font-size:.75rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cover-structured-section[open]>.cover-section-heading>.cover-section-written{display:none}
+.cover-section-heading>.cover-choice-count{min-width:0;color:var(--accent);font-size:.75rem;overflow-wrap:anywhere}
 #reader-cover[open]:has(.cover-row-choice-actions:not([hidden])){
   max-block-size:75%;overflow-y:auto;overscroll-behavior-y:contain;scroll-padding-block:.5rem
 }
 .cover-structured-section>.cover-section-body{padding:0 .22rem .3rem}
 .cover-decided .cover-section-label{font-variant-caps:all-small-caps;letter-spacing:.06em}
 .cover-decision-count{flex:none;color:var(--muted);font-size:.75rem}
-.cover-decision-words,.cover-decision-credit{display:flex;align-items:baseline;min-width:0}
-.cover-decision-credit{gap:.35em}
+.cover-decided .cover-section-peek,.cover-decision-words,.cover-decision-credit{display:flex;align-items:baseline;min-width:0}
+.cover-decided .cover-section-peek,.cover-decision-credit{gap:.35em}
+.cover-decided .cover-section-peek{flex:1}
+.cover-decided .cover-section-peek time{margin-inline-start:auto}
+.cover-decided[open] .cover-section-peek{display:none}
 .cover-decision-row{display:grid;grid-template-columns:minmax(0,1fr) fit-content(45%);gap:.65em;padding:.12em 0}
 .cover-decision-clip{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cover-decision-question,.cover-decision-credit{color:var(--muted)}
@@ -1173,7 +1183,7 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
 .cover-decision-option::before{content:'✓ ';color:var(--accent)}
 .cover-decision-arrow{white-space:pre;flex:none}
 .cover-decision-credit{font:.75rem ui-monospace,SFMono-Regular,Consolas,monospace}
-.cover-decision-credit time{flex:none;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.cover-decision-credit time,.cover-decided .cover-section-peek time{flex:none;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
 @media(max-width:480px){
   .cover-decision-row{
     grid-template-columns:max-content minmax(0,1fr) fit-content(55%);
@@ -1537,10 +1547,10 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; min-width:0; inline-size:100%;
 }
 /* Reserve the Close target beside the last controls. Choice labels keep the full measuring width. */
-.ask-choice-lines > :is(.ask-choice-other, .cover-answers) {
+.ask-choice-lines > .ask-choice-other:nth-last-child(1 of .ask-choice-chip),
+.ask-choice-lines > .cover-answers {
   margin-inline-end:var(--ask-close-space);
 }
-.ask-choice-lines:has(> .ask-review-trigger) > .ask-choice-other{margin-inline-end:0}
 .ask-choice-lines > .ask-review-trigger{margin-inline-end:var(--ask-close-space)}
 .ask-choice-lines:has(> .ask-choice-chip[data-wrapped]:nth-last-child(1 of .ask-choice-chip)) {
   padding-block-end:var(--ask-close-space);
@@ -1907,7 +1917,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-reader-wait .cover-payload-acceptance{flex-wrap:wrap;gap:.35rem}
 /* Reserve the stale button’s edge without inserting a gap after Other. */
 .cover-reader-wait .ask-choice-lines{--ask-close-space:34px;padding-inline-end:var(--ask-close-space)}
-.cover-reader-wait .ask-choice-lines > .ask-choice-other{margin-inline-end:0}
+.cover-reader-wait .ask-choice-lines > :is(.ask-choice-other,.ask-review-trigger){margin-inline-end:0}
 .cover-reader-wait .ask-choice-lines:has(> .ask-choice-chip[data-wrapped]){padding-block-end:0}
 .cover-reader-wait .ask-choice-other{border-color:transparent;border-style:solid;text-decoration:underline}
 .cover-choice-destination{
@@ -1929,6 +1939,12 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-reader-wait :is(button.ask-choice-chip:has(.ask-choice-suffix:not(:empty)),.cover-accept,[data-answer=yes]):not(:disabled):hover{
   background:color-mix(in srgb,var(--cover-wait-tag) 89%,var(--cover-wait-tag-hover-mix,var(--cover-wait-tag-ink)))
 }
+.cover-reader-waits .cover-wait-snoozed{
+  border-inline-start-color:var(--line);background:var(--soft);color:var(--muted)
+}
+.cover-line.cover-wait-snoozed{color:var(--muted)}
+.cover-wait-snoozed>.topic-state>.glyph{margin-inline-end:.25rem;vertical-align:-.15em}
+.cover-wait-snoozed .ask-snooze-line{margin-block:0}
 .cover-reader-waits .cover-wait-receipt{
   border-inline-start-color:var(--accent);background:color-mix(in srgb,var(--accent) 4%,transparent);
   color:var(--muted);padding-block:.32rem
@@ -3494,7 +3510,6 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 }
 .topic-pin-head button:hover { background: var(--row-hover); color: var(--ink); }
 .topic-pin-fold .glyph { transform: rotate(180deg); }
-.message-menu-list[aria-label="Pin actions"] > .menu-heading { max-height: 28dvh; overflow: auto; overflow-wrap: anywhere; white-space: normal; }
 .topic-pin-picture:not([hidden]) { display: block; width: 100%; border: 0; padding: 0; background: transparent; }
 .topic-pin-picture[data-loading] { height: 0; min-height: 0; overflow: hidden; visibility: hidden; }
 .topic-pin-picture img.image-thumb:not([hidden]) {
@@ -3516,6 +3531,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 .topic-pin-page-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .3rem; padding: .35rem .55rem 0; font-size: .8rem; }
 .topic-pin-page-foot button { background: transparent; border: 0; padding: .2rem 0; color: var(--accent); font: inherit; font-weight: 600; }
 .topic-pin-panel > .message-card + .message-card { margin-top: .35rem; }
+/* Let long answer labels shrink before the timestamp leaves a narrow pin. */
+.topic-pin-panel .message-answered-in { grid-template-columns: minmax(0, 1fr); }
 .topic-pin-panel > .topic-pin-cover { padding: 0; }
 .topic-pin-cover > .dossier-cover { padding: .7rem .9rem .75rem; border-radius: inherit; }
 .topic-pin-panel .topic-pin-source { display: block; margin-top: .35rem; }
@@ -3565,7 +3582,6 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 
 /* Snooze uses the same Ask actions, menu surface and For you typography. */
 .ask-choice-chip.ask-snooze { display:inline-flex; align-items:center; gap:.3rem; white-space:nowrap; }
-.ask-choice-lines:has(.ask-snooze) > .ask-choice-other:not(.ask-snooze) { margin-inline-end:0; }
 .ask-snooze-line, .wh-wake { color:var(--muted); font-size:.8rem; line-height:1.4; }
 .ask-snooze-line { display:flex; gap:.4rem; align-items:center; margin-block:.4rem; overflow-wrap:anywhere; }
 .wh-wake:not(:empty)::before { content:' · '; }

@@ -491,10 +491,10 @@ main>#outcomes-home{margin-bottom:.4rem}
 #messages .reply-stack[data-head-open=false]:has(.stack-head-card.whisper),
 #messages .reply-stack:has(.stack-head-card.whisper) .stack-head-card>.stack-head{/*704-header*/outline:1px dashed var(--whisper-line);outline-offset:0;box-shadow:none;--stack-tab-shadow:none;--stack-tab-fillet:initial}
 #messages .reply-stack:has(.stack-head-card.whisper) .stack-head-card>.stack-head{--whisper-line:var(--ink)}
-#messages .reply-stack[data-head-open=false]:has(.stack-head-card.whisper.lit),
-#messages .reply-stack[data-head-open=false]:has(.stack-head-card.whisper.lit) .stack-head-card>.stack-head,
-#messages:not(:has(.lit)) .reply-stack:has(.stack-head-card.whisper):has(:is(.stack-toggle,.stack-rename-input):focus),
-#messages:not(:has(.lit)) .reply-stack:has(.stack-head-card.whisper):has(:is(.stack-toggle,.stack-rename-input):focus) .stack-head-card>.stack-head{/*704-header-selection*/outline:2px dashed var(--focus);outline-offset:0;box-shadow:none;--stack-tab-shadow:none;--stack-tab-fillet:initial}
+#messages:not([data-dossier-pointer]) .reply-stack[data-head-open=false]:has(.stack-head-card.whisper.lit:focus-visible),
+#messages:not([data-dossier-pointer]) .reply-stack[data-head-open=false]:has(.stack-head-card.whisper.lit:focus-visible) .stack-head-card>.stack-head,
+#messages:not([data-dossier-pointer]):not(:has(.lit)) .reply-stack:has(.stack-head-card.whisper):has(:is(.stack-toggle,.stack-rename-input):focus-visible:not([data-dossier-focus=pointer])),
+#messages:not([data-dossier-pointer]):not(:has(.lit)) .reply-stack:has(.stack-head-card.whisper):has(:is(.stack-toggle,.stack-rename-input):focus-visible:not([data-dossier-focus=pointer])) .stack-head-card>.stack-head{/*704-header-selection*/outline:2px dashed var(--focus);outline-offset:0;box-shadow:none;--stack-tab-shadow:none;--stack-tab-fillet:initial}
 /* A whispered source, its quoted writing and the who chip keep their normal
    focus visibility, width, colour and offset; only the stroke changes. */
 :is(#source-body.whispering,textarea.whispering,.who-chip.whispering):focus-visible{/*704-focus*/outline-style:dashed}
@@ -985,7 +985,14 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 .dossier-tag-chip[aria-pressed=true]::before{visibility:visible}
 .message-menu-list.dossier-tag-picker button[aria-pressed=mixed]{border-style:dashed}
 .dossier-tag-chip[aria-pressed=mixed]::before{content:'–';visibility:visible}
-.message-menu-list .menu-heading{padding:.36rem .85rem .48rem;border-bottom:1px solid var(--line);color:var(--muted);font-size:.78rem}
+/* Only the actions set the popup width. Keep the full heading available on hover. */
+.message-menu-list>.menu-heading{
+  /* Bottom padding reveals part of line three. Put the gap outside the clip. */
+  padding:.36rem .85rem 0;border-bottom:.48rem solid transparent;box-shadow:0 1px var(--line);margin-bottom:1px;
+  color:var(--muted);font-size:.78rem;
+  contain:inline-size;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+  overflow:hidden;overflow-wrap:anywhere;white-space:normal;
+}
 .message-menu-list[aria-label="Topic actions"]>.menu-heading{font-variant-caps:all-small-caps}
 .message-menu-list.dossier-tag-picker button.tag-match{border-color:#ded6d9}
 .dossier-tag-picker :is(input,button):focus-visible{outline:2px solid #e1cde4;outline-offset:2px}

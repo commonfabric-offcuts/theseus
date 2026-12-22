@@ -5,13 +5,13 @@ import { checkedView, readFailure } from './freshness.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { messageLink, pageLink, placeLink } from './links.mjs';
 import { menuDoor } from './menu-door.mjs';
+import { markDoneMenuItem } from './stack-menu-items.mjs';
 import { pinPanel, pinPagePreview, pinWikiPreview } from './pin-panel.mjs';
 import { pinTile } from './pin-tile.mjs';
 import { fileGlyph, fileKind, fileSize } from './file-tile.mjs';
 import { glyph } from './glyphs.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { paintByline } from './message-attribution.mjs';
-import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { parseRoute, routeHref, topicTarget, topicWikiTarget } from './topic-navigation.mjs';
 
@@ -69,14 +69,14 @@ const topicChanges = new Set(['acts', 'topic', 'dossier_move', 'whisper', 'sourc
 const summaryChanges = new Set([...topicChanges, 'delivery', 'mark', 'edit', 'removal', 'withdrawal',
   'memory', 'workspace', 'file_carriers', 'edit_session']);
 const lostContent = new Set(['whisper', 'removal', 'withdrawal', 'dossier_move']);
-const panelChanges = new Set([...lostContent, ...topicChanges, 'edit']);
+const panelChanges = new Set([...lostContent, ...topicChanges, 'edit', 'message_design', 'question', 'answered_in']);
 
 export class TopicPins {
-  constructor({ host, topicId, workspaceId, openWikiPage, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview = openMessage,
+  constructor({ host, topicId, workspaceId, openWikiPage, bootstrap, read, send, current, nameOf, paintCard, openTopic, openMessage, openPreview = openMessage,
     openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed,
-    canUpdate = () => true, hold = paint => paint() }) {
-    Object.assign(this, { host, topicId, workspaceId, openWikiPage, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage, openPreview,
-      openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, canUpdate, hold });
+    canUpdate = () => true, markDone, hold = paint => paint() }) {
+    Object.assign(this, { host, topicId, workspaceId, openWikiPage, bootstrap, read, send, current, nameOf, paintCard, openTopic, openMessage, openPreview,
+      openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, canUpdate, markDone, hold });
     this.doc = host.ownerDocument;
     this.rows = new Map();
     this.pending = new Set();
@@ -136,6 +136,7 @@ export class TopicPins {
     clearTimeout(this.timer);
     this.host.hidden = true;
     this.host.replaceChildren();
+    for (const row of this.rows.values()) this.replaceCards(row);
     this.rows.clear();
     this.workspacePages.clear();
     this.wikiPages.clear();
@@ -170,7 +171,7 @@ export class TopicPins {
       this.schedule(true);
       return;
     }
-    if (item && !summaryChanges.has(item.resource_kind)) return;
+    if (item && !summaryChanges.has(item.resource_kind) && !panelChanges.has(item.resource_kind)) return;
     if (item && topicChanges.has(item.resource_kind) && item.resource_id !== this.topicId) {
       // A second move names the previous and new topics, not the original one.
       if (item.resource_kind === 'dossier_move' && [...this.rows.values()].some(({ pin }) =>
@@ -191,7 +192,7 @@ export class TopicPins {
       if (!item || lostContent.has(item.resource_kind)) {
         row.read++;
         row.items.clear();
-        row.nodes.clear();
+        this.replaceCards(row);
         // Even if the summary read fails, Fold must remain available while
         // the tile is hidden. Remove all unverified content and actions.
         this.hold(() => {
@@ -438,6 +439,10 @@ export class TopicPins {
     row.fold = this.control('topic-pin-fold', 'Fold', 'chevdown', () => this.toggle(row));
     row.details = [row.headIcon, row.heading, launch, more];
     row.head.append(launch, more, row.fold);
+    if (pin.kind === 'dossier' || pin.kind === 'cover') {
+      menuDoor(panel, target => target.closest('a, button, input, textarea, select, [contenteditable]') ? null : more,
+        (button, at) => this.menu(row, button, at), { keyboard: false, touchHold: false });
+    }
     host.append(panel);
     return row;
   }
@@ -558,7 +563,7 @@ export class TopicPins {
     row.refreshPanel = false;
     row.cover = row.more = row.footer = row.activity = null;
     row.items.clear();
-    row.nodes.clear();
+    this.replaceCards(row);
     row.seen.clear();
     row.pages = 0;
     row.button.setAttribute('aria-expanded', 'false');
@@ -634,6 +639,15 @@ export class TopicPins {
     return pin.agent_writer && pin.agent_writer !== this.bootstrap.actor && cover?.writer === pin.agent_writer ? cover : null;
   }
 
+  doneTarget(row) {
+    const { pin, items } = row;
+    if (!this.markDone || !row.open || pin.moved || (pin.kind !== 'dossier' && pin.kind !== 'cover')) return null;
+    // A paged pin may contain replies without the opening message.
+    const item = items.get(pin.root_id) ?? items.values().next().value;
+    const position = item?.stack_position;
+    return position?.root_id === pin.root_id && !position.trashed && !(position.below && position.aside_done) ? item : null;
+  }
+
   menu(row, anchor, at) {
     if (!this.available(row)) return;
     const panel = row.open && row.head.contains(anchor);
@@ -670,6 +684,12 @@ export class TopicPins {
           items.push({ ...update, awaiting: pending || busy, act: () => current() && update.act() });
         }
       }
+      const done = panel && this.doneTarget(row);
+      if (done) items.push(markDoneMenuItem(() => this.run(() => {
+        if (!current() || row.pin.root_id !== pin.root_id) return;
+        const item = this.doneTarget(row);
+        if (item) return this.markDone(item, anchor, row.fullTitle || title);
+      })));
       items.push(action('Copy link', 'link', copy));
     }
     items.push(action('Unpin', 'unpin', () => this.unpin(row)));
@@ -682,7 +702,11 @@ export class TopicPins {
       this.run(async () => {
         const page = pin.kind === 'wiki_page' ? (await this.wikiPage(pin, live, 'foreground', 1))?.page
           : await this.currentPage(pin, live, 'foreground');
-        if (page && live()) menu.root.querySelector('.menu-heading').textContent = row.fullTitle = page.name ?? page.title;
+        if (page && live()) {
+          row.fullTitle = page.name ?? page.title;
+          const heading = menu.root.querySelector('.menu-heading');
+          heading.textContent = heading.title = row.fullTitle;
+        }
       });
     }
   }
@@ -702,6 +726,7 @@ export class TopicPins {
 
   // Keep the head attached if a reader tabs to a control during a slow read.
   panelBody(row, ...nodes) {
+    this.replaceCards(row);
     for (const child of [...row.panel.children]) if (child !== row.head) child.remove();
     if (!row.panel.contains(row.head)) row.panel.append(row.head);
     row.panel.append(...nodes);
@@ -882,6 +907,19 @@ export class TopicPins {
     return null;
   }
 
+  forEachCard(visit) {
+    for (const row of this.rows.values()) for (const [id, { card }] of row.nodes) {
+      const item = row.items.get(id);
+      if (item && !item.removal && !item.withdrawal) visit(card, item);
+    }
+  }
+
+  // Each copy owns its downloads and image observers independently of the feed.
+  replaceCards(row, next = new Map()) {
+    for (const [id, prior] of row.nodes) if (next.get(id) !== prior) prior.release?.();
+    row.nodes = next;
+  }
+
   paintPanel(row, cursor, current) {
     const pin = row.pin;
     const root = row.items.get(pin.root_id);
@@ -913,7 +951,8 @@ export class TopicPins {
     }
     for (const item of [...row.items.values()].sort((a, b) => a.seq - b.seq)) {
       if (pin.kind === 'cover') continue;
-      const signature = JSON.stringify([revisionOf(item), item.removal, item.withdrawal, item.preview, item.attachments]);
+      const signature = JSON.stringify([revisionOf(item), item.removal, item.withdrawal, item.preview,
+        item.attachments, item.design, item.acts?.name, item.question, item.answered_in, item.subjects, item.wiki_done, item.replied]);
       const old = row.nodes.get(item.id);
       if (old?.signature === signature) {
         nodes.push(old.card);
@@ -924,21 +963,29 @@ export class TopicPins {
       // Only seeing a message card counts as reading its revision.
       card.dataset.pinMessage = item.id;
       const byline = this.node('header', 'message-author');
-      paintByline(byline, item, this.nameOf);
       card.append(byline);
-      if (item.removal || item.withdrawal) card.append(this.node('p', 'muted', item.removal ? 'Retracted message' : 'Withdrawn message'));
-      else paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), displayRules: this.displayRules() }));
+      let release;
+      if (item.removal || item.withdrawal) {
+        paintByline(byline, item, this.nameOf);
+        card.append(this.node('p', 'muted', item.removal ? 'Retracted message' : 'Withdrawn message'));
+      } else {
+        release = this.paintCard(card, item, () => current() && row.nodes.get(item.id)?.card === card && row.panel.contains(card));
+      }
+      // A later card may throw. Keep completed copies reachable for panelBody's cleanup.
+      old?.release?.();
+      const entry = { card, signature, release };
+      row.nodes.set(item.id, entry);
       if (pin.kind === 'dossier' && (item.preview || item.attachments?.length)) {
         card.append(this.sourceLink(item.id, 'Open message in topic ›', current, this.openPreview));
       }
       nodes.push(card);
-      keptCards.set(item.id, { card, signature });
+      keptCards.set(item.id, entry);
     }
     if (pin.kind === 'message' && keptCards.has(pin.id)) {
       row.footer ??= this.sourceLink(pin.id, footerText(pin.replies), current, this.openMessage);
       nodes.push(row.footer);
     }
-    row.nodes = keptCards;
+    this.replaceCards(row, keptCards);
     const wanted = new Set(nodes);
     for (const child of [...row.panel.children]) if (!wanted.has(child)) child.remove();
     for (const [index, node] of nodes.entries()) {

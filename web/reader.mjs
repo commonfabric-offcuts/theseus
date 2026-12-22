@@ -1564,10 +1564,11 @@ export class Reader {
     words.classList.add('reader-cover-words');
     const criterion = cover.birth?.done_when;
     const criterionWords = criterion?.trim() ? inlineNodes(criterion, { doc: document }).map(node => node.textContent).join('') : null;
-    const waitingOn = [...new Set(cover.waiting.map(wait => wait.actor_id ?? cover.owner))]
+    const waiting = cover.waiting.filter(wait => !wait.snoozed?.length);
+    const waitingOn = [...new Set(waiting.map(wait => wait.actor_id ?? cover.owner))]
       .map(id => id === shown.viewer ? 'you' : shown.nameOf(id)).join(', ');
-    const waitSummary = cover.waiting.length
-      ? `${cover.waiting.length === 1 ? 'Something waits' : `${cover.waiting.length} things wait`} on ${waitingOn}`
+    const waitSummary = waiting.length
+      ? `${waiting.length === 1 ? 'Something waits' : `${waiting.length} things wait`} on ${waitingOn}`
       : null;
     if (!lead) words.textContent = coverSummary(cover, document, shown) ?? criterionWords ?? waitSummary ?? 'View cover';
     const label = document.createElement('span'); label.className = 'cover-label'; label.textContent = summary ? summary.label ?? '' : 'Cover';

@@ -519,3 +519,13 @@ test('a closed Snooze dialog awaiting removal leaves Undo available unless anoth
     } finally { menu.close(false); }
   }
 });
+
+test('a menu heading keeps the full title for hover even when the words are clamped', () => {
+  const heading = 'Bridge inspection '.padEnd(300, 'W');
+  const menu = openMessageMenu({ ...page(), heading, label: 'This page',
+    items: [{ label: 'Copy link', glyph: 'link', act() {} }] });
+  const caption = menu.root.querySelector('.menu-heading');
+  assert.equal(caption.textContent, heading);
+  assert.equal(caption.title, heading);
+  menu.close(true);
+});

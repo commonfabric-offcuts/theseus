@@ -61,9 +61,15 @@ export function assertPaint(state, kind = 'message') {
   const { EDGE_EPS, RING_WIDTH_EPS } = TOLERANCES;
   assert.ok(state?.visible, `${kind}: actually visible through viewport/ancestor clipping (EDGE_EPS=1): ${JSON.stringify(state)}`);
   assert.ok(state.clip.right - state.clip.left > EDGE_EPS && state.clip.bottom - state.clip.top > EDGE_EPS, `${kind}: more than EDGE_EPS=1 visible CSS px`);
-  const expected = kind === 'dossier' ? [4] : [2];
+  if (kind === 'pointer-dossier') {
+    assert.deepEqual(ringWidths(state), [], 'Pointer selection has no dossier ring');
+    return;
+  }
+  // Dossiers have a 1px gap and a 1px outer line. The gap alone cannot pass.
+  const expected = kind === 'dossier' ? [1, 2] : [2];
   if (kind === 'control') assert.equal(state.focusVisible, true, 'control actually owns native focus-visible');
-  assert.ok(ringWidths(state).some(width => expected.some(want => Math.abs(width - want) <= RING_WIDTH_EPS)),
+  const widths = ringWidths(state);
+  assert.ok(expected.every(want => widths.some(width => Math.abs(width - want) <= RING_WIDTH_EPS)),
     `${kind}: actual CSS ring within RING_WIDTH_EPS=0.25 of ${expected}px: ${JSON.stringify(state)}`);
 }
 export function assertStable(before, after) {
@@ -243,8 +249,8 @@ export async function visibleReturn784Checks({ check, page, until, control, shot
           if (name === 'head') await compact();
           const target = hovered === 'chevron' ? stack784(ids.head) + ' > .stack-toggle' : card784(ids[name]) + (name === 'head' ? ' > .stack-head .stack-who' : ' > .message-author');
           await aim(p, target, 'move');
-          await until(() => p.evaluate(hovered === 'chevron' ? `document.activeElement?.matches('.stack-toggle')` : `document.querySelector(${q(card784(ids[name]))}).classList.contains('lit')`), 'actual pointer outlines current target');
-          await paint(name === 'head' ? stack784(ids.head) : card784(ids[name]), name === 'head' ? 'dossier' : 'message', 'hover-' + hovered);
+          await until(() => p.evaluate(hovered === 'chevron' ? `document.activeElement?.matches('.stack-toggle')` : `document.querySelector(${q(card784(ids[name]))}).classList.contains('lit')`), 'actual pointer selects current target');
+          await paint(name === 'head' ? stack784(ids.head) : card784(ids[name]), name === 'head' ? 'pointer-dossier' : 'message', 'hover-' + hovered);
           await p.key('Enter'); await reply(name === 'head' ? 'reply' : name); await closeReader();
         }
         await aim(p, card784(ids.a) + ' > .message-preview', 'move');

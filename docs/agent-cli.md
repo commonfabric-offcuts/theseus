@@ -438,6 +438,17 @@ directly can omit it. The optional `--keeps` describes the Wiki's scope.
 Only a person can turn on **Ask before recording** in Wiki settings.
 While it is off, record sourced facts directly.
 
+Set a schedule on `wiki create` or `wiki update WIKI` with
+`--cadence daily|nightly|weekly|on_request|paused`. For example,
+`aim-next wiki update WIKI --cadence weekly --days 1,2,3,4,5 --at 07:00 --tz America/New_York --ready-by`
+targets weekday mornings. Use `--start` to start at that time instead.
+Timing flags replace the schedule. Omitted time, zone and aim default
+to 03:00, America/Los_Angeles and start. Weekdays use Monday 1 through
+Sunday 7. `wiki show WIKI` gives the next start and any ready target.
+Use `wiki update WIKI --resume` to restore a paused schedule. Update
+checks the topic revision automatically, or takes `--expected N`.
+With `--operation ID`, include `--expected N` for a repeatable update.
+
 `aim-next page new --wiki WIKI --name NAME --kind KIND [--operation ID]` creates
 a page that immediately appears in `aim-next wiki contents WIKI`. The original
 `aim-next page new TOPIC --name NAME --kind KIND` still creates a topic-only

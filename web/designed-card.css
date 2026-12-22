@@ -1,18 +1,18 @@
-/* The same designed card and its source toggle move into a message window. */
+/* The feed, message windows and expanded pins share the design and source toggle. */
 .designed-card, .designed-card-toggle { display: none; }
 #reader:not([data-card-reply]) #source-body[data-designed]
   > :is(.designed-card, .designed-card-toggle) { display: block; }
 #reader:not([data-card-reply]) #source-body[data-designed]:not([data-designed-plain])
   > :is([data-start], .reader-pictures) { display: none; }
 #source-body > .designed-card { white-space: normal; }
-:where(#messages, .message-window) .message-card[data-designed]:not([data-card-edit])
+:where(#messages, .message-window, .topic-pin-panel) .message-card[data-designed]:not([data-card-edit])
     > :is(.designed-card, .designed-card-toggle) { display: block; }
-:is(#messages, .message-window) .message-card[data-designed]:not([data-designed-plain])
+:is(#messages, .message-window, .topic-pin-panel) .message-card[data-designed]:not([data-designed-plain])
   > .card-images { display: none; }
-:is(#messages, .message-window) .message-card[data-designed]:is([data-folded=true], [data-earlier=true]):not(.only-new *)
+:is(#messages, .message-window, .topic-pin-panel) .message-card[data-designed]:is([data-folded=true], [data-earlier=true]):not(.only-new *)
   > :is(.designed-card, .designed-card-toggle) { display: none; }
 
-:is(#messages, .message-window) .message-card .designed-card [data-designed-words] {
+:is(#messages, .message-window, .topic-pin-panel) .message-card .designed-card [data-designed-words] {
   -webkit-user-select: text;
   user-select: text;
 }
@@ -37,7 +37,7 @@
 /* Chrome and other engines with beforematch can also reveal the plain source
    through their native Find. Take up zero room until the browser reveals it. */
 @supports (content-visibility: hidden) {
-  :is(#messages, .message-window) .message-card[data-designed]:not(
+  :is(#messages, .message-window, .topic-pin-panel) .message-card[data-designed]:not(
     [data-folded=true], [data-earlier=true], [data-card-edit],
     .reply-stack[data-head-open=false]:not(.only-new *) .stack-head-card
   ) > .message-preview[hidden=until-found] {
@@ -70,7 +70,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:is(#messages, .message-window, #source-body) .designed-card-toggle {
+:is(#messages, .message-window, .topic-pin-panel, #source-body) .designed-card-toggle {
   margin-block: .3rem;
   padding: 0;
   min-height: 2rem;
@@ -82,7 +82,7 @@
   text-underline-offset: 3px;
 }
 @media (any-pointer: coarse) {
-  :is(#messages, .message-window, #source-body) .designed-card-toggle { min-height: 44px; }
+  :is(#messages, .message-window, .topic-pin-panel, #source-body) .designed-card-toggle { min-height: 44px; }
 }
 
 @font-face {

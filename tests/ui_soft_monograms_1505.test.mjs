@@ -19,7 +19,7 @@ test('initials use words and graphemes, resolving collisions without adding coun
   assert.deepEqual(values.slice(4), ['É', '👩🏽‍🌾C', 'CTW', 'CTE', '長']);
 });
 
-function fixture(storage = null) {
+function fixture(tabStorage = null, storage = null) {
   const doc = miniDocument();
   doc.defaultView = { ResizeObserver: class { observe() {} disconnect() {} } };
   class Node extends Element {
@@ -39,7 +39,7 @@ function fixture(storage = null) {
     topics: Object.assign(doc.createElement('div'), { id: 'topics-' + item.id }) }]));
   outcomes.get('b').li.dataset.color = 'blue';
   const outline = Object.assign(Object.create(OutlineRail.prototype), {
-    doc, list, host, outcomes, storage, bootstrap: { instance_id: 'i', actor: 'tony' }, handles: { workspaceId: 'a', route: { kind: 'workspace', id: 'a' } }, opened: new Opened(), filter: null,
+    doc, list, host, outcomes, storage, tabStorage, bootstrap: { instance_id: 'i', actor: 'tony' }, handles: { workspaceId: 'a', route: { kind: 'workspace', id: 'a' } }, opened: new Opened(), filter: null,
     setFilter(filter) { this.filter = filter; this.paint(); },
     paint() { this.single.prepare(items); this.single.paint(items); },
     open() { return true; }, loadTopics() {}, refreshFolders() {},
@@ -513,4 +513,16 @@ test('1534 a filtered outcome drop keeps hidden slots and never sends provisiona
   outcomes.get('c').item = { provisional: true };
   await outline.reorderDrop(null, ['a', 'c'], ['c'], 'a', true);
   assert.equal(writes.length, 1);
+});
+
+test('1610 each available store keeps working when the other one refuses writes', () => {
+  const blocked = { getItem() { throw Error('blocked'); }, setItem() { throw Error('blocked'); } };
+  for (const unavailable of ['tab', 'device']) {
+    const values = new Map();
+    const available = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) };
+    const { strip } = unavailable === 'tab' ? fixture(blocked, available) : fixture(available, blocked);
+    strip.strip.children[1].onclick({ metaKey: true });
+    assert.deepEqual([...strip.open], ['a', 'b']);
+    assert.deepEqual(JSON.parse(values.get(strip.key)), ['a', 'b']);
+  }
 });

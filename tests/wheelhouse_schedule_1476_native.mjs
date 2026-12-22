@@ -158,7 +158,7 @@ try {
             assert.ok(await byline.locator('.wh-update').isVisible());
           } else {
             assert.equal(await byline.locator('.wh-update, .wh-heartbeat, .wh-cadence-label').count(), 0);
-            assert.equal(await byline.locator('.wh-depth').count(), Number(feed));
+            assert.equal(await byline.locator('.wh-depth').innerText(), 'Dive deeper ›');
           }
           await shot(state, view);
         } finally { await view.close(); }

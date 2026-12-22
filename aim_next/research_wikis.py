@@ -422,10 +422,9 @@ class ResearchWikis:
             row = db.execute(WIKI_DIGEST, dict(params, researcher=researcher_id, topic=wiki["topic_id"])).fetchone()
             if row is not None:
                 digest = dict(row)
-        schedule = json.loads(wiki["cadence_schedule"] or "{}")
         return {"keeper_id": keeper_id, "cadence": wiki_cadence.effective_cadence(wiki),
                 "approve_first": bool(wiki["approve_first"]), "last_run_ms": wiki["last_run_ms"],
-                "next_due_ms": schedule.get("next_due_ms"), "paused_ms": schedule.get("paused_ms"),
+                **wiki_cadence.projection(wiki),
                 "recorded_last_week": recorded, "research_agent_id": researcher_id,
                 "research_agent_name": researcher["name"] if researcher else None, "digest": digest,
                 "keeper_tell": self._wiki_keeper_tell_projection(db, wiki)}

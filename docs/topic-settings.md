@@ -306,9 +306,15 @@ readers see the current schedule as text. Read-only topics omit both the
 schedule and refresh controls. Questions and Moving are available even
 before the first write.
 
-In Feed, **Dive deeper ›** opens the full Wheelhouse in place. **Lighter ‹**
-returns to the summary. A topic starts light. Its full view shows its own
-open dossier count, activity, questions, Course, Log and active workers.
+In Feed and on the One-Dossier caught-up page, **Dive deeper ›** opens
+the full Wheelhouse in place. **Lighter ‹** returns to the summary. A topic
+starts light and shares its saved choice across both views. Its full view
+shows the open dossier count, activity, Course, Log and active workers.
+Both depths keep questions and their answer buttons in the card, even
+before the first summary. The question count on the caught-up page opens
+the dossier. If switching fails, the current card and saved choice stay
+in place and the same button offers **Retry**.
+
 The outcome’s Conversation starts with the full outcome Wheelhouse, including
 its topic grid. Folding it keeps the outcome summary and questions. Both
 depths use the same scope for updates, schedules and answers. This browser
@@ -321,9 +327,10 @@ that question. **More** reads the individual message to show the explanation,
 links, attachments and a link to its dossier. **Less** closes the details.
 A summary refresh uses the viewer’s named waiting messages and keeps open
 details for unchanged questions without reading their full text again.
-Moving lists dossiers with unread news first, each with a dot, then other
-Working dossiers. Each group keeps Dossiers order. Show all reveals any
-titles beyond the first six. In Feed, a live refresh of an expanded list
+Moving lists unread dossiers first. A gold folder and bold title mark each
+unread dossier. Other Working dossiers follow with muted folders. Each
+group keeps Dossiers order. Show all reveals titles beyond the first six.
+In Feed, a live refresh of an expanded list
 keeps up to 40 current titles open. If more remain, **+ N more** opens
 the complete list again. Only an explicit expansion loads continuation
 pages for Moving. The footer opens Dossiers and counts

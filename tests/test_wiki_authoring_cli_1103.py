@@ -459,3 +459,42 @@ class WikiAuthoringCLICase(AgentVerbCase):
         code, output, error = self.run_cli("wiki", "check", concept, "--wiki", wiki)
         self.assertEqual(code, 0, error)
         self.assertNotIn("Opening questions without a short answer", output)
+
+    def test_schedule_create_show_update_and_pause(self):
+        wiki = self.make_wiki("--keeper", "agent-b", "--cadence", "daily", "--at", "07:15",
+                              "--ready-by", "--tz", "Asia/Tokyo")
+        shown = self.read("wiki", "show", wiki)
+        record = shown["wiki"]
+        self.assertEqual(record["schedule"], {"at": "07:15", "timezone": "Asia/Tokyo", "aim": "ready"})
+        self.assertEqual(record["ready_by_ms"] - record["next_due_ms"], 3600000)
+        command = ("wiki", "update", wiki, "--cadence", "weekly", "--days", "5,1,5", "--start",
+                   "--at", "09:15", "--tz", "Europe/London", "--expected", str(shown["topic_revision"]),
+                   "--operation", "set-wiki-clock")
+        self.assertEqual(self.act(*command), self.act(*command))
+        shown = self.read("wiki", "show", wiki)["wiki"]
+        self.assertEqual(shown["schedule"], {"at": "09:15", "timezone": "Europe/London",
+                                             "aim": "start", "days": [1, 5]})
+        self.assertIsNone(shown["ready_by_ms"])
+        self.act("wiki", "update", wiki, "--cadence", "paused")
+        self.assertIsNone(self.read("wiki", "show", wiki)["wiki"]["next_due_ms"])
+        self.act("wiki", "update", wiki, "--resume")
+        self.assertEqual(self.read("wiki", "show", wiki)["wiki"]["schedule"], shown["schedule"])
+        code, text, error = self.run_cli("wiki", "show", wiki)
+        self.assertEqual(code, 0, error)
+        self.assertIn("09:15 Europe/London", text)
+        self.assertIn("Next", text)
+
+    def test_schedule_update_requires_manager_and_current_revision(self):
+        wiki = self.make_wiki("--keeper", "agent-b")
+        original = self.read("wiki", "show", wiki)
+        for actor, extra, refusal in (
+                ("agent-a", ("--expected", "0"), "REVISION_CONFLICT"),
+                ("agent-b", (), "FORBIDDEN"),
+                ("agent-a", ("--operation", "unstable"), "INVALID_ARGUMENT"),
+                ("agent-a", ("--at", "99:99"), "INVALID_ARGUMENT")):
+            with self.subTest(actor=actor, extra=extra):
+                code, text, error = self.run_cli("--json", "wiki", "update", wiki, "--cadence", "daily",
+                                                 *extra, actor=actor)
+                self.assertEqual(code, 2, (text, error))
+                self.assertEqual(json.loads(text)["error"]["code"], refusal)
+        self.assertEqual(self.read("wiki", "show", wiki), original)

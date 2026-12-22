@@ -248,6 +248,22 @@ def _value(kind, args):
     return {"into": into}
 
 
+def _manual_done(prior, through, operation_id):
+    """Keep a repeated mark's identity and a delegated archive's original attribution."""
+    existing = prior.get("done") or {}
+    if existing.get("manual") and prior["through"] == through:
+        # An acknowledgement can advance the revision of this same action.
+        done, undo_request = existing, prior.get("done_undo_request")
+    else:
+        done = {"manual": True, "operation_id": operation_id}
+        undo_request = ({"through": prior["through"], "request": prior["request"]}
+                        if "request" in prior else None)
+    value = {"through": through, "done": done}
+    if prior["through"] == through and "request" in prior:
+        value["request"] = prior["request"]
+    return value, undo_request
+
+
 def _shown(kind, row):
     """An act's row as a reader reads it, in the item's `acts` fields."""
     value = json.loads(row["value"])
@@ -260,7 +276,9 @@ def _shown(kind, row):
             shown["aside_keep"] = True
         if value.get("done"):
             shown["aside_done"] = value["done"]
-        if by:
+        # A reader can mark an agent archive Done. Its request then credits
+        # the archive Undo will restore, not the current Done.
+        if by and not value.get("done_undo_request"):
             shown["archived_by"] = by
         return shown
     if kind == "star":
@@ -1056,8 +1074,8 @@ def stack_positions(db, actor, items, *, context=None):
     return result
 
 
-# The complete directive is checked so an example, quoted command or
-# ambiguous title cannot be mistaken for a request.
+# Only a complete directive names a dossier explicitly. An example, quote
+# or ambiguous title cannot grant access outside the request's topic.
 _ARCHIVE_ID = r"m-[A-Za-z0-9_-]{1,198}"
 _ARCHIVE_LINK = r"/?\?topic=[A-Za-z0-9_-]{1,200}&message=" + _ARCHIVE_ID + r"(?:&land=dossier)?"
 _ARCHIVE_TARGET = rf"(?:{_ARCHIVE_ID}|\x60{_ARCHIVE_ID}\x60|{_ARCHIVE_LINK}|\[[^\[\]\r\n]{{1,200}}\]\({_ARCHIVE_LINK}\))"
@@ -1232,7 +1250,8 @@ class Stacks:
 
     def _command_stack_archive_for(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"message_id", "reader_id"} or set(args) != {"request_id"}:
+        if (set(target) != {"message_id", "reader_id"} or set(args) not in ({"request_id"}, {"request_id", "done"})
+                or ("done" in args and args["done"] is not True)):
             raise Refusal("INVALID_ARGUMENT", "Name one dossier, the requesting reader and their request")
         reader = _identifier(target["reader_id"], "reader_id")
         request = _identifier(args["request_id"], "request_id")
@@ -1241,7 +1260,7 @@ class Stacks:
         source = self._source(db, actor, {"kind": "message", "id": request}, for_quote=True)
         if envelope["expected"]["request_revision"] != source["revision"]:
             raise Refusal("REVISION_CONFLICT", "The archive request changed; read it again")
-        row = db.execute("SELECT m.author_id,m.writer_id,m.private_to,m.addressees,m.seq,m.sent_ms,a.kind FROM messages m "
+        row = db.execute("SELECT m.topic_id,m.author_id,m.writer_id,m.private_to,m.addressees,m.seq,m.sent_ms,a.kind FROM messages m "
                          "JOIN actors a ON a.id=m.author_id WHERE m.id=?", (request,)).fetchone()
         from .removal import value as removal_value
         addressed = row["private_to"] == actor if row["private_to"] is not None else actor in json.loads(row["addressees"])
@@ -1253,11 +1272,10 @@ class Stacks:
         root = _identifier(target["message_id"], "message_id")
         body, current_revision, edited_ms = current_words(db, request, plain=True)
         targets = _archive_request_targets(body, actor)
-        if not any(message_id == root for message_id, _ in targets):
-            raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The reader’s request must explicitly name this dossier")
         message, topic = self._acted_message(db, actor, {"message_id": root})
-        if (root, None) not in targets and (root, topic["id"]) not in targets:
-            raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The request’s link must point to this dossier in its topic")
+        named = (root, None) in targets or (root, topic["id"]) in targets
+        if not named and (topic["id"] != row["topic_id"] or message["seq"] >= row["seq"]):
+            raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The request must name this dossier or follow it in the same topic")
         self._acted_message(db, reader, {"message_id": root})
         if any(StackRoots(db, each).root(root) != root for each in (actor, reader)):
             raise Refusal("STACK_CHANGED", "This is no longer the first message of the requested dossier")
@@ -1265,9 +1283,11 @@ class Stacks:
             raise Refusal("ARCHIVE_UNAVAILABLE", "The requested dossier is in the reader’s Trash")
         if db.execute("SELECT 1 FROM message_acts WHERE message_id=? AND kind='aside' AND owner=? "
                       "AND json_extract(value,'$.request.id')=? LIMIT 1", (root, reader, request)).fetchone():
-            raise Refusal("ARCHIVE_REQUEST_USED", "This request already archived the named dossier")
+            raise Refusal("ARCHIVE_REQUEST_USED", "This request was already used for this dossier")
+        # Only an explicit name can carry its own edit boundary. A topic
+        # request always stops at the original send, including after edits.
         grant_revision, request_seq, request_act, grant_ms, legacy_edit = _archive_grant(
-            db, request, current_revision, edited_ms, row, actor, root, topic["id"])
+            db, request, current_revision if named else 1, edited_ms, row, actor, root, topic["id"])
         latest = db.execute("SELECT id,at_ms,revision FROM message_acts WHERE message_id=? AND kind='aside' AND owner=? "
                             "ORDER BY revision DESC LIMIT 1", (root, reader)).fetchone()
         # Without a recorded act boundary, a tie cannot prove the reader decided before the grant.
@@ -1284,7 +1304,10 @@ class Stacks:
         revision = (latest["revision"] if latest else 0) + 1
         proof = {"id": request, "revision": current_revision, "authorized_revision": grant_revision, "quote": body, "agent_id": actor}
         cleared_new = self._clear_archive_new(db, reader, message, through, receipt_actor=actor)
-        version = self._record_act(db, "aside", message, reader, actor, {"through": through, "request": proof}, revision, tell=False)
+        value = {"through": through, "request": proof}
+        if args.get("done"):
+            value["done"] = {"manual": True, "operation_id": envelope["operation_id"]}
+        version = self._record_act(db, "aside", message, reader, actor, value, revision, tell=False)
         self._change(db, "actor", reader, "acts", topic["id"], version)
         self._change(db, "actor", reader, "waiting", topic["id"], version)
         result = {"message_id": root, "topic_id": topic["id"], "reader_id": reader, "archived_by": actor,
@@ -1333,22 +1356,9 @@ class Stacks:
         done_undo_request = None
         if kind == "aside":
             prior = dict(prior)
-            undo_request = prior.pop("done_undo_request", None)
             if value.get("done"):
-                # An acknowledgement can advance the revision of this same
-                # action. Undo must distinguish it from a later Mark done.
-                existing_done = prior.get("done") or {}
-                if existing_done.get("manual") and prior["through"] == through:
-                    value["done"] = existing_done
-                    done_undo_request = undo_request
-                else:
-                    value["done"] = {"manual": True, "operation_id": envelope["operation_id"]}
-                    if "request" in prior:
-                        done_undo_request = {"through": prior["through"], "request": prior["request"]}
-                # A delegated archive names its original observed boundary.
-                # Keep that attribution visible only at the same boundary.
-                if prior["through"] == through and "request" in prior:
-                    value["request"] = prior["request"]
+                value, done_undo_request = _manual_done(prior, through, envelope["operation_id"])
+            undo_request = prior.pop("done_undo_request", None)
             order_after = prior.pop("order_after", None)
             hide_undo = prior.pop("hide_undo", None)
             current_place = "place_revision" in envelope["expected"]

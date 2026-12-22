@@ -39,19 +39,44 @@ function reveal(port, row, limit = Infinity) {
   else if (target.bottom > bottom) port.scrollTop += target.bottom - bottom;
 }
 
+const selectionKey = ({ instance_id, actor }) => 'aim-next.monograms.' + JSON.stringify([instance_id, actor]);
+
+function readSelection(storage, key) {
+  try {
+    const saved = JSON.parse(storage?.getItem(key) ?? 'null');
+    if (Array.isArray(saved)) return saved.filter(id => typeof id === 'string' && id);
+  } catch { /* Storage can be blocked or malformed. */ }
+  return [];
+}
+
+function writeSelection(storage, key, ids) {
+  try { storage?.setItem(key, JSON.stringify(ids)); }
+  catch { /* A blocked store must not prevent the other write. */ }
+}
+
+// Home has no strip. Capture its seed as soon as the first page is ready,
+// even if another tab changes the device preference before we open an outcome.
+export function startMonograms({ storage, tabStorage }, { bootstrap, workspaceId }, navigation) {
+  const key = selectionKey(bootstrap);
+  if (navigation === 'reload' || navigation === 'back_forward') {
+    return { key, restoreSelection: Boolean(workspaceId) };
+  }
+  // A fresh link may inherit a copy of the opener's sessionStorage.
+  const ids = workspaceId ? [workspaceId] : readSelection(storage, key);
+  writeSelection(tabStorage, key, ids);
+  if (workspaceId) writeSelection(storage, key, ids);
+  return { key, ids };
+}
+
 export class SoftMonograms {
-  constructor(outline, { restoreSelection = false } = {}) {
+  constructor(outline, start) {
     this.outline = outline;
     const { doc, host, list } = outline;
     this.rail = host.closest('.rail');
     this.tiles = new Map();
-    this.chosen = new Set();
-    const { instance_id, actor } = outline.bootstrap ?? {};
-    this.key = 'aim-next.monograms.' + JSON.stringify([instance_id, actor]);
-    try {
-      const saved = JSON.parse(outline.storage?.getItem(this.key) ?? 'null');
-      if (Array.isArray(saved)) this.chosen = new Set(saved.filter(id => typeof id === 'string'));
-    } catch { /* Device preferences are optional. */ }
+    this.key = selectionKey(outline.bootstrap ?? {});
+    const initial = start?.key === this.key ? start : null;
+    this.chosen = new Set(initial?.ids ?? readSelection(outline.tabStorage, this.key));
     this.scrolls = new Map();
     this.strip = doc.createElement('div');
     this.strip.className = 'ol-strip';
@@ -122,9 +147,9 @@ export class SoftMonograms {
       });
     });
     this.arrive();
-    // A reload keeps the exact choice, even if the reader is looking
-    // at a different tree from the topic in the main pane.
-    if (this.chosen.size && restoreSelection) this.destination = null;
+    // Reveal the current topic in a restored stack without adding an
+    // outcome the reader left out of this tab’s selection.
+    if (initial?.restoreSelection && this.chosen.size && !this.chosen.has(this.destination)) this.destination = null;
   }
   arrive() {
     const { here, host, list } = this.outline;
@@ -199,8 +224,9 @@ export class SoftMonograms {
     this.restoreTree = false;
   }
   save() {
-    try { this.outline.storage?.setItem(this.key, JSON.stringify([...this.chosen])); }
-    catch { /* Keep the choice in this page if device storage is blocked. */ }
+    const ids = [...this.chosen];
+    writeSelection(this.outline.tabStorage, this.key, ids);
+    writeSelection(this.outline.storage, this.key, ids);
   }
   prepare(items) {
     // The filtered list or a restored snapshot can omit an open outcome.
