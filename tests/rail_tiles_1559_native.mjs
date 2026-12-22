@@ -140,10 +140,14 @@ async function check({ origin, topic, session, shortTree }, width, look) {
       page.on('request', req => {
         if (req.url().endsWith('/api/view') && req.postDataJSON().name === 'my_operator_grants') reads++;
       });
+      let previousStop;
       for (let i = 0; i < 2; ++i) {
         await openAccount();
         await page.locator('#person-sign-out').waitFor();
+        // The old menu retains the previous grant until its toggle read finishes.
+        if (previousStop) await page.waitForFunction(el => !el.isConnected, previousStop);
         await stop.waitFor();
+        if (before && !i) previousStop = await stop.elementHandle();
         assert.equal(reads, i + 1);
         assert.equal(await page.locator('.person-account-label').innerText(), 'Signed in as Cynthia');
         if (!before) {
