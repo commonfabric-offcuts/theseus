@@ -911,3 +911,25 @@ test('ending an active draft after another surface answers cannot restart the em
     assert.equal(fy.frame.state.folded, false);
   } finally { fy.dispose(); }
 });
+
+test('1634 For you offers Snooze after Reply for a preview and never for an OK notice', async t => {
+  const { configureAskChoices } = await import('../web/ask-choice-controls.mjs');
+  t.after(() => configureAskChoices(null));
+  const preview = sampleItems()[1];
+  for (const human of [true, false]) {
+    configureAskChoices(() => ({ human }));
+    for (const kind of ['preview', 'page', 'release']) {
+      const { fy } = makeEnv([{ ...preview, wait: { ...preview.wait, payload_kind: kind } }]);
+      try {
+        await fy.load();
+        fy.frame.state.folded = false;
+        fy.paint();
+        const actions = fy.rows.get('r2').actions;
+        const snooze = actions.querySelector('.ask-snooze');
+        assert.equal(Boolean(snooze), human && kind !== 'release');
+        assert.equal(actions.querySelector('.cover-accept').text, kind === 'release' ? 'OK' : '👍 Accept');
+        if (snooze) assert.match(actions.text, /👍 AcceptReply…Snooze/);
+      } finally { fy.dispose(); }
+    }
+  }
+});

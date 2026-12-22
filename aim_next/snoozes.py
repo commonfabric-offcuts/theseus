@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Per-reader Ask timers. The Ask's actual wait remains authoritative."""
+"""Per-reader Ask and deliverable timers. The underlying wait remains authoritative."""
 
 import json
 from typing import NamedTuple
@@ -118,7 +118,7 @@ def set_timer(store, db, reader, envelope, *, remove=False):
     elif set(args) != {"until_ms"}:
         raise Refusal("INVALID_ARGUMENT", "Name a single snooze deadline")
     if store._actor_kind(db, reader) != "human":
-        raise Refusal("NOT_WAITING", "Only a person waiting on this Ask can snooze it")
+        raise Refusal("NOT_WAITING", "Only a person can snooze a waiting card")
     message = store._reacted_message(db, reader, envelope["target"])
     ask = message["id"]
     topic = store._topic(db, reader, message["topic_id"])
@@ -130,11 +130,11 @@ def set_timer(store, db, reader, envelope, *, remove=False):
         now, until = _now_ms(), args["until_ms"]
         if type(until) is not int or not now < until <= now + YEAR_MS:
             raise Refusal("INVALID_ARGUMENT", "Choose a future time within 365 days")
-        if message["private_to"] is not None or not store._ask_waits(db, topic, message, reader):
-            raise Refusal("NOT_WAITING", "This Ask is not waiting on you")
+        if not store._snooze_waits(db, topic, message, reader):
+            raise Refusal("NOT_WAITING", "This card is not waiting on you")
         timers = read(db, reader, now=now)
         if ask not in timers.active and len(timers.active) >= MAX_ACTIVE:
-            raise Refusal("TOO_MANY_SNOOZES", "Wake an Ask before snoozing another")
+            raise Refusal("TOO_MANY_SNOOZES", "Wake a card before snoozing another")
         clear(db, reader, ask)
         if ask not in timers.woken:
             owner_signal.cancel_ask(db, reader, ask, None)
@@ -169,7 +169,7 @@ def settle_due(store, db, now):
         topic = message and db.execute(
             "SELECT t.* FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=:topic AND " + READABLE,
             {"actor": reader, "topic": message["topic_id"]}).fetchone()
-        if not topic or message["private_to"] is not None or not store._ask_waits(db, topic, message, reader):
+        if not topic or not store._snooze_waits(db, topic, message, reader):
             db.execute("DELETE FROM metadata WHERE key=?", (key,))
             continue
         db.execute("UPDATE metadata SET value=? WHERE key=?", (_json(dict(timer, woke_ms=now)), key))
@@ -179,7 +179,7 @@ def settle_due(store, db, now):
     return bool(rows)
 
 
-def section(db, reader, active, workspace, excluded_workspace, routes):
+def section(store, db, reader, active, workspace, excluded_workspace, routes):
     from .blocking import first_line
     from .dossier_feed import VisibleWaitDossiers
     from .message_edit import withheld, words
@@ -189,19 +189,28 @@ def section(db, reader, active, workspace, excluded_workspace, routes):
     items, count = [], 0
     if active:
         visibility = VisibleWaitDossiers(db, reader)
+        payloads = store._payload_waits(db, reader, active)
         rows = db.execute(
-            "SELECT m.id,m.topic_id,t.workspace_id,m.author_id,substr(CAST(t.title AS BLOB),1,1025),"
+            "SELECT m.id,m.topic_id,t.workspace_id,m.author_id,m.intent,substr(CAST(t.title AS BLOB),1,1025),"
             + words("m", chars=512, plain=True) + " FROM json_each(:active) s "
             "CROSS JOIN messages m ON m.id=s.key CROSS JOIN topics t ON t.id=m.topic_id "
             "CROSS JOIN workspaces w ON w.id=t.workspace_id WHERE t.archived=0 AND t.replaced_by IS NULL "
             "AND (:workspace IS NULL OR t.workspace_id=:workspace) AND t.workspace_id IS NOT :excluded AND "
             + READABLE + " AND " + VISIBLE + " AND " + ACTIVE + " ORDER BY s.value,m.seq",
             {"active": _json(active), "actor": reader, "workspace": workspace, "excluded": excluded_workspace})
-        for ask, topic, outcome, author, title, body in rows:
+        for ask, topic, outcome, author, intent, title, body in rows:
+            payload = payloads.get(ask)
+            if not payload and intent != "ask":
+                continue
             if withheld(ask) or not routes.shows(outcome, ask) or not visibility.includes(topic, ask):
                 continue
             count += 1
             if len(items) < 50:
-                items.append(dict(message_id=ask, topic_id=topic, workspace_id=outcome, asked_by=author,
-                                  topic_title=_prefix(title)[0], line=first_line(body), until_ms=active[ask]))
+                item = dict(message_id=ask, topic_id=topic, workspace_id=outcome, asked_by=author,
+                            topic_title=_prefix(title)[0], until_ms=active[ask])
+                if payload:
+                    item.update(kind="preview", line=payload["text"])
+                else:
+                    item["line"] = first_line(body)
+                items.append(item)
     return {"count": count, "items": items}

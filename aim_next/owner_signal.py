@@ -307,8 +307,8 @@ def _visible_notices(db, ids, is_actionable, cutoff, recipient=RECIPIENT):
     if not enabled_recipient(db, recipient):
         return []
     rows = db.execute(
-        "SELECT m.id,m.topic_id,m.seq,m.intent,m.addressees,m.author_id,m.go_ahead,"
-        "a.name AS author_name,t.kind AS topic_kind,t.workspace_id,n.value AS notice,"
+        "SELECT m.id,m.topic_id,m.seq,m.intent,m.addressees,m.author_id,m.go_ahead,m.private_to,"
+        "a.name AS author_name,t.kind AS topic_kind,t.workspace_id,n.value AS notice,i.value LIKE 'wake:%' AS snooze_wake,"
         + words("m", chars=SIGNAL_LIMIT, plain=True) + " AS current_body "
         "FROM json_each(:ids) i JOIN metadata n ON n.key=:notice||i.value "
         "JOIN messages m ON m.id=json_extract(n.value,'$.message_id') JOIN actors a ON a.id=m.author_id "

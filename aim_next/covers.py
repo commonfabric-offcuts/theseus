@@ -304,7 +304,7 @@ class Covers(VisualParts, CoverRuns):
                      and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
                      and (not wait.get("ask_id") or roots.root(wait["ask_id"]) == root)]
             payload = value["payload"] if actor == owner else None
-            if payload and (payload.get("kind") == "release" or root in settled):
+            if payload and (payload.get("kind") == "release" or root in settled or payload["message_id"] in snoozed):
                 waits = [wait for wait in waits if not payload_wait(wait, payload, root, owner)]
             if waits:
                 counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
@@ -323,6 +323,40 @@ class Covers(VisualParts, CoverRuns):
             if pending_preview(payload):
                 previews.setdefault(row["topic_id"], {})[row["message_id"]] = payload
         return payload_releases(db, actor, deliveries, roots).keys() | preview_answers(db, actor, previews).keys()
+
+    def _snooze_waits(self, db, topic, message, reader):
+        return (message["private_to"] is None
+                and (self._ask_waits(db, topic, message, reader)
+                     or message["id"] in self._payload_waits(db, reader, [message["id"]])))
+
+    def _payload_waits(self, db, reader, messages):
+        """Current deliverables for one timer command or a bounded page of reader timers."""
+        # Probe the payload index once per timer, then seek the latest act on
+        # the current root. A single delivery may have many old cover revisions.
+        sources = [mid for (mid,) in db.execute(
+            "SELECT s.value FROM json_each(?) s WHERE EXISTS ("
+            "SELECT 1 FROM message_acts a INDEXED BY cover_payloads "
+            "WHERE a.kind='cover' AND json_extract(a.value,'$.payload.message_id')=s.value) "
+            "AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=s.value)",
+            (json.dumps(list(messages)),))]
+        if not sources:
+            return {}
+        roots = StackRoots(db, reader)
+        roots.prefetch(sources)
+        requested = {mid: roots.root(mid) for mid in sources}
+        rows = db.execute(
+            "SELECT a.message_id,a.topic_id,a.value,w.owner_id,s.key AS source_id "
+            "FROM json_each(?) s CROSS JOIN messages m ON m.id=s.value "
+            "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT +
+            " CROSS JOIN topics t ON t.id=a.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id "
+            "WHERE w.owner_id=? AND t.archived=0 AND t.replaced_by IS NULL AND m.private_to IS NULL AND " + ACTIVE +
+            " AND json_extract(a.value,'$.payload.message_id')=s.key "
+            "AND json_extract(a.value,'$.payload.kind') IS NOT 'release' "
+            "AND json_extract(a.value,'$.payload.done') IS NULL", (json.dumps(requested), reader))
+        current = [(row, stored_value(row["value"])) for row in rows
+                   if self._waiting_source(db, reader, row["source_id"]) is not None]
+        settled = self._settled_wait_payloads(db, reader, current, roots)
+        return {row["source_id"]: value["payload"] for row, value in current if row["message_id"] not in settled}
 
     def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None):
         # An unaccepted payload is actionable even on a cover with no explicit waiting row.
@@ -555,7 +589,8 @@ class Covers(VisualParts, CoverRuns):
             sources = authors.setdefault(author, {})
             if source_id not in sources or ask_id:
                 sources[source_id] = (source, wait, None)
-        if payload and payload.get("kind") != "release" and not settled and not payload.get("done") and row["private_to"] is None:
+        if (payload and payload.get("kind") != "release" and not settled and not payload.get("done")
+                and row["private_to"] is None and payload["message_id"] not in snoozed):
             source = self._waiting_source(db, actor, payload["message_id"])
             if (source is not None and source["private_to"] is None
                     and db.execute("SELECT 1 FROM message_withdrawals WHERE message_id=?",
@@ -767,6 +802,12 @@ class Covers(VisualParts, CoverRuns):
                 and chart_ask_matches_item(db, workspace, ask["id"], ref["number"], release_by_workspace))
 
     def _record_cover(self, db, actor, message, before, value, revision, note=None, *, tell=True, section_patch=None, credit=None):
+        # All cover writes, including a thumb settlement, pass through here.
+        # A text-only edit of the same delivery keeps the reader's timer.
+        old, new = before.get("payload"), value.get("payload")
+        if (item_shipment_payload(old) and not old.get("done")
+                and (not item_shipment_payload(new) or new.get("done") or new["message_id"] != old["message_id"])):
+            snoozes.clear(db, self._cover_owner(db, message["topic_id"]), old["message_id"])
         entry = {"changed_fields": changed_cover_fields(before, value)}
         if credit:
             entry["credit"] = credit

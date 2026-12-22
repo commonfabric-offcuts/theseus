@@ -969,7 +969,8 @@ export function coverSheet(doc, cover, context, previous = null) {
       }
     } else if (canAccept) {
       row.dataset.coverWaitSource = payload.message_id;
-      const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');
+      const button = element(doc, 'button', 'cover-answer cover-accept', '👍 Accept');
+      button.setAttribute('aria-label', 'Accept');
       const status = element(doc, 'span', 'cover-answer-status');
       status.setAttribute('role', 'status');
       button.type = 'button';
@@ -984,7 +985,10 @@ export function coverSheet(doc, cover, context, previous = null) {
         finally { button.disabled = false; }
       };
       button.onkeydown = event => event.stopPropagation();
-      acceptance.append(button, replyToWait(doc, payload.message_id, ctx, 'Reply instead'), status);
+      acceptance.append(button, replyToWait(doc, payload.message_id, ctx, 'Reply…'));
+      const timerOwner = snoozeOwner(ctx.choices);
+      if (timerOwner) acceptance.append(snoozeChip(doc, payload.message_id, timerOwner, () => row.isConnected, ctx.rootId));
+      acceptance.append(status);
     } else if (!releasePayload && !shipment) {
       const name = ctx.ownerName ?? (cover.owner ? ctx.nameOf(cover.owner) : 'the owner');
       acceptance.textContent = 'Waiting for ' + name;

@@ -1117,6 +1117,10 @@ class Runner:
     def _owner_signal_actionable(self, db, topic, message, recipient=owner_signal.RECIPIENT):
         if self._closed(db, topic["workspace_id"]) is not None:
             return False
+        # A read deliverable can still need acceptance. Only a timer wake
+        # follows that wait. Ordinary mentions still require pending delivery.
+        if message["snooze_wake"]:
+            return self._snooze_waits(db, topic, message, recipient)
         if message["intent"] == "ask":
             return self._ask_waits(db, topic, message, recipient)
         return db.execute(
