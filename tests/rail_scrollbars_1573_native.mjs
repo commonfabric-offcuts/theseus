@@ -68,6 +68,9 @@ async function check({ origin, instance_id, actor }, width, mode, look, mobile =
       // walk-0 opens trail-19. Add trail-0, then verify the same stack on reload.
       await rail.locator('.ol-tile[data-workspace-id="trail-0"]').click({ modifiers: ['Meta'] });
       assert.deepEqual(await selected(), ['trail-0', 'trail-19']);
+      // The tile changes before its topic read finishes. Let that read
+      // settle so reloading does not interrupt an in-flight request.
+      await page.locator('html:not([data-rails-reading]) #outline > .ol-list[data-stacked]').waitFor();
       await page.reload();
       await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
       if (phone && !await page.locator('#rail.open').count()) await page.locator('#rail-open').tap();
