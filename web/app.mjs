@@ -15971,20 +15971,24 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
 }
 
 function waitingAskMenu(topicId, id, wait) {
+  const ownerForWait = () => wait?.actor_id === bootstrap.actor && wait.ask_id === id && snoozeOwner();
   const available = () => {
+    if (topic?.id !== topicId || topic.archived || topic.replaced_by || outcomeReached || topicUnavailable) return false;
+    if (topic.kind !== 'topic' && !(topic.kind === 'conversation' && ownerForWait())) return false;
     // A paged-out reply is still identified by its current-topic cover.
     const item = views?.messages.get(id);
     return !item || (item.topic_id === topicId && !item.removal && !item.withdrawal && !item.withheld && !item.acts?.trashed);
   };
-  if (bootstrap.actor_kind !== 'human' || topic?.kind !== 'topic' || topic.id !== topicId || !available()) return null;
+  if (bootstrap.actor_kind !== 'human' || !available()) return null;
   // The cover may paint before Pins starts. Look up the current state on each
   // press, including for an Ask whose message is also the dossier root.
   return anchor => {
-    const current = () => anchor.isConnected && topic?.id === topicId && available();
+    const current = () => anchor.isConnected && available();
     if (!current()) return;
-    const choice = topicPins?.topicId === topicId && topicPins.directItems({ kind: 'message', id })[0];
+    const choice = topic.kind === 'topic' && topicPins?.topicId === topicId &&
+      topicPins.directItems({ kind: 'message', id })[0];
     const items = [];
-    const owner = wait?.actor_id === bootstrap.actor && snoozeOwner();
+    const owner = ownerForWait();
     if (owner) {
       const timer = wait.snoozed?.find(entry => entry.actor_id === bootstrap.actor);
       items.push({ label: timer ? 'Wake now' : 'Snooze…', glyph: 'clock',

@@ -10060,3 +10060,38 @@ test('1609 cover Snooze precedes Pin and Wake now targets only the viewer’s cu
   active[0].act();
   assert.deepEqual(writes, [['start', 'ask', owner], ['wake', 'ask', owner, 1234]]);
 });
+
+test('1609 Conversation cover menus offer only the recipient timer and drop stale actions', () => {
+  const menus = [], writes = [];
+  const f = fixture(undefined, { openMessageMenu: menu => menus.push(menu), snoozeOwner: () => ({}),
+    openSnooze: (anchor, id) => writes.push(['start', id]),
+    wakeAsk: (doc, actor, id, until) => writes.push(['wake', id, until]),
+    pinHost: { topicId: 't1', directItems: () => assert.fail('Conversations cannot pin') } });
+  f.topic.kind = 'conversation';
+  f.runObservation('topicPins = pinHost');
+  const menuFor = f.runObservation('waitingAskMenu'), anchor = { isConnected: true };
+  const wait = { ask_id: 'ask', actor_id: 'fixture-person' };
+  const sleeping = { ...wait, snoozed: [{ actor_id: wait.actor_id, until_ms: 9000 }] };
+  assert.equal(menuFor('t1', 'ask', { ...wait, actor_id: 'other' }), null);
+  assert.equal(menuFor('t1', 'ask'), null);
+  const open = menuFor('t1', 'ask', wait);
+  assert.equal(typeof open, 'function');
+  open(anchor);
+  menuFor('t1', 'ask', sleeping)(anchor);
+  assert.deepEqual(menus.map(menu => Array.from(menu.items, row => row.label)), [['Snooze…'], ['Wake now']]);
+  const pressBoth = () => menus.forEach(menu => menu.items[0].act());
+  pressBoth();
+  for (const key of ['archived', 'replaced_by']) {
+    f.topic[key] = true;
+    assert.equal(menuFor('t1', 'ask', wait), null);
+    open(anchor);
+    pressBoth();
+    delete f.topic[key];
+  }
+  f.runObservation('outcomeReached = true');
+  pressBoth();
+  f.runObservation('outcomeReached = false; topicUnavailable = true');
+  pressBoth();
+  assert.equal(menus.length, 2);
+  assert.deepEqual(writes, [['start', 'ask'], ['wake', 'ask', 9000]]);
+});
