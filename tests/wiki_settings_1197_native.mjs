@@ -175,6 +175,33 @@ try {
   assert.equal(await cadence.inputValue(), 'daily');
   await settings.screenshot({ path: join(output, 'daily-after-cadence-undo.png') });
   console.log(engine + ': Undo from When I ask restored the custom Daily schedule and both deadlines.');
+  await saveCadence(learns, 'Paused', 'paused');
+  const paused = await wiki(learns);
+  assert.ok(paused.paused_ms);
+  assert.deepEqual(paused.schedule, schedule);
+  await cadence.selectOption({ label: 'When I ask' });
+  await save();
+  assert.equal((await wiki(learns)).schedule, null);
+  await undoSettings();
+  const restored = await wiki(learns);
+  assert.equal(restored.cadence, 'paused');
+  assert.deepEqual(restored.schedule, schedule);
+  assert.equal(restored.paused_ms, paused.paused_ms);
+  assert.equal(restored.next_due_ms, null);
+  assert.equal(restored.ready_by_ms, null);
+  const startAgain = page.getByRole('button', { name: 'Start again', exact: true });
+  await startAgain.waitFor();
+  await page.screenshot({ path: join(output, 'paused-after-undo.png') });
+  await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+      response.request().postDataJSON().args.resume_cadence === true),
+    startAgain.click(),
+  ]);
+  await checkPlan(original.keeps);
+  await openSettings();
+  assert.equal(await cadence.inputValue(), 'daily');
+  await settings.screenshot({ path: join(output, 'daily-after-resume.png') });
+  console.log(engine + ': Undo restored the paused plan and pause date. Start again restored Daily and both deadlines.');
   assert.deepEqual(pageErrors, []);
   console.log(engine + ': Records cadence display, quiet Save, all schedule changes, and Learns Unscheduled passed.');
 } finally {

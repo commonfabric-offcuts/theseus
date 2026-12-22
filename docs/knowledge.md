@@ -827,6 +827,13 @@ to `wiki.update` with the current topic revision. A Wiki paused before
 the runner supported cadence has a null pause date. Resuming one of
 those Wikis defaults to nightly for Records and weekly for Learns.
 
+When a settings change leaves Paused, its receipt records the prior pause
+date, resume cadence and saved plan in `previous_pause`. To undo that change,
+send `cadence: "paused"` and `restore_pause_from` with the original operation
+ID to `wiki.update`. Core accepts only the same editor's committed change to
+this Wiki at the current topic revision. It restores the paused plan without
+queuing a run. Start again plans the next future run from that saved cadence.
+
 `knowledge_wiki_setup` takes a readable `topic_id` in an outcome the reader
 can access. It returns `instance_id`, `topic_id`, `can_create`,
 `research_agent`, `keepers` and `researchers`. `can_create` follows the topic manage check

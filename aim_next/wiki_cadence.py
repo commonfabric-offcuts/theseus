@@ -188,12 +188,20 @@ def anchor_weekly(db, wiki, told):
         _reschedule(db, wiki["id"], prior, dict(prior, **_slot(told, "weekly")))
 
 
-def configure(store, db, wiki, now, *, previous=None, resume=False, preserve_slot=False, schedule=None):
+def paused_plan(state):
+    # Undo restores the pause, never a queued run or old completion samples.
+    return {key: state[key] for key in PLAN_FIELDS - {"next_due_ms", "ready_by_ms"} if key in state}
+
+
+def configure(store, db, wiki, now, *, previous=None, resume=False, preserve_slot=False, schedule=None,
+              restore_pause=None):
     wiki_id = wiki["id"]
     prior = read_state(db, wiki_id)
     cadence = effective_cadence(wiki)
     state = {key: value for key, value in prior.items() if key not in PLAN_FIELDS}
-    if cadence == "paused":
+    if restore_pause is not None:
+        state.update(restore_pause)
+    elif cadence == "paused":
         state = dict(prior)
         state.pop("next_due_ms", None)
         state.pop("ready_by_ms", None)

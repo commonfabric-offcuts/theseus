@@ -320,8 +320,12 @@ export class WikiHeaderActions {
       if (args.cadence !== wiki.cadence && wiki.cadence !== 'paused' && wiki.schedule_explicit) {
         previous.schedule = wiki.schedule;
       }
-      this.change(this.wikiUpdate(args, revision), 'Wiki settings saved.',
-        receipt => this.wikiUpdate(previous, receipt.topic_revision));
+      this.change(this.wikiUpdate(args, revision), 'Wiki settings saved.', (receipt, operation_id) => {
+        // A paused Wiki also needs its original resume cadence and weekday.
+        const undo = wiki.cadence === 'paused' && args.cadence !== 'paused'
+          ? { ...previous, restore_pause_from: operation_id } : previous;
+        return this.wikiUpdate(undo, receipt.topic_revision);
+      });
     });
     const submit = form.querySelector('[type=submit]');
     submit.disabled = true;
