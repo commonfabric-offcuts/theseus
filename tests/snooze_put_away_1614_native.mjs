@@ -31,12 +31,19 @@ const center = page.locator('#messages .reply-stack[data-center-dossier]:visible
 const centered = id => center.and(page.locator('[data-dossier="' + id + '"]'));
 const rail = id => page.locator('button[data-open-dossier="' + id + '"]:visible').first();
 const notices = page.locator('.kept-dossier-toast:visible');
-const waitForGold = (id, gold) => rail(id).locator('[data-signal="waiting"]').waitFor({ state: gold ? 'visible' : 'detached' });
+const waitForGold = (id, gold) => rail(id).locator('..').locator('[data-signal="waiting"]').waitFor({ state: gold ? 'visible' : 'detached' });
 const shot = async label => {
   await page.screenshot({ path: join(out, label + '.png') });
   report.steps.push({ label, root: await center.evaluateAll(nodes => nodes.map(n => n.dataset.dossier)),
     notices: await notices.allTextContents() });
   console.log(label);
+};
+const changeTopic = async id => {
+  const link = page.locator('#outline a.nav-item[data-topic-id="' + id + '"]');
+  if (!await link.isVisible()) await page.locator('#outline .ol-disclosure[aria-controls="ol-topics-w1"]').click();
+  await link.click();
+  await page.waitForURL(url => url.searchParams.get('topic') === id);
+  await page.locator('body[data-ready=true]').waitFor();
 };
 const open = async id => {
   if (!await centered(id).count()) await rail(id).click();
@@ -71,10 +78,12 @@ const snooze = async (id, { stay = false, last = false } = {}) => {
   assert.ok((await run('view')).snoozed.items.some(item => item.message_id === id));
 };
 const undo = async (id, expected = id) => {
-  const response = page.waitForResponse(res => res.url().endsWith('/api/command') &&
-    res.request().postDataJSON().kind === 'ask.unsnooze');
-  await notices.getByRole('button', { name: 'Undo', exact: true }).click();
-  assert.equal((await (await response).json()).status, 'committed');
+  const [response] = await Promise.all([
+    page.waitForResponse(res => res.url().endsWith('/api/command') && res.request().postDataJSON().kind === 'ask.unsnooze'),
+    notices.getByRole('button', { name: 'Undo', exact: true }).click(),
+  ]);
+  const receipt = await response.json();
+  assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
   await notices.waitFor({ state: 'hidden' });
   if (expected) {
     await centered(expected).waitFor();
@@ -102,23 +111,22 @@ try {
     await undo(ids.options, other);
     await shot('another-dossier');
     await snooze(ids.options);
-    await page.locator('#outline a.nav-item[data-topic-id=t2]').click();
-    await page.waitForURL(/topic=t2/);
-    await page.locator('body[data-ready=true]').waitFor();
+    await changeTopic('t2');
     await undo(ids.options, null);
     assert.ok(page.url().includes('topic=t2'));
     await shot('another-topic');
-    await page.locator('#outline a.nav-item[data-topic-id=t1]').click();
-    await page.waitForURL(/topic=t1/);
+    await changeTopic('t1');
     await waitForGold(ids.options, true);
     assert.equal(await run('only-options'), 4);
     await page.reload();
+    await page.locator('body[data-ready=true]').waitFor();
     await snooze(ids.options, { last: true });
     await shot('caught-up');
     await undo(ids.options);
     await shot('back-from-caught-up');
     const later = await run('later');
-    await page.reload();
+    await centered(ids.options).getByText('Can we open this Friday?', { exact: true }).first().waitFor({ timeout: 15000 });
+    await shot('two-asks');
     await snooze(ids.options, { stay: true });
     await waitForGold(ids.options, true);
     assert.deepEqual((await run('view')).items.map(row => row.wait.ask_id), [later]);
@@ -128,7 +136,7 @@ try {
   assert.deepEqual(report.errors, []);
 } catch (error) {
   await shot('failure').catch(() => {});
-  console.error(report.steps.at(-1), report.commands.slice(-3), report.errors);
+  console.error(report.steps.at(-1), report.commands.slice(-3), report.errors, core.errors().slice(-1400));
   throw error;
 } finally {
   await writeFile(join(out, 'report.json'), JSON.stringify(report, null, 2));

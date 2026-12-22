@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
 import { OneDossierQueue, OneDossierWorkflow } from '../web/one-dossier-workflow.mjs';
-import { AskChoices, configureAskChoices } from '../web/ask-choice-controls.mjs';
+import { AskChoices } from '../web/ask-choice-controls.mjs';
 import { OpenDossiers } from '../web/open-dossiers.mjs';
-import { wakeAsk } from '../web/ask-snooze.mjs';
+import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
+import { clock } from '../web/times.mjs';
+import { keepSnoozeUndos, openSnooze, resumeSnoozeUndos, wakeAsk } from '../web/ask-snooze.mjs';
 
 function scenario({ waits = Promise.resolve(false), saving = Promise.resolve(20), next = 'next' } = {}) {
   const events = [];
@@ -90,15 +92,40 @@ test('1614 failed Put-away keeps the dossier and leaves Undo free to wake it', a
   assert.equal(events.some(([kind]) => kind === 'open'), false);
 });
 
-test('1614 the next topic can only wake for the original reader and authority', t => {
-  t.after(() => configureAskChoices(null));
+test('1614 navigation can only restore an unexpired offer for the same reader and authority', async t => {
+  let now = Date.now();
+  t.mock.method(clock, 'now', () => now);
+  t.mock.method(globalThis, 'setTimeout', () => 0);
   const identity = { viewer: 'reader', instanceId: 'here', authority: () => ({ authority_id: 'a', authority_epoch: 1 }) };
-  const old = new AskChoices({ ...identity, current: () => false });
-  for (const change of [{ viewer: 'another' }, { instanceId: 'there' }, { current: () => false },
-    { authority: () => ({ authority_id: 'a', authority_epoch: 2 }) }, { human: false }, {}]) {
-    const next = new AskChoices({ ...identity, ...change });
-    configureAskChoices(() => next);
-    assert.equal(old.wakeOwner(), Object.keys(change).length ? undefined : next);
+  for (const change of [{ viewer: 'another' }, { instanceId: 'there' }, { human: false },
+    { authority: () => ({ authority_id: 'a', authority_epoch: 2 }) }, { expired: true }, {}]) {
+    const doc = escapeDocument(), create = doc.createElement, find = doc.querySelector;
+    doc.querySelector = selector => selector === 'dialog:modal' ? null : find(selector);
+    doc.createElement = tag => {
+      const node = create(tag);
+      if (tag === 'dialog') {
+        node.showModal = () => { node.open = true; };
+        node.close = () => { node.open = false; node.onclose(); };
+      }
+      return node;
+    };
+    const calls = [];
+    const old = { ...identity, current: () => true, review: async () => true,
+      snoozed: () => () => calls.push('old selection') };
+    openSnooze(create('button'), 'ask', old);
+    await doc.querySelector('.ask-snooze-menu').querySelector('button').onclick();
+    keepSnoozeUndos(doc, old);
+    doc.body.replaceChildren();
+    if (change.expired) now += 7000;
+    const next = new AskChoices({ ...identity, ...change, woke: id => calls.push(id) });
+    next.review = async () => true;
+    resumeSnoozeUndos(doc, next);
+    const offer = doc.querySelector('.kept-dossier-toast');
+    if (Object.keys(change).length) assert.equal(offer, null);
+    else {
+      await offer.querySelector('button').onclick();
+      assert.deepEqual(calls, ['ask']);
+    }
   }
 });
 
