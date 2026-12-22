@@ -739,7 +739,7 @@ class Knowledge:
         names = _knowledge_names(args.get("names", []))
         fields, sources = self._knowledge_fields(db, actor, topic["id"], {
             key: value for key, value in args.items() if key != "names"
-        })
+        }, default_kind="question" if args.get("kind") == "question" else "fact")
         fact_id, change = self._insert_knowledge_fact(db, actor, envelope["operation_id"], workspace,
                                                       topic["id"], fields, sources, 0, _now_ms(), names=names)
         self._signal_knowledge_topic(db, topic["id"])

@@ -363,8 +363,11 @@ for permissions, late results and history.
 Check **Ask before recording** with `aim-next wiki show WIKI`.
 For `Recording: the keeper records directly`, use `know add` and `fact place`
 for sourced facts, including those the owner stated or requested. Cite their
-message. For `Recording: ask first` or an offer requiring approval, use
-`know propose WIKI TOPIC` and check the returned state. If it is `proposed`,
+message. For an open question, use `know add TOPIC --kind question` with
+the subject, sources and question text, then `fact place` with the returned
+ID and revision. For `Recording: ask first` or an offer requiring approval, use
+`know propose WIKI TOPIC` and check the returned state. Add `--question`
+to that offer for an open question. If it is `proposed`,
 leave Record to the person. For any `current` fact, check its placement and
 source with `page show PAGE` before describing it as recorded.
 

@@ -99,6 +99,25 @@ class WikiAuthoringCLICase(AgentVerbCase):
                                  (field, value, kind, ref))
         self.assertEqual(self.read("wiki", "proposed", wiki)["groups"], [])
 
+    def test_keeper_adds_and_places_a_sourced_open_question_directly(self):
+        wiki = self.make_wiki("--keeper", "agent-a")
+        page = self.add_page(wiki)
+        words = "When was the Kestrel built?"
+        message = self.committed(self.command("message.post", {"body": words}, {"topic_id": "t1"}))["message_id"]
+        guide = self.read("wiki", "guide")["guide"]
+        add = self.guide_example(guide, "know add TOPIC ", "--kind question")
+        values = {"TOPIC": "t1", "SUBJECT": "Kestrel", "WORDS": words,
+                  "JSON": json.dumps([{"kind": "message", "ref": message}])}
+        question = self.act(*(values.get(word, word) for word in add))
+        place = self.guide_example(guide, "fact place FACT ", "--field FIELD --expected REVISION")
+        values = {"FACT": question["fact_id"], "PAGE": page, "SECTION": "About",
+                  "FIELD": "Year", "REVISION": str(question["fact_revision"])}
+        self.act(*(values.get(word, word) for word in place))
+        row, = self.read("page", "show", page)["items"]
+        self.assertEqual((row["fact_id"], row["kind"], row["words"], row["source"]["ref"]),
+                         (question["fact_id"], "question", words, message))
+        self.assertEqual(self.read("wiki", "proposed", wiki)["groups"], [])
+
     def test_guide_offers_an_agent_estimate_when_the_wiki_asks_first(self):
         wiki = self.make_wiki("--approve-first")
         page = self.owner_page(wiki)

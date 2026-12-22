@@ -46,6 +46,8 @@ Recording: the keeper records directly
   File sourced facts with page new (if needed), know add and fact place.
   This includes facts the owner stated or asked you to file. Cite their
   message and any source needed to support the claim.
+  Record open questions directly with know add TOPIC --kind question and fact place
+  unless the page or the offer requires approval.
 Recording: ask first
   Ask before recording is on. Use know propose even for facts the owner
   supplied. Also use it for a shared page that asks first or an offer
@@ -55,10 +57,10 @@ know propose WIKI TOPIC --message MESSAGE --subject SUBJECT --words WORDS --page
 
   For --message, use the public message's topic in this outcome as TOPIC.
   For a new page replace --page PAGE with --new-page NAME --page-kind KIND.
-  Use --question for an open question, --answers QUESTION for an answer,
-  or --task for a task. A Learns Wiki's research agent proposes Frontier
-  questions without placement flags. Ask the person to rename or remove
-  existing material.
+  Only offer an open question with --question when approval is needed.
+  Use --answers QUESTION for an answer or --task for a task.
+  A Learns Wiki's research agent proposes Frontier questions without
+  placement flags. Ask the person to rename or remove existing material.
 
 Check the returned state after know propose. If it is proposed, leave Record
 to the person. Check wiki proposed WIKI for outstanding offers. Never label
@@ -88,6 +90,10 @@ and its source with page show PAGE before saying it was recorded.
    to place it on the page.
    know add TOPIC --subject SUBJECT --sources '[{"kind":"message","ref":"MESSAGE"}]' WORDS
    fact place FACT --page PAGE --section SECTION --field FIELD --value VALUE --expected REVISION
+   page show PAGE
+   For an open question, use the question as WORDS and omit the value:
+   know add TOPIC --kind question --subject SUBJECT --sources JSON WORDS
+   fact place FACT --page PAGE --section SECTION --field FIELD --expected REVISION
    page show PAGE
    An added fact is unfiled until placed. If placement fails, check the page
    and reuse the fact ID. Use About for key facts. Use a short value such as
