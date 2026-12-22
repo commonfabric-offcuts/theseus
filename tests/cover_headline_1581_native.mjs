@@ -77,6 +77,9 @@ async function check(origin, sample, key, width, look) {
   report.served ??= await verifyPencilBuild(page, build);
   result.heading = await heading.textContent();
   assert.equal(result.heading, expected);
+  await card.scrollIntoViewIfNeeded();
+  const bounds = await heading.boundingBox();
+  assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= page.viewportSize().height);
   await shot('cover');
   const toggle = card.locator('.cover-deep-toggle');
   await press(toggle);
