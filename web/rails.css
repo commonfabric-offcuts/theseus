@@ -1103,6 +1103,8 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 @media(max-width:760px),(pointer:coarse){
   #outline[data-single]>.ol-strip{gap:.35rem}
   #rail .ol-strip>.ol-tile{width:44px;height:44px}
+  /* Keep the focus ring inside the strip and clear of the fixed footer. */
+  #rail .ol-strip>.ol-tile:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
   .ol-tile[data-drop=before]::before{top:-.2rem}
   .ol-tile[data-drop=after]::before{bottom:-.2rem}
 }

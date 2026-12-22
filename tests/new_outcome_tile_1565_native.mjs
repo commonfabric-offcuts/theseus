@@ -49,6 +49,20 @@ async function check(origin, width, look) {
     assert.ok(Math.abs(metrics.end - height) < 2, JSON.stringify(metrics));
     return metrics;
   }
+  async function ring(target) {
+    await visible(target);
+    const bounds = await target.evaluate(el => {
+      const rect = el.getBoundingClientRect(), strip = el.parentElement.getBoundingClientRect();
+      const style = getComputedStyle(el), inset = -parseFloat(style.outlineOffset) - parseFloat(style.outlineWidth);
+      return { inset, width: parseFloat(style.outlineWidth), style: style.outlineStyle,
+        left: rect.left - strip.left, right: strip.right - rect.right, top: rect.top - strip.top,
+        bottom: Math.min(strip.bottom, document.querySelector('.rail-foot').getBoundingClientRect().top) - rect.bottom };
+    });
+    assert.equal(bounds.style, 'solid');
+    assert.ok(bounds.width >= 2 && bounds.inset >= 0, JSON.stringify(bounds));
+    assert.ok(Math.min(bounds.left, bounds.right, bounds.top, bounds.bottom) >= -0.5, JSON.stringify(bounds));
+    return bounds;
+  }
   async function layout(single) {
     await frames(page);
     const useTile = single && !before;
@@ -72,6 +86,13 @@ async function check(origin, width, look) {
     const useTile = single && !before, opener = useTile ? plus : pencil;
     const mode = single ? 'initials' : 'outline';
     if (useTile) {
+      if (phone) {
+        const initials = strip.locator('[data-workspace-id]');
+        await initials.nth(1).focus();
+        await page.keyboard.press('ArrowUp');
+        result.firstRing = await ring(initials.first());
+        await shot('initials-top');
+      }
       await last.focus();
       await page.keyboard.press('ArrowDown');
       result.tile = await visible(plus);
@@ -79,7 +100,8 @@ async function check(origin, width, look) {
       await page.keyboard.press('ArrowUp');
       assert.ok(await last.evaluate(el => el.matches(':focus')));
       await page.keyboard.press(engine === 'webkit' ? 'ArrowDown' : 'Tab');
-      await visible(plus);
+      if (phone) result.lastRing = await ring(plus);
+      else await visible(plus);
     } else {
       // Return belongs to the outline when the pencil has its keyboard ring.
       await rail.locator('.ol-outcome:not([hidden]) > .ol-row > .ol-name').first().focus();
@@ -102,6 +124,7 @@ async function check(origin, width, look) {
       await title.waitFor({ state: 'detached' });
       assert.equal(await opener.getAttribute('aria-expanded'), 'false');
       round.returned = await visible(opener);
+      if (phone && useTile && byKey) round.ring = await ring(plus);
     }
   }
   let leaving = false;
