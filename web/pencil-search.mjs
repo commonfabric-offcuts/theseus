@@ -184,15 +184,15 @@ export class PencilSearch {
         }
         const next = knowledge?.results.length ? { ...knowledge, requestedKinds: KNOWLEDGE_KIND, partial,
           ...(previous?.expanded ? { expanded: true } : {}) } : null;
-        // A fact-only refresh can discover an excluded match even when both
-        // visible lists are empty. It cannot rule out matches of other kinds.
-        const newHint = !this.groups.length && answer.unfollowed_matches === true && !this.lastPaint.unfollowedMatches;
-        if (!newHint && JSON.stringify(previous || null) === JSON.stringify(next)) return;
+        // A fact refresh can add a hint, but cannot rule out a hidden topic.
+        // Keep the hint for this query even while visible facts hide the offer.
+        const unfollowedMatches = this.lastPaint.unfollowedMatches || answer.unfollowed_matches === true;
+        if (unfollowedMatches === this.lastPaint.unfollowedMatches && JSON.stringify(previous || null) === JSON.stringify(next)) return;
         const others = this.groups.filter(group => group.kind !== 'knowledge');
         const groups = next ? [next, ...others] : others;
         const scope = this.everywhere ? '' : ` in ${this.scopeName()}`;
         const tag = this.tagPresentation(answer);
-        this.paint(groups, { ...this.lastPaint, unfollowedMatches: answer.unfollowed_matches,
+        this.paint(groups, { ...this.lastPaint, unfollowedMatches,
           selected: this.rows[this.index], scopeLine: groups.length ? tag?.scopeLine : '',
           words: groups.length ? '' : tag?.empty ?? `Nothing${scope} matches "${query}".` });
         return;
@@ -211,7 +211,7 @@ export class PencilSearch {
       const empty = tag?.empty ?? `Nothing${scope} matches "${query}".`;
       this.paint(groups, { partial: answer.partial, tagged: Boolean(answer.tag && !answer.tag_place), words: groups.length ? '' : empty,
         scopeLine: groups.length ? tag?.scopeLine : '', offerScope: true, wordTag: answer.tag_suggestion,
-        unfollowedMatches: answer.unfollowed_matches, researchQuery: tag ? null : query });
+        unfollowedMatches: answer.unfollowed_matches === true, researchQuery: tag ? null : query });
     } catch (error) {
       if (!current()) return;
       if (refresh && error.details?.error?.code !== 'FORBIDDEN') return;
@@ -242,7 +242,7 @@ export class PencilSearch {
       const selected = this.rows[this.index];
       this.paint(groups, { partial: answer.partial, tagged: Boolean(answer.tag && !answer.tag_place), selectedIndex, selected: selected?.more === group ? null : selected,
         scopeLine: this.tagPresentation(answer)?.scopeLine, offerScope: true, wordTag: this.wordTag,
-        researchQuery: this.lastPaint.researchQuery });
+        unfollowedMatches: this.lastPaint.unfollowedMatches, researchQuery: this.lastPaint.researchQuery });
     } catch {
       if (current()) this.status.textContent = 'Couldn’t load more matches. Try again.';
     } finally {

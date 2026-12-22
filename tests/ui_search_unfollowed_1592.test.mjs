@@ -8,7 +8,9 @@ const topic = { kind: 'topic', results: [{ id: 't', title: 'Coast', match: {} }]
 
 function fixture() {
   const doc = miniDocument();
-  const node = tag => Object.assign(doc.createElement(tag), { ownerDocument: doc });
+  const create = doc.createElement;
+  const node = tag => Object.assign(create(tag), { ownerDocument: doc, scrollIntoView() {} });
+  doc.createElement = node;
   const status = node('p'), calls = [], answers = [];
   // The small test DOM normally stores text separately from children.
   Object.defineProperty(status, 'textContent', {
@@ -17,6 +19,7 @@ function fixture() {
   const search = new PencilSearch({
     status, panel: node('section'), list: node('div'), input: node('input'), scope: node('p'),
     current: () => true, scopeName: () => 'Harbor', outcomes: async () => null,
+    outcomeColor: () => null, actorName: author => author,
     read: async (query, kinds, limit, current, more, everywhere, include) => {
       calls.push({ query, kinds, more, everywhere, include });
       return answers.shift();
@@ -31,7 +34,7 @@ function fixture() {
     answers.push(answer);
     await search.run(search.input.value);
   };
-  return { search, status, calls, run, button: () => status.querySelector('button') };
+  return { search, status, calls, run, answers, button: () => status.querySelector('button') };
 }
 
 test('only a positive Core hint on an empty everywhere search offers inclusion', async () => {
@@ -66,6 +69,40 @@ test('a fact-only refresh can reveal a hidden match but cannot rule out other ki
   await run({ groups: [] }, { refresh: true });
   assert.ok(button());
 });
+
+for (const page of [false, true]) {
+  test(`an unfollowed topic remains discoverable after followed facts appear${page ? ', page' : ''} and disappear`, async () => {
+    const { search, run, button, calls, answers } = fixture();
+    const fact = { words: 'Coast walk', outcome: { id: 'w1', title: 'Harbor' }, author: 'Pat', updated_at: 1 };
+    await run(hidden);
+    assert.ok(button());
+    const results = Array.from({ length: page ? 5 : 1 }, (_, i) => ({ ...fact, id: 'f' + (i + 1) }));
+    const group = { kind: 'knowledge', results, ...(page ? { more: 'next', total: 6 } : {}) };
+    await run({ groups: [group] }, { refresh: true });
+    assert.equal(search.rows[0].id, 'f1');
+    assert.equal(button(), null);
+    if (page) {
+      answers.push({ groups: [{ kind: 'knowledge', results: [{ ...fact, id: 'f6' }] }] });
+      await search.more(search.groups[0], 5);
+      assert.equal(search.rows[5].id, 'f6');
+      assert.equal(button(), null);
+    }
+    await run({ groups: [] }, { refresh: true });
+    assert.equal(button()?.textContent, 'Include unfollowed');
+    assert.equal(calls.length, page ? 4 : 3);
+    for (const call of calls.slice(1)) assert.deepEqual(call.kinds, ['knowledge']);
+    if (page) search.setEverywhere(false);
+    else search.input.value = 'Marsh';
+    search.changed();
+    assert.equal(button(), null);
+    await run({ groups: [] });
+    assert.equal(search.lastPaint.unfollowedMatches, false);
+    await run({ groups: [group] }, { refresh: true });
+    await run({ groups: [] }, { refresh: true });
+    assert.equal(button(), null);
+    assert.equal(search.status.textContent, page ? 'Nothing in Harbor matches "Coast".' : 'Nothing matches "Marsh".');
+  });
+}
 
 test('fact refreshes keep the override and leaving Search clears it even for the same query', async () => {
   const { search, calls, run, button } = fixture();

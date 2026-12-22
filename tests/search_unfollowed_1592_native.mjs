@@ -12,7 +12,7 @@ const before = process.argv.includes('--before');
 const driver = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['pencil-search.mjs', 'sheet-dense.css', 'inline-composer.mjs']);
 await mkdir(out, { recursive: true });
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness']);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const runs = [];
 let browser;
@@ -22,10 +22,12 @@ async function seed() {
   const api = new Api(token, (path, init) => fetch(new URL(path, origin),
     { ...init, headers: { ...init.headers, Origin: origin } }));
   const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+  let sequence = 0;
   const command = async (kind, args, target = {}, expected = {}) => {
-    const receipt = await api.command({ v: 1, instance_id, operation_id: 'fixture-1592-' + kind,
+    const receipt = await api.command({ v: 1, instance_id, operation_id: 'fixture-1592-' + ++sequence,
       kind, args, target, expected: { authority: { authority_id, authority_epoch }, ...expected } });
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    return receipt.result;
   };
   const workspace_id = 'w-coast';
   await command('workspace.create', { id: workspace_id, title: 'Coastal surveys', team: [] });
@@ -34,10 +36,10 @@ async function seed() {
     ...Array.from({ length: 7 }, (_, i) => ({ workspace_id, id: 't-coast-' + i, title: 'Kestrel survey ' + (i + 1) })),
   ] });
   await command('outcome.unfollow_set', { unfollowed: true }, { workspace_id }, { unfollow_revision: 0 });
-  return origin;
+  return { origin, command };
 }
 
-async function exercise(origin, width, look, entry) {
+async function exercise({ origin, command }, width, look, entry) {
   const phone = width === 390, label = [entry, width, look].join('-');
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone,
     isMobile: phone, colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
@@ -156,6 +158,25 @@ async function exercise(origin, width, look, entry) {
       await sheet.waitFor({ state: 'hidden' });
       await open();
       await hidden();
+
+      // Another client adds, then corrects, the only visible fact. Neither
+      // Knowledge-only refresh can say whether the unfollowed topics match.
+      const start = run.searches.length;
+      const words = 'Kestrel at the harbor.';
+      const fact = await command('knowledge.add', { subject: 'Wildlife', words, sources: [] }, { topic_id: 't1' });
+      const hit = sheet.getByRole('option').filter({ hasText: words });
+      await hit.waitFor();
+      await ordinary();
+      await capture('fact');
+      await command('knowledge.supersede', { subject: 'Wildlife', words: 'Heron at the harbor.', sources: [] },
+        { fact_id: fact.fact_id }, { fact_revision: fact.fact_revision });
+      await hit.waitFor({ state: 'hidden' });
+      await hidden();
+      await capture('restored');
+      assert.deepEqual(run.searches.slice(start).map(call => call.kinds), [['knowledge'], ['knowledge']]);
+      await query.fill('Osprey');
+      await status.filter({ hasText: 'Nothing matches "Osprey".' }).waitFor();
+      await ordinary();
     }
     assert.deepEqual(run.errors, []);
     run.passed = true;
@@ -168,10 +189,10 @@ async function exercise(origin, width, look, entry) {
 }
 
 try {
-  const origin = await seed();
+  const fixtureClient = await seed();
   browser = await driver[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
-    for (const entry of ['topic', 'outcome']) await exercise(origin, width, look, entry);
+    for (const entry of ['topic', 'outcome']) await exercise(fixtureClient, width, look, entry);
   }
 } finally {
   try { await browser?.close(); }
