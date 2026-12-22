@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OutlineRail, Opened } from '../web/outline-rail.mjs';
 import { TopicPages, TopicRail, landsOnUnread, paintUnread } from '../web/topic-navigation.mjs';
+import { RailRenameClick } from '../web/rail-rename.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 // Real outcome creation, paint, disclosure and Topic rows. Only the DOM,
@@ -255,6 +256,26 @@ test('1568 the outline repaints the same row for a needs-only change and preserv
   assert.equal(named.dataset.lands, undefined);
   link.onclick({ button: 0, target: named, preventDefault() {} });
   assert.equal(moves.at(-1), 'unread', 'a Tell alone has no question destination');
+});
+
+test('1568 double-clicking the unread pip navigates twice while the title can still rename', t => {
+  const f = fixture(t), actions = [];
+  const rail = f.rail.ownRail(f.outcome);
+  f.rail.renameClick = new RailRenameClick(f.doc);
+  f.rail.topicRename = { allows: () => true, request: () => actions.push('rename') };
+  rail.open = (id, title, message, destination) => actions.push(destination);
+  const link = rail.row({ id: 'camp', workspace_id: 'w1', title: 'Camp', state: 'active', unread: 1 });
+  rail.host.append(link);
+  const twice = selector => {
+    const target = link.querySelector(selector);
+    assert.ok(target.isConnected);
+    for (const detail of [1, 2]) link.onclick({ button: 0, detail, pointerType: 'mouse', target, preventDefault() {} });
+    return actions.splice(0);
+  };
+  for (let cycle = 0; cycle < 2; cycle++) {
+    assert.deepEqual(twice('.rail-pip'), ['unread', 'unread'], 'the pip never starts rename');
+    assert.deepEqual(twice('.topic-rail-title'), ['unread', 'rename']);
+  }
 });
 
 test('1568 a read Ask on a folded outcome keeps a pip and a gold count independent of the header', t => {

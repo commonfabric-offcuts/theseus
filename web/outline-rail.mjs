@@ -1801,7 +1801,7 @@ export class OutlineRail {
       compose: (item, opener) => this.handles?.compose?.(pencilTarget(outcome.item, item), opener),
       selectTopic: cards ? null : (item, link, event) => this.folderSelection?.click(outcome, item, link, event),
       activateTopic: cards ? null : (item, link, event, open) => this.renameClick.choose(link, event, {
-        eligible: !this.phone && this.topicRename.allows(outcome, item) && !event.target.closest('.unread-count,.rail-need,.topic-state'),
+        eligible: !this.phone && this.topicRename.allows(outcome, item) && !event.target.closest('.unread-count,.rail-pip,.rail-need,.topic-state'),
         activate: open,
         rename: () => this.topicRename.request(outcome, item, link),
       }),
