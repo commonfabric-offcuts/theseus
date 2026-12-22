@@ -7097,7 +7097,8 @@ function publicCoverRoot(root, id, topicId) {
   return source;
 }
 
-async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments, attachmentProofs, opener, direct }) {
+async function transferCoverAsk({ id: rootId, topicId, body, quote, keeper, attachments, attachmentProofs, opener, direct, choice }) {
+  const id = choice?.ask_id ?? rootId;
   const available = () => coverWritingAvailable(topicId);
   const reachable = () => coverAskRecipient(keeper, topicId);
   if (!available()) return;
@@ -7150,15 +7151,22 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
     (editor.adopting === transferLock || !composer.state().readOnly);
   if (!held()) throw Error('The reply composer is unavailable. Your Ask is kept on the cover.');
   const whisper = p.source.whisper === true;
-  if ((fromReader || direct) && whisper) throw Error('This cover belongs to a whisper. Your Ask is kept on the cover.');
+  if ((fromReader || direct || choice) && whisper) throw Error('This cover belongs to a whisper. Your Ask is kept on the cover.');
   const other = p.source.author === bootstrap.actor ? p.source.addressees?.[0] : p.source.author;
-  const recipients = whisper ? (other ? [other] : []) : reachable() ? [keeper] : [];
+  const recipients = whisper || choice ? (other ? [other] : []) : reachable() ? [keeper] : [];
   if (whisper && !recipients.length) throw Error('The other person in this whisper is unavailable.');
   if (direct && !recipients.length) throw Error('The cover’s keeper is unavailable. Open in composer to change the recipient.');
-  const intent = whisper ? null : 'ask';
+  const intent = whisper ? null : choice ? 'tell' : 'ask';
+  if (choice) {
+    if (revisionOf(p.source) !== choice.revision || choice.actor_id !== bootstrap.actor || !recipients.length)
+      throw Error('The Ask changed. Check it again before replying.');
+    quote = { source: { ...p.source.source_ref, revision: choice.revision }, excerpt: choice.text };
+  }
+  // As in the Reader, question wording can differ from the source message.
+  const quotes = choice && !p.source.body?.includes(choice.text) ? [] : [quote];
   const block = quote.excerpt.split('\n').map(line => '> ' + line).join('\n');
   const quoted = `${block}\n\n${body}`;
-  const writing = { ...noWriting(), body: quoted, quotes: [quote], addressees: recipients, attachments, intent, whisper,
+  const writing = { ...noWriting(), body: quoted, quotes, addressees: recipients, attachments, intent, whisper,
     caret: { start: quoted.length, end: quoted.length, direction: 'none' } };
   const draft = editor.draft;
   const sameAsk = WRITING_FIELDS.every(field => field === 'caret' || same(draft[field], writing[field]));
@@ -7220,7 +7228,7 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
         installed = Object.fromEntries(keys.map(key => [key, editor[key]]));
         snapshot = session.snapshot();
       } finally { Object.assign(editor, prior); }
-      const kept = await owner.journal.transferCover(row, clear, snapshot, current);
+      const kept = await owner.journal.transferCover(row, clear, snapshot, current, choice && { rootId, askId: id });
       if (kept && ownsEditor() && editor.localVersion === before) {
         Object.assign(editor, installed);
         installedVersion = editor.localVersion;

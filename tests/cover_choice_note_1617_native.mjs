@@ -1,0 +1,196 @@
+// Run from the checkout being served. Pass OUT chromium|webkit paper|black [--before] [width].
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine, look, onlyWidth] = process.argv.slice(2).filter(arg => arg !== '--before');
+const before = process.argv.includes('--before');
+const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const build = pencilBuild(['dossier-cover.mjs', 'ask-choice-controls.mjs', 'cover-ask.mjs',
+  'cover-answers.mjs', 'reactions.mjs', 'journal.mjs', 'stack-look.css']);
+await mkdir(out, { recursive: true });
+const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+const result = { engine, version: browser.version(), look, before, build, cases: [] };
+
+async function seed(control, actor, agent) {
+  const topic_id = 'trails';
+  await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Ridge survey', participants: [agent] }] });
+  const commit = async args => {
+    const receipt = await control({ operation_id: crypto.randomUUID(), ...args });
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    return receipt.result;
+  };
+  const post = (sender, body, extra) => commit({ method: 'agent_message', topic_id, source: 'topic', sender, body, read: true, ...extra });
+  const asks = [];
+  for (const [kind, text] of [['reply', 'Which ferry works?'], ['go', 'May I share the map?'], ['choice', 'Which trail should we mark first?']]) {
+    const { message_id: root } = await post(actor, 'Plan the ' + kind + ' survey', { divergence_reason: 'A separate trip.' });
+    const reply = { reply_to: root, reply_without_quote: 'For the full survey.' };
+    const { message_id: first } = await post(agent, 'Both routes are clear.', { ...reply, join: true });
+    await commit({ method: 'stack_act', kind: 'stack.birth', sender: agent, message_id: root,
+      args: { nature: 'Decision', reply_id: first, stands: 'The footbridge is open.',
+        done_when: 'The team has a trail plan.' } });
+    const { cover_revision } = await control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id: root } });
+    const options = kind !== 'go' ? ['North', 'South'] : [];
+    const { message_id: ask } = await post(agent, text, { join: true, whole_topic: true, post_args: {
+      ...reply, intent: 'ask', go_ahead: kind === 'go', addressees: [actor], ask_wait: { root_id: root, cover_revision,
+        questions: [{ actor_id: actor, text, options, default: options[0] ?? null, reason: options.length ? null : 'Please confirm.' }] },
+    } });
+    asks.unshift({ root, ask, kind });
+  }
+  await commit({ method: 'agent_pulse', sender: agent, topic_id, args: {
+    headline: 'The ridge is open.', moves: [{ root_id: asks[0].root, words: 'Choose a route for Saturday.' }] } });
+  return { asks, topic_id };
+}
+
+async function scene(width) {
+  const phone = width === 390;
+  const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--agent-colors']);
+  const { control, exit, errors } = fixtureControl(fixture);
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 960 }, isMobile: phone,
+    hasTouch: phone, reducedMotion: 'reduce', colorScheme: look === 'black' ? 'dark' : 'light' });
+  page.setDefaultTimeout(12000);
+  const sample = { width, steps: [], errors: [] };
+  result.cases.push(sample);
+  page.on('pageerror', error => sample.errors.push(error.message));
+  const press = el => phone ? el.tap() : el.click();
+  const shot = async name => {
+    await page.screenshot({path: join(out, width + '-' + name + '.png')});
+    sample.steps.push(name);
+    console.log(engine, width, name);
+  };
+  try {
+    const { origin, actor, agent, token, instance_id } = await control({method:'ready'});
+    const {asks, topic_id} = await seed(control,actor,agent);
+    const headers = { Authorization: 'Bearer ' + token, Origin: origin, 'Content-Type': 'application/json' };
+    const bootstrap = await (await fetch(origin + '/api/bootstrap', {headers})).json();
+    const {authority: { authority_id, authority_epoch },steady_dossier_order} = bootstrap;
+    const turnOn = await (await fetch(origin + '/api/command',{method:'POST',headers,body:JSON.stringify({
+      v:1, instance_id, operation_id:crypto.randomUUID(),kind:'dossier_order.set',target:{},args:{enabled:true},
+      expected:{order_revision:steady_dossier_order.revision,authority:{authority_id,authority_epoch}},
+    })})).json();
+    assert.equal(turnOn.status, 'committed', JSON.stringify(turnOn));
+    await page.addInitScript(value => localStorage.setItem('theseus-look',value),look);
+    await page.goto(origin + '/?topic=' + topic_id);
+    await page.locator('body[data-ready=true]').waitFor();
+    sample.served=await verifyPencilBuild(page,build);
+    const center = page.locator('#messages [data-center-dossier]:visible');
+    const rail=id=>page.locator('button[data-open-dossier="'+id+'"]:visible').first();
+    const saved = (id, body) => page.waitForFunction(({ id, body }) => new Promise(resolve => {
+      const opening = indexedDB.open('aim-next-pending', 2);
+      opening.onsuccess = () => {
+        const db = opening.result, rows = db.transaction('editors').objectStore('editors').getAll();
+        rows.onsuccess = () => {
+          resolve(rows.result.some(row => row.active === 1 && row.snapshot?.context.sourceRef.kind === 'cover' &&
+            row.snapshot.context.sourceRef.id === id && row.snapshot.draft.body === body &&
+            (body || !row.snapshot.draft.attachments.length)));
+          db.close();
+        };
+      };
+    }), {id,body});
+    const cue = 'Your note goes with the option you pick.';
+    sample.actions = [];
+    for (const {root,ask,kind} of asks) {
+      const stack = page.locator('#messages [data-center-dossier][data-dossier="'+root+'"]:visible');
+      await center.waitFor();
+      if (!await stack.count()) {
+        if (!await rail(root).isVisible()) await press(page.locator('.pinned-dock-button:visible,#open-dossiers-count:visible').first());
+        await press(rail(root));
+        await stack.waitFor();
+      }
+      const cover = stack.locator('.dossier-cover').first();
+      const field = cover.locator('.cover-ask-field');
+      const status = cover.locator('.cover-ask .cover-answer-status');
+      const group = cover.locator('.cover-wait[data-question-source="'+ask+'"]');
+      const go = kind === 'go', reply = kind === 'reply';
+      const button = group.locator(go ? 'button[data-answer=yes]' : reply ? 'button.ask-choice-other' : 'button[data-option=North]').first();
+      await button.waitFor();
+      await field.waitFor();
+      const words = go ? 'Send it today.' : reply ? 'Try the late boat.' : 'Meet at the gate.';
+      const geometry = () => button.evaluate(node => {
+        const box = node.getBoundingClientRect(), cover = node.closest('.dossier-cover').getBoundingClientRect();
+        return [node.textContent, box.left-cover.left, box.top-cover.top, box.width, box.height];
+      });
+      await field.scrollIntoViewIfNeeded();
+      const empty = await geometry();
+      await shot(kind+'-empty');
+      await field.fill(words);
+      await saved(root, words);
+      if (!before) await status.filter({hasText:cue}).waitFor();
+      else assert.equal(await status.textContent(), '');
+      const typed = await geometry();
+      assert.deepEqual(typed, empty);
+      await shot(kind+'-typed');
+      if (!go) {
+        await field.focus();
+        const chooser = page.waitForEvent('filechooser');
+        await press(cover.locator('.cover-ask-plus'));
+        await press(cover.locator('.cover-ask-panel').getByText('Add file',{exact:true}));
+        const buffer = await page.evaluate(() => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 20;
+          canvas.height = 20;
+          canvas.getContext('2d').fillRect(0,0,15,15);
+          return canvas.toDataURL().split(',')[1];
+        });
+        await (await chooser).setFiles({name:'map.png',mimeType:'image/png',buffer:Buffer.from(buffer,'base64')});
+        await cover.locator('.cover-ask-chips .image-open[aria-label*="Ready"]').waitFor();
+        if (!before) await status.filter({hasText:cue}).waitFor();
+        assert.deepEqual(await geometry(), empty);
+        await shot(kind+'-image');
+      }
+      const step = {kind,ask,root,empty,typed};
+      sample.actions.push(step);
+      if (reply) {
+        await press(button);
+        if (before) {
+          await saved(root,words);
+        } else {
+          await saved(root,'');
+          const composer = page.locator('#reply-'+ask+'-writing-body');
+          await composer.waitFor();
+          step.draft = await composer.inputValue();
+          assert.equal(step.draft, '> Which ferry works?\n\n'+words);
+          const draft = await control({method:'agent_view',actor,name:'editor_state',
+            args:{source_ref:{kind:'message',id:ask},topic_id}});
+          assert.equal(draft.draft.body, step.draft);
+          assert.equal(draft.draft.attachments.length, 1);
+          assert.deepEqual(draft.draft.addressees, [agent]);
+          assert.equal(draft.draft.intent,'tell');
+        }
+        await shot(kind+'-composer');
+        continue;
+      }
+      const verb = go ? 'message.answer' : 'message.choose';
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith('/api/command') && r.request().postDataJSON().kind === verb),
+        press(button),
+      ]);
+      const receipt = await response.json();
+      assert.equal(receipt.status,'committed',JSON.stringify(receipt));
+      const args = response.request().postDataJSON().args;
+      step.args = args;
+      assert.equal(args.note,before ? undefined : words);
+      if (go) assert.equal(receipt.result.answer,'yes');
+      else assert.equal(receipt.result.choice.option,'North');
+      const id = go ? receipt.result.reply_id : receipt.result.choice.reply_id;
+      const source = await control({method:'agent_view',actor,name:'source',args:{source_ref:{kind:'message',id}}});
+      assert.equal(source.body,(go ? '✅ Go ahead' : 'North')+(before ? '' : '\n\n'+words));
+      assert.equal(source.reply_to,ask);
+      assert.deepEqual(source.attachments.map(a=>a.name),before || go ? [] : ['map.png']);
+      await saved(root,before ? words : '');
+      await shot(kind+'-after');
+    }
+    assert.deepEqual(sample.errors,[]);
+  } catch(error) {
+    await shot('failure').catch(()=>{});
+    console.error((await page.locator('body').innerText()).slice(-1400),sample.errors,errors().slice(-900));
+    throw error;
+  } finally {
+    await page.close(); fixture.stdin.end(); assert.equal((await exit).code,0,errors());
+  }
+}
+try {for (const width of onlyWidth ? [Number(onlyWidth)] : [1440,390]) await scene(width);}
+finally {await browser.close(); await writeFile(join(out,'report.json'),JSON.stringify(result,null,2));}

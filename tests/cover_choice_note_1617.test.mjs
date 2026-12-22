@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { AttemptError } from '../web/api.mjs';
+import { AskChoices } from '../web/ask-choice-controls.mjs';
+import { CoverAsks, drawCoverAsk } from '../web/cover-ask.mjs';
+import { Reactions } from '../web/reactions.mjs';
+import { RecoveryJournal } from '../web/journal.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+
+function fixture() {
+  const doc = miniDocument();
+  doc.defaultView = {};
+  doc.getSelection = () => null;
+  const rows = new Map(), moved = [], requests = [], reads = [];
+  const journal = new RecoveryJournal({
+    get: id => rows.get(id),
+    put: row => rows.set(row.id, row),
+    forEditor: () => ({ items: [] }),
+    transferCover: (row, clear, destination, owns) => {
+      assert.equal(destination, null);
+      if (rows.get(row.id)?.stamp !== row.stamp || !owns()) return false;
+      rows.set(row.id, clear);
+      return true;
+    },
+  }, 'tab');
+  const covers = new CoverAsks({ instanceId: 'test', actor: 'owner', nameOf: id => id,
+    eligible: () => true, available: () => true, transfer: async args => {
+      moved.push(args);
+      return { keep: (row, next) => journal.clearCover(row, next, () => true), finish: () => {} };
+    } });
+  covers.journal = journal;
+  const mount = async id => {
+    const row = doc.createElement('div');
+    doc.byId('fixture').append(row);
+    const controls = drawCoverAsk(doc, row);
+    controls.options = true;
+    covers.mount(controls, { id, keeper: 'agent', topicId: 'topic',
+      quote: { source: { kind: 'cover', id, revision: 1, part: 'stands' }, excerpt: 'The plan.' } });
+    const entry = [...covers.drafts.values()].find(item => item.id === id);
+    await entry.loading;
+    assert.equal(entry.ready, true, controls.status.textContent);
+    const write = async body => {
+      controls.field.value = body;
+      controls.field.oninput();
+      await entry.saving;
+    };
+    return { controls, write, entry, draft: async () => (await journal.own(entry.key))?.snapshot.draft };
+  };
+  const api = {
+    command(request) { return new Promise((resolve, reject) => requests.push({request,resolve,reject})); },
+    async view(name, args) { reads.push({name, args}); throw Error('read unavailable'); },
+  };
+  const ports = { api, instanceId: 'test', authority: () => ({ authority_id: 'local', authority_epoch: 1 }) };
+  const choices = new AskChoices(ports), reactions = new Reactions({ ...ports, viewer: 'owner', doc });
+  const group = { ownerDocument: doc, contains: () => false };
+  const choice = { ask_id: 'ask', actor_id: 'owner', revision: 1, can_choose: true, options: ['North', 'South'] };
+  const press = (controls, go) => controls.answer(controls.field, writing => go
+    ? reactions.answer({ id: 'ask', revision: 1 }, 'yes', null, null, group, writing)
+    : choices.choose(choice, 0, () => {}, group, null, null, writing));
+  const receipt = ({request}, go) => ({
+    instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
+    recorded: true, status: 'committed', result: { message_id: 'ask', ...(go
+      ? { answer: 'yes', answer_revision: 1, reply_id: 'sent' }
+      : { choice: { option: 'North', ordinal: 0, reply_id: 'sent' } }) },
+  });
+  return { mount, press, receipt, choice, requests, reads, moved, api };
+}
+const turn = () => new Promise(setImmediate);
+for (const go of [false, true]) {
+  const kind = go ? 'go-ahead' : 'choice';
+  test('1617 ' + kind + ' sends only this cover note and retires it after the exact commit', async () => {
+    const f = fixture(), a = await f.mount('root'), b = await f.mount('other');
+    await a.write('  Saturday works.  ');
+    await b.write('Keep this here.');
+    assert.equal(a.controls.status.textContent, 'Your note goes with the option you pick.');
+    const pending = f.press(a.controls, go);
+    await turn();
+    const first = f.requests[0];
+    assert.deepEqual(first.request.args, { ...(go ? {answer: 'yes'} : {ordinal: 0}), note: 'Saturday works.' });
+    assert.equal(a.controls.field.readOnly, true);
+    assert.equal((await a.draft()).body, '  Saturday works.  ');
+    first.resolve(f.receipt(first, go));
+    await pending;
+    assert.equal((await a.draft()).body, '');
+    assert.equal(a.controls.field.value, '');
+    assert.equal(a.controls.status.textContent, '');
+    assert.equal((await b.draft()).body, 'Keep this here.');
+    assert.equal(f.moved.length, 0);
+  });
+  test('1617 ' + kind + ' refusal keeps the field editable, with a reason', async () => {
+    const f = fixture(), a = await f.mount('root');
+    await a.write('Try later');
+    const pending = f.press(a.controls, go);
+    await turn();
+    const first = f.requests[0];
+    first.resolve({ ...f.receipt(first, go), status: 'rejected', result: null,
+      error: { code: 'QUESTION_CHANGED', message: 'Read the edited request.' } });
+    await pending;
+    assert.equal(a.controls.field.value, 'Try later');
+    assert.equal(a.controls.field.readOnly, false);
+    assert.match(a.controls.status.textContent, /question changed/i);
+    assert.equal((await a.draft()).body, 'Try later');
+  });
+  test('1617 ' + kind + ' retries the original operation and keeps newer writing', async () => {
+    const f = fixture(), a = await f.mount('root');
+    await a.write('Original');
+    const pending = f.press(a.controls, go);
+    await turn();
+    const first = f.requests[0];
+    first.reject(new AttemptError('Lost receipt'));
+    await pending;
+    assert.deepEqual(f.reads[0], {name: 'operation', args: {operation_id: first.request.operation_id}});
+    assert.match(a.controls.status.textContent, /unconfirmed/i);
+    await a.write('New words');
+    const retry = f.press(a.controls, go);
+    await turn();
+    const second = f.requests[1];
+    assert.equal(first.request, second.request);
+    assert.equal(second.request.args.note, 'Original');
+    second.resolve(f.receipt(second, go));
+    await retry;
+    assert.equal((await a.draft()).body, 'New words');
+    assert.equal(a.controls.field.value, 'New words');
+  });
+  test('1617 ' + kind + ' can recover the exact receipt without sending twice', async () => {
+    const f = fixture(), a = await f.mount('root');
+    await a.write('Original');
+    f.api.view = async name => {
+      if (name !== 'operation') throw Error('unavailable');
+      return f.receipt(f.requests[0], go);
+    };
+    const pending = f.press(a.controls, go);
+    await turn();
+    f.requests[0].reject(new AttemptError('Lost receipt'));
+    await pending;
+    assert.equal(f.requests.length, 1);
+    assert.equal((await a.draft()).body, '');
+  });
+}
+test('1617 empty field keeps bare answers and ordinary replies', async () => {
+  const f = fixture(), a = await f.mount('root');
+  await a.write('  ');
+  assert.equal(a.controls.status.textContent, '');
+  assert.equal(a.controls.replyToChoice(a.controls.field, f.choice, () => 'open'), 'open');
+  const pending = f.press(a.controls, false);
+  const first = f.requests[0];
+  assert.deepEqual(first.request.args, {ordinal: 0});
+  first.resolve(f.receipt(first, false));
+  await pending;
+  assert.equal(f.moved.length, 0);
+});
+test('1617 Reply and Other transfer the cover draft to the selected child Ask once', async () => {
+  const f = fixture(), a = await f.mount('root');
+  await a.write('Plan C');
+  await a.controls.replyToChoice(a.controls.field, f.choice, assert.fail);
+  assert.equal(f.moved.length, 1);
+  assert.equal(f.moved[0].choice.ask_id, 'ask');
+  assert.equal(f.moved[0].id, 'root');
+  assert.equal(f.moved[0].direct, false);
+  assert.equal(f.moved[0].body, 'Plan C');
+  assert.equal((await a.draft()).body, '');
+  assert.equal(f.requests.length, 0);
+});

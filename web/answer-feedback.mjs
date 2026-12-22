@@ -3,6 +3,9 @@
 import { pendingPayload, validWaitCounts } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
 
+// Retries share the exact request, even on another copy of an Ask. Keep
+// the local draft owner off the wire and bound to that original request.
+export const answerWriting = new WeakMap();
 const documents = new WeakMap();
 const countReceipts = new WeakMap();
 const painters = new WeakMap();

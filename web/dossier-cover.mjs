@@ -1186,6 +1186,9 @@ export function coverSheet(doc, cover, context, previous = null) {
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const afterAnswer = waitContext.answering;
+    waitContext.withCoverNote = (opener, send) => askField?.answer ? askField.answer(opener, send) : send();
+    waitContext.withCoverReply = (opener, choice, fallback) =>
+      askField?.replyToChoice ? askField.replyToChoice(opener, choice, fallback) : fallback();
     if (inBlock) {
       waitContext.otherLabel = 'Reply…';
       if (coverActions?.replyToChoice) {
@@ -1366,6 +1369,8 @@ export function coverSheet(doc, cover, context, previous = null) {
         excerpt, start: 0, end: Array.from(excerpt).length, section: 'Decided' } : null;
       askField = kept?.scope === scope && kept.askField || drawCoverAsk(doc, row);
       if (row !== askField.row) preferred.set(row, askField.row);
+      askField.options = asks.some(wait => !wait.answer && !wait.go_ahead_changed &&
+        (wait.go_ahead || wait.can_choose && wait.options?.length));
       coverActions.writeAsk(askField, { id: ctx.rootId, topicId: ctx.topicId,
         keeper: writer ?? ctx.namer, quote: writer ? askQuote : decisionQuote });
     }
