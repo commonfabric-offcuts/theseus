@@ -81,7 +81,7 @@ class WikiFieldReplacementCase(ReaderCase):
         self.occupy()
         wiki = self.committed(self.command("wiki.create", {
             "name": "Dock log", "purpose": "keeps", "keeper_id": "agent-a", "approve_first": True,
-        }, {"topic_id": "t1"}, actor="agent-a"))["wiki_id"]
+        }, {"topic_id": "t1"}))["wiki_id"]
         self.sql("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,1)", (wiki, self.page))
         before = self.snapshot()
         for flags in ({}, {"replace": True}):
