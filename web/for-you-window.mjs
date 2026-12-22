@@ -1614,17 +1614,21 @@ export class ForYouWindow {
       if (!this.motion.matches) frame.panel.animate([{ translate: `0 ${entranceDistance}px`, opacity: 0 }, { translate: '0 0', opacity: 1 }], 180);
     }
     const outcomeStarting = this.outcomeOpener && !this.loaded;
-    const emptyOutcome = !first && !answers && elsewhere && !count;
+    // A topic tally can be "0" or "0+" while the rest of the outcome still has work.
+    const emptyOutcome = elsewhere && this.loaded && this.cursor == null &&
+      shownCount === 0 && !visible.length && !answers;
     const titleCount = first || this.scope || elsewhere || checking ? count : more ? shownCount : 0;
     frame.byline.classList.toggle('for-you-empty-byline', emptyOutcome);
     if (outcomeStarting) {
       frame.byline.textContent = this.readFailed ? ' — Could not read For you' : ' — Loading…';
     } else if (folded && emptyOutcome) {
       const parts = this.elsewhereCounts().map(({ count, question, short }) =>
-        ` · ${count} ${question ? 'elsewhere' : short}`);
+        ` ${count} ${question ? 'elsewhere' : short}`);
       parts.unshift(' — Nothing here');
-      if (frame.byline.textContent !== parts.join('')) {
-        frame.byline.replaceChildren(...parts.map(text => node(this.doc, 'span', '', text)));
+      // Keep separators on the preceding line when the caption wraps.
+      const groups = parts.map((text, index) => index + 1 < parts.length ? text + ' ·' : text);
+      if (frame.byline.textContent !== groups.join('')) {
+        frame.byline.replaceChildren(...groups.map(text => node(this.doc, 'span', '', text)));
       }
     } else if (first || (this.scope && !folded) || elsewhere || checking || answers) {
       const peek = isNotice(first) ? noticeHeading(first)

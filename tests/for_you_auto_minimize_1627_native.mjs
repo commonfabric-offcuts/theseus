@@ -10,7 +10,7 @@ const engines = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const [output, filter = '.'] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
 
-async function exercise(browser, key, look) {
+async function exercise(browser, key, look, fromHeader = false) {
   const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
   const { control, exit, errors } = fixtureControl(child);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 },
@@ -46,7 +46,8 @@ async function exercise(browser, key, look) {
     await page.goto(origin + '/?topic=' + seed.other_topic + '&message=' + seed.note + '&land=dossier');
     await folded(true);
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
-    await title.click();
+    if (fromHeader) await page.locator('.topic-header-wait').click();
+    else await title.click();
     const measure = () => byline.evaluate(el => {
       const bounds = el.closest('.for-you-window').getBoundingClientRect();
       const text = el.getBoundingClientRect();
@@ -88,6 +89,12 @@ async function exercise(browser, key, look) {
       await folded(false);
       assert.ok(await scope.isVisible());
       await shot(tag + '-reopened');
+      if (fromHeader) {
+        assert.equal(await scope.textContent(), 'Show this outcome ›');
+        assert.deepEqual(faults, []);
+        console.log(key, 'passed', JSON.stringify(report));
+        return;
+      }
     }
     // The narrowest manually resized bar must retain all three groups too.
     const grip = await panel.locator('.floating-window-grip').boundingBox();
@@ -122,6 +129,7 @@ for (const engine of ['chromium', 'webkit']) {
     for (const look of ['paper', 'black']) {
       const key = engine + '-1440-' + look;
       if (new RegExp(filter).test(key)) await exercise(browser, key, look);
+      if (new RegExp(filter).test(key + '-header')) await exercise(browser, key + '-header', look, true);
     }
   } finally { await browser.close(); }
 }

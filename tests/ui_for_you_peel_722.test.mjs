@@ -856,15 +856,45 @@ test('draining a desktop outcome folds with just the nonzero counts, then manual
     assert.equal(fold?.ms, 600);
     fold.fn();
     assert.equal(state.folded, true);
-    assert.deepEqual(byline.children.map(part => part.textContent), [' — Nothing here', ' · 9 elsewhere', ' · 1 deadline']);
+    assert.deepEqual(byline.children.map(part => part.textContent), [' — Nothing here ·', ' 9 elsewhere ·', ' 1 deadline']);
     setAnswer({ ...empty, elsewhere: 0, elsewhere_releases: 1, elsewhere_deadlines: 2 });
     await fy.load();
-    assert.deepEqual(byline.children.map(part => part.textContent), [' — Nothing here', ' · 1 release', ' · 2 deadlines']);
+    assert.deepEqual(byline.children.map(part => part.textContent), [' — Nothing here ·', ' 1 release ·', ' 2 deadlines']);
     dispatch(title, 'click');
     await fy.load();
     assert.equal(fy.emptyTimer, null);
     assert.equal(state.folded, false);
     assert.equal(fy.outcomeScopeButton.hidden, false);
+  } finally { fy.dispose(); }
+});
+
+test('a folded topic shows elsewhere counts only after the whole outcome reads empty', async () => {
+  const { fy, doc, setAnswer, timers } = makeEnv(sampleItems().slice(0, 1));
+  fy.workspace = 'w1';
+  fy.now = () => 0;
+  try {
+    fy.setTopic('t1', 'Here', 1);
+    await fy.load();
+    assert.equal(fy.openTopic(doc.createElement('button')), true);
+    timers.get(fy.refreshTimer).fn();
+    await fy.reload();
+    const empty = { count: 0, items: [], next_cursor: null, elsewhere_releases: 1 };
+    setAnswer(empty);
+    await fy.load();
+    const fold = timers.get(fy.emptyTimer);
+    assert.equal(fold?.ms, 600);
+    fold.fn();
+    const { byline, state } = fy.frame;
+    assert.equal(state.folded, true);
+    assert.equal(byline.children.map(part => part.textContent).join(''), ' — Nothing here · 1 release');
+    // The topic still has zero waits, but another topic in this outcome has one.
+    setAnswer({ ...empty, count: 1, items: sampleItems().slice(1) });
+    await fy.load();
+    assert.equal(byline.classList.contains('for-you-empty-byline'), false);
+    // A page of notices can have zero counted waits and a continuation.
+    setAnswer({ ...empty, next_cursor: [100, 0, 1] });
+    await fy.load();
+    assert.equal(byline.classList.contains('for-you-empty-byline'), false);
   } finally { fy.dispose(); }
 });
 
@@ -897,7 +927,7 @@ test('returning to an empty outcome arms a fresh fold that new rows can cancel',
       } else {
         timers.get(id).fn();
         assert.equal(fy.frame.state.folded, true);
-        assert.deepEqual(fy.frame.byline.children.map(part => part.textContent), [' — Nothing here', ' · 2 releases']);
+        assert.deepEqual(fy.frame.byline.children.map(part => part.textContent), [' — Nothing here ·', ' 2 releases']);
       }
     }
   } finally { fy.dispose(); }
