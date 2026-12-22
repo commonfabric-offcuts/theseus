@@ -209,6 +209,10 @@ export function railPrefs(doc) {
     return ['Health', 'People', 'You', 'Help'].includes(section) ? section : undefined;
   }
 
+  function refreshSearch() {
+    if (panel.open && search.value.trim()) render();
+  }
+
   function render(person) {
     const query = search.value.trim();
     heading.textContent = query ? 'Search: ' + query : section === 'Help' ? TITLE
@@ -228,7 +232,10 @@ export function railPrefs(doc) {
       active = next;
       if (next === 'Help') return showGuide(panel.querySelector('.interaction-guide dl'));
       if (next === 'You') { account?.open(); return; }
-      if (next) return pages?.show(next, person);
+      // The shortcut can restore Health before bootstrap connects its view.
+      // Leave a pending page inactive so connect's render still loads it.
+      if (!pages) active = undefined;
+      else if (next) return pages.show(next, person);
     }
   }
 
@@ -385,10 +392,12 @@ export function railPrefs(doc) {
       }
     },
     renameViewer(name) {
+      if (panel.querySelector('.account-name').textContent === name) return;
       showAccountName(start, panel, name, shortcut);
       if (visiblePage() === 'You') heading.textContent = name;
+      refreshSearch();
     },
-    refreshSearch() { if (panel.open && search.value.trim()) render(); },
+    refreshSearch,
     signedOut() {
       const link = panel.querySelector('#settings-people');
       link.hidden = true;

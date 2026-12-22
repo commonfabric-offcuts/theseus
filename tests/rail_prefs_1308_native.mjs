@@ -92,6 +92,10 @@ async function verify(page, { origin, token }, run) {
   await reset.waitFor();
   assert.deepEqual(await panel.locator('[data-section]').evaluateAll(rows => rows.map(row => row.dataset.section)),
     ['You','Appearance','Reading','Side rail','Gestures','Keyboard shortcuts','Notifications','People','Health','Help']);
+  for (const label of ['Appearance', 'Reading', 'Side rail', 'Gestures', 'Notifications']) {
+    const button = panel.locator('button[data-section="' + label + '"]');
+    assert.equal((await button.textContent()).slice(1), label);
+  }
   if (phone) {
     run.spacing = [];
     for (const density of ['compact', 'regular', 'roomy']) {

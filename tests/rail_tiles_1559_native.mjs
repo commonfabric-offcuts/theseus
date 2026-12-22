@@ -24,6 +24,42 @@ async function fixture(args, run) {
   finally { child.stdin.end(); assert.equal((await exit).code, 0, errors()); }
 }
 
+// Mount the served Settings module before bootstrap supplies its page views
+// and before the local viewer's display name arrives from the directory.
+async function checkStartup(origin) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    page.setDefaultTimeout(6000);
+    await page.route('**/app.mjs', route => route.fulfill({ contentType: 'text/javascript', body: `
+      import { railPrefs } from './rail-prefs.mjs';
+      localStorage.setItem('theseus-settings-section', 'Health');
+      window.settings = railPrefs(document);
+    ` }));
+    await page.goto(origin);
+    await page.keyboard.press(await page.locator('#settings-open').getAttribute('aria-keyshortcuts'));
+    const dialog = page.locator('#settings-dialog[open]');
+    assert.equal(await dialog.locator('.settings-pane h2').textContent(), 'Health');
+    const shown = await page.evaluate(() => {
+      const calls = [];
+      window.settings.connect({ permission: () => undefined, views: { show: name => calls.push(name) } });
+      window.settings.account({ instance_id: 'local' }, 'Someone');
+      const initial = calls.slice();
+      document.querySelector('#health-link').click();
+      return { initial, afterClick: calls };
+    });
+    const search = dialog.locator('input');
+    await search.fill('Miriam');
+    const results = dialog.locator('.settings-results');
+    assert.equal(await results.textContent(), 'No settings match');
+    await page.evaluate(() => window.settings.renameViewer('Miriam'));
+    const matches = await results.locator('strong').allTextContents();
+    await page.evaluate(() => window.settings.renameViewer('Someone'));
+    assert.equal(await search.inputValue(), 'Miriam');
+    assert.equal(await results.textContent(), 'No settings match');
+    assert.deepEqual({ shown, matches }, { shown: { initial: ['Health'], afterClick: ['Health'] }, matches: ['Miriam'] });
+  } finally { await page.close(); }
+}
+
 async function check({ origin, topic, session, shortTree }, width, look) {
   const phone = width === 390, height = phone ? 844 : 900;
   const key = [session ? 'people' : shortTree ? 'short' : 'rail', width, look].join('-');
@@ -241,6 +277,7 @@ async function check({ origin, topic, session, shortTree }, width, look) {
       await close();
       return;
     }
+    assert.equal(await rail.locator('#outline-keys, .ol-keys').count(), 0);
     const who = (await account.getAttribute('aria-label')).replace(/, Settings$/, '');
     const help = dialog.locator('.interaction-guide');
     for (let i = 0; i < 2; ++i) {
@@ -340,6 +377,7 @@ try {
   // With eleven outcomes and New outcome, the strip fits its own scrollport
   // but the last face can be under the fixed tiles before For you sticks.
   await fixture(['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live'], async ({ origin, agent }, control) => {
+    if (!before) await checkStartup(origin);
     const workspaces = Array.from({ length: 10 }, (_, i) => ({ id: 'pier-' + i, title: 'Pier ' + i, team: [agent] }));
     await control({ method: 'navigation_workspaces', workspaces });
     await control({ method: 'navigation_topics', topics: [{ id: 'boat', title: 'Boat launch', workspace_id: 'pier-9' }] });
