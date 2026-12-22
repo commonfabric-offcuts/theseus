@@ -151,11 +151,23 @@ class CompletionCase(AgentCLIBase):
             mid = self.asks()[-1]
         self.assertEqual(len(self.asks()), 3)
 
+    def test_empty_run_records_its_time_without_claiming_the_wiki_is_ready(self):
+        with self.clock("2026-12-13T21:00:00Z"):
+            made = self.committed(self.command("wiki.create", {
+                "name": "Empty", "purpose": "learns", "keeper_id": "agent-a", "cadence": "nightly",
+            }, {"topic_id": "t1"}))
+        self.wiki = {"wiki_id": made["wiki_id"]}
+        tell = self.wake(14)
+        self.committed(self.ran(14))
+        self.assertEqual(self.records(self.wiki)["last_run_ms"], utc_ms("2026-12-14T14:58:00Z"))
+        self.assertEqual(self.asks(), [])
+        self.assertEqual(self.schedule(self.wiki).get("last_completed_tell_id"), tell["message_id"])
+
     def test_failed_receipt_does_not_consume_the_run_or_advance_the_schedule(self):
         self.wake(14)
         before = self.schedule(self.wiki)
-        with patch.object(wiki_done, "count", side_effect=Refusal("WIKI_EMPTY", "Empty fixture")):
-            self.rejected(self.ran(14), "WIKI_EMPTY")
+        with patch.object(wiki_done, "count", side_effect=Refusal("FORBIDDEN", "Fixture refusal")):
+            self.rejected(self.ran(14), "FORBIDDEN")
         self.assertIsNone(self.records(self.wiki)["last_run_ms"])
         self.assertEqual(self.schedule(self.wiki), before)
         self.assertEqual(self.asks(), [])

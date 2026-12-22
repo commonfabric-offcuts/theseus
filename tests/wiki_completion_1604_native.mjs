@@ -10,7 +10,8 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['app.mjs', 'reader.mjs', 'menu-route.mjs', 'ask-choice-controls.mjs']);
+const build = pencilBuild(['app.mjs', 'reader.mjs', 'menu-route.mjs', 'ask-choice-controls.mjs',
+  'wiki-page-frame.mjs', 'wiki-proposed.mjs', ...(before ? [] : ['wiki-completion.mjs'])]);
 await mkdir(out, { recursive: true });
 const report = { engine, before, cases: [], errors: [] };
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -28,8 +29,8 @@ async function exercise(width, look, entry, option, proposed) {
   page.on('pageerror', error => report.errors.push(error.message));
   page.on('request', request => {
     if (request.url().endsWith('/api/command')) {
-      const { kind, args, target } = request.postDataJSON();
-      if (kind === 'message.choose') sample.choices.push({ args, target });
+      const { kind, args, target, expected } = request.postDataJSON();
+      if (kind === 'message.choose') sample.choices.push({ args, target, revision: expected.message_revision });
     }
   });
   report.cases.push(sample);
@@ -77,6 +78,7 @@ async function exercise(width, look, entry, option, proposed) {
     const receipt = await (await result).json();
     assert.equal(receipt.status, 'committed');
     assert.equal(receipt.result.message_id, ask);
+    assert.equal(sample.choices[0].revision, proposed ? 2 : 1);
     assert.equal(receipt.result.choice.option, option);
     assert.equal(sample.choices.length, 1);
     if (option === 'Needs changes') {
@@ -89,6 +91,8 @@ async function exercise(width, look, entry, option, proposed) {
     } else if (option === 'Review proposals') {
       const proposal = page.locator('.wiki-proposal-row').filter({ hasText: 'The ferry moves to Pier 3.' });
       await proposal.first().waitFor();
+      const all = page.locator('.wiki-page-frame').getByRole('button', { name: 'All', exact: true });
+      assert.equal(await all.getAttribute('aria-pressed'), 'true');
       await page.waitForURL(url => url.searchParams.get('wiki') === wiki);
       sample.opened = wiki;
     } else {

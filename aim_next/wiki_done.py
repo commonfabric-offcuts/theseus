@@ -83,7 +83,14 @@ def completion_ask(store, db, actor, topic, wiki, tell, end_ms, counts):
     wiki_id, owner = wiki["id"], topic["owner_id"]
     state = wiki_cadence.read_state(db, wiki_id)
     mid = state.get("completion_ask_id")
-    receipt = dict(count(store, db, actor, wiki_id), scheduled=True, question_counts=counts)
+    try:
+        receipt = dict(count(store, db, actor, wiki_id), scheduled=True, question_counts=counts)
+    except Refusal as error:
+        if error.code != "WIKI_EMPTY":
+            raise
+        # Keep the scheduler's completion time, but never claim that a Wiki
+        # without a readable page is ready or manufacture a done receipt.
+        return store._wiki_changed(db, topic, wiki_id)
     zone = state.get("schedule", {}).get("timezone", wiki_cadence.PACIFIC)
     window = _window(tell["told_ms"], end_ms, zone)
     title = " ".join(wiki["name"].split())
@@ -92,7 +99,7 @@ def completion_ask(store, db, actor, topic, wiki, tell, end_ms, counts):
     options = ["Looks right", "Needs changes"]
     if receipt["proposed"]:
         options.insert(0, "Review proposals")
-    question = dict(actor_id=owner, text=f"{title} is ready. Ran {window}.",
+    question = dict(actor_id=owner, text=body,
                     options=options, default="Looks right", reason=None)
     operation = f"wiki-ran-ask:{wiki_id}:{tell['told_ms']}"
     if _open_ask(store, db, actor, topic, mid):
