@@ -199,6 +199,7 @@ import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { TopicSharedLinks } from './topic-shared-links.mjs';
+import { revealCoverDetails } from './cover-sections.mjs';
 import { configureCoverActions, copyOfCover, coverLead, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover, sameCoverPicture } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
@@ -5703,6 +5704,7 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
         if (!current()) return false;
         const cover = dossierSection(root)?.querySelector(':scope > .dossier-cover');
         const line = inWindow ?? cover?.querySelector(`[data-cover-wait-source="${CSS.escape(source)}"]`);
+        if (!inWindow) revealCoverDetails(line);
         if (line?.getClientRects().length) return focusWait(line);
       }
     }

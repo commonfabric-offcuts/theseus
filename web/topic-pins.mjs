@@ -702,7 +702,11 @@ export class TopicPins {
       this.run(async () => {
         const page = pin.kind === 'wiki_page' ? (await this.wikiPage(pin, live, 'foreground', 1))?.page
           : await this.currentPage(pin, live, 'foreground');
-        if (page && live()) menu.root.querySelector('.menu-heading').textContent = row.fullTitle = page.name ?? page.title;
+        if (page && live()) {
+          row.fullTitle = page.name ?? page.title;
+          const heading = menu.root.querySelector('.menu-heading');
+          heading.textContent = heading.title = row.fullTitle;
+        }
       });
     }
   }
