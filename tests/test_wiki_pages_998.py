@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import sqlite3
 from unittest.mock import patch
 
@@ -341,6 +342,61 @@ class WikiPageCase(ReaderCase):
         self.assertEqual({row["fact_id"] for row in self.show(page, history=True)["items"]},
                          {unchecked, checked, disputed, retired})
 
+    def test_page_total_counts_only_matching_facts_across_history_and_sections(self):
+        page = self.committed(self.page())["page_id"]
+        self.assertEqual(self.show(page)["total_count"], 0)
+        self.committed(self.command("workspace.create", {"id": "w2", "title": "Private", "team": []}))
+        self.topic("w2", "t2")
+        with sqlite3.connect(self.path) as db:
+            db.executemany(
+                "INSERT INTO knowledge_facts(id,workspace_id,topic_id,subject,words,author_id,created_ms,about,state,section) "
+                "VALUES (?,?,?,'Observation','Reading','owner',1,?,?,?)",
+                [(fact, "w1", "t1", page, state, section) for fact, state, section in (
+                    ("f1", "current", None), ("f2", "current", "About"), ("f3", "current", "Trips"),
+                    ("f4", "retired", "About"), ("f5", "wrong", "About"), ("f6", "wrong", "About"),
+                )] + [("private", "w2", "t2", page, "current", "About")],
+            )
+        self.assertEqual(self.show(page, limit=1)["total_count"], 3)
+        self.assertEqual(self.show(page, limit=1, section="About")["total_count"], 2)
+        ids, args = [], {"limit": 1, "history": True, "section": "About"}
+        for _ in range(5):
+            result = self.show(page, **args)
+            self.assertNotIn("error", result, result)
+            self.assertEqual(result["total_count"], 5)
+            ids.append(result["items"][0]["fact_id"])
+            args["cursor"] = result["next_cursor"]
+        self.assertEqual(ids, ["f1", "f2", "f4", "f5", "f6"])
+        self.assertIsNone(args["cursor"])
+
+    def test_page_total_uses_covering_indexes_only_when_paging(self):
+        page = self.committed(self.page())["page_id"]
+        for words in ("A first reading", "Another reading"):
+            self.committed(self.place(self.fact(words), page))
+        with sqlite3.connect(self.path) as db:
+            db.row_factory = sqlite3.Row
+
+            def read(**args):
+                statements = []
+                db.set_trace_callback(statements.append)
+                result = self.store._view_knowledge_page(db, "owner", {"page_id": page, "section": "Health", **args})
+                db.set_trace_callback(None)
+                self.assertEqual(result["total_count"], 2)
+                return result["next_cursor"], [s for s in statements if "count(*)" in s.lower()]
+
+            self.assertEqual(read(limit=2), (None, []))
+            cursor, first = read(limit=1)
+            self.assertIsNotNone(cursor)
+            end, last = read(limit=1, cursor=cursor)
+            self.assertIsNone(end)
+            self.assertEqual(first, last)
+            query, = first
+            plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + query)]
+            self.assertTrue(any("COVERING INDEX knowledge_page_facts (about=? AND state=? AND section=?)" in line
+                                for line in plan), plan)
+            self.assertTrue(any("knowledge_workspace_recent (workspace_id=? AND state=? AND created_ms=? AND id=?)"
+                                in line for line in plan), plan)
+            self.assertTrue(all("SEARCH" in line and "COVERING INDEX" in line for line in plan), plan)
+
     def test_disputed_continuation_skips_the_current_fact_range(self):
         page = self.committed(self.page())["page_id"]
         for words in ("Earlier disputed reading", "Later disputed reading"):
@@ -635,6 +691,43 @@ class WikiPageCLICase(AgentVerbCase):
         code, output, error = self.run_cli("--json", *args, actor="agent-a")
         self.assertEqual(code, 0, (output, error))
         return [json.loads(line) for line in output.splitlines()]
+
+    def test_page_total_and_shell_cursor_follow_all_facts(self):
+        page = self.committed(self.rows("page", "new", "t1", "--name", "Walks", "--kind", "Log")[0])["page_id"]
+        with sqlite3.connect(self.path) as db:
+            db.executemany(
+                "INSERT INTO knowledge_facts(id,workspace_id,topic_id,subject,words,author_id,created_ms,about,state,section) "
+                "VALUES (?,'w1','t1','Route','Walk','owner',?,?,?,?)",
+                [(f"walk-{i}", i, page, "current" if i < 43 else "retired", "Day's walks $HOME") for i in range(44)],
+            )
+        show = ("page", "show", page)
+        cursor, seen = [], []
+        for index, size in enumerate((20, 20, 3)):
+            code, text, error = self.run_cli(*show, *cursor)
+            self.assertEqual(code, 0, error)
+            result, = self.rows(*show, *cursor)
+            self.assertEqual(len(result["items"]), size)
+            self.assertEqual([line.split(" · ")[0] for line in text.splitlines() if line.startswith("walk-")],
+                             [row["fact_id"] for row in result["items"]])
+            seen.extend(row["fact_id"] for row in result["items"])
+            if index < 2:
+                notice = text.splitlines()[-1]
+                self.assertIn("20 more of 43" if index else "20 of 43", notice)
+                cursor = shlex.split(notice[notice.index("--cursor "):])
+                self.assertEqual(len(cursor), 2)
+                self.assertEqual(json.loads(cursor[1]), result["next_cursor"])
+            else:
+                self.assertIsNone(result["next_cursor"])
+                self.assertNotIn("--cursor", text)
+            self.assertEqual(result["total_count"], 43)
+        self.assertEqual(seen, [f"walk-{i}" for i in reversed(range(43))])
+        code, text, error = self.run_cli(*show, "--limit", "7", "--history")
+        self.assertEqual(code, 0, error)
+        self.assertIn("7 of 44", text)
+        code, text, error = self.run_cli(*show, "--limit", "43")
+        self.assertEqual(code, 0, error)
+        self.assertNotIn("--cursor", text)
+        self.assertNotIn("Showing", text)
 
     def test_cli_creates_places_shows_and_retires(self):
         page = self.committed(self.rows("page", "new", "t1", "--name", "Rivera", "--kind", "Person")[0])["page_id"]
