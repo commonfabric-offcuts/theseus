@@ -29,9 +29,22 @@ for (const [day, visible, spoken] of [
   assert.equal(row.detail.textContent, 'Question · Snoozed · ' + visible);
   assert.equal(row.detail.childElementCount, 0);
   assert.ok(row.button.getAttribute('aria-label').includes('Question · Snoozed until ' + spoken));
-  assert.equal(row.mark.dataset.state, 'read');
+  assert.equal(row.mark.dataset.state, 'new');
+  assert.equal(row.mark.getAttribute('data-snoozed'), '');
   assert.equal(row.unread.textContent, '');
-  assert.notEqual(row.unread.dataset.signal, 'waiting');
+  assert.equal(row.unread.dataset.signal, 'new');
+});
+
+test('reading a snoozed dossier clears only the unread mark and a new reply restores it', t => {
+  const row = fixture(t);
+  for (const unread of [2, 0, 1]) {
+    row.paint({ unread, snoozed_until_ms: at(21) });
+    assert.equal(row.mark.dataset.state, unread ? 'new' : 'read');
+    assert.equal(row.unread.dataset.signal, unread ? 'new' : '');
+    assert.equal(row.unread.textContent, '');
+    assert.equal(row.button.getAttribute('aria-label').includes(' new'), Boolean(unread));
+    assert.equal(row.detail.textContent, 'Snoozed · 4:40 PM');
+  }
 });
 
 test('uncovered and closed dossier labels update in place as a clock wakes and returns', t => {
@@ -45,6 +58,7 @@ test('uncovered and closed dossier labels update in place as a clock wakes and r
     row.paint({ stage: 'Waiting on you', kind: 'Question', waits: true, wait_counts: { questions: 1, to_accept: 0 } });
     assert.equal(row.detail.textContent, 'Question · Waiting on you');
     assert.equal(row.mark.dataset.state, 'waiting');
+    assert.equal(row.mark.getAttribute('data-snoozed'), null);
     assert.equal(row.unread.textContent, '1');
     assert.doesNotMatch(row.button.getAttribute('aria-label'), /Snoozed/);
   }
@@ -52,10 +66,12 @@ test('uncovered and closed dossier labels update in place as a clock wakes and r
 
 test('only the Snoozed stage consumes a wake time', t => {
   const row = fixture(t);
-  row.paint({ snoozed_until_ms: at(22), kind: 'Question' });
+  row.paint({ unread: 0, snoozed_until_ms: at(22), kind: 'Question' });
   assert.equal(row.mark.dataset.state, 'read');
+  assert.equal(row.mark.getAttribute('data-snoozed'), '');
   for (const stage of ['Live · Release 7', 'Checking', 'Waiting']) {
     row.paint({ stage, snoozed_until_ms: at(22) });
+    assert.equal(row.mark.getAttribute('data-snoozed'), null);
     assert.equal(row.detail.textContent, stage);
     assert.doesNotMatch(row.button.getAttribute('aria-label'), /Snoozed|Tuesday/);
   }

@@ -334,7 +334,7 @@ class DossierTags:
             {"actor": actor, "workspace": topic["workspace_id"], "topic": topic["id"], "key": key,
              "cursor": cursor, "limit": 2 * TAG_FOLD_PAGE, "page_size": TAG_FOLD_PAGE}).fetchall()
         next_count = max(0, rows[0]["sampled"] - TAG_FOLD_PAGE) if rows else 0
-        waits, wakes = self._dossier_list_waits(db, actor, topic["id"]) if rows else ({}, {})
+        waits, wakes = self._dossier_list_waits(db, actor, topic) if rows else ({}, {})
         metadata = open_list_items(db, actor, topic, rows, waits, wakes, include_archive_state=True)
         items = []
         for row, fields in zip(rows, metadata):

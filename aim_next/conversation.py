@@ -1533,7 +1533,7 @@ class Conversation:
                                      collect_open=notice_summary)
         stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots else None
         question_counts = {} if args.get("one_dossier") else None
-        waits, wakes = self._dossier_list_waits(db, actor, topic["id"], question_counts) if roots else ({}, {})
+        waits, wakes = self._dossier_list_waits(db, actor, topic, question_counts) if roots else ({}, {})
         items = open_list_items(db, actor, topic, roots[:limit], waits, wakes,
                                 include_placement=True, include_notices=args.get("include_notices", False),
                                 newest_unread=question_counts is not None, stars=stars)

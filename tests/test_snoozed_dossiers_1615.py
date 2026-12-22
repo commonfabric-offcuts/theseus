@@ -86,6 +86,46 @@ class SnoozedDossiers(ReaderCase):
         self.undo(second)
         self.check(root, "Waiting on you")
 
+    def test_archiving_suspends_the_wake_and_bringing_back_restores_it(self):
+        root = self.ask()
+        self.tag(root)
+        self.committed(self.snooze(root))
+        for action, key, target, values in (
+                ("topic.update", "topic", "t1", ({"archived": True}, {"archived": False})),
+                ("outcome.end_set", "workspace", "w1", ({"state": "archived"}, {"state": "open"}))):
+            for closed, args in zip((True, False), values):
+                where = {key + "_id": target}
+                version = self.store.view("owner", key, where)[key]["version"]
+                self.committed(self.command(action, args, where, {key + "_revision": version}))
+                if closed:
+                    for name, options in (("topic_open_dossiers", {}), ("topic_open_dossiers_by_tag", {"name": "Project"}),
+                                          ("dossier_tagged", {"name": "Project"})):
+                        with self.subTest(action=action, view=name):
+                            page = self.store.view("owner", name, dict(options, topic_id="t1"))
+                            row = next(item for item in page["items"] if item["root_id"] == root)
+                            self.assertNotEqual(row["stage"], "Snoozed")
+                            self.assertNotIn("snoozed_until_ms", row)
+                else:
+                    self.check(root, "Snoozed", self.until)
+
+    def test_settled_asks_cannot_move_a_live_wake_earlier_even_with_a_retained_timer(self):
+        root = self.post("Opening day")
+        self.tag(root)
+        first = self.ask(reply_to=root)
+        self.committed(self.snooze(first))
+        self.committed(self.command("message.withdraw", target={"message_id": first}, actor="agent-a"))
+        second = self.ask(reply_to=root)
+        self.committed(self.snooze(second))
+        self.post("Friday", actor="owner", reply_to=second)
+        self.assertEqual(timers.SnoozeCase.timers(self), {})
+        last = self.ask(actor="agent-b", reply_to=root)
+        self.committed(self.snooze(last, until_ms=self.until + 60000))
+        # Normal settlement clears both timers. Exercise a stale timer snapshot
+        # independently so the list never treats the timer as proof of a wait.
+        stale = snoozes.Timers(True, {first: self.until, second: self.until, last: self.until + 60000}, {})
+        with patch.object(snoozes, "read", return_value=stale):
+            self.check(root, "Snoozed", self.until + 60000)
+
     def test_moving_and_the_first_page_share_one_reader_snapshot(self):
         root = self.ask()
         self.committed(self.snooze(root))

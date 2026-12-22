@@ -100,7 +100,8 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
     const folderOpen = singleDossier ? current : !closed || inWindow;
     const icon = folderOpen ? 'dossier-open' : 'dossier-closed';
     if (mark.firstElementChild?.dataset.glyph !== icon) mark.replaceChildren(glyph(icon, mark.ownerDocument, 14));
-    const state = row.waits ? 'waiting' : row.unread && !snoozed ? 'new' : 'read';
+    mark.toggleAttribute('data-snoozed', snoozed);
+    const state = row.waits ? 'waiting' : row.unread ? 'new' : 'read';
     if (mark.dataset.state !== state) mark.dataset.state = state;
     return;
   }
