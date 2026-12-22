@@ -64,10 +64,22 @@ export class PersonReads {
     this.requests.set(part, request);
     const shared = part === 'person_shared';
     const args = { person_id: this.id, ...(!shared && { part }), ...(more && { cursor: before.next_cursor }) };
-    const answer = await this.read(shared ? part : 'person', args);
+    let answer;
+    try { answer = await this.read(shared ? part : 'person', args); }
+    catch (error) {
+      if (this.requests.get(part) !== request) return;
+      throw error;
+    }
     if (this.requests.get(part) !== request) return;
     if (answer.person_id !== this.id || (!shared && (answer.part !== part || !Array.isArray(answer.items))))
       throw Error('Could not confirm this person.');
+    // Background count refreshes often repeat the same first page. Keep
+    // visibly paged history, focus and selections when that page is unchanged.
+    if (!more && before && part !== 'person_shared' && this.first?.get(part) === JSON.stringify(answer)) return;
+    if (!more && !shared) {
+      this.first ??= new Map();
+      this.first.set(part, JSON.stringify(answer));
+    }
     const page = more ? { ...answer, items: before.items.concat(answer.items) } : answer;
     this.pages.set(part, page);
     return page;
@@ -102,7 +114,8 @@ export class PeopleRail {
     if (handles.bootstrap.actor_kind !== 'human' || this.job?.handles === handles && this.cancel) return;
     this.cancel?.();
     const job = this.job = { handles };
-    const current = () => this.job === job && this.outline.handles === handles && handles.current?.() !== false;
+    const current = () => this.job === job && this.outline.handles === handles &&
+      !this.outline.sessionFenced?.() && handles.current?.() !== false;
     this.cancel = afterPaint(this.doc.defaultView, () => {
       this.cancel = null;
       if (!current()) return;
@@ -125,6 +138,8 @@ export class PeopleRail {
     let el = this.buttons.get(key);
     if (!el) {
       el = button(doc, strip ? 'ol-tile person-tile' : 'person-row', () => {
+        if (this.outline.sessionFenced?.()) return;
+        strip?.hideTip();
         const page = this.outline.handles?.personPage;
         if (page?.id === el.person.id) page.show('messages', true);
         else this.outline.open(personTarget(el.person), el.person.name);
@@ -229,13 +244,22 @@ export class PersonPage {
       node(doc, 'span', 'topic-header-wait-mark', '?'), node(doc,'span',''));
     this.wait.hidden = true;
     this.bar = node(doc,'div','topic-header-bar person-bar',this.tabs,this.wait);
+    this.phoneWait = button(doc, 'topic-header-wait person-phone-wait', () => this.show('waiting',true),
+      node(doc, 'span', 'topic-header-wait-mark', '?'), node(doc,'span',''));
+    this.phoneWait.hidden = true;
+    this.eyebrow.after(this.phoneWait);
     this.panel = node(doc,'section','person-content');
     this.panel.id = 'person-content';
     this.panel.setAttribute('role','tabpanel');
     this.notice = node(doc, 'div', 'notice person-notice');
     this.notice.setAttribute('role', 'status');
     this.notice.hidden = true;
-    header.after(this.bar, this.notice, this.panel);
+    this.waitingPanel = node(doc,'section','person-content');
+    this.waitingPanel.id = 'person-waiting-panel';
+    this.waitingPanel.setAttribute('role','tabpanel');
+    this.waitingPanel.setAttribute('aria-labelledby','person-waiting');
+    this.tabs.querySelector('[data-tab=waiting]').setAttribute('aria-controls', this.waitingPanel.id);
+    header.after(this.bar, this.notice, this.panel, this.waitingPanel);
     doc.body.dataset.personPage = '';
     this.show('messages');
   }
@@ -255,6 +279,7 @@ export class PersonPage {
     this.chip.disabled = true;
     this.reads = new PersonReads(this.id, this.read);
     this.panel.replaceChildren();
+    this.waitingPanel.replaceChildren();
     this.tells.replaceChildren();
     this.column?.replaceChildren();
     this.say('People could not be refreshed. Reopen this page to try again.');
@@ -274,9 +299,10 @@ export class PersonPage {
     if (!this.dm) this.doc.getElementById('topic-title').textContent = person.name;
     this.badge.textContent = person.asks_waiting;
     this.wait.lastChild.textContent = person.asks_waiting + ' for you';
-    this.wait.hidden = this.badge.hidden = !person.asks_waiting;
+    this.phoneWait.lastChild.textContent = this.wait.lastChild.textContent;
+    this.phoneWait.hidden = this.wait.hidden = this.badge.hidden = !person.asks_waiting;
     this.drawColumn();
-    if (changed) this.render();
+    if (changed) { this.say(''); this.render(); }
     for (const part of new Set(['person_shared','tells', ...parts[this.tab]])) this.load(part);
   }
   async load(part, more = false) {
@@ -306,9 +332,11 @@ export class PersonPage {
     request.busy = true;
     try {
       const receipt = await this.send(request.command, request.target, request.args, {}, request.operation);
-      if (receipt.recorded === true || receipt.status === 'committed') this.attempts.delete(key);
+      if (receipt.operation_id !== request.operation || receipt.kind !== request.command ||
+          receipt.instance_id !== this.instanceId) throw Error('Unconfirmed receipt');
+      if (receipt.recorded === true) this.attempts.delete(key);
       if (!this.current()) return;
-      if (receipt.status === 'committed') return receipt.result;
+      if (receipt.status === 'committed' && receipt.recorded === true) return receipt.result;
       this.say(receipt.error?.message || 'Could not confirm the action. Try again.');
     } catch {
       if (this.current()) this.say('Could not confirm the action. Try again.');
@@ -317,7 +345,7 @@ export class PersonPage {
   async message(opener) {
     if (!this.person || !this.current()) return;
     const result = await this.act('dm', 'dm.open', {}, { person_id:this.id });
-    if (!result?.topic_id || !this.current()) return;
+    if (!result?.topic_id || !this.current() || !this.person) return;
     if (this.dm && result.topic_id !== this.dm) return this.say('Could not confirm the private topic.');
     this.show('messages');
     this.write(result.topic_id, this.person, opener);
@@ -330,6 +358,8 @@ export class PersonPage {
       el.setAttribute('aria-selected', String(active));
       el.tabIndex = active ? 0 : -1;
     }
+    this.panel.hidden = tab === 'waiting';
+    this.waitingPanel.hidden = tab !== 'waiting';
     this.panel.setAttribute('aria-labelledby','person-' + tab);
     if (land) this.land();
     if (this.person) {
@@ -396,8 +426,8 @@ export class PersonPage {
     else if (tab === 'shared') this.renderShared(shared);
     else {
       // Keep the registered editor and its selection alive while a reply is open.
-      if (panel.querySelector('.person-reply:not(:empty)')) return;
-      panel.replaceChildren(...parts.waiting.map(part => this.waiting(part, pages.get(part))));
+      if (this.waitingPanel.querySelector('.person-reply[data-card-reply],.person-reply[data-opening]')) return;
+      this.waitingPanel.replaceChildren(...parts.waiting.map(part => this.waiting(part, pages.get(part))));
     }
   }
   renderActivity(page, shared) {
@@ -466,11 +496,17 @@ export class PersonPage {
       const prompt = node(doc,'div','wh-question',row.excerpt);
       const current = () => this.current() && entry.isConnected;
       if (incoming) {
-        const reply = opener => this.reply(row,replyHost,opener,current);
+        const reply = async opener => {
+          replyHost.dataset.opening = '';
+          try { await this.reply(row,replyHost,opener,current); }
+          finally { delete replyHost.dataset.opening; }
+        };
         const choice = row.question?.choice_rows?.find(c => c.actor_id === viewer && c.ask_id === row.message_id);
-        const context = { viewer, current, topicId:row.topic_id, otherReply:(_, opener) => reply(opener),
+        const context = { viewer, current, topicId:row.topic_id, showReason:false, otherReply:(_, opener) => reply(opener),
           committing: () => () => this.refresh(), answering: () => () => this.refresh() };
-        const controls = choice ? choiceControls(doc, choice, context) : null;
+        const controls = choice?.can_choose ? choiceControls(doc, { ...choice, can_close_stale:false }, context) : null;
+        for (const option of controls?.querySelectorAll('button[data-option]') ?? [])
+          option.toggleAttribute('data-default', option.dataset.option === choice.default);
         if (controls) actions.append(controls);
         if (!controls && row.go_ahead) {
           // The list excerpt alone is insufficient authority to answer a permission ask.

@@ -61,3 +61,84 @@ test('Nudge is a Tell in the original ask thread, with no change to the ask cloc
   assert.equal(args.intent, 'tell');
   assert.ok(args.body);
 });
+
+import { PersonPage, PeopleRail } from '../web/person-pages.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+
+function pageForTest(options) {
+  const doc = miniDocument();
+  doc.defaultView = { crypto: { randomUUID: () => 'same-operation' } };
+  return Object.assign(Object.create(PersonPage.prototype), {
+    id:'maya', viewer:'reader', name:'Maya', person:{id:'maya', name:'Maya Chen'},
+    current: () => true, doc, reads:new PersonReads('maya'), attempts:new Map(), panel:doc.byId('panel'), notice:doc.byId('notice'),
+    ...options,
+  });
+}
+
+test('People waits for paint and ignores a response from a retired outline', async () => {
+  const calls = [], win = { requestAnimationFrame: job => { win.paint = job; }, setTimeout: job => { win.after = job; } };
+  let release;
+  const handles = { bootstrap:{ actor_kind:'human', instance_id:'i' },
+    view: (...args) => { calls.push(args); return new Promise(resolve => { release = resolve; }); } };
+  const outline = { handles, paint: () => assert.fail('retired rail painted') };
+  const rail = Object.assign(Object.create(PeopleRail.prototype), { doc:{defaultView:win}, outline, items:[] });
+  rail.refresh(handles);
+  rail.refresh(handles);
+  assert.deepEqual(calls, []);
+  win.paint();
+  assert.deepEqual(calls, []);
+  win.after();
+  assert.deepEqual(calls, [['people',{},'background']]);
+  outline.handles = {};
+  release({instance_id:'i',items:[{id:'maya'}]});
+  await Promise.resolve();
+  assert.deepEqual(rail.items, []);
+});
+
+test('Shared reads omit paging fields, display uncapped totals, and open each destination', async () => {
+  const opened = [];
+  const page = pageForTest({ open: route => opened.push(route) });
+  const reads = new PersonReads('maya', async (name,args) => {
+    assert.equal(name,'person_shared');
+    assert.deepEqual(args,{person_id:'maya'});
+    return { person_id:'maya', totals:{topics:3,outcomes:1,wikis:1,dossiers:1},
+      topics:[{id:'topic',title:'Signage',workspace_title:'Garden',wait_counts:{questions:1}}],
+      outcomes:[{id:'garden',title:'Garden'}], wikis:[{id:'wiki-plan',name:'Plan',topic_id:'topic'}],
+      dossiers:[{id:'root',topic_id:'topic',title:'Art',workspace_title:'Garden',topic_title:'Signage'}] };
+  });
+  page.renderShared(await reads.load('person_shared'));
+  assert.match(page.panel.text, /3 topics · 1 outcome · 1 wiki/);
+  assert.match(page.panel.text, /1 waiting on you/);
+  for (const row of page.panel.querySelectorAll('.person-shared-row')) row.onclick();
+  assert.deepEqual(opened.map(routeHref), ['?topic=topic','?workspace=garden','?topic=topic&wiki=wiki-plan','?topic=topic&message=root&land=dossier']);
+});
+
+test('Outgoing questions nudge the original thread and use the existing Withdraw action', async () => {
+  const calls = [];
+  const page = pageForTest({ act: async (...args) => { calls.push(args); return {message_id:'sent'}; },
+    withdraw: async id => { calls.push(id); return true; }, refresh: () => calls.push('refresh') });
+  const section = page.waiting('waiting_on_them',{total:1,items:[{
+    message_id:'original',topic_id:'topic',topic_title:'Signage',workspace_title:'Garden',excerpt:'Ready?'}]});
+  const [nudge, withdraw] = section.querySelectorAll('button.chip');
+  await nudge.onclick();
+  await withdraw.onclick();
+  assert.deepEqual(calls, [['original','message.post',{topic_id:'topic'},
+    {body:'A quick reminder about this question.',reply_to:'original',intent:'tell',addressees:['maya']}], 'original','refresh']);
+});
+
+test('An uncertain dm.open retries the same operation and only writes in the confirmed pair', async () => {
+  const calls = [], written = [];
+  const page = pageForTest({ dm:'topic', show: () => {}, write: (...args) => written.push(args),
+    send: async (...args) => {
+      calls.push(args);
+      if (calls.length === 1) throw Error('disconnected');
+      return {status:'committed',recorded:true,operation_id:args[4],kind:args[0],result:{topic_id:calls.length === 2 ? 'wrong' : 'topic'}};
+    } });
+  await page.message('pencil');
+  await page.message('pencil');
+  assert.deepEqual(calls[0], ['dm.open',{},{person_id:'maya'},{},'same-operation']);
+  assert.deepEqual(calls[1], calls[0]);
+  assert.equal(written.length,0);
+  await page.message('pencil');
+  assert.deepEqual(written,[['topic',page.person,'pencil']]);
+});

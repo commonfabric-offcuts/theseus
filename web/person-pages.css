@@ -87,6 +87,7 @@ body[data-person-page]:not([data-person-tab=messages]) :is(#feed-wheelhouse,#top
 .person-activity .open-dossier-unread { align-self:center }
 .person-activity .topic-state { grid-row:1; grid-column:4; max-width:10rem; overflow:hidden; text-overflow:ellipsis }
 .person-place { grid-column:3; grid-row:2 }
+.person-waiting .wh-status { display:flex; align-items:center; gap:.5rem }
 .person-waiting.outgoing .wh-wait { border:1px solid var(--line); background:none }
 .person-waiting.outgoing .wh-status::before { background:none; box-shadow:inset 0 0 0 1px var(--muted) }
 .person-waiting .wh-actions { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap }
@@ -114,7 +115,7 @@ body[data-person-page]:not([data-person-tab=messages]) :is(#feed-wheelhouse,#top
   .person-message.chip { margin:0; min-height:44px }
   .person-bar .topic-header-tabs { width:100%; justify-content:space-between; gap:4px }
   .person-bar .topic-header-tab { min-height:44px; font-size:clamp(.72rem,3.5vw,.9rem); gap:4px }
-  .person-bar .topic-header-tab svg, .person-bar .topic-header-wait { display:none }
+  .person-bar .topic-header-wait { display:none }
   .person-activity { grid-template-columns:.75rem 3.6rem minmax(0,1fr) auto; gap:.25rem .4rem; padding-inline:0 }
   .person-activity time { font-size:.6875rem }
   .person-excerpt { grid-column:3/-1 }
@@ -122,3 +123,11 @@ body[data-person-page]:not([data-person-tab=messages]) :is(#feed-wheelhouse,#top
   .person-topics .knowledge-shelf, .person-shelves { grid-template-columns:1fr; gap:0 }
   .person-waiting .wh-actions button { min-height:44px }
 }
+.person-phone-wait { display:none }
+.person-waiting .wh-wait + .wh-wait { margin-top:.625rem }
+body[data-person-page] #messages > .wh-topic .wh-first { display:none }
+@media(max-width:760px) {
+  .person-phone-wait:not([hidden]) { display:inline-flex; margin-inline-start:auto; min-height:44px }
+}
+
+@media (max-width:700px) { .person-bar .topic-header-tab svg { display:none } }

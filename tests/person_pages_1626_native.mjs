@@ -1,0 +1,186 @@
+// Run this driver from the clean control or candidate checkout.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine = 'chromium', filter = '.'] = process.argv.slice(2);
+const before = process.argv.includes('--before');
+const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const build = pencilBuild(before ? ['outline-rail.mjs'] : ['outline-rail.mjs', 'person-pages.mjs', 'person-pages.css']);
+const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+const script = fileURLToPath(new URL('fixtures/person_pages.py', import.meta.url));
+await mkdir(out, { recursive: true });
+
+async function check(width, look, strip) {
+  const label = [engine, width, look, strip ? 'strip' : 'wide'].join('-');
+  if (!new RegExp(filter).test(label)) return;
+  const phone = width === 390;
+  const child = spawn('/usr/bin/python3', ['-IB', script]);
+  const fixture = fixtureControl(child);
+  const report = { label, browser: browser.version(), errors: [], commands: [], reads: [], before };
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 920 }, hasTouch: phone, isMobile: phone });
+  page.setDefaultTimeout(7000);
+  page.on('pageerror', error => report.errors.push(String(error.stack || error)));
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/view') {
+      const { name, args } = request.postDataJSON();
+      report.reads.push([name, request.headers()['x-aim-read-class'], args.workspace_id]);
+    }
+    if (new URL(request.url()).pathname === '/api/command') report.commands.push(request.postDataJSON().kind);
+  });
+  const press = el => phone ? el.tap() : el.click();
+  const shot = async name => {
+    await page.screenshot({ path: join(out, label + '-' + name + '.png') });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + ' pans');
+  };
+  const drawer = async () => {
+    if (phone && !await page.locator('#rail.open').count()) await press(page.locator('#rail-open'));
+  };
+  const person = id => page.locator((strip ? '.person-tile' : '.person-row') + '[data-person-id="' + id + '"]');
+  const tab = name => page.locator('#person-' + name);
+  const openSheet = () => page.locator('#new-message-sheet[open] #inline-writing-body').waitFor();
+  try {
+    const data = await fixture.control({ method: 'ready' });
+    if (process.env.PERSON_FIXTURES && !before) {
+      report.synthetic = true;
+      const json = await readFile(process.env.PERSON_FIXTURES, 'utf8');
+      const fixtures = JSON.parse(json.replaceAll('"id": "reader"', '"id": "owner"').replaceAll('"maya"', '"other-reader"')
+        .replaceAll('people-fixture', data.instance).replaceAll('t-launch', 't1').replaceAll('w-project', 'w1')
+        .replaceAll('m-outgoing', data.outgoing).replaceAll('m-ask', data.incoming)
+        .replaceAll('t-dm', data.dm).replaceAll('m-private', data.tell).replaceAll('m-first', data.activity));
+      await page.route(url => url.pathname === '/api/view', async route => {
+        const { name, args } = route.request().postDataJSON();
+        if (!['person', 'person_shared'].includes(name)) return route.continue();
+        const body = { ...fixtures[args.part ?? name], person_id:args.person_id };
+        if (args.cursor) { body.items = []; body.next_cursor = null; }
+        return route.fulfill({ json: body });
+      });
+    }
+    await page.addInitScript(({ look, strip }) => {
+      localStorage.setItem('theseus-look', look);
+      localStorage.setItem('theseus-one-outcome', strip ? 'on' : '');
+    }, { look, strip });
+    await page.goto(data.origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    report.assets = await verifyPencilBuild(page, build);
+    await drawer();
+    await page.locator('#outline .ol-outcome').first().waitFor({ state:'attached' });
+    if (before) {
+      assert.equal(await page.locator('[data-person-id]').count(), 0);
+      assert.ok(!report.reads.some(([name]) => name === 'people'));
+      await shot('control');
+      return;
+    }
+    const maya = person('other-reader');
+    await maya.waitFor();
+    assert.equal(await maya.locator('.person-count').textContent(), '2');
+    assert.ok(report.reads.some(([name, lane]) => name === 'people' && lane === 'background'));
+    assert.ok(report.reads.findIndex(([n]) => n === 'people') > report.reads.findIndex(([n]) => n === 'workspaces'));
+    await shot('rail');
+    await press(maya);
+    await page.locator('.person-message:enabled').waitFor();
+    await page.locator('.person-summary .person-link').waitFor();
+    assert.equal(await page.locator('#topic-title').innerText(), 'Maya Chen');
+    assert.ok(!report.commands.includes('dm.open'));
+    for (const id of ['topic-menu', 'topic-title-rename', 'topic-people', 'topic-team-link'])
+      assert.ok(!await page.locator('#' + id).isVisible(), id);
+    await page.locator('.person-tell').first().waitFor({ state:'attached' });
+    if (phone) assert.equal(await page.locator('.person-bar .topic-header-tab svg:visible').count(), 0);
+    await page.evaluate(() => window.scrollTo({top:0, behavior:'instant'}));
+    await shot('messages');
+    if (phone) {
+      await drawer();
+      await shot('drawer');
+      await press(maya);
+    }
+    await press(tab('activity'));
+    await page.locator('.person-activity').first().waitFor();
+    await shot('activity');
+    await press(tab('shared'));
+    await page.locator('.person-topics .person-shared-row').first().waitFor();
+    await shot('shared');
+    await press(tab('waiting'));
+    await page.locator('.person-waiting.outgoing .wh-wait').first().waitFor();
+    await shot('waiting');
+    const action = async (label, kind) => {
+      const receipt = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON().kind === kind);
+      await press(page.locator('.outgoing .wh-actions').getByText(label, { exact:true }));
+      const answer = await (await receipt).json();
+      assert.equal(answer.status, 'committed', JSON.stringify(answer.error));
+    };
+    await action('Nudge Maya','message.post');
+    await action('Withdraw','message.withdraw');
+    await press(tab('messages'));
+    await press(page.locator('.person-message'));
+    await openSheet();
+    assert.match(await page.locator('#new-message-sheet #inline-who-chip').textContent(), /To Maya Chen · private/);
+    await page.locator('#new-message-sheet').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    await shot('pencil');
+    await press(page.locator('#new-message-close'));
+    await drawer();
+    await press(person('third'));
+    await page.locator('.person-message:enabled').filter({ hasText:'Jordan' }).waitFor();
+    assert.equal((await fixture.control({ method:'people' })).third.dm_topic_id, null);
+    await shot('empty');
+    if (!report.synthetic) {
+      await press(tab('waiting'));
+      const entry = page.locator('.person-waiting [data-ask="' + data.jordan + '"]');
+      await press(entry.locator('.wh-reply'));
+      const field = entry.locator('textarea[id$="-writing-body"]');
+      await field.fill('Yes, the garden needs it.');
+      await press(tab('shared'));
+      await press(tab('waiting'));
+      assert.equal(await field.inputValue(), 'Yes, the garden needs it.');
+      await shot('reply');
+      const sent = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON().kind === 'message.send');
+      await press(entry.locator('.compose-send:enabled'));
+      const confirmation = page.locator('#reply-target-confirm[open]');
+      await confirmation.waitFor();
+      assert.match(await confirmation.innerText(), /Jordan Ruiz.*Signage/);
+      await press(confirmation.getByText('Send reply', { exact:true }));
+      const receipt = await (await sent).json();
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
+      assert.equal((await fixture.control({ method:'people' })).third.dm_topic_id, null);
+      await press(tab('messages'));
+    }
+    let pair;
+    for (const words of ['Private garden notes', 'The shop opens at ten.']) {
+      await press(page.locator('.person-message'));
+      await openSheet();
+      const sheet = page.locator('#new-message-sheet[open]');
+      assert.match(await sheet.locator('#inline-who-chip').textContent(), /To Jordan Ruiz · private/);
+      await sheet.locator('#inline-writing-body').fill(words);
+      const sent = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON().kind === 'message.send');
+      await press(sheet.locator('#inline-send:enabled'));
+      const receipt = await (await sent).json();
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
+      const id = (await fixture.control({ method:'people' })).third.dm_topic_id;
+      assert.ok(id);
+      if (pair) assert.equal(id, pair);
+      pair = id;
+      await sheet.waitFor({ state: 'hidden' });
+    }
+    assert.deepEqual(report.errors, []);
+  } catch (error) {
+    report.failure = String(error.stack ?? error);
+    await page.screenshot({ path: join(out, label + '-failure.png') });
+    await writeFile(join(out, label + '.html'), await page.content());
+    throw error;
+  } finally {
+    await page.close();
+    child.stdin.end();
+    await fixture.exit;
+    await writeFile(join(out, label + '.json'), JSON.stringify(report, null, 2));
+    console.log(label, report.failure ? 'failed' : 'passed', report.errors.slice(0,2));
+  }
+}
+try {
+  for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
+    await check(width, look, true);
+    await check(width, look, false);
+  }
+} finally { await browser.close(); }

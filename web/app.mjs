@@ -1805,7 +1805,7 @@ async function checkReplyTarget(editor, presentation, host,
     }
     const different = topicId !== shown?.id;
     if ((different || target.archived) &&
-        !await confirmReplyTarget($('reply-target-confirm'), target, different ? shown?.title : null)) return null;
+        !await confirmReplyTarget($('reply-target-confirm'), target, different ? shown?.title ?? personPage?.person?.name ?? 'People' : null)) return null;
     return current() ? target.archived : null;
   } catch (error) {
     if (!current()) return null;
@@ -4241,7 +4241,7 @@ function paintViews(kind, reactionId = null) {
       if (topicState) topicState.paint(topic, views.participants); else paintHeader(topic);
       if (registry.inline) {
         registry.inline.topic = structuredClone(topic);
-        inline.$('destination').textContent = `To ${topicDisplayTitle(topic)}`;
+        inline.$('destination').textContent = `To ${topicDisplayTitle(topic)}${personPage ? ' · private' : ''}`;
       }
       topicRail?.updateCurrent(topicWithWaitCounts(topic));
       paintParticipants(topic, views.participants);
@@ -7008,7 +7008,7 @@ async function acceptCoverPayload(id, topicId, button, agentDay = null) {
   const current = () => button.isConnected && coverActionAvailable(agentDay?.topicId ?? topicId) &&
     (!agentDay || agentDay.current());
   if (!reactions || !current()) return false;
-  const elsewhere = topicId !== topic.id;
+  const elsewhere = topicId !== topic?.id;
   let item = elsewhere ? null : feedMessages().get(id);
   if (!item?.reactions) {
     const read = async (view, args) => checkedView(await api.view(view, args, {
@@ -11915,7 +11915,7 @@ async function initialize() {
       start: (scope, options) => notebookWindowsOf().start(scope, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
     search: pencilSearchOptions(topic.workspace_id, topic.id),
-    conversation: { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topic.id,
+    conversation: partner ? null : { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topic.id,
       replyRegistry: () => registry,
       ownsDraft: (p, editor) => registry?.ownsInlineDraft(p, editor),
       keepDraft: (p, editor) => registry?.keepInlineDraft(p, editor) },
@@ -11923,13 +11923,7 @@ async function initialize() {
     actorLabel,
     admits: (p, editor) => registry?.isCurrent(p, editor),
     reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, outsidePerson, outsideAudience: topicOutsideAudience,
-    uploads: editor => registry.sessionFor(editor).uploads,
-    edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
-    status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
-    paintReplyTarget: paintComposerTarget, checkReplyTarget,
-    send: (editor, p, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee, sendHistory) => registry.send(editor, {
-      presentation: p, stay: true, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee, sendHistory, timing: beginTiming('send'),
-    }),
+    ...topicWritingCallbacks(),
     captureCenterPost,
     pending: (_p, _editor, item) => {
       const single = stackFeed?.singleDossierWorkflow?.view;
@@ -12120,7 +12114,7 @@ async function initialize() {
   // A confirmed read on an unread arrival refreshes the current rail even
   // when the usual change pass is queued behind background draft recovery.
   const refreshOpeningUnread = receipt => {
-    if (atUnread && !retired && registry.inline?.editors.reply.openingRecovery === 'checking' &&
+    if (!partner && atUnread && !retired && registry.inline?.editors.reply.openingRecovery === 'checking' &&
         receipt?.recorded && receipt.status === 'committed' && receipt.result?.topic_id === topicId)
       run(() => topicRail.load());
   };
@@ -13854,18 +13848,62 @@ function initializeOutcomeNavigation(current=null,painted=()=>{},homeRows=false)
     // The home's "Archived (N)" rows: their owner brings one back from its row (item 404).
     reader:bootstrap.actor,bringBack:homeRows?item=>sendEnd(pipelineSend,item.id,'open',item.version):null});
 }
+function topicWritingCallbacks() {
+  return {
+    uploads: editor => registry.sessionFor(editor).uploads,
+    edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
+    status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
+    paintReplyTarget: paintComposerTarget, checkReplyTarget,
+    send: (editor, p, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee, sendHistory) => registry.send(editor, {
+      presentation: p, stay: true, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee, sendHistory, timing: beginTiming('send'),
+    }),
+  };
+}
+
+// Waiting can contain questions from shared topics before a pair has a DM.
+// Start the usual registered card writer only if the reader actually replies.
+let personWriting;
+async function preparePersonWriting() {
+  if (cardReplies) return;
+  if (personWriting) return personWriting;
+  personWriting = openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor,
+    ...(bootstrap.person ? { person: true } : {}) }).then(opened => {
+    if (retired || shell.peopleFenced || api.signedOut) { opened.close(); return; }
+    journal = opened;
+    registry = new EditorRegistry({ api, bootstrap, journal, changed,
+      activity: () => cardReplies?.paint(),
+      published: (editor, item) => {
+        cardReplies?.published(editor, item);
+        if (item.status === 'confirmed' && !retired) personPage.refresh();
+      },
+    });
+    cardReplies = new CardReplies({ template: $('inline-composer'), registry, topic: () => null,
+      offer: offerAuthor, discover, say: status, callbacks: {
+        instanceId: bootstrap.instance_id, actorLabel, ...topicWritingCallbacks(),
+        admits: (p, editor) => registry.isCurrent(p, editor), retry: retryCard,
+        review: (editor, p, opener) => run(() => showVersions(editor, opener, p)),
+        renderPending: paintSubmittedWriting,
+      } });
+    window.addEventListener('pagehide', () => { registry.dispose(); cardReplies.dispose(); journal.close(); });
+  }).finally(() => { personWriting = null; });
+  return personWriting;
+}
+
 function buildPersonPage(id, dm = null) {
   return new PersonPage({
-    doc: document, id, dm, viewer: bootstrap.actor,
+    doc: document, id, dm, viewer: bootstrap.actor, instanceId: bootstrap.instance_id,
     current: () => !retired && !shell.peopleFenced && !api.signedOut && !topicUnavailable &&
       (!registry || !registry.disposed && !authorityReviewPending()),
     read: async (name, args) => checkedView(await api.view(name, args, { readClass: 'background' }), bootstrap.instance_id),
     send: pipelineSend, open: openDestination, refresh: () => panes.outline?.reload(new Set(['counts'])),
     withdraw: message => withdrawals.withdraw({ id: message }),
-    counts: () => topic ? topicWithWaitCounts(topic) : {},
+    counts: () => {
+      const { unread, wait_counts, needs_you } = topic ? topicWithWaitCounts(topic) : {};
+      return { unread, wait_counts, needs_you };
+    },
     people: () => {
       if (panes.outline?.phone) shell.drawer?.open();
-      const row = document.querySelector('#outline [data-person-id]:not([hidden])[aria-pressed=true]');
+      const row = document.querySelector('#outline :is(.ol-strip,.people-wide:not([hidden])) [data-person-id][aria-pressed=true]');
       row?.focus();
     },
     land: () => { shell.drawer?.close(); window.scrollTo({ top: 0 }); },
@@ -13874,9 +13912,10 @@ function buildPersonPage(id, dm = null) {
       if (topicId === topic?.id) inline?.popWithRecipients([id], { returnFocus: opener, intent: 'tell' });
       else shell.write({ kind: 'topic', id: topicId }, person.name);
     },
-    reply: (row, host, opener, current) => topic
-      ? run(() => openScopedCardReply(row.message_id, row.topic_id, row.workspace_id, host, opener, current))
-      : openDestination({ kind:'topic', id:row.topic_id, message:row.message_id, land:true, act:'ui', choice:'reply' }, row.topic_title, opener),
+    reply: (row, host, opener, current) => run(async () => {
+      if (!topic) await preparePersonWriting();
+      if (current()) await openScopedCardReply(row.message_id, row.topic_id, row.workspace_id, host, opener, current);
+    }),
   });
 }
 
@@ -13885,8 +13924,9 @@ function initializePersonPage(route) {
   status('');
   drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
   placeBrand(document.querySelector('.rail'));
-  topicNavigation = new TopicNavigation({ current: route, registry: () => null, sending: () => false,
+  topicNavigation = new TopicNavigation({ current: route, registry: () => registry, sending: () => false,
     beforeLeave: keepNotebookRenames, navigateTarget: navigateDestination });
+  shell.guard(() => registry?.hasUnprotectedWriting);
   const current = () => !retired && !shell.peopleFenced && !api.signedOut;
   configureOutcomeAnswers(current, () => panes.outline?.reload(new Set(['counts'])));
   withdrawals = new Withdrawals({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority, current, say: status });
@@ -15658,7 +15698,7 @@ async function scopedReplyRecipients(opened, read, owns) {
     if (readFailure(error).kind === 'forbidden') return [];
     throw error;
   });
-  let members = !destination.dossier_wake && destination.workspace_id === topic.workspace_id && outcomeMembers
+  let members = !destination.dossier_wake && destination.workspace_id === topic?.workspace_id && outcomeMembers
     ? outcomeMembers : await readTeam();
   let wakeTeam = destination.dossier_wake_team;
   let rosterRevision = wakeRosterRevision(destination, opened.participants);
@@ -15732,7 +15772,7 @@ async function openScopedCardReply(id, topicId, workspaceId, host, opener, curre
   const read = async (name, args, { readClass = 'foreground' } = {}) => checkedView(await api.view(name, args, {
     readClass, whileBusy: owns,
   }), bootstrap.instance_id);
-  const elsewhere = topicId !== topic.id;
+  const elsewhere = topicId !== topic?.id;
   const opened = elsewhere ? await read('topic', { topic_id: topicId }) : null;
   const destination = elsewhere ? opened.topic : topic;
   if (!owns()) return;
