@@ -669,9 +669,11 @@ export class ThingsRail {
       const trash = shelf.querySelector('.shelf-trash-toggle'), bin = shelf.querySelector('.archive-trash');
       for (const [key, icon, prefix] of [['done', 'topics-done', 'done'], ['archived', 'archive', 'archive']]) {
         const button = shelf.querySelector('.shelf-' + icon + '-toggle');
-        if (!button || button.hidden) continue;
-        const panel = shelf.querySelector('#' + button.getAttribute('aria-controls'));
-        rows.push({ el: button, level: 1, set: shelf, key, parent: null, expanded: !panel.hidden });
+        // A shelf without fold controls holds a single list of archived rows.
+        const panel = button ? shelf.querySelector('#' + button.getAttribute('aria-controls')) :
+          key === 'archived' && !shelf.querySelector('.archive-panel') ? shelf : null;
+        if (!panel || button?.hidden) continue;
+        if (button) rows.push({ el: button, level: 1, set: shelf, key, parent: null, expanded: !panel.hidden });
         if (panel.hidden) continue;
         for (const el of panel.querySelectorAll('.shelf-dossier')) {
           rows.push({ el, level: 2, set: panel, key: prefix + ':' + el.dataset.id, parent: button });

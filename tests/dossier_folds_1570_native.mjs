@@ -262,12 +262,60 @@ async function checkPages(origin, { topic_id, ids }) {
     throw error;
   } finally { await context.close(); }
 }
+
+async function checkTagChanges(origin, actor) {
+  const topic_id = 'survey-changes', name = 'Fieldwork';
+  const send = request => control({ operation_id: 'survey-' + ++operation, sender: actor, topic_id, ...request }).then(committed);
+  const post = body => send({ method: 'agent_message', source: 'topic', read: true, body, divergence_reason: 'Separate field note.' });
+  const tag = (message_id, applied) => send({ method: 'stack_act', message_id, kind: 'stack.tag', args: { name, applied } });
+  const open = await post('Keep open'), filed = await post('Mark done from the shelf');
+  const messages = await control({ method: 'agent_view', actor, name: 'topic_messages',
+    args: { topic_id, direction: 'before', limit: 10 } });
+  const id = filed.message_id;
+  await send({ method: 'stack_act', kind: 'stack.aside', message_id: id,
+    args: { through: messages.items.find(row => row.id === id).seq } });
+  await tag(open.message_id, true);
+  await tag(id, true);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const page = await context.newPage(), errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(7000);
+  try {
+    await page.goto(origin + '/?topic=' + topic_id);
+    const shelf = page.locator('#archive-shelf'), done = shelf.locator('.shelf-topics-done-toggle');
+    const archived = shelf.locator('.shelf-archive-toggle'), row = shelf.locator('.shelf-dossier[data-id="' + id + '"]');
+    await page.locator('.tag-switch[data-tag-key=fieldwork]').click();
+    await page.locator('.rail-tag-bar').getByText('2 here', { exact: true }).waitFor();
+    await page.locator('#things [data-open-dossier="' + open.message_id + '"]').waitFor();
+    await archived.click();
+    await row.press('Shift+F10');
+    await page.getByRole('menuitem', { name: /^Mark done/ }).click();
+    await done.locator('.ol-footer-count').filter({ hasText: /^1$/ }).waitFor();
+    await archived.waitFor({ state: 'hidden' });
+    await done.click();
+    await row.and(page.locator('#done-panel .shelf-dossier')).waitFor();
+    await page.locator('.kept-dossier-toast:visible').getByRole('button', { name: /Undo/ }).press('Enter');
+    await row.and(page.locator('#archive-panel .shelf-dossier')).waitFor();
+    await done.waitFor({ state: 'hidden' });
+    await row.and(page.locator(':focus')).waitFor();
+    assert.equal(await archived.locator('.ol-footer-count').textContent(), '1');
+    await tag(id, false);
+    await page.locator('.rail-tag-bar').getByText('1 here', { exact: true }).waitFor();
+    await shelf.waitFor({ state: 'hidden' });
+    assert.equal(await shelf.count(), 1);
+    assert.equal(await page.locator('.tag-switch[data-tag-key=fieldwork]').isVisible(), true);
+    assert.deepEqual(errors, []);
+    report.tagChanges = ['mark done', 'undo', 'untag last archived'];
+  } finally { await context.close(); }
+}
+
 try {
   const { origin, actor, instance_id } = await control({ method: 'ready' });
   outlineKey = 'aim-next.outline-open.' + JSON.stringify([instance_id, actor]);
-  const sizes = process.argv.includes('--pages-only') ? [] : quick ? [1] : [1, 24];
+  const changesOnly = process.argv.includes('--changes-only');
+  const sizes = changesOnly || process.argv.includes('--pages-only') ? [] : quick ? [1] : [1, 24];
   for (const receipt of await control({ method: 'navigation_topics', topics: [
-    { id: 'survey-26', title: 'Survey paging' },
+    { id: 'survey-changes', title: 'Survey updates' }, { id: 'survey-26', title: 'Survey paging' },
     ...sizes.map(count => ({ id: 'survey-' + count, title: 'Survey ' + count })),
     { id: 'completed', title: 'Completed' }, { id: 'filed', title: 'Filed' },
   ] })) committed(receipt);
@@ -282,7 +330,8 @@ try {
       console.log(engine, size, width, look, 'passed');
     }
   }
-  if (!before && !quick) await checkPages(origin, await seed(actor, 26));
+  if (!before && !quick && !changesOnly) await checkPages(origin, await seed(actor, 26));
+  if (!before && !quick) await checkTagChanges(origin, actor);
 } finally {
   await browser?.close();
   fixture.kill();

@@ -214,6 +214,7 @@ export class ArchiveShelf {
     this.paint([], new Set(), true);
   }
   resetLists() {
+    this.undoFocus = null;
     this.summaryDirty = false;
     this.summaryRequest = null;
     this.tagCounts = null;
@@ -282,7 +283,8 @@ export class ArchiveShelf {
     const visible = !this.unavailable && (beside || panel);
     // Filtering by tag hides Trash without changing its stored preference.
     this.drawn = drawn;
-    this.root.hidden = !(visible && (hasRows || this.pickedTag || (this.split || this.archiveReady) && this.trash));
+    const showEmpty = this.pickedTag ? !this.split : (this.split || this.archiveReady) && this.trash;
+    this.root.hidden = !(visible && (hasRows || showEmpty));
     if (this.root.hidden) {
       this.view.close();
       this.root.style.removeProperty('min-height');
@@ -543,6 +545,11 @@ export class ArchiveShelf {
     if (this.view.trigger.hidden !== hideView) this.view.trigger.hidden = hideView;
     if (hideView) this.view.close();
     this.update(notify, beside);
+    if (this.undoFocus) {
+      const { id, from } = this.undoFocus;
+      if (this.root.hidden || this.doc.activeElement !== from) this.undoFocus = null;
+      else this.undoTarget(id)?.focus({ preventScroll: true });
+    }
     if (lostFocus && (!this.doc.activeElement || this.doc.activeElement === this.doc.body)) {
       const fallback = this.pickedTag ? this.tagPanel?.querySelector('.tag-switch[aria-pressed=true]') ??
         this.root.parentElement?.querySelector('.rail-tag-clear') : this.folds.find(f => !f.toggle.hidden)?.toggle ?? this.trash?.summary;
@@ -551,6 +558,17 @@ export class ArchiveShelf {
     this.showView();
     if (this.root.style.minHeight && this.root.offsetHeight > parseFloat(this.root.style.minHeight))
       this.root.style.removeProperty('min-height');
+  }
+  // Undo can move a row back before the exact count reveals Archived.
+  // Wait for the destination without undoing a later choice of focus.
+  undoTarget(id) {
+    const { row, panel, toggle, dirty, request } = this.archived;
+    const replica = this.replicas.get(id);
+    const target = toggle.hidden ? null : panel.hidden ? toggle :
+      replica && row.contains(replica) ? replica :
+      dirty || request || this.summaryRequest || this.summaryDirty ? null : row.querySelector('.shelf-dossier') ?? toggle;
+    this.undoFocus = target ? null : { id, from: this.doc.activeElement };
+    return target;
   }
   // The shelf's two views (1055, Tony): Grid, the replicas as now, and List, one row each like the left rail's topics.
   // Split shelves default to List. Auto uses Grid up to 18 visible replicas.
@@ -642,8 +660,7 @@ export class ArchiveShelf {
       { label: 'Bring back', glyph: 'back', act: () => this.restore(stack, title) },
     ];
     if (this.markDone && !positionOf(stack)?.aside_done) {
-      // A refresh can replace a loaded archive page with the first page.
-      const focusRow = () => this.replicas.get(id) ?? this.archived.row.querySelector('.shelf-dossier') ?? this.done.toggle;
+      const focusRow = () => this.undoTarget(id);
       items.push(markDoneMenuItem(() => this.markDone(stack, title, focusRow)));
     }
     const tags = this.tagArchived?.(id, replica);

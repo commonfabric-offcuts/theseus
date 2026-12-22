@@ -116,14 +116,13 @@ try {
     const chooseDone = () => press(option(/^Mark done/));
     const cardMenu = async id => {
       const header = stack(id).locator('.stack-head:visible').first();
-      if (!phone) return header.click({ button: 'right' });
-      const trigger = more(id);
+      const trigger = phone ? more(id) : header;
       await trigger.scrollIntoViewIfNeeded();
-      await trigger.focus();
-      // Scrolling the anchor closes any open menu. Let that scroll settle
-      // before the touch opens its sheet.
+      if (phone) await trigger.focus();
+      // Scrolling the anchor closes a menu. Let the scroll settle first.
       await trigger.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await press(trigger);
+      if (phone) await press(trigger);
+      else await header.click({ button: 'right' });
     };
     await page.goto(facts.origin + '/?topic=' + topic);
     await page.locator('body[data-ready=true]').waitFor();
@@ -177,6 +176,7 @@ try {
     }
 
     cell.phase = 'hand-archived';
+    await page.waitForLoadState('networkidle');
     await cardMenu(next);
     const archived = asideReceipt(next, args => args.through !== null && !args.done);
     await press(option('Archive'));

@@ -177,8 +177,43 @@ test('1570 a tagged count with no Done field falls back without a filtered read'
   assert.equal(shelf.archived.list.length, 2);
 });
 
-test('1570 Return pages the focused fold after a pointer tag pick even without a keyboard ring', () => {
-  const target = { matches: selector => selector.split(', ').includes('.archive-shelf-more'), closest: () => null };
+test('1570 shelf actions refresh the split even when the tagged Dock has no dirty rows', async () => {
+  const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('async function taggedDossierCounts('), source.indexOf('function learnRailTagCount('));
+  const page = { tag, dirty: true };
+  const dock = { railPage: page, async currentRows() {
+    if (page.dirty) {
+      page.counts = { archived: 1, done: 0 };
+      page.dirty = false;
+    }
+    return true;
+  } };
+  const read = async (args, current, picked) => {
+    assert.deepEqual(args, { limit: 1 });
+    assert.equal(current(), true);
+    assert.equal(picked, tag);
+    return { counts: { archived: 1, done: 1 } };
+  };
+  const counts = Function('openDossiers', 'railTag', 'readOpenDossiers', body + '\nreturn taggedDossierCounts;')(dock, tag, read);
+  assert.equal((await counts(tag)).done, 0);
+  assert.equal((await counts(tag)).done, 1);
+});
+
+test('1570 a tag with only open dossiers hides the entire empty shelf but keeps its tag switch', async () => {
+  const { shelf, requests, choose } = fixture({ picked: tag, tagged: { archived: 0, done: 0 } });
+  await settle();
+  assert.equal(shelf.root.hidden, true);
+  assert.equal(shelf.tagPanel.hidden, false);
+  assert.equal(requests.length, 0);
+  choose(null);
+  await settle();
+  assert.equal(shelf.root.hidden, false);
+  assert.equal(shelf.trash.summary.hidden, false);
+});
+
+for (const button of ['.archive-shelf-more', '.kept-dossier-toast button'])
+test('1570 Return activates ' + button + ' after a pointer tag pick even without a keyboard ring', () => {
+  const target = { matches: selector => selector.split(', ').includes(button), closest: () => null };
   const doc = { activeElement: target, querySelector: () => null };
   const feed = { contains: () => false, querySelectorAll: () => [] };
   assert.equal(returnIntent({ key: 'Enter', target }, doc, feed, undefined, false), null);

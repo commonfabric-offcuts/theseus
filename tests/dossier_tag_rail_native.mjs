@@ -102,6 +102,10 @@ try {
         assert.equal(await rail.getAttribute('aria-multiselectable'), null);
         assert.equal(await first.getAttribute('aria-pressed'), 'true');
         await openSelectionMenu();
+        // A press outside a menu dismisses it and consumes that click.
+        await page.keyboard.press('Escape');
+        await menu.waitFor({ state: 'hidden' });
+        assert.equal(await dossier.getAttribute('aria-selected'), 'true');
       }
       await activate(second);
       assert.equal(await rail.getAttribute('aria-multiselectable'), null);

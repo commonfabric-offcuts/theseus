@@ -9392,12 +9392,12 @@ function chooseRailTag(tag) {
   shell.tagChanged();
 }
 
-// A tagged Dock page already has the exact counts, including roots beyond its
-// cursor. When that section is collapsed, ask for its smallest bounded page.
+// Share the initial tagged Dock read. Shelf actions can change the split
+// without changing any Open row, so never reuse a completed page on refresh.
 async function taggedDossierCounts(tag) {
   const dock = openDossiers, page = dock?.railPage;
   const current = () => dock === openDossiers && railTag?.key === tag.key;
-  if (page?.tag?.key === tag.key && await dock.currentRows() && page === dock.railPage && page.counts)
+  if (page?.tag?.key === tag.key && !page.counts && await dock.currentRows() && page === dock.railPage && page.counts)
     return page.counts;
   if (current()) return (await readOpenDossiers({ limit: 1 }, current, tag)).counts;
 }
