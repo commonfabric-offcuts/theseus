@@ -121,7 +121,7 @@ async function check(origin, sample, key, width, look) {
   await shot('rail');
   if (phone) await visit();
   const panel = page.locator(phone ? '#for-you-sheet[open]' : '.for-you-window');
-  if (phone) await press(page.locator('#phone-for-you'));
+  if (phone) await press(page.locator('#phone-for-you[aria-haspopup=dialog]'));
   else {
     const header = panel.locator('.floating-window-title');
     if (await header.getAttribute('aria-expanded') !== 'true') await press(header);
