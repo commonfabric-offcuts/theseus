@@ -322,6 +322,58 @@ class ActionSchedules(CoverCase):
         self.assertFalse(self.state())
         self.assertFalse(self.notices())
 
+    def test_manual_activity_start_moves_pending_skip_to_first_eligible_trigger(self):
+        plan = self.committed(self.config(dict(kind="after_activity", min_gap_hours=2, tz="UTC")))["schedule"]
+        self.committed(self.config({"skip_next_ms": plan["next_due_ms"]}))
+        start = NOW + 30_000
+        with self.clock(start):
+            run = self.committed(self.command("action.run", {"action_id": "check"}, self.target, {"cover_revision": 1}))
+        self.finish(run["message_id"], NOW + 3 * MINUTE)
+        with self.clock(NOW + HOUR):
+            self.post("Activity during the gap", reply_to=self.root)
+        due = start + 2 * HOUR
+        self.tick(due)
+        self.assertFalse(self.notices())
+        self.assertIsNone(self.state()["skip_next_ms"])
+        self.tick(due + MINUTE)
+        self.assertEqual([r.get("reason") for r in self.action(due + MINUTE)["runs"]], ["skip next", None])
+        self.post("Another trigger", reply_to=self.root)
+        self.tick(due + 2 * MINUTE)
+        self.assertEqual(len(self.notices()), 1)
+
+    def test_once_timeout_survives_manual_retry_until_late_reply(self):
+        self.committed(self.config(dict(kind="once", once_at=NOW + HOUR, tz="UTC")))
+        self.tick(NOW + HOUR)
+        self.assertFalse(self.state())
+        run = self.notices()[0][0]
+        now = NOW + 2 * HOUR + MINUTE
+        timeout = self.action(now)["runs"]
+        self.assertEqual([(r["run_message_id"], r["outcome"]) for r in timeout], [(run, "no_result")])
+        with self.clock(now):
+            retry = self.committed(self.command("action.run", {"action_id": "check"}, self.target, {"cover_revision": 2}))
+        self.assertEqual(self.action(now)["runs"], timeout)
+        self.assertNotIn("schedule", self.action(now))
+        self.finish(run, now + MINUTE)
+        action = self.action(now + MINUTE)
+        self.assertEqual(action["open"]["run_message_id"], retry["message_id"])
+        self.assertEqual([(r["run_message_id"], r["outcome"]) for r in action["runs"]], [(run, "done")])
+        self.assertFalse(self.state())
+
+    def test_old_timeout_cannot_displace_any_of_ten_newer_skips_on_retry(self):
+        with self.clock(NOW):
+            self.committed(self.command("action.run", {"action_id": "check"}, self.target, {"cover_revision": 1}))
+        self.committed(self.config(dict(HOURLY, paused=True), revision=2, now=NOW + 5 * MINUTE))
+        times = [NOW + n * HOUR + 5 * MINUTE for n in range(1, 11)]
+        for due in times:
+            self.tick(due)
+        retry_at = times[-1] + 5 * MINUTE
+        before = self.action(retry_at)["runs"]
+        self.assertEqual([r["at_ms"] for r in before], times[::-1])
+        with self.clock(retry_at):
+            self.committed(self.command("action.run", {"action_id": "check"}, self.target, {"cover_revision": 2}))
+        self.assertEqual(self.action(retry_at)["runs"], before)
+        self.assertEqual(self.state()["history"], before)
+
     def test_stale_superseded_and_late_result_keeps_credit(self):
         self.committed(self.config(HOURLY))
         self.tick(NOW + HOUR)

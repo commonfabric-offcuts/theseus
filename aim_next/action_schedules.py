@@ -112,6 +112,9 @@ def _plan(state, now):
     state.pop("ready_by_ms", None)
     if kind == "after_activity":
         state["next_due_ms"] = max(now + MINUTE_MS, state.get("gap_until_ms", 0))
+        # Skip the next trigger even if an empty poll or manual run moved it.
+        if state["skip_next_ms"]:
+            state["skip_next_ms"] = state["next_due_ms"]
         return
     if kind in CALENDAR:
         timing = dict(at=state["time"], timezone=state["tz"], aim=state["aim"])
@@ -216,14 +219,17 @@ def notify(store, db, root):
 
 
 def _remember(state, entry):
-    state["history"] = [entry, *state.get("history", [])[:HISTORY - 1]]
+    # A retry can discover a timeout older than already recorded skips.
+    history = [entry, *state.get("history", [])]
+    state["history"] = sorted(history, key=lambda row: row["at_ms"], reverse=True)[:HISTORY]
 
 
 def started(db, root, action, previous, now, schedule):
     # The runner saves its own in-flight plan along with the new deadline.
     prior = read_state(db, root["id"], action) if schedule is None else schedule
     state = dict(prior) if schedule is None else schedule
-    if previous and state:
+    if previous:
+        # A once schedule may already have cleared by the time of a retry.
         _remember(state, stale_run(previous))
     if state.get("kind") == "after_activity":
         state.update(activity_seq=_through(db, root["topic_id"]), gap_until_ms=now + state["min_gap_hours"] * HOUR_MS)
@@ -316,8 +322,6 @@ def _fire(store, db, root_id, action_id, state, now):
         return {}
     if state["kind"] == "after_activity" and not _activity(db, state, root, action):
         _plan(state, now)
-        if state["skip_next_ms"]:
-            state["skip_next_ms"] = state["next_due_ms"]
         return state
     reason = None
     if state["paused"] or topic["archived"]:
