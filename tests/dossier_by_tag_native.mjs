@@ -73,9 +73,12 @@ try {
       const selected = rail.locator('[data-key=dossiers]'), shelf = rail.locator('.archive-shelf');
       const openRows = selected.locator('[data-open-dossier]'), archivedRows = shelf.locator('.shelf-dossier');
       await animateCount('#open-dossiers-count', headerCount);
-      await shelf.locator('.shelf-dossier').first().waitFor({ state: 'attached' });
+      const archive = shelf.locator('.shelf-archive-toggle');
+      await activate(archive);
+      await shelf.locator('.shelf-dossier').first().waitFor();
       assert.equal(reads.some(read => read.tag), false);
       await openRows.first().waitFor();
+      await page.waitForLoadState('networkidle');
       await activate(row('fieldwork'));
       await bar.getByText('70 here', { exact: true }).waitFor();
       await openRows.nth(39).waitFor();
@@ -131,7 +134,8 @@ try {
       await page.getByRole('menu', { name: 'Archived dossier' }).waitFor();
       await tag(last, 'For follow-up', false);
       await bar.getByText('0 here', { exact: true }).waitFor();
-      await shelf.getByText('Nothing here tagged “For follow-up”').waitFor();
+      await archive.waitFor({ state: 'hidden' });
+      assert.equal(await archivedRows.count(), 0);
       await page.waitForFunction(() => document.activeElement?.dataset.tagKey === 'for follow-up');
       await tag(last, 'For follow-up');
       await activate(row('for open follow-up'));
@@ -146,42 +150,42 @@ try {
       await page.waitForFunction(() => document.activeElement?.closest('details[data-key=dossiers]')?.querySelector('.things-disclosure') === document.activeElement);
       await tag(opened[0], 'For open follow-up');
 
-      const held = new Map();
-      const waitingFor = Promise.withResolvers(), release = Promise.withResolvers();
-      const delayFieldwork = async route => {
-        const { name, args } = route.request().postDataJSON();
-        if (!name.endsWith('_by_tag') || args.name !== 'Fieldwork' || args.cursor) return route.continue();
-        const response = await route.fetch();
-        held.set(name, true);
-        if (held.size === 2) waitingFor.resolve();
-        await release.promise;
-        await route.fulfill({ response });
-      };
-      await page.route('**/api/view', delayFieldwork);
-      try {
-        await activate(row('fieldwork'));
-        let timeout;
+      // The archive waits for the tagged Dock counts before opening a
+      // nonempty fold. Exercise each stale response at its own boundary.
+      for (const view of ['topic_open_dossiers_by_tag', 'dossier_archive_by_tag']) {
+        const held = Promise.withResolvers(), release = Promise.withResolvers();
+        const delayFieldwork = async route => {
+          const { name, args } = route.request().postDataJSON();
+          if (name !== view || args.name !== 'Fieldwork' || args.cursor) return route.continue();
+          const response = await route.fetch();
+          held.resolve(route.request());
+          await release.promise;
+          await route.fulfill({ response });
+        };
+        await page.route('**/api/view', delayFieldwork);
         try {
-          await Promise.race([waitingFor.promise, new Promise((_, reject) => {
-            timeout = setTimeout(() => reject(Error('Both earlier tag reads should be in flight')), 10000);
-          })]);
+          await activate(row('fieldwork'));
+          let timeout, earlier;
+          try {
+            earlier = await Promise.race([held.promise, new Promise((_, reject) => {
+              timeout = setTimeout(() => reject(Error(view + ' should be in flight')), 10000);
+            })]);
+          } finally {
+            clearTimeout(timeout);
+          }
+          await activate(row('for follow-up'));
+          await lastRow.waitFor();
+          await selected.getByText('Nothing here tagged “For follow-up”').waitFor();
+          const earlierResponse = page.waitForResponse(response => response.request() === earlier);
+          release.resolve();
+          await (await earlierResponse).finished();
+          await page.waitForFunction(() => !document.querySelector('.open-dossiers-status')?.textContent?.includes('Loading'));
+          assert.equal(await openRows.count(), 0, 'the earlier tag cannot repaint Open dossiers');
+          assert.equal(await archivedRows.count(), 1, 'the earlier tag cannot repaint Archived');
         } finally {
-          clearTimeout(timeout);
+          release.resolve();
+          await page.unroute('**/api/view', delayFieldwork);
         }
-        await activate(row('for follow-up'));
-        await lastRow.waitFor();
-        await selected.getByText('Nothing here tagged “For follow-up”').waitFor();
-        const earlierResponses = [...held.keys()].map(name => page.waitForResponse(response =>
-          response.request().postDataJSON()?.name === name &&
-          response.request().postDataJSON()?.args.name === 'Fieldwork'));
-        release.resolve();
-        await Promise.all((await Promise.all(earlierResponses)).map(response => response.finished()));
-        await page.waitForFunction(() => !document.querySelector('.open-dossiers-status')?.textContent?.includes('Loading'));
-        assert.equal(await openRows.count(), 0, 'the earlier tag cannot repaint Open dossiers');
-        assert.equal(await archivedRows.count(), 1, 'the earlier tag cannot repaint Archived');
-      } finally {
-        release.resolve();
-        await page.unroute('**/api/view', delayFieldwork);
       }
       await activate(row('fieldwork'));
       await openRows.nth(39).waitFor();
@@ -227,7 +231,9 @@ try {
       current.ok = true;
 
       async function animateCount(selector, expected) {
-        await page.waitForFunction(([key, words]) => document.querySelector(key)?.textContent === words, [selector, expected]);
+        const target = page.locator(selector).and(page.getByText(expected, { exact: true }));
+        await target.waitFor({ state: 'attached' });
+        assert.equal(await target.textContent(), expected);
       }
     } catch (error) {
       current.failure = String(error);

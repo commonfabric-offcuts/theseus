@@ -87,7 +87,7 @@ test('79 clearing a folded or unavailable panel fences earlier pages', async () 
   await third;
   assert.deepEqual(f.calls, [null, null, null]);
   assert.equal(f.trash.notice.textContent, 'Trash is empty.');
-  assert.equal(f.trash.count.textContent, '0');
+  assert.equal(f.trash.count.textContent, '');
 });
 
 test('79 terminal removal cannot return in a late page and denial clears prior rows', async () => {
@@ -116,7 +116,7 @@ test('closing an exhausted empty Trash fold remembers only a current emptiness p
   await f.toggle(true);
   assert.equal(f.trash.notice.textContent, 'Trash is empty.');
   f.toggle(false);
-  assert.equal(f.trash.count.textContent, '0');
+  assert.equal(f.trash.count.textContent, '');
   f.trash.invalidate();
   assert.equal(f.trash.count.textContent, '');
 });

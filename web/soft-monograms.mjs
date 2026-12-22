@@ -1,6 +1,7 @@
 // The strip is a view of the existing outline. It never owns a second set of
 // reads or writes to the remembered multi-outcome disclosure choices.
 import { arrange } from './topic-navigation.mjs';
+import { needWords } from './dossier-waits.mjs';
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const letters = word => Array.from(graphemes.segment(word), part => part.segment);
@@ -471,19 +472,22 @@ export class SoftMonograms {
     buttons.push(this.plus);
     arrange(this.strip, buttons, doc.activeElement);
   }
-  counts(item, fresh, waiting) {
+  counts(item, fresh, number) {
     const button = this.tiles.get(item.id);
     if (!button) return;
     const title = item.title + (item.title_truncated ? '…' : '');
     button.dataset.tip = title;
     const label = [title, fresh && fresh + ' new',
-      waiting && waiting + ' waiting on you'].filter(Boolean).join(' · ');
+      number && needWords(number)].filter(Boolean).join(' · ');
     if (button.getAttribute('aria-label') !== label) {
       button.setAttribute('aria-label', label);
       if (this.tipped === button) this.showTip(button);
     }
-    if (!this.open.has(item.id) && (fresh || waiting)) button.dataset.dot = waiting ? 'waiting' : 'new';
+    const closed = !this.open.has(item.id);
+    if (closed && (fresh || number)) button.dataset.dot = number ? 'waiting' : 'new';
     else delete button.dataset.dot;
+    if (closed && number) button.firstChild.dataset.needs = String(number);
+    else delete button.firstChild.dataset.needs;
   }
   hideTip() {
     clearTimeout(this.timer);

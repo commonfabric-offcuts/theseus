@@ -1,3 +1,4 @@
+import { dismissMenuUndos } from './toast-tray.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { menuColorSwatches } from './color-picker.mjs';
 import { keepWindowOverlayScroll } from './window-scroll.mjs';
@@ -285,6 +286,7 @@ export class MessageMenu {
       if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star')
           && !event.target.closest?.('.inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
+          && !event.target.closest?.('button.wiki-done')
           && !event.target.closest?.('[data-open-agent]')
           && cardIn(entry).dataset.folded !== 'true') {
         this.light(entry);
@@ -1259,6 +1261,14 @@ export function dismissMenuIn(host) {
 
 const element = (doc, tag, props = {}) => Object.assign(doc.createElement(tag), props);
 
+// Only an actual opening clears Undo. Toggling a menu closed, rejecting
+// an empty menu or repositioning an existing sheet must not clear it.
+export function mountMessageMenu(doc, anchor, root) {
+  const host = anchor.closest?.('dialog[open]') ?? doc.body;
+  host.append(root);
+  dismissMenuUndos(doc, host);
+}
+
 // Place a surface at the message's menu anchor or point. Use the bottom sheet
 // on a narrow window when the caller offers one.
 export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet = false, fit = false, win = globalThis } = {}) {
@@ -1498,7 +1508,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   }
   if (markExpanded) anchor.setAttribute?.('aria-expanded', 'true');
   // Inside the Reader's dialog it belongs to the dialog's layer; elsewhere, to the page.
-  (anchor.closest?.('dialog[open]') ?? doc.body).append(root);
+  mountMessageMenu(doc, anchor, root);
   const box = anchor.getBoundingClientRect();
   placeMessageOverlay(root, box, { anchor, at, sheet, fit, win });
   first?.focus({ preventScroll: true });

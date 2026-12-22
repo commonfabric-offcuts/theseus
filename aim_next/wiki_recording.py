@@ -63,6 +63,12 @@ def require_page_recording(db, actor, *pages, fact_ids=(), removing=False):
         _refuse(removing)
 
 
+def require_person_to_enable(db, actor):
+    if _actor_kind(db, actor) != "human":
+        raise Refusal("FORBIDDEN", "Only a person can turn on Ask before recording in Wiki settings. "
+                      "Omit this setting and record directly with know add, page new, fact place, or task add.")
+
+
 def require_person_to_disable(db, actor):
     if _actor_kind(db, actor) != "human":
         raise Refusal("FORBIDDEN", "Only a person can turn off Ask before recording.")

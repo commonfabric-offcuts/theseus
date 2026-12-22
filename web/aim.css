@@ -2728,6 +2728,12 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
   font: inherit;
   font-size: .78rem;
 }
+.message-data-subject.wiki-done {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  white-space: normal;
+  text-wrap: balance;
+}
 @media (max-width: 760px), (any-pointer: coarse) {
   .message-data-subject { min-block-size: 44px; }
 }

@@ -1189,6 +1189,9 @@ def main():
                         answer = {"wiki": wiki, "page": page_id, "source": source, "keeper": agent,
                                   "keeper_name": info["wiki"].get("keeper_name"),
                                   "questions": questions, "existing": existing["fact_id"], "proposal": proposal}
+                    elif "--wiki-done-fixture" in sys.argv and request["method"] == "wiki_done_setup":
+                        from fixtures.wiki_done_1597 import setup
+                        answer = setup(command, on_team("wiki-done"), request["before"])
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_record_setup":
                         from fixtures.wiki_record_choice_1490 import setup
                         answer = setup(command, on_team, actor)
@@ -1263,6 +1266,9 @@ def main():
                             "name": name, "kind": "Place", "allow_duplicate": False,
                             "instructions": "", "attachments": [], "photo_ref": None,
                         }, {"wiki_id": request["wiki"]})
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_competition":
+                        from fixtures.wiki_batches_1584 import competition
+                        answer = competition(command, request)
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_crowd":
                         agent = request["keeper"]
                         start, count = request.get("start", 0), request.get("count", 13)
@@ -2528,8 +2534,12 @@ def main():
                         if request.get("legacy_ask_revision"):
                             from unittest.mock import patch
                             edit = patch.object(Store, "_revise_linked_ask", return_value=[])
+                        changes = {"body": request["body"]}
+                        if "append_images" in request:
+                            images = published(request["operation_id"], request["append_images"], request["sender"])
+                            changes["attachments"] = [{"id": aid} for aid in request["keep_ids"]] + images
                         with edit:
-                            answer = command("message.edit", request["operation_id"], {"body": request["body"]}, {"message_id": request["message_id"]},
+                            answer = command("message.edit", request["operation_id"], changes, {"message_id": request["message_id"]},
                                              {"message_revision": request.get("revision", 1)}, sender=request["sender"], refusable=True)
                     elif freshness and request["method"] == "emoji_reactor":
                         person = "p-94600f084ee9445bbd3bb383f82399f1"
