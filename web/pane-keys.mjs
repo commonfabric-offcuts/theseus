@@ -165,7 +165,7 @@ export const KEY_WORDS = [
   ['⌘Return', 'starts a new message in the topic the keys are on, or in the outcome\'s Conversation'],
   ['Option-D · Option-N · Option-S · Option-C · Option-M', 'opens Dossier with Option-D. Option-N opens Note. Option-S opens Search. Option-C opens Conversation. Option-M also opens Dossier. The shortcuts work while typing without inserting a character. Tab and Shift-Tab switch modes from the writing box after its pickers and from the search box. Use Up, Down and Return to open a search result. ⌘Return opens it in a new tab. After clicking Dossier, Note or Conversation, Return or ⌘Return sends. In a text field Return makes a new line and ⌘Return sends'],
   ['⌘↑ ⌘↓', 'move an outcome, or a topic within its outcome, up or down; your order is kept wherever you sign in'],
-  ['⇧⌘-click', 'a topic to write to it in the pencil sheet.'],
+  ['⇧⌘-click · ⇧⌘Return', 'write to a topic or Conversation in the pencil sheet. Hold ⇧⌘ and click, or hover over the destination and press ⇧⌘Return.'],
   ['⌥-click · ⇧⌥-click', 'dim or undim a topic or outcome name in the left rail with Option-click. Option-Shift-click keeps only that topic and its outcome, or the clicked outcome’s branch, bright. Command-click opens the link in a new tab.'],
   ['⌘Z', 'puts the last move back'],
 ];
