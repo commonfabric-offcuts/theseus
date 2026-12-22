@@ -4241,7 +4241,8 @@ function paintViews(kind, reactionId = null) {
         registry.inline.topic = structuredClone(topic);
         inline.$('destination').textContent = `To ${topicDisplayTitle(topic)}`;
       }
-      topicRail?.updateCurrent(topicWithWaitCounts(topic));
+      // shell.topicChanged() already updated the outline, including folders.
+      if (!shell.outline) topicRail?.updateCurrent(topicWithWaitCounts(topic));
       paintParticipants(topic, views.participants);
       topicAgents?.page?.topicRoster?.paintFirst();
       drawFeed(true);
@@ -8860,7 +8861,10 @@ function paintAgentAttention(counts, paging, commit, repaintWaits = true) {
     }
   }
   if (topic && (headingChanged || countChanged || answerAdvanced || (waitsChanged && desktopTopicBar?.active))) paintHeader(topic);
-  if (topic && headingChanged) topicRail?.updateCurrent(topicWithWaitCounts(topic));
+  if (topic && (headingChanged || waitsChanged)) {
+    if (shell.outline) shell.outline.updateCurrentRows();
+    else topicRail?.updateCurrent(topicWithWaitCounts(topic));
+  }
   for (const name of topicTeamNames.values()) {
     if (name.dataset.topicAgent && name.dataset.topicTeam) paintTopicAgentAttention(name, counts);
   }
