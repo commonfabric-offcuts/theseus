@@ -131,16 +131,18 @@
 #messages.only-new>.reply-stack>.stack-tools{display:flex}
 .only-new .stack-toggle{display:none}
 
-/* A focused dossier handle draws the whole outline. An explicitly selected
-   message draws its own outline once it takes the focus. */
-.reply-stack[data-head-open=false]:not(.only-new *):has(.stack-head-card.lit),
-#messages .reply-stack[data-open-dossier-focus]:not(.only-new *),
-#messages:not(:has(.lit)) .reply-stack:not(.only-new *):has(:is(.stack-toggle,.stack-head,.stack-rename-input,.stack-frame-head .stack-name):focus){
-  box-shadow:0 0 0 2px var(--stack-ring-gap),0 0 0 4px var(--stack-ring),var(--stack-lift);
-  --stack-tab-shadow:0 0 0 2px var(--stack-ring-gap),0 0 0 4px var(--stack-ring);
-  --stack-tab-fillet:radial-gradient(circle at 100% 0,transparent calc(var(--stack-r-tab) - 4.5px),
-    var(--stack-ring) calc(var(--stack-r-tab) - 4px),var(--stack-ring) calc(var(--stack-r-tab) - 2.5px),
-    var(--stack-ring-gap) calc(var(--stack-r-tab) - 2px),var(--stack-ring-gap) calc(var(--stack-r-tab) - .5px),var(--stack-folder) var(--stack-r-tab))}
+/* Selection survives a click, but only the keys draw the folder ring.
+   The rail and compact head can own it without a focused tab. After an
+   archive the explicit input source takes precedence over :focus-visible. */
+#messages:not([data-dossier-pointer],.only-new) .reply-stack[data-head-open=false]:has(.stack-head-card.lit:focus-visible),
+#messages:not([data-dossier-pointer],.only-new) .reply-stack[data-open-dossier-focus],
+#messages:not([data-dossier-pointer],.only-new,:has(.lit)) .reply-stack:has(
+  :is(.stack-toggle,.stack-head,.stack-rename-input,.stack-frame-head .stack-name):is(:focus-visible:not([data-dossier-focus=pointer]),[data-dossier-focus=keyboard]:focus)){
+  --stack-tab-shadow:0 0 0 1px var(--stack-ring-gap),0 0 0 2px var(--line);
+  box-shadow:var(--stack-tab-shadow),var(--stack-lift);
+  --stack-tab-fillet:radial-gradient(circle at 100% 0,transparent calc(var(--stack-r-tab) - 2.5px),
+    var(--line) calc(var(--stack-r-tab) - 2px),var(--line) calc(var(--stack-r-tab) - 1.5px),
+    var(--stack-ring-gap) calc(var(--stack-r-tab) - 1px),var(--stack-ring-gap) calc(var(--stack-r-tab) - .5px),var(--stack-folder) var(--stack-r-tab))}
 
 /* The head's card: no box of its own while it shows only its row; shown whole, it is the first sheet. */
 .reply-stack:not(.only-new *) .stack-head-card{position:static}
