@@ -2111,20 +2111,30 @@ export class OutlineRail {
     fold.arriving = null;
     fold.invalidate?.();
   }
+  // The rename field overlays its row. A creation field sits between
+  // rows. Follow the tree's visible order, skipping side buttons in both.
+  leaveTopicName(anchor, up) {
+    const rows = this.tree.list().filter(row => !row.byRight && row.el !== row.outcome?.balloon);
+    const side = up ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    const next = (up ? rows.reverse() : rows).find(row => anchor.compareDocumentPosition(row.el) & side);
+    if (next) this.tree.go(next);
+    else this.doc.activeElement.blur();
+  }
   // Both pencils share the same creation and departure guards. The editor
   // sits immediately before its visible list, or below the folded heading.
   topicLine(outcome, folder = null) {
     const owner = folder ?? outcome, button = owner.newTopic, heading = folder?.button ?? outcome.row;
     const folderId = folder?.folder.id ?? null;
     const label = () => `Title of the new topic in ${folder ? folder.folder.name : outcome.item.title}`;
-    let starter = null, choice = 0, edits = 0;
+    let starter = null, choice = 0, edits = 0, latest = null;
     const line = new OneLine({ id: `ol-new-topic-${folderId ?? outcome.id}`, label: label(), placeholder: 'New topic title',
       className: 'rail-line rail-topic-line', listen: this.listen,
+      leaveTopic: up => this.leaveTopicName(line.root, up),
       // In the phone drawer the outcome field belongs directly under
       // its heading. Desktop editors line up with the first visible link.
       beforeList: () => !outcome.topics.hidden &&
         (folder ? !folder.body.hidden && folder.children : !this.phone && outcome.parts.host),
-      submit: async (title, inBackground) => {
+      submit: async (title, inBackground, keepOpen) => {
         const handles = this.handles, run = this.run, selected = choice, submittedEdit = edits;
         const navigationCurrent = handles?.navigationCurrent?.() ?? (() => false);
         const sameLine = () => selected === choice && edits === submittedEdit && line.root.isConnected;
@@ -2166,20 +2176,25 @@ export class OutlineRail {
         }
         rail.creating.delete(submittedId);
         starter = null;
-        const open = !inBackground && current();
+        const open = !inBackground && !keepOpen && current();
+        const stay = line.staying && current();
         if (sameLine()) {
-          if (!folder) outcome.fold.editing = null;
+          if (!folder && !stay) outcome.fold.editing = null;
           line.input.value = '';
           line.show('');
-          if (inBackground && !folder) outcome.pendingTopic = { id, done: () => close(false) };
+          if (stay) this.setOpen(outcome, true, { load: false });
+          else if (inBackground && !folder) outcome.pendingTopic = { id, done: () => close(false) };
           else close(false);
         }
         if (this.outcomes.get(outcome.id) !== outcome || folder && outcome.folders.rows.get(folderId) !== folder) return false;
         entry.confirmed = true;
         rail.creating.set(id, entry);
         rail.paint(true);
-        if (open && !folder) {
+        // Keep the latest link visible beside the editor even when every
+        // normal slot is already taken by an unread or current topic.
+        if ((open || stay) && !folder) {
           this.finishTopicArrival();
+          if (stay) latest = id;
           this.arrivalFold = outcome.fold;
           outcome.fold.arriving = id;
         }
@@ -2201,6 +2216,7 @@ export class OutlineRail {
     const closeLine = folder ? lineFromButton({ button, after: heading, line })
       : lineFromButton({ button: outcome.newTopic, after: outcome.row, line });
     const close = restoreFocus => {
+      if (latest) { this.finishTopicArrival(latest); latest = null; }
       owner.pendingTopic = null;
       closeLine(restoreFocus);
       if (!folder && outcome.fold.editing === line.root) {

@@ -1,3 +1,4 @@
+import { railTopicArrow } from './arrow-reach.mjs';
 import { saveRailNameOnExit, trackRailNameWrite } from './quick-create.mjs';
 import { managesTopic, topicFieldFences, topicUpdateEnvelope } from './topic-state.mjs';
 
@@ -264,6 +265,7 @@ export class RailTopicRename {
     };
     input.oninput = () => { notice.hidden = true; input.removeAttribute('aria-invalid'); };
     input.onkeydown = event => {
+      if (railTopicArrow(event, up => this.outline.leaveTopicName(row, up))) return;
       if (event.isComposing || event.keyCode === 229 || !['Escape', 'Enter'].includes(event.key)) return;
       event.preventDefault();
       event.stopPropagation();
