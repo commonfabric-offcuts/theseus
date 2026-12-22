@@ -72,7 +72,7 @@ async function check(width, height, on, look, count, route = 'topic=map-0-0') {
     await shot('rest');
     if (!mobile || before) {
       assert.equal(await row.count(), 0);
-      assert.equal(await rail.locator('.ol-plus').count(), 0);
+      assert.equal(await rail.locator('.ol-plus').count(), Number(on && !before));
       if (on) assert.equal(await rail.locator('.ol-outcome[data-open]>.ol-topics').first().evaluate(el => getComputedStyle(el).overflowY), 'auto');
       return;
     }
