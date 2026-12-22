@@ -765,7 +765,7 @@ class Delivery:
                 "latest_addressed": items,
                 "waiting_on_me": waiting, "latest_waiting": waiting_topics,
                 # The asks that hold a piece or a release, listed first (item 259, blocking.py).
-                "blocking": self._blocking_on(db, actor, snoozed=snoozed)[:5],
+                "blocking": self._blocking_on(db, actor)[:5],
                 "waiting_outcomes": waiting_outcomes}
 
     def _addressed_group(self, db, actor):

@@ -1441,7 +1441,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             if displayed == open_builds:
                 answer["builds"] = rail.totals(open_builds)
             else:
-                answer["builds"] = self._build_counts(self._unread(db, actor, topics=sorted(open_builds), timers=rail.timers), open_builds)
+                answer["builds"] = self._build_counts(self._unread(db, actor, topics=sorted(open_builds)), open_builds)
                 answer["builds"]["needs_you"] = rail.needs_for_batch(answer["builds"]["addressed"])
             # The ones holding a piece under way, whatever page they fall on, so each row of the right rail's Now carries its marks.
             answer["building"] = self._topic_items(db, actor, db.execute(

@@ -133,7 +133,7 @@ class OutcomeLight:
         if snoozed is None:
             snoozed = snoozes.read(db, actor).active
         asks = self._light_asks(db, actor, workspace["id"], snoozed=snoozed)
-        blocking = self._blocking_on(db, actor, workspace["id"], snoozed=snoozed)
+        blocking = self._blocking_on(db, actor, workspace["id"])
         try:
             pipeline = self._pipeline_facts(db, actor, workspace["id"])
             done_facts = self._done_facts(db, workspace["id"])

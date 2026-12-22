@@ -167,20 +167,26 @@ class Blocking:
                 items.append(number)
         return {"kind": "piece", "piece_id": ref, "items": items}
 
-    def _blocking_on(self, db, actor, workspace_id=None, *, snoozed=()):
+    def _blocking_on(self, db, actor, workspace_id=None):
         """The blocking asks that still wait on this reader, in unarchived topics, in the one order (order): each
         release's first, then each piece's, newest first within each. Every blocking ask in a topic whose wait on
         the reader is from an ask is read, by the same words _ask_waits asks first (WAITS_FROM_AN_ASK), and
         _ask_waits alone decides: which ask that wait points at says nothing about the others
         (outcome_asks.release_held moves it on to a newer held ask while older asks still wait), so no reader
-        narrows by it."""
+        narrows by it. Omit a reader's active timers only in this projection,
+        leaving the Held and agent wake rules unchanged."""
+        from .delivery import _now_ms
+        from .snoozes import record_key
+
         rows = db.execute(
             "SELECT b.kind,b.ref," + ASK_COLUMNS + ",substr(CAST(t.title AS BLOB),1,1025) AS title_prefix,t.kind AS topic_kind,t.workspace_id,"
             "substr(CAST(w.title AS BLOB),1,1025) AS workspace_title_prefix "
             "FROM topic_waiting INDEXED BY reader_waiting CROSS JOIN message_blocks b INDEXED BY topic_blocks ON b.topic_id=topic_waiting.topic_id "
             "CROSS JOIN messages m ON m.id=b.message_id CROSS JOIN topics t ON t.id=b.topic_id JOIN workspaces w ON w.id=t.workspace_id "
-            "WHERE topic_waiting.actor_id=? AND " + WAITS_FROM_AN_ASK + (" AND b.workspace_id=?" if workspace_id is not None else ""),
-            (actor,) + ((workspace_id,) if workspace_id is not None else ())).fetchall()
+            "WHERE topic_waiting.actor_id=? AND " + WAITS_FROM_AN_ASK +
+            " AND NOT EXISTS (SELECT 1 FROM metadata z WHERE z.key=?||m.id AND json_extract(z.value,'$.until_ms')>?)"
+            + (" AND b.workspace_id=?" if workspace_id is not None else ""),
+            (actor, record_key(actor, ""), _now_ms()) + ((workspace_id,) if workspace_id is not None else ())).fetchall()
         from .dossier_feed import VisibleWaitDossiers
         from .unfollow import Routes
 
@@ -190,7 +196,7 @@ class Blocking:
         visibility = VisibleWaitDossiers(db, actor)
         found = []
         for row in sorted(rows, key=lambda row: order(row["kind"], row)):
-            if row["id"] in snoozed or (routes is not None and not routes.shows(row["workspace_id"], row["id"])):
+            if routes is not None and not routes.shows(row["workspace_id"], row["id"]):
                 continue
             topic = {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}
             if not self._ask_waits(db, topic, row, actor) or not visibility.includes(row["topic_id"], row["id"]):
