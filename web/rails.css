@@ -1008,8 +1008,14 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   color:var(--alert);font-size:.75rem;font-weight:400;overflow-wrap:anywhere
 }
 
-/* One outcome at a time. Keep the sums and heading in their usual order,
-   then reserve the bottom of the monogram column for the three tiles. */
+/* The tree keeps its heading as its accessible name. New outcome is now
+   the last button in the strip, above the three anchored tiles. */
+#outline[data-single]>.ol-heading{
+  position:absolute;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
+  width:1px;height:1px;min-height:0;padding:0;border:0
+}
+#outline[data-single]>.ol-heading>.ol-heading-tools{display:none}
+#outline[data-single]:has(>.ol-empty:not([hidden]))>.ol-list{display:none}
 #outline[data-single]:not([hidden]){
   --ol-screen:max(calc(var(--tile-stack) + 4rem),calc(100dvh - var(--ol-top,11rem) - var(--folder-selection-height,0px)));
   display:grid;grid-template-columns:var(--ol-strip-width) minmax(0,1fr)
@@ -1051,6 +1057,11 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   position:relative;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;
   background:color-mix(in srgb,var(--ink) 13%,var(--paper))
 }
+#rail .ol-strip>.ol-plus>span{
+  background:transparent;box-shadow:none;outline:1.5px dashed color-mix(in srgb,var(--muted) 70%,transparent);
+  outline-offset:-1.5px;color:var(--muted);font-size:1.05rem;font-weight:500
+}
+#rail .ol-strip>.ol-plus:is(:hover,:focus-visible)>span{outline-color:var(--ink);color:var(--ink)}
 .ol-tile[data-three]>span{font-size:.68rem;letter-spacing:0}
 .ol-tile[data-color]>span{background:color-mix(in srgb,var(--outcome-color) 18%,var(--paper));color:color-mix(in srgb,var(--outcome-color) 80%,var(--ink))}
 :root[data-look=paper] .ol-tile[data-color]>span{color:color-mix(in srgb,var(--outcome-color) 55%,var(--ink))}
@@ -1092,6 +1103,8 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 @media(max-width:760px),(pointer:coarse){
   #outline[data-single]>.ol-strip{gap:.35rem}
   #rail .ol-strip>.ol-tile{width:44px;height:44px}
+  /* Keep the focus ring inside the strip and clear of the fixed footer. */
+  #rail .ol-strip>.ol-tile:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
   .ol-tile[data-drop=before]::before{top:-.2rem}
   .ol-tile[data-drop=after]::before{bottom:-.2rem}
 }
@@ -1099,7 +1112,7 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 /* The phone drawer scrolls as one tree. Keep the rail-wide wait button
    above both columns and below the fixed Close control. */
 @media(max-width:760px),(pointer:coarse){
-  #rail:not(.open) :is(.ol-for-you,.ol-strip>.ol-plus){display:none}
+  #rail:not(.open) .ol-for-you{display:none}
   #rail.open:has(.ol-for-you){scroll-padding-top:calc(var(--drawer-top,.8rem) + var(--ol-for-you-height,60px) + .25rem)}
   #rail .ol-for-you{
     position:sticky;top:0;z-index:3;display:grid;grid-template-columns:22px minmax(0,1fr) auto;
@@ -1148,9 +1161,4 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
     }
   }
   .rail.open #outline:has(>.ol-for-you:not([data-stuck]))>.ol-strip{overflow-y:hidden}
-  #rail .ol-strip>.ol-plus>span{
-    background:transparent;box-shadow:none;outline:1.5px dashed color-mix(in srgb,var(--muted) 70%,transparent);
-    outline-offset:-1.5px;color:var(--muted);font-size:1.05rem;font-weight:500
-  }
-  #rail .ol-strip>.ol-plus:is(:hover,:focus-visible)>span{outline-color:var(--ink);color:var(--ink)}
 }

@@ -105,8 +105,28 @@ test('live counts, labels, colour and ordering update in place and do not move t
   assert.equal(b.dataset.dot, undefined);
   items.pop();
   outline.paint();
-  assert.equal(strip.strip.children.length, 2);
+  assert.deepEqual([...strip.strip.children], [c, b, strip.plus]);
   assert.equal(strip.id, 'c');
+});
+
+test('New outcome follows the initials on desktop and phone and stays outside selection and ordering', () => {
+  const { strip, outline, items } = fixture();
+  let presses = 0;
+  outline.newOutcome = { click() { presses++; } };
+  const plus = strip.strip.children.at(-1);
+  assert.equal(plus.title, 'New outcome');
+  assert.equal(plus.getAttribute('aria-label'), 'New outcome');
+  assert.equal(plus.getAttribute('aria-pressed'), null);
+  assert.equal(plus.dataset.workspaceId, undefined);
+  plus.onclick();
+  outline.forYou = {};
+  items.reverse();
+  outline.paint();
+  assert.equal(strip.strip.children.at(-1), plus);
+  plus.onclick();
+  assert.equal(presses, 2);
+  assert.deepEqual(strip.order, ['c', 'b', 'a']);
+  assert.deepEqual([...strip.open], ['a']);
 });
 
 test('the phone drawer takes only the part of a tile reveal the strip cannot scroll', () => {

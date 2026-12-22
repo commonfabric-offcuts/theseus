@@ -130,7 +130,7 @@ async function check(origin, size, width, look, colorScheme, navigate = false) {
       for (const id of ids) await page.locator(tile(id) + '[aria-pressed=true]').waitFor();
       assert.deepEqual(await active.evaluateAll(rows => rows.map(row => row.dataset.workspaceId)), ids);
       assert.equal(await page.locator('.ol-tile[aria-controls]').count(), size);
-      assert.equal(await page.locator('.ol-plus').count(), Number(phone));
+      assert.equal(await page.locator('.ol-plus').count(), 1);
       assert.equal(await page.locator('.ol-tile[aria-pressed=true]').count(), ids.length);
       assert.equal(await page.locator('.ol-tile[aria-pressed=true][data-dot], .ol-tile[aria-current]').count(), 0);
     };

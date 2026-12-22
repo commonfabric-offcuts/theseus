@@ -708,9 +708,13 @@ acts.
 
 The counts use the same reader-specific canonical roots, visibility and
 archive boundary as the feed. `counts.open` is the feed total and
-`counts.archived` is the Archived total. `counts.open_dossiers` includes
-dossiers kept outside the feed. An archived dossier with a reader's star
-is kept, as is a dossier hidden by that reader's aside act with
+`counts.archived` includes every dossier on the reader's archive shelf.
+`counts.done` counts the subset marked Done, including zero. Subtract it
+from `counts.archived` to get the ordinary Archived total. The same counts
+on a tag-filtered Dock read cover only roots with that tag.
+`counts.open_dossiers` includes dossiers kept outside the feed. A star
+keeps a dossier in the Dock unless an Ask choice marked it Done. The Dock
+also keeps a dossier hidden by that reader's aside act with
 `keep: true`. When no dossiers are kept, the rail uses `counts.open`.
 For a person, a closed or archived dossier returns when a newer message from
 someone else names the reader or replies to one of their messages. Other
