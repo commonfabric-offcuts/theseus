@@ -67,8 +67,7 @@ const open = async id => {
 const snooze = async (id, { stay = false, last = false } = {}) => {
   await open(id);
   const before = report.commands.length;
-  await center.locator('.ask-snooze:visible').first().click();
-  await page.locator('dialog.ask-snooze-menu[open] button').first().click();
+  await pressSnooze();
   await notices.filter({ hasText: 'Snoozed until' }).waitFor();
   if (!stay) await waitForGold(id, false);
   await rail(id).waitFor();
@@ -91,7 +90,7 @@ const snooze = async (id, { stay = false, last = false } = {}) => {
   if (acts[1]) assert.equal(acts[1].target.message_id, id);
   assert.ok((await run('view')).snoozed.items.some(item => item.message_id === id));
 };
-const undo = async (id, expected = id) => {
+const undo = async (id, expected = id, root = id) => {
   const [response] = await Promise.all([
     page.waitForResponse(res => res.url().endsWith('/api/command') && res.request().postDataJSON().kind === 'ask.unsnooze'),
     notices.getByRole('button', { name: 'Undo', exact: true }).click(),
@@ -101,7 +100,7 @@ const undo = async (id, expected = id) => {
   await notices.waitFor({ state: 'hidden' });
   if (expected) {
     await centered(expected).waitFor();
-    await waitForGold(id, true);
+    await waitForGold(root, true);
     if (expected === id) {
       await centered(id).locator('.ask-snooze-line, .cover-wait-snoozed').first().waitFor({ state: 'detached' });
       await centered(id).locator('.ask-snooze:visible').first().waitFor();
@@ -109,6 +108,44 @@ const undo = async (id, expected = id) => {
     }
   }
   assert.ok(!(await run('view')).snoozed.items.some(item => item.message_id === id));
+};
+// Delay delivery of one real Core receipt while the reader changes state.
+// Other commands, including Wake now, must still reach the fixture.
+async function delayReceipt(kind, click, during) {
+  const url = '**/api/command';
+  const selected = request => request.url().endsWith('/api/command') && request.postDataJSON().kind === kind;
+  let failure;
+  const handler = async route => {
+    if (!selected(route.request())) return route.continue();
+    const response = await route.fetch();
+    try {
+      assert.equal((await response.json()).status, 'committed');
+      await during();
+    } catch (error) { failure = error; }
+    await route.fulfill({ response });
+  };
+  await page.route(url, handler);
+  try {
+    const [receipt] = await Promise.all([
+      page.waitForResponse(res => selected(res.request()), { timeout: 15000 }), click(),
+    ]);
+    await receipt.finished();
+    if (failure) throw failure;
+  } finally { await page.unroute(url, handler); }
+}
+const visibility = value => page.evaluate(value => {
+  if (value === 'visible') {
+    delete document.visibilityState;
+    delete document.hidden;
+  } else {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  }
+  document.dispatchEvent(new Event('visibilitychange'));
+}, value);
+const pressSnooze = async (host = center) => {
+  await host.locator('.ask-snooze:visible').first().click();
+  await page.locator('dialog.ask-snooze-menu[open] button').first().click();
 };
 try {
   const { owner, ids } = await run('ready');
@@ -126,6 +163,17 @@ try {
     await shot(kind + '-' + index + '-undo');
   }
   if (mode !== 'control') {
+    await open(ids.options);
+    await delayReceipt('ask.snooze', pressSnooze, () => visibility('hidden'));
+    await notices.filter({ hasText: 'Snoozed until' }).waitFor();
+    assert.equal(await centered(ids.options).count(), 1);
+    assert.equal(report.commands.at(-1).kind, 'ask.snooze');
+    await visibility('visible');
+    await centered(ids.options).waitFor({ state: 'hidden' });
+    await center.waitFor();
+    assert.equal(report.commands.at(-1).kind, 'stack.clear_new');
+    await shot('visible-again');
+    await undo(ids.options);
     await snooze(ids.options);
     const other = await center.getAttribute('data-dossier') === ids.plain ? ids.go : ids.plain;
     await open(other);
@@ -156,7 +204,21 @@ try {
     await counts(1);
     await center.locator('.ask-snooze-line').filter({ hasText: 'You snoozed this until' }).first().waitFor({ state: 'attached' });
     await shot('second-awake');
-    await undo(ids.options);
+    const reply = center.locator('.message-card[data-id="' + later + '"]');
+    await delayReceipt('stack.clear_new', () => pressSnooze(reply), async () => {
+      assert.equal(report.commands.at(-2).target.message_id, later);
+      await page.locator('.topic-header-wait').click();
+      await page.locator('.for-you-window button[data-wake="' + ids.options + '"]').click();
+      await waitForGold(ids.options, true);
+      await page.locator('.for-you-window button[data-wake="' + ids.options + '"]').waitFor({ state: 'detached' });
+      assert.deepEqual((await run('view')).items.map(row => row.wait.ask_id), [ids.options]);
+    });
+    await page.keyboard.press('Escape');
+    await counts(1);
+    await reply.locator('.ask-snooze-line').first().waitFor({ state: 'attached' });
+    assert.equal(await centered(ids.options).count(), 1);
+    await shot('awake-before-clear');
+    await undo(later, ids.options, ids.options);
   }
   assert.deepEqual(report.errors, []);
 } catch (error) {

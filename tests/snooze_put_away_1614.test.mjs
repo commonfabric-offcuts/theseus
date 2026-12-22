@@ -8,12 +8,15 @@ import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
 import { clock } from '../web/times.mjs';
 import { keepSnoozeUndos, openSnooze, resumeSnoozeUndos, snoozeChip, wakeAsk } from '../web/ask-snooze.mjs';
 
-function scenario({ waits = Promise.resolve(false), saving = Promise.resolve(20), next = 'next' } = {}) {
+function scenario({ dock, waits = Promise.resolve(false), saving = Promise.resolve(20), next = 'next' } = {}) {
   const events = [];
   let selection = 0;
   const row = root_id => ({ root_id, waits: true, wait_counts: { questions: 1 }, unread: 0 });
   const view = {
-    enabled: true, root: 'ask', dock: { refreshedWait(root) { events.push(['refresh', root]); return waits; } },
+    enabled: true, root: 'ask', dock: dock ?? {
+      refreshedWait(root) { events.push(['refresh', root]); return waits; },
+      currentWait: async () => false,
+    },
     rows: () => ['ask', next].filter(Boolean).map(row),
     lastMessage: () => 'last',
     open(root) { selection++; this.root = root; events.push(['open', root]); },
@@ -196,7 +199,7 @@ test('1614 a pre-Snooze read must finish and refill before the rail can decide',
   const first = Promise.withResolvers();
   const page = { busy: true, dirty: false, items: new Map([['ask', { waits: false }]]) };
   const dock = Object.assign(Object.create(OpenDossiers.prototype), {
-    singleDossier: true, unfiltered: page, seen: () => true, shown() {},
+    doc: { visibilityState: 'visible' }, singleDossier: true, unfiltered: page, seen: () => true, shown() {},
     async load() {
       if (page.busy) {
         await first.promise;
@@ -214,4 +217,81 @@ test('1614 a pre-Snooze read must finish and refill before the rail can decide',
   assert.equal(await dock.refreshedWait('unavailable'), undefined);
   dock.seen = () => false;
   assert.equal(await dock.refreshedWait('ask'), undefined);
+});
+
+function delayedDock() {
+  const doc = { visibilityState: 'visible' }, reads = [];
+  const page = { dirty: false, busy: false, items: new Map([['ask', { waits: true }]]) };
+  return Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, reads, unfiltered: page, singleDossier: true, shown() {},
+    seen: () => doc.visibilityState === 'visible',
+    async load() {
+      page.dirty = false;
+      page.busy = true;
+      const read = Promise.withResolvers();
+      reads.push(read);
+      const waits = await read.promise;
+      page.items.set('ask', { waits });
+      page.busy = false;
+    },
+    show() { doc.visibilityState = 'visible'; this.resumeWait?.(); },
+  });
+}
+
+test('1614 a hidden Snooze receipt waits for a visible refill unless Undo or navigation intervenes', async () => {
+  for (const action of ['stay', 'wake', 'reopen', 'dispose']) {
+    const dock = delayedDock();
+    dock.doc.visibilityState = 'hidden';
+    const { view, events, flow, wake } = scenario({ dock });
+    await settle();
+    assert.equal(dock.reads.length, 0);
+    if (action === 'wake') wake();
+    if (action === 'reopen') view.open('ask');
+    if (action === 'dispose') flow.dispose();
+    dock.show();
+    await settle();
+    assert.equal(dock.reads.length, action === 'stay' ? 1 : 0);
+    assert.equal(view.root, 'ask');
+    dock.reads[0]?.resolve(false);
+    await settle();
+    assert.equal(view.root, action === 'stay' ? 'next' : 'ask');
+    assert.equal(events.filter(([kind]) => kind === 'read').length, action === 'stay' ? 1 : 0);
+  }
+});
+
+test('1614 a hidden response during refill cannot decide the visible center', async () => {
+  const dock = delayedDock();
+  const { view, events } = scenario({ dock });
+  dock.doc.visibilityState = 'hidden';
+  dock.reads[0].resolve(false);
+  await settle();
+  dock.show();
+  await settle();
+  assert.equal(dock.reads.length, 2);
+  dock.reads[1].resolve(true);
+  await settle();
+  assert.equal(view.root, 'ask');
+  assert.deepEqual(events, []);
+});
+
+test('1614 another Wake now during the clear makes Snooze wait for the new Core result', async () => {
+  for (const action of ['awake', 'empty', 'unknown', 'reopen', 'undo']) {
+    const dock = delayedDock(), clear = Promise.withResolvers();
+    const { view, events, wake } = scenario({ dock, saving: clear.promise });
+    dock.reads[0].resolve(false);
+    await settle();
+    assert.deepEqual(events, [['read', 'ask', 'last']]);
+    dock.invalidate();
+    clear.resolve(20);
+    await settle();
+    assert.equal(view.root, 'ask');
+    assert.equal(dock.reads.length, 2);
+    if (action === 'reopen') view.open('ask');
+    if (action === 'undo') wake();
+    dock.reads[1].resolve(action === 'unknown' ? undefined : action === 'awake');
+    await settle();
+    assert.equal(view.root, action === 'empty' ? 'next' : 'ask');
+    assert.equal(events.filter(([kind]) => kind === 'read').length, 1);
+    assert.ok(!view.putAwayRoot);
+  }
 });

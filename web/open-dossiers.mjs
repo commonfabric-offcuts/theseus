@@ -225,8 +225,10 @@ export class OpenDossiers {
         this.pointerRetargetedByScroll = true;
     };
     this.onVisibility = () => {
-      if (doc.visibilityState === 'visible') this.shown();
-      else this.finishWheel(false);
+      if (doc.visibilityState === 'visible') {
+        this.resumeWait?.();
+        this.shown();
+      } else this.finishWheel(false);
     };
     this.onFocus = ({ target }) => {
       const swipe = this.keptSwipe;
@@ -1016,10 +1018,32 @@ export class OpenDossiers {
 
   // A snooze receipt can beat the live refill. Use the same complete queue
   // as One-Dossier mode, before any optimistic changes to displayed badges.
-  async refreshedWait(root) {
+  refreshedWait(root, still) {
     this.invalidate();
-    if (this.singleDossier && await this.currentRows() && this.singleDossier)
-      return this.unfiltered.items.get(root)?.waits;
+    return this.currentWait(root, still);
+  }
+
+  async currentWait(root, still = () => true) {
+    const page = this.unfiltered;
+    while (this.singleDossier && page === this.unfiltered && still()) {
+      // A receipt or a refill can land in a background tab. Re-read on
+      // return, even if a hidden response populated the whole page.
+      if (this.doc.visibilityState === 'hidden') {
+        this.visibleAgain ??= new Promise(resolve => {
+          this.resumeWait = () => {
+            this.visibleAgain = this.resumeWait = null;
+            resolve();
+          };
+        });
+        await this.visibleAgain;
+        if (page !== this.unfiltered || !this.singleDossier || !still()) return;
+        this.invalidate();
+      }
+      const ready = await this.currentRows();
+      if (this.doc.visibilityState === 'hidden') continue;
+      if (!ready || page !== this.unfiltered || !this.singleDossier || !still()) return;
+      if (!page.dirty && !page.busy) return page.items.get(root)?.waits;
+    }
   }
 
   async currentRows() {
@@ -2186,6 +2210,7 @@ export class OpenDossiers {
   }
 
   clear() {
+    this.resumeWait?.();
     this.finishAddress();
     this.close(false);
     this.activeMenu?.close(false);

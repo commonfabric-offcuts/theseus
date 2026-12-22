@@ -437,7 +437,7 @@ export class OneDossierWorkflow {
     let awake = false;
     const still = () => !awake && current() && this.centered(root);
     const snooze = { still, advance: center.putAway };
-    this.view.dock.refreshedWait(root).then(waits => {
+    this.view.dock.refreshedWait(root, still).then(waits => {
       if (waits !== false || !still()) return;
       return this.putAway({ departure: departure(), snooze });
     }).catch(error => { if (still()) this.failed(error); });
@@ -605,7 +605,10 @@ export class OneDossierWorkflow {
         // A snoozed Ask must be eligible again when it wakes. Skip the
         // session's passed-over list and the ordinary Put-away Undo.
         if (snooze && advance) {
-          if (snooze.still()) await snooze.advance(departure);
+          // Wake now on a different Ask invalidates the rail while the
+          // clear is saving. Join its refill before changing the center.
+          if (snooze.still() && await view.dock.currentWait(root, snooze.still) === false && snooze.still())
+            await snooze.advance(departure);
           return true;
         }
         restoreQueue = this.queue.putAway(this.topic, root, observed);
