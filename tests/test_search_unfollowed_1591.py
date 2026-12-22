@@ -223,6 +223,31 @@ class SearchUnfollowedCase(ReaderCase):
         self.follow(False, 1)
         self.rejected(self.store.view('owner', 'search', dict(args, more=after)), 'INVALID_ARGUMENT')
 
+    def test_empty_continuation_after_retraction_skips_the_probe(self):
+        self.second()
+        self.post('Cyclamen')
+        self.follow()
+        target = {'topic_id': 't2'}
+        older, newer = [self.committed(self.command('message.post', {'body': 'Cyclamen'}, target))['message_id']
+                        for _ in range(2)]
+        first = self.search('Cyclamen', 'dossier', limit=1)['groups'][0]
+        self.assertEqual(first['results'][0]['id'], newer)
+        self.assertIsNotNone(first['more'])
+        self.committed(self.command('message.retract', target={'message_id': older}))
+        reads = []
+        connect = store._connect
+
+        def trace(*args, **kwargs):
+            db, runtime = connect(*args, **kwargs)
+            db.set_trace_callback(reads.append)
+            return db, runtime
+
+        with patch.object(store, '_connect', side_effect=trace):
+            more = self.search('Cyclamen', 'dossier', limit=1, more=first['more'])
+        self.assertEqual(more['groups'][0]['results'], [])
+        self.assertFalse(more.get('unfollowed_matches'), more)
+        self.assertFalse(any('/* unfollowed_matches */' in sql for sql in reads))
+
     def test_hidden_rows_do_not_use_the_match_allowance(self):
         self.second()
         visible = self.committed(self.command('message.post', {'body': 'Dogwood'}, {'topic_id': 't2'}))['message_id']

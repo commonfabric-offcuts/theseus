@@ -1855,8 +1855,9 @@ outcome you follow and keeps the same candidate and time limits.
 
 The Core `search` view with `everywhere: true` skips unfollowed outcomes
 before counting matches, including tags, places and suggestions. People
-remain searchable. Only an empty search can return `unfollowed_matches: true`,
+remain searchable. Only an empty first page can return `unfollowed_matches: true`,
 when the same search finds a readable match in an unfollowed outcome.
+An empty continuation never triggers this check.
 Repeat the request with `include_unfollowed: true` to include those outcomes
 for that search. This boolean is valid only with `everywhere: true`. Explicit
 outcome, topic and Wiki searches retain their own scopes. Start a fresh

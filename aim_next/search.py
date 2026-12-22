@@ -1311,7 +1311,7 @@ class Search:
             output.append({'kind': kind, 'total': None if partial else len(rows), 'more': more,
                            'results': [{key: value for key, value in row.items() if key not in ('_ordinal', '_exact_name')}
                                        for row in page]})
-        if unfollowed and not any(group['results'] for group in output) and not expire():
+        if unfollowed and cursor is None and not any(group['results'] for group in output) and not expire():
             db.set_progress_handler(expire, 250)
             try:
                 if _unfollowed_matches(db, params, projector, groups, placeholders, tag, place, archived_only, expire):
