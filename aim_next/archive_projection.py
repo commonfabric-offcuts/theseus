@@ -77,6 +77,10 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
         # Only those tagged archives participate in the order. A visible
         # starred reply still stars its root, just as on the ordinary shelf.
         starred = dossier_starred("SELECT a.message_id")
+    # Keep the other fold out of the candidate budget, cursor and lookahead.
+    fold_filter = ""
+    if "fold" in args:
+        fold_filter = " AND aside_done IS NOT NULL" if args["fold"] == "done" else " AND aside_done IS NULL"
     # Only this reader's Archive acts and their order keys participate in the
     # sort. Take a small look ahead for an exact remaining count when the
     # candidate page ends. Beyond it the shelf shows neither an estimate nor
@@ -100,6 +104,7 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
         " AND coalesce((SELECT json_extract(b.value,'$.trashed') FROM message_acts b"
         " WHERE b.message_id=a.message_id AND b.kind='trash' AND b.owner=:actor ORDER BY b.revision DESC LIMIT 1),0)=0"
         ") SELECT * FROM ranked WHERE (NOT :keep_starred OR NOT starred OR json_extract(aside_done,'$.ask_id') IS NOT NULL)"
+        + fold_filter +
         " AND (starred,rank,tie,seq)<(:tier,:rank,:tie,:seq)"
         " ORDER BY starred DESC,rank DESC,tie DESC,seq DESC LIMIT :budget", params).fetchall()
     items, at, following, last = [], 0, 0, None

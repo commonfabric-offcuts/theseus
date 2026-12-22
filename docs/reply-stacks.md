@@ -1889,7 +1889,8 @@ read the topic. They return the ordinary Dock rows or Archived replica
 rows for the person's tag. An Archived row carries its current `through`
 and `aside_revision` for Bring back. The Dock has no rows in the
 outcome Conversation. Pass the same tag name and the cursor from that
-section to read its next page.
+section to read its next page. The archive read also accepts the optional
+[`fold` filter](archived-dossier-shelf.md). Keep the same fold on each page.
 
 Both Dock reads include a placement for each available root. It
 carries `observed_through` (the newest visible member's sequence), the saved
