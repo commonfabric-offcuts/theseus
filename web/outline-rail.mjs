@@ -1257,11 +1257,26 @@ export class OutlineRail {
       route.id === this.conversationTopicId(outcome);
     return (route?.kind === 'workspace' || route?.kind === 'conversation') && route.id === outcome.id;
   }
+  paintConversationCount({ item, balloon, waitingBadge }, number) {
+    const label = `${item.title}, its page${number ? ', ' + needWords(number) : ''}`;
+    if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
+    if (waitingBadge.hidden !== !number) waitingBadge.hidden = !number;
+    const badge = number ? String(number) : '';
+    if (waitingBadge.textContent !== badge) waitingBadge.textContent = badge;
+  }
   paintConversation(outcome) {
     const { name, balloon, conversationStars } = outcome;
     const target = this.conversationTarget(outcome);
     const denied = outcome.rail?.denied === true;
     if (balloon.hidden !== denied) balloon.hidden = denied;
+    if (this.single) {
+      // The topic list can arrive after the outcome totals. Core already
+      // counts an unread Ask once, even while it also needs an answer.
+      const topic = outcome.rail?.pages.conversation;
+      const quiet = this.following && this.following.has(outcome.id) !== false;
+      const number = denied || quiet ? 0 : Math.max(0, needsYou(topic) - count(topic?.wait_counts?.to_accept));
+      this.paintConversationCount(outcome, number);
+    }
     const href = routeHref(target);
     if (name.getAttribute('href') !== href) name.href = href;
     if (balloon.getAttribute('href') !== href) balloon.href = href;
@@ -2402,7 +2417,7 @@ export class OutlineRail {
     const topic = this.handles?.currentTopic?.() ?? this.handles?.topic;
     for (const outcome of this.outcomes.values()) {
       this.paintConversation(outcome);
-      const { item, balloon, waitingBadge } = outcome;
+      const { item } = outcome;
       const quiet = this.following && this.following.has(item.id) !== false;
       const number = quiet ? 0 : Math.max(0, needsYou(item, waitingIn(item)) +
         (item.id === topic?.workspace_id ? waiting - sum.waiting : 0));
@@ -2419,11 +2434,7 @@ export class OutlineRail {
         outcome.unreadMark.hidden = !marked;
         if (marked) paintRailPip(outcome.unreadMark, counted);
       }
-      const label = `${item.title}, its page${number ? ', ' + needWords(number) : ''}`;
-      if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
-      if (waitingBadge.hidden !== !number) waitingBadge.hidden = !number;
-      const badge = number ? String(number) : '';
-      if (waitingBadge.textContent !== badge) waitingBadge.textContent = badge;
+      if (!this.single) this.paintConversationCount(outcome, number);
     }
     this.paintWaitingFavicon?.(waiting > 0 && !this.sessionFenced());
     const split = { questions: 0, to_accept: 0 };
