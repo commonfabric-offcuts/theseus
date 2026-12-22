@@ -248,6 +248,22 @@ def _value(kind, args):
     return {"into": into}
 
 
+def _manual_done(prior, through, operation_id):
+    """Keep a repeated mark's identity and a delegated archive's original attribution."""
+    existing = prior.get("done") or {}
+    if existing.get("manual") and prior["through"] == through:
+        # An acknowledgement can advance the revision of this same action.
+        done, undo_request = existing, prior.get("done_undo_request")
+    else:
+        done = {"manual": True, "operation_id": operation_id}
+        undo_request = ({"through": prior["through"], "request": prior["request"]}
+                        if "request" in prior else None)
+    value = {"through": through, "done": done}
+    if prior["through"] == through and "request" in prior:
+        value["request"] = prior["request"]
+    return value, undo_request
+
+
 def _shown(kind, row):
     """An act's row as a reader reads it, in the item's `acts` fields."""
     value = json.loads(row["value"])
@@ -1333,22 +1349,9 @@ class Stacks:
         done_undo_request = None
         if kind == "aside":
             prior = dict(prior)
-            undo_request = prior.pop("done_undo_request", None)
             if value.get("done"):
-                # An acknowledgement can advance the revision of this same
-                # action. Undo must distinguish it from a later Mark done.
-                existing_done = prior.get("done") or {}
-                if existing_done.get("manual") and prior["through"] == through:
-                    value["done"] = existing_done
-                    done_undo_request = undo_request
-                else:
-                    value["done"] = {"manual": True, "operation_id": envelope["operation_id"]}
-                    if "request" in prior:
-                        done_undo_request = {"through": prior["through"], "request": prior["request"]}
-                # A delegated archive names its original observed boundary.
-                # Keep that attribution visible only at the same boundary.
-                if prior["through"] == through and "request" in prior:
-                    value["request"] = prior["request"]
+                value, done_undo_request = _manual_done(prior, through, envelope["operation_id"])
+            undo_request = prior.pop("done_undo_request", None)
             order_after = prior.pop("order_after", None)
             hide_undo = prior.pop("hide_undo", None)
             current_place = "place_revision" in envelope["expected"]
