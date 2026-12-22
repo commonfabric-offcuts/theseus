@@ -1,4 +1,4 @@
-"""Real Wiki offers spanning the 25-proposal record boundary."""
+from __future__ import annotations
 
 
 def competition(command, request):
