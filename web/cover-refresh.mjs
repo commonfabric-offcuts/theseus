@@ -192,6 +192,19 @@ export function coverUpdateMenuItem(doc, cover) {
   return request && { label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state };
 }
 
+// A pin retains its own wording. Both dossier menus use the same request as the cover corner.
+export function dossierCoverUpdateMenuItem(doc, stack, nameOf) {
+  const cover = stackCover(stack, { alone: true, provenance: true });
+  if (!writtenCover(cover)) return null;
+  const update = coverUpdateMenuItem(doc, cover);
+  if (!update) return null;
+  const { pending, busy, refresh } = update.state();
+  const recipient = pending && nameOf(refresh.recipient);
+  const label = pending ? `Awaiting ${recipient}’s new cover` :
+    busy ? 'Requesting an update' : 'Update cover';
+  return { ...update, label, awaiting: pending || busy };
+}
+
 function windowUpdateState({ refresh, pending, busy }, nameOf, writer, field = 'message') {
   if (pending || busy) {
     const recipient = (pending && refresh?.recipient) || writer;

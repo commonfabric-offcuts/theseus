@@ -34,6 +34,7 @@ const changes = {
   'topic.read_through': 'marking the topic read', 'topic_pin.set': 'changing the topic pin',
   'outline.order_set': 'reordering the sidebar', 'rail.dimming_set': 'changing sidebar dimming',
   'outcome.color_set': 'changing the outcome color', 'dossier_order.set': 'changing the dossier order',
+  'person.prose_set': 'saving your agent reply preference',
   'folder.create': 'creating the folder', 'folder.rename': 'renaming the folder', 'folder.delete': 'deleting the folder',
   'folder.move': 'moving the folder', 'folder.move_undo': 'undoing the folder move',
   'folder.place_undo': 'undoing the move', 'folder.edit_undo': 'undoing the folder change',
@@ -64,6 +65,7 @@ export function commandAction({ kind, args = {} }) {
       args.done ? 'marking the dossier done' : 'archiving the dossier';
     case 'stack.batch': return args.act === 'stack.aside' && args.done ? 'marking dossiers done' :
       args.notices_only ? 'archiving notices' : args.act === 'stack.aside' ? 'archiving dossiers' :
+      args.act === 'stack.cover_refresh' ? 'requesting cover updates' :
       args.act === 'stack.trash' ? 'moving dossiers to Trash' :
       args.act === 'message.star' ? (args.starred ? 'starring dossiers' : 'unstarring dossiers') :
       args.act === 'stack.clear_new' ? 'putting notices away' : 'changing the selected dossiers';

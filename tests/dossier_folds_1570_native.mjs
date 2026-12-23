@@ -102,7 +102,7 @@ async function check(origin, { topic_id, ids }, width, look) {
     }
     assert.deepEqual(reads, []);
     assert.deepEqual(await shelf.locator('.archive-shelf-head > button:visible').evaluateAll(list => list.map(b => b.ariaLabel)),
-      ['Done', 'Archived', 'Trash']);
+      ['Done', 'Archived']);
     assert.equal(await shelf.getAttribute('data-view'), 'list');
     await page.locator('.ol-topics .ol-footer-control[aria-label^="Done,"]').first().waitFor({ state: 'attached' });
     result.styles = await page.evaluate(() => {

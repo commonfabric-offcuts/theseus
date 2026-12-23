@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from .people import reader_title
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
 from . import delegation, dossier_exchanges, mail_delivery, media_removal, message_design
-from . import agent_tldr, reply_passages
+from . import agent_prose, agent_tldr, reply_passages
 from . import addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
@@ -227,7 +228,7 @@ IMAGE_WINDOW = 200
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
-POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr", "cover_check", "wiki_done"}
+POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr", "long_reason", "cover_check", "wiki_done"}
 
 
 def _preview(value, size=1024):
@@ -248,10 +249,10 @@ def _reply_words_preview(whole, cut, basis):
     return {"tail": body[visible:], "partial": len(body) < len(words)}
 
 
-def _topic_display_title(db, topic):
+def _topic_display_title(db, actor, topic):
     if topic["kind"] == "conversation":
         return db.execute("SELECT title FROM workspaces WHERE id=?", (topic["workspace_id"],)).fetchone()[0]
-    return topic["title"]
+    return reader_title(db, actor, topic["workspace_id"], topic["id"], topic["title"])
 
 
 class Conversation:
@@ -892,6 +893,9 @@ class Conversation:
         message_id = message_id or "m-" + uuid.uuid4().hex
         sent_ms = _now_ms()
         advisory = {}
+        if (actor != HEALTH_ACTOR and not (internal_notice or record_only or run_notice)
+                and (agent_post if writer == actor else self._actor_kind(db, writer) == "agent")):
+            agent_prose.enforce(db, [private] if private else addressees, authored, snapshot.get("long_reason"), sent_ms)
         if (actor != HEALTH_ACTOR and (len(authored) > agent_tldr.BODY_LIMIT or "no_tldr" in snapshot)
                 and self._actor_kind(db, writer) == "agent"):
             advisory = agent_tldr.publication(db, writer, operation_id, authored, snapshot.get("no_tldr"), sent_ms)
@@ -976,7 +980,8 @@ class Conversation:
         # still pending where it counts, is settled as reading it on screen
         # would. An agent's deliveries are its work, which it acknowledges
         # itself (delivery.ack), so its replies settle nothing.
-        if parent is not None and not health_recovery and self._actor(db, actor)["kind"] == "human":
+        # A scheduled Run can be authored by the disabled internal notice agent.
+        if parent is not None and not health_recovery and self._actor_kind(db, actor) == "human":
             # A human cannot receive the synthetic answer delivery for an agent's Ask.
             answered = db.execute("SELECT d.* FROM deliveries d INDEXED BY ordinary_message_delivery "
                                   "CROSS JOIN delivery_groups g ON g.id=d.group_id "
@@ -1019,6 +1024,8 @@ class Conversation:
         if not record_only:
             if settles:
                 covered += self._set_linked_wait(db, actor, parent["id"], False)
+                self._clear_answered_preview_timer(db, actor, parent["id"],
+                                                   decision_id=message_id if decision_reply else None)
             reopened = self._message_activity(db, topic, actor, message_id, sent_ms)
         if record_only:
             waited = []
@@ -1286,7 +1293,7 @@ class Conversation:
 
     def _view_reply_destination(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
-        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": _topic_display_title(db, topic),
+        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": _topic_display_title(db, actor, topic),
                 "archived": bool(topic["archived"])}}
 
     def _view_topic(self, db, actor, args):
@@ -1330,8 +1337,8 @@ class Conversation:
         if retired_revision is not None:
             topic['retired_revision'] = retired_revision
         topic = derived_conversation(topic, asks)
-        if topic["kind"] == "conversation":
-            topic["outcome_title"] = _topic_display_title(db, topic)
+        field = "outcome_title" if topic["kind"] == "conversation" else "title"
+        topic[field] = _topic_display_title(db, actor, topic)
         # D10: the outcome's target, closed, above the conversation; None for an outcome to keep with no target and no checks.
         target = None if self._outside_access is not None else self._outcome_target_line(db, actor, topic["workspace_id"])
         return {"instance_id": self.instance_id, "topic": topic, "participants": participants, "summary": summary,
@@ -1803,7 +1810,7 @@ class Conversation:
                   "relevant_versions": {"topic": topic["version"]}, **self._new_line(db, actor, topic["id"])}
         if args.get("window_snapshot"):
             from .stacks import _seen_seq
-            answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, topic),
+            answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, actor, topic),
                           newest_seq=_seen_seq(db, actor, topic["id"]))
         # The early body bound cannot account for reaction, removal, reading,
         # private-writing and act fields added afterward. Bound the final plain

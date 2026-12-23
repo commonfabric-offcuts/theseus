@@ -41,7 +41,7 @@ const sameFileReader = (left, right) => Boolean(left && right &&
 // home keeps its full-main list while retaining the outline for the next move.
 export const FEEDS = new Set(['topic', 'conversation']);
 export const isFeed = route => Boolean(route && FEEDS.has(route.kind));
-export const hasRails = route => isFeed(route) || route?.kind === 'workspace';
+export const hasRails = route => isFeed(route) || route?.kind === 'workspace' || route?.kind === 'person';
 const isPlace = route => hasRails(route) || route?.kind === 'root';
 export const movesInPlace = (from, to) => isPlace(from) && isPlace(to);
 
@@ -197,6 +197,13 @@ export async function servedBuild(fetcher = (...args) => globalThis.fetch(...arg
   } catch { return undefined; }
 }
 
+function buildPause(ms, signal) {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+}
+
 export class Shell {
   // reads: { depart, stay }, the page asking Theseus nothing more while it
   // loads another, and again once it stays (api.mjs).
@@ -206,7 +213,7 @@ export class Shell {
   // check's own document), a move reads nothing first.
   constructor({ doc = globalThis.document, win = globalThis.window, load = (place, cached) => import(cached ? `./app.mjs#place=${place}` : `./app.mjs?place=${place}`), reads = { depart, stay },
     build = buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild,
-    pause = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+    pause = buildPause } = {}) {
     Object.assign(this, { doc, win, load, reads, build, served, pause });
     this.prefetchBuild = prefetchNewBuild(doc, win);
     // The run's guards on leaving (guard), and whether the page holds its
@@ -787,10 +794,14 @@ export class Shell {
   reconnecting(waiting, title) {
     const status = this.doc?.getElementById?.('topic-reconnecting');
     if (!status) return;
-    if (title) {
-      const words = 'Reconnecting… ' + title + ' opens when the server is back.';
-      if (status.textContent !== words) status.textContent = words;
+    this.waitingToOpen = waiting;
+    const words = title && 'Reconnecting… ' + title + ' opens when the server is back.';
+    // Keep the first-load line until the page can present its own warning.
+    if (this.page?.connectionNotice?.(waiting ? words || status.textContent : '')) {
+      status.hidden = true;
+      return;
     }
+    if (words && status.textContent !== words) status.textContent = words;
     status.hidden = !waiting;
   }
   async waitForBuild(interrupted = () => this.reconnecting(true), timing, wanted = () => true) {
@@ -806,7 +817,12 @@ export class Shell {
       finally { ended?.(); }
       if (!current() || build !== undefined) break;
       interrupted();
-      await this.pause(delay);
+      // Try now can shorten the backoff. The normal loop still checks the
+      // request gate, current move and server build before continuing.
+      const pause = new AbortController();
+      this.retryBuild = () => pause.abort();
+      try { await this.pause(delay, pause.signal); }
+      finally { this.retryBuild = null; }
     }
     if (wanted()) this.reconnecting(false);
     return build;
@@ -964,7 +980,7 @@ export class Shell {
     this.confirming?.abort();
     this.owed?.resolve?.(false);
     this.owed = ask;
-    if (this.checkingBuild && this.doc?.getElementById?.('topic-reconnecting')?.hidden === false) {
+    if (this.checkingBuild && this.waitingToOpen) {
       this.reconnectingTo(ask);
     }
   }

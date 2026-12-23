@@ -280,6 +280,7 @@ class StandingConversation:
         raise Refusal(RULE, ITEMS_SAY)
 
     def _conversation_participation_refused(self, topic):
+        self._dm_refused(topic)
         if is_conversation(topic):
             raise Refusal(RULE, FOLLOWS_TEAM)
 

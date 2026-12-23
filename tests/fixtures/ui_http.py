@@ -2605,7 +2605,7 @@ def main():
                         elif request["kind"] == "action.run":
                             cover = store().view(request["sender"], "dossier_cover", {"message_id": request["message_id"]})
                             expected = {"cover_revision": cover["cover_revision"]}
-                        elif request["kind"] == "action.result":
+                        elif request["kind"] in ("action.result", "message.withdraw"):
                             expected = {}
                         elif request["kind"] == "stack.tag":
                             sender = request["sender"]

@@ -210,7 +210,7 @@ try {
           const more = row.locator('.message-window-more');
           await more.click();
           const menu = page.locator('.message-menu-list');
-          await menu.getByRole('menuitem', { name: 'Ask for update', exact: true }).waitFor();
+          await menu.getByRole('menuitem', { name: 'Update cover', exact: true }).waitFor();
           await page.keyboard.press('Escape');
           await menu.waitFor({ state: 'hidden' });
           await window.getByRole('button', { name: /Expand .* window/ }).click();

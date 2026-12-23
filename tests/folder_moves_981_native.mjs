@@ -140,32 +140,43 @@ try {
   await dest.and(page.locator('[data-folder-drop=inside]')).waitFor();
   await dest.and(page.locator('[aria-expanded=true]')).waitFor();
   await page.screenshot({ path: out + '/folder-drag-desktop.png' });
-  await commit(page, 'folder.move', () => page.mouse.up());
+  const inside = await commit(page, 'folder.place', () => page.mouse.up());
+  assert.equal(inside.order, undefined);
   await expectParent(page, moving, destination);
   await expectParent(mirror, moving, destination);
   await expectParent(mirror, child, moving);
 
-  await drag(page, heading(page, moving), outcome(page).locator(':scope > .ol-row'));
-  await outcome(page).locator(':scope > .ol-row[data-folder-drop=inside]').waitFor();
-  await commit(page, 'folder.move', () => page.mouse.up());
+  await drag(page, heading(page, moving), ownHeader);
+  await dest.and(page.locator('[data-folder-drop=before]')).waitFor();
+  await line(page).waitFor();
+  const placed = await commit(page, 'folder.place', () => page.mouse.up());
+  assert.deepEqual(placed.order.entries.slice(0, 2), [
+    { kind: 'folder', id: moving }, { kind: 'folder', id: destination },
+  ]);
   await expectParent(page, moving, null);
-  await commit(page, 'folder.move_undo', () => undo(page).click());
+  await expectParent(mirror, moving, null);
+  const restored = await commit(page, 'folder.place_undo', () => undo(page).click());
+  assert.equal(restored.undo_of, placed.undo.operation_id);
+  assert.deepEqual(restored.order.entries, []);
   await expectParent(page, moving, destination);
-  // The first move's inverse is stale after the second move and its Undo.
-  const top = () => outcome(page).locator(':scope > .ol-row');
-  await drag(page, heading(page, moving), top());
-  await commit(page, 'folder.move', () => page.mouse.up());
+  await expectParent(mirror, moving, destination);
+  await expectParent(mirror, child, moving);
+  await drag(page, heading(page, moving), ownHeader);
+  await dest.and(page.locator('[data-folder-drop=before]')).waitFor();
+  await commit(page, 'folder.place', () => page.mouse.up());
   await expectParent(page, moving, null);
 
-  await drag(page, heading(page, moving), heading(page, destination), true);
+  await drag(page, heading(page, moving), heading(page, sibling), true);
   await line(page).waitFor();
   await commit(page, 'outline.order_set', () => page.mouse.up());
-  await expectRoot(page, [moving, destination, sibling]);
+  await expectRoot(page, [destination, moving, sibling]);
   await heading(page, moving).focus();
   const mod = await page.evaluate(() => /Mac/.test(navigator.platform) ? 'Meta' : 'Control');
+  await commit(page, 'outline.order_set', () => page.keyboard.press(mod + '+ArrowUp'));
+  await expectRoot(page, [moving, destination, sibling]);
+  assert.equal(await heading(page, moving).evaluate(el => document.activeElement === el), true);
   await commit(page, 'outline.order_set', () => page.keyboard.press(mod + '+ArrowDown'));
   await expectRoot(page, [destination, moving, sibling]);
-  assert.equal(await heading(page, moving).evaluate(el => document.activeElement === el), true);
   await commit(page, 'outline.order_set', () => page.keyboard.press(mod + '+ArrowUp'));
   await expectRoot(page, [moving, destination, sibling]);
   const first = report.commands.length;

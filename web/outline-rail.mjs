@@ -1,3 +1,4 @@
+import { PeopleRail } from './person-pages.mjs';
 import { RailForYou } from './rail-for-you.mjs';
 import { SoftMonograms, startMonograms } from './soft-monograms.mjs';
 import { swipeLanding } from './after-paint.mjs';
@@ -330,7 +331,7 @@ export class OutlineRail {
     }
     const sums = element(doc, 'div', { className: 'ol-sums' }, this.onlyNew, this.onlyWaiting);
     watchAnswerFeedback(this.waitingCount, () => this.paintWaitingCount());
-    sums.setAttribute('role', 'group'); sums.setAttribute('aria-label', 'Across outcomes');
+    sums.setAttribute('role', 'group'); sums.setAttribute('aria-label', 'Across outcomes and Messages');
     // New outcome is the heading's pencil, the first row of the outline's keys.
     this.newOutcome = creationButton(doc, { id: 'outline-new-outcome', className: 'ol-new-outcome', label: 'New outcome' }, glyph('pencil', doc));
     const heading = element(doc, 'div', { className: 'rail-heading ol-heading' }, element(doc, 'h2', { textContent: 'Outcomes', id: 'outline-heading' }),
@@ -345,7 +346,9 @@ export class OutlineRail {
     this.more.onclick = () => this.loadMore();
     const key = element(doc, 'p', { className: 'topics-key muted ol-key' }, element(doc, 'span', { className: 'topic-work' }), ' Posted in or worked on in the last hour, or waiting on an answer');
     key.setAttribute('aria-hidden', 'true');
-    this.host.replaceChildren(sums, heading, this.list, this.empty, this.message, this.retry, this.more, key);
+    this.peopleRail = new PeopleRail(this);
+    this.host.replaceChildren(sums, this.peopleRail.wide, heading, this.peopleRail.column,
+      this.list, this.empty, this.message, this.retry, this.more, key);
     this.host.hidden = true;
   }
   // A run of the page starts (in-place-navigation.mjs): the outline shows on
@@ -399,7 +402,7 @@ export class OutlineRail {
       this.monogramStart = startMonograms(this, handles, this.monogramNavigation);
       this.monogramNavigation = null;
     }
-    if (!['topic', 'conversation', 'workspace'].includes(handles.route?.kind)) return;
+    if (!['topic', 'conversation', 'workspace', 'person'].includes(handles.route?.kind)) return;
     this.handles = handles;
     this.syncForYou();
     this.starsPaused = Boolean(handles.deferOutlineStars);
@@ -591,6 +594,7 @@ export class OutlineRail {
     this.notebookStars.saved = null;
   }
   clearRows() {
+    this.peopleRail?.clear();
     this.single?.dispose();
     this.single = null;
     this.topicRename?.clear();
@@ -775,7 +779,7 @@ export class OutlineRail {
   }
 
   get oneOutcome() { return this.doc.documentElement?.dataset?.oneOutcome === 'on'; }
-  get here() { return this.handles?.workspaceId ?? null; }
+  get here() { return this.handles?.personPage ? null : this.handles?.workspaceId ?? null; }
   get phone() { return this.doc.defaultView.matchMedia('(max-width: 760px)').matches; }
   currentTopicIn(id) { const topic = this.handles?.route?.kind === 'topic' ? (this.handles.currentTopic?.() ?? this.handles.topic) : null; return topic && topic.workspace_id === id ? topic : null; }
   // Whether an outcome shows its topics (Opened): the one being read, a peek, or every one a chip shows.
@@ -851,7 +855,7 @@ export class OutlineRail {
     if (!handles) return true;
     const openBefore = this.single?.open;
     const starReads = new Set([...this.dossiers.states.values(), ...this.notebookStars.states.values(), ...this.imageStars.states.values()].map(state => state.busy).filter(Boolean));
-    const view = this.own(handles), read = args => view('workspaces', args), here = handles.workspaceId, max = handles.pageMax ?? PAGE;
+    const view = this.own(handles), read = args => view('workspaces', args), here = this.here, max = handles.pageMax ?? PAGE;
     const wants = key => !dirty || dirty.has(key);
     const previewVersion = this.forYou?.version;
     // Keep the card list on the outcome home even when the rail is folded.
@@ -885,7 +889,7 @@ export class OutlineRail {
       if (!mine()) return true;
       book.learn(scopeOf(null), this.pages.order);
       // The outcome being read is in the outline, however far down the list it is.
-      while (wants('outcomes') && mine() && !this.pages.loaded.has(here) && this.pages.next !== null) this.pages.accept(await read({ limit: max, cursor: this.pages.next }), this.pages.next);
+      while (!handles.personPage && wants('outcomes') && mine() && !this.pages.loaded.has(here) && this.pages.next !== null) this.pages.accept(await read({ limit: max, cursor: this.pages.next }), this.pages.next);
       if (!mine()) return true;
       // A list read already carries these facts. Ordinary commits refresh only
       // the loaded rows' counts, leaving list metadata and paging untouched.
@@ -909,6 +913,7 @@ export class OutlineRail {
       }
       this.failed = error; this.listRead = true; this.paint(); this.restoreSnapshotScroll(true); return false;
     }
+    if (wants('outcomes') || wants('counts') || wants('following')) this.peopleRail?.refresh(handles);
     this.listRead = true;
     this.restored = false;
     this.paint();
@@ -1474,8 +1479,12 @@ export class OutlineRail {
     const host = node.parentElement, parent = host?.closest('.ol-folder')?.dataset.folderId;
     const rail = parent ? outcome.folders.rows.get(parent)?.rail : outcome.rail;
     if (!rail?.pages.order?.level || !rail.lists.some(list => list.host === host)) return null;
+    const rows = this.orderRows(outcome, host);
+    const key = [...rows].find(([, row]) => row === el)?.[0];
+    return { scope: rail.scope, host, rows, key };
+  }
+  orderRows(outcome, host) {
     const rows = new Map();
-    let key;
     for (const child of host.children) {
       const folder = outcome.folders.rows.get(child.dataset.folderId);
       let id;
@@ -1486,9 +1495,8 @@ export class OutlineRail {
         id = rowKey('topic', item.id);
       }
       rows.set(id, folder?.button ?? child);
-      if (child === node) key = id;
     }
-    return { scope: rail.scope, host, rows, key };
+    return rows;
   }
   creationAnchors(outcome, source) {
     const group = source && this.orderGroup(outcome, source);
@@ -1578,7 +1586,7 @@ export class OutlineRail {
       this.tree.say('Wait for the current order to save.');
       return;
     }
-    this.save(scope, next, shown);
+    if (this.save(scope, next, shown) === false) return;
     const order = next.filter(each => visible.has(each));
     this.tree.say(movedWords(title, order.indexOf(id) + 1, order.length));
   }
@@ -1665,6 +1673,10 @@ export class OutlineRail {
   // ⌘Z: the last move put back.
   undo() {
     const action = book.lastUndo;
+    if (action && this.folderSelection?.pending?.orderScope === action.scope) {
+      this.tree.say('Wait for the folder placement to finish.');
+      return;
+    }
     if (action?.apply) { action.apply(); return; }
     if (this.folderSelection?.pending?.complete) {
       this.tree.say('Wait for the current order to save.');
@@ -1706,6 +1718,10 @@ export class OutlineRail {
   save(scope, shown, before, options) {
     const sender = this.sender;
     if (!sender) return;
+    if (this.folderSelection?.pending?.orderScope === scope) {
+      this.tree.say('Wait for the folder placement to finish.');
+      return false;
+    }
     const level = scope.startsWith('level:');
     const target = level ? levelArgs(...JSON.parse(scope.slice('level:'.length)))
       : scope === scopeOf(null) ? {} : { workspace_id: scope.slice('topics:'.length) };
@@ -1977,10 +1993,10 @@ export class OutlineRail {
       rail.removePlacements(receipt.changes.filter(change => leavesPlacement(change, receipt.dest, scope))
         .map(change => change.topic_id));
       const ids = reversed.filter(change => leavesPlacement(change, receipt.dest, scope)).map(change => change.topic_id);
-      if (!ids.length) continue;
-      rail.restorePlacements(ids);
-      // The root and cards already reload below. An open receiving folder
-      // needs the same explicit read even if a background refresh is busy.
+      if (ids.length) rail.restorePlacements(ids);
+      if (!ids.length && !(receipt.order && receipt.dest === scope)) continue;
+      // The root and cards already reload below. Read an open receiving
+      // folder explicitly for arrivals and changes to its mixed order.
       const row = scope && outcome.folders.rows.get(scope);
       if (row && !row.body.hidden && !row.box.closest('[hidden]') && this.isOpen(outcome.id))
         restored.push(rail.load(false, true));
@@ -2014,6 +2030,7 @@ export class OutlineRail {
         return displayRead(handles.api, 'workspace_counts', args,
           () => handles.view('workspace_counts', args, 'background'), { whileBusy: current });
       };
+      if (countable.length) this.peopleRail?.refresh(handles);
       try {
         for (let start = 0; start < countable.length && current(); start += max) {
           const outcomes = countable.slice(start, start + max);
@@ -2371,7 +2388,7 @@ export class OutlineRail {
     const shown = new Set();
     // Keep the ordinary rail for a single outcome. A filter can narrow a
     // larger list to one or zero without changing the remembered folds.
-    const available = this.oneOutcome && items.length > 1
+    const available = this.oneOutcome && (items.length > 1 || this.peopleRail?.items.length)
       ? items.filter(item => shownUnder(this.filter, item, this.following)) : null;
     if (available) {
       this.single ??= new SoftMonograms(this, this.monogramStart);
@@ -2430,6 +2447,7 @@ export class OutlineRail {
     }
     arrange(this.list, items.map(item => this.outcomes.get(item.id).li), focused);
     this.single?.paint(available);
+    this.peopleRail?.paint();
     const sum = totals(this.followedItems());
     if (this.newCount.textContent !== String(sum.fresh)) this.newCount.textContent = String(sum.fresh);
     this.onlyNew.setAttribute('aria-pressed', String(this.filter === 'new'));
@@ -2437,7 +2455,8 @@ export class OutlineRail {
     this.onlyNew.disabled = !sum.fresh && this.filter !== 'new';
     this.host.dataset.only = this.filter ?? '';
     const anyShown = items.some(item => shownUnder(this.filter, item, this.following));
-    const hideEmpty = !this.pages?.started || anyShown && items.length > 0;
+    const hideEmpty = !this.pages?.started || anyShown ||
+      this.filter === 'waiting' && count(this.peopleRail?.dmWaiting) > 0;
     if (this.empty.hidden !== hideEmpty) this.empty.hidden = hideEmpty;
     const empty = this.filter === 'waiting' ? 'Nothing is waiting on you.' : this.filter === 'new' ? 'Nothing new anywhere.' : 'No outcomes are available yet.';
     if (this.empty.textContent !== empty) this.empty.textContent = empty;
@@ -2488,7 +2507,8 @@ export class OutlineRail {
   }
 
   paintWaitingCount() {
-    const items = this.followedItems(), waiting = this.waitingCountFor(items);
+    const items = this.followedItems(), outcomeWaiting = this.waitingCountFor(items);
+    const waiting = outcomeWaiting + count(this.peopleRail?.dmWaiting);
     this.forYou?.count(waiting);
     const sum = totals(items);
     const topic = this.handles?.currentTopic?.() ?? this.handles?.topic;
@@ -2497,7 +2517,7 @@ export class OutlineRail {
       const { item, balloon, waitingBadge } = outcome;
       const quiet = this.following && this.following.has(item.id) !== false;
       const number = quiet ? 0 : Math.max(0, needsYou(item, waitingIn(item)) +
-        (item.id === topic?.workspace_id ? waiting - sum.waiting : 0));
+        (item.id === topic?.workspace_id ? outcomeWaiting - sum.waiting : 0));
       const fresh = quiet ? 0 : count(item.unread);
       this.single?.counts(item, fresh, number);
       // An expanded outcome still signals activity, but only a folded

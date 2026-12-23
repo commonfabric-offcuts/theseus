@@ -107,6 +107,7 @@ async function check(browser, actor, origin, look, long) {
     }
     const alias = alt && dest === other, blocked = alt && !alias;
     const invalid = blocked || before && !alias && !reorder;
+    const positioned = !before && !invalid && !reorder;
     const count = commands.length;
     const start = await center(link(mixedFrom ?? 3));
     await page.mouse.move(start.x, start.y);
@@ -136,16 +137,20 @@ async function check(browser, actor, origin, look, long) {
       return;
     }
     const target = dest ? name(dest) : root;
-    if (!invalid && !reorder) await target.and(page.locator('[data-folder-drop=inside]')).waitFor();
-    if (reorder) await line.waitFor();
+    if (!invalid && !reorder && !positioned) await target.and(page.locator('[data-folder-drop=inside]')).waitFor();
+    if (reorder || positioned) await line.waitFor();
+    const position = positioned ? await tree.locator('[data-folder-drop=before], [data-folder-drop=after]').evaluate(row => {
+      const key = row.dataset.topicId ? 'topic:' + row.dataset.topicId : 'folder:' + row.closest('.ol-folder').dataset.folderId;
+      return { [row.dataset.folderDrop]: key };
+    }) : {};
     const info = await tag.evaluate(el => {
       const { left, top, right, bottom } = el.getBoundingClientRect(), text = el.firstElementChild;
       return { text: el.innerText.trim(), fits: left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight,
         ellipsis: getComputedStyle(text).textOverflow === 'ellipsis' && text.scrollWidth > text.clientWidth };
     });
     report.cases.push({ key, label, ...info });
-    if (!before && !invalid && !reorder) {
-      const contrast = await target.evaluate(row => {
+    if (positioned) {
+      const contrast = await tag.evaluate(row => {
         const luminance = color => {
           const [r, g, b] = color.match(/\d+/g).map(value => {
             const n = Number(value) / 255;
@@ -153,7 +158,7 @@ async function check(browser, actor, origin, look, long) {
           });
           return .2126 * r + .7152 * g + .0722 * b;
         };
-        const text = row.querySelector('.ol-title, .ol-folder-title');
+        const text = row.firstElementChild;
         const ink = luminance(getComputedStyle(text).color), fill = luminance(getComputedStyle(row).backgroundColor);
         return (Math.max(ink, fill) + .05) / (Math.min(ink, fill) + .05);
       });
@@ -161,7 +166,7 @@ async function check(browser, actor, origin, look, long) {
       assert(contrast >= 4.5, label + ' destination contrast ' + contrast);
     }
     assert(info.fits);
-    assert.equal(await line.isVisible(), reorder);
+    assert.equal(await line.isVisible(), reorder || positioned);
     if (invalid) assert.equal(await tree.locator('[data-folder-drop]').count(), 0);
     if (!before && !reorder) {
       const destination = dest === other ? 'Repairs' : dest === parent ? 'Operations' : title;
@@ -187,7 +192,7 @@ async function check(browser, actor, origin, look, long) {
     assert.equal(commands.length, count + 1);
     if (!reorder) {
       const topic_ids = mixed ? [ids[0], ids[3]] : [ids[3]];
-      assert.deepEqual(commands.at(-1).args, { mode: alias ? 'alias' : 'move', topic_ids, dest });
+      assert.deepEqual(commands.at(-1).args, { mode: alias ? 'alias' : 'move', topic_ids, dest, ...position });
       if (mixed) assert.deepEqual(await placement(0), { home: null, aliases: [] });
       assert.deepEqual(await placement(), { home: alias ? source : dest, aliases: alias ? [dest] : [] });
       await occurrence(dest).waitFor();
@@ -234,8 +239,8 @@ async function check(browser, actor, origin, look, long) {
     await drag('parent', () => center(link(2)), parent);
     await drag('sibling', () => center(link(5)), other);
     await drag('sibling-gap', () => gap(link(5), link(6)), other);
-    await drag('option-topic', () => center(link(5)), null, { alt: true });
-    await drag('option-gap', () => gap(link(5), link(6)), null, { alt: true });
+    await drag('option-topic', () => center(link(5)), before ? null : other, { alt: true });
+    await drag('option-gap', () => gap(link(5), link(6)), before ? null : other, { alt: true });
     await drag('option-name', () => center(name(other)), other, { alt: true });
     await drag('mixed-from-root', () => center(link(1)), null, { mixedFrom: 0 });
     await drag('mixed-from-folder', () => gap(link(0), link(1)), null, { mixedFrom: 3 });
