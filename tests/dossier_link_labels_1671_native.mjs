@@ -87,6 +87,8 @@ try {
       await shot('feed');
       const tab = await title.textContent(), folded = await fold.textContent();
 
+      const coordination = page.getByRole('button', { name: /^Show agent coordination/ });
+      if (await coordination.getAttribute('aria-pressed') === 'false') await press(coordination);
       const automaticLinks = [];
       for (const { message_id } of [plain, address]) {
         const words = page.locator(`.message-fold[data-id="${message_id}"] .fold-line .fold-words`);

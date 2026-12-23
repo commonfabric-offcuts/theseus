@@ -359,6 +359,19 @@ test('automatic folds do not link literal code or a clipped link label', () => {
   assert.equal(words.querySelector('a'), null);
 });
 
+test('automatic folds keep spaces between words outside the adjacent link labels', () => {
+  const item = { id: 'map', seq: 1, author_id: 'writer', addressees: ['reader'],
+    body: 'See [ map ](https://destination.example/map) here.' };
+  const fold = foldCard(new Element('article'), item, doc);
+  const words = fold.querySelector('.fold-words');
+  assert.equal(words.text, ' to reader: See map here.');
+  assert.deepEqual(words.querySelectorAll('a').map(link => link.textContent), ['map']);
+
+  paintFoldWords(fold, { ...item, body: 'See [the ](https://destination.example/first)[map](https://destination.example/second).' });
+  assert.equal(words.text, ' to reader: See the map.');
+  assert.deepEqual(words.querySelectorAll('a').map(link => link.textContent), ['the', 'map']);
+});
+
 test('a retracted folded link keeps its destination and original-word strike outside the terminal label', t => {
   here(t);
   const previous = globalThis.document; globalThis.document = doc;

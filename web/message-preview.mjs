@@ -38,7 +38,14 @@ function compactLinks(line, start, links) {
     }
     offsets[i + 1] = length;
   }
-  return visible.map(link => ({ ...link, start: offsets[link.start - start], end: offsets[link.end - start] }));
+  const compacted = [];
+  for (const link of visible) {
+    let from = link.start - start, to = link.end - start;
+    while (from < to && /\s/.test(line[from])) from++;
+    while (to > from && /\s/.test(line[to - 1])) to--;
+    if (from < to) compacted.push({ ...link, start: offsets[from], end: offsets[to] });
+  }
+  return compacted;
 }
 
 function lineOf(words, cut, withLinks, literal = false) {
