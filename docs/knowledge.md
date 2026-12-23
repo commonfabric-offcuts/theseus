@@ -541,6 +541,13 @@ Forward revisit the earlier Wiki or Feed view. Use Copy link at the top of a
 Wiki Home or page to share its address. On a phone, the actions menu offers
 Copy link and Share when the browser supports it.
 
+On phones, Contents expands in place and closes when you choose a page.
+The keeper action sits below the name. Facts open in a bottom sheet and
+discussions expand below their rows. New page and New wiki use the full
+screen, with actions above the bottom safe area. Keep controls at least
+44 by 44 CSS pixels. In running prose, each fact follows its own text so
+tapping a word never opens a fact on the next line.
+
 The address opens only if the reader can open the named Wiki and page.
 A deleted page in a readable Wiki offers a way to its Home. Undo makes
 the original address work again.
@@ -992,6 +999,12 @@ The response pages its current Contents by position and page ID. Each
 member is checked against its own outcome in the same query. The proposed
 count includes open proposals linked to this wiki, including unplaced
 proposals. Keeps text is a description.
+
+Select a Wiki tile to open it. Its ⋯ button, a secondary click or a long
+press opens the same menu. In a topic, Pin to top and Unpin act on the
+current Home page through the topic pin strip. A Wiki without a current
+Home or an available pin action still offers its Wiki link. Editors can
+rename the Wiki, change its settings and archive it from the same menu.
 
 Wiki Home displays the assigned keeper’s name (`keeper_name`, paired with
 `keeper_id`). The Contents response includes the owning `topic_revision`

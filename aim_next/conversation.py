@@ -6,7 +6,7 @@ from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, rec
                              records_for as outside_records, require_admission, local_path_notes)
 from . import delegation, dossier_exchanges, mail_delivery, media_removal, message_design
 from . import agent_prose, agent_tldr, reply_passages
-from . import addressing, dossier_wakes, pulse_cadence
+from . import action_notices, addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
 from . import data_subjects, wiki_done
@@ -589,7 +589,8 @@ class Conversation:
                           "CROSS JOIN messages m ON m.id=d.message_id WHERE p.topic_id=? AND p.actor_id=? "
                           "AND g.pending_count>0 AND m.seq>=? AND m.seq<=?",
                           (topic["id"], actor, start, through)).fetchall()
-        if self._actor_kind(db, actor) == "agent":
+        agent = self._actor_kind(db, actor) == "agent"
+        if agent:
             rows.extend(db.execute("SELECT d.* FROM delivery_groups g "
                                    "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries "
                                    "ON d.group_id=g.id AND d.state='pending' CROSS JOIN messages m ON m.id=d.message_id "
@@ -622,7 +623,12 @@ class Conversation:
             result["from_seq"] = start
         if "seen_revisions" in args:
             result["seen_revisions"] = seen
-        return result, []
+        affected = []
+        if not agent:
+            affected = action_notices.read_through(self, db, actor, topic["id"], start, through,
+                                                   seen if "seen_revisions" in args else None,
+                                                   original_only="from_seq" in args and "seen_revisions" not in args)
+        return result, affected
 
     def _pending_addressed(self, db, actor, topic_id, start, through):
         """The actor's pending addressed deliveries for one topic's messages in [start, through].
@@ -696,7 +702,7 @@ class Conversation:
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
-                 message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False,
+                 message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False, action_confirmation=False,
                  wiki_receipt=None, own_attachments_only=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
@@ -754,7 +760,12 @@ class Conversation:
         # It is neither authored prose nor a take on the Conversation item.
         if run_notice and not (internal_notice and record_only and addressed_only and parent is not None):
             raise ValueError("A cover Run notice must be a generated, addressed-only reply")
-        basis = None if health_recovery or run_notice else reply_passages.validate(
+        # A scheduled confirmation quotes the fenced action on the cover,
+        # not the dossier's opening message. It must never answer that message.
+        if action_confirmation and not (internal_notice and record_only and addressed_only and parent is not None
+                                        and snapshot.get("intent") == "ask" and snapshot["quotes"]):
+            raise ValueError("A scheduled confirmation must be a generated, addressed Ask")
+        basis = None if health_recovery or run_notice or action_confirmation else reply_passages.validate(
             self, db, writer, snapshot, decision_reply=decision_reply)
         intent = self._intent(db, actor, snapshot)
         ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
@@ -772,7 +783,7 @@ class Conversation:
         agent_post = not internal_notice and self._actor(db, actor)["kind"] == "agent"
         divergence = root_posts.check(db, actor, topic, snapshot) if agent_post else None
         # In an outcome's conversation an agent answers only the items it answers (standing_conversation.py).
-        if not run_notice:
+        if not run_notice and not action_confirmation:
             self._conversation_check_publish(db, actor, topic, snapshot, snapshot.get("reply_to"), private)
         self._check_unread_answers(db, actor, topic, snapshot, intent)
         if snapshot["addressees"] and intent is None and private is None:
@@ -909,6 +920,8 @@ class Conversation:
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        if agent_post and private is None and parent is not None and parent["author_id"] == HEALTH_ACTOR and parent["reply_to"]:
+            action_notices.watch_reply(self, db, parent, sequence, message_id)
         if wiki_receipt is not None:
             wiki_done.record(db, message_id, sent_ms, wiki_receipt)
         if keep_watch:
@@ -982,6 +995,8 @@ class Conversation:
         # itself (delivery.ack), so its replies settle nothing.
         # A scheduled Run can be authored by the disabled internal notice agent.
         if parent is not None and not health_recovery and self._actor_kind(db, actor) == "human":
+            if actor == writer:
+                action_notices.read_through(self, db, actor, topic_id, parent["seq"], parent["seq"])
             # A human cannot receive the synthetic answer delivery for an agent's Ask.
             answered = db.execute("SELECT d.* FROM deliveries d INDEXED BY ordinary_message_delivery "
                                   "CROSS JOIN delivery_groups g ON g.id=d.group_id "
@@ -1027,7 +1042,16 @@ class Conversation:
                 self._clear_answered_preview_timer(db, actor, parent["id"],
                                                    decision_id=message_id if decision_reply else None)
             reopened = self._message_activity(db, topic, actor, message_id, sent_ms)
-        if record_only:
+        if action_confirmation:
+            # Register only the new wait, never a Conversation take, a
+            # superseding question or an answer to an unrelated parent.
+            waited = snapshot["addressees"]
+            if topic["kind"] == "conversation":
+                db.execute("INSERT INTO conversation_waits(ask_id,actor_id) VALUES (?,?)", (message_id, waited[0]))
+                self._sync_waits(db, topic, waited)
+            else:
+                self._ask(db, topic, actor, message_id, sent_ms, waited)
+        elif record_only:
             waited = []
         elif topic["kind"] == "conversation":
             # A conversation keeps its items, what became of each, and its waits ask by ask.
