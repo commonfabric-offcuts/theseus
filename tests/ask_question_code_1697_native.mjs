@@ -1,14 +1,15 @@
-// Run from the control with --before, then pass its results.json as the third argument on the candidate.
+// Run from the control with --before, then run the candidate with --compare < control/results.json.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { json } from 'node:stream/consumers';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine, comparison] = process.argv.slice(2);
 const before = comparison === '--before';
-const baseline = comparison && !before ? JSON.parse(await readFile(comparison, 'utf8')) : null;
+const baseline = comparison === '--compare' ? await json(process.stdin) : null;
 const build = pencilBuild(['ask-choice-controls.mjs', 'message-format.mjs', 'look.css', 'stack-look.css']);
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(out, { recursive: true });
