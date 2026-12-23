@@ -16,7 +16,7 @@ import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
 // (sourcePosition). Reading is linear in the message's length: each pass
 // moves forward, and every search for where a mark or code closes remembers
 // where it stopped.
-import { addressAt, addressStarts, lastWords, linkNode, topicAt, topicStarts, wordNodes, writtenLink } from './links.mjs';
+import { addressAt, addressStarts, bareIds, lastWords, linkNode, wordNodes, writtenLink } from './links.mjs';
 import { deferFencePaint, fenceCopyButton, placeLinkedCopy, wireInlineCode } from './fence-copy.mjs';
 import { fenceEnd, fenceOpen } from './fences.mjs';
 import { charAt, charBefore, isEscapable, isPunctuation, isSpace } from './characters.mjs';
@@ -555,6 +555,9 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   // around a link is words. A target is read once: what a link's target holds
   // is passed over, and a ] inside a target that is no address closes no [.
   const named = new Array(n);
+  // A partial read can stop in the middle of code, a label or its target.
+  // Keep earlier IDs eligible, but wait for the rest before linking inside it.
+  let certainUntil = n;
   // Spans are indexed by their start in the normalized text.
   const spans = new Array(n);
   {
@@ -567,6 +570,7 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
         let len = 1;
         while (text[k + len] === '`') len++;
         const close = closing(k + len, len, n);
+        if (partial && close < 0) certainUntil = Math.min(certainUntil, k);
         k = (close >= 0 ? close + len : k + len) - 1;
       } else if (k < failedUntil) continue;
       else if (c === '[') open.push({ at: k, holdsLink: false });
@@ -589,12 +593,15 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
           // neither a bare URL nor a page name inside it becomes an action.
           if (keepRejectedLinks && !opener.holdsLink) spans[opener.at] = { kind: 'rejected', start: opener.at, end: u + 1 };
           failedUntil = u;
+        } else if (partial && (k + 1 === n || text[k + 1] === '(')) {
+          certainUntil = Math.min(certainUntil, opener.at);
         }
       }
     }
+    if (partial && open.length) certainUntil = Math.min(certainUntil, open[0].at);
     tick(meter, n);
   }
-  const addresses = addressStarts(text), topics = topicStarts(text), last = lastWords(text);
+  const addresses = addressStarts(text), last = lastWords(text), ids = bareIds(text, { partial, last });
 
   // spans[start]: what starts there, {start, end, kind, inner, link}; inner is
   // the part of it drawn as words of their own: a mark's words, a link's.
@@ -642,7 +649,7 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   // [named](link)s are read too, as they are but in a link's own words.
   const read = (from, to, links) => {
     const marks = [], closing = closer();
-    let address = 0, topic = 0, noAddressBefore = 0;
+    let address = 0, nextId = 0, noAddressBefore = 0;
     // What the line reads at k other than words: an escape, code, a run of
     // marks or a [ that opens a link; null for words.
     const syntaxAt = k => {
@@ -700,9 +707,9 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
           if (found) noAddressBefore = found.run;
           if (found?.link) { record({ start: i, end: found.link.end, kind: 'link', link: found.link }); i = found.link.end; continue; }
         }
-        while (topic < topics.length && topics[topic] < i) topic++;
-        const id = topics[topic] === i ? topicAt(text, i) : null;
-        if (id) { record({ start: i, end: id.end, kind: 'link', link: id }); i = id.end; continue; }
+        while (nextId < ids.length && ids[nextId].start < i) nextId++;
+        const id = ids[nextId];
+        if (id?.start === i && i >= noAddressBefore && i < certainUntil) { record({ start: i, end: id.end, kind: 'link', link: id }); i = id.end; continue; }
       }
       i++;
     }
@@ -710,6 +717,29 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   };
   read(0, n, true);
   return spans;
+}
+
+// A literal excerpt (for example the original message above a reply)
+// keeps its marks. Only link IDs that the formatted card would read.
+export function proseIdOffsets(text, { partial = false } = {}) {
+  const offsets = new Map(), cut = partial ? text.trimEnd().length : Infinity;
+  const take = words => {
+    for (const span of readInlineSpans(words, { partial: words.end() >= cut })) {
+      if (span?.link?.bare) offsets.set(words.pos(span.start), words.at(span.end));
+    }
+  };
+  const visit = blocks => {
+    for (const block of blocks) {
+      if (block.kind === 'code') continue;
+      if (block.blocks) visit(block.blocks);
+      else if (block.kind === 'list') block.items.forEach(item => take(item.words));
+      else if (block.kind === 'table') {
+        for (const row of [block.head, ...block.rows]) row.cells.forEach(take);
+      } else if (block.words) take(block.words);
+    }
+  };
+  visit(parseBlocks(text, { partial }));
+  return offsets;
 }
 
 // Let the editor verify a proposed delimiter or find the exact end of a
@@ -757,10 +787,13 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
     if (kind === 'escape') return placed(doc.createTextNode(text[start + 1]), { words: new Mapped(text[start + 1], [[0, m.pos(start + 1)]], m.at(start)) });
     if (kind === 'code') { const node = element('code', 'md-code', start, end); node.append(textNode(codeWords(inner))); return node; }
     if (kind in TAGS) { const node = element(TAGS[kind], '', start, end); for (const child of words(inner)) node.append(child); return node; }
-    // A bare address or id shows its own words.
-    if (!inner) return renderLink(doc, text.slice(start, end), link, node => placed(node,
-      node.nodeType === 3 ? { words: m.slice(start, end) } : { start: m.at(start), end: m.at(end), link: true,
-        ...(link.href && link.route?.kind !== 'topic' && { splitLink: link }) }));
+    if (!inner) return renderLink(doc, text.slice(start, end), link, (node, previous) => {
+      if (node.nodeType === 3) return placed(node, { words: m.slice(start, end), bareId: link.bare });
+      // A card can acquire a heading offset between drawing and resolution.
+      const current = SOURCE.get(previous)?.words;
+      return placed(node, { start: current?.left ?? m.at(start), end: current?.end() ?? m.at(end), link: true,
+        ...(link.href && link.route?.kind !== 'topic' && { splitLink: link }) });
+    });
     // A [named](link) shows other words than the message's, so it is quoted
     // whole (atomic), and what is drawn inside it maps to it.
     const placeLink = node => placed(node, { start: m.at(start), end: m.at(end), link: true, atomic: true,
@@ -1421,6 +1454,8 @@ export function formatWords(host, text, options = {}) {
   const plainFlow = options.editablePlain === true && !options.displayRules?.length && nodes.length > 0 &&
     (nodes.length > 1 || nodes[0].textContent !== text) && nodes.every(node => {
     if (!node.classList?.contains('md-p') || node.children.length) return false;
+    // A plain ID can still turn into a link. Preserve its original text node.
+    for (const child of node.childNodes) if (SOURCE.get(child)?.bareId) return false;
     const { start, end } = SOURCE.get(node);
     return node.textContent === text.slice(start, end);
   });
@@ -1449,6 +1484,15 @@ const MESSAGE_DRAWINGS = new WeakMap();
 // a held fence press still defers their redraw.
 const DISPLAY_RULES = new WeakMap();
 export const hasTextDisplayRules = host => Boolean(DISPLAY_RULES.get(host)?.length);
+// Copy a selected ID from its source span, including a partial selection
+// of the displayed name. Leave unrelated native selections alone.
+export function needsSourceCopy(host, range) {
+  if (hasTextDisplayRules(host)) return true;
+  for (const link of host.querySelectorAll?.('a[data-bare-id]') ?? []) {
+    if (range.intersectsNode(link)) return true;
+  }
+  return false;
+}
 export const drawnDisplayRules = host => DISPLAY_RULES.get(host) ?? [];
 // Redraw an opted-in message only, retaining its exact revision, strike and
 // excerpt options. No fetch, read mark or writing lifecycle is involved.

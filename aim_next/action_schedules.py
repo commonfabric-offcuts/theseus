@@ -141,7 +141,7 @@ def _through(db, topic):
     return db.execute("SELECT coalesce(max(seq),0) FROM messages WHERE topic_id=?", (topic,)).fetchone()[0]
 
 
-def configure(db, actor, root, action, value, now):
+def configure(store, db, actor, root, action, value, now):
     prior = read_state(db, root["id"], action["id"])
     if value is None:
         state = {}
@@ -162,6 +162,13 @@ def configure(db, actor, root, action, value, now):
         if "skip_next_ms" in value and value["skip_next_ms"] is not None:
             _check(value["skip_next_ms"] in (state.get("slot_ms"), state["next_due_ms"]),
                    "The next run has changed. Read the schedule again")
+    if "confirmation" in prior and (value is None or changed or actor != prior.get("set_by")
+                                    or state["paused"] or not state["confirm_first"]):
+        from .action_confirmations import discard
+        state["confirmation"] = prior["confirmation"]
+        discard(store, db, state, now)
+        if value is None:
+            state = {}
     _save(db, root["id"], action["id"], prior, state)
     return schedule_view(state, now)
 
@@ -188,7 +195,7 @@ def stale_run(active):
                 credit=active.get("credit", {"by": active["by"]}), at_ms=active["at_ms"] + HOUR_MS)
 
 
-def project(db, root, actions, now):
+def project(db, actor, root, actions, now):
     prefix = STATE + root + ":"
     states = {key[len(prefix):]: json.loads(value) for key, value in db.execute(
         "SELECT key,value FROM metadata WHERE key>=? AND key<?", (prefix, prefix[:-1] + ";"))}
@@ -196,6 +203,9 @@ def project(db, root, actions, now):
         state = states.get(action["id"], {})
         if "kind" in state:
             action["schedule"] = schedule_view(state, now)
+        if "confirmation" in state:
+            from .action_confirmations import project_wait
+            action.update(project_wait(db, actor, state, now))
         runs = list(reversed(action["runs"])) + state.get("history", [])
         if action["open"] and now - action["open"]["at_ms"] >= HOUR_MS:
             runs.insert(0, stale_run(action["open"]))
@@ -253,7 +263,7 @@ def completed(db, root, action, result):
             _plan(state, result["at_ms"])
             if skip and prior["slot_ms"] == state["slot_ms"]:
                 state["skip_next_ms"] = state["next_due_ms"]
-    elif not state["history"]:
+    elif not state["history"] and "confirmation" not in state:
         state = {}
     _save(db, root, action, prior, state)
 
@@ -265,38 +275,46 @@ def _activity(db, state, root, action):
     # generated Run nor an invisible whisper can cause another automatic run.
     rows = db.execute(
         "SELECT m.seq,CASE WHEN m.private_to IS NULL THEN m.id END AS id,m.author_id,"
-        "r.kind AS removal,op.kind AS operation "
+        "r.kind AS removal,op.kind AS operation,parent_op.kind AS parent_operation "
         "FROM messages m LEFT JOIN message_removals r ON r.message_id=m.id "
         "LEFT JOIN operations op ON op.actor_id=m.author_id AND op.id=m.operation_id "
+        "LEFT JOIN messages parent ON parent.id=m.reply_to AND op.kind IN ('message.choose','message.close_stale') "
+        "LEFT JOIN operations parent_op ON parent_op.actor_id=parent.author_id AND parent_op.id=parent.operation_id "
         "WHERE m.topic_id=? AND m.seq>? ORDER BY m.seq LIMIT 64",
         (root["topic_id"], state["activity_seq"])).fetchall()
     if not rows:
         return False
     state["activity_seq"] = rows[-1]["seq"]
     candidates = [r["id"] for r in rows if r["id"] and r["author_id"] not in (action["owner"], HEALTH_ACTOR)
-                  and not r["removal"] and r["operation"] != "action.run"]
+                  and not r["removal"] and r["operation"] not in ("action.run", "action.confirm")
+                  and r["parent_operation"] != "action.confirm"]
     roots = StackRoots(db, state["set_by"])
     roots.prefetch(candidates)
     return any(roots.root(mid) == root["id"] for mid in candidates)
 
 
-def _launch(store, db, context, state, now):
+def _launch(store, db, context, state, now, *, confirmed=None):
     root, _, revision, _, action, _ = context
     if not store._health_author(db):
         raise Refusal("INVALID_ACTOR", "The internal notice author is unavailable")
-    operation = f'action-schedule:{root["id"]}:{action["id"]}:{state["next_due_ms"]}'
+    operation = ("action-confirmed:" + confirmed if confirmed else
+                 f'action-schedule:{root["id"]}:{action["id"]}:{state["next_due_ms"]}')
     envelope = dict(kind="action.run", operation_id=operation, target={"message_id": root["id"]},
                     args={"action_id": action["id"]}, expected={"cover_revision": revision})
     result, affected = store._start_action_run(db, HEALTH_ACTOR, operation, context,
-                                               credit="scheduled", now=now, schedule=state)
+                                               credit={"confirmed_by": state["set_by"]} if confirmed else "scheduled",
+                                               now=now, schedule=state)
     # Owner replies, withdrawal protection and the Conversation all recognize
     # generated notices by their durable operation, never by matching the body.
     receipt = store._receipt(envelope, "committed", True, result, affected)
     record_operation(db, HEALTH_ACTOR, operation, operation_fingerprint(envelope), "action.run", receipt, now)
+    return affected
 
 
 def _advance(state, now):
     if state["kind"] == "once":
+        if "confirmation" in state:
+            return {"history": state["history"], "confirmation": state["confirmation"]}
         return {"history": state["history"]} if state["history"] else {}
     state["skip_next_ms"] = None
     if "slot_ms" in state:
@@ -323,6 +341,10 @@ def _fire(store, db, root_id, action_id, state, now):
     if state["kind"] == "after_activity" and not _activity(db, state, root, action):
         _plan(state, now)
         return state
+    if "confirmation" in state:
+        from .action_confirmations import discard
+        discard(store, db, state, now)
+        context = store._action_context(db, setter, envelope)
     reason = None
     if state["paused"] or topic["archived"]:
         reason = "paused"
@@ -330,8 +352,22 @@ def _fire(store, db, root_id, action_id, state, now):
         reason = "skip next"
     elif action.get("open") and now - action["open"]["at_ms"] < HOUR_MS:
         reason = "running"
-    elif state["confirm_first"] or action.get("risky"):
-        # Until the confirmation Ask is available, a guarded run has no consent.
+    elif state["confirm_first"]:
+        from .action_confirmations import post
+        # The previous slot is spent, even if the next publication fails.
+        # Keep its withdrawal outside the new Ask's rollback boundary.
+        db.execute("SAVEPOINT action_question")
+        try:
+            post(store, db, context, state, now)
+        except Refusal:
+            db.execute("ROLLBACK TO action_question")
+            reason = "unavailable"
+        finally:
+            db.execute("RELEASE action_question")
+        if not reason:
+            return _advance(state, now)
+    elif action.get("risky"):
+        # The author may have added a warning after scheduling.
         reason = "not confirmed"
     if reason:
         _remember(state, dict(outcome="skipped", reason=reason, at_ms=now, credit="scheduled"))
@@ -363,9 +399,16 @@ def tick(store, db, now):
         db.execute("SAVEPOINT scheduled_action")
         state = dict(prior)
         try:
-            state = _fire(store, db, root, action, state, now)
+            advanced = _fire(store, db, root, action, state, now)
+            if not advanced and "confirmation" in prior:
+                from .action_confirmations import discard
+                discard(store, db, dict(prior), now)
+            state = advanced
         except Refusal:
             db.execute("ROLLBACK TO scheduled_action")
+            # SQL rollback cannot undo in-memory mutations. Retain only
+            # the bounded activity cursor, never a half-published receipt.
+            state = dict(prior, activity_seq=state["activity_seq"])
             # Consume a failed trigger once. A closed outcome can refuse
             # before the poll, in which case there was no observed trigger.
             activity = state["kind"] == "after_activity"
@@ -373,8 +416,12 @@ def tick(store, db, now):
                 state["gap_until_ms"] = now + state["min_gap_hours"] * HOUR_MS
             if not activity or state["activity_seq"] != prior["activity_seq"]:
                 _remember(state, dict(outcome="skipped", reason="unavailable", at_ms=now, credit="scheduled"))
-                message, _ = store._acted_message(db, state["set_by"], {"message_id": root})
-                notify(store, db, message)
+                try:
+                    message, _ = store._acted_message(db, state["set_by"], {"message_id": root})
+                except Refusal:
+                    pass  # The setter no longer has a projection to refresh.
+                else:
+                    notify(store, db, message)
             state = _advance(state, now)
         db.execute("RELEASE scheduled_action")
         _save(db, root, action, prior, state, ticking=True)

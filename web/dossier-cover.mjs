@@ -1158,7 +1158,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (inBlock && waitState.settled.has(order.sourceId)) continue;
     const timerOwner = inBlock && !ctx.readOnly && wait.ask_id && wait.actor_id === ctx.viewer && snoozeOwner(ctx.choices);
     const menu = !met && !ctx.readOnly && wait.ask_id && coverActions?.waitingAskMenu?.(ctx.topicId, wait.ask_id, wait);
-    const key = [written, cover.owner, quote ? index : null, destination, Boolean(menu), Boolean(timerOwner)];
+    const key = [written, cover.owner, quote ? index : null, destination, Boolean(menu), Boolean(timerOwner),
+      waitReviewTier(wait)];
     const row = inBlock ? element(doc, 'span', 'cover-wait cover-reader-wait') : line('cover-wait', key);
     row.dataset.waitMet = row.dataset.waitRecorded = String(met === true);
     if (!met && isReaderWait(wait)) {
@@ -1241,14 +1242,17 @@ export function coverSheet(doc, cover, context, previous = null) {
         };
       };
     }
-    const review = wait.check && askReview(doc, { check: inBlock ? { ...wait.check, can_check: false } : wait.check, now: clock.now(),
+    const review = wait.check && askReview(doc, { check: wait.check, now: clock.now(),
       ask: { id: wait.ask_id, topic_id: ctx.topicId, sent_ms: wait.check.sent_ms,
-        edited_ms: wait.check.edited_ms, revision: wait.revision, body: wait.text } }, waitContext);
+        edited_ms: wait.check.edited_ms, revision: wait.revision, body: wait.text, question: { snoozed: wait.snoozed } } }, waitContext);
     if (review?.position === 'before' && review.line) row.append(review.line);
     const reason = writtenWaitReason(wait.reason);
     const openAnswer = !wait.options?.length && wait.default == null;
-    const choices = choiceControls(doc, inBlock ? { ...wait, can_close_stale: false } : wait,
-      { ...waitContext, answering: afterAnswer, review, snooze: Boolean(timerOwner),
+    const answers = coverAnswers(doc, wait, waitContext);
+    const groupAnswers = wait.can_close_stale && answers?.classList.contains('cover-answers');
+    const choices = choiceControls(doc, wait,
+      { ...waitContext, answering: afterAnswer, review, snooze: Boolean(timerOwner), inlineClose: inBlock,
+      leadingControls: inBlock && groupAnswers ? answers.querySelectorAll('button.cover-answer') : [],
       showLiteralDefault: !wait.ask_id, showReason: Boolean(reason) && !openAnswer });
     if (link) {
       const group = choices ?? element(doc, 'div', 'ask-choice-group');
@@ -1291,8 +1295,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       }
       row.append(note);
     }
-    const answers = coverAnswers(doc, wait, waitContext);
-    if (!inBlock && choices && wait.can_close_stale && answers?.classList.contains('cover-answers')) {
+    if (choices && groupAnswers) {
       (choices.querySelector('.ask-choice-lines') ?? choices).prepend(answers);
     }
     else if (answers) row.append(answers);
@@ -1365,7 +1368,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       decided.push(wait);
       continue;
     }
-    const row = line('cover-wait', [wait]);
+    // The reader can undo a stale closure without first opening Deep dive.
+    const reopen = !ctx.readOnly && isReaderWait(wait) && answer?.kind === 'stale' && wait.can_reopen_stale;
+    const row = line('cover-wait', [wait], reopen ? sheet : details);
     const choices = choiceControls(doc, wait, { ...ctx, ...ctx.waitActions?.(wait) });
     if (choices) row.append(element(doc, 'span', 'cover-words', withoutInlineEmphasis(wait.text)), choices);
   }
@@ -1614,12 +1619,15 @@ function sharedLinks(cover, context) {
   });
 }
 
+// The sheet and its retained wait rows both change when the review control ages.
+const waitReviewTier = wait => wait.check && askCheckTier({ wait: { ...wait.check, ask_id: wait.ask_id } }, clock.now());
+
 // A key for what a cover shows a reader, so a sheet is drawn again only when it changes.
 export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover, context.topicId)) ? JSON.stringify([
   cover.stands, cover.hero, cover.chart_asks, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
   cover.actions?.length && [cover.actions, coverActions?.runs?.canRun(context.topicId),
     cover.actions.map(action => runReplyKey(action, coverActions?.runs))],
-  cover.waiting?.map(wait => wait.check && askCheckTier({ wait: { ...wait.check, ask_id: wait.ask_id } }, clock.now())),
+  cover.waiting?.map(waitReviewTier),
   cover.closed_asks?.map(entry => [entry, clock.now() - entry.check.closed_ms >= checkDayLimit]),
   cover.by, cover.at_ms, cover.owner, cover.owner_name, cover.accepted_by_name, cover.root_id, cover.revision,
   cover.writer, cover.refresh, cover.refresh_revision, sharedLinks(cover, context), context.viewer, context.topicId, context.rootId, context.readOnly, context.privateRoot, context.namer,

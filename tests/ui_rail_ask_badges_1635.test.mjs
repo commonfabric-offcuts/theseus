@@ -83,7 +83,7 @@ for (const folder of [null, 'plan']) test('1635 live ' + (folder ?? 'root') + ' 
   paint();
   assert.equal(link.querySelector('.rail-need'), null);
   assert.equal(link.hasAttribute('data-cover-waiting'), false);
-  assert.equal(link.href, '?topic=t');
+  assert.equal(link.dataset.href, '?topic=t');
   assert.equal(f.rail.question('t', true), null);
   assert.deepEqual(f.reads, []);
 });

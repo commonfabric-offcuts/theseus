@@ -1,3 +1,4 @@
+import { railLink } from './rail-links.mjs';
 import { swipeLanding } from './after-paint.mjs';
 // The reader's starred dossiers under loaded topic rows (715). Each topic is
 // read in bounded star pages; the existing guard owns every navigation.
@@ -593,8 +594,8 @@ export class OutlineDossiers {
     words.classList.toggle('retracted-words', Boolean(star.removal));
     link.replaceChildren('★ ', glyph('image', doc, '0.9em'), ' ', words);
     paintRemoval(link, star, doc);
-    if (star.removal) link.removeAttribute('href');
-    else link.href = routeHref(target);
+    if (star.removal) delete link.dataset.href;
+    else railLink(link, routeHref(target), true);
     return link;
   }
 
@@ -657,7 +658,7 @@ export class OutlineDossiers {
       words.classList.toggle('retracted-words', item?.removal?.kind === 'retracted');
       paintRemoval(link, item, doc);
       link.setAttribute('aria-label', (this.pageStars?'Starred page: ':'Starred dossier: ') + title + counted);
-      link.href = routeHref(target);
+      railLink(link, routeHref(target), true);
       alive.add(id); nodes.push(link);
     }
     for (const [id, link] of state.links) if (!alive.has(id)) {

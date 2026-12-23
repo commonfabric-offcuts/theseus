@@ -59,11 +59,24 @@ export function wikiSchedulePicker(doc, { wiki, draft, edited } = {}) {
       edited();
     }
   };
+  const daily = state.preset === 'daily' ? [['daily', 'Daily']] : [];
+  const options = wiki ? [['', 'Unscheduled'], ...daily, ...presets, ['paused', 'Paused']] : presets;
+  const root = scheduleControls(doc, { state, options, changed, wiki });
+  return { root, args() {
+    const args = fields(state);
+    return wiki && JSON.stringify(args) === original ? { cadence: wiki.cadence } : args;
+  } };
+}
+
+// Both pickers use the same calendar presets, weekday selection, quarter-hour
+// validation and zone line. Each owns its wire format and additional choices.
+export function scheduleControls(doc, { state, options, changed, wiki, extra, fieldClass,
+  savedTime = () => wiki?.schedule?.at, zoneLabel = () => state.timezone.replaceAll('_', ' ') }) {
   const node = (tag, className = '', textContent = '') => Object.assign(doc.createElement(tag), { className, textContent });
   const root = node('div', 'wiki-schedule');
   const details = node('div', 'wiki-schedule-details');
   const field = (parent, name, input) => {
-    const label = node('label', wiki ? 'wiki-header-field' : 'new-wiki-field');
+    const label = node('label', fieldClass ?? (wiki ? 'wiki-header-field' : 'new-wiki-field'));
     label.append(node('span', '', name), input);
     parent.append(label);
   };
@@ -108,8 +121,14 @@ export function wikiSchedulePicker(doc, { wiki, draft, edited } = {}) {
   function paint() {
     details.replaceChildren();
     if (!scheduled(state.preset)) return;
-    if (state.preset === 'custom') pickDays();
-    if (state.preset === 'weekly') {
+    if (extra?.({ node, details, field, select })) {
+      details.append(node('span', 'wiki-schedule-zone', state.timezone.replaceAll('_', ' ')));
+      return;
+    }
+    // A saved weekly cover action can have several days. Keep its kind
+    // and expose every selection without reducing the plan to the first day.
+    if (state.preset === 'custom' || (state.preset === 'weekly' && state.days.length > 1)) pickDays();
+    else if (state.preset === 'weekly') {
       select(details, 'Day', dayNames.map((name, i) => [String(i + 1), name]),
         String(state.days[0]), value => { state.days = [Number(value)]; });
     }
@@ -122,18 +141,16 @@ export function wikiSchedulePicker(doc, { wiki, draft, edited } = {}) {
     const update = () => {
       // A saved CLI time can be off the quarter hour. Don't invalidate an unrelated edit.
       const offStep = Number(time.value.slice(3)) % 15 !== 0;
-      const unchanged = wiki && time.value === saved?.at;
+      const unchanged = time.value === savedTime();
       time.step = unchanged && offStep ? '60' : '900';
       time.setCustomValidity?.(offStep && !unchanged ? 'Choose a time in 15-minute steps.' : '');
     };
     update();
     time.oninput = () => { state.at = time.value; update(); changed(); };
     field(row, 'Time', time);
-    details.append(row, node('span', 'wiki-schedule-zone', state.timezone.replaceAll('_', ' ')));
+    details.append(row, node('span', 'wiki-schedule-zone', zoneLabel()));
   }
 
-  const daily = state.preset === 'daily' ? [['daily', 'Daily']] : [];
-  const options = wiki ? [['', 'Unscheduled'], ...daily, ...presets, ['paused', 'Paused']] : presets;
   select(root, 'How often', options, state.preset, value => {
     if (value === 'morning') Object.assign(state, { aim: 'ready', at: '07:00' });
     if (value === 'nightly') Object.assign(state, { aim: 'start', at: '03:00' });
@@ -144,11 +161,10 @@ export function wikiSchedulePicker(doc, { wiki, draft, edited } = {}) {
   });
   root.append(details);
   paint();
-  return { root, args() {
-    const args = fields(state);
-    return wiki && JSON.stringify(args) === original ? { cadence: wiki.cadence } : args;
-  } };
+  return root;
 }
+
+export const calendarPresets = presets.filter(([key]) => scheduled(key));
 
 export function nextWikiRun(header) {
   if (!Number.isFinite(header?.next_due_ms) || !scheduled(header.cadence)) return '';

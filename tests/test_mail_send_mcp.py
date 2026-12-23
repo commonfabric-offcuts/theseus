@@ -2,6 +2,7 @@ from email import policy
 from email.parser import BytesParser
 from io import BytesIO, StringIO
 import json
+import os
 from pathlib import Path
 import smtplib
 import socketserver
@@ -11,7 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 
 TOOLS = Path(__file__).resolve().parents[1] / 'tools'
@@ -19,6 +20,7 @@ sys.path.insert(0, str(TOOLS))
 import mail_send_mcp as sender
 
 
+MEDIA = TOOLS.parent / 'tests' / 'fixtures' / 'media'
 ACCOUNT = 'fixture@gmail.com'
 PASSWORD = '0123456789abcdef'
 APPROVED = 'Name@example.test\nCopy@example.test\nHidden@example.test\n'
@@ -108,6 +110,131 @@ class MailSendTest(unittest.TestCase):
         with self.assertRaisesRegex(sender.SendRefused, 'not on the approved list'):
             self.send(connect)
         connect.assert_called_once()
+
+    def test_attachment_parts_and_plain_text_reach_smtp(self):
+        server, connect = self.fake_smtp()
+        png = self.state / 'Screenshot at 8.30.20\u202fAM.png'
+        pdf = self.state / 'résumé.pdf'
+        png.write_bytes((MEDIA / 'one.png').read_bytes())
+        pdf.write_bytes(b'%PDF-1.7\nDocument\n%%EOF\n')
+        for paths in ([str(png), str(pdf)], []):
+            self.send(connect, attachments=paths, bcc=['hidden@example.test'])
+        self.assertEqual(connect.call_count, 2)
+        (recipients, raw), (_, plain) = server.messages
+        self.assertEqual(recipients, [b'TO:<Name@example.test>', b'TO:<Hidden@example.test>'])
+        message = BytesParser(policy=policy.default).parsebytes(raw)
+        self.assertIsNone(message['Bcc'])
+        self.assertEqual(message.get_content_type(), 'multipart/mixed')
+        self.assertEqual(message.get_body().get_content().splitlines(), ['Hello', '.secret'])
+        self.assertEqual([(part.get_content_disposition(), part.get_content_type(), part.get_filename(),
+                           part['Content-Transfer-Encoding'], part.get_payload(decode=True))
+                          for part in message.iter_attachments()],
+                         [('attachment', 'image/png', png.name, 'base64', png.read_bytes()),
+                          ('attachment', 'application/pdf', pdf.name, 'base64', pdf.read_bytes())])
+        original = BytesParser(policy=policy.default).parsebytes(plain)
+        self.assertEqual(original.get_content_type(), 'text/plain')
+        self.assertFalse(original.is_multipart())
+        self.assertEqual(original.get_content().splitlines(), ['Hello', '.secret'])
+
+    def test_three_images_are_typed_from_bytes_without_extensions(self):
+        server, connect = self.fake_smtp()
+        images = [((MEDIA / name).read_bytes(), kind) for name, kind in
+                  [('one.jpg', 'image/jpeg'), ('one.gif', 'image/gif'), ('one.webp', 'image/webp')]]
+        files = []
+        for index, (data, _) in enumerate(images):
+            path = self.state / f'image-{index}'
+            path.write_bytes(data)
+            files.append(str(path))
+        self.send(connect, attachments=files)
+        message = BytesParser(policy=policy.default).parsebytes(server.messages[0][1])
+        self.assertEqual([(part.get_payload(decode=True), part.get_content_type())
+                          for part in message.iter_attachments()], images)
+
+    def test_bad_attachments_refuse_before_smtp_and_identify_the_file(self):
+        connect = Mock()
+        good = self.state / 'ok.gif'
+        good.write_bytes(b'GIF87aexample')
+        for name, data in [('unknown.png', b'private contents'), ('wrong.jpg', b'%PDF-1.4\nprivate contents'),
+                           ('audio.webp', b'RIFF1234WAVEprivate contents'), ('empty.pdf', b''),
+                           ('almost.png', b'\x89PNGprivate contents')]:
+            path = self.state / name
+            path.write_bytes(data)
+        fifo = self.state / 'pipe'
+        os.mkfifo(fifo)
+        link = self.state / 'link.gif'
+        link.symlink_to(good)
+        for path in ['relative.png', self.state / 'missing.pdf', self.state, fifo, link,
+                     self.state / 'unknown.png', self.state / 'wrong.jpg', self.state / 'audio.webp',
+                     self.state / 'empty.pdf', self.state / 'almost.png']:
+            with self.subTest(path=path):
+                with self.assertRaises(sender.SendRefused) as refused:
+                    self.send(connect, attachments=[str(good), str(path)])
+                self.assertIn(Path(path).name, str(refused.exception))
+                self.assertNotIn('private contents', str(refused.exception))
+        with self.assertRaisesRegex(sender.SendRefused, 'fourth.gif'):
+            self.send(connect, attachments=[str(good)] * 3 + [str(self.state / 'fourth.gif')])
+        for bad in [None, str(good), [None], [{}], [''], ['/bad\0path'], ['/bad\nfile.png'], ['/\ud800.png']]:
+            with self.subTest(paths=bad), self.assertRaises(sender.SendRefused):
+                self.send(connect, attachments=bad)
+        connect.assert_not_called()
+
+    def test_unreadable_attachment_hides_error_detail(self):
+        connect = Mock()
+        with patch('builtins.open', side_effect=PermissionError('private details')):
+            with self.assertRaises(sender.SendRefused) as refused:
+                self.send(connect, attachments=[str(MEDIA / 'one.png')])
+        self.assertIn('one.png', str(refused.exception))
+        self.assertNotIn('private details', str(refused.exception))
+        connect.assert_not_called()
+
+    def test_attachment_size_boundaries_before_smtp(self):
+        connect = Mock()
+        large = self.state / 'large.pdf'
+        with large.open('wb') as stream:
+            stream.write(b'%PDF-1.4\n')
+            stream.truncate(10 * 1024 * 1024 + 1)
+        with self.assertRaisesRegex(sender.SendRefused, 'large.pdf'):
+            self.send(connect, attachments=[str(large)])
+        # Exercise both inclusive boundaries without sending 20 MB through the fixture.
+        with patch.object(sender, 'MAX_FILE_BYTES', 10), patch.object(sender, 'MAX_TOTAL_BYTES', 20):
+            files = []
+            for name, size in [('one.gif', 10), ('two.gif', 10), ('over.gif', 7)]:
+                path = self.state / name
+                path.write_bytes(b'GIF89a' + b'x' * (size - 6))
+                files.append(str(path))
+            with self.assertRaisesRegex(sender.SendRefused, 'over.gif'):
+                self.send(connect, attachments=files)
+            connect.assert_not_called()
+            server, accepted = self.fake_smtp()
+            self.send(accepted, attachments=files[:2])
+            self.assertEqual(len(server.messages), 1)
+
+    def test_unapproved_recipient_precedes_attachment_access(self):
+        connect = Mock()
+        for field in sender.RECIPIENT_FIELDS:
+            with self.subTest(field=field), self.assertRaisesRegex(sender.SendRefused, 'not on the approved list'):
+                self.send(connect, **{field: ['outside@example.test']}, attachments=[str(self.state / 'missing')])
+        connect.assert_not_called()
+
+    def test_mcp_lists_attachments_and_does_not_log_file_contents(self):
+        path = self.state / 'confidential.png'
+        path.write_bytes(b'private contents')
+        args = {**self.arguments, 'attachments': [str(path)]}
+        request = {'jsonrpc': '2.0', 'id': 4, 'method': 'tools/call',
+                   'params': {'name': 'send_email', 'arguments': args}}
+        output, log, connect = StringIO(), StringIO(), Mock()
+        sender.serve(BytesIO((self.mcp_requests() + json.dumps(request) + '\n').encode()), output, log,
+                     lambda args: self.send(connect, **args))
+        _, catalog, _, refusal = map(json.loads, output.getvalue().splitlines())
+        schema = catalog['result']['tools'][0]['inputSchema']
+        self.assertNotIn('attachments', schema['required'])
+        field = schema['properties']['attachments']
+        self.assertEqual((field['type'], field['items']['type'], field['maxItems']), ('array', 'string', 3))
+        self.assertTrue(refusal['result']['isError'])
+        self.assertIn(path.name, refusal['result']['content'][0]['text'])
+        self.assertNotIn('private contents', output.getvalue())
+        self.assertEqual(log.getvalue(), '')
+        connect.assert_not_called()
 
     def test_unapproved_address_in_any_field_refuses_before_smtp(self):
         server, connect = self.fake_smtp()

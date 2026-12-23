@@ -487,7 +487,7 @@ export class SoftMonograms {
       const color = outcome.li.dataset.color;
       if (color) button.dataset.color = color;
       else delete button.dataset.color;
-      button.setAttribute('aria-pressed', String(this.open.has(id)));
+      button.setAttribute('aria-pressed', String(!this.outline.handles?.personPage && this.open.has(id)));
       return button;
     });
     for (const [id, button] of this.tiles) if (!labels.has(id)) {
@@ -495,6 +495,7 @@ export class SoftMonograms {
       if (this.holdButton === button) this.cancelHold();
       this.tiles.delete(id);
     }
+    buttons.unshift(...(this.outline.peopleRail?.tiles(this) ?? []));
     buttons.push(this.plus);
     arrange(this.strip, buttons, doc.activeElement);
   }

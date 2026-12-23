@@ -205,9 +205,9 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| link-add OUTCOME URL [--title TITLE] | link-rename OUTCOME URL TITLE | link-remove OUTCOME URL "
          "| folder new|move|undo-move|alias|unalias|rename|delete OUTCOME ... "
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ | --dossier ROOT [--before SEQ]] [--limit N] "
-         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--long REASON] [--attach FILE]... TEXT|- "
+         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE] | --no-exchange REASON] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--long REASON] [--attach FILE]... TEXT|- "
          "| research-agent OUTCOME (AGENT | --clear) [--operation ID] "
-         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--long REASON] [--attach FILE]... TEXT|- "
+         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE] | --no-exchange REASON] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--long REASON] [--attach FILE]... TEXT|- "
          "| archive-dossier ROOT --for READER --request MESSAGE [--done] [--operation ID] | thumb MESSAGE [--off] | react MESSAGE EMOJI [--off] [--operation ID] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--long REASON] [--attach FILE]... TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
@@ -399,7 +399,9 @@ def _parser(verbs_out=None):
             post.add_argument("--mail-delivery", action="store_true", help="read the Mail watcher's body and delivery data as JSON on stdin")
         # A message to someone asks or tells them; --to, which said neither, is refused by name.
         self_quote_options(post)
-        post.add_argument("--exchange", metavar="LABEL", help="label the exchange this public agent reply advances")
+        exchange = post.add_mutually_exclusive_group()
+        exchange.add_argument("--exchange", metavar="LABEL", help="label the exchange this public agent reply advances")
+        exchange.add_argument("--no-exchange", metavar="REASON", help="explain why this public agent reply is a one-off")
         post.add_argument("--continues", metavar="MESSAGE", help="with --exchange, the message in the earlier dossier this exchange carries on from")
         post.add_argument("--divergence-reason")
         post.add_argument("--asks")
@@ -2414,7 +2416,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             args["divergence_reason"] = options.divergence_reason
         if options.reply_to:
             args["reply_to"] = options.reply_to
-        for field in ("exchange", "continues"):
+        for field in ("exchange", "no_exchange", "continues"):
             if getattr(options, field) is not None:
                 args[field] = getattr(options, field)
         if options.part:
@@ -2557,7 +2559,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if exceptions:
             include("--mentions-only", ",".join(exceptions))
         for field in ("reply_to", "divergence_reason", "quote", "quote_revision", "quote_start", "quote_end",
-                      "without_quote", "no_tldr", "long", "exchange", "continues", "default", "open_answer",
+                      "without_quote", "no_tldr", "long", "exchange", "no_exchange", "continues", "default", "open_answer",
                       "ask_wait", "no_decision", "subject", "wiki_done", "blocks", "operation"):
             value = getattr(options, field)
             if field == "ask_wait" and update_wait:

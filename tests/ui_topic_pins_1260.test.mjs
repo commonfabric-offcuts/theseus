@@ -831,6 +831,30 @@ test('1599 expanded dossier and cover pins offer Mark done independently of Ask 
   }
 });
 
+test('1475 loading and error rows change height inside a hold on a click and a restored pin', async t => {
+  const { pins } = setup(t, [source('one')]);
+  await pins.start();
+  const [row] = pins.rows.values();
+  const read = pins.read;
+  pins.read = async (...args) => {
+    if (args[0] === 'topic_messages') throw Error('Unavailable');
+    return read(...args);
+  };
+  const changes = [];
+  const status = () => row.panel.querySelector('p')?.text;
+  pins.hold = paint => {
+    const before = status();
+    const result = paint();
+    if (status() !== before) changes.push(status());
+    return result;
+  };
+  await pins.toggle(row);
+  pins.close(row);
+  await pins.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(changes, ['Opening…', 'Unavailable', 'Opening…', 'Unavailable']);
+});
+
 test('1665 Link pins open directly, track the latest save and clear all destinations when removed', async t => {
   const link = { kind: 'link', id: '9', link_seq: 12, title: 'Harbor '.padEnd(300, 'X'), url: 'https://www.harbor.test/pier' };
   const { pins, items, calls } = setup(t, [link]);

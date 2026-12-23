@@ -23,7 +23,7 @@ import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { WritingInput, onMac, selectAllKey, copyKey } from './writing-input.mjs';
 import { paintChanges } from './page-changes.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
-import { copyDrawnPassage, drawPassages, drawnDisplayRules, drawnText, passageSpans, sourcePosition, rangeOf, hasTextDisplayRules, inlineNodes } from './message-format.mjs';
+import { copyDrawnPassage, drawPassages, drawnDisplayRules, drawnText, passageSpans, sourcePosition, rangeOf, needsSourceCopy, inlineNodes } from './message-format.mjs';
 import { paintLitField, passageAt } from './feed-passages.mjs';
 import { focusMessageEdit } from './message-edit.mjs';
 import { pageImages } from './page-image.mjs';
@@ -479,6 +479,7 @@ export class Reader {
     if (!same) this.callbacks.clearStarredFold?.();
     if (!same || this.layoutInstance !== sessions.reply.context.instanceId) {
       this.temporaryWide = false;
+      this.keeperlessReply = null;
       this.compose?.root?.removeAttribute('data-choice-quote');
     }
     const left = this.dialog.open && this.sessions && !same && holdsWriting(this.sessions.reply.draft);
@@ -940,12 +941,12 @@ export class Reader {
   copySelection(event) {
     if (event.defaultPrevented || !this.dialog.open || this.source?.source_ref?.kind !== 'message' ||
         this.editing || this.presentation?.sourceUnavailable || this.presentation?.availabilityUnconfirmed ||
-        (!hasTextDisplayRules(this.sourceBody) && !this.sourceBody.dataset?.designed) ||
         document.activeElement?.closest('input,textarea,select,[contenteditable]')) return;
     const selection = window.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
     if (!this.sourceBody.contains(range.startContainer) || !this.sourceBody.contains(range.endContainer)) return;
+    if (!this.sourceBody.dataset?.designed && !needsSourceCopy(this.sourceBody, range)) return;
     // Use the selected source range without trimming. Native Copy keeps its selection.
     const excerpt = this.copiedPassage();
     if (excerpt !== null) {
@@ -1092,13 +1093,22 @@ export class Reader {
     return true;
   }
 
-  quoteChoiceQuestion(id, text) {
+  quoteChoiceQuestion(id, text, keeper) {
     if (this.presentation?.sourceUnavailable || this.presentation?.availabilityUnconfirmed) return;
     if (!this.reply({ kind: 'message', id })) return;
+    // A Wiki may change keepers while its previous Ask is still open.
+    // Offer the current keeper on an empty reply. Preserve saved recipients.
+    const editor = this.sessions.reply;
+    const offer = keeper !== undefined && !holdsWriting(editor.draft);
+    if (offer) editor.offerAddressees(keeper ? [keeper] : []);
     // Question metadata can use different words from the Ask's message body.
     // Keep those exact words in the anchored reply without claiming a passage
     // that the message never contained.
     this.quoteInto(text, null, undefined, { cite: Boolean(this.source.body?.includes(text)), question: true });
+    if (offer && !keeper) {
+      this.keeperlessReply = editor.draft;
+      this.paintChoice();
+    }
   }
 
   async sendCoverChoices(ref, body, submission) {
@@ -1253,7 +1263,10 @@ export class Reader {
     if (writing) root.dataset.hasWriting = '';
     else {
       delete root.dataset.hasWriting;
-      if (!note) root.removeAttribute('data-choice-quote');
+      if (!note) {
+        this.keeperlessReply = null;
+        root.removeAttribute('data-choice-quote');
+      }
     }
     this.$('draft-tag').hidden = !writing || this.compose?.state !== 'line';
   }
@@ -1393,6 +1406,7 @@ export class Reader {
       nameOf: this.callbacks.actorLabel,
       send: this.$('send-reply'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: Boolean(this.field?.readOnly), ...this.answering(),
       place: place?.name ?? null, to: this.$('writing-to'),
+      recipientPrompt: this.keeperlessReply === editor.draft ? 'No keeper; choose who to tell' : null,
       recipientTip: id => visitingAddressTip(id, this.callbacks.reach?.(id, editor.context.topicId), this.callbacks.actorLabel),
       onChoose: choice => this.choose(choice) });
     this.paintLine();
@@ -1651,7 +1665,8 @@ export class Reader {
     paintChoiceRows(host, rows, { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id,
       answering: () => this.callbacks.answerCompletion?.(this.presentation),
       reviewReply: ask => this.reply({ kind: 'message', id: ask.id }) },
-    { ask: source && { ...source, id: source.source_ref.id, question }, checks });
+    { showQuestion: !(source?.wiki_done?.scheduled && rows.length === 1 && rows[0].text === source.body),
+      ask: source && { ...source, id: source.source_ref.id, question }, checks });
   }
   // The page the source is read on: an agent's message wears its color, as
   // its card does under the pointer (callbacks.paneClass); anything else is

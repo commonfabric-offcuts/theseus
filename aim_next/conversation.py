@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from .people import reader_title
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
 from . import delegation, dossier_exchanges, mail_delivery, media_removal, message_design
 from . import agent_prose, agent_tldr, reply_passages
-from . import addressing, dossier_wakes, pulse_cadence
+from . import action_notices, addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
 from . import data_subjects, wiki_done
@@ -227,7 +228,7 @@ IMAGE_WINDOW = 200
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
-POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr", "long_reason", "cover_check", "wiki_done"}
+POST_FIELDS |= {"exchange", "no_exchange", "continues", "mail_delivery", "design", "no_tldr", "long_reason", "cover_check", "wiki_done"}
 
 
 def _preview(value, size=1024):
@@ -248,10 +249,10 @@ def _reply_words_preview(whole, cut, basis):
     return {"tail": body[visible:], "partial": len(body) < len(words)}
 
 
-def _topic_display_title(db, topic):
+def _topic_display_title(db, actor, topic):
     if topic["kind"] == "conversation":
         return db.execute("SELECT title FROM workspaces WHERE id=?", (topic["workspace_id"],)).fetchone()[0]
-    return topic["title"]
+    return reader_title(db, actor, topic["workspace_id"], topic["id"], topic["title"])
 
 
 class Conversation:
@@ -481,7 +482,7 @@ class Conversation:
                 or not isinstance(confirmation, str) or not confirmation.strip() or len(confirmation) > 300):
             raise Refusal("INVALID_ARGUMENT", "A no-decision confirmation names a reason of up to 300 characters for a public Tell")
         snapshot = self._writing({key: value for key, value in args.items()
-                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues", "mail_delivery", "design", "cover_check", "wiki_done")},
+                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "no_exchange", "continues", "mail_delivery", "design", "cover_check", "wiki_done")},
                                  mail=delivery is not None)
         # An Ask that asks for a go-ahead offers its people ✅ and 🚫 (reactions.py); only a post says so.
         snapshot["go_ahead"] = go_ahead_flag(args)
@@ -511,6 +512,7 @@ class Conversation:
         deferred_reopened = [] if blocks is not None else None
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot,
                                          mail=delivery is not None, label_key=dossier_exchanges.label_key(exchange),
+                                         check_exchange=exchange is None and "no_exchange" not in args,
                                          cover_check=args.get("cover_check"), wiki_receipt=receipt,
                                          deferred_superseded_blocks=deferred_superseded,
                                          deferred_reopened_topics=deferred_reopened)
@@ -542,6 +544,8 @@ class Conversation:
                 result["warnings"] = [*result.get("warnings", []), *notes]
         if confirmation is not None:
             result = dict(result, no_decision=confirmation)
+        if "no_exchange" in args:
+            result["no_exchange"] = args["no_exchange"].strip()
         if pencil_draft is not None:
             row, ref = pencil_draft
             next_draft = self._clear_draft(db, actor, row, ref)
@@ -588,7 +592,8 @@ class Conversation:
                           "CROSS JOIN messages m ON m.id=d.message_id WHERE p.topic_id=? AND p.actor_id=? "
                           "AND g.pending_count>0 AND m.seq>=? AND m.seq<=?",
                           (topic["id"], actor, start, through)).fetchall()
-        if self._actor_kind(db, actor) == "agent":
+        agent = self._actor_kind(db, actor) == "agent"
+        if agent:
             rows.extend(db.execute("SELECT d.* FROM delivery_groups g "
                                    "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries "
                                    "ON d.group_id=g.id AND d.state='pending' CROSS JOIN messages m ON m.id=d.message_id "
@@ -621,7 +626,12 @@ class Conversation:
             result["from_seq"] = start
         if "seen_revisions" in args:
             result["seen_revisions"] = seen
-        return result, []
+        affected = []
+        if not agent:
+            affected = action_notices.read_through(self, db, actor, topic["id"], start, through,
+                                                   seen if "seen_revisions" in args else None,
+                                                   original_only="from_seq" in args and "seen_revisions" not in args)
+        return result, affected
 
     def _pending_addressed(self, db, actor, topic_id, start, through):
         """The actor's pending addressed deliveries for one topic's messages in [start, through].
@@ -696,7 +706,7 @@ class Conversation:
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
                  message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False,
-                 wiki_receipt=None, own_attachments_only=False):
+                 wiki_receipt=None, own_attachments_only=False, check_exchange=False, action_confirmation=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -753,7 +763,12 @@ class Conversation:
         # It is neither authored prose nor a take on the Conversation item.
         if run_notice and not (internal_notice and record_only and addressed_only and parent is not None):
             raise ValueError("A cover Run notice must be a generated, addressed-only reply")
-        basis = None if health_recovery or run_notice else reply_passages.validate(
+        # A scheduled confirmation quotes the fenced action on the cover,
+        # not the dossier's opening message. It must never answer that message.
+        if action_confirmation and not (internal_notice and record_only and addressed_only and parent is not None
+                                        and snapshot.get("intent") == "ask" and snapshot["quotes"]):
+            raise ValueError("A scheduled confirmation must be a generated, addressed Ask")
+        basis = None if health_recovery or run_notice or action_confirmation else reply_passages.validate(
             self, db, writer, snapshot, decision_reply=decision_reply)
         intent = self._intent(db, actor, snapshot)
         ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
@@ -771,7 +786,7 @@ class Conversation:
         agent_post = not internal_notice and self._actor(db, actor)["kind"] == "agent"
         divergence = root_posts.check(db, actor, topic, snapshot) if agent_post else None
         # In an outcome's conversation an agent answers only the items it answers (standing_conversation.py).
-        if not run_notice:
+        if not run_notice and not action_confirmation:
             self._conversation_check_publish(db, actor, topic, snapshot, snapshot.get("reply_to"), private)
         self._check_unread_answers(db, actor, topic, snapshot, intent)
         if snapshot["addressees"] and intent is None and private is None:
@@ -880,6 +895,8 @@ class Conversation:
             # Report the current cover when an explicit check is stale, even
             # if the same reply also supplied an outdated wait revision.
             linked = self._check_ask_wait(db, actor, topic, snapshot, intent, private)
+        if check_exchange and agent_post and parent is not None and private is None:
+            dossier_exchanges.require_label(db, parent["id"])
         checked_cover, cover_affected, cover_warnings = cover_trial.apply_reply_check(self, db, actor, check)
         # A person's whisper counts as their Tell; an agent's only answers one (whispers.py).
         if owner_wait_notice or private_agent_notice:
@@ -908,6 +925,8 @@ class Conversation:
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        if agent_post and private is None and parent is not None and parent["author_id"] == HEALTH_ACTOR and parent["reply_to"]:
+            action_notices.watch_reply(self, db, parent, sequence, message_id)
         if wiki_receipt is not None:
             wiki_done.record(db, message_id, sent_ms, wiki_receipt)
         if keep_watch:
@@ -981,6 +1000,8 @@ class Conversation:
         # itself (delivery.ack), so its replies settle nothing.
         # A scheduled Run can be authored by the disabled internal notice agent.
         if parent is not None and not health_recovery and self._actor_kind(db, actor) == "human":
+            if actor == writer:
+                action_notices.read_through(self, db, actor, topic_id, parent["seq"], parent["seq"])
             # A human cannot receive the synthetic answer delivery for an agent's Ask.
             answered = db.execute("SELECT d.* FROM deliveries d INDEXED BY ordinary_message_delivery "
                                   "CROSS JOIN delivery_groups g ON g.id=d.group_id "
@@ -1026,7 +1047,16 @@ class Conversation:
                 self._clear_answered_preview_timer(db, actor, parent["id"],
                                                    decision_id=message_id if decision_reply else None)
             reopened = self._message_activity(db, topic, actor, message_id, sent_ms)
-        if record_only:
+        if action_confirmation:
+            # Register only the new wait, never a Conversation take, a
+            # superseding question or an answer to an unrelated parent.
+            waited = snapshot["addressees"]
+            if topic["kind"] == "conversation":
+                db.execute("INSERT INTO conversation_waits(ask_id,actor_id) VALUES (?,?)", (message_id, waited[0]))
+                self._sync_waits(db, topic, waited)
+            else:
+                self._ask(db, topic, actor, message_id, sent_ms, waited)
+        elif record_only:
             waited = []
         elif topic["kind"] == "conversation":
             # A conversation keeps its items, what became of each, and its waits ask by ask.
@@ -1292,7 +1322,7 @@ class Conversation:
 
     def _view_reply_destination(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
-        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": _topic_display_title(db, topic),
+        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": _topic_display_title(db, actor, topic),
                 "archived": bool(topic["archived"])}}
 
     def _view_topic(self, db, actor, args):
@@ -1336,8 +1366,8 @@ class Conversation:
         if retired_revision is not None:
             topic['retired_revision'] = retired_revision
         topic = derived_conversation(topic, asks)
-        if topic["kind"] == "conversation":
-            topic["outcome_title"] = _topic_display_title(db, topic)
+        field = "outcome_title" if topic["kind"] == "conversation" else "title"
+        topic[field] = _topic_display_title(db, actor, topic)
         # D10: the outcome's target, closed, above the conversation; None for an outcome to keep with no target and no checks.
         target = None if self._outside_access is not None else self._outcome_target_line(db, actor, topic["workspace_id"])
         return {"instance_id": self.instance_id, "topic": topic, "participants": participants, "summary": summary,
@@ -1809,7 +1839,7 @@ class Conversation:
                   "relevant_versions": {"topic": topic["version"]}, **self._new_line(db, actor, topic["id"])}
         if args.get("window_snapshot"):
             from .stacks import _seen_seq
-            answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, topic),
+            answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, actor, topic),
                           newest_seq=_seen_seq(db, actor, topic["id"]))
         # The early body bound cannot account for reaction, removal, reading,
         # private-writing and act fields added afterward. Bound the final plain

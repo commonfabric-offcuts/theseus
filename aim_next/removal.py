@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from .contract import Refusal
+from .operation_records import spent_confirmation
 from .message_edit import DELIVERY_COLUMNS, _rebuilt_deliveries
 from .refresh_delivery import REQUEST_GUARD
 from .answer_delivery import ANSWER_DELIVERIES, ANSWER_INDEX, ANSWER_GUARD
@@ -304,7 +305,7 @@ class Removal:
                           (topic['id'], actor, message['seq'], QUESTION_BACK + message_id)
                           + ((message['reply_to'],) if exact else ())).fetchall()
         for ask in asks:
-            if silence_closed(db, ask['id'], actor):
+            if silence_closed(db, ask['id'], actor) or spent_confirmation(db, ask['id']):
                 continue
             linked = db.execute("SELECT json_array_length(value, '$.options')>0 OR json_extract(value,'$.choice.kind')='stale' "
                                 "FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
