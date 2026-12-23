@@ -22,6 +22,7 @@ class OutcomePulseStorage(ReaderCase):
         self.send("Keep this message and its associated records.")
         self.committed(self.command("topic.pulse", {"headline": "Keep this topic pulse."},
                                     {"topic_id": "t1"}, {"pulse_revision": 0}, "agent-a"))
+        self.migrate(AFTER)
         fresh_schema = schema(self.path)
         self.migrate(BEFORE)
         before_schema, before_rows = schema(self.path), everything(self.path)

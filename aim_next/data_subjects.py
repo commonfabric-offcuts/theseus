@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from . import message_edit, reply_passages, whispers
+from .people import reader_title
 from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _page_size
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .removal import ACTIVE
@@ -497,6 +498,7 @@ def discussion_answers(db, actor, *, workspace=None, excluded_workspace=None, to
     def shape(row):
         item = {key: row[key] for key in ("message_id", "revision", "seq", "author_id", "topic_id",
                                           "workspace_id", "question_id", "kind", "ref", "label", "topic_title")}
+        item["topic_title"] = reader_title(db, actor, row["workspace_id"], row["topic_id"], row["topic_title"])
         item["question"] = row["question"]
         item["excerpt"] = message_edit.mark(row["message_id"], row["revision"], row["excerpt"])
         outside = outside_authors.get(row["author_id"])

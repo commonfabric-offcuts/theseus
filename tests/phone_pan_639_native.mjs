@@ -251,6 +251,7 @@ try {
       await agentCard(page).locator('.person-pill button').tap();
       await page.locator('[data-agent-view=agent-a] .agent-output-grid .file-tile').first().waitFor();
     }],
+    ['Person page', '/?person=layout-reader', '.person-message:enabled'],
     ['Team page', '/?team=w1', '#team-page [data-team-actor=agent-a]', waitForCardContent],
     ['Pipeline & pages', today, '#things-open', async page => {
       await page.locator('#things-open').tap();
