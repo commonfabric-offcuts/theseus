@@ -682,8 +682,6 @@
   }
   .wiki-fields-row .wiki-fields-value > .wiki-discussion-button { min-inline-size: 44px; min-block-size: 44px; opacity: 1; }
   .wiki-fields-row .wiki-fields-value > .wiki-discussion-button[data-quiet] { opacity: 1; }
-  .wiki-fields-row > .wiki-discussion .compose-head { flex-wrap: wrap !important; }
-  .wiki-fields-row > .wiki-discussion .compose-head > .who-chip { flex-shrink: 0; max-inline-size: 55% !important; }
 }
 .wiki-pinned-row, .wiki-field-row {
   display: grid;
@@ -2081,12 +2079,34 @@ dialog.wiki-fact-card-host[open] { animation: none; }
     /* Keep the opener in its value cell and extend the thread to the row's start. */
     margin-inline-start: calc(100% - 100cqi);
   }
-  .wiki-field-row > dd > .wiki-discussion .compose-head {
-    flex-wrap: wrap !important;
+  /* Keep the recipient and Send above the reply field, even with long names. */
+  :is(.wiki-fields-row > .wiki-discussion, .wiki-field-row > dd > .wiki-discussion) .wiki-data-reply > .compose-head {
+    display: grid;
+    grid-template-columns: minmax(2.75rem, 1fr) fit-content(3.5rem) max-content;
+
+    > :is(.who-chip, .save-status, .compose-actions) { grid-row: 1; }
+    > .who-chip { grid-column: 1; justify-self: start; max-inline-size: 100%; }
+    > .save-status { grid-column: 2; min-inline-size: 0; }
+    > .compose-actions { grid-column: 3; }
+    > :is(.review-chips, .to-note) { grid-column: 1 / -1; }
+
+    /* Keep the save sign compact. A message that needs reading gets a line. */
+    > .save-status:has(> :is([data-save=saved], [data-save=saving])) {
+      max-inline-size: .8rem;
+      overflow: hidden;
+      > .save-time { display: none; }
+    }
+    > .save-status:has(> span:not(:empty, [data-save=saved], [data-save=saving])) {
+      grid-column: 1 / -1;
+      grid-row: auto;
+      justify-content: flex-start;
+      > span { white-space: normal; overflow-wrap: anywhere; }
+    }
   }
-  .wiki-field-row > dd > .wiki-discussion .compose-head > .who-chip {
-    flex-shrink: 0;
-    max-inline-size: 55% !important;
+  /* The hidden taller-writing button shouldn't take room from the recipient. */
+  :is(.wiki-fields-row > .wiki-discussion, .wiki-field-row > dd > .wiki-discussion)
+    .wiki-data-reply:not(:has(textarea.noting), [data-full-field]) > .compose-head .taller-field {
+    display: none;
   }
 }
 

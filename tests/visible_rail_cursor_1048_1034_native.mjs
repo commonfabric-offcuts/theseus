@@ -296,7 +296,7 @@ try {
         // hidden grid inserted by the test.
         const outcomeDisclosure = page.locator('#rail .ol-outcome[data-workspace-id=\"w1\"] > .ol-row .ol-disclosure');
         if (await outcomeDisclosure.getAttribute('aria-expanded') !== 'true') await outcomeDisclosure.click();
-        await page.locator(`#rail a[href=\"?topic=${noImagesTopic}\"]`).click();
+        await page.locator(`#outline a.nav-item[data-topic-id=\"${noImagesTopic}\"]`).click();
         await page.locator('#main h1', { hasText: 'Archive with no Images' }).waitFor();
         await page.locator('#archive-shelf:not([hidden]) .shelf-dossier').last().waitFor();
         await page.locator('#things [data-key=pipeline]:not([hidden]) .pipe-open').waitFor();

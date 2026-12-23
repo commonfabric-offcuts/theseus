@@ -1,3 +1,4 @@
+import { railLink } from './rail-links.mjs';
 import { PeopleRail } from './person-pages.mjs';
 import { RailForYou } from './rail-for-you.mjs';
 import { SoftMonograms, startMonograms } from './soft-monograms.mjs';
@@ -1028,8 +1029,7 @@ export class OutlineRail {
       element(doc, 'span', { className: 'ol-name-line' }, title, unreadMark), unfollowedMark, standing);
     name.dataset.workspaceId = id;
     const disclosure = element(doc, 'button', { type: 'button', className: 'ol-disclosure', tabIndex: 0 }, glyph('chevron', doc));
-    const balloon = element(doc, 'a', { className: 'ol-conversation-control', tabIndex: -1,
-      href: routeHref({ kind: 'conversation', id }) }, glyph('conversation', doc, 17));
+    const balloon = element(doc, 'a', { className: 'ol-conversation-control', tabIndex: -1 }, glyph('conversation', doc, 17));
     const waitingBadge = element(doc, 'span', { className: 'ol-conversation-waiting', hidden: true });
     waitingBadge.setAttribute('aria-hidden', 'true');
     balloon.append(waitingBadge);
@@ -1340,8 +1340,8 @@ export class OutlineRail {
     const denied = outcome.rail?.denied === true;
     if (balloon.hidden !== denied) balloon.hidden = denied;
     const href = routeHref(target);
-    if (name.getAttribute('href') !== href) name.href = href;
-    if (balloon.getAttribute('href') !== href) balloon.href = href;
+    railLink(name, href, true);
+    railLink(balloon, href, true);
     const topicId = this.conversationTopicId(outcome);
     const showStars = this.filter !== 'new' || count(outcome.rail?.pages.conversation?.unread) > 0;
     if (topicId && !balloon.hidden && showStars) {
@@ -1378,7 +1378,7 @@ export class OutlineRail {
       if (outcome.waiting && !outcome.waiting.hidden && outcome.waiting.getClientRects().length) rows.push({el:outcome.waiting, level:2, set:outcome.li, key:'waiting:'+id, parent:outcome.name, outcome});
       if (!open) continue;
       // Removed pictures have no link destination, but still offer Unstar via Shift+F10.
-      for (const el of outcome.topics.querySelectorAll('a[href], a.ol-image[data-image-key], button, summary')) {
+      for (const el of outcome.topics.querySelectorAll('a[data-href], a[href], a.ol-image[data-image-key], button, summary')) {
         if (el.closest('.one-line, .ol-folder-actions')) continue;
         const footer = el.parentElement.classList.contains('ol-footer-glyphs') ? el.parentElement.railFooter : null;
         if (footer && el !== footer.current()) continue;
@@ -1387,7 +1387,7 @@ export class OutlineRail {
         if (group && el !== summary && !group.open) continue;
         const deep = Boolean(group) && el !== summary;
         if(el.hidden||el.closest('[inert]')||!el.getClientRects().length)continue;
-        const said = el.dataset.foldToggle ? 'topic-fold' : el.dataset.pageId ? 'page:'+el.dataset.pageId : el.dataset.topicId ? 'topic:' + el.dataset.topicId : el.getAttribute('href') ?? el.textContent.replace(/\(\d+\)/g, '').trim();
+        const said = el.dataset.foldToggle ? 'topic-fold' : el.dataset.pageId ? 'page:'+el.dataset.pageId : el.dataset.topicId ? 'topic:' + el.dataset.topicId : el.dataset.href ?? el.textContent.replace(/\(\d+\)/g, '').trim();
         const dossiers = el.closest('.ol-dossiers');
         let parent = null;
         if (dossiers) {
