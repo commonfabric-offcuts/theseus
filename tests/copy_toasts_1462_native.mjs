@@ -6,7 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
-const [out, engine = 'chromium'] = process.argv.slice(2);
+const [out, engine = 'chromium', selected = ''] = process.argv.slice(2);
 const driver = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['aim.css', 'toast-tray.mjs', 'copy-words.mjs', 'message-menu.mjs', 'notebook-page.mjs',
   'deck-page.mjs', 'outline-menus.mjs', 'notebook-rail-menu.mjs', 'workspace-links.mjs', 'wiki-links.mjs', 'image-rail-menu.mjs']);
@@ -273,6 +273,7 @@ try {
   try {
     const data = await seed(fixture.control);
     for (const width of [390, 1280]) for (const look of ['black', 'paper']) {
+      if (selected && selected !== width + '-' + look) continue;
       const phone = width === 390;
       const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 },
         colorScheme: look === 'black' ? 'dark' : 'light', hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
@@ -283,11 +284,13 @@ try {
         await exercise(context, data, run);
         console.log('PASS', engine, width, look, run.checks.length);
       } catch (error) {
-        await context.pages().at(-1)?.screenshot({ path: out + '/failure.png' });
+        await context.pages().at(-1)?.screenshot({ path: out + '/failure.png' })
+          .catch(capture => console.error('Could not capture the failing page', capture.message));
         console.error(run.step, run.errors, run.checks.at(-1));
         throw error;
       } finally { await context.close(); }
     }
+    assert.ok(runs.length, 'A browser case matched ' + selected);
   } finally {
     child.stdin.end();
     assert.deepEqual(await fixture.exit, { code: 0, signal: null }, fixture.errors());
