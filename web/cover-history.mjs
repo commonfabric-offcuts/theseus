@@ -42,7 +42,7 @@ export function runHistory(doc, row, make, showReply, openRun) {
       link.classList.add('cover-action-reply');
       result.append('✓ ', link);
       showReply(link, run);
-    } else if (run.outcome === 'failed') {
+    } else if (run.outcome === 'failed' && run.reply_message_id && run.reply_source && run.run_message_id) {
       const why = make('button', 'cover-action-why', 'Show why');
       why.setAttribute('aria-expanded', 'false');
       const detail = make('div', 'cover-action-detail');

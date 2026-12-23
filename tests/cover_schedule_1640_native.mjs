@@ -58,10 +58,12 @@ async function setup(topic, actor, agent, command) {
   const latest = await view();
   assert.equal(latest.cover_revision, cover_revision);
   assert.equal(latest.cover.actions[0].runs.length, 10);
-  return { root, view, cover_revision };
+  const existingOnce = once_at => command('action.schedule', { message_id: root }, { action_id: 'winds',
+    schedule: { kind: 'once', once_at, tz: 'UTC', tell_when_done: true } }, { cover_revision });
+  return { root, view, cover_revision, existingOnce };
 }
 
-async function exercise(context, key, topic, phone, origin, { root, view, cover_revision }) {
+async function exercise(context, key, topic, phone, origin, { root, view, cover_revision, existingOnce }) {
   const page = await context.newPage(), commands = [];
   const record = { key, shots: [] };
   results.push(record);
@@ -106,6 +108,9 @@ async function exercise(context, key, topic, phone, origin, { root, view, cover_
     const { x, y, right, bottom, viewport: [w, h] } = geometry;
     assert.ok(x >= -1 && y >= -1 && right <= w + 1 && bottom <= h + 1, JSON.stringify(geometry));
     if (phone) assert.ok(Math.abs(bottom - h) <= 1 && Math.abs(x) <= 1 && y > 60, JSON.stringify(geometry));
+    const sizes = await dialog.locator('.cover-schedule-field select').evaluateAll(fields =>
+      fields.map(field => field.getBoundingClientRect().height));
+    assert.ok(sizes.every(size => size >= (phone ? 44 : 40)), JSON.stringify(sizes));
     record.geometry = geometry;
   }
   async function apply(name, id, expected) {
@@ -238,6 +243,16 @@ async function exercise(context, key, topic, phone, origin, { root, view, cover_
     assert.ok(await tell.isChecked() && await ask.isChecked() && await ask.isDisabled());
     await apply('Schedule', 'publish', { confirm_first: true, tell_when_done: true });
     await actions.locator('[data-schedule-action="publish"].has-schedule').waitFor();
+    // Core accepts one-time instants between picker steps. A checkbox edit
+    // must neither block on the native input nor drop seconds or milliseconds.
+    const once_at = new Date(Date.now() + 2 * 86400000).setUTCHours(9, 5, 42, 123);
+    await existingOnce(once_at);
+    // Wait for the same live cover to receive the out-of-band schedule change.
+    await chip('winds').getByText(/Once .*9:05 AM/).waitFor({ timeout: 20000 });
+    await edit('winds');
+    assert.ok(await value.evaluate(input => input.validity.valid));
+    await tell.uncheck();
+    await apply('Save', 'winds', { kind: 'once', once_at, tz: 'UTC', tell_when_done: false });
     assert.equal(commands.length, new Set(commands.map(req => req.operation_id)).size);
     record.schedules = commands.length;
     console.log(key, 'passed', record.schedules);

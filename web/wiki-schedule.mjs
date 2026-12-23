@@ -70,7 +70,8 @@ export function wikiSchedulePicker(doc, { wiki, draft, edited } = {}) {
 
 // Both pickers use the same calendar presets, weekday selection, quarter-hour
 // validation and zone line. Each owns its wire format and additional choices.
-export function scheduleControls(doc, { state, options, changed, wiki, extra, fieldClass }) {
+export function scheduleControls(doc, { state, options, changed, wiki, extra, fieldClass,
+  savedTime = () => wiki?.schedule?.at, zoneLabel = () => state.timezone.replaceAll('_', ' ') }) {
   const node = (tag, className = '', textContent = '') => Object.assign(doc.createElement(tag), { className, textContent });
   const root = node('div', 'wiki-schedule');
   const details = node('div', 'wiki-schedule-details');
@@ -138,14 +139,14 @@ export function scheduleControls(doc, { state, options, changed, wiki, extra, fi
     const update = () => {
       // A saved CLI time can be off the quarter hour. Don't invalidate an unrelated edit.
       const offStep = Number(time.value.slice(3)) % 15 !== 0;
-      const unchanged = wiki && time.value === wiki.schedule?.at;
+      const unchanged = time.value === savedTime();
       time.step = unchanged && offStep ? '60' : '900';
       time.setCustomValidity?.(offStep && !unchanged ? 'Choose a time in 15-minute steps.' : '');
     };
     update();
     time.oninput = () => { state.at = time.value; update(); changed(); };
     field(row, 'Time', time);
-    details.append(row, node('span', 'wiki-schedule-zone', state.timezone.replaceAll('_', ' ')));
+    details.append(row, node('span', 'wiki-schedule-zone', zoneLabel()));
   }
 
   select(root, 'How often', options, state.preset, value => {

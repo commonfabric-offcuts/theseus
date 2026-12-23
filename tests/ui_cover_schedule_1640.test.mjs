@@ -221,3 +221,52 @@ test('1640 an uncertain schedule retry keeps its operation, authority and payloa
   assert.deepEqual(observed[0], observed[1]);
   assert.equal(committed.args.schedule.paused, true);
 });
+
+test('1640 an existing Once off the quarter hour allows checkbox edits without rounding the instant', () => {
+  const once_at = Date.parse('2026-12-30T17:05:42.123Z');
+  const state = scheduleDraft({ ...item, schedule: { kind: 'once', tz, once_at } });
+  const root = scheduleFields(miniDocument(), state);
+  const field = () => root.querySelector('.wiki-schedule-time').querySelector('input');
+  assert.equal(field().value, '09:05');
+  assert.equal(field().step, '60');
+  state.tell = false;
+  assert.equal(scheduleArgs(state).once_at, once_at);
+  const time = field();
+  time.value = '09:06'; time.oninput();
+  assert.equal(time.step, '900');
+  time.value = '09:05'; time.oninput();
+  assert.equal(time.step, '60');
+  const preset = root.querySelector('select');
+  preset.value = 'weekdays'; preset.onchange();
+  assert.equal(field().step, '900');
+});
+
+test('1640 unknown browser zones use an explicit UTC fallback without replacing the saved zone', () => {
+  const tz = 'Test/Unknown_Zone';
+  const once_at = Date.parse('2026-12-31T01:00:00Z');
+  const schedule = { kind:'once', tz, once_at, next_ms:once_at, slot_ms:once_at };
+  assert.deepEqual(scheduleWords({ schedule }), ['Once · Dec 31 1:00 AM UTC', 'next Thu UTC']);
+  assert.equal(scheduleNext(schedule), 'Next: starts 1:00 AM Thu UTC');
+  assert.equal(scheduleSkip(schedule), 'Skip Thu 1:00 AM UTC');
+  const draft = scheduleDraft({ ...item, schedule });
+  assert.match(scheduleFields(miniDocument(), draft).text, /shown in UTC/);
+  assert.equal(scheduleArgs(draft).tz, tz);
+  assert.equal(scheduleArgs(draft).once_at, once_at);
+  assert.equal(scheduleArgs({ ...draft, at:'02:00' }).once_at, once_at + 3600000);
+  assert.deepEqual(scheduleWords({ schedule:{ ...plan, tz } }), ['Weekdays 7:00 AM', 'next Wed UTC']);
+});
+
+test('1640 incomplete failure references never start a history read or offer a broken link', t => {
+  const reads = [];
+  const { draw } = setup(t, { readReply: async ref => { reads.push(ref); } });
+  const run = { at_ms:when, outcome:'failed', credit:'scheduled', run_message_id:'run', reply_message_id:'reply' };
+  const row = draw({ runs:[run, { ...run, reply_message_id:null, reply_source:{ id:'reply' } }] });
+  press(row.querySelector('.cover-history-toggle'));
+  const lines = row.querySelectorAll('.cover-history-line');
+  assert.equal(lines.length, 2);
+  for (const line of lines) {
+    assert.match(line.text, /Reply unavailable/);
+    assert.equal(line.querySelector('button'), null);
+  }
+  assert.deepEqual(reads, []);
+});

@@ -1924,6 +1924,13 @@ dialog.cover-schedule-picker{
   border:1px solid var(--line);border-radius:.45rem;background:var(--paper);
   color:var(--ink);font:500 .95rem/1.35 system-ui,sans-serif
 }
+/* The native WebKit menu can ignore min-height. Use the New wiki chevron. */
+.cover-schedule-field select{appearance:none;grid-area:2 / 1;padding-inline-end:2rem}
+.cover-schedule-field:has(select)::after{
+  content:'';grid-area:2 / 1;align-self:center;justify-self:end;width:.42rem;height:.42rem;
+  margin-inline-end:.85rem;border:solid var(--muted);border-width:0 1px 1px 0;
+  transform:translateY(-.15rem) rotate(45deg);pointer-events:none
+}
 .cover-schedule-options{margin-block:.35rem}
 .cover-schedule-check{display:flex;align-items:center;gap:.45rem;min-height:1.85rem;cursor:pointer}
 .cover-schedule-check input{flex:none}

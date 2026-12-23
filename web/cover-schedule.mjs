@@ -8,12 +8,21 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 const presets = [...calendarPresets, ['every_hours', 'Every N hours'],
   ['after_activity', 'After new activity'], ['once', 'Once']];
 const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const pad = number => String(number).padStart(2, '0');
 function localParts(ms, timeZone) {
-  const format = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short', year: 'numeric',
-    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const options = { timeZone, weekday: 'short', year: 'numeric',
+    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+  let format;
+  try { format = new Intl.DateTimeFormat('en-US', options); }
+  catch (error) {
+    // A browser can trail Core's zone database. Label the fallback and keep
+    // the stored IANA zone on the wire, including on a checkbox-only edit.
+    if (!(error instanceof RangeError)) throw error;
+    options.timeZone = 'UTC';
+    format = new Intl.DateTimeFormat('en-US', options);
+  }
   const parts = Object.fromEntries(format.formatToParts(ms).map(p => [p.type, p.value]));
-  return { date: [parts.year, parts.month, parts.day].join('-'), at: parts.hour + ':' + parts.minute, day: parts.weekday };
+  return { date: [parts.year, parts.month, parts.day].join('-'), at: parts.hour + ':' + parts.minute,
+    day: parts.weekday, zone: options.timeZone, suffix: options.timeZone === timeZone ? '' : ' UTC' };
 }
 
 function instant(date, at, zone, original) {
@@ -42,8 +51,9 @@ function label(plan) {
   if (plan.kind === 'every_hours') return 'Every ' + plan.every_hours + ' h';
   if (plan.kind === 'after_activity') return 'After activity · at most every ' + plan.min_gap_hours + ' h';
   if (plan.kind === 'once') {
-    const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: plan.tz });
-    return 'Once · ' + date.format(plan.once_at) + ' ' + ready + time(localParts(plan.once_at, plan.tz).at);
+    const local = localParts(plan.once_at, plan.tz);
+    const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: local.zone });
+    return 'Once · ' + date.format(plan.once_at) + ' ' + ready + time(local.at) + local.suffix;
   }
   const name = plan.kind === 'weekly' || plan.kind === 'custom'
     ? plan.days.map(day => days[day - 1]).join(', ')
@@ -58,7 +68,8 @@ export function scheduleWords({ schedule: plan, waiting_on, ask_id }, viewer) {
   if (waiting) return [words, 'waiting on you'];
   if (plan.paused) return ['Paused', words];
   if (!Number.isFinite(plan.next_ms)) return [words];
-  return [words, 'next ' + localParts(plan.slot_ms ?? plan.next_ms, plan.tz).day];
+  const slot = localParts(plan.slot_ms ?? plan.next_ms, plan.tz);
+  return [words, 'next ' + slot.day + slot.suffix];
 }
 
 export function scheduleNext(plan) {
@@ -72,22 +83,23 @@ export function scheduleNext(plan) {
     const ready = localParts(plan.ready_by_ms, plan.tz);
     result += ' · ready by ' + time(ready.at) + (ready.day === start.day ? '' : ' ' + ready.day);
   }
-  return result;
+  return result + start.suffix;
 }
 
 export function scheduleSkip(plan) {
   if (plan.paused || !Number.isFinite(plan.next_ms) || plan.skip_next_ms) return null;
   const slot = localParts(plan.slot_ms ?? plan.next_ms, plan.tz);
-  return 'Skip ' + slot.day + ' ' + time(slot.at);
+  return 'Skip ' + slot.day + ' ' + time(slot.at) + slot.suffix;
 }
 
 export function scheduleDraft({ schedule, risky }) {
   const plan = schedule ?? {};
   const timezone = plan.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const once = localParts(plan.once_at ?? clock.now() + 86400000, timezone);
-  return { preset: plan.kind ?? 'weekdays', timezone, at: plan.time ?? (plan.once_at ? once.at : '07:00'),
+  return { preset: plan.kind ?? 'weekdays', timezone, at: plan.kind === 'once' ? once.at : plan.time ?? '07:00',
     aim: plan.aim === 'ready' ? 'ready' : 'start', days: plan.days?.slice() ?? [1, 2, 3, 4, 5],
-    date: once.date, original: plan.once_at, hours: plan.every_hours ?? 4, gap: plan.min_gap_hours ?? 2,
+    date: once.date, original: plan.once_at, onceZone: once.zone,
+    savedOnceTime: plan.kind === 'once' ? once.at : undefined, hours: plan.every_hours ?? 4, gap: plan.min_gap_hours ?? 2,
     tell: plan.tell_when_done ?? true, confirm: !!(risky || plan.confirm_first) };
 }
 
@@ -109,6 +121,10 @@ export function scheduleArgs(state, risky) {
 
 export function scheduleFields(doc, state, changed = () => {}) {
   return scheduleControls(doc, { state, changed, options: presets, fieldClass: 'cover-schedule-field',
+    savedTime: () => state.preset === 'once' ? state.savedOnceTime : undefined,
+    zoneLabel: () => state.preset === 'once' && state.onceZone !== state.timezone
+      ? 'Date and time shown in UTC · saved zone ' + state.timezone.replaceAll('_', ' ')
+      : state.timezone.replaceAll('_', ' '),
     extra({ node, details, field, select }) {
       if (state.preset === 'once') {
         const date = node('input');
