@@ -830,3 +830,27 @@ test('1599 expanded dossier and cover pins offer Mark done independently of Ask 
     assert.equal(offer(), undefined);
   }
 });
+
+test('1475 loading and error rows change height inside a hold on a click and a restored pin', async t => {
+  const { pins } = setup(t, [source('one')]);
+  await pins.start();
+  const [row] = pins.rows.values();
+  const read = pins.read;
+  pins.read = async (...args) => {
+    if (args[0] === 'topic_messages') throw Error('Unavailable');
+    return read(...args);
+  };
+  const changes = [];
+  const status = () => row.panel.querySelector('p')?.text;
+  pins.hold = paint => {
+    const before = status();
+    const result = paint();
+    if (status() !== before) changes.push(status());
+    return result;
+  };
+  await pins.toggle(row);
+  pins.close(row);
+  await pins.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(changes, ['Opening…', 'Unavailable', 'Opening…', 'Unavailable']);
+});

@@ -113,8 +113,12 @@ Undo with `REVISION_CONFLICT` and leaves the saved tree intact. A new Undo
 request can restore it once a version with subtree support is running again.
 Undo returns the resulting `folder`, `workspace_id` and `undo_of`.
 Retrying with the same request ID replays the receipt. The folder menu offers
-Undo for six seconds after renaming or deleting. After deletion the toast
-counts any home topics and child folders that moved up.
+Ungroup to move contents up one level and Delete folder to archive the tree.
+The deletion notice counts archived and kept home topics across the subtree.
+For a mixed selection, a single Undo restores the folders first, then the
+individually archived topics. Each folder tree has its own inverse. When
+two selected trees contain the same topic, even as a shortcut, restoring
+one changes the placement revision. Undo names any tree it could not restore.
 
 ### Move a folder
 

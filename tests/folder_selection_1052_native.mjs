@@ -168,7 +168,7 @@ try {
   await selectMixed();
   await heading(selectedFolder.id).click({ button: 'right' });
   const folderMenu = page.getByRole('menu', { name: 'This folder' });
-  await run('folder.delete', () => folderMenu.getByRole('menuitem', { name: 'Delete folder' }).click());
+  await run('folder.delete', () => folderMenu.getByRole('menuitem', { name: 'Ungroup' }).click());
   await heading(selectedFolder.id).waitFor({ state: 'detached' });
   assert.equal(await bar.locator('strong').textContent(), '1 selected');
   assert.equal(await topic.getAttribute('aria-selected'), 'true');

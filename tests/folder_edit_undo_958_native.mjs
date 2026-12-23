@@ -137,10 +137,10 @@ try {
     }
 
     await openMenu();
-    const removed = await run('folder.delete', () => click(menu.getByRole('menuitem', { name: /^Delete folder/ })));
+    const removed = await run('folder.delete', () => click(menu.getByRole('menuitem', { name: /^Ungroup/ })));
     await folder(root).waitFor({ state: 'detached' });
     for (const id of ids.slice(0, 3)) await rootTopic(id).waitFor();
-    await checkToast(`Deleted folder “${shortName}”: 3 topics and 2 folders moved up`, 'delete');
+    await checkToast(`Ungrouped “${shortName}” · 3 topics and 2 folders moved up`, 'delete');
     await rootTopic(ids[1]).focus();
     const restored = await run('folder.edit_undo', () => click(undo));
     assert.equal(restored.undo_of, removed.undo.operation_id);
@@ -156,12 +156,12 @@ try {
     await page.screenshot({ path: `${out}/${label}-restored.png` });
     if (!phone) {
       for (const [id, words] of [
-        [onlyFolders, 'Deleted folder “Only folders”: 1 folder moved up'],
-        [onlyTopics, 'Deleted folder “Only topics”: 1 topic moved up'],
-        [empty, 'Deleted folder “Empty”']
+        [onlyFolders, 'Ungrouped “Only folders” · 1 folder moved up'],
+        [onlyTopics, 'Ungrouped “Only topics” · 1 topic moved up'],
+        [empty, 'Ungrouped “Empty”']
       ]) {
         await openMenu(folder(id).locator(':scope > .ol-folder-name'));
-        await run('folder.delete', () => click(menu.getByRole('menuitem', { name: /^Delete folder/ })));
+        await run('folder.delete', () => click(menu.getByRole('menuitem', { name: /^Ungroup/ })));
         await folder(id).waitFor({ state: 'detached' });
         assert.equal(await toast.getByRole('status').textContent(), words);
         await run('folder.edit_undo', () => click(undo));
