@@ -95,6 +95,7 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
   const loaded = event => {
     const image = event.target, tile = image.parentElement;
     if (!image.matches?.('img.image-thumb') || tile?.parentElement !== strip) return;
+    if (event.type === 'picture-size') event.preventDefault();
     if (event.type === 'error') {
       pictureUnavailable(tile);
       image.remove();
@@ -107,12 +108,14 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
   const observer = new win.ResizeObserver(() => { if (strip.clientWidth !== previousWidth) schedule(); });
   observer.observe(strip);
   win.addEventListener('resize', schedule);
+  strip.addEventListener('picture-size', loaded, true);
   strip.addEventListener('load', loaded, true);
   strip.addEventListener('error', loaded, true);
   layouts.set(strip, { schedule, dispose() {
     observer.disconnect();
     win.cancelAnimationFrame(frame);
     win.removeEventListener('resize', schedule);
+    strip.removeEventListener('picture-size', loaded, true);
     strip.removeEventListener('load', loaded, true);
     strip.removeEventListener('error', loaded, true);
     delete strip.dataset.wholePictures;
@@ -177,7 +180,8 @@ function paintTallPicture(tile, { height, foldAt }) {
 // The tile is named for screen readers and its image is read through the
 // given message only once the tile is drawn near the window.
 export function paintCardImages(card, item, read, persisted = true) {
-  cardReaders.set(card, read);
+  const source = persisted && item.topic_id ? { kind: 'message', id: item.id } : null;
+  cardReaders.set(card, { read, source });
   const images = cardImages(item), doc = card.ownerDocument;
   let strip = card.querySelector(':scope > .card-images');
   if (!images.length) { if (strip) dropStrip(strip); return; }
@@ -185,7 +189,6 @@ export function paintCardImages(card, item, read, persisted = true) {
   const after = card.querySelector(':scope > .message-preview-cue') ?? card.querySelector(':scope > .message-preview');
   if (after ? after.nextElementSibling !== strip : strip.parentElement !== card) { if (after) after.after(strip); else card.append(strip); }
   const keys = images.map(attachment => `${item.id}:${attachment.id}`);
-  const source = persisted && item.topic_id ? { kind: 'message', id: item.id } : null;
   const pictures = messagePictures(images, source, item.topic_id);
   for (const host of [...strip.children]) if (!keys.includes(host.dataset.key)) { forget(host); host.remove(); }
   images.forEach((attachment, index) => {
@@ -219,12 +222,13 @@ export function layoutDesignedPictures(figure, holdLayout = paint => paint()) {
 
 // The folded row shares the card's admitted image reader and viewport queue.
 export function paintFoldPicture(row, item, card) {
-  const attachment = foldedPictures(item)[0], read = cardReaders.get(card);
+  const attachment = foldedPictures(item)[0], reader = cardReaders.get(card);
   const current = row.querySelector(':scope > .fold-picture');
   const key = attachment && `${item.id}:${attachment.id}`;
   if (current && current.dataset.key === key) return;
   clearFoldPicture(row);
-  if (!read || !attachment) return;
+  if (!reader?.read || !attachment) return;
+  const imageSource = reader.source?.id === item.id ? { attachment, source_ref: reader.source } : undefined;
   const host = row.ownerDocument.createElement('span');
   host.className = 'fold-picture';
   host.dataset.key = key;
@@ -232,7 +236,8 @@ export function paintFoldPicture(row, item, card) {
   const words = row.querySelector(':scope > .folded-words, :scope > .fold-words');
   if (words) words.after(host);
   else row.append(host);
-  whenNear(host, () => paintThumb(host, key, () => read(attachment), undefined, { later: true, decorative: true }));
+  whenNear(host, () => paintThumb(host, key, () => reader.read(attachment), undefined,
+    { later: true, decorative: true, imageSource }));
 }
 
 export function clearFoldPicture(row) {

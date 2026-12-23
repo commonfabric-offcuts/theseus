@@ -4,7 +4,7 @@ const screenScales = new Map([[144, 2], [192, 2], [216, 3]]);
 const PNG_PREFIX_BYTES = 64 * 1024;
 async function pngMetadata(file, bytes) {
   let start = 0;
-  let dpi, exif = false;
+  let dpi, exif = false, animated = false;
   for (let at = 33; at + 12 <= file.size;) {
     // Ancillary chunks can precede pHYs. Skip their contents, reading the
     // next header when the chunk runs past this window.
@@ -25,9 +25,10 @@ async function pngMetadata(file, bytes) {
       }
     }
     if (kind === 0x65584966) exif = true; // eXIf
+    if (kind === 0x6163544c) animated = true; // acTL, before the first IDAT
     at = next;
   }
-  return { dpi, exif };
+  return { dpi, exif, ...(animated ? { animated } : {}) };
 }
 
 export async function pngInfo(file) {
@@ -46,13 +47,28 @@ export async function pngInfo(file) {
 export async function pngPicture(file) {
   const info = await pngInfo(file);
   if (!info) return null;
-  const { width, height, dpi, exif } = info;
-  return { width, height, scale: screenScales.get(Math.round(dpi)) ?? 1, exif };
+  const { width, height, dpi, exif, animated } = info;
+  return { width, height, scale: screenScales.get(Math.round(dpi)) ?? 1, exif, ...(animated ? { animated } : {}) };
 }
 
 export const shownSize = (width, height, scale = 1) => ({
   width: Math.max(1, Math.round(width / scale)), height: Math.max(1, Math.round(height / scale)),
 });
+
+// Size the painted picture, not just its element. Cover can crop an axis,
+// while contain can leave room beside it. Round up to keep device-pixel detail.
+export function displayPictureSize(picture, box, scale = 1, fit = 'fill') {
+  if (!(box.width > 0 && box.height > 0)) return null;
+  const width = box.width * scale, height = box.height * scale;
+  const across = width / picture.width, down = height / picture.height;
+  const factor = fit === 'none' ? 1 : fit === 'contain' || fit === 'scale-down'
+    ? Math.min(across, down) : Math.max(across, down);
+  if (factor >= 1) return picture;
+  return {
+    width: Math.ceil(factor === across ? width : picture.width * factor),
+    height: Math.ceil(factor === down ? height : picture.height * factor),
+  };
+}
 
 // Keep the send order. Grow a row only while every picture can keep its
 // aspect ratio, its minimum tile width and its native pixel limit. Photos
