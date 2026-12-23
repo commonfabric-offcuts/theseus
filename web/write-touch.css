@@ -33,6 +33,21 @@
       "who who to status act act" "review review review review review review"
       "notice notice notice notice notice notice" "panel panel panel panel panel panel"
       "strip strip strip strip strip strip" "plus field field field field field"}
+  /* In the open Pencil, the save notice is an end-aligned grid item. Keep it
+     within its track and ellipsize the text until the reader presses it. */
+  #new-message-sheet[open] #inline-composer > .compose-head > .save-status:has(> [data-save=device]) {
+    max-inline-size:100%;
+    /* With Design on its own row the two action cells are free. */
+    &:has(+ .compose-actions > #inline-design:not([hidden])) {grid-column-end:-1}
+    /* A hover timestamp must not move under a tap before the notice gets focus. */
+    &:not(:focus-within) > .save-time {display:none}
+    &:focus-within {flex-direction:column;align-items:end}
+    > [data-save=device] {
+      display:block;
+      &::before {margin-inline-end:.35rem}
+      &:focus {white-space:normal;overflow-wrap:anywhere}
+    }
+  }
   /* In the feed, give the chip its space before spending any on the To line. */
   #new-message-sheet:not([open]):not(.notebook-mode) #inline-composer:not([data-agent-day-composer]) {
     grid-template-columns:var(--plus-width,1.75rem) minmax(0,max-content) minmax(0,1fr) repeat(3,max-content);
