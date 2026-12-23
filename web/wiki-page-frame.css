@@ -678,8 +678,6 @@
   }
   .wiki-fields-row .wiki-fields-value > .wiki-discussion-button { min-inline-size: 44px; min-block-size: 44px; opacity: 1; }
   .wiki-fields-row .wiki-fields-value > .wiki-discussion-button[data-quiet] { opacity: 1; }
-  .wiki-fields-row > .wiki-discussion .compose-head { flex-wrap: wrap !important; }
-  .wiki-fields-row > .wiki-discussion .compose-head > .who-chip { flex-shrink: 0; max-inline-size: 55% !important; }
 }
 .wiki-pinned-row, .wiki-field-row {
   display: grid;
@@ -2069,12 +2067,16 @@ dialog.wiki-fact-card-host[open] { animation: none; }
     /* Keep the opener in its value cell and extend the thread to the row's start. */
     margin-inline-start: calc(100% - 100cqi);
   }
-  .wiki-field-row > dd > .wiki-discussion .compose-head {
-    flex-wrap: wrap !important;
-  }
-  .wiki-field-row > dd > .wiki-discussion .compose-head > .who-chip {
-    flex-shrink: 0;
-    max-inline-size: 55% !important;
+  /* Keep the recipient and Send above the reply field, even with long names. */
+  :is(.wiki-fields-row > .wiki-discussion, .wiki-field-row > dd > .wiki-discussion) .wiki-data-reply > .compose-head {
+    display: grid;
+    grid-template-columns: minmax(2.75rem, 1fr) fit-content(3.5rem) max-content;
+
+    > :is(.who-chip, .save-status, .compose-actions) { grid-row: 1; }
+    > .who-chip { grid-column: 1; justify-self: start; max-inline-size: 100%; }
+    > .save-status { grid-column: 2; min-inline-size: 0; }
+    > .compose-actions { grid-column: 3; }
+    > :is(.review-chips, .to-note) { grid-column: 1 / -1; }
   }
 }
 
