@@ -48,7 +48,7 @@ from .piece_landing_path import PieceLandingPaths, UNCHECKED_FORECAST, forecast_
 from .ordinary_landing import (combined_group_offer, combined_offer, group_member_state, group_offer, landing_live_base,
                                offer_state, read_group_sources, tell_offer)
 from .release_options import (GROUP_FALLBACK_WINDOW_MS, MAX_GROUP_PIECES, MIN_GROUP_PIECES, current_merge_gate,
-                              read_plan, release_options, save_plan, source_snapshot)
+                              current_landing_gate, read_plan, release_options, save_plan, source_snapshot)
 from .judgment import SHA
 from .blocking import ASK_COLUMNS
 
@@ -1595,8 +1595,8 @@ class Pipeline(ExpressDelivery, DayCover, PieceFreezes, PieceLandingPaths, Audit
         _, stages, _, _, pieces, _, cache = self._pipeline_context(db, actor, workspace)
         if any(piece["kind"] == "release" for piece in pieces):
             raise Refusal("RELEASE_OPEN", "Finish the current release before choosing another")
-        if not allow_merge_gate and gate:
-            raise Refusal("RELEASE_OPEN", "Confirm the admitted group merge before choosing another release")
+        if current_landing_gate(record, landing_live_base(db, cache)) or (not allow_merge_gate and gate):
+            raise Refusal("RELEASE_OPEN", "Confirm the admitted merge before choosing another release")
         if not gate and self._current_express(db, workspace["id"], record):
             raise Refusal("EXPRESS_REQUIRED", "The marked Express item takes the next release alone")
         return workspace, stages, pieces, cache, record
@@ -1759,13 +1759,22 @@ class Pipeline(ExpressDelivery, DayCover, PieceFreezes, PieceLandingPaths, Audit
         piece_ids = args.get("piece_ids")
         if not isinstance(piece_ids, list) or not piece_ids:
             raise Refusal("INVALID_ARGUMENT", "Name the approved pieces to combine")
-        express = None if gate else self._current_express(db, workspace["id"], record)
+        landing = current_landing_gate(record, landing_live_base(db, {}))
+        if landing:
+            if (piece_ids != [landing["piece_id"]] or actor != landing["by"] or "ordinary_group" in args
+                    or self._members(db, landing["piece_id"]) != landing["items"]):
+                raise Refusal("RELEASE_OPEN", "Confirm the admitted landing before combining another release")
+            express = landing["express"]
+        else:
+            express = None if gate else self._current_express(db, workspace["id"], record)
         if express and piece_ids != [express["piece_id"]]:
             raise Refusal("EXPRESS_REQUIRED", "Combine Express item %d alone before the ordinary queue" % express["item"])
         selected, base_cache = [], {}
         for piece_id in dict.fromkeys(piece_ids):
             piece, _ = self._piece(db, actor, piece_id)
             entry = self._open_entry(db, piece["id"])
+            if landing and (entry is None or entry["seq"] != landing["wait_entry"]):
+                raise Refusal("RELEASE_PLAN_STALE", "The admitted source left its approved Wait entry")
             if piece["workspace_id"] != workspace["id"] or piece["kind"] != "piece" or entry is None:
                 raise Refusal("PIECE_CLOSED", "A release combines open item pieces of this outcome")
             if not waiting or entry["stage_id"] != waiting[0]["stage_id"]:
@@ -1865,6 +1874,9 @@ class Pipeline(ExpressDelivery, DayCover, PieceFreezes, PieceLandingPaths, Audit
                     payload["ordinary_offer"]["items"] = offer["items"]
                 if paired_merge is not None:
                     payload["ordinary_offer"]["merge_commit"] = paired_merge["merge_commit"]
+        if landing:
+            del record["landing_gate"]
+            save_plan(db, workspace["id"], record)
         if ordinary_group or payload.get("ordinary_offer"):
             record = read_plan(db, workspace["id"])
             choice = record["selected"]
@@ -2261,7 +2273,11 @@ class Pipeline(ExpressDelivery, DayCover, PieceFreezes, PieceLandingPaths, Audit
                     item["prediction_miss"] = grade
             if pipeline["ships_in_releases"]:
                 plan = read_plan(db, workspace["id"])
-                if current_merge_gate(plan, landing_live_base(db, cache)):
+                if plan["revision"]:
+                    item["release_plan_revision"] = plan["revision"]
+                if current_landing_gate(plan, landing_live_base(db, cache)):
+                    item["landing_gate"] = self._visible_release_plan(db, actor, plan)["landing_gate"]
+                elif current_merge_gate(plan, landing_live_base(db, cache)):
                     item["release_merge_pending"] = True
                 elif plan.get("express") and not self._the_release(db, workspace["id"]):
                     mark = self._current_express(db, workspace["id"], plan)

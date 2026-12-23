@@ -128,7 +128,11 @@ def proof(spec, piece, carry_read=None):
 
 def require_express_source(spec, current):
     """Check the current item again immediately before each non-group merge."""
-    mark = current.get('express_required')
+    gate = current.get('landing_gate')
+    if gate and any(gate[k] != spec[v] for k, v in (
+            ('source', 'source'), ('piece_id', 'piece'), ('base', 'base'), ('items', 'items'), ('pr', 'pr'))):
+        raise RuntimeError('Another landing already owns the merge')
+    mark = gate.get('express') if gate else current.get('express_required')
     if not mark:
         return
     piece = current.get('piece') or {}

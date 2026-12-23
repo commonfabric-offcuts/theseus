@@ -56,6 +56,11 @@ def current_merge_gate(record, live_base):
     return gate if gate and gate["base"] == live_base else None
 
 
+def current_landing_gate(record, live_base):
+    gate = record.get("landing_gate")
+    return gate if gate and gate["base"] == live_base else None
+
+
 def group_status(group, sources, live_base, now_ms, *, merge_admitted=False):
     if not group:
         return None
@@ -130,13 +135,14 @@ def release_options(work_pieces, release_piece, stage_rows, now_ms, *,
         selected = dict(selected, status=result)
     options = {"revision": record["revision"], "single": None, "group": None,
                "selected": selected, "group_status": status}
+    landing = current_landing_gate(record, live_base)
     mark = record.get("express")
     if mark:
         target = next((p for p in work_pieces if express_current and p["id"] == mark["piece_id"]), None)
         state = "current" if target else "stale"
-        if (release_piece or {}).get("express") == mark:
+        if (release_piece or landing or {}).get("express") == mark:
             state = "release_in_progress"
-        elif target and (release_piece or gate):
+        elif target and (release_piece or gate or landing):
             state = "queued"
         options["express"] = dict(mark, status=state)
         if state == "current":
@@ -153,6 +159,8 @@ def release_options(work_pieces, release_piece, stage_rows, now_ms, *,
             return dict(options, selected=dict(selected, status="shipped"))
         in_progress = (record.get("transfer") or {}).get("piece_id") == release_piece["id"]
         return dict(options, selected=dict(selected, status="release_in_progress" if in_progress else "landing_slot_taken"))
+    if landing:
+        return dict(options, landing_gate=landing, selected=None, group_status=None)
     if gate:
         return dict(options, merge_gate=gate)
 

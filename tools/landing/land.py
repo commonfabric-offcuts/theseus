@@ -36,6 +36,7 @@ if GROUP_ORDINARY:
 PAIRED_ORDINARY = KIND == 'ordinary' and len(ITEMS) == 2 and not GROUP_ORDINARY
 pair_offer_message = None
 group_offer = None
+reservation = None
 
 def now(): return datetime.datetime.now().astimezone().isoformat()
 def save(name, data): (OUT/name).write_text(json.dumps(data, indent=2)+'\n')
@@ -74,9 +75,13 @@ def require_free_group_gate(observed):
         raise RuntimeError('Confirm the admitted group merge before another landing can merge')
     decisions.require_express_source(SPEC, observed)
 
-def clear_failed_group_merge():
-    clear_unmerged_gate(OUT, SPEC, Recorder(SETTINGS), read_pr(), BRANCH, remote_base,
-                        identity=f'{attempt_dir}:failed-merge')
+def clear_failed_merge():
+    if GROUP_ORDINARY:
+        clear_unmerged_gate(OUT, SPEC, Recorder(SETTINGS), read_pr(), BRANCH, remote_base,
+                            identity=f'{attempt_dir}:failed-merge')
+    elif reservation:
+        from landing_path_reading import Recorder as LandingRecorder, clear_unmerged_landing
+        clear_unmerged_landing(LandingRecorder(SETTINGS), SPEC, reservation, read_pr(), BRANCH, remote_base)
 
 def require_deploy_resources(receipt):
     # Measure the installed guard's database and backup volumes without retiring work during preflight.
@@ -93,7 +98,7 @@ def require_deploy_resources(receipt):
         save(receipt, reading)
 
 def before_merge(attempt):
-    global pair_offer_message, group_offer
+    global pair_offer_message, group_offer, reservation
     require_deploy_resources('DEPLOY-RESOURCES-PREMERGE.json')
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
     observed = item(receipt)
@@ -122,7 +127,11 @@ def before_merge(attempt):
     authority = decisions.merge_authority(SPEC, observed, REUSE_COMBINE, carry_read)
     if PAIRED_ORDINARY:
         pair_offer_message = observed['piece']['landing_offer']['message_id']
-        return authority, pair_offer_message
+        authority = authority, pair_offer_message
+    if not REUSE_COMBINE:
+        from landing_path_reading import Recorder as LandingRecorder, reserve_landing
+        reservation = reserve_landing(LandingRecorder(SETTINGS), SPEC, observed, admission,
+                                      identity=f'{pre}:merge:{attempt}:{time.time_ns()}')
     return authority
 
 def stage(name, argv):
@@ -390,11 +399,14 @@ try:
                  '--subject', TITLE, '--body-file', str(OUT/'MERGE-BODY.txt')],
                 read_pr, number=PR, branch=BRANCH, base=BASE, head=SOURCE, tree=TREE, read_merge=read_merge,
                 before_merge=before_merge,
-                on_retry_refusal=clear_failed_group_merge if GROUP_ORDINARY else None,
+                on_retry_refusal=clear_failed_merge if GROUP_ORDINARY else None,
             )
         except github_commands.CommandFailed:
-            if GROUP_ORDINARY:
-                clear_failed_group_merge()
+            clear_failed_merge()
+            raise
+        except RuntimeError:
+            if reservation:
+                clear_failed_merge()
             raise
         if GROUP_ORDINARY:
             _atomic_write(merge_record, _json_bytes(pr))

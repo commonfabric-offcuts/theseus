@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import subprocess
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 from tools import deploy
@@ -160,6 +161,93 @@ class CoreExpress(Mark, Freeze987):
         self.committed(self.mark(rev=2))
         self.assertEqual(self.options()["express"]["head_commit"], "d" * 40)
 
+    def landing(self, piece, items):
+        self.store.record_release({"release": 251, "commit": "a" * 40, "items": [], "source": "backfill",
+                                   "deployed_at": "2026-12-22T09:00:00-08:00"})
+        return dict(piece=piece, items=items, source="b" * 40, approved_head="b" * 40, base="a" * 40, pr=5)
+
+    def group(self, kind, args, revision, **kwargs):
+        return self.committed(self.command(kind, args, TARGET, {"release_plan_revision": revision}))
+
+    def reserve(self, spec, admission):
+        item = self.item(spec["items"][0])
+        decisions.require_express_source(spec, item)
+        return landing_path_reading.reserve_landing(self, spec, item, admission, identity="test")
+
+    def test_merge_before_combine_defers_later_express_even_on_retry(self):
+        first = self.ready(2, judged=False)
+        urgent = self.ready(1)
+        spec = self.landing(first, [2])
+        reservation = self.reserve(spec, {})
+        self.committed(self.mark())
+        self.assertEqual(self.options()["express"]["status"], "queued")
+        self.assertEqual(self.reserve(spec, {}), reservation)
+        self.rejected(self.combine([urgent]), "RELEASE_OPEN")
+        with self.assertRaisesRegex(RuntimeError, "Another landing"):
+            self.reserve(dict(spec, pr=23), {})
+        self.committed(self.command("pipeline.stage_note", {"note": "Approved for landing"}, {"piece_id": first},
+                                    {"piece_revision": self.version(first)}))
+        self.committed(self.combine([first]))
+        self.assertNotIn("express", self.board()["release_piece"])
+        self.assertNotIn("landing_gate", self.item(2))
+        self.ship(252, [2])
+        self.assertEqual(self.options()["express"]["status"], "current")
+
+    def test_merge_freezes_express_decision_and_rejects_stale_preflight(self):
+        self.ready(2, judged=False)
+        piece = self.ready(1)
+        spec = self.landing(piece, [1])
+        citation = self.post("Express #1", actor="owner")
+        mark = self.committed(self.mark(actor="agent-a", authority_message_id=citation))["release_plan"]["express"]
+        with self.assertRaisesRegex(landing_path_reading.Refused, "changed after judged"):
+            self.reserve(spec, {"judged": True})
+        admission = {"judged": True, "express": mark}
+        reservation = self.reserve(spec, admission)
+        self.committed(self.command("message.edit", {"body": "Cancel #1"}, {"message_id": citation},
+                                    {"message_revision": 1}))
+        self.committed(self.clear())
+        self.assertEqual(self.options()["landing_gate"]["express"], mark)
+        self.assertEqual(self.reserve(spec, admission), reservation)
+        self.committed(self.combine([piece]))
+        self.assertEqual(self.board()["release_piece"]["express"], mark)
+
+    def test_reserved_private_citation_is_hidden_in_views_and_clear_receipt(self):
+        piece = self.ready(1)
+        spec = self.landing(piece, [1])
+        private = self.post("Express #1", actor="owner", whisper=True, addressees=["agent-a"])
+        mark = self.committed(self.mark(actor="agent-a", authority_message_id=private))["release_plan"]["express"]
+        self.reserve(spec, {"judged": True, "express": mark})
+        self.assertNotIn(private, str(self.item(1, actor="agent-b")))
+        public = self.post("Clear Express #1", actor="owner", addressees=["agent-b"], intent="tell")
+        answer = self.committed(self.clear(actor="agent-b", authority_message_id=public))
+        self.assertNotIn(private, str(answer))
+        self.assertIsNone(answer["release_plan"]["landing_gate"]["express"]["authority_revision"])
+        self.committed(self.combine([piece]))
+        self.assertNotIn(private, str(self.store.view("agent-b", "pipeline", TARGET)))
+        self.ship(252, [1])
+        self.assertNotIn(private, str(self.store.view("agent-b", "releases", {})))
+
+    def test_unmerged_pair_can_only_release_its_own_slot_on_unchanged_base(self):
+        pair = self.piece([2, 3], "pair")
+        self.committed(self.freeze(pair, ["web/pair.mjs"]))
+        self.wait(pair)
+        self.ready(1)
+        spec = self.landing(pair, [2, 3])
+        reservation = self.reserve(spec, {})
+        self.committed(self.mark())
+        self.assertEqual(self.options()["express"]["status"], "queued")
+        pr = dict(number=5, baseRefName="release", headRefOid=spec["source"], baseRefOid=spec["base"], state="OPEN")
+        clear = landing_path_reading.clear_unmerged_landing
+        with self.assertRaisesRegex(landing_path_reading.Refused, "predecessor"):
+            clear(self, spec, reservation, pr, "release", lambda: "c" * 40)
+        clear(self, spec, reservation, dict(pr, state="MERGED"), "release", lambda: spec["base"])
+        self.assertIn("landing_gate", self.item(1))
+        self.rejected(self.command("pipeline.release_landing_gate", {"action": "clear", "operation_id": "other"},
+                                   TARGET, {"release_plan_revision": 0}), "RELEASE_PLAN_STALE")
+        clear(self, spec, reservation, pr, "release", lambda: spec["base"])
+        self.assertEqual(self.options()["express"]["status"], "current")
+        self.rejected(self.combine([pair]), "EXPRESS_REQUIRED")
+
     def test_open_release_keeps_slot_and_approval_order(self):
         old = self.ready(2, judged=False)
         self.ready(3, judged=False)
@@ -230,7 +318,9 @@ class GuardExpress(Admission987):
         merge = self.proposed_merge(self.base, self.head, 987)
         self.config.repository, self.config.release_branch = REPOSITORY, BRANCH
         release = dict(self.source, id="release", kind="release", stage={"stage_id": "combine"},
-                       release_number=1, train_sources=[self.source], express=self.mark)
+                       release_number=1, train_sources=[self.source], express=self.mark,
+                       freeze=dict(self.source["freeze"], source_piece_id=self.source["id"],
+                                   source_piece_version=self.source["version"]))
         page = self.page([self.blocker], [42], release_piece=release)
         page["facts"]["next_release"] = {"release": 1, "piece_id": "release", "stage": release["stage"], "items": [987]}
         for candidate in (None, self.head, merge):
@@ -248,7 +338,9 @@ class GuardExpress(Admission987):
         self.pages({0: page})
         self.git("checkout", "--detach", self.head)
         (self.repo / "extra").write_text("unapproved")
-        extra = self.commit("extra change\n\nPipeline: 987")
+        self.git("add", "extra")
+        self.git("commit", "-qm", "extra change\n\nPipeline: 987")
+        extra = self.git("rev-parse", "HEAD")
         self.git("checkout", "--detach", self.base)
         with self.assertRaisesRegex(deploy.Refused, "exact approved head"):
             deploy.admit(self.config, extra)
@@ -271,7 +363,9 @@ class GuardExpress(Admission987):
         self.publish()
         (self.repo / "tools").mkdir(exist_ok=True)
         (self.repo / "tools/deploy.py").write_text("different")
-        other = self.commit("unapproved\n\nPipeline: 987")
+        self.git("add", "tools/deploy.py")
+        self.git("commit", "-qm", "unapproved\n\nPipeline: 987")
+        other = self.git("rev-parse", "HEAD")
         self.git("checkout", "--detach", self.base)
         with self.assertRaisesRegex(deploy.Refused, "fast-forward"):
             deploy.admit(self.config, other)
@@ -306,7 +400,8 @@ class GroupExpress(Mark, LandingPathCase):
         remaining = self.item(1)["piece"]
         self.assertTrue(remaining["approval"])
         self.assertNotIn("landing_offer", remaining)
-        self.assertNotIn("node_comparison", remaining["landing_path"] or {})
+        self.assertTrue(remaining["landing_path"]["needs_checking_again"])
+        self.assertNotEqual(remaining["landing_path"]["node_comparison"]["base_commit"], "c" * 40)
 
     def test_mark_and_clear_preserve_admitted_merge_through_transfer(self):
         group, gate = self.selected_group()
@@ -374,16 +469,29 @@ class ExpressEntry(Mark, Binder987):
         self.committed(self.clear())
         renewed = self.post("Restore Express for #1", actor="owner")
         self.verb("express-set", "w1", "1", "--expected", "2", "--reason", "urgent", "--authority", renewed)
-        self.build_topic("combined")
-        self.committed(self.command("pipeline.combine", {"piece_ids": [piece], "topic_id": "combined",
-                                                         "commit_sha": head}, TARGET))
+        self.store.record_release({"release": 1, "commit": self.base, "items": [], "source": "backfill",
+                                   "deployed_at": "2026-12-22T09:00:00-08:00"})
+        # The isolated Store fixture calls its database instance.sqlite3.
+        # Use its CLI directly, exercising the real broker envelope and receipt.
+        cli = [config.python, "-I", "-B", str(self.repo / "bin/aim-next"), "--profile", str(self.profile)]
+        with patch.object(landing_path_reading.config, "cli", return_value=cli):
+            recorder = landing_path_reading.Recorder(dict(work=self.temp.name, coordinator=self.temp.name,
+                                                          workspace="w1", seat="agent-a"))
+        spec = dict(piece=piece, items=[1], base=self.base, source=head, approved_head=head, pr=3)
+        admission = deploy.admit(config, head)
+        observed = recorder.view("pipeline_item", dict(TARGET, number=1))["item"]
+        landing_path_reading.reserve_landing(recorder, spec, observed, admission, identity="merge")
         self.committed(self.command("message.edit", {"body": "Cancel request"}, {"message_id": renewed},
                                     {"message_revision": 1}))
+        self.assertEqual(deploy.admit(config, head)["express"]["authority_revision"], 1)
+        self.build_topic("combined")
+        self.committed(self.command("pipeline.combine", {"piece_ids": [piece], "topic_id": "combined"},
+                                    TARGET, actor="agent-a"))
         self.assertEqual(deploy.admit(config, head)["express"]["authority_revision"], 1)
         clear = self.post("Clear Express for #1", actor="owner")
         self.verb("express-clear", "w1", "--expected", "3", "--authority", clear)
         self.assertEqual(deploy.admit(config, head)["express"]["head_commit"], head)
-        self.ship(1, [1])
+        self.ship(2, [1])
         self.assertIn("Express 1 by agent-a", self.verb("releases", "--limit", "1"))
 
 

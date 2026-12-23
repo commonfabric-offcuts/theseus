@@ -123,6 +123,34 @@ def _read_binding(cli):
     raise Refused(refusal)
 
 
+def reserve_landing(recorder, spec, observed, admission, *, identity):
+    """Pin the preflight decision at the last read before a non-group merge."""
+    gate = observed.get("landing_gate")
+    revision = gate["plan_revision"] if gate else observed.get("release_plan_revision", 0)
+    mark = gate.get("express") if gate else observed.get("express_required")
+    operation = (mark or {}).get("operation_id")
+    if admission.get("judged") and operation != (admission.get("express") or {}).get("operation_id"):
+        raise Refused("The Express decision changed after judged preflight")
+    args = {key: spec[key] for key in ("base", "source", "pr", "items")}
+    args.update(action="admit", piece_id=spec["piece"], piece_revision=observed["piece"]["version"],
+                express_operation=operation)
+    result = recorder.group("pipeline.release_landing_gate", args, revision, identity=identity)
+    return {"operation_id": result["operation_id"], "plan_revision": revision}
+
+
+def clear_unmerged_landing(recorder, spec, reservation, pr, branch, read_remote):
+    """Only fresh proof of an unmoved release branch can release this reservation."""
+    if pr.get("state") == "MERGED":
+        return
+    if (pr.get("number") != spec["pr"] or pr.get("baseRefName") != branch
+            or pr.get("headRefOid") != spec["source"] or pr.get("state") not in {"OPEN", "CLOSED"}
+            or (pr.get("mergeCommit") or {}).get("oid") or pr.get("baseRefOid") != spec["base"]
+            or read_remote() != spec["base"]):
+        raise Refused("Verify the unmerged PR and unchanged predecessor before releasing this landing")
+    recorder.group("pipeline.release_landing_gate", {"action": "clear", "operation_id": reservation["operation_id"]},
+                   reservation["plan_revision"], identity=reservation["operation_id"])
+
+
 class Recorder:
     def __init__(self, settings):
         self.settings = settings
@@ -404,7 +432,7 @@ class Recorder:
                 raise DayCoverConflict(_refusal(answer))
             raise Refused(_refusal(answer))
         if kind in {"pipeline.landing_path_offer", "pipeline.release_group_record", "pipeline.release_group_offer",
-                    "pipeline.release_group_merge_gate", "pipeline.day_cover_refresh"}:
+                    "pipeline.release_group_merge_gate", "pipeline.release_landing_gate", "pipeline.day_cover_refresh"}:
             return answer["result"]
         return answer["result"]["landing_path"]
 

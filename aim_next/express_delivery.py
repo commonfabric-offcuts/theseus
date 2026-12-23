@@ -5,7 +5,9 @@ from __future__ import annotations
 from .contract import Refusal, _json
 from .delivery import _now_ms
 from .message_edit import current_words
-from .release_options import read_plan, save_plan
+from .judgment import SHA
+from .ordinary_landing import landing_live_base
+from .release_options import current_landing_gate, current_merge_gate, read_plan, save_plan
 from .removal import value as removal_value
 
 
@@ -73,9 +75,12 @@ class ExpressDelivery:
         return mark
 
     def _visible_release_plan(self, db, actor, record):
-        if not record.get("express"):
-            return record
-        return dict(record, express=self._visible_express(db, actor, record["express"]))
+        if record.get("express"):
+            record = dict(record, express=self._visible_express(db, actor, record["express"]))
+        gate = record.get("landing_gate")
+        if gate and gate.get("express"):
+            record = dict(record, landing_gate=dict(gate, express=self._visible_express(db, actor, gate["express"])))
+        return record
 
     def _command_pipeline_express_set(self, db, actor, envelope):
         return self._change_express(db, actor, envelope, setting=True)
@@ -130,7 +135,56 @@ class ExpressDelivery:
                      "because_message_id": authority}, now)
         self._touch_item(db, wid, item)
         version = self._bump(db, wid, item)
-        return {"release_plan": record, "pipeline_revision": version}, []
+        return {"release_plan": self._visible_release_plan(db, actor, record), "pipeline_revision": version}, []
+
+    def _command_pipeline_release_landing_gate(self, db, actor, envelope):
+        """Reserve a single piece before GitHub can move the branch, including pairs."""
+        target, args = envelope["target"], envelope["args"]
+        if set(target) != {"workspace_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name one release outcome")
+        wid = target["workspace_id"]
+        self._steerer(db, actor, wid)
+        if not self._pipeline_on(db, wid)["ships_in_releases"]:
+            raise Refusal("NOT_A_RELEASE_PIPELINE", "This pipeline does not ship in releases")
+        record = read_plan(db, wid)
+        base = landing_live_base(db, {})
+        gate = current_landing_gate(record, base)
+        revision = gate["plan_revision"] if gate else record["revision"]
+        self._check_revision(envelope, "release_plan_revision", revision)
+        if self._the_release(db, wid) or current_merge_gate(record, base):
+            raise Refusal("RELEASE_OPEN", "Another release or group already owns this merge")
+        if args.get("action") == "clear" and set(args) == {"action", "operation_id"}:
+            if not gate or gate["by"] != actor or gate["operation_id"] != args["operation_id"]:
+                raise Refusal("RELEASE_PLAN_STALE", "Only the worker that reserved this merge can release it")
+            del record["landing_gate"]
+        else:
+            keys = {"piece_id", "piece_revision", "items", "base", "source", "pr", "express_operation"}
+            if (set(args) != keys | {"action"} or args["action"] != "admit"
+                    or any(not isinstance(args[k], str) or not SHA.fullmatch(args[k]) for k in ("source", "base"))
+                    or type(args["pr"]) is not int or args["pr"] <= 0 or type(args["piece_revision"]) is not int
+                    or not isinstance(args["items"], list) or not args["items"]
+                    or any(type(n) is not int for n in args["items"])):
+                raise Refusal("INVALID_ARGUMENT", "Name the merge source, PR and current piece")
+            piece, _ = self._piece(db, actor, args["piece_id"])
+            entry = self._open_entry(db, piece["id"])
+            stages = [s for s in self._stages(db, wid) if s["scope"] == "piece"]
+            if (args["base"] != base or piece["workspace_id"] != wid or piece["kind"] != "piece"
+                    or not entry or not stages or entry["stage_id"] != stages[-1]["stage_id"]
+                    or args["piece_revision"] != piece["version"] or self._members(db, piece["id"]) != args["items"]):
+                raise Refusal("RELEASE_PLAN_STALE", "The landing predecessor or waiting piece changed")
+            if gate:
+                if gate["by"] != actor or any(gate[k] != args[k] for k in keys):
+                    raise Refusal("RELEASE_OPEN", "Another landing is already merging")
+                return {"operation_id": gate["operation_id"], "changed": False}, []
+            mark = self._current_express(db, wid, record)
+            if (args["express_operation"] != (mark or {}).get("operation_id")
+                    or mark and (args["piece_id"] != mark["piece_id"] or args["source"] != mark["head_commit"])):
+                raise Refusal("EXPRESS_REQUIRED", "The Express decision changed before merge admission")
+            record["landing_gate"] = dict(args, by=actor, plan_revision=revision, express=mark,
+                                          wait_entry=entry["seq"], operation_id=envelope["operation_id"])
+        save_plan(db, wid, record)
+        self._bump(db, wid, "release_plan")
+        return {"operation_id": (record.get("landing_gate") or {}).get("operation_id"), "changed": True}, []
 
     def _ship_express(self, db, workspace_id, release):
         record = read_plan(db, workspace_id)

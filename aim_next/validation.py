@@ -183,6 +183,7 @@ COMMANDS = {
     "pipeline.express_clear": "_command_pipeline_express_clear",
     "pipeline.release_group_offer": "_command_pipeline_release_group_offer",
     "pipeline.release_group_merge_gate": "_command_pipeline_release_group_merge_gate",
+    "pipeline.release_landing_gate": "_command_pipeline_release_landing_gate",
     "pipeline.release_group_record": "_command_pipeline_release_group_record",
     "pipeline.release_plan_choose": "_command_pipeline_release_plan_choose",
     "pipeline.combine": "_command_pipeline_combine",
@@ -268,6 +269,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "pipeline.express_clear": {"release_plan_revision"},
             "pipeline.release_group_offer": {"release_plan_revision"},
             "pipeline.release_group_merge_gate": {"release_plan_revision"},
+            "pipeline.release_landing_gate": {"release_plan_revision"},
             "pipeline.release_group_record": {"release_plan_revision"},
             "pipeline.release_plan_choose": {"release_plan_revision"},
             "pipeline.combine": set(),
@@ -405,6 +407,7 @@ REQUIRED_EXPECTED["pipeline.express_set"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.express_clear"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_group_offer"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_group_merge_gate"] = "release_plan_revision"
+REQUIRED_EXPECTED["pipeline.release_landing_gate"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_group_record"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_plan_choose"] = "release_plan_revision"
 REQUIRED_EXPECTED["action.schedule"] = REQUIRED_EXPECTED["action.run"] = "cover_revision"

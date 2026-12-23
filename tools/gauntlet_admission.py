@@ -120,10 +120,17 @@ def _approval_snapshot(config, run):
         # next mark changes. Never use the queued mark for this release.
         options = facts.get('release_options') or {}
         require(isinstance(options, dict), 'Malformed release options')
-        mark = release.get('express') if open_release else options.get('express')
+        landing = options.get('landing_gate')
+        require(landing is None or isinstance(landing, dict), 'Malformed landing gate')
+        if open_release:
+            mark = release.get('express')
+        elif landing:
+            mark = landing.get('express')
+        else:
+            mark = options.get('express')
+            if isinstance(mark, dict) and (options.get('merge_gate') or mark.get('status') != 'current'):
+                mark = None
         require(mark is None or isinstance(mark, dict), 'Malformed Express decision')
-        if mark and not open_release and (options.get('merge_gate') or mark.get('status') != 'current'):
-            mark = None
         require(express is unseen or express == mark, 'The Express decision changed while paging')
         express = mark
         next_cursor = page['next_cursor']
