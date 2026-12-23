@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import uuid
 from .reply_intent import DEFAULT_REPLY
-from . import delegation
+from . import agent_prose, delegation
 from .operation_records import operation_fingerprint, record_operation
 from .authority import AuthorityError
 
@@ -214,6 +214,8 @@ class Drafts:
         for name in ("reply_to", "exchange_id", "caret", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr"):
             if name in args:
                 result[name] = args[name]
+        if "long_reason" in args:
+            result["long_reason"] = agent_prose.reason(args["long_reason"])
         exclusions = args.get("mention_exclusions")
         if exclusions is not None:
             if isinstance(exclusions, list) and len(exclusions) <= LIMITS["workspace_members"] + LIMITS["topic_participants"]:
@@ -382,8 +384,11 @@ class Drafts:
             delegation.check_writing(self, db, actor, self._topic(db, writer, row["topic_id"]), snapshot)
         # The already selected snapshot is the act. A legacy caller can echo
         # the saved version but cannot override it with top-level fields.
-        for name in ("body", "attachments", "quotes", "addressees", "mention_exclusions", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "divergence_reason", "wiki_subject"):
-            if name in args and args[name] != snapshot.get(name):
+        for name in ("body", "attachments", "quotes", "addressees", "mention_exclusions", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "long_reason", "divergence_reason", "wiki_subject"):
+            if name not in args:
+                continue
+            value = agent_prose.reason(args[name]) if name == "long_reason" else args[name]
+            if value != snapshot.get(name):
                 raise Refusal("REVISION_CONFLICT", "Save this exact writing before preparing it")
         kept = None
         if "agent_page_addressee" in args:

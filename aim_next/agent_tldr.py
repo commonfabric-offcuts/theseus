@@ -2,19 +2,26 @@ from __future__ import annotations
 
 """The send-time advisory for an agent's own long message."""
 
-import json
 import re
 
 from .addressing import leading_mention_end
+from .agent_prose import read_count, record_count
 
 BODY_LIMIT = 500
 LEAD_LIMIT = 160
 MISSING = "TLDR_MISSING"
 AMBIGUOUS = "TLDR_AMBIGUOUS"
-GUIDANCE = ("When your own message exceeds 500 characters, lead with one bold sentence of at most 160 "
-            "characters ending in sentence punctuation. Leading @mentions can come first. "
-            "Core's quote is outside the count. The send warns if the lead is missing. "
-            "Use --no-tldr REASON for an exception.")
+GUIDANCE = (
+    "Default to Brief for people (600 authored characters, about 100 words). "
+    "After any @mentions, open with one bold sentence stating your judgment and why it matters (maximum 25 words). "
+    "Exclude Core's quote, leading @mentions, Markdown link URLs and attachments. "
+    "Link to the dossier cover or a note for details. "
+    "Detailed is opt-in (1,500 characters). Use the strictest recipient preference. "
+    "--long REASON allows unavoidable inline detail once. Health tracks its use.\n"
+    "For Detailed and agent-only messages over 500 characters, lead with one bold sentence "
+    "of at most 160 characters ending in punctuation. Missing leads trigger warnings. "
+    "Use --no-tldr REASON to omit the lead."
+)
 HEALTH_KEY = "agent_tldr.missing"
 SENTENCE_END = re.compile(r"""[.!?…。？！]["'’”)\]]*$""")
 SENTENCE_BREAK = re.compile(r"""(?:[.!?…]+["'’”)\]]*\s+(?=\S)|[。？！](?=\s*\S))""")
@@ -96,10 +103,7 @@ def publication(db, actor, operation, body, reason, sent_ms):
         return {}
     if warning == MISSING:
         # Health reads one aggregate row, independent of the operation history.
-        db.execute("INSERT INTO metadata(key,value) VALUES (?,json_object('count',1,'last_ms',?)) "
-                   "ON CONFLICT(key) DO UPDATE SET value=json_object("
-                   "'count',json_extract(value,'$.count')+1,'last_ms',max(json_extract(value,'$.last_ms'),?))",
-                   (HEALTH_KEY, sent_ms, sent_ms))
+        record_count(db, HEALTH_KEY, sent_ms)
     return {"warnings": [{"code": warning, "actor_id": actor, "operation_id": operation, "length": len(body)}]}
 
 
@@ -109,5 +113,4 @@ def receipt_fields(publication):
 
 
 def health(db):
-    row = db.execute("SELECT value FROM metadata WHERE key=?", (HEALTH_KEY,)).fetchone()
-    return json.loads(row[0]) if row else {"count": 0, "last_ms": None}
+    return read_count(db, HEALTH_KEY)

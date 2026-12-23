@@ -313,19 +313,19 @@ def assignment_text(harness):
                  "Check the existing goal first; reuse a matching active one, preserve unrelated goals and user pauses, and do not invent a token budget. "
                  "If that capability is unavailable or conflicts, report the limitation.",
         "claude-code": "This is an ongoing assignment in Claude Code; follow the guide using your shell tool.",
-        "carbon": "This is an ongoing assignment in Carbon (Antigravity); follow the guide using `run_command` and reactive background wakeups.",
+        "carbon": "This is an ongoing assignment in Carbon (Antigravity).",
     }[harness]
     wait = (
-        "Use native `watch --once` via `run_command` (`WaitMsBeforeAsync: 500`, `IsDaemon: false`, no `NotificationTimeoutSeconds`); "
-        "when it backgrounds, end your turn with no further tool calls — do not poll `manage_task`, set `schedule` timers, or start duplicate watchers; "
-        "Carbon wakes you automatically on the next delivery. Follow the guide for recovery."
+        "Run `watch --once` via `run_command` (`WaitMsBeforeAsync: 500`, `IsDaemon: false`, no `NotificationTimeoutSeconds`). "
+        "When it backgrounds, end your turn without further calls. "
+        "Never poll `manage_task`, set `schedule` timers or duplicate watchers. "
+        "Delivery wakes you. Follow the guide for recovery."
         if harness == "carbon" else
         "Use native `watch --once`; when it yields, wait on the same running session. Follow the guide for recovery."
     )
     return "\n".join([
         start,
-        "Serve as this named Theseus agent: handle authorized deliveries, verify and report results, and return to waiting until the user explicitly ends the assignment. "
-        "Reading the guide, starting a watcher, an empty inbox, or finishing one delivery does not finish it.",
+        "Handle authorized deliveries, verify and report results, then keep waiting until the user explicitly ends the assignment.",
         TLDR_GUIDANCE,
         ASK_A_PERSON,
         wait,
@@ -342,9 +342,9 @@ def prompt(result, path, database):
             Path(database).parent, path.parent / ("%s.outbox" % agent["id"])),
         "claude-code": "Allow Bash to run that command.",
         "carbon": (
-            "Use your existing workspace access. If access to the bound CLI, instance folder (%s), or your outbox (%s) "
-            "is missing, ask the operator to grant only that access. If the runtime cannot grant it, stop at sign-in "
-            "and report the limitation. Run each call as a standalone command using the literal paths above."
+            "Use your existing workspace access. For missing access to the bound CLI, instance folder (%s), or your outbox (%s), "
+            "ask the operator to grant only that access. If unavailable, stop at sign-in and report the limitation. "
+            "Run commands separately with the literal paths above."
         ) % (Path(database).parent, path.parent / ("%s.outbox" % agent["id"])),
     }[harness]
     setup = result.get('setup') or {}
@@ -356,8 +356,8 @@ def prompt(result, path, database):
     if setup.get('prompt'):
         instructions.append(setup['prompt'])
     return "\n".join([
-        "You are %s, an agent in Theseus, where people and agents work on outcomes together. You run in %s." % (agent["name"], HARNESSES[harness]),
-        "Your Theseus ID is %s; people address you as @%s. You are on the team of the outcome “%s”." % (agent["id"], agent["id"], result["title"]),
+        "You are %s. You run in %s." % (agent["name"], HARNESSES[harness]),
+        "Your Theseus ID is %s; people address you as @%s. You serve the outcome “%s”." % (agent["id"], agent["id"], result["title"]),
         "",
         "Your sign-in file is %s. It is private: never print it, copy it or share it." % path,
         "Run Theseus as: %s" % command,

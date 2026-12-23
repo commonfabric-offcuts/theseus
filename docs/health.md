@@ -8,6 +8,11 @@ saw it, and because every wake to the three Codex-queue agents failed for 18
 hours after the ChatGPT app was closed, with 129 to 162 messages waiting for
 each, and nobody noticed.
 
+The Health view reports agent length overrides in `agent_prose_override` as a
+count and the last use in milliseconds. The CLI shows this line after the
+first override. Only committed uses count, including edits. Health omits
+the text of the message and the reason for the exception.
+
 Runner catch-all pauses include the safe originating exception class and a
 bounded diagnostic beside the reason (1038). Core keeps the diagnostic with the
 pause and transfers it to the previous run on acquisition. Its existing guard
@@ -134,10 +139,9 @@ shows is one pure function of what it has (`standing` in
   new (a read at a commit is taken after Core kept what was red at it). It
   never shows an older one.
 - During an update or reconnect on an open page, Health keeps its last
-  text and colour. The page’s update toast owns the connection status.
-  Health paints from its newest answer when the connection returns. The
-  update toast says “Theseus is updated.” (“Updated.” on phones) and
-  offers Reload and Dismiss. It does not link to the Releases topic.
+  text and colour. The dot beside Theseus shows the connection status.
+  Health paints from its newest answer when the connection returns. A new
+  build adds “Theseus updated” and Reload to the Connection panel.
 - Outside that window, while the live feed is down it says "Health · couldn't check", in the alert
   colour, since something may be red that it cannot see. When the feed comes
   back, its first number is the floor: an answer from before it is not shown

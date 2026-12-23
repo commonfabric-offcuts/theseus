@@ -347,6 +347,36 @@ async function scene(width, look) {
       await toggle(false);
       assert.deepEqual(log.writes.map(w => w.id), [topicAsk, outcomeAsk]);
       assert.ok(log.writes.every(w => w.status === 'committed' && w.reply));
+
+      await commit({ method: 'targets', kind: 'outcome.kind_set', args: { kind: 'reach' } });
+      await commit({ method: 'targets', kind: 'outcome.reach',
+        args: { words: 'The new trail map is ready.', unmet_confirmed: true } });
+      const light = await api.view('outcome_light', { workspace_id: 'w1' });
+      assert.equal(light.lead.kind, 'reached');
+      await visit(conversation.topic_id);
+      const compact = card.locator('.wh-depth[aria-expanded="false"]');
+      await compact.waitFor();
+      await card.locator('.wh-heartbeat, .wh-update').first().waitFor({ state: 'detached' });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const header = card.locator('.wh-top');
+      for (const attempt of [1, 2]) {
+        await compact.waitFor();
+        await press(depth);
+        const lighter = header.locator('.wh-depth[aria-expanded="true"]');
+        await lighter.waitFor();
+        assert.deepEqual(await header.locator(':scope > *').evaluateAll(nodes => nodes.map(node => node.className)),
+          ['wh-depth']);
+        const controls = await lighter.evaluate(button => {
+          const bounds = button.getBoundingClientRect();
+          return { rightGap: button.parentElement.getBoundingClientRect().right - bounds.right, height: bounds.height };
+        });
+        log.states.push({ name: 'outcome-reached-rich', attempt, ...controls });
+        assert.ok(Math.abs(controls.rightGap) <= 1, 'Reached Conversation Depth must touch the right header edge');
+        if (phone) assert.ok(controls.height >= 44);
+        if (attempt === 1) await shot('outcome-reached-rich');
+        await press(lighter);
+      }
+      await compact.waitFor();
     }
     assert.deepEqual(log.failures, []);
     console.log('PASS', key, before ? 'control' : 'candidate');

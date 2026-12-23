@@ -1474,8 +1474,12 @@ export class OutlineRail {
     const host = node.parentElement, parent = host?.closest('.ol-folder')?.dataset.folderId;
     const rail = parent ? outcome.folders.rows.get(parent)?.rail : outcome.rail;
     if (!rail?.pages.order?.level || !rail.lists.some(list => list.host === host)) return null;
+    const rows = this.orderRows(outcome, host);
+    const key = [...rows].find(([, row]) => row === el)?.[0];
+    return { scope: rail.scope, host, rows, key };
+  }
+  orderRows(outcome, host) {
     const rows = new Map();
-    let key;
     for (const child of host.children) {
       const folder = outcome.folders.rows.get(child.dataset.folderId);
       let id;
@@ -1486,9 +1490,8 @@ export class OutlineRail {
         id = rowKey('topic', item.id);
       }
       rows.set(id, folder?.button ?? child);
-      if (child === node) key = id;
     }
-    return { scope: rail.scope, host, rows, key };
+    return rows;
   }
   creationAnchors(outcome, source) {
     const group = source && this.orderGroup(outcome, source);
@@ -1578,7 +1581,7 @@ export class OutlineRail {
       this.tree.say('Wait for the current order to save.');
       return;
     }
-    this.save(scope, next, shown);
+    if (this.save(scope, next, shown) === false) return;
     const order = next.filter(each => visible.has(each));
     this.tree.say(movedWords(title, order.indexOf(id) + 1, order.length));
   }
@@ -1665,6 +1668,10 @@ export class OutlineRail {
   // ⌘Z: the last move put back.
   undo() {
     const action = book.lastUndo;
+    if (action && this.folderSelection?.pending?.orderScope === action.scope) {
+      this.tree.say('Wait for the folder placement to finish.');
+      return;
+    }
     if (action?.apply) { action.apply(); return; }
     if (this.folderSelection?.pending?.complete) {
       this.tree.say('Wait for the current order to save.');
@@ -1706,6 +1713,10 @@ export class OutlineRail {
   save(scope, shown, before, options) {
     const sender = this.sender;
     if (!sender) return;
+    if (this.folderSelection?.pending?.orderScope === scope) {
+      this.tree.say('Wait for the folder placement to finish.');
+      return false;
+    }
     const level = scope.startsWith('level:');
     const target = level ? levelArgs(...JSON.parse(scope.slice('level:'.length)))
       : scope === scopeOf(null) ? {} : { workspace_id: scope.slice('topics:'.length) };
@@ -1977,10 +1988,10 @@ export class OutlineRail {
       rail.removePlacements(receipt.changes.filter(change => leavesPlacement(change, receipt.dest, scope))
         .map(change => change.topic_id));
       const ids = reversed.filter(change => leavesPlacement(change, receipt.dest, scope)).map(change => change.topic_id);
-      if (!ids.length) continue;
-      rail.restorePlacements(ids);
-      // The root and cards already reload below. An open receiving folder
-      // needs the same explicit read even if a background refresh is busy.
+      if (ids.length) rail.restorePlacements(ids);
+      if (!ids.length && !(receipt.order && receipt.dest === scope)) continue;
+      // The root and cards already reload below. Read an open receiving
+      // folder explicitly for arrivals and changes to its mixed order.
       const row = scope && outcome.folders.rows.get(scope);
       if (row && !row.body.hidden && !row.box.closest('[hidden]') && this.isOpen(outcome.id))
         restored.push(rail.load(false, true));
@@ -2183,20 +2194,30 @@ export class OutlineRail {
     fold.arriving = null;
     fold.invalidate?.();
   }
+  // The rename field overlays its row. A creation field sits between
+  // rows. Follow the tree's visible order, skipping side buttons in both.
+  leaveTopicName(anchor, up) {
+    const rows = this.tree.list().filter(row => !row.byRight && row.el !== row.outcome?.balloon);
+    const side = up ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    const next = (up ? rows.reverse() : rows).find(row => anchor.compareDocumentPosition(row.el) & side);
+    if (next) this.tree.go(next);
+    else this.doc.activeElement.blur();
+  }
   // Both pencils share the same creation and departure guards. The editor
   // sits immediately before its visible list, or below the folded heading.
   topicLine(outcome, folder = null) {
     const owner = folder ?? outcome, button = owner.newTopic, heading = folder?.button ?? outcome.row;
     const folderId = folder?.folder.id ?? null;
     const label = () => `Title of the new topic in ${folder ? folder.folder.name : outcome.item.title}`;
-    let starter = null, choice = 0, edits = 0;
+    let starter = null, choice = 0, edits = 0, latest = null;
     const line = new OneLine({ id: `ol-new-topic-${folderId ?? outcome.id}`, label: label(), placeholder: 'New topic title',
       className: 'rail-line rail-topic-line', listen: this.listen,
+      leaveTopic: up => this.leaveTopicName(line.root, up),
       // In the phone drawer the outcome field belongs directly under
       // its heading. Desktop editors line up with the first visible link.
       beforeList: () => !outcome.topics.hidden &&
         (folder ? !folder.body.hidden && folder.children : !this.phone && outcome.parts.host),
-      submit: async (title, inBackground) => {
+      submit: async (title, inBackground, keepOpen) => {
         const handles = this.handles, run = this.run, selected = choice, submittedEdit = edits;
         const navigationCurrent = handles?.navigationCurrent?.() ?? (() => false);
         const sameLine = () => selected === choice && edits === submittedEdit && line.root.isConnected;
@@ -2238,20 +2259,25 @@ export class OutlineRail {
         }
         rail.creating.delete(submittedId);
         starter = null;
-        const open = !inBackground && current();
+        const open = !inBackground && !keepOpen && current();
+        const stay = line.staying && current();
         if (sameLine()) {
-          if (!folder) outcome.fold.editing = null;
+          if (!folder && !stay) outcome.fold.editing = null;
           line.input.value = '';
           line.show('');
-          if (inBackground && !folder) outcome.pendingTopic = { id, done: () => close(false) };
+          if (stay) this.setOpen(outcome, true, { load: false });
+          else if (inBackground && !folder) outcome.pendingTopic = { id, done: () => close(false) };
           else close(false);
         }
         if (this.outcomes.get(outcome.id) !== outcome || folder && outcome.folders.rows.get(folderId) !== folder) return false;
         entry.confirmed = true;
         rail.creating.set(id, entry);
         rail.paint(true);
-        if (open && !folder) {
+        // Keep the latest link visible beside the editor even when every
+        // normal slot is already taken by an unread or current topic.
+        if ((open || stay) && !folder) {
           this.finishTopicArrival();
+          if (stay) latest = id;
           this.arrivalFold = outcome.fold;
           outcome.fold.arriving = id;
         }
@@ -2273,11 +2299,16 @@ export class OutlineRail {
     const closeLine = folder ? lineFromButton({ button, after: heading, line })
       : lineFromButton({ button: outcome.newTopic, after: outcome.row, line });
     const close = restoreFocus => {
+      const arriving = latest;
+      if (arriving) { this.finishTopicArrival(arriving); latest = null; }
       owner.pendingTopic = null;
       closeLine(restoreFocus);
       if (!folder && outcome.fold.editing === line.root) {
         outcome.fold.editing = null;
-        outcome.fold.measure(true);
+        // During focusout the browser has not yet focused the next row.
+        // Let it land before retiring the latest topic's borrowed slot.
+        if (arriving) queueMicrotask(() => outcome.fold.measure(true));
+        else outcome.fold.measure(true);
       }
     };
     const toggle = button.onclick;

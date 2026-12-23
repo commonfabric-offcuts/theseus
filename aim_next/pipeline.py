@@ -2259,12 +2259,15 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         open_rows = [release if row["id"] == release_id else row for row in open_rows if row["kind"] == "piece" or row["id"] == release_id]
         topic_ids = sorted({row["topic_id"] for row in open_rows})
         work = work_by_topic(db, self._waits_by_topic(db, topic_ids), actor) if topic_ids else {}
-        titles = {}
+        # Admission needs every open member, even beyond the current Now page.
+        titles, member_needs = {}, {}
         for row in open_rows:
-            for number, title in db.execute("SELECT i.number,i.title FROM pipeline_piece_members m JOIN pipeline_items i "
-                                            "ON i.workspace_id=m.workspace_id AND i.number=m.number WHERE m.piece_id=? AND m.left_ms IS NULL", (row["id"],)):
+            for number, title, needs in db.execute(
+                    "SELECT i.number,i.title,i.needs FROM pipeline_piece_members m JOIN pipeline_items i "
+                    "ON i.workspace_id=m.workspace_id AND i.number=m.number WHERE m.piece_id=? AND m.left_ms IS NULL", (row["id"],)):
                 titles[number] = title
-        cache = {}
+                member_needs[number] = needs
+        cache = {"member_needs": member_needs}
         # Nearest to live first, each stage by when its pieces started (item 567): the one order the page, the right
         # rail and the CLI read Now's pieces in.
         pieces = outcome_rules.now_order([self._piece_view(db, actor, workspace, row, stages, work, cache, titles) for row in open_rows],
@@ -2295,8 +2298,19 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         if pipeline["ships_in_releases"]:
             piece_stages = [stage for stage in stages if stage["scope"] == "piece"]
             last_piece_stage = piece_stages[-1]["stage_id"] if piece_stages else None
-        approved = [number for piece in work_pieces if piece["stage"] and piece["stage"]["stage_id"] == last_piece_stage
-                    and len(stages) > 1 for number in piece["items"]]
+        approved = []
+        for piece in work_pieces:
+            if len(stages) <= 1 or not piece["stage"] or piece["stage"]["stage_id"] != last_piece_stage:
+                continue
+            # A judged bundle must keep every source visible to admission.
+            # An ordinary piece cannot land before its outside prerequisites.
+            freeze = piece["freeze"]
+            if not (freeze and freeze["judged"]):
+                members = set(piece["items"])
+                if any(need not in members and need not in releases
+                       for number in members for need in json.loads(cache["member_needs"][number])):
+                    continue
+            approved.extend(piece["items"])
         banner = None
         if live is not None and not db.execute("SELECT 1 FROM pipeline_stage_entries WHERE workspace_id=? AND entered_ms>? LIMIT 1",
                                                (workspace["id"], live["deployed_ms"])).fetchone():
