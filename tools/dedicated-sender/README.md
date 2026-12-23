@@ -26,6 +26,12 @@ For an unpacked standalone source package, pass the absolute path of the checkou
 * The helper selects approved addresses and prepares images. It persists a failed receipt before the first effect. For each recipient the bridge forwards a length-prefixed JSON list containing address, text and generated paths. The app reads only from its child. Each dispatch requires a fresh passive permission result of zero. A compiled handler gets typed arguments on the main thread and sends text, then images, through the first iMessage account. No arbitrary send command, external listener or URL handler exists.
 * The parent acknowledges success only after the entire handler returns. Denial, error, crash or timeout leaves the operation failed or unconfirmed. A sent receipt means Messages accepted it. Device delivery is unverified. Never replay a failed or unknown request under another ID.
 
+A negative acknowledgment fails only the current request. If the pipe breaks,
+times out or returns an unknown response, the worker stops immediately. On
+restart the helper publishes the interrupted ID’s saved failure without
+resending it. Untouched requests remain queued and follow the original
+validation and expiry rules.
+
 ## Operator steps after review
 
 Keep hosted submissions paused throughout migration. Building grants no authority to install, switch services or send a test.

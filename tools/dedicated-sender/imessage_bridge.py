@@ -21,6 +21,10 @@ SPOOL = Path("/Users/Shared/TheseusMessages")
 MAX_FRAME = 512 * 1024
 
 
+class TransportLost(RuntimeError):
+    """Abort the locked drain. The helper treats OSError as a single failed ID."""
+
+
 class Parent:
     def __init__(self, incoming, outgoing):
         self.incoming = incoming
@@ -30,7 +34,9 @@ class Parent:
     def __call__(self, command, *, input, check, timeout, stdout, stderr):
         # Intercept precisely the existing helper's single-recipient runner.
         # Never pass its command to a shell or start osascript.
-        if (not self.healthy or command[:2] != ["/usr/bin/osascript", "-"]
+        if not self.healthy:
+            raise TransportLost("Sender unavailable")
+        if (command[:2] != ["/usr/bin/osascript", "-"]
                 or not 4 <= len(command) <= 7 or not check
                 or input != helper.SCRIPT.encode("utf-8")):
             raise OSError("Unexpected delivery contract")
@@ -38,28 +44,38 @@ class Parent:
         if len(data) > MAX_FRAME:
             raise OSError("Oversized delivery")
         self.healthy = False
-        self.outgoing.write(len(data).to_bytes(4, "big") + data)
-        self.outgoing.flush()
-        if not select.select([self.incoming], [], [], min(60, timeout))[0]:
-            # A late acknowledgment must never count toward another request.
-            raise OSError("Sender timeout")
-        result = self.incoming.read(1)
-        self.healthy = result in (b"Y", b"N")
-        if result != b"Y":
+        try:
+            frame = len(data).to_bytes(4, "big") + data
+            if self.outgoing.write(frame) != len(frame):
+                raise TransportLost("Incomplete sender frame")
+            self.outgoing.flush()
+            if not select.select([self.incoming], [], [], min(60, timeout))[0]:
+                raise TransportLost("Sender timeout")
+            result = self.incoming.read(1)
+        except (OSError, ValueError) as error:
+            raise TransportLost("Sender pipe unavailable") from error
+        if result not in (b"Y", b"N"):
+            raise TransportLost("Missing or invalid acknowledgment")
+        self.healthy = True
+        if result == b"N":
             raise OSError("Delivery unconfirmed")
 
 
 def serve(spool, state, incoming, outgoing):
     parent = Parent(incoming, outgoing)
-    while parent.healthy:
+    while True:
         # EOF detects parent shutdown even while idle. Unsolicited input
         # cannot be an acknowledgement. Do not consume another request.
         if select.select([incoming], [], [], 0)[0]:
             return 1
-        helper.drain(spool, state, runner=parent)
-        if not parent.healthy or select.select([incoming], [], [], 1)[0]:
+        try:
+            helper.drain(spool, state, runner=parent)
+        except TransportLost:
+            # The interrupted ID already has a private failed receipt. A fresh
+            # worker will publish it without dispatching that ID again.
             return 1
-    return 1
+        if select.select([incoming], [], [], 1)[0]:
+            return 1
 
 
 def main():

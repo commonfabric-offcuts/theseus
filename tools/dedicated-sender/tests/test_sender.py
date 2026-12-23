@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import select
 from concurrent.futures import ThreadPoolExecutor
 import subprocess
 import sys
@@ -60,11 +61,12 @@ class SenderTests(unittest.TestCase):
             self.assertEqual(code, 0, calls)
             return calls
 
-    def verify(self, status):
-        expected = dict(key=self.fname[:-5], status=status)
-        self.assertEqual(json.loads((self.rcpt / self.fname).read_text()), expected)
-        self.assertEqual(json.loads((self.state / self.fname).read_text()), expected)
-        self.assertFalse((self.req / self.fname).exists())
+    def verify(self, status, name=None):
+        name = name or self.fname
+        expected = dict(key=name[:-5], status=status)
+        self.assertEqual(json.loads((self.rcpt / name).read_text()), expected)
+        self.assertEqual(json.loads((self.state / name).read_text()), expected)
+        self.assertFalse((self.req / name).exists())
 
     def test_mcp_to_child_and_back(self):
         with self.fake() as child, ThreadPoolExecutor(1) as pool:
@@ -150,33 +152,87 @@ class SenderTests(unittest.TestCase):
             with self.fake() as child:
                 self.assertEqual(child.communicate(header.to_bytes(4,"big"), timeout=4), (b"", b""))
 
+    def queued_pair(self):
+        # Directory enumeration need not follow insertion order. The text
+        # identifies which request crossed the pipe, independently of order.
+        files = {}
+        for name in ("alpha", "beta"):
+            self.msg.update(id=name, text=name)
+            self.queue()
+            files[name] = spool.key_for(name) + ".json"
+        return files
+
+    def worker_frame(self, answer):
+        (self.root / "offline-only").write_bytes(b"offline")
+        command = [sys.executable, "-I", "-B", "-S", str(SOURCE / "tests/OfflineChild.py"),
+                   str(self.root), str(TOOLS)]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+            self.assertTrue(select.select([child.stdout], [], [], 5)[0])
+            length = int.from_bytes(child.stdout.read(4), "big")
+            self.assertTrue(0 < length <= bridge.MAX_FRAME)
+            recipient, text = json.loads(child.stdout.read(length))
+            self.assertEqual(recipient, PHONE)
+            # Supplying no answer closes the pipe after the complete frame.
+            extra, _ = child.communicate(answer, timeout=5)
+            self.assertEqual(extra, b"")
+            self.assertEqual(child.returncode, 0)
+            return text
+
+    def assert_recovery(self, pending, attempted):
+        first = pending.pop(attempted)
+        other, second = pending.popitem()
+        self.assertEqual(json.loads((self.state / first).read_text())["status"], "failed")
+        self.assertTrue((self.req / second).exists())
+        self.assertFalse((self.state / second).exists())
+        self.assertFalse((self.rcpt / second).exists())
+
+        self.assertEqual(self.worker_frame(b"Y"), other)
+        self.verify("failed", first)
+        self.verify("sent", second)
+        self.queued_pair()
+        self.assertEqual(self.drain(), b"")  # Neither ID may replay.
+
+    def test_disconnect_preserves_unattempted_request(self):
+        pending = self.queued_pair()
+        self.assert_recovery(pending, self.worker_frame(b""))
+
+    def test_unknown_ack_preserves_unattempted_request(self):
+        pending = self.queued_pair()
+        self.assert_recovery(pending, self.worker_frame(b"?"))
+
+    def test_negative_ack_only_fails_one_request(self):
+        pair = self.queued_pair()
+        self.assertEqual(self.drain(fail_at=1), b"DD")
+        self.assertCountEqual([json.loads((self.rcpt / name).read_text())["status"]
+                               for name in pair.values()], ["failed", "sent"])
+        self.assertFalse(list(self.req.iterdir()))
+
     def test_broken_pipe_and_lost_ack_fail_closed(self):
-        self.queue()
+        pending = self.queued_pair()
         with self.fake() as child:
             child.kill()
             child.wait(timeout=4)
             with os.fdopen(os.dup(child.stdin.fileno()), "wb", buffering=0) as pipe:
-                bridge.helper.drain(self.root, self.state, runner=bridge.Parent(child.stdout, pipe))
-        self.verify("failed")
-        self.queue()
-        self.assertEqual(self.drain(), b"")
-        self.verify("failed")
+                with self.assertRaises(bridge.TransportLost):
+                    bridge.helper.drain(self.root, self.state, runner=bridge.Parent(child.stdout, pipe))
+        attempted, = [name for name, path in pending.items() if (self.state / path).exists()]
+        self.assert_recovery(pending, attempted)
 
     def test_timeout_cannot_credit_later_ack(self):
         from io import BytesIO
         output = BytesIO()
         parent = bridge.Parent(BytesIO(b"Y"), output)
-        self.queue()
+        pending = self.queued_pair()
         with patch("select.select", return_value=([], [], [])):
-            bridge.helper.drain(self.root, self.state, runner=parent)
-        self.verify("failed")
+            with self.assertRaises(bridge.TransportLost):
+                bridge.helper.drain(self.root, self.state, runner=parent)
         first = output.getvalue()
         self.assertTrue(first)
-        self.msg["id"] = "unrelated"
-        self.queue()
-        bridge.helper.drain(self.root, self.state, runner=parent)
-        self.assertEqual(output.getvalue(), first)
         self.assertFalse(parent.healthy)
+        with self.assertRaises(bridge.TransportLost):
+            bridge.helper.deliver(self.state, self.msg, [], [PHONE], parent)
+        self.assertEqual(output.getvalue(), first)
+        self.assert_recovery(pending, json.loads(first[4:])[1])
 
     def test_shutdown_before_drain(self):
         self.queue()
