@@ -132,6 +132,9 @@ async function check(width, look, name) {
     await file.locator('.topic-pin-open').waitFor();
     await tab(/^Knowledge/);
     await saved.waitFor();
+    const letter = await saved.locator('.knowledge-site').textContent();
+    assert.equal(letter, 'H');
+    await capture('shelf');
     await expectPin(saved, false, !phone);
     if (before) {
       await capture('knowledge');
@@ -155,7 +158,8 @@ async function check(width, look, name) {
     assert.deepEqual(metrics.texts, [title, host].map(text => ({ text, ellipsis: 'ellipsis', clipped: true })));
     assert.equal(metrics.height, metrics.fileHeight);
     assert.equal(await open.getAttribute('aria-expanded'), null);
-    assert.equal(await open.locator('.link-browser-fallback').count(), 1);
+    assert.equal(await open.locator('.knowledge-site').textContent(), letter);
+    assert.equal(await open.locator('.link-browser-fallback').count(), 0);
     assert.ok(await open.evaluate(el => {
       const image = el.querySelector('.link-favicon');
       return !image || getComputedStyle(image).opacity === '0';
@@ -193,6 +197,8 @@ async function check(width, look, name) {
     await tile.locator('.topic-pin-open').waitFor();
     await page.waitForFunction(() => document.querySelector('#topic-pins .link-favicon')?.naturalWidth > 0);
     assert.equal(await open.locator('.link-favicon').evaluate(el => getComputedStyle(el).opacity), '1');
+    assert.equal(await open.locator('.knowledge-site').count(), 0);
+    assert.equal(await open.locator('.link-browser-fallback').count(), 0);
     log.iconRequests = iconRequests.slice(iconStart);
     assert.ok(log.iconRequests.length && log.iconRequests.every(value => value === null));
     await capture('icon');
@@ -206,6 +212,8 @@ async function check(width, look, name) {
     await tile.getByText('Link removed', { exact: true }).waitFor();
     assert.ok(!(await tile.evaluate(el => el.outerHTML)).includes(host));
     assert.ok(await tile.locator('.topic-pin-title').evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1));
+    assert.equal(await open.locator('.knowledge-site').count(), 0);
+    assert.equal(await open.locator('.link-browser-fallback').evaluate(el => getComputedStyle(el).opacity), '0.65');
     assert.deepEqual(await show(open), ['Unpin']);
     await capture('removed');
     await page.keyboard.press('Escape');

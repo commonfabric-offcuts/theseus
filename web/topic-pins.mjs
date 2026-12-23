@@ -4,7 +4,7 @@ import { coverUpdateMenuItem, mayAskForUpdate, messageUpdateActivity, updateMenu
 import { checkedView, readFailure } from './freshness.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { linkNode, messageLink, pageLink, placeLink } from './links.mjs';
-import { linkBrowser, linkURL } from './workspace-links.mjs';
+import { linkBrowser, linkFavicon, linkURL } from './workspace-links.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { markDoneMenuItem } from './stack-menu-items.mjs';
 import { pinPanel, pinPagePreview, pinWikiPreview } from './pin-panel.mjs';
@@ -355,8 +355,8 @@ export class TopicPins {
     })];
     if (!Number.isSafeInteger(seq) || seq <= 0) return [];
     // The strip keeps the original ID. The Knowledge tile follows the newest save.
-    const pinned = [...this.rows.values()].some(({ pin }) => pin.kind === 'link' && pin.link_seq === seq);
-    return [pinChoice({ kind: 'link', id: String(seq) }, pinned, (item, value) => this.set(item, value))];
+    const existing = [...this.rows.values()].find(({ pin }) => pin.kind === 'link' && pin.link_seq === seq)?.pin;
+    return [pinChoice(existing ?? { kind: 'link', id: String(seq) }, Boolean(existing), (item, value) => this.set(item, value))];
   }
 
   directItems(pin) {
@@ -526,11 +526,21 @@ export class TopicPins {
       row.host.hidden = !show;
       if (row.linkIcon) {
         const url = pin.gone ? null : pin.url;
+        const site = url ? new URL(url).hostname.replace(/^www\./i, '') : '';
         if (row.iconURL !== url) {
-          row.linkIcon.replaceChildren(linkBrowser(this.doc, url), row.unread);
+          if (site) {
+            const letter = this.node('span', 'knowledge-site', site[0].toUpperCase());
+            const image = linkFavicon(this.doc, url);
+            image.onload = () => {
+              if (!image.naturalWidth) return;
+              image.dataset.ready = '';
+              letter.remove();
+            };
+            row.linkIcon.replaceChildren(letter, image, row.unread);
+          } else row.linkIcon.replaceChildren(linkBrowser(this.doc), row.unread);
           row.iconURL = url;
         }
-        row.caption.textContent = url ? new URL(url).hostname.replace(/^www\./i, '') : '';
+        row.caption.textContent = site;
       } else if (row.caption) row.caption.textContent = pin.kind === 'wiki_page' ? wikiCaption(pin.page_kind) :
         pin.moved ? 'File' : [fileKind(pin.attachment), fileSize(pin.size_bytes)].filter(Boolean).join(' · ');
       const label = row.caption ? row.caption.textContent : pin.kind === 'page' ? 'Page' : pin.kind === 'picture' ? 'Picture' :
@@ -549,7 +559,7 @@ export class TopicPins {
       }
       const kind = pin.moved && !pin.destination ? '' : label;
       row.button.setAttribute('aria-label', [row.title.textContent, row.unread.textContent, kind].filter(Boolean).join(', '));
-      row.host.toggleAttribute('data-dimmed', Boolean(pin.moved || pin.dimmed));
+      row.host.toggleAttribute('data-dimmed', Boolean(pin.moved || pin.dimmed || pin.gone));
       row.button.setAttribute('aria-disabled', String(Boolean(pin.gone || pin.moved && !pin.destination)));
       if (pin.moved || !row.panel) row.button.removeAttribute('aria-expanded');
       else row.button.setAttribute('aria-expanded', String(Boolean(row.open)));

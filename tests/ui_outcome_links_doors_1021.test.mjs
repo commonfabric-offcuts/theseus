@@ -253,3 +253,26 @@ test('1665 Link menus put the topic pin after Copy, and only save previews when 
   assert.equal(saved.length, 1);
   assert.equal(pins.length, 2);
 });
+
+test('1665 preview pin ignores repeated clicks until the save completes and permits a retry on failure', async t => {
+  const f = fixture('human');
+  t.after(f.cleanup);
+  const handles = f.rail.handles, pins = [], held = Promise.withResolvers();
+  handles.topic = { id: 't1' };
+  handles.linkPinItems = (_seq, save) => [{ label: 'Pin to top', glyph: 'pin', act: async () => pins.push(await save()) }];
+  const preview = { url: f.record.url, title: 'Current title', revision: 0 };
+  const anchor = f.paint([preview]);
+  let saves = 0;
+  f.links.write = async () => ++saves === 1 ? held.promise : { ...preview, seq: 17, revision: 1 };
+  const press = () => { f.links.menu(anchor); return f.press('Pin to top'); };
+  await press();
+  await press();
+  assert.equal(saves, 1);
+  assert.deepEqual(pins, []);
+  held.reject(Error('Save refused'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.links.feedback.textContent, 'Save refused');
+  await press();
+  assert.equal(saves, 2);
+  assert.deepEqual(pins, [17]);
+});

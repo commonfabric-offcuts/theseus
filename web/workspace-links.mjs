@@ -10,17 +10,18 @@ import { paintRailTileTags, railTileTagChoice } from './dossier-tag-picker.mjs';
 const node = (doc, tag, props = {}, ...children) => {
   const el = Object.assign(doc.createElement(tag), props); el.append(...children); return el;
 };
-// Private shares and removed pins get the local fallback without requesting a site icon.
+export function linkFavicon(doc, url) {
+  const image = node(doc, 'img', { className: 'link-favicon', alt: '', loading: 'lazy',
+    referrerPolicy: 'no-referrer', src: new URL('/favicon.ico', url).href });
+  image.onerror = () => image.remove();
+  return image;
+}
+
+// Private shares and removed pins never request a site icon.
 export function linkBrowser(doc, url) {
   const icon = node(doc, 'span', { className: 'link-browser' },
     node(doc, 'img', { className: 'link-browser-fallback', alt: '', src: '/browser-link.svg' }));
-  if (url) {
-    const image = node(doc, 'img', { className: 'link-favicon', alt: '', loading: 'lazy',
-      referrerPolicy: 'no-referrer', src: new URL('/favicon.ico', url).href });
-    image.onload = () => { if (image.naturalWidth) image.dataset.ready = ''; };
-    image.onerror = () => image.remove();
-    icon.append(image);
-  }
+  if (url) icon.append(linkFavicon(doc, url));
   return icon;
 }
 
@@ -142,7 +143,7 @@ export class WorkspaceLinks {
   }
   resetScope() {
     this.records = []; this.mayWrite = false; this.pencil.hidden = true;
-    this.previewURLs = this.pasting = this.confirmed = null;
+    this.previewURLs = this.pasting = this.pinning = this.confirmed = null;
     this.cancelDoor(); this.openMenu?.close(false); this.close(false); this.url.value = this.title.value = '';
     this.touchDown = this.holdOpened = false; this.removedFocus = null;
     this.feedback.hidden = true;
@@ -324,10 +325,17 @@ export class WorkspaceLinks {
       return saved.seq;
     };
     const choices = handles.linkPinItems(preview ? null : link.seq, preview ? save : null);
-    return choices.map(choice => ({ ...choice, act: act((_attached, row) => {
+    return choices.map(choice => ({ ...choice, act: act(async (_attached, row) => {
       if (row.seq !== link.seq || row.revision !== link.revision || preview && (!this.mayWrite || row.title !== link.title))
         throw Error('This Link has changed. Open its menu again.');
-      return choice.act();
+      if (!preview) return choice.act();
+      // Before the save returns there is no pin sequence to deduplicate on.
+      const pending = this.pinning ??= new Set();
+      const url = linkURL(row.url);
+      if (pending.has(url)) return;
+      pending.add(url);
+      try { await choice.act(); }
+      finally { pending.delete(url); }
     }) }));
   }
 

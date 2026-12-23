@@ -851,6 +851,8 @@ test('1665 Link pins open directly, track the latest save and clear all destinat
   const [row] = pins.rows.values();
   assert.equal(row.panel, undefined);
   assert.equal(row.caption.textContent, 'harbor.test');
+  assert.equal(row.button.querySelector('.knowledge-site').textContent, 'H');
+  assert.equal(row.button.querySelector('.link-browser-fallback'), null);
   assert.equal(row.button.querySelector('.link-favicon').src, 'https://www.harbor.test/favicon.ico');
   assert.equal(row.button.querySelector('.link-favicon').referrerPolicy, 'no-referrer');
   assert.equal(pins.linkItems(12, 'w1')[0].label, 'Unpin');
@@ -868,8 +870,11 @@ test('1665 Link pins open directly, track the latest save and clear all destinat
   await pins.refresh();
   assert.equal(pins.menuState, null);
   assert.equal(row.title.textContent, 'Link removed');
+  assert.equal(row.host.getAttribute('data-dimmed'), '');
   assert.equal(row.caption.textContent, '');
   assert.equal(row.button.querySelector('.link-favicon'), null);
+  assert.equal(row.button.querySelector('.knowledge-site'), null);
+  assert.ok(row.button.querySelector('.link-browser-fallback'));
   assert.equal(row.button.getAttribute('aria-label'), 'Link removed');
   await old.items[1].act();
   await row.button.onclick();
@@ -890,7 +895,7 @@ test('1665 Link choices use the saved sequence, and never pin after navigation o
   pins.send = async (target, args) => {
     writes.push([target, args]);
     items.clear();
-    if (args.pinned) items.set('5', { id: '5', kind: 'link', link_seq: 8, title: 'Guide', url: 'https://guide.test/' });
+    if (args.pinned) items.set('8', { id: '8', kind: 'link', link_seq: 8, title: 'Guide', url: 'https://guide.test/' });
     return { status: 'committed', result: { changed: true } };
   };
   await pins.start();
@@ -906,4 +911,30 @@ test('1665 Link choices use the saved sequence, and never pin after navigation o
   pins.send = async () => assert.fail('Must not pin after navigation');
   await pins.linkItems(null, 'w1', async () => { pins.current = () => false; return 9; })[0].act();
   assert.deepEqual(writes, [true, false].map(pinned => [{ topic_id: topic, link_seq: 8 }, { kind: 'link', pinned }]));
+});
+
+test('1665 alias Unpin shares the strip request and notice, and Undo uses the newest sequence', async t => {
+  const { pins, items } = setup(t);
+  pins.workspaceId = 'w1';
+  pins.doc.body = pins.doc.byId('body');
+  const writes = [];
+  const link = { kind: 'link', id: '5', link_seq: 5, title: 'Guide', url: 'https://guide.test/' };
+  pins.send = async ({ link_seq }, { pinned }) => {
+    writes.push([link_seq, pinned]);
+    if (pinned) items.set(String(link_seq), { ...link, id: String(link_seq), link_seq });
+    else items.clear();
+    return { status: 'committed', result: { changed: true } };
+  };
+  await pins.start();
+  await pins.linkItems(5, 'w1')[0].act();
+  const alias = { ...link, link_seq: 8 };
+  items.set(link.id, alias);
+  await pins.refresh();
+  await Promise.all([pins.linkItems(8, 'w1')[0].act(), pins.set(alias, false)]);
+  assert.deepEqual(writes, [[5, true], [5, false]]);
+  const notices = pins.doc.body.querySelectorAll('.kept-dossier-toast');
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].querySelector('[role=status]').text, 'Unpinned.');
+  await notices[0].querySelector('button').onclick();
+  assert.deepEqual(writes.at(-1), [8, true]);
 });
