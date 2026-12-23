@@ -86,6 +86,31 @@ test('1336 the confirmed link keeps the editor slot through admission when all s
   assert.equal(shownIds(f).includes('t0'), false);
 });
 
+test('1621 a focused arrival outlives the editor but folds on moving to a sibling under the pointer', t => {
+  const rows = Array.from({ length: 9 }, (_, i) => ({
+    id: 't' + i, title: 'Topic ' + i, workspace_id: 'fold-focus', list_position: 100 - i,
+    unread: i ? 1 : 0, state: 'active', archived: false,
+  }));
+  const f = fixture(t, { workspaceId: 'fold-focus', rows });
+  f.flush();
+  const fold = f.outcome.fold;
+  fold.arriving = 't0';
+  fold.measure(true);
+  const [latest, sibling] = [...f.host.children].filter(node => node.matches('a[data-topic-id]'));
+  f.emit(f.area, 'pointerenter');
+  latest.focus();
+  fold.arriving = null;
+  fold.measure(true);
+  fold.invalidate();
+  f.flush();
+  assert.deepEqual(shownIds(f), rows.map(row => row.id));
+  sibling.focus();
+  f.emit(latest, 'focusout', { relatedTarget: sibling });
+  f.flush();
+  assert.deepEqual(shownIds(f), rows.slice(1).map(row => row.id));
+  assert.equal(f.doc.activeElement, sibling);
+});
+
 test('828 when every topic in a long list needs the reader nothing folds and no button shows even if previously expanded', t => {
   const rows = Array.from({ length: 9 }, (_, i) => ({
     id: 't' + i, title: 'Topic ' + i, workspace_id: 'fold-all-needed', list_position: 100 - i,

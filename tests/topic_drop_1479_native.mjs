@@ -41,7 +41,9 @@ async function check(browser, actor, origin, look, long) {
   const key = engine + '-' + look + (long ? '-long' : ''), workspace_id = 'trails-' + key;
   const title = long ? 'Trail maintenance '.repeat(17).slice(0, 300) : 'Trail maintenance';
   const { ids, parent, source, other } = await setup(workspace_id, title, actor);
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  // Leave room for earlier fixture outcomes and the sticky selection bar.
+  // The offscreen case below still shrinks the viewport to 580 px.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1100 } });
   await context.addInitScript(look => {
     localStorage.setItem('theseus-look', look);
     localStorage.setItem('theseus-rail-spacing', 'roomy');
@@ -96,7 +98,7 @@ async function check(browser, actor, origin, look, long) {
     const { home, aliases } = topics.items.find(item => item.id === ids[index]);
     return { home, aliases };
   };
-  const drag = async (label, locate, dest, { alt = false, reorder = false, mixedFrom } = {}) => {
+  const drag = async (label, locate, dest, { alt = false, reorder = false, mixedFrom, heldRow } = {}) => {
     const mixed = mixedFrom !== undefined;
     if (mixed) {
       await link(0).click({ modifiers: ['Meta'] });
@@ -115,6 +117,24 @@ async function check(browser, actor, origin, look, long) {
     const point = await locate();
     await page.mouse.move(point.x, point.y, { steps: 10 });
     await page.mouse.move(point.x + 1, point.y);
+    if (heldRow) {
+      const cue = await heldRow.getAttribute('data-folder-drop');
+      const marker = await line.boundingBox();
+      const row = await heldRow.boundingBox();
+      await shot(label);
+      await page.mouse.up();
+      await tag.waitFor({ state: 'detached' });
+      const homes = await Promise.all([placement(0), placement(3)]);
+      const toast = await page.locator('.kept-dossier-toast:visible').count();
+      report.cases.push({ key, label, cue, marker, row, homes, toast, writes: commands.slice(count) });
+      assert.deepEqual(commands.slice(count), [], label);
+      assert.deepEqual(homes, [{ home: null, aliases: [] }, { home: source, aliases: [] }]);
+      assert.equal(toast, 0);
+      assert.equal(cue, 'before');
+      assert(marker && Math.abs(marker.y + 1 - row.y) <= 1, JSON.stringify({ marker, row }));
+      await page.keyboard.press('Escape');
+      return;
+    }
     const target = dest ? name(dest) : root;
     if (!invalid && !reorder) await target.and(page.locator('[data-folder-drop=inside]')).waitFor();
     if (reorder) await line.waitFor();
@@ -199,6 +219,11 @@ async function check(browser, actor, origin, look, long) {
     await tree.evaluate(el => el.scrollIntoView({ block: 'center' }));
     await drag('outcome-row', () => center(link(0)), null);
     if (long) return;
+    if (!before) {
+      await drag('held-root', () => center(link(0)), null, { mixedFrom: 3, heldRow: link(0) });
+      await drag('held-stars', () => center(stars), null, { mixedFrom: 3, heldRow: link(0) });
+      await drag('held-folder', () => center(link(3)), source, { mixedFrom: 0, heldRow: link(3) });
+    }
     await drag('reorder', async () => {
       const end = await link(4).boundingBox();
       const y = (await center(link(3))).y < end.y ? end.y + end.height - 4 : end.y + 4;

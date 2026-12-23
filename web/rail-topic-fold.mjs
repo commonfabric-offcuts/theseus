@@ -64,6 +64,11 @@ export class RailTopicFold {
     this.enter = event => { if (event?.pointerType !== 'touch') this.pointed = true; };
     this.leave = () => { this.pointed = false; this.flushOwed(); };
     this.blur = event => {
+      // A focused link outside the usual slots gets its own exception.
+      // Release it even when focus stays within this outcome.
+      const id = event?.target?.dataset?.topicId;
+      if (id && event.target.parentElement === this.host && !this.expanded &&
+          this.visibleIds && !this.visibleIds.has(id)) this.invalidate();
       if (event?.relatedTarget) {
         if (!this.area.contains(event.relatedTarget)) this.flushOwed();
       } else {
@@ -270,9 +275,12 @@ export class RailTopicFold {
       this.visibleIds = wantedIds;
     }
 
+    // Keep focus separate from visibleIds so the normal pointer/focus
+    // hold cannot retain this extra row after the keys have moved on.
+    const focused = this.expanded ? null : this.doc.activeElement;
     let foldableCount = 0;
     for (const row of all) {
-      const inFoldedSet = !activeIds.has(row.dataset.topicId);
+      const inFoldedSet = row !== focused && !activeIds.has(row.dataset.topicId);
       if (inFoldedSet) foldableCount++;
       const show = this.expanded || !inFoldedSet;
       if (show) this.unfoldNode(row);

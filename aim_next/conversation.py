@@ -696,7 +696,7 @@ class Conversation:
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
                  message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False,
-                 wiki_receipt=None):
+                 wiki_receipt=None, own_attachments_only=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -783,7 +783,7 @@ class Conversation:
         linked = self._check_ask_wait(db, actor, topic, snapshot, intent, private) if cover_check is None else None
         snapshot["attachments"] = self._attachment_refs(
             db, writer, snapshot["attachments"], ready=True, mail=mail,
-            workspace_id=None if mail else topic["workspace_id"])
+            workspace_id=None if mail or own_attachments_only else topic["workspace_id"])
         if not snapshot["body"].strip() and not snapshot["attachments"]:
             raise Refusal("EMPTY_MESSAGE", "A message needs writing or a ready attachment")
         if snapshot.get("exchange_id"):
@@ -1533,8 +1533,8 @@ class Conversation:
                                      collect_open=notice_summary)
         stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots else None
         question_counts = {} if args.get("one_dossier") else None
-        waits = self._dossier_wait_kinds(db, actor, topic["id"], question_counts) if roots else {}
-        items = open_list_items(db, actor, topic, roots[:limit], waits,
+        waits, wakes = self._dossier_list_waits(db, actor, topic, question_counts) if roots else ({}, {})
+        items = open_list_items(db, actor, topic, roots[:limit], waits, wakes,
                                 include_placement=True, include_notices=args.get("include_notices", False),
                                 newest_unread=question_counts is not None, stars=stars)
         if question_counts is not None:
@@ -1550,7 +1550,7 @@ class Conversation:
                   "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
         if notice_summary is not None:
             if len(roots) > limit:
-                result.update(notice_read_counts(db, actor, topic, notice_summary, waits,
+                result.update(notice_read_counts(db, actor, topic, notice_summary, waits, wakes,
                                                  moving=args.get("include_moving", False)))
             else:
                 visible_notices = [row for row in items if "notice" in row]
