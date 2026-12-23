@@ -199,7 +199,8 @@ export function dossierCoverUpdateMenuItem(doc, stack, nameOf) {
   const update = coverUpdateMenuItem(doc, cover);
   if (!update) return null;
   const { pending, busy, refresh } = update.state();
-  const label = pending ? `Awaiting ${nameOf(refresh.recipient)}’s new cover` :
+  const recipient = pending && nameOf(refresh.recipient);
+  const label = pending ? `Awaiting ${recipient}’s new cover` :
     busy ? 'Requesting an update' : 'Update cover';
   return { ...update, label, awaiting: pending || busy };
 }

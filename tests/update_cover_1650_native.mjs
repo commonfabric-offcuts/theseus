@@ -50,18 +50,26 @@ async function check({ origin, actor, agent }, width, look, kept) {
   const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone, isMobile: phone,
     colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
   await context.addInitScript(mode => localStorage.setItem('theseus-look', mode), look);
-  const page = await context.newPage(), result = { label, writes: [], errors: [] };
+  const page = await context.newPage(), result = { label, writes: [], errors: [], navigationCancellations: [] };
   report.cases.push(result);
   page.setDefaultTimeout(9000);
-  page.on('pageerror', error => result.errors.push(error.message));
+  // WebKit reports canceled reads on document replacement (also seen in the 1278 fixture).
+  let navigating = false;
+  const view = origin + '/api/view due to access control checks.';
+  page.on('pageerror', error => {
+    const message = error.message.replace(/^Fetch API cannot load /, '');
+    if (engine === 'webkit' && navigating && (message === view || message === view.slice('http:/'.length)))
+      result.navigationCancellations.push(error.message);
+    else result.errors.push(error.message);
+  });
   const menu = page.getByRole('menu', { name: kept ? 'Kept dossier' : 'This dossier', exact: true });
   const press = locator => phone ? locator.tap() : locator.click();
   const shot = phase => page.screenshot({ path: join(out, label + '-' + phase + '.png'), animations: 'disabled' });
-  const open = async id => {
+  const open = async (id, reopening = false) => {
     const selector = 'button[data-open-dossier="' + id + '"]';
     if (!phone) {
       await page.locator('#things').locator(selector).click({ button: 'right' });
-    } else if (kept) {
+    } else if (kept || reopening) {
       const popup = page.locator('#open-dossiers-popup');
       if (!await popup.isVisible()) await press(page.locator('#open-dossiers-count'));
       await popup.locator(selector).press('Shift+F10');
@@ -77,7 +85,9 @@ async function check({ origin, actor, agent }, width, look, kept) {
   const isUpdate = request => new URL(request.url()).pathname === '/api/command' &&
     request.postDataJSON()?.kind === 'stack.cover_refresh';
   const load = async id => {
+    navigating = true;
     await page.goto(origin + '/?topic=' + topic_id + (id ? '&message=' + id + '&land=dossier' : ''));
+    navigating = false;
     await page.locator('body[data-ready=true]').waitFor();
     if (id) await page.locator('#messages > .reply-stack[data-dossier="' + id + '"]:visible').first().waitFor();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -111,7 +121,8 @@ async function check({ origin, actor, agent }, width, look, kept) {
         await route.continue();
       });
       await Promise.all([page.waitForRequest(isUpdate), press(refresh)]);
-      await open(root);
+      await menu.waitFor({ state: 'hidden' });
+      await open(root, true);
       assert.equal((await refresh.innerText()).trim(), 'Requesting an update');
       assert.equal(await refresh.getAttribute('aria-disabled'), 'true');
       await shot('busy');
@@ -122,9 +133,11 @@ async function check({ origin, actor, agent }, width, look, kept) {
       assert.equal(receipt.status, 'committed');
       assert.equal(response.request().postDataJSON().expected.cover_revision, resultRevision);
       assert.equal(receipt.result.refresh.state, 'pending');
-      await open(root);
+      await open(root, true);
       assert.match(await refresh.innerText(), /^Awaiting .+’s new cover/);
       assert.equal(await refresh.getAttribute('aria-disabled'), 'true');
+      assert.equal(await refresh.evaluate(button => getComputedStyle(button).opacity), '1');
+      assert.ok(await refresh.evaluate(button => button.scrollWidth <= button.clientWidth));
       await refresh.click({ force: true });
       assert.deepEqual(result.writes, [root]);
       await shot('pending');
@@ -164,7 +177,8 @@ try {
   assert.ok(report.cases.length);
 } finally {
   await browser?.close();
-  fixture.kill();
+  fixture.stdin.end();
   report.fixture = await exit;
   await writeFile(join(out, engine + '.json'), JSON.stringify(report, null, 2) + '\n');
+  assert.deepEqual(report.fixture, { code: 0, signal: null });
 }
