@@ -383,6 +383,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   white-space: nowrap;
   vertical-align: middle;
 }
+#feed-wheelhouse .wh-top > .wh-depth:only-child { margin-inline-start: auto; }
 .wh-dive { white-space: nowrap; }
 .wh-topic .wh-depth { height: 28px; font-size: .6875rem; }
 .wh-summary .wh-byline:has(.wh-depth-retry) { flex-wrap: wrap; }
