@@ -196,12 +196,8 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 #source-body:not(.reader-line-field) .hover-quote {
   background-color: var(--pointer-lit-field,var(--lit-field,var(--light-field,#000)));
 }
-/* Limit highlight styling to glyphs on the painted rows. When other words
-   share a lit row, underline just the words Return quotes. */
-[data-pointer-light-ink]::highlight(reader-lit-passage-quote),
-[data-pointer-light-ink]::highlight(lit-passage-quote),
-[data-pointer-light-ink]::highlight(notebook-lit-passage-quote) { text-decoration: underline; }
-/* A background layer paints each lit line. The highlight supplies the ink. */
+/* A background layer paints each lit line. The quoted passage and other
+   words sharing the line use the same ink. */
 :is(.message-card,.message-pane,.dossier-cover) { --lit-field:#000; }
 :is(.message-card,.message-pane) { --message-passage-background:var(--pointer-lit-field,var(--lit-field)); }
 /* In the dark scheme every card lifts its lit passage the same grey, the ink at 42% over black (#5e6160): a black field
