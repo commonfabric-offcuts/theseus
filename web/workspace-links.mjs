@@ -17,6 +17,7 @@ export function linkBrowser(doc, url) {
   if (url) {
     const image = node(doc, 'img', { className: 'link-favicon', alt: '', loading: 'lazy',
       referrerPolicy: 'no-referrer', src: new URL('/favicon.ico', url).href });
+    image.onload = () => { if (image.naturalWidth) image.dataset.ready = ''; };
     image.onerror = () => image.remove();
     icon.append(image);
   }

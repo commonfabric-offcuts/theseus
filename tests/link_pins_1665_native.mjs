@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
 import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
@@ -15,7 +16,18 @@ const browser = await launcher.launch(engine === 'chromium' ? { executablePath: 
 const host = 'harbor-operations-and-maintenance.north-coast.example.invalid';
 const url = 'https://' + host + '/hours';
 const title = 'Harbor operations '.padEnd(300, 'X');
-const preview = 'https://example.invalid/preview/garden';
+// Playwright can suppress favicon requests during interception. Serve a real icon
+// on a separate local origin for the preview and check its request headers.
+const iconRequests = [];
+const site = createServer((req, res) => {
+  if (req.url === '/favicon.ico') {
+    iconRequests.push(req.headers.referer ?? null);
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.end('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="11" fill="#287cbc"/></svg>');
+  } else res.end('Garden');
+});
+await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+const preview = 'http://127.0.0.1:' + site.address().port + '/preview/garden';
 await mkdir(out, { recursive: true });
 
 async function check(width, look, name) {
@@ -46,7 +58,8 @@ async function check(width, look, name) {
       { kind: 'file', pinned: true });
     context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, isMobile: phone,
       hasTouch: phone, reducedMotion: 'reduce', colorScheme: look === 'black' ? 'dark' : 'light' });
-    await context.route('https://**.invalid/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: 'Harbor' }));
+    const iconStart = iconRequests.length;
+    await context.route(url, route => route.fulfill({ contentType: 'text/html', body: 'Harbor' }));
     page = await context.newPage();
     page.setDefaultTimeout(10000);
     page.on('pageerror', error => log.errors.push(error.message));
@@ -143,6 +156,10 @@ async function check(width, look, name) {
     assert.equal(metrics.height, metrics.fileHeight);
     assert.equal(await open.getAttribute('aria-expanded'), null);
     assert.equal(await open.locator('.link-browser-fallback').count(), 1);
+    assert.ok(await open.evaluate(el => {
+      const image = el.querySelector('.link-favicon');
+      return !image || getComputedStyle(image).opacity === '0';
+    }));
     await capture('strip');
     assert.deepEqual(await show(open), ['Open', 'Copy link', 'Unpin']);
     const heading = menu.locator('.menu-heading');
@@ -155,6 +172,7 @@ async function check(width, look, name) {
     const [popup] = await Promise.all([context.waitForEvent('page', { timeout: 8000 }), press(open)]);
     await popup.waitForURL(url);
     await popup.close();
+    await context.unroute(url);
     await page.bringToFront();
     await tab(/^Knowledge/);
     await expectPin(saved, true);
@@ -173,6 +191,11 @@ async function check(width, look, name) {
     assert.equal(pin.target.link_seq, links.items.find(item => item.url === preview).seq);
     await tab(/^Feed/);
     await tile.locator('.topic-pin-open').waitFor();
+    await page.waitForFunction(() => document.querySelector('#topic-pins .link-favicon')?.naturalWidth > 0);
+    assert.equal(await open.locator('.link-favicon').evaluate(el => getComputedStyle(el).opacity), '1');
+    log.iconRequests = iconRequests.slice(iconStart);
+    assert.ok(log.iconRequests.length && log.iconRequests.every(value => value === null));
+    await capture('icon');
     await press(tile.locator('.topic-pin-remove'));
     await tile.waitFor({ state: 'detached' });
     await tab(/^Knowledge/);
@@ -209,4 +232,4 @@ try {
     await check(width, look, name);
     console.log(name, before ? 'control' : 'candidate', 'passed');
   }
-} finally { await browser.close(); }
+} finally { site.close(); await browser.close(); }

@@ -3400,6 +3400,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 }
 .topic-pin[data-kind=wiki_page] .topic-pin-title,
 .topic-pin[data-kind=file] .topic-pin-title { -webkit-line-clamp: 1; }
+/* Keep the fallback unobscured while the site icon loads or fails. */
+.topic-pin-icon .link-favicon:not([data-ready]) { opacity: 0; }
 /* A removed Link has no host, leaving both lines for its label. */
 .topic-pin[data-kind=link] .topic-pin-open:not([aria-disabled=true]) .topic-pin-title {
   display: block; text-overflow: ellipsis; white-space: nowrap;
