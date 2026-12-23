@@ -25,7 +25,7 @@ let browser;
 async function checkPhone(origin, seed, width, look) {
   const key = [engine, width, look].join('-');
   const height = { 320: 568, 375: 667, 390: 844 }[width];
-  const result = { key, taps: 0, targets: [], failures: [] };
+  const result = { key, taps: 0, targets: [], proseTaps: [], failures: [] };
   report.cases.push(result);
   const page = await browser.newPage({ viewport: { width, height }, isMobile: true, hasTouch: true,
     colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
@@ -62,13 +62,14 @@ async function checkPhone(origin, seed, width, look) {
           : [-21, 0, 21].every(offset =>
             node.contains(document.elementFromPoint(x + width / 2, y + height / 2 + offset)));
         const name = node.getAttribute('aria-label') || node.innerText?.trim() || node.className || node.tagName;
-        found.push({ name: name.slice(0, 50), x, y, width, height, reachable });
+        const prose = inline && node.matches('.wiki-prose-paragraph .wiki-prose-sentence[role=button]');
+        found.push({ name: name.slice(0, 50), x, y, width, height, reachable, prose });
       }
       return found;
     });
     assert.ok(sizes.length, step);
     for (const box of sizes) {
-      check(box.width >= 44 && box.height >= 44, step + ' small ' + box.name + ' ' + box.width + '×' + box.height);
+      if (!box.prose) check(box.width >= 44 && box.height >= 44, step + ' small ' + box.name + ' ' + box.width + '×' + box.height);
       check(box.x >= -1 && box.x + box.width <= width + 1 && box.reachable, step + ' covered ' + box.name);
     }
     result.targets.push({ step, sizes });
@@ -150,13 +151,34 @@ async function checkPhone(origin, seed, width, look) {
           nodes.some(node => node.getClientRects().length > 1)), 'long facts wrap in a running paragraph');
         await paragraph.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
         await snapshot('prose');
-        for (const words of observations) {
-          const target = facts.filter({ hasText: words });
-          await tap(target);
-          const card = page.locator('.wiki-fact-card-host[open]');
-          await card.getByText(words, { exact: true }).waitFor();
-          await tap(button(card, 'Close'));
-          await card.waitFor({ state: 'hidden' });
+        // Measure the text itself. Padding on the inline span can cover a
+        // neighbour's glyphs while the middle of every fragment still works.
+        const card = page.locator('.wiki-fact-card-host[open]');
+        for (const fact of await facts.all()) {
+          const words = (await fact.textContent()).trim();
+          const lines = await fact.evaluate(node => {
+            const range = document.createRange();
+            const text = node.firstChild;
+            range.selectNodeContents(text);
+            const boxes = Array.from(range.getClientRects());
+            const word = text.data.indexOf('harbor');
+            if (word >= 0) {
+              range.setStart(text, word);
+              range.setEnd(text, word + 'harbor'.length);
+              boxes.push(range.getBoundingClientRect());
+            }
+            return boxes.map(rect => ({ x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height * .72) }));
+          });
+          assert.ok(lines.length, words);
+          for (const { x, y } of lines) {
+            await page.touchscreen.tap(x, y);
+            result.taps++;
+            const opened = await card.locator('.knowledge-card-words').textContent();
+            result.proseTaps.push({ words, x, y, opened });
+            check(opened === words, 'lower glyph at ' + x + ',' + y + ' opened ' + opened + ' instead of ' + words);
+            await tap(button(card, 'Close'));
+            await card.waitFor({ state: 'hidden' });
+          }
         }
       }
     }
