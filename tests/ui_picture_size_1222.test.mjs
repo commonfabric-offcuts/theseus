@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pngPicture, shownSize } from '../web/card-picture-layout.mjs';
+import { displayPictureSize, pngPicture, shownSize } from '../web/card-picture-layout.mjs';
 
 const signature = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
 function chunk(kind, data) {
@@ -68,4 +68,26 @@ test('non-PNG and incomplete image headers fall back to the existing image path'
   assert.equal(await pngPicture(new Blob([wrongSignature, ihdr, physical(5669)])), null);
   assert.equal(await pngPicture(new Blob([signature, ihdr.slice(0, -1)])), null);
   assert.equal(await pngPicture(new Blob(['photo'], { type: 'image/jpeg' })), null);
+});
+
+test('display copies fit the painted area at device scale and preserve the original aspect', () => {
+  const source = { width: 3200, height: 3016 };
+  const square = { width: 67, height: 67 };
+  assert.deepEqual(displayPictureSize(source, square, 2, 'cover'), { width: 143, height: 134 });
+  assert.deepEqual(displayPictureSize(source, square, 3, 'cover'), { width: 214, height: 201 });
+  assert.deepEqual(displayPictureSize(source, square, 3, 'contain'), { width: 201, height: 190 });
+  assert.deepEqual(displayPictureSize(source, { width: 1.5, height: 0 }, 3), null);
+  assert.deepEqual(displayPictureSize({ width: 48, height: 32 }, square, 2, 'cover'), { width: 48, height: 32 });
+  assert.deepEqual(displayPictureSize(source, { width: 2000, height: 100 }, 2, 'cover'), source);
+});
+
+test('a display copy does not change the original logical size or erase the animation flag', async () => {
+  const control = chunk('acTL', new Uint8Array(8));
+  const longText = chunk('tEXt', new Uint8Array(70000));
+  const picture = await pngPicture(png(physical(5669), longText, control));
+  assert.equal(picture.animated, true);
+  assert.deepEqual(shownSize(picture.width, picture.height, picture.scale), { width: 371, height: 149 });
+  assert.deepEqual(displayPictureSize(picture, { width: 300, height: 120 }, 2, 'contain'),
+    { width: 598, height: 240 });
+  assert.equal((await pngPicture(png(chunk('IDAT', new Uint8Array(0)), control))).animated, undefined);
 });
