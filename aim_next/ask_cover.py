@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from . import dossier_order
 from .ask_guidance import open_answer_reason
 from .delegation import writer_for
 from .contract import Refusal, _body, _identifier, _json, _revision
@@ -132,14 +133,22 @@ class AskCover:
             raise Refusal("INVALID_ARGUMENT", "That position is not a choice for this question")
         else:
             option = question["options"][ordinal]
+        from . import action_confirmations
+        confirmation = action_confirmations.receipt(db, ask_id)
+        # Publishing a reply can itself grant writer status.
+        if confirmation and ordinal == 0 and not self._may_say(db, topic, actor):
+            raise Refusal("FORBIDDEN", "You can no longer run this scheduled action")
         writing = answer_writing(envelope["args"], option)
         batch, changes = None, []
         if not stale and self._record_option(option):
             batch, changes = self._record_choice(db, actor, envelope, topic, question, ordinal)
+        # The public choice records consent. Only a Run should wake its
+        # owner, and Skip must still work if that owner has since left.
         reply, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
-            **writing, "quotes": [], "addressees": [ask["author_id"]],
-            "reply_to": ask_id, "intent": "tell",
-        }, decision_reply=stale, fold_answered=not stale, own_attachments_only=True)
+            **writing, "quotes": [], "addressees": [] if confirmation else [ask["author_id"]],
+            "reply_to": ask_id, "intent": None if confirmation else "tell",
+        }, decision_reply=stale, fold_answered=not stale, own_attachments_only=True,
+            settled_for=(ask["author_id"],) if confirmation else ())
         choice = {"reply_id": reply["message_id"], "option": option, "ordinal": ordinal}
         question.pop("record_undone", None)
         if stale:
@@ -153,20 +162,33 @@ class AskCover:
         if batch:
             result["wiki_record"] = batch
             affected.extend(changes)
+        if confirmation and not stale:
+            affected.extend(action_confirmations.choose(self, db, actor, ask, ordinal, confirmation))
         if not stale and ordinal == question.get("closes"):
-            root = StackRoots(db, actor).root(reply["message_id"])
+            roots = StackRoots(db, actor)
+            root = roots.root(reply["message_id"])
             # The choice was offered in the linked dossier. A later join
             # can move the reply under an unrelated root.
             if root == link["root_id"] and not (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
                 message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
                 through = reply["seq"]
-                revision = self._act_revision(db, root, "aside", actor) + 1
+                # A directed reply can return a dossier without replacing its aside.
+                # Read the old boundary and revision together before recording Done.
+                from .dossier_feed import _archived
+                prior = db.execute(
+                    "SELECT revision,json_extract(value,'$.through') FROM message_acts "
+                    "WHERE message_id=? AND kind='aside' AND owner=? ORDER BY revision DESC LIMIT 1",
+                    (root, actor)).fetchone()
+                previous_revision, boundary = prior or (0, None)
+                before = {"below": _archived(db, actor, topic_id, root, boundary, {"roots": roots, "human_reader": True}),
+                          "order_key": dossier_order.rank(db, actor, topic_id, root)["key"]}
+                revision = previous_revision + 1
                 self._clear_archive_new(db, actor, message, through)
                 done = {"ask_id": ask_id, "reply_id": reply["message_id"]}
                 version = self._record_act(db, "aside", message, actor, actor, {
                     "through": through, "done": done,
                 }, revision)
-                result["archived"] = {"root_id": root, "through": through, "aside_revision": revision}
+                result["archived"] = {"root_id": root, "through": through, "aside_revision": revision, "before": before}
                 affected.append({"kind": "acts", "id": topic_id, "version": version})
                 result.update(self._wiki_dossier_marked_done(db, actor, topic, message, done))
         return result, affected

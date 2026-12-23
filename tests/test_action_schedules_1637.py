@@ -24,7 +24,7 @@ DAILY = dict(kind="morning", time="07:00", tz="UTC")
 HOURLY = dict(kind="every_hours", every_hours=1, tz="UTC")
 
 
-class ActionSchedules(CoverCase):
+class ScheduleCase(CoverCase):
     def setUp(self):
         super().setUp()
         self.root = self.post("Friday sailing")
@@ -67,11 +67,17 @@ class ActionSchedules(CoverCase):
 
     def finish(self, run, now, outcome="done"):
         with self.clock(now):
-            reply = self.post("Result", actor="agent-a", reply_to=run)
+            reply = self.post("Result", actor="agent-a", reply_to=run, exchange="Scheduled action result")
             return self.committed(self.command("action.result", dict(action_id="check", run_message_id=run,
                                                                     reply_message_id=reply, outcome=outcome),
                                                self.target, actor="agent-a"))
 
+    def state(self, action="check"):
+        rows = self.sql("SELECT value FROM metadata WHERE key=?", ("action-schedule:" + self.root + ":" + action,))
+        return json.loads(rows[0][0]) if rows else {}
+
+
+class ActionSchedules(ScheduleCase):
     def test_runner_starts_once_and_records_owner_result(self):
         self.committed(self.config(DAILY))
         self.renew(NOW + HOUR)
@@ -88,10 +94,6 @@ class ActionSchedules(CoverCase):
         self.assertEqual(result["started_ms"], NOW + HOUR)
         self.assertEqual(self.action()["runs"][0]["reply_message_id"], result["reply_message_id"])
         self.assertEqual(self.action()["schedule"]["next_ms"], NOW + 25 * HOUR)
-
-    def state(self, action="check"):
-        rows = self.sql("SELECT value FROM metadata WHERE key=?", ("action-schedule:" + self.root + ":" + action,))
-        return json.loads(rows[0][0]) if rows else {}
 
     def test_calendar_days_local_dst_and_ready(self):
         for schedule, expected in [
@@ -144,7 +146,7 @@ class ActionSchedules(CoverCase):
         self.assertEqual(self.rows(), before)
         self.tick(NOW + HOUR)
         self.assertFalse(self.notices())
-        self.assertEqual(self.action(index=1)["runs"][0]["reason"], "not confirmed")
+        self.assertEqual(self.action(index=1)["waiting_on"], "owner")
         self.assertFalse(self.action(index=1)["schedule"]["tell_when_done"])
 
     def test_invalid_fields_do_not_overwrite_plan(self):
@@ -249,7 +251,7 @@ class ActionSchedules(CoverCase):
         self.tick(due)
         self.assertFalse(self.notices())
         self.assertNotIn("schedule", self.action())
-        self.assertEqual(self.action()["runs"][0]["reason"], "not confirmed")
+        self.assertEqual(self.action()["waiting_on"], "owner")
 
     def test_activity_skip_survives_empty_polls_and_cursor_is_bounded(self):
         plan = self.committed(self.config(dict(kind="after_activity", min_gap_hours=48, tz="UTC")))["schedule"]

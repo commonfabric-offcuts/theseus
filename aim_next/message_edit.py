@@ -41,7 +41,7 @@ import re
 import uuid
 
 from .contract import Refusal, _body, _identifier, _revision
-from .operation_records import run_notice
+from .operation_records import confirmation_notice, run_notice
 
 
 # Version 40: each later revision of a message's words, and each delivery's
@@ -852,6 +852,8 @@ class MessageEdit:
         override = agent_prose.reason(args["long_reason"]) if "long_reason" in args else None
         # 2-4. Reach, the author (a person or an agent, item 614), an outcome not reached.
         message = self._editable(db, actor, target["message_id"], people=False)
+        if confirmation_notice(db, message["id"]):
+            raise Refusal("FORBIDDEN", "A scheduled confirmation cannot be edited")
         # 5. Fenced on the revision the editor started from.
         now_words, current, _ = current_words(db, message["id"], plain=True)
         _revision(envelope["expected"], "message_revision", current)
@@ -913,6 +915,9 @@ class MessageEdit:
         # of a message that counts as handed with no record (a person's at or below the horizon, before exposures were
         # kept; an agent's from before agents' messages were recorded, item 614).
         sent = db.execute("SELECT m.seq,a.kind FROM messages m JOIN actors a ON a.id=m.author_id WHERE m.id=?", (message["id"],)).fetchone()
+        if sent["kind"] == "agent":
+            from . import action_notices
+            action_notices.edited(db, message, sent["seq"])
         below = _counted_handed(sent["kind"], sent["seq"],
                                 db.execute("SELECT coalesce(max(seq),0) FROM message_edit_horizon").fetchone()[0], _agent_from(db))
         exposed = [agent for agent in reader_agents if below or db.execute(

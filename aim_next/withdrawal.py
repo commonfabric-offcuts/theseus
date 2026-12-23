@@ -60,14 +60,17 @@ class Withdrawal:
         topic = self._topic(db, actor, ask["topic_id"])
         return self._record_withdrawal(db, actor, topic, ask)
 
-    def _record_withdrawal(self, db, actor, topic, ask):
+    def _record_withdrawal(self, db, actor, topic, ask, *, expired_at_ms=None):
         """Apply an authorized withdrawal, including every linked wait and projection."""
-        value = {"by": actor, "at_ms": _now_ms()}
+        # When Core retires a verified scheduled question, its former author
+        # might no longer have access. Notify only the remaining readers.
+        automatic = expired_at_ms is not None
+        value = {"by": actor, "at_ms": expired_at_ms if automatic else _now_ms()}
         db.execute("INSERT INTO message_withdrawals VALUES (?,?,?)", (ask["id"], actor, value["at_ms"]))
         members = [member for member in json.loads(ask["addressees"]) if member != actor]
         affected = []
         for member in members:
-            affected.extend(self._set_linked_wait(db, member, ask["id"], False, by=actor))
+            affected.extend(self._set_linked_wait(db, member, ask["id"], False, by=actor, notify_writer=not automatic))
         if is_conversation(topic):
             db.execute("DELETE FROM conversation_waits WHERE ask_id=?", (ask["id"],))
             self._sync_waits(db, topic, members)
@@ -77,8 +80,9 @@ class Withdrawal:
                 self._sync_linked_attention(db, topic, member)
         version = self._touch_topic(db, topic)
         self._sync_blocked_piece_for_message(db, ask["id"], now=value["at_ms"])
-        for reader in self._message_readers(db, ask, actor):
-            self._change(db, "actor", reader, "withdrawal", ask["id"], 1)
+        for reader in self._message_readers(db, ask, None if automatic else actor):
+            if reader is not None:
+                self._change(db, "actor", reader, "withdrawal", ask["id"], 1)
         for member in members:
             self._change(db, "actor", member, "waiting", topic["id"], version)
         result = dict(message_id=ask["id"], topic_id=ask["topic_id"], withdrawal=value, changed=True)
