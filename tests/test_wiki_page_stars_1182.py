@@ -119,7 +119,13 @@ class WikiPageStarCase(ReaderCase):
         source = self.committed(self.command('knowledge.page_create', {'name': 'Linked shore', 'kind': 'Place'},
                                              {'topic_id': 't2'}))['page_id']
         self.sql('INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,2)', (self.wiki, source))
+        scope = {'kind': 'actor', 'id': 'agent-b'}
+        before = self.store.view('agent-b', 'changes', {'scope': scope})['checkpoint']
         star = self.committed(self.star(page=source, actor='agent-b'))
+        window = {'scope': scope, 'cursor': before}
+        visible = self.store.view('agent-b', 'changes', window)
+        self.assertEqual([json.loads(row['resource_id']) for row in visible['items']
+                          if row['resource_kind'] == 'wiki_page_star'], [[self.wiki, source]])
         self.assertEqual(self.stars('agent-b')['items'][0]['topic_id'], 't1')
         self.assertEqual(self.stars('agent-b')['items'][0]['page_id'], source)
         other = self.store.view('agent-b', 'wiki_page_stars', {'topic_id': 't2'})
@@ -130,6 +136,9 @@ class WikiPageStarCase(ReaderCase):
                                     target=workspace, expected={'workspace_revision': version}))
         self.assertEqual(self.stars('agent-b')['items'], [])
         self.rejected(self.star(False, star['star_revision'], page=source, actor='agent-b'), 'FORBIDDEN')
+        hidden = self.store.view('agent-b', 'changes', window)
+        self.assertFalse(any(row['resource_kind'] == 'wiki_page_star' for row in hidden['items']))
+        self.assertGreaterEqual(hidden['checkpoint']['after_seq'], visible['checkpoint']['after_seq'])
 
     def test_schema_round_trip_and_refusal_after_an_act(self):
         from aim_next.wiki_page_stars import WIKI_PAGE_STAR_UP
