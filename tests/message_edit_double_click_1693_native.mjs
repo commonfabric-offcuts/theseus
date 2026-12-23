@@ -26,7 +26,10 @@ const passed = line => { report.checks.push(line); console.log(engine, line); };
 // cannot distinguish a line box from the rendered characters inside it.
 async function wordPoint(words, offset = 6) {
   await words.scrollIntoViewIfNeeded();
-  return words.evaluate((host, at) => {
+  return words.evaluate(async (host, at) => {
+    // An arriving design font can move the entire line between measuring
+    // the glyph and checking the hit target beside it in WebKit.
+    await host.ownerDocument.fonts.ready;
     const walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
     for (let node = walk.nextNode(); node; node = walk.nextNode()) {
       if (!node.data.includes('garden')) continue;
