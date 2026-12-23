@@ -158,7 +158,7 @@ class WikiCreateRequestCase(ReaderCase):
             "WHERE m.id IN (?,?) ORDER BY m.seq", (setup, start["message_id"]),
         ), [
             ("The wiki **Bicycles** is being set up. Its starting questions are still being prepared.", "agent-a"),
-            ("Please start on the wiki **Bicycles**. Its questions are on its Home page.", "agent-a"),
+            ("Please work on **Bicycles**: answer each open question on its Home page in plain English, then record the run.", "agent-a"),
         ])
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE intent='tell'"), [(2,)])
 
