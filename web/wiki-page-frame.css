@@ -1431,14 +1431,10 @@ summary.wiki-notes-mention-by, .wiki-notes-mention-summary { cursor: pointer; }
     display: none;
   }
   .wiki-page-frame button, .topic-knowledge .wiki-page-actions button { min-height: 44px; }
-  /* Give short facts their own hit area without padding into adjacent facts. */
+  /* Pad each fragment without changing the paragraph's line boxes. */
   .wiki-prose-paragraph .wiki-prose-sentence[role=button] {
-    display: inline-block;
-    min-block-size: 44px;
-    min-inline-size: 44px;
-    max-inline-size: 100%;
-    align-content: center;
-    vertical-align: middle;
+    padding-block: max(0px, 22px - .5em);
+    background-clip: content-box;
   }
   .wiki-project-status:not([hidden]) { flex-direction: column; align-items: flex-start; }
   .wiki-project-status-button { padding-block: .7rem; margin-block: -.7rem; }
@@ -1986,7 +1982,6 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 @media (max-width: 760px) {
   .wiki-fact-card-host {
     inset: auto 8px max(8px, env(safe-area-inset-bottom));
-    overscroll-behavior-y: auto;
     inline-size: auto;
     max-inline-size: none;
     max-height: 70vh;

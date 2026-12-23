@@ -16,6 +16,10 @@ const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'u
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
   '--wiki-frame-fixture', '--wiki-keeper-fixture', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
+const observations = [
+  'Milo watches the boats from the pier while the crew unloads the morning catch.',
+  'On windy days he waits beneath the blue bench beside the harbor office.',
+];
 let browser;
 
 async function checkPhone(origin, seed, width, look) {
@@ -48,10 +52,15 @@ async function checkPhone(origin, seed, width, look) {
         if (!node.getClientRects().length || getComputedStyle(node).visibility !== 'visible') continue;
         node.scrollIntoView({ block: 'center', behavior: 'instant' });
         await new Promise(requestAnimationFrame);
-        const { x, y, width, height } = node.getBoundingClientRect();
-        const reach = Math.min(21, height / 2 - 1);
-        const reachable = [-reach, 0, reach].every(offset =>
-          node.contains(document.elementFromPoint(x + width / 2, y + height / 2 + offset)));
+        // An inline link or sentence can end partway through a line. Its
+        // bounding rectangle includes words belonging to adjacent actions.
+        const inline = getComputedStyle(node).display === 'inline';
+        const boxes = Array.from(node.getClientRects()).filter(rect => rect.width && rect.height);
+        const { x, y, width, height } = boxes.reduce((a, b) => a.width > b.width ? a : b);
+        const reachable = inline
+          ? boxes.every(rect => node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)))
+          : [-21, 0, 21].every(offset =>
+            node.contains(document.elementFromPoint(x + width / 2, y + height / 2 + offset)));
         const name = node.getAttribute('aria-label') || node.innerText?.trim() || node.className || node.tagName;
         found.push({ name: name.slice(0, 50), x, y, width, height, reachable });
       }
@@ -75,6 +84,10 @@ async function checkPhone(origin, seed, width, look) {
       if (!attempt) {
         await snapshot(name);
         await targets(sheet, name);
+        if (name === 'new-page') {
+          check(await sheet.locator('.wiki-new-access a').evaluate(link => getComputedStyle(link).display === 'inline'),
+            'settings link stays in the visibility sentence');
+        }
         await snapshot(name + '-end');
       }
       await tap(button(sheet, 'Cancel'));
@@ -129,11 +142,22 @@ async function checkPhone(origin, seed, width, look) {
       await snapshot(title === 'Milo' ? 'short' : 'wrapped');
       await targets(frame.locator('.wiki-page-header'), 'header');
       if (title === 'Milo') {
-        const pair = frame.locator('.wiki-prose-sentence[role=button]');
-        await pair.nth(1).waitFor();
-        await targets(frame.locator('.wiki-section-prose'), 'adjacent facts');
-        const first = await pair.first().boundingBox(), next = await pair.nth(1).boundingBox();
-        check(first.y + first.height <= next.y || first.x + first.width <= next.x, 'distinct fact hit areas');
+        const paragraph = frame.locator('.wiki-prose-paragraph').first();
+        const facts = paragraph.locator('.wiki-prose-sentence[role=button]');
+        await facts.nth(3).waitFor();
+        await targets(paragraph, 'adjacent facts');
+        check(await facts.evaluateAll(nodes => nodes.every(node => getComputedStyle(node).display === 'inline') &&
+          nodes.some(node => node.getClientRects().length > 1)), 'long facts wrap in a running paragraph');
+        await paragraph.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        await snapshot('prose');
+        for (const words of observations) {
+          const target = facts.filter({ hasText: words });
+          await tap(target);
+          const card = page.locator('.wiki-fact-card-host[open]');
+          await card.getByText(words, { exact: true }).waitFor();
+          await tap(button(card, 'Close'));
+          await card.waitFor({ state: 'hidden' });
+        }
       }
     }
     const menu = page.getByRole('menu', { name: 'Page actions', exact: true });
@@ -164,6 +188,8 @@ async function checkPhone(origin, seed, width, look) {
       check(sheet.x >= 0 && sheet.x + sheet.width <= width && sheet.height <= height * .7 + 1 &&
         sheet.y + sheet.height <= height - 7 && sheet.y + sheet.height >= height - 40, 'bottom fact card');
       if (!i) {
+        check(await card.evaluate(node => getComputedStyle(node).overscrollBehaviorY === 'contain'),
+          'scrolling stops at the bottom of the fact sheet');
         await snapshot('fact');
         await targets(card, 'fact');
       }
@@ -197,8 +223,16 @@ async function checkPhone(origin, seed, width, look) {
 }
 
 try {
-  const { origin } = await control({ method: 'ready' });
+  const { origin, actor } = await control({ method: 'ready' });
   const seed = await control({ method: 'wiki_frame_setup', discussions: true, second_wiki: true, records_contents: true });
+  const contents = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents',
+    args: { wiki_id: seed.wiki } });
+  const milo = contents.items.find(item => item.name === 'Milo');
+  for (const [index, words] of observations.entries()) {
+    const placed = await control({ method: 'wiki_panels_neighbor', key: 'phone-prose-' + index,
+      place: 'prose', page: milo.id, section: 'About', words });
+    assert.equal(placed.status, 'committed');
+  }
   await control({ method: 'wiki_keeper_setup' });
   const changed = await control({ method: 'wiki_keeper_change', wiki_id: seed.wiki, keeper_id: 'fixture-keeper-a' });
   assert.equal(changed.status, 'committed');
