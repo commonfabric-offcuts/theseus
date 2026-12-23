@@ -55,12 +55,17 @@ def approved(state, recipients):
     return [allowed[r.lower()] for r in recipients]
 
 
+def check_outbox(outbox):
+    info = outbox.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+            and stat.S_IMODE(info.st_mode) == 0o700)
+
+
 def prune_outbox(outbox):
     try:
-        info = outbox.lstat()
+        check_outbox(outbox)
     except FileNotFoundError:
         return
-    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077)
     cutoff = time.time() - IMAGE_RETENTION
     for folder in outbox.iterdir():
         if re.fullmatch(r'[0-9a-f]{64}', folder.name):
@@ -69,12 +74,14 @@ def prune_outbox(outbox):
                 shutil.rmtree(folder)
 
 
-def deliver(state, request, images, recipients, runner):
+def deliver(state, request, images, recipients, runner, *, outbox=None):
     # Only generated private paths reach Messages, never any paths from the queue.
     paths = []
     if images:
-        outbox = state / 'outbox'
+        if outbox is None:
+            outbox = state / 'outbox'
         outbox.mkdir(mode=0o700, exist_ok=True)
+        check_outbox(outbox)
         folder = outbox / key_for(request['id'])
         folder.mkdir(mode=0o700)
         for index, (suffix, data) in enumerate(images):
@@ -93,7 +100,7 @@ def deliver(state, request, images, recipients, runner):
             os.utime(folder, None)
 
 
-def process(path, state, runner):
+def process(path, state, runner, *, outbox=None):
     key = path.stem
     saved = state / path.name
     original = receipt(saved, key, private=True)
@@ -120,27 +127,30 @@ def process(path, state, runner):
     if not now < envelope['expires'] <= now + RECEIPT_TIMEOUT + CLOCK_SKEW:
         return result
     try:
-        deliver(state, request, images, recipients, runner)
-    except (OSError, ValueError, subprocess.SubprocessError):
+        deliver(state, request, images, recipients, runner, outbox=outbox)
+    except (Refused, OSError, ValueError, subprocess.SubprocessError):
         return result
     result = {'key': key, 'status': 'sent'}
     publish(saved, result, replace=True, private=True)
     return result
 
 
-def drain(spool, state, *, runner=subprocess.run):
+def drain(spool, state, *, runner=subprocess.run, outbox=None):
     info = state.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077)
     # Serialize the private ledger across overlapping helper launches.
     lock = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        # After an upgrade, still expire old copies without moving or replaying them.
         prune_outbox(state / 'outbox')
+        if outbox is not None:
+            prune_outbox(outbox)
         for path in (spool / 'requests').iterdir():
             if not re.fullmatch(r'[0-9a-f]{64}\.json', path.name):
                 continue
             try:
-                result = process(path, state, runner)
+                result = process(path, state, runner, outbox=outbox)
                 publish(spool / 'receipts' / path.name, result, replace=True)
                 path.unlink(missing_ok=True)
             except INVALID:

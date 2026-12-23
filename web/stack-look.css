@@ -3301,6 +3301,11 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
 #messages[data-single-dossier-view] > :is(.reply-stack:not([data-center-dossier]),.topic-window-gaps,.topic-dossier-gap,.stack-controls,.moved-dossiers),
 #messages[data-single-dossier-view] > .reply-stack > .stack-placed-line{display:none}
 #messages[data-single-dossier-view] .reply-stack[data-center-dossier] > .stack-frame-head{display:block}
+/* A centered Black dossier follows the Feed header with its tab above it.
+   The inter-dossier gap is only needed in the scrolling list. */
+:root[data-look=black] #messages[data-single-dossier-view]:not(.only-new,[data-notices-page]) > .reply-stack[data-center-dossier] {
+  margin-block-start: var(--stack-tab-h);
+}
 #messages[data-notices-page] > :is(.topic-window-gaps, .topic-dossier-gap, .stack-controls, .moved-dossiers, .one-dossier-caught-up),
 main:has(#messages[data-notices-page]) .new-above,
 #messages[data-notices-page] > .reply-stack[data-notice-card] > :is(.stack-frame-head, .dossier-cover, .stack-placed-line),
