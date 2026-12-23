@@ -107,7 +107,10 @@ Subtree Undo recreates the folders parent first and restores every placement.
 It unarchives only topics archived by this deletion, skipping any already
 unarchived. A change to any affected placement, even a move followed by a
 move back, prevents the entire Undo. The tree, placements and topic state
-change in one transaction.
+change in one transaction. Core stores subtree Undo separately from Ungroup.
+After a code rollback, a version that only supports Ungroup refuses subtree
+Undo with `REVISION_CONFLICT` and leaves the saved tree intact. A new Undo
+request can restore it once a version with subtree support is running again.
 Undo returns the resulting `folder`, `workspace_id` and `undo_of`.
 Retrying with the same request ID replays the receipt. The folder menu offers
 Undo for six seconds after renaming or deleting. After deletion the toast

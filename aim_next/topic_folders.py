@@ -29,6 +29,8 @@ FOLDER_DOWN = ("DROP TABLE folder_entries", "DROP TABLE topic_folders")
 FOLDER_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM topic_folders) OR EXISTS (SELECT 1 FROM folder_entries)"
 PLACEMENT_REVISION = "folder_placement:"
 DELETION_INVERSE = "folder_deletion_inverse:"
+# An Ungroup-only reader would restore just the root and consume the inverse.
+ARCHIVE_DELETION_INVERSE = "folder_archive_deletion_inverse:"
 POSITIONED_ORDER_INVERSE = "folder_positioned_order:"
 ADVANCE_REVISION = " ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1"
 
@@ -470,8 +472,9 @@ class TopicFolders:
         if archive:
             inverse.update(descendants=descendants, archived_topics=sorted(archived))
             result.update(folders_deleted=len(deleting), topics_archived=len(archived), topics_kept=moved)
+        prefix = ARCHIVE_DELETION_INVERSE if archive else DELETION_INVERSE
         db.execute("INSERT INTO metadata(key,value) VALUES (?,?)",
-                   (DELETION_INVERSE + _json([actor, operation_id]), _json(inverse)))
+                   (prefix + _json([actor, operation_id]), _json(inverse)))
         return result, self._folder_change(db, workspace, folder_id, revision)
 
     def _command_folder_edit_undo(self, db, actor, envelope):
@@ -504,11 +507,13 @@ class TopicFolders:
                 "undo_of": forward_id}, self._folder_change(db, workspace, folder_id, revision)
 
     def _restore_deleted_folder(self, db, workspace, actor, forward_id, conflict):
-        key = DELETION_INVERSE + _json([actor, forward_id])
-        saved = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
-        if saved is None:
+        suffix = _json([actor, forward_id])
+        saved = db.execute("SELECT key,value FROM metadata WHERE key IN (?,?)",
+                           (DELETION_INVERSE + suffix, ARCHIVE_DELETION_INVERSE + suffix)).fetchall()
+        if len(saved) != 1:
             raise conflict
-        inverse = json.loads(saved["value"])
+        key, value = saved[0]
+        inverse = json.loads(value)
         folder, children, entries = inverse["folder"], inverse["children"], inverse["entries"]
         folder_id, parent = folder["id"], folder["parent_id"]
         try:

@@ -3,8 +3,8 @@ import json
 import sqlite3
 from unittest import mock
 
+from aim_next import topic_folders
 from aim_next.contract import LIMITS, Refusal
-from aim_next.topic_folders import DELETION_INVERSE
 import test_build_topics
 import test_topic_folder_commands_914 as folders
 import test_topic_state
@@ -55,7 +55,7 @@ class ArchiveFolderCase(folders.PipelineCase):
         self.assertEqual({row[0] for row in self.sql("SELECT id FROM topics WHERE archived=1")}, {"managed", "old"})
         self.assertEqual(self.sql("SELECT id FROM topic_folders ORDER BY name"), [(outside,), (parent,)])
         self.assertEqual(self.delete_tree(root, actor="agent-b"), receipt)
-        key = DELETION_INVERSE + json.dumps(["agent-b", "delete-tree"], separators=(",", ":"))
+        key = topic_folders.ARCHIVE_DELETION_INVERSE + json.dumps(["agent-b", "delete-tree"], separators=(",", ":"))
         saved = json.loads(self.sql("SELECT value FROM metadata WHERE key=?", (key,))[0][0])
         self.assertEqual(saved["archived_topics"], ["managed"])
         self.assertEqual(len(saved["entries"]), 8)
@@ -67,6 +67,26 @@ class ArchiveFolderCase(folders.PipelineCase):
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
         self.assertEqual(self.undo_edit("delete-tree", actor="agent-b", op="restore-tree"), undo)
         self.rejected(self.undo_edit("delete-tree", actor="agent-b"), "REVISION_CONFLICT")
+
+    def test_rollback_cannot_consume_a_subtree_as_ungroup(self):
+        root = self.folder("Root")
+        self.folder("Child", parent_id=root["id"], topic_ids=["t1"])
+        before = self.snapshot()
+        self.committed(self.delete_tree(root))
+        # The Ungroup-only reader looks up this exact key, commits a partial
+        # restore if it exists and refuses without writing if it is absent.
+        legacy_key = 'folder_deletion_inverse:["owner","delete-tree"]'
+        self.assertEqual(self.sql("SELECT 1 FROM metadata WHERE key=?", (legacy_key,)), [])
+        self.committed(self.undo_edit("delete-tree"))
+        self.assertEqual(self.snapshot(), before)
+
+        # Plain Ungroup must remain readable after the same rollback.
+        revision = self.sql("SELECT revision FROM topic_folders WHERE id=?", (root["id"],))[0][0]
+        self.committed(self.change_folder("delete", root, revision=revision, op="ungroup"))
+        legacy_key = 'folder_deletion_inverse:["owner","ungroup"]'
+        self.assertEqual(self.sql("SELECT 1 FROM metadata WHERE key=?", (legacy_key,)), [(1,)])
+        self.committed(self.undo_edit("ungroup"))
+        self.assertEqual(self.snapshot(), before)
 
     def test_root_undo_skips_an_independent_unarchive_and_restores_waits(self):
         self.build_topic("other")
