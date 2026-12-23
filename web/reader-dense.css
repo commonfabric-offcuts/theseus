@@ -36,7 +36,8 @@ dialog#reader[open]:not([data-card-reply]){
 
   /* The words, at reading size. */
   .reading-pane{padding:.8rem 1.25rem 0}
-  .reading-pane article{font-size:.95rem;line-height:1.6}
+  .reading-pane article{font-size:.95rem}
+  #source-body[data-designed]:not([data-designed-plain]){line-height:1.6}
 
   &[data-layout=stacked] #reader-composer[data-compose=line]>.compose-head{margin:0}
   &[data-layout=stacked] #reader-composer[data-compose=line]>.compose-head>:not(.review-chips){display:none}

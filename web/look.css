@@ -62,9 +62,8 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       box-shadow:0 34px 70px -24px rgb(0 0 0/.85),0 2px 0 #d6cfc0}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .notebook-sheet-head{border-bottom-color:#e2dccf}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .notebook-sheet-title{font-family:var(--look-book);font-weight:700;font-size:1.25rem;letter-spacing:0}
-    :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) :is(.deck-opening,.deck-words){font-family:var(--look-book);font-size:1.04rem;line-height:1.6}
+    :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) :is(.deck-opening,.deck-words){font-family:var(--look-book);font-size:1.04rem}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .deck-opening{font-size:1.12rem}
-    :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .deck-card:not(.deck-tinted) .deck-words{color:#4a463e}
   }
   @media(prefers-color-scheme:light){:root[data-look=paper]{
     --look-deep:#e7e6e1;--look-floor:#f4f4f1;--muted:#5e686f;
@@ -692,5 +691,59 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       --things-quiet: var(--dock-heading);
       --ink: var(--dock-ink);
     }
+  }
+}
+
+/* Use the reading surface's own ink and accent, including tinted cards. */
+:root :is(.notebook-rendered, .deck-opening, .deck-words, .page-here-body,
+  .message-preview, #source-body:not([data-designed]:not([data-designed-plain])),
+  .cover-stands, .cover-section-body, .wiki-prose-paragraph) {
+  --reading-code: color-mix(in srgb, var(--accent) 40%, var(--ink));
+  color: color-mix(in srgb, var(--ink) 90%, transparent);
+  line-height: 1.7;
+
+  :root[data-look=black] & {
+    --reading-code: color-mix(in srgb, var(--ink) 76%, transparent);
+  }
+
+  :is(strong, b, h1, h2, h3, h4, .md-heading) {
+    --terminal-weight: 600;
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  :is(li + li, .md-list-passage + .md-list-passage) { margin-top: .4em; }
+
+  .md-code {
+    --terminal-weight: 400;
+    background: none;
+    color: var(--reading-code);
+    border-radius: .2rem;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  /* The author can still reach the adjacent Copy control when editing code. */
+  .md-code:not(.inline-code-editable.feed-fence-anchor) { padding: 0; }
+
+  .md-code.inline-code-click:is(:hover, :focus-visible, [data-copy-focus], [data-copied],
+    :has(> .inline-code-copy:focus-visible)) {
+    --reading-code-fill: color-mix(in srgb, var(--ink) 12%, transparent);
+    background: var(--reading-code-fill);
+    box-shadow: 0 0 0 .22em var(--reading-code-fill);
+    outline: none;
+  }
+
+  /* Terminal sets line height and font size on each element. Keep the prose
+     spacing and relative code size without changing its compact controls. */
+  :root[data-type=terminal] & {
+    &, :where(.md-p, .md-list, .md-item, .md-item-words, .wiki-prose-sentence) {
+      line-height: 1.7 !important;
+    }
+
+    .md-code { font-size: .88em !important; }
   }
 }
