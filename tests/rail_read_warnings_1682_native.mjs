@@ -22,7 +22,7 @@ try {
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [390, 1440]) for (const look of ['paper', 'black']) {
     const phone = width === 390;
-    const record = { width, look, checks: [] };
+    const record = { width, look, checks: [], held: [] };
     report.cases.push(record);
     page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, isMobile: phone,
       hasTouch: phone, colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
@@ -35,6 +35,15 @@ try {
     record.served = await verifyPencilBuild(page, build);
     const press = locator => phone ? locator.tap() : locator.click();
     const shot = key => page.screenshot({ path: join(output, look + '-' + width + '-' + key + '.png') });
+    // Opening the phone rail can itself start reads. Hold unrelated
+    // responses so only the deliberate success below can clear a warning.
+    const resume = Promise.withResolvers();
+    await page.route('**/api/view*', async route => {
+      record.held.push(route.request().postDataJSON().name);
+      await resume.promise;
+      await route.continue().catch(() => {});
+    });
+    page.once('close', resume.resolve);
     if (phone) await press(page.locator('#rail-open'));
     const dot = page.locator('#rail .connection-dot');
     const panel = page.locator('.connection-panel');
@@ -52,7 +61,7 @@ try {
         const body = code ? { error: { code, message: 'Refusal detail' } } : {};
         const api = new Api('fixture', () => new Response(JSON.stringify(body), { status }), async () => {});
         try {
-          if (name) await api.view(name);
+          if (name) await api.view(name, {}, { readClass: id === 'app-status' ? 'background' : 'foreground' });
           else await api.command({ kind: 'draft.save' });
         } catch (error) {
           if (error.details?.error?.code !== code) throw error;
@@ -125,6 +134,7 @@ try {
     }
     assert.match(await app.innerText(), /Refusal detail/);
     await shot('refusal');
+    resume.resolve();
     await page.close();
     console.log(width, look, 'passed');
   }
