@@ -152,16 +152,21 @@ class _Build:
     def fact(self, page, section, fact):
         field = _label(fact.get("field", "Note"), "Field")
         found = self.db.execute(
-            "SELECT id FROM knowledge_facts INDEXED BY knowledge_page_facts "
+            "SELECT id,revision FROM knowledge_facts INDEXED BY knowledge_page_facts "
             "WHERE about=? AND state='current' AND section=? AND workspace_id=? AND field=? "
             "AND subject=? AND words=? AND kind<>'task' LIMIT 1",
             (page["id"], section, page["workspace_id"], name_key(field), fact["subject"], fact["words"]),
         ).fetchone()
         if found:
+            # A keeper can link a previously filed answer on a later run.
+            if "answers" in fact:
+                _, changes = self.store._link_direct_answer(
+                    self.db, self.actor, found["id"], found["revision"], fact["answers"])
+                self.affected.extend(changes)
             self.remember_fact(section, field, found["id"])
             return False
         args = self.words(fact)
-        args.update({k: fact[k] for k in ("kind", "unchecked") if k in fact})
+        args.update({k: fact[k] for k in ("kind", "unchecked", "answers") if k in fact})
         new = self.apply(self.store._command_knowledge_add, {"topic_id": self.wiki["topic_id"]}, args)
         placement = dict(page_id=page["id"], field=field, section=section)
         placement.update({k: fact[k] for k in ("value", "date_ms", "cardinality") if k in fact})

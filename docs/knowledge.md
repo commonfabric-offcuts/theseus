@@ -210,7 +210,10 @@ and Summary). Open questions and Frontier show their newest entries
 first. The header gives the set keeper, cadence, approval setting, last
 run and the effective research agent's ID and name when available. The
 weekly count includes facts the set keeper recorded on the Wiki's pages,
-or the configured researcher for a keeperless Wiki.
+or the configured researcher for a keeperless Wiki. The header's
+`question_counts` gives `answered` and `total` across all current opening
+questions on Home, including later pages. Each question counts once if
+any linked answer is current. A disputed answer alone does not count.
 Each returned open question includes its `topic_id` and `thread_count`
 for the same discussion control used on Wiki pages. The count comes from
 the reader's visible discussion roots and is batched with the Home read.
@@ -365,8 +368,10 @@ you for a dossier.
 
 Work the open questions from sources such as web pages, files or
 dossiers. Follow step 4 of the Keeper runbook for Concept pages or Home.
-When direct recording is allowed, add, place and verify sourced facts,
-then link a current answer with `know link ANSWER --answers QUESTION`.
+When direct recording is allowed, write the answer in plain English using
+`know add TOPIC --subject SUBJECT --sources JSON --answers QUESTION WORDS`.
+File the returned revision and verify the sourced answer. For an existing
+fact use `know link ANSWER --answers QUESTION`.
 When approval is required, offer the answer with `know propose` and
 `--answers QUESTION`. Check the returned state as in step 4. Propose new
 questions for Frontier with `--question` and a short reason. Omit the
@@ -435,7 +440,9 @@ takes `date_ms` and accepts `cardinality: "one"` or `"many"` in place of the
 containing section. An agent needs direct recording permission. A failure
 rolls back the entire build. A retry with the same operation ID returns
 the saved receipt. A new operation reuses current pages by name, sets views
-before placing facts and keeps matching entries.
+before placing facts and keeps matching entries. A fact can give
+`answers` as a question ID. Core checks and links that answer even if it
+reuses a matching fact. Repeating the same link leaves its revision alone.
 
 The receipt contains `pages` in input order. Each entry gives `page_id`,
 `name`, `created`, `views_set`, `facts_added`, `facts_kept`, `tasks_added`,
@@ -533,6 +540,13 @@ Contents links support opening in another tab, and Back and
 Forward revisit the earlier Wiki or Feed view. Use Copy link at the top of a
 Wiki Home or page to share its address. On a phone, the actions menu offers
 Copy link and Share when the browser supports it.
+
+On phones, Contents expands in place and closes when you choose a page.
+The keeper action sits below the name. Facts open in a bottom sheet and
+discussions expand below their rows. New page and New wiki use the full
+screen, with actions above the bottom safe area. Keep controls at least
+44 by 44 CSS pixels. In running prose, each fact follows its own text so
+tapping a word never opens a fact on the next line.
 
 The address opens only if the reader can open the named Wiki and page.
 A deleted page in a readable Wiki offers a way to its Home. Undo makes
@@ -739,7 +753,10 @@ agent on that outcome. `knowledge_wiki` reads a Wiki by ID for its outcome's
 readers and returns the owning topic revision. `aim-next wiki show WIKI`
 uses this view. `aim-next wiki ran WIKI` records the current server time
 through `wiki.ran` only when written by that Wiki's keeper or the effective
-research agent of a Learns Wiki.
+research agent of a Learns Wiki. Its receipt includes `open_questions`,
+the number of current opening questions without a current answer, or zero
+for other Wikis. A positive count prompts the keeper to follow up and
+still records the run.
 
 When a Learns Wiki finishes its first run (`last_run_ms` was null), Core
 looks for a current Home page at position zero in the Wiki. It adds that
@@ -974,11 +991,14 @@ in `recent` when a newly created page falls beyond the preview. Here
 ## Wiki page frame
 
 `knowledge_wikis` lists the current wikis in a readable topic, with
-`can_create` for the New wiki action. Open a wiki
-with `knowledge_wiki_contents` using its `wiki_id`. The response pages its
-current Contents by position and page ID. Each member is checked against its
-own outcome in the same query. The proposed count includes open proposals
-linked to this wiki, including unplaced proposals. Keeps text is a description.
+`can_create` for the New wiki action. Each item includes `home_page_id`,
+the ID of its current Home page at position zero in the same outcome, or
+`null` if none qualifies. The outcome list (`outcome_knowledge_wikis`) omits
+this field. Open a wiki with `knowledge_wiki_contents` using its `wiki_id`.
+The response pages its current Contents by position and page ID. Each
+member is checked against its own outcome in the same query. The proposed
+count includes open proposals linked to this wiki, including unplaced
+proposals. Keeps text is a description.
 
 Wiki Home displays the assigned keeper’s name (`keeper_name`, paired with
 `keeper_id`). The Contents response includes the owning `topic_revision`
@@ -1351,8 +1371,8 @@ alone does not grant access to the outcome's Knowledge.
 
 | Command | Target | Arguments |
 | --- | --- | --- |
-| `knowledge.add` | `{topic_id}` | `subject`, `words`, `sources`, optional `dossier_id`, `kind`, `unchecked`, `names` |
-| `knowledge.supersede` | `{fact_id}` | The base fact fields from add in the original topic (without `names`) |
+| `knowledge.add` | `{topic_id}` | `subject`, `words`, `sources`, optional `dossier_id`, `kind`, `unchecked`, `names`, `answers` |
+| `knowledge.supersede` | `{fact_id}` | The base fact fields from add in the original topic (without `names` or `answers`) |
 | `knowledge.retire` | `{fact_id}` | None |
 | `knowledge.pin` | `{fact_id}` | `pinned` (boolean) |
 | `knowledge.link` | `{fact_id}` | `rel`, `target_kind`, `target_id`, optional `linked` (boolean, defaults to true) |
@@ -1368,7 +1388,11 @@ A subject and fact text are nonblank and at most 500 characters each.
 The optional unchecked note and source labels use the same length limit.
 `kind` is `fact` (the default), `decision`, `unknown`, `artifact` or `task`.
 `knowledge.add` also accepts `question` for an open question. It starts
-unfiled. `knowledge.place` checks the page's recording policy and leaves
+unfiled. On an answer, give `answers` as a question ID. The add and
+`knowledge.link` commit together under the same recording rules as a
+separate link. A refused link leaves no fact. Use the returned
+`fact_revision` (2 for a linked answer) for subsequent placement.
+`knowledge.place` checks the page's recording policy and leaves
 existing values in place. `knowledge.supersede` can reword a question
 or answer it, but cannot turn an ordinary fact into a question.
 `sources` is a list of up to 32 distinct pointers, each with a `kind`,
@@ -1797,7 +1821,31 @@ enter it in the transaction that records them. Rolling back to schema
 Core counts it with `wiki_totals` inside the send transaction and refuses
 `WIKI_EMPTY` if there are no pages. For a successful send, the metadata key
 `wiki_done.v1:<message_id>` stores `wiki_id`, `name`, `pages`, `facts`, `tasks`,
-`proposed` and the message time in `at_ms`. The receipt survives edits unchanged.
+`proposed` and the message time in `at_ms`. Ordinary edits leave the receipt unchanged.
+
+When the current keeper records the first `wiki.ran` for a scheduled Tell,
+Core posts a completion Ask to the outcome owner in the Wiki’s topic. The
+Ask shows the run window in the schedule’s time zone and a counted receipt
+with `scheduled: true` and the keeper ID at run time. If escaping the Wiki
+name would exceed the Brief limit, only the summary shortens the name.
+The receipt keeps it in full. For Research Wikis, the receipt also freezes the
+number of opening questions answered and the total at that run. Manual
+Tells and repeat completions create no Ask. When no readable page exists,
+the scheduler still records the run time but sends no ready notice.
+
+The schedule remembers the Ask ID. The next scheduled completion revises
+that keeper’s still-open Ask, including the counts, time and choices, in
+one transaction. When a new keeper completes the next scheduled run, Core
+withdraws the previous open Ask with the note “Replaced by the newer run”
+and publishes the new keeper’s Ask together. Each Ask keeps its author.
+An answered, withdrawn or closed Ask stays in history
+and the new run gets its own Ask.
+
+**Looks right** is the default and settles the Ask. **Needs changes** opens
+a quoted reply to the current keeper, even on the previous keeper’s Ask.
+If there’s no keeper or default researcher, the owner chooses a recipient.
+When proposals are pending, **Review proposals**
+comes first and opens All in that Wiki’s Proposed view, even after a handoff.
 
 Feed and Reader look up a page of receipts by key. The optional `wiki_done`
 on each visible message adds the current `workspace_id` and `topic_id` for

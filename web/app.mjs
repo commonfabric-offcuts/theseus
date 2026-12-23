@@ -43,6 +43,7 @@ import { fileDossierKey, readerMessageKey } from './pane-keys.mjs';
 import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute, contestedWikiTarget } from './menu-route.mjs';
+import { completionChoice, completionTarget, readCompletion } from './wiki-completion.mjs';
 import { writeTopicOnArrival } from './topic-writing.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
@@ -3774,10 +3775,7 @@ function paintPinnedCard(card, item, current) {
   };
   try {
     paintCardColor(card, item, bootstrap.actor, colorShown);
-    const author = card.querySelector(':scope > .message-author');
-    paintMessageByline(author, item);
-    appendOutside(author, item);
-    if (item.whisper) paintWhisperAuthor(author, item, bootstrap.actor, document, displayActor);
+    paintPinnedAuthor(card.querySelector(':scope > .message-author'), item);
     messageCards.paintBody(card, item, { pinCurrent: current });
     paintMessageEntry(card, item, feedMessages(), current);
     const quiet = agentTalk(item, bootstrap.actor, bootstrap.actor_kind, whisperPeople().kindOf);
@@ -3902,6 +3900,8 @@ const dataSubjectStrips = new WeakMap();
 function wikiDoneChip(receipt) {
   const { name, pages, facts, proposed, topic_id, wiki_id } = receipt;
   const counts = [pages === 1 ? '1 page' : `${pages} pages`, facts === 1 ? '1 fact' : `${facts} facts`];
+  const questions = receipt.question_counts;
+  if (questions?.total) counts.push(`${questions.answered} of ${questions.total} answered`);
   if (proposed > 0) counts.push(`${proposed} waiting in Proposed`);
   const label = ['Wiki', name, ...counts].join(' · ');
   const button = node('button', label + ' ↗', 'message-data-subject wiki-done');
@@ -6258,11 +6258,7 @@ function paintCardAuthor(author, item) {
   const retained = messageEntries.get(item.id), entry = retained ?? author, previousUpdate = entry.querySelector('.message-update');
   const struck = cardScroll?.revisions.get(item.id) === revisionOf(item) && cardScroll.wholes.has(item.id)
     ? cardScroll.strikes.get(item.id) : item.struck;
-  const changes = { struck, item, read: async ref =>
-    checkedView(await api.view('source', { source_ref: ref }, { readClass: 'foreground' }), bootstrap.instance_id),
-    shown: () => messageChanges?.shown(item.id, revisionOf(item)) ?? true,
-    toggle: () => toggleMessageChanges(item.id, revisionOf(item)) };
-  paintMessageByline(author, item, changes);
+  paintMessageByline(author, item, struck);
   const principal = author.querySelector('.delegated-for');
   if (item.author_kind === 'agent') {
     const agentName = item.writer_id ? principal : author.querySelector('.author-name');
@@ -6332,7 +6328,17 @@ function paintCardAuthor(author, item) {
   refreshFoldCue(author);
 }
 
-function paintMessageByline(author, item, changes = null) {
+function paintPinnedAuthor(author, item) {
+  paintMessageByline(author, item, item.struck);
+  appendOutside(author, item);
+  if (item.whisper) paintWhisperAuthor(author, item, bootstrap.actor, document, displayActor);
+}
+
+function paintMessageByline(author, item, struck) {
+  const changes = { struck, item, read: async ref =>
+    checkedView(await api.view('source', { source_ref: ref }, { readClass: 'foreground' }), bootstrap.instance_id),
+    shown: () => messageChanges?.shown(item.id, revisionOf(item)) ?? true,
+    toggle: () => toggleMessageChanges(item.id, revisionOf(item)) };
   paintAuthor(author, displayActor(messageWriter(item)), Number.isSafeInteger(item.sent_ms) ? item.sent_ms : null,
     marks?.state(item.id)?.marked === true, wasEdited(item), carriesOf(item), changes, delegationLabel(item, displayActor));
 }
@@ -6842,13 +6848,15 @@ function wikiChoiceFollowUp(row, ordinal) {
   const tonight = row.default === 'Review' && row.options?.length === 3 && row.options[ordinal] === 'Review' &&
     row.options.includes('Record all') && row.options.includes('Skip tonight');
   const contested = row.default === 'Looks good' && row.options?.[ordinal] === 'Review contested';
-  if (!tonight && !contested) return;
+  const completion = completionChoice(row, ordinal);
+  if (!tonight && !contested && !completion) return;
   const landing = landingSerial, gesture = readingGesture;
   const current = () => landingSerial === landing && readingGesture === gesture && !retired && !topicUnavailable &&
     !shell.peopleFenced && !api.signedOut && (!registry || !authorityReviewPending());
   return async receipt => {
     if (!current()) return;
     const { topic_id: topicId, message_id: messageId } = receipt.result;
+    if (completion) return wikiCompletionFollowUp(topicId, [messageId, row.revision, receipt.result.choice.reply_id], current);
     try {
       const { read } = knowledgeControls(current);
       const feed = await read('topic_messages', { topic_id: topicId, message_ids: [messageId] });
@@ -6867,7 +6875,7 @@ function wikiChoiceFollowUp(row, ordinal) {
       return async () => {
         if (!current() || reader?.dialog.open) return;
         if (topic?.id === topicId) {
-          if (tonight) await openWikiTonight(wiki);
+          if (tonight) await openWikiProposals(wiki);
           else await openContestedWiki(topicId, wiki.id, { question, current, wiki });
         } else {
           const act = tonight ? 'wiki-tonight' : 'wiki-contested';
@@ -6912,13 +6920,39 @@ async function openContestedWiki(topicId, wikiId, { question, current = () => tr
   }
 }
 
-async function openWikiTonight(wiki) {
-  const current = () => topic?.id === wiki.topic_id && !retired && !topicUnavailable && !shell.peopleFenced;
+async function wikiCompletionFollowUp(topicId, ids, current) {
+  try {
+    const action = await readCompletion(knowledgeControls(current).read, current, topicId, bootstrap.actor, ids);
+    if (!current() || !action) return;
+    const { wiki, ask, review } = action;
+    return async () => {
+      if (!current() || reader?.dialog.open) return;
+      if (topic?.id !== topicId) {
+        return openDestination({ ...topicTarget(topicId), act: 'wiki-completion', choice: JSON.stringify(ids) }, wiki.name);
+      }
+      if (review) return openWikiProposals(wiki, false, current);
+      const ref = { kind: 'message', id: ask.id };
+      const opened = await openSource(ref, $('main'), marks.capture(ask.id), 'reply', null, { land: true, still: current });
+      if (opened && registry.isCurrent(opened) && revisionOf(reader.source) === ask.revision &&
+          reader.source.body === ask.body) reader.quoteChoiceQuestion(ask.id, ask.body, action.keeper);
+    };
+  } catch (error) {
+    if (current()) stayedWhy(error.message || 'Couldn’t open the Wiki.');
+  }
+}
+
+async function openWikiProposals(wiki, tonight = true, still = () => true) {
+  const current = () => still() && topic?.id === wiki.topic_id && !retired && !topicUnavailable && !shell.peopleFenced;
   if (!current()) return;
   await showTopicKnowledge();
   if (!current() || !topicKnowledge) return;
-  const frame = await topicKnowledge.openWiki(wiki);
-  if (current() && frame?.active()) await frame.openProposed({ tonight: true });
+  // The completion is already a navigation. Starting a second one here
+  // would invalidate the choice before Proposed opens.
+  const frame = tonight ? await topicKnowledge.openWiki(wiki) :
+    await topicKnowledge.openWiki(wiki, null, false, current, false);
+  if (!current() || !frame?.active()) return;
+  await frame.openProposed({ tonight });
+  if (!tonight && current() && frame.active()) rememberTopicView(topicWikiTarget(wiki.topic_id, wiki.id), true);
 }
 async function closeReaderAfterAction(presentation, answer) {
   if (!registry.isCurrent(presentation) ||
@@ -11076,15 +11110,19 @@ function toggleMessageChanges(id, revision) {
   messageChanges?.toggle(id, revision);
   const focus = document.activeElement;
   let replacement = null;
-  keepListAnchor(() => {
-    const item = views.messages.get(id), entry = messageEntries.get(id), card = entry && cardIn(entry);
-    if (!item || !card || revisionOf(item) !== revision) return;
+  const redraw = (card, item, paintByline) => {
+    if (!card || item?.id !== id || revisionOf(item) !== revision) return;
     const author = card.querySelector(':scope > .message-author');
     const focused = author?.contains(focus) && focus?.classList.contains('message-changes-toggle');
     const preview = card.querySelector(':scope > .message-preview');
     if (preview) redrawMessageWords(preview, displayRules(), { showChanges: messageChanges.shown(id, revision) });
-    if (author) paintCardAuthor(author, item);
+    if (author) paintByline(author, item);
     if (focused) replacement = author.querySelector('.message-changes-toggle');
+  };
+  keepListAnchor(() => {
+    const entry = messageEntries.get(id);
+    redraw(entry && cardIn(entry), views.messages.get(id), paintCardAuthor);
+    topicPins?.forEachCard((card, item) => redraw(card, item, paintPinnedAuthor));
   });
   if (reader?.dialog.open && reader.source?.source_ref?.kind === 'message' && reader.source.source_ref.id === id && !reader.presentation?.sourceUnavailable) {
     const origin = $('reader-origin'), focused = origin?.contains(focus) && focus?.classList.contains('message-changes-toggle');
@@ -13127,10 +13165,16 @@ async function initialize() {
     await openWikiDiscussion({ kind: route.choice.slice(0, split), ref: route.choice.slice(split + 1),
       topicId: route.id, messageId: route.message }, $('main'));
   });
+  if (route.act === 'wiki-completion' && consumeMenuRoute(route)) run(async () => {
+    const ids = completionTarget(route.choice), landing = landingSerial, gesture = readingGesture;
+    const current = () => topic?.id === route.id && landingSerial === landing && readingGesture === gesture &&
+      !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending();
+    if (ids && current()) await (await wikiCompletionFollowUp(route.id, ids, current))?.();
+  });
   if (route.act === 'wiki-tonight' && consumeMenuRoute(route)) run(async () => {
     const { wiki } = await knowledgeControls(() => topic?.id === route.id && !retired)
       .read('knowledge_wiki', { wiki_id: route.choice });
-    if (wiki.id === route.choice && wiki.topic_id === route.id && wiki.purpose === 'keeps') await openWikiTonight(wiki);
+    if (wiki.id === route.choice && wiki.topic_id === route.id && wiki.purpose === 'keeps') await openWikiProposals(wiki);
   });
   if (['wiki-page', 'wiki-deadline-fact', 'wiki-fact'].includes(route.act) && consumeMenuRoute(route)) run(() => openWikiAction(route));
   if (route.act === 'wiki-contested' && consumeMenuRoute(route)) {

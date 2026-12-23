@@ -4,13 +4,14 @@ import json
 import re
 import uuid
 
-from . import wiki_cadence
+from . import wiki_cadence, wiki_done
 from .changes import latest_workspace_resource_change
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision, manages_topic
 from .invite import name_key
 from .knowledge import RESEARCH_AGENT_KEY, _knowledge_text
 from .delivery import _now_ms
 from .operation_records import committed_result
+from .research_wikis import wiki_question_counts
 from .wiki_recording import require_person_to_disable, require_person_to_enable, require_wiki_recording
 
 
@@ -429,7 +430,7 @@ class WikiRecords:
         if setup:
             body = f"The wiki **{name}** is being set up. Its starting questions are still being prepared."
         elif wiki['mode'] == 'learns':
-            body = f"Please start on the wiki **{name}**. Its questions are on its Home page."
+            body = f"Please work on **{name}**: answer each open question on its Home page in plain English, then record the run."
         else:
             body = f"Please look after the wiki **{name}**."
         snapshot = self._writing({'body': body, 'addressees': [keeper_id], 'intent': 'tell'})
@@ -517,7 +518,6 @@ class WikiRecords:
         last_run_ms = max(_now_ms(), wiki['last_run_ms'] or 0)
         db.execute("UPDATE knowledge_wikis SET last_run_ms=? WHERE id=?", (last_run_ms, wiki['id']))
         receipt = self._wiki_keeper_tell(db, wiki['id'], actor)
-        wiki_cadence.completed(db, wiki, receipt, last_run_ms)
         if wiki['mode'] == 'learns' and wiki['last_run_ms'] is None and self._closed(db, topic['workspace_id']) is None:
             home = self._research_home(db, wiki)
             if home is not None:
@@ -529,8 +529,13 @@ class WikiRecords:
                 except Refusal:
                     # A private pin is optional. Never retry it on a later run, even after an unpin.
                     pass
-        version, affected = self._wiki_changed(db, topic, wiki['id'])
-        return {'wiki_id': wiki['id'], 'last_run_ms': last_run_ms, 'topic_revision': version}, affected
+        counts = wiki_question_counts(db, wiki['id'])
+        if wiki_cadence.completed(db, wiki, receipt, last_run_ms):
+            version, affected = wiki_done.completion_ask(self, db, actor, topic, wiki, receipt, last_run_ms, counts)
+        else:
+            version, affected = self._wiki_changed(db, topic, wiki['id'])
+        return {'wiki_id': wiki['id'], 'last_run_ms': last_run_ms, 'topic_revision': version,
+                'open_questions': counts['total'] - counts['answered']}, affected
 
     def _command_wiki_reading_mode_set(self, db, actor, envelope):
         args, target = envelope['args'], envelope['target']
