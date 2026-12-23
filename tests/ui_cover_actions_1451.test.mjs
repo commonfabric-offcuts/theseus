@@ -51,13 +51,14 @@ function setup(t, options = {}) {
   return { requests, draw, doc, services, advance, ticks };
 }
 
-test('Ready uses the last three of ten in order, links the newest and never reads old replies', t => {
+test('Ready uses the last three of ten in order, makes the marks a history toggle and does not preload older replies', t => {
   let reads = 0;
   const { draw } = setup(t, { readReply: () => { ++reads; } });
   const runs = Array.from({ length: 10 }, (_, i) => completion(i === 8 ? 'failed' : 'done', now - 2 * hour - 9 + i, i));
   const row = draw({ runs });
   assert.match(row.text, /Pilot · ✓✗✓ · last run 2 h ago/);
-  assert.match(row.querySelector('a').href, /message=m-run-9/);
+  assert.match(row.querySelector('.cover-history-toggle').text, /✓✗✓ · last run 2 h ago/);
+  assert.equal(row.querySelector('.cover-history'), null);
   assert.equal(reads, 0);
   assert.equal(row.querySelector('[title]'), null);
 });
@@ -95,7 +96,7 @@ test('risky confirmation survives ordinary refresh, cancels with Escape and rese
 
 test('the real command uses the shown revision and ignores double presses and late receipts', async t => {
   const { draw, requests } = setup(t);
-  const row = draw({}), button = row.querySelector('button');
+  const row = draw({}), button = row.querySelector('.cover-action-run');
   const sending = press(button);
   assert.equal(button.getAttribute('aria-disabled'), 'true');
   await press(button);
@@ -112,7 +113,7 @@ test('the real command uses the shown revision and ignores double presses and la
 
 test('a conflicting tab gets an inline explanation and the projected open run blocks another press', async t => {
   const { draw, requests } = setup(t);
-  const row = draw({}), button = row.querySelector('button');
+  const row = draw({}), button = row.querySelector('.cover-action-run');
   const sent = press(button);
   requests[0].answer({ status: 'refused', error: { code: 'REVISION_CONFLICT' } });
   await sent;
@@ -130,7 +131,7 @@ test('uncertain delivery retries the same envelope and a committed run stays blo
     if (calls.length === 1) throw Error('network');
     return { ...sent, status: 'committed', recorded: true, result: { at_ms: now, run_message_id: 'm-live' } };
   } } });
-  const row = draw({}), button = row.querySelector('button');
+  const row = draw({}), button = row.querySelector('.cover-action-run');
   await press(button);
   assert.match(row.text, /unconfirmed/);
   await press(button);
@@ -146,7 +147,7 @@ test('busy retries keep their identity, but a rejected epoch refreshes and the n
     binding: () => ({ instance_id: 'sample', authority: { authority_id: 'pilot', authority_epoch: epoch } }),
     changed: () => ++refreshes,
   });
-  const row = draw({}), button = row.querySelector('button');
+  const row = draw({}), button = row.querySelector('.cover-action-run');
   let sending = press(button);
   requests[0].answer({ status: 'retryable', recorded: false, error: { code: 'DATABASE_BUSY', retryable: true } });
   await sending;
@@ -172,7 +173,7 @@ test('busy retries keep their identity, but a rejected epoch refreshes and the n
 
 test('only a matching definitive rejection releases the saved request', async t => {
   const { draw, requests } = setup(t);
-  const row = draw({}), button = row.querySelector('button');
+  const row = draw({}), button = row.querySelector('.cover-action-run');
   const rejected = { status: 'rejected', recorded: false, error: { code: 'INVALID_ARGUMENT', retryable: false, message: 'Invalid action.' } };
   for (const fields of [{ operation_id: 'other' }, { kind: 'action.result' }, { instance_id: 'other' },
     { error: { code: 'REQUEST_UNCONFIRMED', retryable: false } }, {}]) {
@@ -199,7 +200,7 @@ test('the open run outranks a late result and automatically returns Run at exact
   advance(1);
   assert.match(row.text, /No result yet · Pilot didn't reply within an hour · Open the run ›/);
   assert.match(row.querySelector('a').href, /message=m-live/);
-  assert.equal(row.querySelector('button').getAttribute('aria-disabled'), 'false');
+  assert.equal(row.querySelector('.cover-action-run').getAttribute('aria-disabled'), 'false');
 });
 
 test('Done quotes only the formatted first line and gives way to Ready after an hour', t => {

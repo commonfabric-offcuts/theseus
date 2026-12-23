@@ -59,11 +59,23 @@ export function wikiSchedulePicker(doc, { wiki, draft, edited } = {}) {
       edited();
     }
   };
+  const daily = state.preset === 'daily' ? [['daily', 'Daily']] : [];
+  const options = wiki ? [['', 'Unscheduled'], ...daily, ...presets, ['paused', 'Paused']] : presets;
+  const root = scheduleControls(doc, { state, options, changed, wiki });
+  return { root, args() {
+    const args = fields(state);
+    return wiki && JSON.stringify(args) === original ? { cadence: wiki.cadence } : args;
+  } };
+}
+
+// Both pickers use the same calendar presets, weekday selection, quarter-hour
+// validation and zone line. Each owns its wire format and additional choices.
+export function scheduleControls(doc, { state, options, changed, wiki, extra, fieldClass }) {
   const node = (tag, className = '', textContent = '') => Object.assign(doc.createElement(tag), { className, textContent });
   const root = node('div', 'wiki-schedule');
   const details = node('div', 'wiki-schedule-details');
   const field = (parent, name, input) => {
-    const label = node('label', wiki ? 'wiki-header-field' : 'new-wiki-field');
+    const label = node('label', fieldClass ?? (wiki ? 'wiki-header-field' : 'new-wiki-field'));
     label.append(node('span', '', name), input);
     parent.append(label);
   };
@@ -108,6 +120,10 @@ export function wikiSchedulePicker(doc, { wiki, draft, edited } = {}) {
   function paint() {
     details.replaceChildren();
     if (!scheduled(state.preset)) return;
+    if (extra?.({ node, details, field, select })) {
+      details.append(node('span', 'wiki-schedule-zone', state.timezone.replaceAll('_', ' ')));
+      return;
+    }
     if (state.preset === 'custom') pickDays();
     if (state.preset === 'weekly') {
       select(details, 'Day', dayNames.map((name, i) => [String(i + 1), name]),
@@ -122,7 +138,7 @@ export function wikiSchedulePicker(doc, { wiki, draft, edited } = {}) {
     const update = () => {
       // A saved CLI time can be off the quarter hour. Don't invalidate an unrelated edit.
       const offStep = Number(time.value.slice(3)) % 15 !== 0;
-      const unchanged = wiki && time.value === saved?.at;
+      const unchanged = wiki && time.value === wiki.schedule?.at;
       time.step = unchanged && offStep ? '60' : '900';
       time.setCustomValidity?.(offStep && !unchanged ? 'Choose a time in 15-minute steps.' : '');
     };
@@ -132,8 +148,6 @@ export function wikiSchedulePicker(doc, { wiki, draft, edited } = {}) {
     details.append(row, node('span', 'wiki-schedule-zone', state.timezone.replaceAll('_', ' ')));
   }
 
-  const daily = state.preset === 'daily' ? [['daily', 'Daily']] : [];
-  const options = wiki ? [['', 'Unscheduled'], ...daily, ...presets, ['paused', 'Paused']] : presets;
   select(root, 'How often', options, state.preset, value => {
     if (value === 'morning') Object.assign(state, { aim: 'ready', at: '07:00' });
     if (value === 'nightly') Object.assign(state, { aim: 'start', at: '03:00' });
@@ -144,11 +158,10 @@ export function wikiSchedulePicker(doc, { wiki, draft, edited } = {}) {
   });
   root.append(details);
   paint();
-  return { root, args() {
-    const args = fields(state);
-    return wiki && JSON.stringify(args) === original ? { cadence: wiki.cadence } : args;
-  } };
+  return root;
 }
+
+export const calendarPresets = presets.filter(([key]) => scheduled(key));
 
 export function nextWikiRun(header) {
   if (!Number.isFinite(header?.next_due_ms) || !scheduled(header.cadence)) return '';

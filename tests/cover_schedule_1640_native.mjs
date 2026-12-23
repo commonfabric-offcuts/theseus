@@ -1,0 +1,279 @@
+// Run in each checkout with the same fixture: node ../src/tests/cover_schedule_1640_native.mjs OUT chromium|webkit [--before] [--quick]
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Api } from '../web/api.mjs';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine = 'chromium', ...flags] = process.argv.slice(2);
+const before = flags.includes('--before');
+const build = pencilBuild(['dossier-cover.mjs', 'stack-look.css', 'cover-actions.mjs', 'wiki-schedule.mjs',
+  ...before ? [] : ['cover-schedule.mjs', 'cover-history.mjs']]);
+const { [engine]: driver } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+await mkdir(out, { recursive: true });
+const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--agent-colors']);
+const { control, exit, errors } = fixtureControl(child);
+const workspace_id = 'harbor', tz = 'America/Los_Angeles';
+const results = [], faults = [];
+let browser;
+
+function committed(receipt) {
+  assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
+  return receipt.result;
+}
+
+async function setup(topic, actor, agent, command) {
+  const seed = async args => committed(await control({ operation_id: crypto.randomUUID(), ...args }));
+  await control({ method: 'navigation_topics', topics: [{ id: topic, workspace_id, title: 'Harbor forecast', participants: [agent] }] });
+  const post = (sender, body, extra) => seed({ method: 'agent_message', topic_id: topic, source: 'topic', sender, body, ...extra });
+  const { message_id: root } = await post(actor, 'Harbor forecast', { divergence_reason: 'An isolated forecast fixture.' });
+  const { message_id: answer } = await post(agent, 'I can check the forecast.', {
+    reply_to: root, reply_without_quote: 'The whole forecast matters.', join: true });
+  const act = (kind, args, sender = agent) => seed({ method: 'stack_act', kind, message_id: root, sender, args });
+  const view = async () => (await control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id: root } }));
+  await act('stack.birth', { nature: 'Tracking', reply_id: answer, stands: 'Fog until 10, then clear.',
+    done_when: 'The crew gets a forecast each morning.' });
+  await act('stack.cover', { sections: { when: 'Before the crews leave port.' }, actions: [
+    { id: 'forecast', owner: agent, text: 'Update the forecast' },
+    { id: 'tide', owner: agent, text: 'Check the tide tables' },
+    { id: 'winds', owner: agent, text: 'Compare wind forecasts' },
+    { id: 'publish', owner: agent, text: 'Send the bulletin', risky: 'The bulletin goes to every crew.' },
+  ] });
+  for (let i = 0; i < 10; i++) {
+    const failed = i === 8;
+    const { run_message_id } = await act('action.run', { action_id: 'forecast' }, actor);
+    const body = failed ? 'The weather station went offline.\nTry the harbor station instead.' :
+      '**Clear** until noon.\nFull report for the crew.';
+    const { message_id: reply_message_id } = await post(agent, body, {
+      reply_to: run_message_id, reply_without_quote: 'Forecast result.' });
+    await act('action.result', { action_id: 'forecast', run_message_id, reply_message_id, outcome: failed ? 'failed' : 'done' });
+  }
+  const { cover_revision } = await view();
+  for (const [action_id, time, paused] of [['forecast', '07:00', false], ['tide', '06:45', true]]) {
+    await command('action.schedule', { message_id: root }, { action_id,
+      schedule: { kind: 'weekdays', time, tz, paused } }, { cover_revision });
+  }
+  const latest = await view();
+  assert.equal(latest.cover_revision, cover_revision);
+  assert.equal(latest.cover.actions[0].runs.length, 10);
+  return { root, view, cover_revision };
+}
+
+async function exercise(context, key, topic, phone, origin, { root, view, cover_revision }) {
+  const page = await context.newPage(), commands = [];
+  const record = { key, shots: [] };
+  results.push(record);
+  page.setDefaultTimeout(10000);
+  page.on('pageerror', error => faults.push([key, error.message, error.stack]));
+  page.on('request', request => {
+    if (request.url().endsWith('/api/command') && request.postDataJSON()?.kind.startsWith('action.'))
+      commands.push(request.postDataJSON());
+  });
+  // Only advance the display to show marks instead of the recent result. Core's
+  // action times, revision, schedule and receipts all use its own clock.
+  await page.addInitScript(() => {
+    const now = Date.now;
+    Date.now = () => now() + 7200000;
+  });
+  const sheet = page.locator('#messages .reply-stack[data-stack="' + root + '"] > .dossier-cover');
+  const actions = sheet.locator('.cover-actions'), rows = actions.locator('.cover-action');
+  const forecast = rows.first(), chip = id => actions.locator('[data-schedule-action="' + id + '"]');
+  const dialog = page.locator('dialog.cover-schedule-picker[open]');
+  const press = node => phone ? node.tap() : node.click();
+  const button = name => dialog.getByRole('button', { name, exact: true });
+  const shot = async (name, node) => {
+    await page.mouse.move(1, 1);
+    await node.evaluate(async el => {
+      await document.fonts.ready;
+      el.scrollIntoView({ block: 'center' });
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    });
+    assert.ok(await node.evaluate(el => el.scrollWidth <= el.clientWidth + 1), name);
+    await node.screenshot({ path: join(out, key + '-' + name + '.png'), animations: 'disabled' });
+    record.shots.push(name);
+  };
+  async function edit(id) {
+    await press(chip(id));
+    await dialog.waitFor();
+    const geometry = await dialog.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left, y: r.top, right: r.right, bottom: r.bottom, width: r.width,
+        height: r.height, viewport: [innerWidth, innerHeight], scrollWidth: el.scrollWidth, clientWidth: el.clientWidth };
+    });
+    const { x, y, right, bottom, viewport: [w, h] } = geometry;
+    assert.ok(x >= -1 && y >= -1 && right <= w + 1 && bottom <= h + 1, JSON.stringify(geometry));
+    if (phone) assert.ok(Math.abs(bottom - h) <= 1 && Math.abs(x) <= 1 && y > 60, JSON.stringify(geometry));
+    record.geometry = geometry;
+  }
+  async function apply(name, id, expected) {
+    const count = commands.length;
+    await press(button(name));
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(commands.length, count + 1);
+    const req = commands.at(-1);
+    assert.equal(req.kind, 'action.schedule');
+    assert.equal(req.target.message_id, root);
+    assert.equal(req.args.action_id, id);
+    assert.equal(req.expected.cover_revision, cover_revision);
+    const latest = await view();
+    assert.equal(latest.cover_revision, cover_revision);
+    const plan = latest.cover.actions.find(action => action.id === id).schedule;
+    if (expected === null) assert.equal(plan, undefined);
+    else for (const [field, value] of Object.entries(expected)) assert.equal(plan[field], value, field);
+    return plan;
+  }
+  try {
+    await page.goto(origin + '/?topic=' + topic);
+    await page.locator('body[data-ready=true]').waitFor();
+    await forecast.waitFor();
+    await verifyPencilBuild(page, build);
+    assert.equal(await page.locator('html').getAttribute('data-look'), key.split('-')[2]);
+    assert.equal(await rows.count(), 4);
+    assert.match(await forecast.innerText(), /last run 2 h ago/);
+    await shot('rows', sheet);
+    if (before) {
+      assert.equal(await actions.locator('.cover-action-schedule,.cover-history-toggle').count(), 0);
+      return;
+    }
+    assert.equal(await actions.locator('.cover-action-schedule').count(), 4);
+    const trigger = forecast.locator('.cover-history-toggle');
+    await press(trigger);
+    const lines = forecast.locator('.cover-history-line');
+    assert.equal(await lines.count(), 10);
+    const first = lines.first().locator('a');
+    await first.getByText('Clear until noon.', { exact: true }).waitFor();
+    await lines.last().getByText('Clear until noon.', { exact: true }).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('#messages .cover-history-line .cover-action-reply').length === 9 &&
+      [...document.querySelectorAll('#messages .cover-history-line .cover-action-reply')].every(el => el.textContent === 'Clear until noon.'));
+    const runs = (await view()).cover.actions[0].runs;
+    assert.ok((await first.getAttribute('href')).includes(runs[0].reply_message_id));
+    assert.match(await lines.first().innerText(), /Run by you/);
+    const failed = lines.nth(1);
+    await press(failed.getByRole('button', { name: 'Show why' }));
+    await failed.getByText(/Try the harbor station instead/).waitFor();
+    assert.ok((await failed.locator('a').getAttribute('href')).includes(runs[1].run_message_id));
+    await shot('history', forecast.locator('.cover-history'));
+    await press(forecast.locator('.cover-history-fewer'));
+    assert.equal(await lines.count(), 0);
+    assert.ok(await trigger.evaluate(el => el === document.activeElement));
+    for (const [id, scheduled] of [['forecast', true], ['winds', false]]) {
+      const height = await chip(id).evaluate(el => el.getBoundingClientRect().height);
+      assert.ok(Math.abs(height - (phone ? 44 : scheduled ? 32 : 28)) <= 1, id + ' ' + height);
+    }
+    await edit('forecast');
+    assert.match(await dialog.innerText(), /Next: starts 7:00 AM/);
+    await shot('picker', dialog);
+    await page.screenshot({ path: join(out, key + '-page.png') });
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.ok(await chip('forecast').evaluate(el => el === document.activeElement));
+    await edit('forecast');
+    if (phone) await page.touchscreen.tap(3, 3);
+    else await page.mouse.click(3, 3);
+    await dialog.waitFor({ state: 'detached' });
+    assert.ok(await chip('forecast').evaluate(el => el === document.activeElement));
+    assert.equal(commands.length, 0);
+    await edit('tide');
+    assert.ok(await button('Skip').isDisabled());
+    await apply('Resume', 'tide', { paused: false });
+    await actions.locator('[data-schedule-action="tide"]:not(.is-paused)').waitFor();
+    await edit('tide');
+    await apply('Pause', 'tide', { paused: true });
+    await actions.locator('[data-schedule-action="tide"].is-paused').waitFor();
+    // A second turn must use the updated plan, even on the same cover revision.
+    await edit('tide');
+    await apply('Resume', 'tide', { paused: false });
+    await actions.locator('[data-schedule-action="tide"]:not(.is-paused)').waitFor();
+    await edit('tide');
+    await apply('Pause', 'tide', { paused: true });
+    await actions.locator('[data-schedule-action="tide"].is-paused').waitFor();
+    await edit('forecast');
+    const slot = (await view()).cover.actions[0].schedule.slot_ms;
+    const skip = await dialog.getByRole('button', { name: /^Skip / }).innerText();
+    await apply(skip, 'forecast', { skip_next_ms: slot });
+    await edit('winds');
+    const tell = dialog.getByLabel("Tell me when it's done"), ask = dialog.getByLabel('Ask me before it runs');
+    const preset = dialog.getByLabel('How often');
+    assert.ok(await tell.isChecked() && !await ask.isChecked() && await ask.isEnabled());
+    await preset.selectOption('custom');
+    for (const day of ['Tuesday', 'Thursday']) await press(button(day));
+    await dialog.getByLabel('Timing').selectOption('ready');
+    await dialog.getByLabel('Time', { exact: true }).fill('07:15');
+    await tell.uncheck();
+    await shot('custom', dialog);
+    const value = dialog.getByLabel('Time', { exact: true });
+    await value.fill('07:13');
+    const prior = commands.length;
+    await press(button('Schedule'));
+    assert.equal(commands.length, prior);
+    assert.ok(await value.evaluate(input => !input.validity.valid));
+    await value.fill('07:15');
+    const custom = await apply('Schedule', 'winds', { kind: 'custom', time: '07:15', aim: 'ready',
+      tell_when_done: false, confirm_first: false, tz });
+    assert.deepEqual(custom.days, [1, 3, 5]);
+    await chip('winds').getByText(/Mon, Wed, Fri ready by 7:15 AM/).waitFor();
+    await edit('winds');
+    assert.match(await dialog.innerText(), /ready by 7:15 AM/);
+    await preset.selectOption('every_hours');
+    await dialog.getByLabel('Every (hours)').fill('6');
+    await apply('Save', 'winds', { kind: 'every_hours', every_hours: 6 });
+    await chip('winds').getByText(/Every 6 h/).waitFor();
+    await edit('winds');
+    await preset.selectOption('after_activity');
+    await dialog.getByLabel('At most every (hours)').fill('3');
+    await apply('Save', 'winds', { kind: 'after_activity', min_gap_hours: 3 });
+    await chip('winds').getByText(/at most every 3 h/).waitFor();
+    await edit('winds');
+    await preset.selectOption('once');
+    await dialog.getByLabel('Time', { exact: true }).fill('09:30');
+    await apply('Save', 'winds', { kind: 'once' });
+    await chip('winds').getByText(/Once .*9:30 AM/).waitFor();
+    await edit('winds');
+    await apply('Remove schedule', 'winds', null);
+    await actions.locator('[data-schedule-action="winds"]:not(.has-schedule)').waitFor();
+    await edit('publish');
+    assert.ok(await tell.isChecked() && await ask.isChecked() && await ask.isDisabled());
+    await apply('Schedule', 'publish', { confirm_first: true, tell_when_done: true });
+    await actions.locator('[data-schedule-action="publish"].has-schedule').waitFor();
+    assert.equal(commands.length, new Set(commands.map(req => req.operation_id)).size);
+    record.schedules = commands.length;
+    console.log(key, 'passed', record.schedules);
+  } catch (error) {
+    console.error(key, await actions.allInnerTexts(), await dialog.allInnerTexts(), faults);
+    await page.screenshot({ path: join(out, key + '-failure.png') });
+    throw error;
+  }
+}
+
+try {
+  const { origin, actor, agent, token, instance_id } = await control({ method: 'ready' });
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+  const command = async (kind, target, args, expected) => committed(await api.command({
+    v: 1, instance_id, operation_id: crypto.randomUUID(), kind, target, args,
+    expected: { authority: { authority_id, authority_epoch }, ...expected },
+  }));
+  await control({ method: 'navigation_workspaces', workspaces: [{ id: workspace_id, title: 'Weather', team: [agent] }] });
+  browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const width of [390, 1440]) for (const look of ['black', 'paper']) {
+    if (flags.includes('--quick') && (width !== (flags.includes('--desktop') ? 1440 : 390) || look !== 'black')) continue;
+    const key = [engine, width, look].join('-'), phone = width === 390, topic = 'weather-' + key;
+    const data = await setup(topic, actor, agent, command);
+    const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 1000 },
+      reducedMotion: 'reduce', isMobile: phone, hasTouch: phone, colorScheme: 'light', timezoneId: tz });
+    try {
+      await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+      await exercise(context, key, topic, phone, origin, data);
+    } finally { await context.close(); }
+  }
+  assert.deepEqual(faults, []);
+} finally {
+  await browser?.close();
+  child.stdin.end();
+  assert.equal((await exit).code, 0, errors());
+  await writeFile(join(out, engine + '.json'), JSON.stringify({ build, results, faults }, null, 2) + '\n');
+}
