@@ -44,6 +44,9 @@ try {
     let page;
     const steady = look === 'black';
     const auditCases = width === 1440 && look === 'paper' && colorScheme === 'light';
+    const paired = auditCases || (width === 390 && look === 'black' && colorScheme === 'dark');
+    const planner = 'fixture-planning-agent';
+    const team = paired ? [agent, planner] : [agent];
     const result = { key, steady, errors: [], resizeNotices: 0 };
     results.push(result);
     const open = async path => {
@@ -69,7 +72,7 @@ try {
       const { steady_dossier_order: order } = await control({ method: 'agent_view', actor, name: 'capabilities', args: {} });
       if (order.enabled !== steady) await command('dossier_order.set', {}, { enabled: steady }, { order_revision: order.revision });
       const { conversation_id: feed } = await command('workspace.create', {}, {
-        id: key, title: 'River access', purpose: 'Keep the river path open', team: [agent], coordinator: agent,
+        id: key, title: 'River access', purpose: 'Keep the river path open', team, coordinator: agent,
       });
       await open('/?conversation=' + key);
       await page.locator('#outcome-details').waitFor();
@@ -80,17 +83,24 @@ try {
       const topic = key + '-topic';
       await command('opening.save', { opening_id: key + '-opening' }, {
         workspace_id: key, topic_id: topic, title: 'Path closures',
-        participants: [agent], body: 'Path closures', attachments: [],
+        participants: team, body: 'Path closures', attachments: [],
       }, { opening_revision: 0 });
       await command('opening.publish', { opening_id: key + '-opening' }, {}, { opening_revision: 1 });
       await post(feed, 'This post belongs in the Feed only', { intent: 'tell', addressees: [actor] });
-      const askRoute = words => post(topic, words, {
-        intent: 'ask', go_ahead: false, addressees: [actor], divergence_reason: 'A separate choice for the fixture.', ask_wait: { root_id: null, cover_revision: 0, questions: [
+      const askRoute = (words, root = null, revision = 0) => post(topic, words, {
+        ...(root ? { reply_to: root, reply_without_quote: 'Another choice about this route.' }
+          : { divergence_reason: 'A separate choice for the fixture.' }),
+        intent: 'ask', go_ahead: false, addressees: [actor], ask_wait: { root_id: root, cover_revision: revision, questions: [
           { actor_id: actor, text: words, options: ['River', 'Hill'],
             default: 'River', reason: null },
         ] },
-      });
-      const ask = await askRoute('Which route should stay open?');
+      }, root ? planner : agent);
+      // Two distinct authors keep both asks open in a single dossier.
+      const older = paired ? await askRoute('Which route should open first?') : null;
+      const revision = older ? (await control({ method: 'agent_view', actor: agent, name: 'dossier_cover',
+        args: { message_id: older } })).cover_revision : 0;
+      const ask = await askRoute('Which route should stay open?', older, revision);
+      const unread = paired ? 2 : 1;
       const buildTopic = key + '-build';
       await control({ method: 'light_outcome', exists: true, outcome: key, topic: { id: buildTopic, title: 'Build the crossing' } });
       await command('pipeline.configure', { workspace_id: key }, { enabled: true, sized: false }, { pipeline_revision: 0 });
@@ -105,31 +115,44 @@ try {
       const summary = page.locator('#outcome-summary');
       const sheet = page.locator('#outcome-summary-sheet');
       await summary.getByRole('button', { name: '1 waits on you' }).waitFor();
-      await summary.getByRole('button', { name: '1 new in its topics' }).waitFor();
+      await summary.getByRole('button', { name: `${unread} new in its topics` }).waitFor();
       await summary.getByRole('button', { name: '1 being built' }).waitFor();
       const titleBox = await page.locator('#topic-title').boundingBox();
       const colorBox = await page.getByRole('button', { name: 'Color for this outcome' }).boundingBox();
       assert.ok(colorBox.x > titleBox.x && colorBox.y + colorBox.height / 2 < titleBox.y + titleBox.height,
         'The color circle stays beside the title.');
       await page.screenshot({ path: join(output, key + '-feed.png') });
-      await press(summary.getByRole('button', { name: '1 new in its topics' }));
-      await sheet.getByRole('button', { name: 'Path closures · 1 new' }).waitFor();
+      await press(summary.getByRole('button', { name: `${unread} new in its topics` }));
+      await sheet.getByRole('button', { name: `Path closures · ${unread} new` }).waitFor();
       await press(sheet.getByRole('button', { name: 'Close', exact: true }));
       await press(summary.getByRole('button', { name: '1 waits on you' }));
       await sheet.getByText('Which route should stay open?', { exact: false }).waitFor();
       await page.screenshot({ path: join(output, key + '-waiting.png') });
-      await press(sheet.getByRole('button', { name: 'Answer', exact: true }));
-      await sheet.locator(`[id="reply-${ask}-writing-body"]`).fill('Keep the river path open.');
-      await press(sheet.locator(`[id="reply-${ask}-send"]`));
-      const confirm = page.getByRole('dialog', { name: 'Send to a different topic?' });
-      await confirm.getByText('This reply goes to “Path closures”.', { exact: false }).waitFor();
-      const send = page.waitForResponse(response => {
-        try { return response.request().postDataJSON()?.kind === 'message.send'; }
-        catch { return false; }
-      });
-      send.catch(() => {});
-      await press(confirm.getByRole('button', { name: 'Send reply' }));
-      assert.equal((await (await send).json()).status, 'committed');
+      const answerHere = async (id, words) => {
+        await press(sheet.getByRole('button', { name: 'Answer', exact: true }));
+        await sheet.locator(`[id="reply-${id}-writing-body"]`).fill(words);
+        await press(sheet.locator(`[id="reply-${id}-send"]`));
+        const confirm = page.getByRole('dialog', { name: 'Send to a different topic?' });
+        await confirm.getByText('This reply goes to “Path closures”.', { exact: false }).waitFor();
+        const send = page.waitForResponse(response => {
+          try { return response.request().postDataJSON()?.kind === 'message.send'; }
+          catch { return false; }
+        });
+        send.catch(() => {});
+        await press(confirm.getByRole('button', { name: 'Send reply' }));
+        assert.equal((await (await send).json()).status, 'committed');
+      };
+      await answerHere(ask, 'Keep the river path open.');
+      if (paired) {
+        const waiting = async () => (await control({ method: 'agent_view', actor, name: 'outcome_summary',
+          args: { workspace_id: key, section: 'waiting' } })).items.map(row => row.message_id);
+        assert.deepEqual(await waiting(), [older]);
+        await sheet.getByText('Which route should open first?', { exact: false }).waitFor();
+        assert.equal(await sheet.getByText('Nothing to show.').count(), 0);
+        await answerHere(older, 'The hill route goes first.');
+        assert.deepEqual(await waiting(), []);
+        result.answeredBoth = true;
+      }
       await sheet.getByText('Nothing to show.', { exact: true }).waitFor();
       assert.equal(await sheet.getByRole('button', { name: 'Answer', exact: true }).count(), 0);
       await press(sheet.getByRole('button', { name: 'Close', exact: true }));

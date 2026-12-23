@@ -24,6 +24,7 @@ export class OutcomeSummary {
     this.more = dialog.querySelector('[data-more]');
     this.generation = 0;
     this.countRead = 0;
+    this.pageRead = 0;
     this.buttons = new Map();
     this.separators = new Map();
     this.closeButton.onclick = () => void this.close();
@@ -107,6 +108,7 @@ export class OutcomeSummary {
     this.countRead += 1;
     this.dialog.close();
     this.list.replaceChildren();
+    this.rows?.clear();
     this.openReply = null;
     this.paint();
   }
@@ -122,38 +124,69 @@ export class OutcomeSummary {
     this.opener = opener;
     this.heading.textContent = sections[section].heading;
     this.list.replaceChildren();
-    this.rowKeys = new Set();
+    this.rows = new Map();
     this.dialog.showModal();
     this.closeButton.focus();
     await this.page(section, ++this.generation);
   }
 
-  async page(section, generation, cursor = null) {
+  reconcile(rows) {
+    // Remaining waits keep their sequence order. Insert only
+    // new siblings, leaving a focused editor connected even mid-refresh.
+    for (const [key, row] of this.rows) {
+      if (rows.has(key)) continue;
+      if (key === this.openReply) rows.set(key, row);
+      else row.remove();
+    }
+    let before = null;
+    for (const row of [...rows.values()].reverse()) {
+      if (!this.list.contains(row)) this.list.insertBefore(row, before);
+      before = row;
+    }
+    this.rows = rows;
+  }
+
+  async page(section, generation, cursor = null, depth = 1) {
     const current = () => generation === this.generation && this.current() && this.dialog.open;
+    const request = ++this.pageRead;
     this.more.hidden = true;
     showLine(this.notice, 'Opening…');
     try {
-      const page = await this.read({ section, ...(cursor === null ? {} : { cursor }), limit: 20 });
-      if (!current()) return;
-      for (const item of page.items) {
-        const key = item.message_id ?? item.topic_id ?? item.number;
-        if (this.rowKeys.has(key)) continue;
-        this.rowKeys.add(key);
-        this.list.append(this.row(section, item, current));
+      // A dossier can have more than one Ask. Settling its representative
+      // can move it to an older page, so refresh through the loaded depth.
+      const rows = new Map();
+      let next = cursor, loaded = 0;
+      do {
+        const page = await this.read({ section, ...(next === null ? {} : { cursor: next }), limit: 20 });
+        if (!current() || request !== this.pageRead) return;
+        for (const item of page.items) {
+          const key = item.message_id ?? item.topic_id ?? item.number;
+          if (!rows.has(key)) rows.set(key, this.rows.get(key) ?? this.row(section, item, current));
+        }
+        next = page.next_cursor;
+        loaded += 1;
+      } while (next !== null && loaded < depth);
+
+      if (cursor === null) this.reconcile(rows);
+      else for (const [key, row] of rows) {
+        if (this.rows.has(key)) continue;
+        this.rows.set(key, row);
+        this.list.append(row);
       }
+      this.loadedPages = cursor === null ? loaded : this.loadedPages + loaded;
       showLine(this.notice, this.list.childElementCount ? '' : 'Nothing to show.');
-      if (page.next_cursor !== null) {
+      if (next !== null) {
         this.more.hidden = false;
         this.more.textContent = 'More';
-        this.more.onclick = () => void this.page(section, generation, page.next_cursor);
+        this.more.onclick = () => this.page(section, generation, next);
       }
     } catch (error) {
-      if (!current()) return;
+      if (!current() || request !== this.pageRead) return;
       if (['forbidden', 'authority'].includes(readFailure(error).kind)) return this.fence();
       showLine(this.notice, error);
       this.more.hidden = false;
       this.more.textContent = 'Retry';
-      this.more.onclick = () => void this.page(section, generation, cursor);
+      this.more.onclick = () => this.page(section, generation, cursor, depth);
     }
   }
 
@@ -186,12 +219,13 @@ export class OutcomeSummary {
           if (!current()) return;
           const focus = row.contains(row.ownerDocument.activeElement);
           row.remove();
+          this.rows.delete(item.message_id);
           if (this.openReply === item.message_id) this.openReply = null;
           if (focus) this.closeButton.focus();
-          if (!this.list.childElementCount) showLine(this.notice, 'Nothing to show.');
           void this.update();
+          return this.page(section, this.generation, null, this.loadedPages);
         };
-        if (await this.reply(item, replyHost, answer, ownsReply, settle) === false && ownsReply()) settle();
+        if (await this.reply(item, replyHost, answer, ownsReply, settle) === false && ownsReply()) await settle();
       } catch (error) {
         if (!ownsReply()) return;
         if (['forbidden', 'authority'].includes(readFailure(error).kind)) return this.fence();

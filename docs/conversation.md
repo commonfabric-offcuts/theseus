@@ -146,6 +146,10 @@ have no access. This read never acknowledges a delivery or moves a bookmark.
 * `waiting` counts the reader’s actionable dossiers across the outcome,
   including its Conversation. Each row opens the chosen source. A live Ask
   takes precedence and includes a short question preview for inline reply.
+  After a send, or if the selected question has already closed, the open
+  sheet refreshes the pages the reader loaded. An older question in that
+  dossier can then be answered in the same sheet. A reply being written in
+  another row stays in place.
 * `building` lists the numbers and titles of items in open pieces while
   the pipeline is enabled.
 * `new` counts unread messages in readable ordinary topics, grouped by topic.

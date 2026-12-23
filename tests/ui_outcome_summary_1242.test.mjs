@@ -77,16 +77,102 @@ test('1242 a closed sheet cannot paint over a new one and access loss clears the
   assert.equal(line.list.childElementCount, 0);
 });
 
-test('1242 rechecking a question before answering removes a settled wait', async () => {
+const wait = (message_id, question) => ({ topic_id: 't', message_id, title: 'Topic', question });
+const time = wait('time', 'What time?'), day = wait('day', 'Which day?');
+const answer = (line, index = 0) => line.list.children[index].querySelectorAll('button')[1].onclick();
+
+test('1242 stale question gives way to the older ask and a second stale check empties the sheet', async () => {
+  const pending = [time, day];
   const line = fixture(async args => args.section
-    ? { items: [{ topic_id: 't', message_id: 'm', title: 'Topic', question: 'Which day?', by: 'agent' }], next_cursor: null }
-    : { counts: {} }, { reply: async () => false });
+    ? { items: pending.slice(0, 1), next_cursor: null }
+    : { counts: { waiting: Number(!!pending.length) } }, {
+    reply: async item => { assert.equal(item, pending.shift()); return false; },
+  });
   line.paint({ waiting: 1 });
   await line.show('waiting', line.buttons.get('waiting'));
-  await line.list.querySelectorAll('button')[1].onclick();
+  await answer(line);
+  assert.match(line.list.text, /Which day/);
+  assert.equal(line.notice.text, '');
+  await answer(line);
   assert.equal(line.list.childElementCount, 0);
   assert.equal(line.notice.text, 'Nothing to show.');
   assert.equal(line.host.hidden, true);
+});
+
+test('1242 two answers in one dossier settle in order without reopening the sheet', async () => {
+  const pending = [time, day], sent = [];
+  let send;
+  const line = fixture(async args => args.section
+    ? { items: pending.slice(0, 1), next_cursor: null }
+    : { counts: { waiting: Number(!!pending.length) } }, {
+    reply: async (item, host, opener, owns, settle) => {
+      send = () => {
+        assert.equal(item, pending.shift());
+        sent.push(item.message_id);
+        return settle();
+      };
+    },
+  });
+  line.paint({ waiting: 1 });
+  await line.show('waiting', line.buttons.get('waiting'));
+  await answer(line);
+  await send();
+  assert.equal(line.dialog.open, true);
+  assert.match(line.list.text, /Which day/);
+  assert.equal(line.notice.text, '');
+  assert.equal(line.buttons.get('waiting').hidden, false);
+  await answer(line);
+  await send();
+  assert.deepEqual(sent, ['time', 'day']);
+  assert.equal(line.notice.text, 'Nothing to show.');
+  assert.equal(line.host.hidden, true);
+});
+
+test('1242 refresh preserves another draft, replaces a pending More and retries from the fresh cursor', async () => {
+  const other = wait('other', 'Which route?');
+  const oldPage = Promise.withResolvers(), refresh = Promise.withResolvers();
+  const calls = [];
+  let send, draft;
+  const line = fixture(async args => {
+    if (!args.section) return { counts: { waiting: 2 } };
+    calls.push(args.cursor);
+    if (calls.length === 1) return { items: [time, other], next_cursor: 40 };
+    if (calls.length === 2) return oldPage.promise;
+    if (calls.length === 3) return refresh.promise;
+    if (calls.length === 4) throw Error('Temporary failure');
+    return { items: [day], next_cursor: null };
+  }, {
+    reply: async (item, host, opener, owns, settle) => {
+      if (item === time) send = settle;
+      else {
+        draft = host.ownerDocument.createElement('textarea');
+        host.append(draft);
+        draft.value = 'My unsent reply';
+        draft.focus();
+      }
+    },
+  });
+  await line.show('waiting', line.buttons.get('waiting'));
+  await answer(line);
+  const more = line.more.onclick();
+  const settled = send();
+  await answer(line);
+  // Other moved beyond the refreshed page while its editor was opening.
+  refresh.resolve({ items: [wait('new', 'Which stop?')], next_cursor: 35 });
+  await settled;
+  oldPage.resolve({ items: [time], next_cursor: 15 });
+  await more;
+  assert.equal(line.list.childElementCount, 2);
+  assert.doesNotMatch(line.list.text, /What time/);
+  assert.ok(line.list.contains(draft));
+  assert.equal(draft.ownerDocument.activeElement, draft);
+  assert.equal(draft.value, 'My unsent reply');
+  await line.more.onclick();
+  assert.equal(line.more.text, 'Retry');
+  await line.more.onclick();
+  assert.deepEqual(calls, [undefined, 40, undefined, 35, 35]);
+  assert.match(line.list.text, /Which day/);
+  assert.ok(line.list.contains(draft));
 });
 
 test('1242 authority loss while opening an answer hides all reader-specific details', async () => {
@@ -99,4 +185,27 @@ test('1242 authority loss while opening an answer hides all reader-specific deta
   assert.equal(line.host.hidden, true);
   assert.equal(line.dialog.open, false);
   assert.equal(line.list.childElementCount, 0);
+});
+
+test('1242 revisits the loaded waiting pages after a send and retries a failed refresh', async () => {
+  const calls = [], other = wait('route', 'Which route?');
+  let send;
+  const line = fixture(async args => {
+    if (!args.section) return { counts: { waiting: 2 } };
+    calls.push(args.cursor);
+    if (!args.cursor) return { items: [other], next_cursor: 10 };
+    if (calls.length === 4) throw Error('Temporary failure');
+    return { items: [calls.length === 2 ? time : day], next_cursor: null };
+  }, { reply: async (item, host, opener, owns, settle) => { send = settle; } });
+  await line.show('waiting', line.buttons.get('waiting'));
+  await line.more.onclick();
+  await answer(line, 1);
+  await send();
+  assert.equal(line.more.text, 'Retry');
+  assert.doesNotMatch(line.list.text, /What time/);
+  await line.more.onclick();
+  assert.deepEqual(calls, [undefined, 10, undefined, 10, undefined, 10]);
+  assert.equal(line.list.childElementCount, 2);
+  assert.match(line.list.text, /Which route.*Which day/);
+  assert.equal(line.more.hidden, true);
 });
