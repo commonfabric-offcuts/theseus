@@ -525,7 +525,7 @@ class WikiRecords:
         topic = self._wiki_topic(db, actor, wiki['topic_id'])
         last_run_ms = max(_now_ms(), wiki['last_run_ms'] or 0)
         db.execute("UPDATE knowledge_wikis SET last_run_ms=? WHERE id=?", (last_run_ms, wiki['id']))
-        receipt = self._wiki_keeper_tell(db, wiki['id'], actor)
+        receipt = self._wiki_tell_record(db, wiki['id'])
         if wiki['mode'] == 'learns' and wiki['last_run_ms'] is None and self._closed(db, topic['workspace_id']) is None:
             home = self._research_home(db, wiki)
             if home is not None:
@@ -539,8 +539,11 @@ class WikiRecords:
                     pass
         counts = wiki_question_counts(db, wiki['id'])
         retired = []
-        if wiki_cadence.completed(db, wiki, receipt, last_run_ms):
+        # The outcome researcher can change without replacing the scheduled Tell.
+        # Any authorized completion clears its miss, but only its recipient earns credit.
+        if receipt.get('scheduled') and receipt['told_ms'] <= last_run_ms:
             retired = wiki_missed.retire(self, db, topic, wiki['id'], receipt)
+        if receipt.get('keeper_id') == actor and wiki_cadence.completed(db, wiki, receipt, last_run_ms):
             version, affected = wiki_done.completion_ask(self, db, actor, topic, wiki, receipt, last_run_ms, counts)
         else:
             version, affected = self._wiki_changed(db, topic, wiki['id'])

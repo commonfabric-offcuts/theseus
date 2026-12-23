@@ -115,6 +115,29 @@ class MissedCase(completion.ScheduledWikiCase):
         self.one_ask()
         self.assertEqual(self.schedule(self.wiki)["next_due_ms"], utc_ms("2026-12-14T18:00:00Z"))
 
+    def test_outcome_researcher_change_clears_miss_without_credit_or_wake(self):
+        self.participation("agent-b", True)
+        with self.clock("2026-12-13T21:00:00Z"):
+            self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-a"}, {"workspace_id": "w1"}))
+            self.update(self.wiki, keeper_id=None, cadence="daily")
+            self.read_tell(self.records(self.wiki)["keeper_tell"]["message_id"])
+        mid = self.missed()
+        plan = self.schedule(self.wiki)
+        deliveries = "SELECT id FROM deliveries WHERE recipient_id IN ('agent-a','agent-b') ORDER BY id"
+        before = self.sql(deliveries)
+        with self.clock("2026-12-14T16:00:00Z"):
+            self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"}, {"workspace_id": "w1"}))
+            self.rejected(self.command("wiki.ran", {}, self.wiki, actor="agent-a"), "FORBIDDEN")
+            self.assertEqual(self.wait(mid)["default"], "Retry")
+            for _ in range(2):
+                self.committed(self.command("wiki.ran", {}, self.wiki, actor="agent-b"))
+                self.assertEqual(self.source({"kind": "message", "id": mid})["question"]["state"], "withdrawn")
+        self.assertEqual(self.store.view("owner", "for_you", {})["items"], [])
+        self.rejected(self.choose(mid, 1, 0), "QUESTION_NOT_WAITING")
+        self.assertEqual(self.asks(), [mid])
+        self.assertEqual(self.schedule(self.wiki), plan)
+        self.assertEqual(self.sql(deliveries), before)
+
     def test_deadline_without_a_future_slot_repairs_the_plan_without_an_extra_tell(self):
         tell = self.wake(14)
         self.sql("UPDATE metadata SET value=json_remove(value,'$.next_due_ms') WHERE key=?",
