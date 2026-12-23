@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .people import reader_title
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
@@ -227,7 +228,7 @@ IMAGE_WINDOW = 200
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
-POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr", "long_reason", "cover_check", "wiki_done"}
+POST_FIELDS |= {"exchange", "no_exchange", "continues", "mail_delivery", "design", "no_tldr", "long_reason", "cover_check", "wiki_done"}
 
 
 def _preview(value, size=1024):
@@ -248,10 +249,10 @@ def _reply_words_preview(whole, cut, basis):
     return {"tail": body[visible:], "partial": len(body) < len(words)}
 
 
-def _topic_display_title(db, topic):
+def _topic_display_title(db, actor, topic):
     if topic["kind"] == "conversation":
         return db.execute("SELECT title FROM workspaces WHERE id=?", (topic["workspace_id"],)).fetchone()[0]
-    return topic["title"]
+    return reader_title(db, actor, topic["workspace_id"], topic["id"], topic["title"])
 
 
 class Conversation:
@@ -481,7 +482,7 @@ class Conversation:
                 or not isinstance(confirmation, str) or not confirmation.strip() or len(confirmation) > 300):
             raise Refusal("INVALID_ARGUMENT", "A no-decision confirmation names a reason of up to 300 characters for a public Tell")
         snapshot = self._writing({key: value for key, value in args.items()
-                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues", "mail_delivery", "design", "cover_check", "wiki_done")},
+                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "no_exchange", "continues", "mail_delivery", "design", "cover_check", "wiki_done")},
                                  mail=delivery is not None)
         # An Ask that asks for a go-ahead offers its people ✅ and 🚫 (reactions.py); only a post says so.
         snapshot["go_ahead"] = go_ahead_flag(args)
@@ -511,6 +512,7 @@ class Conversation:
         deferred_reopened = [] if blocks is not None else None
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot,
                                          mail=delivery is not None, label_key=dossier_exchanges.label_key(exchange),
+                                         check_exchange=exchange is None and "no_exchange" not in args,
                                          cover_check=args.get("cover_check"), wiki_receipt=receipt,
                                          deferred_superseded_blocks=deferred_superseded,
                                          deferred_reopened_topics=deferred_reopened)
@@ -542,6 +544,8 @@ class Conversation:
                 result["warnings"] = [*result.get("warnings", []), *notes]
         if confirmation is not None:
             result = dict(result, no_decision=confirmation)
+        if "no_exchange" in args:
+            result["no_exchange"] = args["no_exchange"].strip()
         if pencil_draft is not None:
             row, ref = pencil_draft
             next_draft = self._clear_draft(db, actor, row, ref)
@@ -701,8 +705,8 @@ class Conversation:
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
-                 message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False, action_confirmation=False,
-                 wiki_receipt=None, own_attachments_only=False):
+                 message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False,
+                 wiki_receipt=None, own_attachments_only=False, check_exchange=False, action_confirmation=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -891,6 +895,8 @@ class Conversation:
             # Report the current cover when an explicit check is stale, even
             # if the same reply also supplied an outdated wait revision.
             linked = self._check_ask_wait(db, actor, topic, snapshot, intent, private)
+        if check_exchange and agent_post and parent is not None and private is None:
+            dossier_exchanges.require_label(db, parent["id"])
         checked_cover, cover_affected, cover_warnings = cover_trial.apply_reply_check(self, db, actor, check)
         # A person's whisper counts as their Tell; an agent's only answers one (whispers.py).
         if owner_wait_notice or private_agent_notice:
@@ -1316,7 +1322,7 @@ class Conversation:
 
     def _view_reply_destination(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
-        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": _topic_display_title(db, topic),
+        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": _topic_display_title(db, actor, topic),
                 "archived": bool(topic["archived"])}}
 
     def _view_topic(self, db, actor, args):
@@ -1360,8 +1366,8 @@ class Conversation:
         if retired_revision is not None:
             topic['retired_revision'] = retired_revision
         topic = derived_conversation(topic, asks)
-        if topic["kind"] == "conversation":
-            topic["outcome_title"] = _topic_display_title(db, topic)
+        field = "outcome_title" if topic["kind"] == "conversation" else "title"
+        topic[field] = _topic_display_title(db, actor, topic)
         # D10: the outcome's target, closed, above the conversation; None for an outcome to keep with no target and no checks.
         target = None if self._outside_access is not None else self._outcome_target_line(db, actor, topic["workspace_id"])
         return {"instance_id": self.instance_id, "topic": topic, "participants": participants, "summary": summary,
@@ -1833,7 +1839,7 @@ class Conversation:
                   "relevant_versions": {"topic": topic["version"]}, **self._new_line(db, actor, topic["id"])}
         if args.get("window_snapshot"):
             from .stacks import _seen_seq
-            answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, topic),
+            answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, actor, topic),
                           newest_seq=_seen_seq(db, actor, topic["id"]))
         # The early body bound cannot account for reaction, removal, reading,
         # private-writing and act fields added afterward. Bound the final plain

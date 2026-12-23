@@ -14,13 +14,13 @@ import test_message_removal_151 as removal_fixture
 CONTENT_VIEWS = {'outcome_pulse', 'topic_pulse', 'release_card', 'attention', 'check_readings', 'conversation', 'deliveries', 'delivery', 'media',
     'outcome_checks', 'pipeline', 'pipeline_item', 'source', 'stars', 'image_stars', 'outline_star_pages',
     'topic_images', 'topic_messages', 'topic_open_dossiers_by_tag', 'dossier_archive_by_tag', 'topic_files_by_tag'}
-REFERENCE_OR_PRIVATE_VIEWS = {'assessment', 'assessments', 'cover_review', 'dossier_cover', 'dossier_cover_revision', 'dossier_cover_revisions', 'dossier_move_targets', 'dossier_moves',
+REFERENCE_OR_PRIVATE_VIEWS = {'id_links', 'assessment', 'assessments', 'cover_review', 'dossier_cover', 'dossier_cover_revision', 'dossier_cover_revisions', 'dossier_move_targets', 'dossier_moves',
     'editor_state', 'knowledge_page_source_facts', 'knowledge_question_answers', 'memory_current', 'memory_items', 'memory_stars', 'memory_status', 'message_acts',
     'opening', 'openings', 'workspace_links', 'topic_pages_by_tag', 'topic_links_by_tag', 'source_topics', 'stack_namer', 'stack_positions', 'submission', 'submissions', 'topic_membership'}
 METADATA_VIEWS = {'actors', 'changes', 'colors', 'health', 'health_light', 'marks', 'onboarding_prompt',
     'opening', 'openings', 'source_topics', 'stack_namer', 'stack_positions', 'submission', 'submissions', 'topic_membership'}
 METADATA_VIEWS = {'actors', 'changes', 'colors', 'current_rule', 'work_context', 'health', 'health_light', 'hosted_seat_templates', 'hosted_seat_refresh', 'marks', 'onboarding_prompt',
-    'outcome_live', 'pipeline_row', 'reactions', 'releases', 'tool', 'tools', 'topic_tools', 'topic_unread',
+    'outcome_live', 'people', 'pipeline_row', 'reactions', 'releases', 'tool', 'tools', 'topic_tools', 'topic_unread',
     'wakes', 'workspace_counts', 'workspace', 'workspace_members', 'workspace_topics', 'workspaces', 'topic', 'outcome_light'}
 
 
@@ -47,6 +47,25 @@ class BoundaryCase(fixtures.ReaderCase):
                 self.assertNotIn('Removal fixture exact words', json.dumps(answer))
                 self.assertEqual(self.sql('SELECT * FROM message_first_exposures WHERE message_id=?', (message,)), [])
 
+    def test_people_counts_pending_writing_without_exposing_it(self):
+        # Other routes may hand over the words. Exercise this one on its own
+        # and prove a real content read crosses the boundary afterwards.
+        def count():
+            answer = self.store.view('agent-a', 'people', {})
+            self.assertNotIn('error', answer, answer)
+            self.assertNotIn('Removal fixture exact words', json.dumps(answer))
+            return next(item['new'] for item in answer['items'] if item['id'] == 'owner')
+
+        before = count()
+        message = self.post()
+        seen = 'SELECT by FROM message_first_exposures WHERE message_id=?'
+        self.assertEqual(self.sql(seen, (message,)), [])
+        for _ in range(2):
+            self.assertEqual(count(), before + 1)
+            self.assertEqual(self.sql(seen, (message,)), [])
+        self.assertIn('Removal fixture exact words', json.dumps(self.source_view(message, actor='agent-a')))
+        self.assertEqual(self.sql(seen, (message,)), [('agent-a',)])
+
     def test_complete_registry_has_one_projection_dispatch_and_two_reviewed_special_cases(self):
         groups = [CONTENT_VIEWS, REFERENCE_OR_PRIVATE_VIEWS, METADATA_VIEWS, {'capabilities', 'operation'}]
         self.assertEqual(set(VIEWS), set.union(*groups))
@@ -57,7 +76,8 @@ class BoundaryCase(fixtures.ReaderCase):
             return {'crossed': handler.__name__}
         with mock.patch.object(self.store, '_hand_over', side_effect=crossed):
             for name in sorted(set(VIEWS) - {'capabilities', 'operation'}):
-                self.assertEqual(self.store.view('owner', name, {}), {'crossed': '_view_' + name}, name)
+                args = {'ids': []} if name == 'id_links' else {}
+                self.assertEqual(self.store.view('owner', name, args), {'crossed': '_view_' + name}, name)
         self.assertEqual(len(owners), len(VIEWS) - 2)
         self.assertNotIn('body', self.store.view('owner', 'capabilities', {}))
         self.assertEqual(self.store.view('owner', 'operation', {'operation_id': 'no-such-operation'})['status'], 'unknown')

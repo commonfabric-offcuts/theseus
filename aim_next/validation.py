@@ -120,6 +120,7 @@ COMMANDS = {
     "submission.set_aside": "_command_submission_set_aside",
     "reply_draft_history.clear": "_command_reply_draft_history_clear",
     "reply_draft_history.restore": "_command_reply_draft_history_restore",
+    "dm.open": "_command_dm_open",
     "topic.create_and_send": "_command_topic_create_and_send",
     "message.send": "_command_message_send",
     "message.post": "_command_message_post",
@@ -220,6 +221,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "note.save": {"note_revision"}, "topic_pin.set": set(), "image.star": {"star_revision"}, "submission.prepare": {"draft_revision", "reply_archive_confirmed", "reply_through", "reply_edit_commit"},
             "submission.resolve": set(), "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
             "reply_draft_history.clear": set(), "reply_draft_history.restore": set(),
+            "dm.open": set(),
             "participation.set": {"topic_revision"}, "topic.update": {"topic_revision", "topic_fields"}, "message.send": set(), "topic.create_and_send": set(), "delivery.ack": set(),
             "message.post": {"open_destination", "pencil_draft"}, "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"}, "message.design": {"design_revision"},
             "message.edit_open": set(), "message.edit_draft": {"session_revision"}, "message.edit_close": set(),
@@ -473,6 +475,7 @@ VIEWS = {
     "pipeline_report": {"workspace_id", "day", "window"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
     "internal_link": {"kind", "id", "revision", "topic_id", "wiki_id"},
+    "id_links": {"ids"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
     "topic_mention_recipients": {"topic_id", "tokens", "excluded"},
     "rail_dimming": {"candidate", "version"},
@@ -487,6 +490,9 @@ VIEWS = {
     "capabilities": set(), "operation": {"operation_id", "expected_fingerprint", "for_actor", "for_workspace"}, "workspace": {"workspace_id"},
     "operator_delegation": {"workspace_id"}, "my_operator_grants": {"cursor", "limit"},
     "workspaces": {"cursor", "limit", "reached", "ended"},
+    "people": set(),
+    "person": {"person_id", "part", "cursor"},
+    "person_shared": {"person_id"},
     "workspace_counts": {"workspace_ids", "folder_counts"},
     "folder_topic_count": {"workspace_id", "folder_id"},
     "outcome_light": {"workspace_id", "oldest_wait"},
@@ -657,6 +663,19 @@ def _view_arguments(name, args):
     # No public or private view can substitute an actor from a JSON field.
     if set(args) - VIEWS[name]:
         raise Refusal("INVALID_ARGUMENT", "Unsupported view arguments, including actor or owner overrides")
+    if name == "id_links":
+        # Collapse duplicates before Store opens the read transaction.
+        ids = args.get("ids")
+        if not isinstance(ids, list):
+            raise Refusal("INVALID_ARGUMENT", "Give a list of Theseus IDs")
+        distinct = {}
+        for ident in ids:
+            if not isinstance(ident, str):
+                raise Refusal("INVALID_ARGUMENT", "Each Theseus ID must be a string")
+            distinct[ident] = None
+            if len(distinct) > LIMITS["id_links"]:
+                raise Refusal("INVALID_ARGUMENT", f'Give at most {LIMITS["id_links"]} distinct IDs')
+        args = {"ids": list(distinct)}
     if (name in ("dossier_archive", "dossier_archive_by_tag") and "fold" in args
             and args["fold"] not in ("done", "archived")):
         raise Refusal("INVALID_ARGUMENT", "Archive fold must be done or archived")

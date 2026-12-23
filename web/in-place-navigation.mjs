@@ -1,3 +1,4 @@
+import { linkHref, railLinkGestures } from './rail-links.mjs';
 // Moving between topics, Conversations, outcomes and Outcomes home without the
 // page loading again (items 272 and 901; docs/rails.md). The outline on the left
 // stays the same element, with its folds and its scroll; only the middle and
@@ -41,7 +42,7 @@ const sameFileReader = (left, right) => Boolean(left && right &&
 // home keeps its full-main list while retaining the outline for the next move.
 export const FEEDS = new Set(['topic', 'conversation']);
 export const isFeed = route => Boolean(route && FEEDS.has(route.kind));
-export const hasRails = route => isFeed(route) || route?.kind === 'workspace';
+export const hasRails = route => isFeed(route) || route?.kind === 'workspace' || route?.kind === 'person';
 const isPlace = route => hasRails(route) || route?.kind === 'root';
 export const movesInPlace = (from, to) => isPlace(from) && isPlace(to);
 
@@ -271,6 +272,7 @@ export class Shell {
       if (shell.scope && listener && page) shell.scope.add(this, type, listener, options);
       return nativeAdd.call(this, type, listener, options);
     };
+    railLinkGestures(doc, listen);
     this.places = new Places(this.win.history);
     listen(this.win, 'popstate', event => this.popstate(event));
     listen(this.win, 'storage', event => {
@@ -291,21 +293,25 @@ export class Shell {
     });
     listen(doc, 'pointerdown', event => { this.by = 'pointer'; this.pressed = event.target; }, true);
     listen(doc, 'keydown', event => { if (!MODIFIERS.has(event.key)) this.by = 'keys'; }, true);
-    listen(this.win, 'click', event => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      const link = event.target?.closest?.('a[href]');
-      if (!link || link.hasAttribute('download') || link.target && link.target !== '_self' || !pendingRailNameWrites(doc)) return;
-      let href;
-      try { href = new URL(link.href); } catch { return; }
-      if (!['http:', 'https:'].includes(href.protocol)) return;
-      const here = new URL(this.win.location.href);
-      if (href.hash && href.origin === here.origin && href.pathname === here.pathname && href.search === here.search) return;
-      event.preventDefault();
-      this.leave(href.href);
-    });
+    listen(this.win, 'click', event => this.followLink(event));
     this.heed();
     this.drawer = railDrawer(doc, this.win, listen, pointer => Boolean(this.drawerFocus?.(pointer)));
     for (const make of this.makers) make(doc, this.win);
+  }
+  // A rail row without its own in-place handler needs a plain navigation.
+  // Native links need interception only while a quick-create write is pending.
+  followLink(event) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const link = event.target?.closest?.('a[href], a[data-href]');
+    if (!link || link.hasAttribute('download') || link.target && link.target !== '_self') return;
+    if (!link.dataset?.href && !pendingRailNameWrites(this.doc)) return;
+    let href;
+    try { href = new URL(linkHref(link), this.win.location.href); } catch { return; }
+    if (!['http:', 'https:'].includes(href.protocol)) return;
+    const here = new URL(this.win.location.href);
+    if (href.hash && href.origin === here.origin && href.pathname === here.pathname && href.search === here.search) return;
+    event.preventDefault();
+    this.leave(href.href);
   }
   // A run of app.mjs starts: from here, what it adds is its own. The place it
   // reads is the address as it starts; the rails forget the place before it.

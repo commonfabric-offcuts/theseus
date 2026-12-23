@@ -161,6 +161,23 @@ test('Whisper greys out unless exactly one known recipient is named, and Ask whi
   assert.deepEqual(f.chosenBy.at(-1), 'whisper', 'the arrow can choose Whisper for a person');
 });
 
+test('repainting the Wiki keeper prompt keeps the People audience private and clears stale labels', t => {
+  const f = painted(t), chip = f.document.createElement('button'), to = f.document.createElement('div');
+  const recipientPrompt = 'No keeper; choose who to tell';
+  const tell = chosen('tell');
+  f.paint(tell, [], { chip, to, recipientPrompt });
+  assert.equal(chip.textContent, recipientPrompt);
+  assert.equal(to.hidden, true);
+  f.paint(tell, [], { chip, to, privateTo: 'Avery' });
+  assert.equal(chip.textContent, 'To Avery · private');
+  assert.equal(chip.title, chip.textContent);
+  assert.equal(chip.classList.contains('recipient-prompt'), false);
+  assert.equal(to.hidden, false);
+  f.paint(tell, ['fable'], { chip, to, recipientPrompt });
+  assert.equal(chip.textContent, 'Tell fable · everyone here');
+  assert.equal(to.hidden, false);
+});
+
 test('Pencil and Reader keep the whole recipient in the title when their label shrinks or changes', t => {
   const f = painted(t), chip = f.document.createElement('button');
   const label = f.document.createElement('span');

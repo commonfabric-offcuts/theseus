@@ -86,7 +86,8 @@ async function check(browser, origin, look, width) {
     ]) {
       if (name !== 'header') await showRail();
       await row.waitFor();
-      const href = name === 'header' ? '?topic=trails-map' : await row.evaluate(node => node.href);
+      const href = name === 'header' ? '?topic=trails-map' : await row.getAttribute('data-href');
+      assert.ok(href, name + ' must supply the new tab destination');
       const target = new URL(href, original).href;
       if (name === 'header') await press(row);
       else if (before && name === 'conversation') {

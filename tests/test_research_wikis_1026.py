@@ -73,6 +73,44 @@ class ResearchWikiCase(ReaderCase):
                          [("question", "current", home, "Open questions")] * 3)
         self.assertEqual(self.sql("SELECT count(*) FROM knowledge_history WHERE act='added'"), [(3,)])
 
+    def test_topic_wiki_cards_resolve_only_current_position_zero_homes_in_the_outcome(self):
+        other = self.make_wiki()
+        empty = self.make_wiki("keeps")
+        home = self.committed(self.questions("Where?"))["home_page_id"]
+        second = self.committed(self.questions("When?", wiki=other))["home_page_id"]
+
+        def homes():
+            page = self.store.view("agent-a", "knowledge_wikis", {"topic_id": "t1"})
+            return {item["id"]: item["home_page_id"] for item in page["items"]}
+
+        self.assertEqual(homes(), {self.wiki: home, other: second, empty: None})
+        self.sql("UPDATE knowledge_pages SET state='retired' WHERE id=?", (home,))
+        self.sql("UPDATE knowledge_wiki_pages SET position=1 WHERE page_id=?", (second,))
+        self.assertEqual(homes(), {self.wiki: None, other: None, empty: None})
+        self.committed(self.command("workspace.create", {"id": "w2", "title": "Private"}))
+        self.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t2','w2','Private','owner',1)")
+        self.sql("UPDATE knowledge_pages SET state='current',workspace_id='w2',topic_id='t2' WHERE id=?", (home,))
+        self.sql("UPDATE knowledge_wiki_pages SET position=0 WHERE page_id=?", (second,))
+        self.sql("UPDATE knowledge_pages SET kind='place' WHERE id=?", (second,))
+        self.assertEqual(homes(), {self.wiki: None, other: None, empty: None})
+
+    def test_topic_wiki_home_lookups_stop_at_the_page_and_skip_marks_and_outcome_cards(self):
+        self.make_wiki()
+        self.committed(self.questions("Where?"))
+        view = self.store.view
+        with patch.object(self.store, "_research_home", wraps=self.store._research_home) as lookup:
+            first = view("owner", "knowledge_wikis", {"topic_id": "t1", "limit": 1})
+            self.assertIsNotNone(first["next_cursor"])
+            self.assertEqual(lookup.call_count, 1)
+            self.assertEqual(lookup.call_args[0][1]["id"], first["items"][0]["id"])
+            marks = view("owner", "knowledge_wikis", {"topic_id": "t1", "unread_refs": [self.wiki]})
+            self.assertIn("unread_counts", marks)
+            outcome = view("owner", "outcome_knowledge_wikis", {"workspace_id": "w1"})
+            self.assertEqual(len(outcome["items"]), 2)
+            for item in outcome["items"]:
+                self.assertNotIn("home_page_id", item)
+            self.assertEqual(lookup.call_count, 1)
+
     def test_opening_question_keeps_its_first_saved_slot_through_rewording(self):
         self.assertIsNone(self.home()["opening_question"])
         with patch("aim_next.research_wikis._now_ms", return_value=1000):

@@ -130,7 +130,7 @@ from .wiki_pictures import WikiPictures
 from .wiki_dossiers import WikiDossiers
 from .knowledge_wiki_later import WIKI_LATER_UP
 from .data_subjects import DataSubjectMessages
-SCHEMA_VERSION = "107"
+SCHEMA_VERSION = "108"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -241,7 +241,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
                               WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA + list(EMOJI_UP) + list(DESIGN_UP) +
                               DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP + KNOWLEDGE_HISTORY_UP +
-                              WIKI_UP + WIKI_LATER_UP + WIKI_PLACEMENT_INDEX_UP + PULSE_UP + OUTCOME_PULSE_UP):
+                              WIKI_UP + WIKI_LATER_UP + WIKI_PLACEMENT_INDEX_UP + PULSE_UP + OUTCOME_PULSE_UP + PEOPLE_SCHEMA):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -285,9 +285,10 @@ from .current_rule import CurrentRule
 from .hosted_recovery import HostedRecovery
 from .team_calendar import TeamCalendar
 from .team import Team
+from .people import PEOPLE_SCHEMA, PEOPLE_WORKSPACE, People, reader_title
 
 
-class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgents, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Unfollow, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
+class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, OutsideAgents, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Unfollow, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
             OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, TopicPins, ImageStars, TopicPulse, OutcomePulse, Covers, CoverTrial, DossierWakes, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews, WikiBuild):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
@@ -949,6 +950,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
     def _command_workspace_create(self, db, actor, envelope):
         args = envelope.get("args", {})
         workspace_id = _identifier(args.get("id") or "w-" + uuid.uuid4().hex)
+        if workspace_id == PEOPLE_WORKSPACE:
+            raise Refusal("INVALID_ARGUMENT", "This outcome ID is reserved for private topics")
         existing = db.execute("SELECT version FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
         expected = envelope.get("expected", {}).get("workspace_revision", 0)
         if existing is not None:
@@ -1548,6 +1551,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         work = work_by_topic(db, waits, actor)
         cover_waits = self._cover_wait_counts(db, actor, topics=topic_ids, snoozed=rail.timers.active)
         for item in items:
+            item["title"] = reader_title(db, actor, item["workspace_id"], item["id"], item["title"])
             item["reader_manages"] = manages_topic(db, item, actor, roles=roles)
             item["latest_message"] = latest.get(item["id"])
             item.update(rail.topic(item["id"]))

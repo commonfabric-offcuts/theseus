@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { RailRenameClick, RailTopicRename } from '../web/rail-rename.mjs';
+import { RailRenameClick, RailTopicRename, railRenameOverlay } from '../web/rail-rename.mjs';
 
 function clicks() {
   const listeners = new Map();
@@ -113,4 +113,26 @@ test('a second click before navigation retires its old page waits for the new to
   rename.begin(true);
   rename.resume(here('b'));
   assert.equal(starts.length, 1);
+});
+
+test('rename uses the scrolled padding box and keeps the original text inset', () => {
+  // The field starts 1px before the title and is centered with translateY.
+  const win = { getComputedStyle: () => ({ paddingInlineEnd: '8px' }) };
+  const host = { ownerDocument: { defaultView: win }, append() {},
+    getBoundingClientRect: () => ({ left: 40, top: 100 }),
+    clientLeft: 3, clientTop: 2, scrollLeft: 12, scrollTop: 230 };
+  const title = { getBoundingClientRect: () => ({
+    left: 40 + 3 + 35 - host.scrollLeft, top: 100 + 2 + 285 - host.scrollTop, height: 19,
+  }) };
+  const row = { isConnected: true, dataset: {}, getClientRects: () => [{}],
+    getBoundingClientRect: () => ({ height: 24, right: 260 - host.scrollLeft }),
+    querySelector: () => title };
+  const form = { classList: { add() {} }, style: {} };
+  const overlay = railRenameOverlay(host, row, '.topic-rail-title', form);
+  const coords = () => [form.style.left, form.style.top, form.style.width];
+  assert.deepEqual(coords(), ['34px', '294.5px', '175px']);
+  host.scrollTop = 253;
+  host.scrollLeft = 0;
+  overlay.position();
+  assert.deepEqual(coords(), ['34px', '294.5px', '175px']);
 });

@@ -841,7 +841,7 @@ class MessageEdit:
             raise Refusal("TYPED_CARD_UPDATE_REQUIRED", "Update this release through its typed release-card writer")
         return message
 
-    def _command_message_edit(self, db, actor, envelope):
+    def _command_message_edit(self, db, actor, envelope, *, completion_question=None):
         from . import agent_prose
         from .health import HEALTH_ACTOR
         target, args = envelope["target"], envelope["args"]
@@ -871,8 +871,10 @@ class MessageEdit:
                         if "attachments" in args else [])
         if not body.strip() and not (attachments or added_images):
             raise Refusal("EMPTY_MESSAGE", EMPTY)
+        # Two scheduled runs can have identical wall times. The new counted
+        # receipt and its choices still need their own revision fence.
         if body == now_words:
-            if not added_images:
+            if not added_images and completion_question is None:
                 raise Refusal("INVALID_ARGUMENT", UNCHANGED)
         asked = self._asked_by_edit(db, actor, message, now_words, body, args["asks"]) if "asks" in args else []
         if added_images:
@@ -892,7 +894,7 @@ class MessageEdit:
         if len(body) <= 8000 and "archive" in body.lower() and self._actor_kind(db, actor) == "human":
             from .stacks import record_archive_request_edit
             record_archive_request_edit(db, message["id"], number, body)
-        linked_cover = self._revise_linked_ask(db, actor, message["id"], number)
+        linked_cover = self._revise_linked_ask(db, actor, message["id"], number, completion_question)
         # The holder's Save ends the edit session and releases the hold before any correction is queued, so released
         # deliveries are pending again when the corrections run. Any other Save leaves the session as it is.
         session = db.execute("SELECT * FROM message_edit_sessions WHERE message_id=?", (message["id"],)).fetchone()

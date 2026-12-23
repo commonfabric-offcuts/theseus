@@ -722,7 +722,7 @@ def current_legacy_rows(path):
     No record is changed or removed by this observation.
     """
     rows = everything(path)
-    for table in ("cover_waiting", "memory_star_acts", "dossier_moves", "dossier_move_members",
+    for table in ("dm_pairs", "cover_waiting", "memory_star_acts", "dossier_moves", "dossier_move_members",
                   "ask_cover_links", "message_withdrawals", "refresh_requests", "question_closures",
                   "answer_receipts", "message_removals", "message_first_exposures", "message_quote_sources",
                   "outcome_color_choices", "pipeline_piece_freezes", "rail_dimming",

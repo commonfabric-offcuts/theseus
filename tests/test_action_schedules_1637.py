@@ -67,7 +67,7 @@ class ScheduleCase(CoverCase):
 
     def finish(self, run, now, outcome="done"):
         with self.clock(now):
-            reply = self.post("Result", actor="agent-a", reply_to=run)
+            reply = self.post("Result", actor="agent-a", reply_to=run, exchange="Scheduled action result")
             return self.committed(self.command("action.result", dict(action_id="check", run_message_id=run,
                                                                     reply_message_id=reply, outcome=outcome),
                                                self.target, actor="agent-a"))

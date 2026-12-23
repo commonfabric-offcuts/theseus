@@ -333,19 +333,31 @@ class AskCover:
                     self._change(db, 'actor', reader, 'acts', root['topic_id'], version)
         return [{'kind': 'acts', 'id': root['topic_id'], 'version': version}]
 
-    def _revise_linked_ask(self, db, actor, ask_id, revision):
+    def _revise_linked_ask(self, db, actor, ask_id, revision, completion_question=None):
         links = db.execute('SELECT root_id,actor_id FROM ask_cover_links WHERE ask_id=? AND active=1',
                            (ask_id,)).fetchall()
         if not links:
             return []
+        if completion_question is not None:
+            # Core owns the choices on scheduled Wiki completions. Keep any
+            # existing wait generation and its public cover in sync.
+            db.execute("UPDATE ask_cover_links SET value=json_set(value,'$.text',?,'$.options',json(?)) "
+                       "WHERE ask_id=? AND actor_id=? AND active=1",
+                       (completion_question["text"], _json(completion_question["options"]), ask_id,
+                        completion_question["actor_id"]))
         db.execute("UPDATE ask_cover_links SET value=json_set(value,'$.revision',?) WHERE ask_id=? AND active=1",
                    (revision, ask_id))
         root = db.execute('SELECT id,topic_id,seq,private_to,author_id FROM messages WHERE id=?',
                           (links[0]['root_id'],)).fetchone()
         readers = {link['actor_id'] for link in links}
         before = stored_value(self._act_value(db, root['id'], 'cover', ''))
-        waiting = [dict(wait, revision=revision) if wait.get('ask_id') == ask_id and wait.get('actor_id') in readers
-                   else wait for wait in before['waiting']]
+        waiting = []
+        for wait in before['waiting']:
+            if wait.get('ask_id') == ask_id and wait.get('actor_id') in readers:
+                wait = dict(wait, revision=revision)
+                if completion_question and wait['actor_id'] == completion_question['actor_id']:
+                    wait.update(completion_question)
+            waiting.append(wait)
         return self._write_linked_cover(db, actor, root, before, dict(before, waiting=waiting))
 
     def _set_linked_wait(self, db, actor, ask_id, active, *, by=None, notify_writer=True):

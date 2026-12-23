@@ -67,7 +67,7 @@ class ScheduledActions(ScheduleCase):
         self.tick(NOW + HOUR)
         run = self.notices()[0][0]
         args = dict(intent="tell", addressees=["agent-b"]) if addressed else {}
-        reply = self.post("Result", actor="agent-a", reply_to=run, **args)
+        reply = self.post("Result", actor="agent-a", reply_to=run, exchange="Scheduled action result", **args)
         states = self.sql("SELECT state FROM deliveries WHERE recipient_id='owner' AND message_id=?", (reply,))
         self.assertEqual(states, ([("acknowledged" if addressed else "pending",)] if subscriber else []))
         return run, reply
@@ -153,7 +153,7 @@ class ScheduledActions(ScheduleCase):
 
     def test_only_current_result_keeps_a_sighting_record(self):
         run, reply = self.result_reply(subscriber=False)
-        other = self.post("Waiting for the cable", actor="agent-a", reply_to=run)
+        other = self.post("Waiting for the cable", actor="agent-a", reply_to=run, exchange="Scheduled action status")
         self.sight(other)
         def records():
             return self.sql("SELECT value FROM metadata WHERE key GLOB 'action-sight:*'")

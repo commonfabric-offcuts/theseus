@@ -24,6 +24,7 @@ from aim_next import server as server_module
 from aim_next.server import create_server, RequestError
 from aim_next.stacks import KINDS as STACK_KINDS, current_acts
 from fixtures.ui_attachments import publish_attachments
+from fixtures.ui_posts import whole_topic_fields
 from fixtures.source_item_757 import native_control as item_757_control
 
 
@@ -752,12 +753,8 @@ def main():
                     command("topic.read_through", operation + "-read", {"seq": 9223372036854775807}, {"topic_id": topic_id})
                 return sent
             if request.get("whole_topic"):
-                # A post to the whole topic, replying to no message: from the
-                # person, it answers everything before it. "post_args" adds
-                # message.post's own fields, such as an agent's ask for a
-                # go-ahead ({"addressees", "intent": "ask", "go_ahead": true}).
-                return read(command("message.post", operation, dict(request.get("post_args") or {}, body=request["body"]),
-                                    {"topic_id": topic_id}, sender=sender))
+                fields = whole_topic_fields(request, sender, actors)
+                return read(command("message.post", operation, fields, {"topic_id": topic_id}, sender=sender))
             # Written from the person's first message, or with "source": "topic"
             # from the topic itself, for an agent that cannot read that message,
             # or with "reply_to" from that message, which it then answers.
@@ -1189,6 +1186,10 @@ def main():
                         answer = {"wiki": wiki, "page": page_id, "source": source, "keeper": agent,
                                   "keeper_name": info["wiki"].get("keeper_name"),
                                   "questions": questions, "existing": existing["fact_id"], "proposal": proposal}
+                    elif "--wiki-completion-fixture" in sys.argv and request["method"] == "wiki_completion_setup":
+                        from fixtures.wiki_completion_1604 import setup
+                        answer = setup(store(), command, on_team("completion"), actor, request["proposed"],
+                                       request["before"], request.get("handoff"))
                     elif "--wiki-done-fixture" in sys.argv and request["method"] == "wiki_done_setup":
                         from fixtures.wiki_done_1597 import setup
                         answer = setup(command, on_team("wiki-done"), request["before"])
@@ -1196,37 +1197,8 @@ def main():
                         from fixtures.wiki_record_choice_1490 import setup
                         answer = setup(command, on_team, actor)
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_setup":
-                        from unittest.mock import patch
-                        agent = on_team("wiki-proposed")
-                        topic = {"topic_id": "t1"}
-                        wiki = command("wiki.create", "wiki-proposed-create", {
-                            "name": "Rivera household", "purpose": "keeps", "keeper_id": agent, "approve_first": True,
-                        }, topic)["result"]["wiki_id"]
-                        source = command("message.post", "wiki-proposed-dossier", {
-                            "body": "Mice in cars", "divergence_reason": "A dated proposal source for the fixture.",
-                        }, topic)["result"]["message_id"]
-                        placement = {"new_page": {"name": "Sam Rivera", "kind": "Person"},
-                                     "field": "Observation", "section": "Travel"}
-                        facts = {}
-                        for index, (key, words) in enumerate([
-                            ("earlier", "The earlier trip took a train."),
-                            ("record", "Sam drove to the coast."),
-                            ("aside", "Sam stopped at the old bridge."),
-                        ]):
-                            if index == 1:
-                                with patch("aim_next.wiki_records._now_ms", return_value=2000):
-                                    command("wiki.ran", "wiki-proposed-run", {}, {"wiki_id": wiki}, sender=agent)
-                            reference = ({"kind": "page", "ref": request["notebook"], "revision": 1,
-                                          "line_start": 2, "line_end": 2} if key == "earlier" else
-                                         {"kind": "message", "ref": source})
-                            with patch("aim_next.wiki_proposals._now_ms", return_value=(index + 1) * 1000 + index):
-                                facts[key] = command("knowledge.propose", "wiki-proposed-" + key, {
-                                    "subject": "Sam Rivera", "words": words, "why": "Fits Keeps",
-                                    "source": reference, "placement": placement,
-                                }, {"wiki_id": wiki, **topic}, sender=agent)["result"]["fact_id"]
-                        command("knowledge.dismiss_proposed", "wiki-proposed-aside", {"reason": "Outside Keeps"},
-                                {"wiki_id": wiki, "fact_id": facts["aside"]}, {"fact_revision": 1})
-                        answer = {"wiki": wiki, "source": source, "facts": facts, "keeper": agent}
+                        from fixtures.wiki_proposed import setup
+                        answer = setup(command, on_team, request["notebook"])
                     elif "--wiki-reading-fixture" in sys.argv and request["method"] == "wiki_reading_suggestions":
                         for index, name in enumerate(("Railways", "Coast", "Birds", "Weather", "Forests", "Travel archive")):
                             command("knowledge.propose", f"wiki-reading-suggestion-{index}", {

@@ -38,7 +38,7 @@ class WikiKeeperTellCase(AgentVerbCase):
         self.assertEqual(sent_ms, receipt["told_ms"])
         wiki = self.wiki_view()["wiki"]
         if wiki["purpose"] == "learns":
-            self.assertEqual(body, f"Please start on the wiki **{wiki['name']}**. Its questions are on its Home page.")
+            self.assertEqual(body, f"Please work on **{wiki['name']}**: answer each open question on its Home page in plain English, then record the run.")
         else:
             self.assertEqual(body, f"Please look after the wiki **{wiki['name']}**.")
         self.assertEqual(self.sql("SELECT kind,ref FROM message_data_subjects WHERE message_id=?", (message,)),

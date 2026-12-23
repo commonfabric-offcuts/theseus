@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Asker-only withdrawal, separate from words, replies and cover waits (item 366)."""
+"""Asker withdrawal and system retirement of a replaced scheduled Wiki Ask."""
 
 import json
 
@@ -20,7 +20,23 @@ WITHDRAWAL_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_withdrawals)"
 
 def withdrawn(db, message_id):
     row = db.execute("SELECT by,at_ms FROM message_withdrawals WHERE message_id=?", (message_id,)).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    values = {message_id: dict(row)}
+    _mark_replaced(db, values)
+    return values[message_id]
+
+
+def _mark_replaced(db, values):
+    # No lookup for ordinary withdrawals. Batch the system receipts for a page.
+    from .health import HEALTH_ACTOR
+    system = [mid for mid, value in values.items() if value["by"] == HEALTH_ACTOR]
+    if system:
+        from .wiki_done import PREFIX
+        keys = json.dumps([PREFIX + mid for mid in system])
+        for key, in db.execute("SELECT key FROM metadata WHERE key IN (SELECT value FROM json_each(?)) "
+                               "AND json_extract(value,'$.scheduled')=1", (keys,)):
+            values[key[len(PREFIX):]]["note"] = "Replaced by the newer run"
 
 
 class Withdrawal:
@@ -78,5 +94,6 @@ class Withdrawal:
             return
         values = {row["message_id"]: {"by": row["by"], "at_ms": row["at_ms"]} for row in db.execute(
             "SELECT * FROM message_withdrawals WHERE message_id IN (%s)" % ",".join("?" * len(ids)), ids)}
+        _mark_replaced(db, values)
         for item in items:
             item["withdrawal"] = values.get(item["id"])
