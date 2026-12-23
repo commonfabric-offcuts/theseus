@@ -132,6 +132,15 @@ class PeopleAdminCase(unittest.TestCase):
             self.assertEqual(self.http("/api/bootstrap", session=first)[0], 401)
             self.assertEqual(self.http("/api/bootstrap", session=other_key)[0], 401)
 
+    def test_message_length_is_personal_on_bootstrap(self):
+        owner, other = self.signed("owner", 7), self.signed("alice", 8)
+        self.assertEqual(self.http("/api/bootstrap", session=owner)[2]["prose"], "brief")
+        change = dict(v=1, instance_id=self.store.instance_id, operation_id="prose-owner",
+                      kind="person.prose_set", target={}, args={"mode": "detailed"}, expected={"authority": self.pin})
+        self.assertEqual(self.command(change, owner)["prose"], "detailed")
+        self.assertEqual(self.http("/api/bootstrap", session=owner)[2]["prose"], "detailed")
+        self.assertEqual(self.http("/api/bootstrap", session=other)[2]["prose"], "brief")
+
     def test_new_people_start_in_one_dossier_without_changing_existing_preferences(self):
         field = "steady_dossier_order"
         owner = self.signed("owner", 7)

@@ -42,6 +42,7 @@ REPORT_SCHEMA = {'type':'object', 'additionalProperties':False,
                 'properties':{'kind':{'type':'string','enum':['message']},'id':{'type':'string'},'revision':{'type':'integer'}}},
                 'start':{'type':'integer'},'end':{'type':'integer'}}},
         'reply_without_quote':{'type':'string'},
+        'long_reason':{'type':'string','description':'Reason to include long inline detail'},
         'no_tldr':{'type':'string','description':'Reason to omit the bold summary when one is needed'}}}
 
 
@@ -107,8 +108,9 @@ class Core:
                 args['reply_without_quote'] = basis['reason']
             else:
                 args['reply_passage'] = {key:basis[key] for key in ('source','start','end')}
-        if 'report_no_tldr' in record:
-            args['no_tldr'] = record['report_no_tldr']
+        for key in ('no_tldr', 'long_reason'):
+            if 'report_' + key in record:
+                args[key] = record['report_' + key]
         if digest(args) != record['report_fingerprint']:
             raise DispatchError('report_body_readback_mismatch')
         return {'status':'reported','assessment_id':record['id'],'thread_id':record['thread_id'],

@@ -383,7 +383,7 @@ test('Accept is available only to the owner of a proposed payload', () => {
   configureCoverActions({ accept() {}, ask() {} });
   try {
     const owner = { ...context, viewer: cover.owner };
-    assert.equal(accept(paint('', owner, { payload })).text, 'Accept');
+    assert.equal(accept(paint('', owner, { payload })).text, '👍 Accept');
     assert.equal(accept(paint('', context, { payload })), null);
     assert.equal(accept(paint('', { ...owner, readOnly: true }, { payload })), null);
     assert.equal(accept(paint('', owner, { payload: { ...payload, done: { how: 'thumb', by: owner.viewer } } })), null);

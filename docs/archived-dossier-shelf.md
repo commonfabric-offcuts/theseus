@@ -4,9 +4,9 @@ The Archived shelf reads `dossier_archive` for the selected topic and
 authenticated reader. Its compact results include the canonical root,
 display name or short excerpt, reply and New counts, archive revision,
 and the reader's order key. They stay outside the feed's message runs.
-Archived and Trash share a row below the dossiers. Each button opens its
-list below the row. Both lists start folded and remember their state on
-this device. When both are open, Archived appears first. On a phone the
+Done, Archived and Trash share a row below the dossiers. Each nonempty
+list has a button with its count. The row disappears when all three are
+empty. Lists start folded and remember their state on this device. On a phone the
 In this topic sheet keeps its full height as the lists open and close.
 While Archived is open, use ⋯ to choose Grid, List or Auto. Auto uses Grid
 through 18 dossiers and List above 18.
@@ -112,7 +112,14 @@ When the first Archive page is conclusively empty, the same response can
 also prove Trash empty. The probe seeks up to nine of this reader's Trash
 acts in the topic through the existing recent Trash index, without reading
 message words or traversing dossiers. With eight or fewer positive acts,
-superseded and unsent acts do not prevent proving emptiness. Both buttons
-remain available even when both lists are empty. Opening Trash reads its
-first page on demand. Its count appears only after the final page arrives.
-Folding Trash retains that count until a refresh or access change.
+superseded and unsent acts do not prevent proving emptiness.
+
+The unfiltered front page counts the reader’s trashed roots in the same
+query as Done and Archived. Opening Trash reads its first page on demand.
+Filtering by tag hides Trash. A committed move updates its count immediately.
+A changed `stack.trash` receipt includes `trash_commit_seq`, the commit of
+the original move, also on replay. The shelf adds only moves newer than
+the front page’s `commit_seq`. A refresh can therefore arrive before or
+after the receipt without counting a move twice.
+Restoring the last dossier closes Trash and moves focus to Done, Archived
+or the Dossiers heading, in that order. Undo brings back the folded button.

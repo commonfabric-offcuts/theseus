@@ -8,6 +8,11 @@ saw it, and because every wake to the three Codex-queue agents failed for 18
 hours after the ChatGPT app was closed, with 129 to 162 messages waiting for
 each, and nobody noticed.
 
+The Health view reports agent length overrides in `agent_prose_override` as a
+count and the last use in milliseconds. The CLI shows this line after the
+first override. Only committed uses count, including edits. Health omits
+the text of the message and the reason for the exception.
+
 Runner catch-all pauses include the safe originating exception class and a
 bounded diagnostic beside the reason (1038). Core keeps the diagnostic with the
 pause and transfers it to the previous run on acquisition. Its existing guard
