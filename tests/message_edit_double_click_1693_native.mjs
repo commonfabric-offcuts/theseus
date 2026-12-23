@@ -12,7 +12,7 @@ const build = pencilBuild(['message-edit.mjs', 'card-reading.mjs']);
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
-const report = { side, engine, errors: [], navigationErrors: [], checks: [] };
+const report = { side, engine, errors: [], checks: [] };
 const body = 'The garden gate is open.';
 let browser, page;
 const assertCommitted = receipt => {
@@ -70,30 +70,23 @@ try {
     kind: 'stack.level', message_id: root, args: { level: 'open' } }));
   browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.version = browser.version();
-  page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
-  page.setDefaultTimeout(6000);
-  let navigating = false, opens = 0;
-  page.on('pageerror', error => {
-    // Like the in-place Edit suite, record WebKit's cancelled reads only
-    // during navigation. The same failure during an interaction is an error.
-    const text = (error.stack ?? error.message).split('\n')[0];
-    if (engine === 'webkit' && navigating && text === `Fetch API cannot load ${origin}/api/view due to access control checks.`) {
-      report.navigationErrors.push(text);
-    } else report.errors.push(text);
-  });
-  page.on('request', request => {
-    if (request.url().endsWith('/api/command') && request.postDataJSON()?.kind === 'message.edit_open') opens++;
-  });
+  let field, opens = 0;
   const card = id => page.locator('#messages .message-card[data-id="' + id + '"]');
   const go = async (suffix = '') => {
-    navigating = true;
-    try {
-      await page.goto(origin + '/?topic=' + topic + suffix);
-      await page.locator('body[data-ready=true]').waitFor();
-    } finally { navigating = false; }
+    // Start each surface in a fresh page to avoid interrupting background
+    // reads in the previous document during WebKit navigation.
+    await page?.close();
+    page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', error => report.errors.push(error.stack || error.message));
+    page.on('request', request => {
+      if (request.url().endsWith('/api/command') && request.postDataJSON()?.kind === 'message.edit_open') opens++;
+    });
+    await page.goto(origin + '/?topic=' + topic + suffix);
+    await page.locator('body[data-ready=true]').waitFor();
+    field = page.locator('.message-edit-field:visible');
   };
   const dbl = p => page.mouse.dblclick(p.x, p.y);
-  const field = page.locator('.message-edit-field:visible');
   const noEdit = async count => {
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     assert.equal(await field.count(), 0);
@@ -214,9 +207,13 @@ try {
   await page.locator('.message-bar:visible [data-act=more]').click();
   await page.getByRole('menuitem', { name: 'Edit', exact: true }).waitFor();
   await page.keyboard.press('Escape');
-  await byline.click();
-  await card(reply).locator('.message-folded:visible').waitFor();
-  await card(reply).locator('.message-folded:visible').click();
+  for (const target of [byline, card(reply).locator('.message-folded:visible')]) {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/command') && r.request().postDataJSON()?.kind === 'message.fold'),
+      target.click(),
+    ]);
+    assertCommitted(await response.json());
+  }
   await card(reply).locator(':scope > .message-preview').waitFor();
   await noEdit(before);
   passed('More, header fold and reopen kept their actions');
