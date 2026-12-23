@@ -222,7 +222,7 @@ export function sendWord(state, names) {
 // place: where the writing is posted when that is not the topic being read (audienceWords).
 // to: the quiet line that says who it goes to (toWords), when the composer has one.
 export function paintChoice(row, { draft, names, kindOf, everyone, send, field, chip = null, lineHost = null, readOnly = false, answeringWhisper = false, replyDefault = false,
-  answeringAsk = null, place = null, to = null, onChoose, nameOf = nameForId, wake = null }) {
+  answeringAsk = null, place = null, to = null, recipientPrompt = null, onChoose, nameOf = nameForId, wake = null }) {
   if (!row.querySelector('.intent-choice')) {
     const group = node('div', undefined, 'intent-choice');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'How this is sent');
@@ -263,6 +263,7 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     if (value === 'ask' && chip.textContent !== label) chip.textContent = label;
     if (why) chip.setAttribute('aria-label', `${label}, ${why}`); else chip.removeAttribute('aria-label');
   }
+  const prompt = names.length ? null : recipientPrompt;
   const shownNames = names.map(nameOf), shownEveryone = everyone.map(nameOf);
   const projection = wake && state.choice !== 'whisper' ? { ...wake,
     agents: wake.agents?.map(nameOf), coordinator: wake.coordinator ? nameOf(wake.coordinator) : null } : null;
@@ -287,10 +288,12 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     }
     if (projection) to.dataset.dossierWake = '';
     else if (to.dataset?.dossierWake !== undefined) delete to.dataset.dossierWake;
-    to.hidden = Boolean(projection) && !label;
+    // The recipient prompt is already on the button that opens the picker.
+    to.hidden = Boolean(prompt) || Boolean(projection) && !label;
   }
   if (chip) {
-    const parts = chipParts(state, shownNames, shownEveryone, audience);
+    chip.classList.toggle('recipient-prompt', Boolean(prompt));
+    const parts = prompt ? [prompt, '', ''] : chipParts(state, shownNames, shownEveryone, audience);
     const words = parts.join('');
     const label = chip.firstElementChild;
     if (label?.classList.contains('who-chip-label')) {
