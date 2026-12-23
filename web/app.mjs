@@ -212,7 +212,7 @@ import { endPeopleSession } from './person-account.mjs';
 import { endOperatorGrant, operatorWriting } from './operator-delegation.mjs';
 import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from './people-signed-out.mjs';
 import { changePeopleSession, readPeopleSessionMarker } from './people-session-change.mjs';
-import { showLine, showLineVisibility, lineText } from './lines.mjs';
+import { connectionRow, showLine, showLineVisibility, lineText } from './lines.mjs';
 
 // Each page is one run of this module (in-place-navigation.mjs). A run that a
 // move in place has ended finds its own elements still, so work it had under
@@ -232,7 +232,15 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose(); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose(); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; clearConnectionRows(ids); if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); singleDossier?.wheelhouse?.clear(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); conversationMenu?.close(false); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomeWheelhouse?.clear(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+  connectionNotice: text => {
+    if (!releaseToasts) return false;
+    releaseToasts.transport('opening', text, () => {
+      if (shell.retryBuild && !releaseToasts.gap?.proven) shell.retryBuild();
+      else releaseToasts.retry();
+    });
+    return true;
+  },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.outline?.topicRename?.hasWriting || panes.things?.links?.hasUnprotectedWriting);
@@ -10340,12 +10348,20 @@ function revisionOffer(presentation) {
         !presentation.sourceUnavailable && !presentation.availabilityUnconfirmed) return openSource({ ...ref, revision }, presentation.opener);
   } };
 }
+function clearConnectionRows(ids) {
+  api?.readNotices?.dispose();
+  releaseToasts?.updates('');
+  releaseToasts?.warning('opening', null);
+  for (const id of ['app-status', 'topic-navigation-status']) {
+    const line = ids.get(id);
+    if (line) { connectionRow(line, null); releaseToasts?.warning(line, null); }
+  }
+}
 function placeUpdateStatus(dialog) {
   const notice = $('updates-status'), inReader = dialog.open && dialog.matches(':modal');
   const home = inReader ? $('reader-updates') : $('page-notices');
   if (notice.parentElement !== home) home.insertBefore(notice, inReader ? null : $('topic-navigation-status'));
   api?.commandChecks?.place(home);
-  api?.readNotices?.place(home);
   repaintChoiceNotices(document);
   releaseToasts?.place();
 }
@@ -10353,22 +10369,19 @@ function paintUpdateNotice() {
   const state = updateState ?? { kind: 'current', message: '' };
   const notice = $('updates-status');
   const lagging = updatesLagging && ['current', 'defer', 'retry'].includes(state.kind);
-  const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && state.message === '' || state.unreached && Boolean(releaseToasts?.gap);
-  notice.toggleAttribute('data-lagging', lagging);
-  notice.toggleAttribute('data-unreached', lagging);
-  const words = lagging ? 'Still catching up. Updates will appear automatically.'
-    : state.kind === 'retry' ? 'Updates delayed. '
-    : state.kind === 'authority' ? 'The runtime changed. Review your saved writing before reconnecting. '
+  const connection = lagging ? 'Still catching up' : state.kind === 'reconnect' ? 'Reconnecting to Theseus'
+    : state.kind === 'retry' && state.message !== '' ? 'Updates delayed' : '';
+  releaseToasts?.updates(connection, () => $('updates-retry').onclick());
+  const local = !connection && !['current', 'defer', 'retry'].includes(state.kind);
+  const words = state.kind === 'authority' ? 'The runtime changed. Review your saved writing before reconnecting. '
     : state.kind === 'forbidden' ? 'This topic is unavailable. Your private writing is kept. '
-    : state.kind === 'reconnect' ? 'Reconnecting to Theseus. Your writing is kept. '
-    : state.message + ' ';
+    : local ? state.message + ' ' : '';
   const message = $('updates-message');
   if (message.textContent !== words) message.textContent = words;
-  const retry = state.kind === 'reconnect' ? 'Reconnect' : state.kind === 'authority' ? 'Review saved writing' : 'Retry updates';
+  const retry = state.kind === 'authority' ? 'Review saved writing' : 'Retry updates';
   if ($('updates-retry').textContent !== retry) $('updates-retry').textContent = retry;
-  const hideRetry = lagging || state.kind === 'manual';
-  if ($('updates-retry').hidden !== hideRetry) $('updates-retry').hidden = hideRetry;
-  showLineVisibility(notice, !quiet || lagging, { dismissible: !lagging });
+  $('updates-retry').hidden = !local || state.kind === 'manual';
+  showLineVisibility(notice, local);
 }
 function updateStatus(state) {
   if (state.kind === 'authority') {
@@ -11226,7 +11239,12 @@ async function initialize() {
     live?.wake();
     return run(reconnect);
   });
-  window.addEventListener('pagehide', () => releaseToasts.dispose());
+  api.readNotices.connect(releaseToasts);
+  for (const id of ['app-status', 'topic-navigation-status']) {
+    const line = $(id);
+    connectionRow(line, text => releaseToasts.transport(line, text));
+  }
+  window.addEventListener('pagehide', event => { if (!event.persisted) releaseToasts.dispose(); });
   if (liveOffered(bootstrap) && !live) {
     shell.connectionGate = api.connectionGate = () => releaseToasts.gap?.proven && releaseToasts.gap.ready;
     const connectionDown = (stopped, proven = stopped) => {
@@ -11313,7 +11331,7 @@ async function initialize() {
     end: grant => endOperatorGrant(api, bootstrap, grant),
   });
   document.addEventListener('focusin', event => {
-    if (releaseToasts.host) releaseToasts.place();
+    if (!retired) releaseToasts.place();
     const list = event.target?.getAttribute?.('list');
     if (list === 'directory-names') refreshDirectory();
     if (list === 'addressable-names') refreshMembers();
@@ -13789,6 +13807,7 @@ function stayedWhy(error, said = () => error) {
   showLine(notice, said());
   // The open Reader or New message sheet covers the topic line.
   const near = $('reader').open ? 'reader-notice' : $('new-message-sheet').open ? 'inline-notice' : null;
+  if (releaseToasts && unreached(error)) return;
   if (near) showLine($(near), said()); else notice.scrollIntoView({ block: 'nearest' });
 }
 function updatedNotice(reload) {

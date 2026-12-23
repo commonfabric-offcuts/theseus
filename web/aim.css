@@ -2497,7 +2497,7 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .card-document button:not(.sent-file-tile):hover{background:var(--file-chip-hover)}
 .card-document-notice{font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}
 
-/* Toasts share a stack and the connection notice's panel. */
+/* Local action toasts share a stack. */
 .toast-tray {
   position:fixed; inset:auto var(--toast-right,1rem) var(--toast-bottom,calc(1rem + env(safe-area-inset-bottom))) auto;
   z-index:95; display:grid; grid-template-columns:minmax(0,1fr); justify-items:end; gap:.4rem;
@@ -2522,8 +2522,7 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .toast-tray:has(> .draft-move-notice) { max-width:min(40rem,var(--toast-width,calc(100vw - 2rem))); }
 .toast-tray > .draft-move-notice > span,
 .toast-tray > .wiki-record-notice > span,
-.toast-tray > .release-toast[data-tone=trouble] > span,
-.toast-tray > .connection-toast > span { display:block; white-space:normal; overflow-wrap:anywhere; }
+.toast-tray > .release-toast[data-tone=trouble] > span { display:block; white-space:normal; overflow-wrap:anywhere; }
 .toast-tray button {
   flex:none; min-height:1.9rem; min-width:0; padding:.15rem .65rem; border:1px solid var(--line); border-radius:.45rem;
   background:transparent; color:inherit; font-weight:600; font-size:inherit; white-space:nowrap;
@@ -2535,47 +2534,15 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 }
 .toast-tray .wiki-filing-done-notice .dossier-notice-line { grid-column:2 / -1; }
 .toast-tray .wiki-filing-done-notice button:first-of-type { grid-column:2; justify-self:end; }
-.toast-tray .connection-toast { flex-wrap:wrap; }
-.connection-copy { flex:1 1 8rem; }
-.connection-toast[data-connecting]::after {
-  content:''; border-radius:50%; position:absolute; left:calc(.85rem - 4px); top:calc(50% - 8.5px); width:17px; height:17px;
-  background:color-mix(in srgb,var(--accent) 24%,transparent); animation:connection-pulse 1.6s ease-in-out infinite; pointer-events:none;
-}
-@keyframes connection-pulse { 50% { transform:scale(1.16); opacity:.55; } }
-.toast-tray > .connection-toast-fade { opacity:0; transition:opacity 180ms ease-out; pointer-events:none; }
-.connection-toast small { color:var(--muted); font-size:inherit; }
-.connection-toast button:last-child[aria-label="Dismiss update notice"] { border-color:transparent; }
-.connection-phone-copy { display:none; }
-.toast-tray:has(> [data-reload]) { height:max-content; align-content:start; max-width:min(30rem,calc(100vw - 2rem)); }
-.toast-tray > [data-reload] { flex-wrap:nowrap; white-space:nowrap; }
-.toast-tray > [data-reload] > .connection-copy { flex:none; white-space:nowrap; }
-.toast-tray > [data-reload] > button { min-height:44px; min-width:44px; }
 @media (max-width:760px) {
   #messages > #new-message-sheet:not([open]):has(> #inline-composer:not([hidden])) {
     margin-top:calc(max(2rem,var(--phone-notice-room,0px)) + var(--arrival-room,0px));
-  }
-  /* Keep the footer scrollable between the pinned header and the notice,
-     even when the keyboard leaves very little space. */
-  #new-message-sheet[open]:has(> .toast-tray > [data-reload]) > #inline-composer {
-    --pencil-height-limit:max(9rem,calc(var(--vv-height,100dvh) - var(--phone-notice-room,0px) - var(--topic-bar-clearance,3rem) - 3rem));
-    max-height:var(--pencil-height-limit);
   }
   #messages:has(> #new-message-sheet[open]) {
     margin-block-end:max(0px,calc(var(--phone-sheet-tail,0px) + var(--phone-notice-room,0px)
       + 100dvh - var(--vv-height,100dvh) - var(--vv-top,0px)));
   }
-  /* Keep the reload row measurable so the same offer can return on resize. */
-  .toast-tray[data-defer-reload] > [data-reload] { visibility:hidden; }
-  .toast-tray[data-defer-reload] > [data-reload]:not(:only-child) { position:absolute; bottom:0; }
-  .toast-tray[data-defer-reload]:has(> [data-reload]:only-child) { pointer-events:none; }
   .toast-tray { justify-items:stretch; }
-  .toast-tray:not([data-local]):has(> [data-reload]) {
-    bottom:var(--toast-bottom,calc(4rem + env(safe-area-inset-bottom)));
-  }
-  /* The phone drawer covers the resting sheet. Leave its actions reachable. */
-  [data-things-open] .toast-tray:not([data-local]):has(> [data-reload]) {
-    top:max(.5rem,env(safe-area-inset-top)); bottom:auto;
-  }
   .toast-tray:not([data-local]) {
     left:1rem; right:1rem; bottom:max(calc(4rem + env(safe-area-inset-bottom)), var(--toast-bottom, 0px)); width:auto; max-width:none;
   }
@@ -2583,24 +2550,65 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   .toast-tray button { min-height:2.75rem; min-width:2.75rem; margin-left:auto; }
   .toast-tray a { display:inline-flex; align-items:center; min-height:2.75rem; }
   .toast-tray kbd { display:none; }
-  .connection-desktop-copy { display:none; }
-  .connection-phone-copy { display:inline; }
-  .toast-tray > [data-reload] { gap:.4rem; padding-inline:.55rem; }
-  .toast-tray > [data-reload] > button { padding-inline:.4rem; }
-  .toast-tray > [data-reload] > button + button { margin-left:0; }
 }
-@media (width < 420px) {
-  .toast-tray > [data-reload] { gap:.25rem; padding-inline:.375rem; font-size:clamp(.8125rem,4vw,.9375rem); }
+
+/* The brand and its Connection disclosure, including the active Reader. */
+:root { --connection-good:#3fae7f; --connection-red:#ef5350 }
+@media (prefers-color-scheme:light) {
+  :root { --connection-good:#23805e; --connection-red:#c62828; --connection-outline:1px solid var(--ink) }
+  /* Black and the Bookends rail stay dark in light system appearance. */
+  :root[data-look=black], :root:not([data-look=paper]) .rail { --connection-good:#3fae7f; --connection-red:#ef5350; --connection-outline:none }
+}
+.connection-overlay[popover] { position:fixed; inset:auto; overflow:visible; border:0; padding:0; margin:0; background:transparent }
+.connection-brand { display:flex; align-items:center; gap:.15rem; min-width:0 }
+button.connection-dot { position:relative; display:inline-grid; place-items:center; width:24px; height:24px; min-width:24px; min-height:24px; padding:0; margin:0; border:0; border-radius:50%; background:transparent; cursor:pointer }
+button.connection-dot:hover { background:color-mix(in srgb,var(--ink) 8%,transparent) }
+button.connection-dot:focus-visible { outline:2px solid var(--focus,var(--ink)); outline-offset:1px }
+.connection-core { display:block; width:8px; height:8px; border-radius:50%; background:var(--connection-good); box-shadow:0 0 0 2px var(--panel,var(--paper)) }
+button.connection-dot[data-state=warn] .connection-core { background:var(--highlight) }
+button.connection-dot[data-state=red] .connection-core { background:var(--connection-red) }
+button.connection-dot[data-pulse] .connection-core { animation:connection-pulse 600ms cubic-bezier(.3,.7,.2,1) 1 }
+button.connection-dot[data-state=warn] .connection-core, .connection-state[data-state=warn] i { outline:var(--connection-outline,none) }
+@keyframes connection-pulse {
+  0% { box-shadow:0 0 0 2px var(--panel),0 0 0 2px currentColor }
+  40% { transform:scale(1.35) }
+  100% { transform:none }
 }
 @media (prefers-reduced-motion:reduce) {
-  .connection-toast[data-connecting]::after { animation:none; }
-  .toast-tray > .connection-toast-fade { transition:none; }
+  button.connection-dot[data-pulse] .connection-core { animation:none }
 }
-html[data-reconnecting] :is([data-unreached], #topic-reconnecting) { display:none; }
-#updates-status[data-lagging] { background: var(--panel); color: var(--muted); border-color: var(--line); }
-#updates-status[data-lagging] .page-notice-close { display: none; }
-html:has(.toast-tray:popover-open .connection-toast) #updates-status[data-lagging] { display: none; }
-html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) { cursor:progress; }
+@media (max-width:760px),(pointer:coarse) {
+  button.connection-dot { width:44px; height:44px; min-width:44px; min-height:44px; margin:-10px 0 }
+}
+.connection-panel { position:relative; max-height:calc(100dvh - 1rem); overflow:auto; overscroll-behavior:contain; width:20rem; max-width:calc(100vw - 2rem); background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:.75rem; box-shadow:0 .6rem 2rem color-mix(in srgb,#000 35%,transparent); padding:.85rem .9rem .7rem; font-size:.875rem; line-height:1.35 }
+.connection-panel h2 { margin:0 0 .55rem; font-size:.6875rem; font-weight:650; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); display:flex; align-items:center; justify-content:space-between }
+.connection-panel h2 button { border:0; background:none; color:var(--muted); font-size:.9rem; min-height:1.6rem; padding:0 .3rem }
+.connection-state { display:flex; align-items:flex-start; gap:.55rem; padding-bottom:.65rem; border-bottom:1px solid var(--line) }
+.connection-state i { flex:none; width:9px; height:9px; border-radius:50%; margin-top:.35rem; background:var(--connection-good) }
+.connection-state[data-state=warn] i { background:var(--highlight) }
+.connection-state[data-state=red] i { background:var(--connection-red) }
+.connection-state b { display:block; font-weight:650 }
+.connection-state small { display:block; color:var(--muted); font-size:.8125rem; margin-top:.1rem }
+.connection-state .connection-try { margin-left:auto; flex:none }
+.connection-try { font-size:.8125rem; min-height:2rem; padding:.2rem .7rem; border-radius:1rem; border:1px solid var(--line); background:var(--paper); color:var(--ink); font-weight:600 }
+.connection-rows { list-style:none; margin:0; padding:.35rem 0 0 }
+.connection-rows li { display:flex; flex-wrap:wrap; align-items:baseline; gap:.5rem; padding:.45rem 0; border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent) }
+.connection-rows li:last-child { border-bottom:0 }
+.connection-rows li span { flex:1; min-width:4.5rem; overflow-wrap:anywhere }
+.connection-rows li time { color:var(--muted); font-size:.75rem; font-variant-numeric:tabular-nums; flex:none }
+.connection-rows li :is(button,a) { flex:none; border:0; background:none; color:var(--accent); font-size:.8125rem; padding:0 .1rem; min-height:1.6rem; text-decoration:underline; text-underline-offset:2px }
+.connection-rows li[data-kind=info] span { flex-basis:max-content; white-space:nowrap; min-width:max-content }
+.connection-actions { display:flex; flex-wrap:wrap; gap:.5rem; margin-left:auto }
+.connection-rows li[data-kind=info] span::before { content:''; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--muted); margin-right:.45rem; vertical-align:middle }
+.connection-empty { color:var(--muted); font-size:.8125rem; padding:.5rem 0 .1rem }
+@media (max-width:760px) {
+  .connection-overlay[popover] { inset:0!important; width:100%; height:100dvh; background:color-mix(in srgb,#000 40%,transparent) }
+  .connection-panel { position:fixed; left:0; right:0; bottom:0; top:auto; width:auto; max-width:none; border-radius:1rem 1rem 0 0; padding:1rem 1.1rem calc(1rem + env(safe-area-inset-bottom)); font-size:.9375rem }
+  .connection-panel h2 button { min-height:44px; min-width:44px }
+  .connection-try { min-height:44px; padding-inline:1rem }
+  .connection-rows li { min-height:44px; align-items:center }
+  .connection-rows li :is(button,a) { display:inline-flex; align-items:center; min-height:44px; min-width:44px }
+}
 
 /* Notebook card actions occupy their own column. */
 .deck-card:has(>.notebook-card-actions){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:.5rem}

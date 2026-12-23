@@ -23,8 +23,8 @@ dialog#reader[open]:not([data-card-reply]){
   .reader-heading{padding-top:.05rem}
   .reader-title-row{gap:.3rem}
   #reader-title{font-size:.95rem;font-weight:650;line-height:1.35}
-  .reader-title-row>button{min-width:0;min-height:0;width:1.4rem;height:1.4rem;padding:0;border:0;border-radius:.35rem;font-size:.85rem;color:var(--sheet-quiet);background:transparent}
-  .reader-title-row>button:hover{background:var(--soft);color:var(--ink)}
+  .reader-title-row>button:not(.connection-dot){min-width:0;min-height:0;width:1.4rem;height:1.4rem;padding:0;border:0;border-radius:.35rem;font-size:.85rem;color:var(--sheet-quiet);background:transparent}
+  .reader-title-row>button:not(.connection-dot):hover{background:var(--soft);color:var(--ink)}
   .reader-title-row>button svg{width:.95rem;height:.95rem}
   .reader-title-row>button .aside-count{font-size:.7rem;font-weight:600}
   .reader-title-row>button[aria-pressed=true]{color:var(--ink)}

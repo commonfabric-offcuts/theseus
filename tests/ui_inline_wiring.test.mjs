@@ -1606,16 +1606,17 @@ test('updates refused for the session say so, reconnect by themselves, and retry
   let before = requests();
   answers.push('renewed');
   f.updateStatus({ kind: 'reconnect' }); await drain();
-  assert.equal(f.get('updates-message').textContent, 'Reconnecting to Theseus. Your writing is kept. ');
-  assert.equal(f.get('updates-retry').textContent, 'Reconnect');
+  assert.equal(f.get('updates-message').textContent, '');
+  assert.equal(f.runObservation("releaseToasts.warnings.get('updates').text"), 'Reconnecting to Theseus');
+  assert.equal(f.runObservation('releaseToasts.updateAction.textContent'), 'Retry updates');
   assert.equal(requests() - before, 1, 'the stopped updates are tried again');
   // Refused again with the same session: not tried again by itself.
   before = requests(); answers.push('current');
   f.updateStatus({ kind: 'reconnect' }); await drain();
   assert.equal(requests() - before, 0);
-  // The Reconnect button tries again on demand.
+  // The panel's retry uses the same reconnect handler.
   before = requests(); answers.push('current');
-  await f.get('updates-retry').onclick(); await drain();
+  await f.runObservation('releaseToasts.updateAction.onclick()'); await drain();
   assert.equal(requests() - before, 1);
   // Once updates have run again, a later refusal of the same session is tried again once.
   f.updateStatus({ kind: 'current' });
@@ -1778,8 +1779,9 @@ test('the page begins its run of the shell as it starts, with its own way to ope
   assert.equal(begun.length, 1, 'once, as the page starts');
   // updated (item 523): the page's way to say a move found another build while its writing is not yet safe;
   // refused: to say why it stayed when a move that waited on the build no longer has the guard's leave.
-  assert.deepEqual(Object.keys(begun[0]).sort(), ['open', 'refused', 'retire', 'updated']);
-  assert.ok(begun.every(page => ['open', 'refused', 'retire', 'updated'].every(name => typeof page[name] === 'function')));
+  assert.equal(begun[0].connectionNotice('Opening'), false, 'startup retains its own notice until the dot exists');
+  assert.deepEqual(Object.keys(begun[0]).sort(), ['connectionNotice', 'open', 'refused', 'retire', 'updated']);
+  assert.ok(begun.every(page => ['connectionNotice', 'open', 'refused', 'retire', 'updated'].every(name => typeof page[name] === 'function')));
 });
 
 test('a move the guard let go, refused as it is made, says why the page stayed where a refused move says it: by the topic line and in the Reader or New message sheet that is open', () => {
@@ -9808,24 +9810,25 @@ test('1544 background health reads keep the update controls, newer writing and f
   assert.equal(notices().length, 0);
   const writing = f.get('inline-body'); writing.value = 'newer unsent writing'; writing.focus();
   assert.equal(f.runObservation('releaseToasts.gap'), undefined, 'announcement alone starts no countdown');
-  f.runObservation('releaseToasts.start(false); releaseToasts.gap.began -= 3000; releaseToasts.paint();');
-  assert.equal(notices().length, 1); assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
+  f.runObservation('releaseToasts.start(true, true); releaseToasts.gap.began -= 3000; releaseToasts.paint();');
+  assert.equal(notices().length, 0);
+  assert.equal(f.runObservation('releaseToasts.panel.view.title'), 'Theseus is updating');
   f.runObservation("shell.confirmedBuild = 'e'.repeat(20); updatedNotice(() => {});");
   release = { ...release, phase: 'live', live_ms: 2000 }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
-  assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
+  assert.equal(f.runObservation('releaseToasts.panel.view.title'), 'Theseus is updating');
   f.runObservation('releaseToasts.recovered()');
-  const toast = notices()[0], [, reload, dismiss] = toast.children;
-  assert.equal(toast.children[0].children[0].textContent, 'Theseus is updated.');
-  assert.equal(linksIn(toast).length, 0);
+  const info = f.runObservation('releaseToasts.info'), reload = info.querySelector('button');
+  assert.equal(linksIn(info).length, 0);
   assert.equal(reload.textContent, 'Reload');
-  assert.equal(dismiss.getAttribute('aria-label'), 'Dismiss update notice');
+  assert.equal(notices().length, 0);
   release = { ...release, dossier: 'm-' + 'c'.repeat(32) }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
   assert.equal(f.runObservation('releaseToasts.release.dossier'), release.dossier);
-  assert.equal(notices()[0], toast);
-  assert.equal(linksIn(toast).length, 0);
-  assert.equal(toast.children[1], reload); assert.equal(toast.children[2], dismiss);
+  assert.equal(f.runObservation('releaseToasts.info'), info);
+  assert.equal(linksIn(info).length, 0);
+  assert.equal(info.querySelector('button'), reload);
+  assert.equal(notices().length, 0);
   assert.equal(writing.value, 'newer unsent writing'); assert.equal(f.document.activeElement, writing);
   assert.ok(reads.every(r => r.options.readClass === 'background')); assert.equal(reads.length, 3);
   f.runObservation('releaseToasts.dispose()');
