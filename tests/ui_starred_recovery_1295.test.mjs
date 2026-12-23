@@ -301,14 +301,19 @@ test('1295 an old recovery settling cannot release a newer run\'s busy owner', a
 
 test('1295 pointer/key/touch Retry callback and More keep their existing owners; a focused Retry returns to the topic', async t => {
   const f = fixture(t); f.jobs.push(offline); await f.load();
+  assert.equal(f.box.childElementCount, 0);
+  f.queue([star(11)], 11); answered(); await flush();
+  f.jobs.push(offline); await f.load(true);
   const retry = f.box.querySelector('[data-retry]'); assert.ok(retry); retry.focus();
   f.queue([star(10)], 10); answered(); await flush();
   assert.equal(f.doc.activeElement, f.parent, 'a removed focused retry has a connected fallback');
   const more = f.box.querySelector('button'); assert.equal(more.textContent, 'More starred dossiers');
-  f.queue([star(9)]); await more.onclick(); await flush(); assert.equal(f.state.stars.length, 2);
+  f.queue([star(9)], 9); await more.onclick(); await flush(); assert.equal(f.state.stars.length, 3);
   for (const input of ['click', 'keyboard', 'touch']) {
-    f.jobs.push(offline); await f.load();
-    const retry = f.box.querySelector('[data-retry]'); f.queue([star(8)]);
+    f.jobs.push(offline); await f.load(true);
+    const retry = f.box.querySelector('[data-retry]'), next = f.state.next - 1;
+    f.queue([star(next)], next);
     await retry.onclick({ type: input }); await flush(); assert.equal(f.state.error, null);
+    assert.equal(f.state.next, next);
   }
 });

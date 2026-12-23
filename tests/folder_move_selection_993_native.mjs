@@ -209,6 +209,8 @@ try {
     await undoMove();
     await inside(dest, a).waitFor({ state: 'detached' });
     await drag(top(a), head(dest));
+    // The alias Undo and the new home each refresh the open folder.
+    await settleReads();
     await confirmMoved([a]);
     await settleReads();
     await page.reload();

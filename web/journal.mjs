@@ -147,11 +147,19 @@ export class RecoveryJournal {
       return removed;
     });
   }
-  transferCover(source, cleared, destination, guard) {
+  transferCover(source, cleared, destination, guard, choiceTarget) {
     return this.enqueue(source.editorKey, () => this.enqueue(destination.key, () => {
       if (!guard()) return false;
-      return this.backend.transferCover(source, this.row(cleared), this.row(destination), guard);
+      return this.backend.transferCover(source, this.row(cleared), this.row(destination), guard, choiceTarget);
     }));
+  }
+  // A committed option already owns the writing. Retire the exact cover
+  // snapshot and its retained bytes without creating a second reply draft.
+  clearCover(source, cleared, guard) {
+    return this.enqueue(source.editorKey, async () => {
+      const next = this.row(cleared);
+      return guard() && await this.backend.transferCover(source, next, null, guard) ? next.stamp : null;
+    });
   }
   retireAcknowledged(editorKey, candidate, confirm) { return this.backend.retireAcknowledged(editorKey, candidate, confirm); }
   retireImageCandidate(editorKey, candidate, prove) { return this.backend.retireImageCandidate?.(editorKey, candidate, prove); }
@@ -493,27 +501,31 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
         if (!--remaining) { store.put(next); finish(true); }
       });
     })),
-    transferCover: (source, cleared, destination, guard) => transact('readwrite', (store, finish, get) => {
+    transferCover: (source, cleared, destination, guard, choiceTarget) => transact('readwrite', (store, finish, get) => {
       scopedKey(source.editorKey);
-      scopedKey(destination.editorKey);
-      const left = source.snapshot.context, right = destination.snapshot.context;
-      if (left.sourceRef.kind !== 'cover' || right.sourceRef.kind !== 'message' ||
-          left.sourceRef.id !== right.sourceRef.id || left.topicId !== right.topicId ||
-          source.id !== cleared.id || source.writerId !== writerId || destination.writerId !== writerId ||
-          !valid(cleared, source.editorKey) || !valid(destination, destination.editorKey) ||
-          holdsWriting(cleared.snapshot.draft) || cleared.snapshot.format !== 1)
-        throw Error('The cover and reply do not share the expected writing destination.');
+      const left = source.snapshot.context;
+      if (left.sourceRef.kind !== 'cover' || source.id !== cleared.id || source.writerId !== writerId ||
+          !valid(cleared, source.editorKey) || holdsWriting(cleared.snapshot.draft) || cleared.snapshot.format !== 1)
+        throw Error('The cover draft changed. Review it again.');
+      if (destination !== null) {
+        scopedKey(destination.editorKey);
+        const right = destination.snapshot.context;
+        const target = choiceTarget?.rootId === left.sourceRef.id ? choiceTarget.askId : left.sourceRef.id;
+        if (right.sourceRef.kind !== 'message' || target !== right.sourceRef.id || left.topicId !== right.topicId ||
+            destination.writerId !== writerId || !valid(destination, destination.editorKey))
+          throw Error('The cover and reply do not share the expected writing destination.');
+      }
       get(source.id, current => {
         if (!valid(current, source.editorKey) || current.stamp !== source.stamp ||
             current.active !== 1 || current.superseded_by || !held.has(writerId) || !guard()) { finish(false); return; }
-        get(destination.id, previous => {
+        const replace = previous => {
           if (previous && (!valid(previous, destination.editorKey) || previous.superseded_by)) { finish(false); return; }
           const refs = current.snapshot.uploadState?.entries.map(file => file.bytes_ref).filter(Boolean) ?? [];
           const move = () => {
             if (!guard()) { finish(false); return; }
             for (const ref of refs) store.delete(ref);
             store.put(cleared);
-            store.put(destination);
+            if (destination) store.put(destination);
             finish(true);
           };
           if (!refs.length) { move(); return; }
@@ -522,7 +534,9 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
             if (!validBytes(bytes, current)) throw Error('The selected file bytes could not be retired.');
             if (!--pending) move();
           });
-        });
+        };
+        if (destination) get(destination.id, replace);
+        else replace();
       });
     }),
     adopt: async (key, { id, stamp }, guard = () => true, { replaceEmpty = null } = {}) => {

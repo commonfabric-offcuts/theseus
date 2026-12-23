@@ -351,6 +351,7 @@ EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
 EXPECTED["outside_agent.revoke"] = set()
 for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_undo", "folder.edit_undo"):
     EXPECTED[kind] = set()
+EXPECTED["folder.place"] = {"folder_revision", "order_revision"}
 for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"

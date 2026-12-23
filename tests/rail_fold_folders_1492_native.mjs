@@ -114,7 +114,8 @@ async function check(browser, { origin, actor, instance_id, token }, phone) {
     await page.locator('.ol-topic-drag-tag').waitFor();
     const button = await fold.boundingBox();
     await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2, { steps: 8 });
-    await page.locator('.ol-topic-drop-line, [data-folder-drop]').waitFor({ state: 'hidden' });
+    // The fold control is still part of the continuous range below the last row.
+    await page.locator('.ol-topic-drop-line').waitFor();
     const b = await to.boundingBox();
     await page.mouse.move(b.x + b.width / 2, b.y + 2, { steps: 8 });
     await page.mouse.move(b.x + b.width / 2 + 1, b.y + 2);

@@ -123,7 +123,7 @@ try {
       assert.deepEqual(await firstRow.locator('button[data-option], button.ask-choice-other').allTextContents(),
         ['River path', 'Ridge path\u00a0· default', 'Other…']);
       assert.equal(await firstRow.getByRole('button', { name: 'Close as stale', exact: true }).count(), 1);
-      assert.equal(await previewRow.getByRole('link', { name: 'Reply instead' }).count(), 1);
+      assert.equal(await previewRow.getByRole('link', { name: 'Reply…', exact: true }).count(), 1);
       assert.equal(await previewRow.getByRole('link', { name: previewText }).getAttribute('href'), 'https://example.test/workshop');
       assert.equal(await block.getByRole('link', { name: 'Reply', exact: true }).count(), 1);
       if (width === 390) {

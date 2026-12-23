@@ -768,7 +768,7 @@ class Team(TeamOutputs):
                 return order
             ask = entry[1].get("ask_id")
             when = confirmed[ask][0] if ask in confirmed else entry[0]["sent_ms"]
-            return max(when or 0, woken.get(ask, {}).get("woke_ms", 0)), order
+            return max(when or 0, woken.get(entry[0]["id"], {}).get("woke_ms", 0)), order
 
         for dossier, entries in groups:
             root, topic_id = dossier["message_id"], dossier["topic_id"]
@@ -831,7 +831,7 @@ class Team(TeamOutputs):
         def finish(page):
             page["instance_id"] = self.instance_id
             if not release_only:
-                page["snoozed"] = snoozes.section(db, actor, sleeping, workspace, excluded_workspace, routes)
+                page["snoozed"] = snoozes.section(self, db, actor, sleeping, workspace, excluded_workspace, routes)
                 previews = page["snoozed"]["items"]
                 if previews:
                     # Keep the total and the earliest previews that fit alongside the other sections.
@@ -867,7 +867,7 @@ class Team(TeamOutputs):
             if root == excluded and confirmation is None:
                 continue
             when, seq = confirmation or (source[0]["sent_ms"], source[0]["seq"])
-            wake = woken.get(source[1].get("ask_id"))
+            wake = woken.get(source[0]["id"])
             if wake:
                 when = max(when or 0, wake["woke_ms"])
             position = (-(when or 0), 0, -seq) if by_arrival else (-seq,)
@@ -911,8 +911,8 @@ class Team(TeamOutputs):
 
         def describe(item, row, source):
             wait = item["wait"]
-            if wait.get("ask_id") in woken:
-                wait["snooze"] = woken[wait["ask_id"]]
+            if wait.get("message_id") in woken:
+                wait["snooze"] = woken[wait["message_id"]]
             if row.get("confirmed_ms") is not None:
                 wait["confirmed_ms"] = row["confirmed_ms"]
             if not window:
