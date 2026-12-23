@@ -12,7 +12,7 @@ from heapq import nlargest, nsmallest
 from secrets import token_urlsafe
 from threading import Lock
 
-from . import reply_passages, snoozes, stale_asks
+from . import action_notices, reply_passages, snoozes, stale_asks
 from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .ask_choice_views import ask_rows
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
@@ -955,6 +955,9 @@ class Team(TeamOutputs):
         page.update(self._for_you_checking_page(db, actor, checking, check_cursor))
         if (not release_only and "cursor" not in args and "checking_cursor" not in args
                 and timers.human):
+            notices = action_notices.pending(db, actor, workspace, excluded_workspace, excluded)
+            if notices:
+                page["action_notices"] = notices
             page.update(discussion_answers(db, actor, workspace=workspace, excluded_workspace=excluded_workspace,
                                            topic=answer_topic, dismissed=dismissed_answers, window=window, quiet=routes.quiet))
         return finish(page)

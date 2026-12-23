@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from . import action_schedules, delegation
+from . import action_notices, action_schedules, delegation
 from .contract import Refusal, _identifier
 from .cover_values import stored_value
 from .delivery import _now_ms
@@ -61,6 +61,9 @@ class CoverRuns:
         affected.append({"kind": "acts", "id": root["topic_id"], "version": version})
         return dict(result, root_id=root["id"], action_id=action["id"], cover_revision=revision + 1), affected
 
+    def _command_action_notice_seen(self, db, actor, envelope):
+        return action_notices.seen(self, db, actor, envelope)
+
     def _command_action_schedule(self, db, actor, envelope):
         args = envelope["args"]
         if set(args) != {"action_id", "schedule"}:
@@ -72,7 +75,8 @@ class CoverRuns:
             raise Refusal("FORBIDDEN", "Only a writer in this topic may schedule a cover action")
         if root["private_to"] and args["schedule"] is not None:
             raise Refusal("WHISPER_SHAPE", "Theseus cannot post a scheduled run inside a private exchange")
-        schedule = action_schedules.configure(db, actor, root, action, args["schedule"], _now_ms())
+        schedule = action_schedules.configure(self, db, actor, root, action, args["schedule"], _now_ms())
+        revision = self._act_revision(db, root["id"], "cover", "")
         affected = action_schedules.notify(self, db, root)
         return dict(root_id=root["id"], action_id=action["id"], cover_revision=revision, schedule=schedule), affected
 
@@ -100,7 +104,10 @@ class CoverRuns:
             details[previous["run_message_id"]] = previous
             action["superseded_runs"] = {key: details[key] for key in action["superseded"] if key in details}
         private = root["private_to"] is not None
-        name = "Scheduled" if credit == "scheduled" else self._actor(db, actor)["name"] + " ran"
+        if schedule is not None:
+            name = "Scheduled" if credit == "scheduled" else self._actor(db, credit["confirmed_by"])["name"] + " confirmed"
+        else:
+            name = self._actor(db, actor)["name"] + " ran"
         snapshot = self._writing({"reply_to": root["id"], "addressees": [action["owner"]],
                                   "body": "%s: %s" % (name, action["text"]),
                                   "intent": None if private else "tell", "whisper": private})
@@ -155,6 +162,7 @@ class CoverRuns:
                       reply_source={"kind": "message", "id": reply})
         if active:
             result.update(started_ms=active["at_ms"], credit=active.get("credit", {"by": active["by"]}))
+            action_notices.completed(db, root["id"], action["id"], active, result)
             action_schedules.completed(db, root["id"], action["id"], result)
         action["runs"] = (action.get("runs", []) + [result])[-RUN_HISTORY:]
         return self._record_action(db, actor, root, revision, before, action, credit, result, [])

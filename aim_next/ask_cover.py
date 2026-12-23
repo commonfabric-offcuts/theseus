@@ -153,6 +153,9 @@ class AskCover:
         if batch:
             result["wiki_record"] = batch
             affected.extend(changes)
+        if not stale:
+            from . import action_confirmations
+            affected.extend(action_confirmations.choose(self, db, actor, ask, ordinal))
         if not stale and ordinal == question.get("closes"):
             root = StackRoots(db, actor).root(reply["message_id"])
             # The choice was offered in the linked dossier. A later join
