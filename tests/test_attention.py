@@ -149,7 +149,8 @@ class AttentionCase(AgentLoopCase):
         bounds = []
         for end in (25, 100):
             for _ in range(end - (25 if bounds else 0)):
-                fields = post_fields(self, "agent-a", {"body": "Another workshop detail", "reply_to": parent})
+                fields = post_fields(self, "agent-a", {"body": "Another workshop detail", "reply_to": parent,
+                                                        "exchange": "Workshop details"})
                 parent = self.committed(self.post(**fields))["message_id"]
             answer, steps = self.measured(lambda: self.store.view(reader, "topic_unread", {"topic_id": "t1"}))
             self.assertIsNone(answer["oldest_unread"])
@@ -510,7 +511,8 @@ class AttentionCase(AgentLoopCase):
         self.committed(self.command("message.unsend", {}, target={"message_id": ephemeral}, actor="owner"))
         self.assertEqual(self.counts(reader)[0]["t1"], (3, 0))
         seen_reply = post("Owner reply that gets a child reply", actor="owner", reply_to=my_root)
-        post("Agent reply under owner's reply before retraction", reply_to=seen_reply)
+        post("Agent reply under owner's reply before retraction", reply_to=seen_reply,
+             no_exchange="A separate retraction check")
         self.assertEqual(self.counts(reader)[0]["t1"], (5, 0))
         self.committed(self.command("message.retract", {}, target={"message_id": seen_reply}, actor="owner"))
         self.assertEqual(self.counts(reader)[0]["t1"], (4, 0))

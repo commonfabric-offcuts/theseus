@@ -228,7 +228,7 @@ IMAGE_WINDOW = 200
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
-POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr", "long_reason", "cover_check", "wiki_done"}
+POST_FIELDS |= {"exchange", "no_exchange", "continues", "mail_delivery", "design", "no_tldr", "long_reason", "cover_check", "wiki_done"}
 
 
 def _preview(value, size=1024):
@@ -482,7 +482,7 @@ class Conversation:
                 or not isinstance(confirmation, str) or not confirmation.strip() or len(confirmation) > 300):
             raise Refusal("INVALID_ARGUMENT", "A no-decision confirmation names a reason of up to 300 characters for a public Tell")
         snapshot = self._writing({key: value for key, value in args.items()
-                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues", "mail_delivery", "design", "cover_check", "wiki_done")},
+                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "no_exchange", "continues", "mail_delivery", "design", "cover_check", "wiki_done")},
                                  mail=delivery is not None)
         # An Ask that asks for a go-ahead offers its people ✅ and 🚫 (reactions.py); only a post says so.
         snapshot["go_ahead"] = go_ahead_flag(args)
@@ -512,6 +512,7 @@ class Conversation:
         deferred_reopened = [] if blocks is not None else None
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot,
                                          mail=delivery is not None, label_key=dossier_exchanges.label_key(exchange),
+                                         check_exchange=exchange is None and "no_exchange" not in args,
                                          cover_check=args.get("cover_check"), wiki_receipt=receipt,
                                          deferred_superseded_blocks=deferred_superseded,
                                          deferred_reopened_topics=deferred_reopened)
@@ -543,6 +544,8 @@ class Conversation:
                 result["warnings"] = [*result.get("warnings", []), *notes]
         if confirmation is not None:
             result = dict(result, no_decision=confirmation)
+        if "no_exchange" in args:
+            result["no_exchange"] = args["no_exchange"].strip()
         if pencil_draft is not None:
             row, ref = pencil_draft
             next_draft = self._clear_draft(db, actor, row, ref)
@@ -697,7 +700,7 @@ class Conversation:
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
                  message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False,
-                 wiki_receipt=None, own_attachments_only=False):
+                 wiki_receipt=None, own_attachments_only=False, check_exchange=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -881,6 +884,8 @@ class Conversation:
             # Report the current cover when an explicit check is stale, even
             # if the same reply also supplied an outdated wait revision.
             linked = self._check_ask_wait(db, actor, topic, snapshot, intent, private)
+        if check_exchange and agent_post and parent is not None and private is None:
+            dossier_exchanges.require_label(db, parent["id"])
         checked_cover, cover_affected, cover_warnings = cover_trial.apply_reply_check(self, db, actor, check)
         # A person's whisper counts as their Tell; an agent's only answers one (whispers.py).
         if owner_wait_notice or private_agent_notice:

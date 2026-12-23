@@ -63,7 +63,12 @@ export function paintFoldWords(entry, message, nameOf) {
   if (fold) {
     if (nameOf) fold.nameOf = nameOf;
     const item = messagePreviewParts(message, { folded: true });
-    linkWords(fold.words, foldWords(item), { partial: cutShort(item) });
+    // Only folds that dropped markup need the original prose positions.
+    if (item.idOffsets) {
+      linkWords(fold.words, foldWords(item), { partial: cutShort(item), idOffsets: item.idOffsets });
+    } else {
+      linkWords(fold.words, foldWords(item), { partial: cutShort(item) });
+    }
     fold.words.prepend(fold.recipients);
     if (item.suffix) fold.words.append(fold.words.ownerDocument.createTextNode(item.suffix));
     fold.wordsRevision = revisionOf(message);

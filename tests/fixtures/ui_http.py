@@ -24,6 +24,7 @@ from aim_next import server as server_module
 from aim_next.server import create_server, RequestError
 from aim_next.stacks import KINDS as STACK_KINDS, current_acts
 from fixtures.ui_attachments import publish_attachments
+from fixtures.ui_posts import whole_topic_fields
 from fixtures.source_item_757 import native_control as item_757_control
 
 
@@ -752,12 +753,8 @@ def main():
                     command("topic.read_through", operation + "-read", {"seq": 9223372036854775807}, {"topic_id": topic_id})
                 return sent
             if request.get("whole_topic"):
-                # A post to the whole topic, replying to no message: from the
-                # person, it answers everything before it. "post_args" adds
-                # message.post's own fields, such as an agent's ask for a
-                # go-ahead ({"addressees", "intent": "ask", "go_ahead": true}).
-                return read(command("message.post", operation, dict(request.get("post_args") or {}, body=request["body"]),
-                                    {"topic_id": topic_id}, sender=sender))
+                fields = whole_topic_fields(request, sender, actors)
+                return read(command("message.post", operation, fields, {"topic_id": topic_id}, sender=sender))
             # Written from the person's first message, or with "source": "topic"
             # from the topic itself, for an agent that cannot read that message,
             # or with "reply_to" from that message, which it then answers.
