@@ -3,34 +3,21 @@
 // short name until someone types one. The line is the author's own words, read
 // as the card reads the message (message-format.mjs): the first line of the
 // first block that is not a quote, without the marks that begin it (a list's
-// dash or number, a task's box, a heading's #s) or emphasis marks. A message
+// dash or number, a task's box, a heading's #s) or inline markup. Written
+// links contribute their label, and bare addresses keep their words. A message
 // that is only quotes shows its first quoted line inside quote marks, so it
 // reads as a quote and not as the author's words; one with only attachments
 // says what is attached. Nothing is cut at a colon or a full stop: the page's
 // ellipsis shortens a line too long for its row. A line over 200 characters,
 // as long as a stack's name may be, ends at a word with "…".
 // Pipeline titles keep their own rule (pipeline-words.mjs, firstLine).
-import { parseBlocks } from './message-format.mjs';
+import { inlineWords, parseBlocks } from './message-format.mjs';
 import { replyBasisPresentation, replyWords } from './reply-basis.mjs';
-import { webLinks } from './links.mjs';
 import { isPictureAttachment } from './api.mjs';
 import { pictureTime } from './times.mjs';
 
 const LIMIT = 200;
-const EMPHASIS = /\*\*|__|~~|`/g;
-
-function dropEmphasis(line) {
-  if (!line.includes('://')) return line.replace(EMPHASIS, '');
-  let plain = '', start = 0;
-  for (const link of webLinks(line)) {
-    plain += line.slice(start, link.start).replace(EMPHASIS, '') + line.slice(link.start, link.end);
-    start = link.end;
-  }
-  return plain + line.slice(start).replace(EMPHASIS, '');
-}
-
-// The first line of text with words, its emphasis marks dropped and its spaces folded to one.
-const plainLine = line => dropEmphasis(line).replace(/\s+/g, ' ').trim();
+const plainLine = line => inlineWords(line).replace(/\s+/g, ' ').trim();
 
 function lineOf(words, cut) {
   for (const line of words.text.matchAll(/[^\n]+/g)) {
@@ -53,7 +40,7 @@ function blockLine(block, cut) {
     const row = block.head.cells.some(cell => cell.text) ? block.head :
       block.rows.find(line => line.cells.some(cell => cell.text));
     if (!row) return null;
-    const text = plainLine(row.cells.map(cell => cell.text).filter(Boolean).join(' | '));
+    const text = row.cells.map(cell => plainLine(cell)).filter(Boolean).join(' | ');
     return text ? { text, partial: false } : null;
   }
   return block.words ? lineOf(block.words, cut) : null;
