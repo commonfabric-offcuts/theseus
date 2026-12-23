@@ -1530,7 +1530,7 @@ export function literalTextAt(doc, text, offset) {
 // Literal labels keep their marks and links. Compact Ask titles can show
 // inline code. Notebook display titles can also show a complete fence.
 export function literalWords(host, text, revision, { fences = false, inlineCode = false } = {}) {
-  const words = Mapped.of(String(text)), doc=host.ownerDocument ?? globalThis.document;
+  const source = String(text), words = Mapped.of(source), doc = host.ownerDocument ?? globalThis.document;
   const literal=(from,to)=>placed(doc.createTextNode(words.text.slice(from,to)),{words:words.slice(from,to)});
   const nodes=[];
   if(fences || (inlineCode && words.text.includes('`'))) {
@@ -1561,8 +1561,9 @@ export function literalWords(host, text, revision, { fences = false, inlineCode 
     if(fences) host.classList.add('formatted');
   } else nodes.push(literal(0,words.text.length));
   host.replaceChildren(...nodes);
-  SOURCE.set(host, { start: 0, end: words.text.length });
-  DRAWN.set(host, { text: words.text, literal: true }); REVISIONS.set(host, revision); DISPLAY_RULES.set(host, []);
+  // Child offsets refer to the original input, even when CRLF displays as LF.
+  SOURCE.set(host, { start: 0, end: source.length });
+  DRAWN.set(host, { text: source, literal: true }); REVISIONS.set(host, revision); DISPLAY_RULES.set(host, []);
   return host;
 }
 
