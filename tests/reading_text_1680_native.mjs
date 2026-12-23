@@ -41,7 +41,7 @@ async function open(context, origin, path) {
   return page;
 }
 
-async function checkWords(host, { type = 'system', black = false, wiki = false } = {}) {
+async function checkWords(host, { type = 'system', black = false, wiki = false, expectList = false } = {}) {
   await host.waitFor({ state: 'attached' });
   const actual = await host.evaluate((node, { type, black }) => {
     const values = element => getComputedStyle(element);
@@ -49,7 +49,7 @@ async function checkWords(host, { type = 'system', black = false, wiki = false }
     const code = node.querySelector('code.md-code');
     const bold = node.querySelector('strong');
     const heading = node.querySelector('.md-heading');
-    const list = node.querySelector('li + li, .md-list-passage + .md-list-passage');
+    const list = node.querySelector('li + li, .md-item + .md-item, .md-list-passage + .md-list-passage');
     const fence = node.querySelector('.md-fence');
     const expectedColor = expression => {
       const color = document.createElement('span');
@@ -91,6 +91,7 @@ async function checkWords(host, { type = 'system', black = false, wiki = false }
       type,
     };
   }, { type, black });
+  if (expectList) assert.ok(Number.isFinite(actual.listSpacing), 'the two-bullet fixture must measure the second row');
   if (!release) {
     assert.equal(actual.body, actual.bodyExpected, 'reading text uses the surface’s ink');
     assert.ok(Math.abs(actual.leading - 1.7) < 0.012, 'prose line height: ' + JSON.stringify(actual));
@@ -103,7 +104,9 @@ async function checkWords(host, { type = 'system', black = false, wiki = false }
       assert.equal(actual.boldColor, actual.ink);
     }
     if (actual.heading) assert.equal(actual.heading, '600');
-    if (actual.listSpacing !== null) assert.ok(Math.abs(actual.listSpacing - .4) < .012, 'list spacing');
+    if (actual.listSpacing !== null) {
+      assert.ok(Math.abs(actual.listSpacing - .4) < .012, 'list spacing: expected .4em, got ' + actual.listSpacing + 'em');
+    }
     if (actual.code) {
       assert.equal(actual.code, actual.codeExpected);
       assert.equal(actual.codeWeight, '400');
@@ -282,7 +285,7 @@ try {
             await feed.evaluate(value => { document.documentElement.dataset.agentCards = value; }, tint === 'grey' ? tint : '');
             for (const read of [false, true]) {
               await card.evaluate((element, state) => { element.toggleAttribute('data-read', state); }, read);
-              const values = await checkWords(preview, { type, black });
+              const values = await checkWords(preview, { type, black, expectList: true });
               report.push({ name, type, tint, read, surface: 'Feed', geometry, values });
             }
           }
@@ -305,7 +308,7 @@ try {
         const source = reader.locator('#source-body');
         for (const type of ['system', 'editorial', 'terminal']) {
           await reader.evaluate(value => { document.documentElement.dataset.type = value; }, type);
-          report.push({ name, type, surface: 'Reader', values: await checkWords(source, { type, black }) });
+          report.push({ name, type, surface: 'Reader', values: await checkWords(source, { type, black, expectList: true }) });
         }
         await reader.evaluate(() => { document.documentElement.dataset.type = ''; });
         await checkWrap(source, phone);
@@ -320,7 +323,7 @@ try {
         await notebookText.locator('code.md-code').first().waitFor();
         for (const type of ['system', 'editorial', 'terminal']) {
           await notebook.evaluate(value => { document.documentElement.dataset.type = value; }, type);
-          report.push({ name, type, surface: 'Notebook Text', values: await checkWords(notebookText, { type, black }) });
+          report.push({ name, type, surface: 'Notebook Text', values: await checkWords(notebookText, { type, black, expectList: true }) });
         }
         await notebook.evaluate(() => { document.documentElement.dataset.type = ''; });
         await checkWrap(notebookText, phone);
@@ -333,13 +336,13 @@ try {
           const rendered = dialog.locator('.notebook-text.notebook-rendered');
           if (!await rendered.isVisible()) await notebookView(sheet, dialog, 'Text');
           await rendered.locator('code.md-code').first().waitFor({ state: 'attached' });
-          report.push({ name, surface: 'Notebook sheet', values: await checkWords(rendered, { black }) });
+          report.push({ name, surface: 'Notebook sheet', values: await checkWords(rendered, { black, expectList: true }) });
           await screenshot(sheet, name + '-notebook');
           if (!phone) {
             const dock = dialog.getByRole('button', { name: 'Side by side', exact: true });
             if (await dock.getAttribute('aria-pressed') !== 'true') await dock.click();
             assert.ok(await dialog.evaluate(node => node.classList.contains('notebook-docked')));
-            report.push({ name, surface: 'Notebook side by side', values: await checkWords(rendered, { black }) });
+            report.push({ name, surface: 'Notebook side by side', values: await checkWords(rendered, { black, expectList: true }) });
           }
           await notebookView(sheet, dialog, 'Cards');
           const cards = dialog.locator('.deck-cards');
@@ -374,7 +377,7 @@ try {
           const pageHere = await open(context, origin, '/?workspace=w1&page=reading-notebook&revision=1');
           const here = pageHere.locator('#page-here .page-here-body');
           await here.locator('code.md-code').first().waitFor({ state: 'attached' });
-          report.push({ name, surface: 'Notebook page in Reader', values: await checkWords(here, { black }) });
+          report.push({ name, surface: 'Notebook page in Reader', values: await checkWords(here, { black, expectList: true }) });
           await pageHere.close();
         }
 

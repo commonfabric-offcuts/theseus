@@ -717,7 +717,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     font-weight: 600;
   }
 
-  :is(li + li, .md-list-passage + .md-list-passage) { margin-top: .4em; }
+  :is(li + li, .md-item + .md-item, .md-list-passage + .md-list-passage) { margin-top: .4em; }
 
   .md-code {
     --terminal-weight: 400;
