@@ -172,7 +172,7 @@ try {
 
   await right(folderHeading(home));
   assert.equal(await folderHeading(home).getAttribute('aria-expanded'), 'true', 'menu leaves disclosure state intact');
-  await choice('This folder', 'Ungroup Its topics move up to Projects.').waitFor();
+  await choice('This folder', 'Ungroup Its topics and subfolders move up to Projects.').waitFor();
   await page.screenshot({ path: out + '/folder-actions.png' });
   await choice('This folder', 'Rename folder').click();
   assert.equal(await nameEntry.inputValue(), 'Active work');
@@ -205,7 +205,7 @@ try {
   const rail = page.locator('#rail');
   if (!await rail.isVisible()) await page.locator('#rail-open').click();
   await right(folderHeading(parent));
-  await choice('This folder', 'Ungroup Its topics move up to the top level.').waitFor();
+  await choice('This folder', 'Ungroup Its topics and subfolders move up to the top level.').waitFor();
   const phone = await menu('This folder').boundingBox();
   assert(phone && phone.x >= 0 && phone.x + phone.width <= 390 && phone.y + phone.height <= 844, JSON.stringify(phone));
   await page.screenshot({ path: out + '/folder-actions-phone.png' });

@@ -4,6 +4,8 @@ const rows = 'a.nav-item[data-topic-id], button.ol-folder-name';
 const folderId = row => row.closest('.ol-folder')?.dataset.folderId;
 const nameOf = row => row.dataset.topicId ? ['topic', row.dataset.topicId, folderId(row)] : ['folder', folderId(row)];
 const visible = row => row.getClientRects().length && !row.closest('[hidden],[inert]');
+const archivedRow = (outline, row) => row.dataset.topicId &&
+  (row.closest('[data-topic-group="archived"]') || outline.loadedTopic?.(row)?.archived === true);
 const count = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
 
 export function railDeleteTarget(outline, event) {
@@ -14,7 +16,7 @@ export function railDeleteTarget(outline, event) {
   const target = event.target;
   if (target !== doc.activeElement || target.closest?.('input,textarea,select,[contenteditable],[role=menu],[inert]') ||
       selection.inlineRename || doc.querySelector('dialog:modal,.message-menu-list,[role=menu]:not([hidden])')) return;
-  if (list.contains(target) && target.matches?.(rows)) return target;
+  if (list.contains(target) && target.matches?.(rows) && !archivedRow(outline, target)) return target;
   if (selection.size && !selection.surface && selection.bar.contains(target)) {
     const link = selection.anchor?.link;
     return selection.marked.has(link) ? link : selection.marked.values().next().value;
@@ -34,11 +36,14 @@ export function railArchivePlan(outline, outcome, row, selected) {
     if (inside || folderIds.has(folder.id)) covered.add(folder.id);
   }
   const inTree = new Set();
-  const visibleRows = [...outcome.topics.querySelectorAll(rows)].filter(visible);
+  const visibleRows = [...outcome.topics.querySelectorAll(rows)].filter(link => visible(link) && !archivedRow(outline, link));
   for (const link of selection.marked) {
     const id = link.dataset.topicId;
     if (topicIds.has(id) && covered.has(outline.loadedTopic(link)?.home)) inTree.add(id);
   }
+  const open = folders.length && outline.currentTopicIn?.(outcome.id);
+  const home = outcome.folders.selectedHome;
+  const checkOpen = open && !open.archived && (home?.id !== open.id || covered.has(home.home)) ? open.id : null;
   const index = visibleRows.indexOf(row);
   const next = [...visibleRows.slice(index + 1), ...visibleRows.slice(0, Math.max(index, 0)).reverse()]
     .filter(link => !topicIds.has(link.dataset.topicId) && !covered.has(folderId(link))).map(nameOf);
@@ -46,7 +51,7 @@ export function railArchivePlan(outline, outcome, row, selected) {
     selection.size === topicIds.size + folderIds.size &&
     [...topicIds].every(id => selection.ids.has(id)) && [...folderIds].every(id => selection.folderIds.has(id));
   return {
-    folders, ids: [...topicIds].filter(id => !inTree.has(id)), matches,
+    folders, checkOpen, ids: [...topicIds].filter(id => !inTree.has(id)), matches,
     anchor: nameOf(row), next, selected, focused: outline.doc.activeElement,
     deleted: [], kept: 0, unavailable: 0, refused: 0, unknown: 0,
   };
@@ -147,7 +152,7 @@ export async function refreshRailArchive(outline, handles, outcome, plan, undo =
   }
   for (const ref of undo ? [plan.anchor] : plan.next) {
     const target = links.get(JSON.stringify(ref));
-    if (target) return target.focus({ preventScroll: true });
+    if (target) return outline.tree.focusRow(target, true);
   }
-  current.name.focus({ preventScroll: true });
+  outline.tree.focusRow(current.name, true);
 }

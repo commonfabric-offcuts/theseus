@@ -11,7 +11,7 @@ import { topicBatchItems, topicMenuItems } from './topic-menu-items.mjs';
 import { topicFieldFences, topicUpdateEnvelope } from './topic-state.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { reportScriptFault } from './page-notices.mjs';
-import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { showDossierUndo, wrapRailArchive } from './dossier-undo-notice.mjs';
 import { railDeleteTarget, railArchivePlan, deleteRailFolders, restoreRailFolders,
   railArchiveWords, railRestoreWords, refreshRailArchive } from './rail-archive.mjs';
 import { placementWords } from './folder-selection.mjs';
@@ -235,6 +235,8 @@ export class OutlineMenus {
     const failed = new Set(), archiveUndo = [];
     let saved = 0, unconfirmed = 0, closedOpen = false;
     const open = entries.find(entry => entry.topic.id === openId);
+    const checkDeparture = openId && choice.rail?.checkOpen === openId && !open;
+    const stillHere = checkDeparture && handles.navigationCurrent?.();
     const ordered = open ? [...entries.filter(entry => entry !== open), open] : entries;
     try {
       if (choice.rail) await deleteRailFolders(choice.rail, selection, outcome, handles, this.commands, active);
@@ -266,6 +268,22 @@ export class OutlineMenus {
         } catch (error) {
           if (error.receipt?.status !== 'rejected') ++unconfirmed;
           failed.add(topic.id);
+        }
+      }
+      // A folder receipt only counts archived topics. Confirm the displayed
+      // topic itself was archived before leaving it. Do not close a kept home
+      // or override a newer navigation, and never send a second topic write.
+      if (checkDeparture && active() && choice.rail.deleted.some(result => result.topics_archived)) {
+        try {
+          const answer = await handles.view('topic', { topic_id: openId }, 'foreground');
+          if (active() && stillHere?.() !== false && answer.instance_id === handles.bootstrap.instance_id &&
+              answer.topic?.id === openId && answer.topic.workspace_id === outcome.id && answer.topic.archived === true) {
+            closedOpen = true;
+            await handles.open({ kind: 'workspace', id: outcome.id }, outcome.item.title);
+          }
+        } catch (error) {
+          // A failed read or departure must not discard the confirmed Undo.
+          if (active() && !reportScriptFault(error)) this.notice('Could not check the open topic. Reopen it to see its status.');
         }
       }
       const binding = bindingOf(handles.bootstrap);
@@ -344,7 +362,7 @@ export class OutlineMenus {
         }
         const total = archiveUndo.length + folderUndos;
         this.dismissUndo = rail ? showDossierUndo(this.outline.doc, railRestoreWords(restored, total, folders),
-          null, undefined, 'Undo', { tone: restored === total ? 'note' : 'trouble' })
+          null, undefined, 'Undo', { tone: restored === total ? 'note' : 'trouble', onNotice: wrapRailArchive })
           : showDossierUndo(this.outline.doc, `Brought back ${restored} of ${total}.`);
         if (rail && restored === total) this.dismissRestored = this.dismissUndo;
       }
@@ -352,7 +370,7 @@ export class OutlineMenus {
     const status = rail ? railArchiveWords(rail, archiveUndo, failed.size, unconfirmed) : words.join(' ');
     const trouble = failed.size || rail?.refused || rail?.unknown || rail?.unavailable;
     this.dismissUndo = showDossierUndo(this.outline.doc, status, undo, undefined, 'Undo',
-      { tone: trouble ? 'trouble' : undefined, preserveFocus: Boolean(rail) });
+      { tone: trouble ? 'trouble' : undefined, preserveFocus: Boolean(rail), onNotice: rail ? wrapRailArchive : undefined });
   }
   async open(row, at = null, { topicOnly = false, focusKey = null } = {}) {
     const outline = this.outline, handles = outline.handles, serial = ++this.serial;
@@ -411,8 +429,9 @@ export class OutlineMenus {
           act: () => sameFolder() && members.length === selection.marked.size &&
             members.every(link => selection.marked.has(link)) && this.archiveRail(row) }] : []),
         { key: 'ungroup-folder', label: 'Ungroup', glyph: 'up', separator: true, disabled,
-          description: `Its topics move up to ${parent}.`, act: act('delete') },
+          description: `Its topics and subfolders move up to ${parent}.`, act: act('delete') },
         { key: 'delete-folder', label: 'Delete folder', glyph: 'trash', disabled,
+          description: 'Also archives the topics inside.',
           keys: outline.phone ? undefined : selection.mac ? '⌘⌫' : 'Ctrl+Backspace',
           act: () => sameFolder() && this.archiveRail(row, false) },
       ], 'This folder', { focusKey });
@@ -516,7 +535,10 @@ export class OutlineMenus {
   async topicAction(topic, key, handles, opener) {
     if (this.outline.handles !== handles || handles.readable?.() === false) throw Error('The page changed. Open the menu again.');
     if (key === 'archive' && !topic.archived && this.outline.folderSelection &&
-        opener?.matches('a.nav-item[data-topic-id]') && this.outline.list.contains(opener)) return this.archiveRail(opener, false);
+        opener?.matches('a.nav-item[data-topic-id]') && this.outline.list.contains(opener)) {
+      const batch = this.archiveRail(opener, false);
+      if (batch) return batch;
+    }
     if (key === 'copy') {
       const link = new URL(routeHref({ kind: 'topic', id: topic.id }), this.outline.doc.defaultView.location.href).href;
       await this.copyLink(link, handles, false);

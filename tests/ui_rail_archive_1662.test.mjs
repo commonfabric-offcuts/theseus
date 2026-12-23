@@ -166,3 +166,55 @@ test('1662 Undo names the tree that conflicted and distinguishes a lost answer',
   assert.equal(railRestoreWords(report.restored, 3, report),
     'Restored 1 of 3 changes. Couldn’t restore “Trips”. Couldn’t confirm Undo for “Work”.');
 });
+
+test('1662 archived footer rows do not consume a shortcut or become the next archive target', () => {
+  const { outline, outcome, links } = setup();
+  const active = links[5], old = row('old');
+  links.splice(0, links.length, active, old);
+  outline.loadedTopic = link => ({ archived: link === old });
+  outline.doc.activeElement = old;
+  assert.equal(railDeleteTarget(outline, { key: 'Backspace', metaKey: true, target: old }), undefined);
+  assert.deepEqual(railArchivePlan(outline, outcome, active, false).next, []);
+});
+
+test('1662 menu Archive keeps its standard command when a pending folder edit blocks batching', async () => {
+  const { outline, selection, links } = setup();
+  selection.ready = () => false;
+  outline.handles.bootstrap.authority = { authority_id: 'a', authority_epoch: 1 };
+  const writes = [];
+  outline.reload = () => {};
+  const menus = Object.assign(Object.create(OutlineMenus.prototype), { outline, notice() {},
+    commands: { send: async (_, request) => writes.push(request) } });
+  await menus.topicAction({ id: 'stay', archived: false }, 'archive', outline.handles, links[5]);
+  assert.deepEqual(writes.map(({ target, args }) => [target, args]), [[{ topic_id: 'stay' }, { archived: true }]]);
+});
+
+test('1662 a tree closes only a confirmed archived home, and never hijacks a later navigation', async () => {
+  for (const mode of ['archived', 'alias', 'kept', 'changed', 'wrong-reader']) {
+    const { outline, outcome, selection, links } = setup();
+    const { handles } = outline;
+    outline.run = 1;
+    outcome.item = { title: 'Outcome' };
+    outcome.folders.selectedHome = { id: 'air', home: mode === 'alias' ? 'Work' : 'Bookings' };
+    outline.currentTopicIn = () => ({ id: 'air', archived: false });
+    const rail = railArchivePlan(outline, outcome, links[0], false);
+    handles.route = { kind: 'topic', id: 'air' };
+    handles.navigationCurrent = () => () => mode !== 'changed';
+    handles.view = async () => ({ instance_id: mode === 'wrong-reader' ? 'elsewhere' : 'i',
+      topic: { id: 'air', workspace_id: 'w', archived: mode !== 'kept' } });
+    const destinations = [], reports = [];
+    handles.open = async target => {
+      destinations.push(target);
+      ++outline.run;
+      outline.handles = { ...handles, route: target };
+    };
+    const menus = Object.assign(Object.create(OutlineMenus.prototype), { outline,
+      showTopicBatchResult: (_, report) => reports.push(report),
+      commands: { send: async () => ({ operation_id: 'op', result: { workspace_id: 'w', folder_id: 'Trips',
+        folder_name: 'Trips', undo: { operation_id: 'op' }, topics_archived: 1, topics_kept: 1, folders_deleted: 2 } }) } });
+    await menus.runTopicBatch(handles, selection, outcome, { rail, entries: [], field: 'archived', value: true }, () => true);
+    assert.deepEqual(destinations, mode === 'archived' ? [{ kind: 'workspace', id: 'w' }] : [], mode);
+    assert.equal(reports.length, 1, mode);
+    assert.equal(reports[0].choice.rail.deleted.length, 1, mode);
+  }
+});
