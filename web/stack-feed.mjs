@@ -2392,7 +2392,7 @@ export class StackFeed {
     const handOff = group?.contains(focus) && this.list.contains(group) ? this.focusAfterDossier(root) : null;
     const departure = this.archiveShelf()?.departing(this.state.sections?.get(stack.id));
     const finishReading = this.captureArchive?.(root, this.observedThrough(root, before.at.messages));
-    return result => {
+    const commit = result => {
       const { archived, choice, topic_id: topicId } = result;
       if (this.gone || !current() || archived.root_id !== root || topicId !== stack.head.topic_id ||
           !Number.isSafeInteger(archived.aside_revision) || archived.aside_revision <= before.aside_revision ||
@@ -2406,7 +2406,6 @@ export class StackFeed {
       if (latest.aside_revision < archived.aside_revision) {
         placements.set(root, { ...archived, aside_keep: false, aside_done: done });
       }
-      const title = this.dossierName(root) || before.name?.text || dossierPreview(stack.head) || 'Dossier';
       const shelf = this.archiveShelf();
       this.cardAct(stack.id, () => {
         for (const item of this.messages().values()) {
@@ -2422,35 +2421,15 @@ export class StackFeed {
       });
       finishReading?.();
       center?.commit(archived).catch(this.status);
-
-      const undo = this.remember(() => {
-        dismiss?.();
-        const at = this.doc.activeElement;
-        void this.undoDoneChoice(stack, before, done, archived.aside_revision, at, current, center);
-        return false;
-      });
-      const dismiss = this.showDossierUndo(`Marked done “${title}”`, undo, title, root, false, result.wiki_offer);
     };
-  }
-
-  async undoDoneChoice(stack, before, done, revision, focus, current, center) {
-    const found = this.rootOf(stack);
-    if (!found || this.gone) return;
-    const { item, position } = found, root = before.root_id;
-    if (position.aside_revision >= revision && !matchesDone(position, done)) return;
-    const args = { through: before.below ? before.through : null, key: before.order_key,
-      ...(before.below && before.aside_keep && { keep: true }) };
-    const restore = asideRevision => this.confirmedAct('stack.aside',
-      { ...item, acts: { ...item.acts, aside_revision: asideRevision } }, args, undefined, true);
-    try {
-      const result = await restoreDone({ write: restore,
-        read: () => readDonePosition(this.readNamed, this.instanceId, stack.head.topic_id, root),
-        revision: Math.max(revision, position.aside_revision), root, done, current: () => !this.gone && current() });
-      if (this.gone || !current() || result?.through !== args.through) return;
+    commit.root = root;
+    commit.title = this.dossierName(root) || before.name?.text || dossierPreview(stack.head) || 'Dossier';
+    commit.remember = action => this.remember(action);
+    commit.restored = (restoredRoot, key, result, focus) => {
+      if (this.gone || !current() || root !== restoredRoot || !this.rootOf(stack)) return;
       const placements = this.railPlacements ??= new Map();
-      if ((placements.get(root)?.aside_revision ?? 0) <= result.aside_revision) {
-        placements.set(root, { ...args, aside_keep: args.keep, aside_revision: result.aside_revision });
-      }
+      if ((placements.get(root)?.aside_revision ?? 0) > result.aside_revision) return;
+      placements.set(root, { through: null, key, aside_revision: result.aside_revision });
       const from = this.shelf?.replicaRect(stack.id);
       this.shelf?.broughtBack(stack.id);
       closeUp(this.list, () => this.arrange());
@@ -2460,13 +2439,8 @@ export class StackFeed {
       if (from && section) this.shelf.back(from, section);
       this.say('Put back');
       this.reread();
-    } catch (error) {
-      if (!this.gone) {
-        if (error instanceof ActFailure) this.notTaken('stack.aside', item, args, error, 'acts');
-        else this.status(error);
-        this.reread();
-      }
-    }
+    };
+    return commit;
   }
 
   // A pin or floating card can show a dossier outside the loaded feed.

@@ -59,7 +59,7 @@ function fixture() {
   const choice = { ask_id: 'ask', actor_id: 'owner', revision: 1, can_choose: true, options: ['North', 'South'] };
   const press = (controls, go) => controls.answer(controls.field, writing => go
     ? reactions.answer({ id: 'ask', revision: 1 }, 'yes', null, null, group, writing)
-    : choices.choose(choice, 0, () => {}, group, null, null, writing));
+    : choices.choose(choice, 0, () => {}, group, null, null, writing), !go);
   const receipt = ({request}, go) => ({
     instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
     recorded: true, status: 'committed', result: { message_id: 'ask', ...(go
@@ -78,6 +78,7 @@ for (const go of [false, true]) {
     assert.equal(a.controls.status.textContent, 'Your note goes with the option you pick.');
     assert.ok(a.controls.status.classList.contains('cover-note'));
     const pending = f.press(a.controls, go);
+    if (!go) assert.equal(f.requests.length, 1, 'the ready note sends on click');
     await turn();
     const first = f.requests[0];
     assert.deepEqual(first.request.args, { ...(go ? {answer: 'yes'} : {ordinal: 0}), note: 'Saturday works.' });
@@ -115,7 +116,7 @@ for (const go of [false, true]) {
     first.reject(new AttemptError('Lost receipt'));
     await pending;
     assert.deepEqual(f.reads[0], {name: 'operation', args: {operation_id: first.request.operation_id}});
-    assert.match(a.controls.status.textContent, /unconfirmed/i);
+    assert.match(a.controls.status.textContent, go ? /unconfirmed/i : /Couldn't save your answer/);
     await a.write('New words');
     const retry = f.press(a.controls, go);
     await turn();
@@ -354,3 +355,27 @@ for (const edited of [false, true]) {
     assert.equal((await a.draft()).body, 'Keep this');
   });
 }
+
+test('1692 a ready file sends on click and a changed question preserves the editable note and file', async () => {
+  const f = fixture(), a = await f.mount('root');
+  const { editor } = a.entry, cycle = editor.clientCycleId;
+  const file = { selection_id: 'map', origin: 'file', binding: { captured_cycle_id: cycle },
+    owner: { kind: 'cycle', id: cycle }, selected: true, version: 1, bytes_state: 'durable',
+    bytes_ref: 'saved-map', file: { name: 'map.png' }, choice: 0, attempts: [],
+    ready_descriptor: { media_id: 'map-image', state: 'ready', media_revision: 2 },
+    association: { cycle_id: cycle, media_id: 'map-image' } };
+  editor.uploadState = { format: 2, revision: 1, client_cycle_id: cycle, entries: [file], submission_links: {} };
+  const attachments = [{ id: 'map-image' }];
+  editor.edit({ attachments });
+  a.entry.uploads = { current: () => [file], removing: new Set(), selectionWork: () => null };
+  await a.write('Check the bridge.');
+  const pending = f.press(a.controls, false);
+  const first = f.requests[0];
+  assert.deepEqual(first.request.args, { ordinal: 0, note: 'Check the bridge.', attachments });
+  first.resolve({ ...f.receipt(first, false), status: 'rejected', result: null, error: { code: 'QUESTION_CHANGED' } });
+  await pending;
+  assert.equal(a.controls.field.readOnly, false);
+  assert.equal(a.controls.field.value, 'Check the bridge.');
+  assert.deepEqual((await a.draft()).attachments, attachments);
+  assert.match(a.controls.status.textContent, /This question changed/);
+});

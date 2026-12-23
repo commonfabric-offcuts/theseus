@@ -6,10 +6,27 @@ import { canSnooze, snoozeChip, snoozeTime } from './ask-snooze.mjs';
 import { glyph } from './glyphs.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit, watchAskReviewAge } from './ask-check-age.mjs';
-import { prepareDetachedDone } from './mark-done.mjs';
+import { choiceUndo, confirmDone } from './mark-done.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
-import { ANSWER_UNCONFIRMED, answerWriting, answerFeedback, startAnswerFeedback, finishAnswerFeedback, clearAnswerFeedbackReply,
-  answerRefusal, paintAnswerMark, paintAnswerStatus, recordAnswerForWaitCount, watchAnswerFeedback } from './answer-feedback.mjs';
+import { answerWriting, answerFeedback, startAnswerFeedback, finishAnswerFeedback, clearAnswerFeedbackReply,
+  answerRefusal, paintAnswerStatus, recordAnswerForWaitCount, watchAnswerFeedback } from './answer-feedback.mjs';
+
+const choiceFailed = "Couldn't save your answer.";
+
+function choiceFailure(doc, words, retry, reopen) {
+  if (!doc?.body || !doc.defaultView?.setTimeout) return;
+  const dismiss = showDossierUndo(doc, words, retry || reopen, undefined, retry ? 'Retry' : 'Open again', {
+    tone: 'trouble', onNotice: notice => {
+      if (!retry || !reopen) return;
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Open again';
+      button.onclick = () => { dismiss(); reopen(); };
+      notice.append(button);
+    },
+  });
+  return dismiss;
+}
 
 const keyOf = row => JSON.stringify([row.ask_id, row.actor_id]);
 const exactOperation = (receipt, request) => receipt?.instance_id === request.instance_id &&
@@ -82,6 +99,7 @@ export class AskChoices {
   learn(row) {
     let state = this.state(row);
     if (state?.refused !== undefined && row.revision > state.revision) {
+      state.dismiss?.();
       this.states.delete(keyOf(row));
       state = row.can_reply_after_edit ? { notice: state.notice, anchor: state.anchor } : null;
       if (state) this.states.set(keyOf(row), state);
@@ -93,11 +111,7 @@ export class AskChoices {
       if (stale.replyId && this.reopenFocus?.key === keyOf(row)) this.reopenFocus.approved = true;
       this.staleStates.delete(keyOf(row));
     }
-    if (state && (confirmed || state.request && row.revision > state.request.expected.message_revision)) {
-      if (confirmed && state.feedback?.showingSaved && state.reply === row.answer.reply_id) {
-        state.confirmedDuringHold = true;
-        return;
-      }
+    if (state && (confirmed || row.revision > (state.request?.expected.message_revision ?? state.feedback?.revision))) {
       const matchesChoice = confirmed && state.request && row.revision === state.request.expected.message_revision &&
         row.answer.ordinal === state.request.args.ordinal;
       if (matchesChoice && state.reconcileChoice) {
@@ -108,9 +122,9 @@ export class AskChoices {
         state.confirmedReply = confirmed;
         if (matchesChoice && (state.feedback?.origin || state.archive)) return;
       }
-      if (!confirmed && row.can_reply_after_edit && state.busy) state.edited = true;
+      if (!confirmed && state.busy) state.edited = true;
       finishAnswerFeedback(state.feedback, 'clear');
-      if (confirmed && row.answer.reply_id === state.reply && state.afterPaint) queueMicrotask(state.afterPaint);
+      state.dismiss?.();
       return this.states.delete(keyOf(row));
     }
   }
@@ -128,9 +142,9 @@ export class AskChoices {
       return null;
     }
   }
-  recordedFact(doc, receipt, request, current) {
+  recordedFact(doc, receipt, request, current, toast) {
     const batch = receipt.result.wiki_record;
-    if (!doc || !batch?.wiki_id || batch.facts?.length !== 1) return;
+    if (!doc || !batch?.wiki_id || batch.facts?.length !== 1) return toast?.cancel();
     const command = { v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(),
       kind: 'knowledge.record_undo', target: { wiki_id: batch.wiki_id, operation_id: request.operation_id },
       args: {}, expected: { authority: request.expected.authority } };
@@ -152,40 +166,36 @@ export class AskChoices {
       }
     };
     const destination = [batch.wiki_name, batch.page_name].filter(Boolean).join(' › ');
+    if (toast) {
+      toast.label('Recorded in ' + destination);
+      toast.confirm(undo);
+      return;
+    }
     showDossierUndo(doc, 'Recorded in ' + destination, undo, undefined, 'Undo', {
       onNotice: notice => notice.classList.add('wiki-record-notice'),
     });
   }
-  async choose(row, ordinal, changed, group, answered, committed, writing) {
+  async choose(row, ordinal, changed, group, answered, committed, writing, retry) {
     const key = keyOf(row), previous = this.state(row), doc = group?.ownerDocument;
     const shared = answerFeedback(doc, row.ask_id, row.actor_id, row.revision);
     if (shared?.phase === 'sending' || shared?.phase === 'saved') return;
-    if (!this.current() || row.can_choose !== true || this.staleState(row)?.request || previous?.busy || previous?.reply ||
+    if (row.can_choose !== true || this.staleState(row)?.request || previous?.busy || previous?.reply ||
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
-    const followUp = this.choiceFollowUp?.(row, ordinal);
-    // For you settles on the receipt and removes the row. It won't necessarily
-    // paint the saved reply, so don't leave its navigation waiting for learn().
-    const followOnCommit = Boolean(committed && followUp);
-    const complete = followUp ? async receipt => {
-      const follow = await followUp(receipt);
-      await answered?.(receipt, { followUp: Boolean(follow) });
-      return follow?.();
-    } : answered;
+    const redraw = () => { if (this.current()) changed(); };
     const uncertain = previous?.request ?? (shared?.phase === 'uncertain' ? shared.request : null);
-    let request = uncertain;
+    let request = retry ?? uncertain;
+    if (!request && previous?.retry?.args.ordinal === ordinal && previous.revision === row.revision &&
+        !writing && !answerWriting.has(previous.retry)) request = previous.retry;
     if (request && !samePin(request.expected.authority, this.authority())) {
+      previous?.dismiss?.();
       this.states.delete(key);
       finishAnswerFeedback(previous?.feedback ?? shared, 'clear');
-      changed();
+      redraw();
       this.refresh(row.ask_id);
       return;
     }
     if (request && (request.kind !== 'message.choose' || request.args.ordinal !== ordinal ||
         request.expected.message_revision !== row.revision)) return;
-    const retry = previous?.retry;
-    if (!request && retry?.args.ordinal === ordinal && retry.expected.message_revision === row.revision &&
-        samePin(retry.expected.authority, this.authority()) &&
-        !writing && !answerWriting.has(retry)) request = retry;
     if (!request) {
       const { authority_id, authority_epoch } = this.authority();
       request = { v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(), kind: 'message.choose',
@@ -194,157 +204,146 @@ export class AskChoices {
       if (writing) answerWriting.set(request, writing);
     }
     const note = answerWriting.get(request);
+    const current = () => samePin(request.expected.authority, this.authority());
     const anchor = group ? new WeakRef(group) : previous?.anchor;
     const focus = doc?.activeElement;
     const pressed = group?.contains?.(focus) ? focus : null;
-    const current = () => this.current() && samePin(request.expected.authority, this.authority());
+    const followUp = this.choiceFollowUp?.(row, ordinal);
     const closing = ordinal === row.closes;
-    const archive = closing ? previous?.archive ?? shared?.archive ?? this.prepareArchive(row, group, current) : null;
-    const pending = { request, archive, busy: true, notice: uncertain ? ANSWER_UNCONFIRMED : '', anchor };
-    this.states.set(key, pending);
-    pending.feedback = startAnswerFeedback(doc, row.ask_id, row.actor_id, row.revision, ordinal, changed, group);
-    if (pending.feedback) pending.feedback.request = request;
-    changed();
-    let receipt, failure;
-    if (closing && !archive && !uncertain) {
-      pending.archive = await prepareDetachedDone({ api: this.api, instanceId: this.instanceId, authority: this.authority,
-        current, refresh: this.refresh, row, group, doneFiling: this.doneFiling });
-    }
-    if (pending.feedback && pending.archive) pending.feedback.archive = pending.archive;
-    if (current()) {
-      try { receipt = await this.api.command(request); }
-      catch (error) { failure = error; receipt = attemptOf(error)?.details; }
-    }
-    // A refused retry can leave the result of the earlier attempt unknown.
     const recordOption = /^record(?:ed)?(?: in .+)?$/iu.test(row.options[ordinal].trim());
-    const recoverable = (note || pending.archive || followUp || recordOption) && (!receipt?.operation_id || failure && unconfirmed(failure) ||
-      uncertain && !receipt.recorded);
-    if (recoverable && current()) {
+    const pending = { request, busy: true, anchor };
+    previous?.dismiss?.();
+    this.states.set(key, pending);
+
+    // Dispatch before any redraw, archive preparation, Reader close or read.
+    // The command belongs to the authority that saw the Ask, not the surface.
+    let sent, receipt, failure;
+    try { sent = this.api.command(request); }
+    catch (error) { failure = error; }
+    const archive = pending.archive = closing
+      ? previous?.archive ?? shared?.archive ?? this.prepareArchive(row, group, current) : null;
+    const offerUndo = () => closing || recordOption ? choiceUndo(doc, current, archive, !closing) : null;
+    let toast = previous?.queuedUndo ?? offerUndo();
+    const feedback = pending.feedback = startAnswerFeedback(doc, row.ask_id, row.actor_id, row.revision, ordinal, redraw, group);
+    if (feedback) Object.assign(feedback, { request, archive });
+    redraw();
+    if (!note && !retry) answered?.leave?.();
+    try { receipt = await sent; }
+    catch (error) { failure = error; }
+    receipt ??= attemptOf(failure)?.details;
+    const exact = value => exactOperation(value, request) && value.kind === request.kind;
+    const rejected = value => exact(value) && ['rejected', 'retryable'].includes(value.status);
+    const missed = rejected(receipt) ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
+    // A refused retry says nothing about an earlier unconfirmed send.
+    const definite = rejected(receipt) && receipt.recorded || !uncertain && missed &&
+      ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind) && (!failure || !unconfirmed(failure));
+    if (current() && !definite && !savedChoice(receipt, request, row)) {
       const saved = await this.readChoiceReceipt(request);
-      if (savedChoice(saved, request, row)) receipt = saved;
+      if (savedChoice(saved, request, row) || rejected(saved) && saved.recorded) receipt = saved;
     }
-    if (!current()) {
+    if (!current() || rejected(receipt) && ['AUTHORITY_CHANGED', 'AUTHORITY_MISMATCH'].includes(receipt.error?.code)) {
+      toast?.cancel();
       if (this.state(row) === pending) this.states.delete(key);
-      finishAnswerFeedback(pending.feedback, 'clear');
+      finishAnswerFeedback(feedback, 'clear');
+      redraw();
+      if (current()) this.refresh(row.ask_id);
       return;
     }
+    const confirm = async (saved, reply) => {
+      recordAnswerForWaitCount(feedback, reply, saved.result.reply_commit_seq);
+      if (saved.result.archived) {
+        archive?.(saved.result);
+        if (toast) confirmDone({ api: this.api, instanceId: this.instanceId, authority: request.expected.authority,
+          current, refresh: this.refresh, row, doc, doneFiling: this.doneFiling, archive, toast }, saved.result);
+      } else if (saved.result.wiki_record) this.recordedFact(doc, saved, request, current, toast);
+      else toast?.cancel();
+      if (note) await note.committed();
+      if (!current() || this.removed(reply)) return;
+      if (this.current()) committed?.(saved);
+      redraw();
+      this.refresh(row.ask_id);
+      const follow = await followUp?.(saved);
+      if (!current() || this.removed(reply)) return;
+      if (this.current()) await answered?.(saved, { followUp: Boolean(follow) });
+      if (current()) return follow?.();
+    };
     const reply = savedChoice(receipt, request, row);
     const accepted = reply && !this.removed(reply) && (!pending.confirmedReply || pending.confirmedReply === reply);
-    if (accepted) recordAnswerForWaitCount(pending.feedback, reply, receipt.result.reply_commit_seq);
-    const confirmChoice = (saved = receipt) => {
-      if (saved.result.wiki_record) this.recordedFact(doc, saved, request, current);
-      committed?.(saved);
-      if (saved.result.archived) pending.archive?.(saved.result);
-    };
-    const keepUncertain = () => {
-      const state = { request, archive: pending.archive, notice: ANSWER_UNCONFIRMED, anchor, feedback: pending.feedback };
-      if (recoverable) state.reconcileChoice = async seen => {
+    const owns = this.state(row) === pending;
+    if (accepted && (owns || pending.confirmedReply === reply)) {
+      if (owns && !pending.confirmedReply) {
+        this.states.set(key, { reply, ordinal, changed, anchor, feedback });
+        finishAnswerFeedback(feedback, 'saved', reply);
+      } else {
+        if (owns) this.states.delete(key);
+        finishAnswerFeedback(feedback, 'clear');
+      }
+      return confirm(receipt, reply);
+    }
+    const refused = definite || rejected(receipt) && receipt.recorded;
+    if (!pending.confirmedReply || refused || reply) {
+      toast?.cancel();
+      if (!toast?.pressed) toast = null;
+    }
+    const reason = refused ? answerRefusal(receipt?.error, missed?.kind, note, true) : null;
+    const notice = reason?.words ?? choiceFailed;
+    if (!owns || reply) {
+      if (owns) this.states.delete(key);
+      finishAnswerFeedback(feedback, 'clear');
+      if (refused) note?.refused(notice);
+      if (pending.edited && !this.state(row) && refused) this.states.set(key, { notice, anchor });
+      redraw();
+      if (pending.edited && refused) choiceFailure(doc, notice, null, !note && answered?.reopen);
+      return;
+    }
+    const state = { notice, anchor, revision: row.revision, feedback };
+    if (refused) {
+      state.refused = ordinal;
+      state.canRetry = reason.canRetry && !receipt?.recorded;
+      if (missed?.kind === 'busy') state.retry = request;
+    } else {
+      // A later canonical read can still identify our operation. Only its
+      // matching receipt may clear a draft or authorize Undo.
+      state.request = request;
+      state.archive = archive;
+      // A missed response need not lose an Undo already pressed. Keep it
+      // only for this operation, never for another answer to the same Ask.
+      if (toast?.pressed) state.queuedUndo = toast;
+      state.canRetry = true;
+      state.reconcileChoice = async seen => {
         if (state.reconciling || !current()) return;
         state.reconciling = true;
         const saved = await this.readChoiceReceipt(request);
         state.reconciling = false;
         if (!current() || this.state(row) !== state || savedChoice(saved, request, row) !== seen || this.removed(seen)) return;
-        recordAnswerForWaitCount(pending.feedback, seen, saved.result.reply_commit_seq);
+        state.dismiss?.();
         this.states.delete(key);
-        finishAnswerFeedback(pending.feedback, 'clear');
-        if (note) await note.committed();
-        if (!current()) return;
-        confirmChoice(saved);
-        changed();
-        this.refresh(row.ask_id);
-        complete?.(saved);
+        finishAnswerFeedback(feedback, 'clear');
+        toast ??= offerUndo();
+        await confirm(saved, seen);
       };
-      this.states.set(key, state);
-    };
-    if (accepted && note) await note.committed();
-    const afterPaint = accepted && complete ? () => {
-      if (this.current() && !this.removed(reply)) return complete(receipt);
-    } : null;
-    const exact = exactOperation(receipt, request) && receipt.kind === request.kind;
-    const recorded = exact && receipt.recorded === true;
-    const refused = exact && ['rejected', 'retryable'].includes(receipt.status);
-    const missed = refused ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
-    if (this.state(row) !== pending) {
-      // An edit can replace the row before the command returns. The original
-      // writing still owns its refusal, guarded against newer drafts.
-      if (refused && note) note.refused(uncertain && !recorded ? ANSWER_UNCONFIRMED :
-        answerRefusal(receipt.error, missed?.kind, note).words);
-      // A fresh read can paint this same answer before its command returns.
-      if (pending.confirmedReply && pending.confirmedReply === reply) {
-        finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
-        changed();
-        await pending.feedback?.shown;
-        if (accepted && current() && !this.removed(reply)) {
-          confirmChoice();
-          return afterPaint?.();
-        }
-        return;
-      }
-      if (!pending.confirmedReply) finishAnswerFeedback(pending.feedback, 'clear');
-      if (pending.edited && !this.state(row) && exact && receipt.status === 'rejected' && receipt.error?.message) {
-        this.states.set(key, { notice: answerRefusal(receipt.error).words, anchor });
-        changed();
-      }
-      return;
     }
-    const confirmedReply = pending.confirmedReply;
-    if (!reply && confirmedReply && !this.removed(confirmedReply)) {
-      // A current read has already confirmed this choice. Its saved state
-      // survives a lost response, without passing off a read as a receipt.
-      const confirmed = { reply: confirmedReply, ordinal, changed, anchor, feedback: pending.feedback };
-      this.states.set(key, confirmed);
-      finishAnswerFeedback(pending.feedback, 'saved', confirmedReply);
-      changed();
-      await pending.feedback?.shown;
-      if (this.state(row) === confirmed) {
-        if (recoverable) keepUncertain();
-        else this.states.delete(key);
-      }
-      finishAnswerFeedback(pending.feedback, 'clear');
-      if (current()) { changed(); this.refresh(row.ask_id); }
-      return;
-    }
-    let saved;
-    if (reply) {
-      // An unsend can reach this page before the old choice receipt does.
-      if (accepted) {
-        saved = { reply, ordinal, changed, anchor,
-          afterPaint: confirmedReply === reply || followOnCommit ? null : afterPaint, feedback: pending.feedback };
-        this.states.set(key, saved);
-      } else this.states.delete(key);
-      finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
-    } else if (refused && recorded || !uncertain && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
-      const { words: notice, canRetry } = answerRefusal(receipt?.error, missed?.kind, note);
-      note?.refused(notice);
-      this.states.set(key, { notice, canRetry, refused: ordinal, revision: row.revision, anchor, ...(missed.kind === 'busy' ? { retry: request } : {}) });
-      finishAnswerFeedback(pending.feedback, 'clear');
-    } else {
-      // An unrecorded reply describes this attempt alone. An earlier attempt
-      // may already have committed, so keep its exact command for the retry.
-      keepUncertain();
-      note?.refused(ANSWER_UNCONFIRMED);
-      finishAnswerFeedback(pending.feedback, 'uncertain');
-    }
-    if (accepted) {
-      changed();
-      await pending.feedback?.shown;
-    }
-    if (current()) {
-      // The confirming read may already have drawn the result during the
-      // hold. Retire the local choice and complete that paint just once.
-      const settledDuringHold = this.state(row) === saved && saved &&
-        (saved.confirmedDuringHold || confirmedReply === reply);
-      if (settledDuringHold) {
-        this.states.delete(key);
-        finishAnswerFeedback(pending.feedback, 'clear');
-      }
-      if (accepted && !this.removed(reply)) confirmChoice();
-      changed();
-      if (this.state(row)?.refused !== undefined && pressed?.isConnected &&
-          (doc.activeElement === doc.body || doc.activeElement === pressed)) pressed.focus({ preventScroll: true });
+    const again = state.canRetry && (() => {
+      if (this.state(row) !== state) return;
+      return this.choose(row, ordinal, changed, group, answered, committed, null, request);
+    });
+    state.again = again;
+    this.states.set(key, state);
+    if (!refused && pending.confirmedReply && !this.removed(pending.confirmedReply)) {
+      // A canonical answer won the race. Keep reconciliation available
+      // without presenting an already answered question as a failed save.
+      finishAnswerFeedback(feedback, 'saved', pending.confirmedReply);
+      redraw();
+      finishAnswerFeedback(feedback, 'clear');
       this.refresh(row.ask_id);
-      if (accepted && (followOnCommit || confirmedReply === reply || settledDuringHold)) return afterPaint?.();
+      return;
     }
+    note?.refused(notice);
+    finishAnswerFeedback(feedback, refused ? 'clear' : 'uncertain');
+    redraw();
+    if (pressed?.isConnected && (doc.activeElement === doc.body || doc.activeElement === pressed)) pressed.focus({ preventScroll: true });
+    state.dismiss = choiceFailure(doc, notice, again, !note && answered?.reopen);
+    this.refresh(row.ask_id);
   }
 
   async changeStale(row, group, changed) {
@@ -436,7 +435,7 @@ export class AskChoices {
     const pinned = () => samePin(request.expected.authority, this.authority());
     const receipt = pinned() ? await this.readChoiceReceipt(request) : null;
     if (this.state(row) !== pending) return;
-    const exact = this.current() && pinned() && exactOperation(receipt, request);
+    const exact = pinned() && exactOperation(receipt, request);
     const unknown = exact && receipt.status === 'unknown' && receipt.recorded === false && Object.keys(receipt).length === 4;
     const rejected = exact && receipt.kind === request.kind && receipt.status === 'rejected' &&
       receipt.recorded === true && Boolean(receipt.error?.code);
@@ -453,14 +452,17 @@ export class AskChoices {
       this.states.delete(key);
       finishAnswerFeedback(pending.feedback, 'clear');
     } else this.states.set(key, { request, archive: pending.archive, checkFailed: true, anchor, feedback: pending.feedback });
-    if (this.current()) {
-      changed();
-      if (reply && receipt.result.archived) {
-        await pending.feedback?.shown;
-        if (this.current() && pinned() && !this.removed(reply)) pending.archive?.(receipt.result);
-      }
-      if (reply && this.current()) this.refresh(row.ask_id);
-    }
+    if (this.current()) changed();
+    if (!reply || !pinned() || this.removed(reply)) return;
+    const doc = group?.ownerDocument ?? pending.feedback?.doc;
+    if (receipt.result.archived) {
+      const archive = pending.archive;
+      archive?.(receipt.result);
+      const toast = choiceUndo(doc, pinned, archive, false);
+      confirmDone({ api: this.api, instanceId: this.instanceId, authority: request.expected.authority,
+        current: pinned, refresh: this.refresh, row, doc, doneFiling: this.doneFiling, archive, toast }, receipt.result);
+    } else if (receipt.result.wiki_record) this.recordedFact(doc, receipt, request, pinned);
+    this.refresh(row.ask_id);
   }
 }
 
@@ -771,7 +773,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
         if (!current()) return;
         const send = writing => current() &&
           owner.choose(row, ordinal, () => showUpdate(doc, key), group, answering?.(), committing?.(), writing);
-        return withCoverNote ? withCoverNote(chip, send) : send();
+        return withCoverNote ? withCoverNote(chip, send, true) : send();
       };
     } else chip.setAttribute('aria-disabled', 'true');
     lines.append(chip);
@@ -840,12 +842,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     }
     group.append(status);
   } else if (answer) {
-    const local = answerFeedback(doc, row.ask_id, viewer, row.revision);
-    const showingDone = answer.ordinal === row.closes && local?.showingSaved && local.replyId === answer.reply_id;
-    const attribution = text(doc, showingDone ? `You · ${row.options[answer.ordinal]}`
-      : 'answered by ' + nameOf(answer.actor_id), 'ask-choice-detail');
-    if (showingDone) attribution.dataset.doneChoiceSaved = '';
-    else if (Number.isSafeInteger(answer.at_ms)) attribution.append(' · ', timeNode(answer.at_ms, doc));
+    const attribution = text(doc, 'answered by ' + nameOf(answer.actor_id), 'ask-choice-detail');
+    if (Number.isSafeInteger(answer.at_ms)) attribution.append(' · ', timeNode(answer.at_ms, doc));
     group.append(attribution);
   } else {
     const detail = [row.record_undone ? 'Undone · back in Proposed' : '',
@@ -858,22 +856,15 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   if (otherActionable || canClose || canReopen) {
     const status = text(doc, '', 'ask-choice-status'); status.setAttribute('role', 'status'); group.append(status);
     const feedback = () => answerFeedback(doc, row.ask_id, viewer, row.revision);
-    const retry = staleButton(doc, 'Try again', 'ask-choice-retry');
+    const retry = staleButton(doc, 'Retry', 'ask-choice-retry');
     retry.hidden = true;
     retry.onclick = event => {
       event.stopPropagation();
-      const index = owner.state(row)?.refused;
-      if (current() && actionable && !retry.hidden && index !== undefined) buttons[index]?.chip.click();
+      if (current() && actionable && !retry.hidden) return owner.state(row)?.again?.();
     };
     group.append(retry);
     const words = () => {
       const state = owner.state(row);
-      const visible = feedback();
-      if (visible?.phase === 'sending' && visible.slow) return 'Saving…';
-      if (visible?.showingSaved) {
-        return visible.selection === row.closes && visible.replyId
-          ? `You · ${row.options[visible.selection]}` : 'Answer saved.';
-      }
       const staleAct = owner.staleState(row);
       // A duplicate summary without the action must not take the only retry notice.
       if (staleAct?.notice && (close || reopen)) return staleAct.notice;
@@ -889,13 +880,12 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       const busy = local?.phase === 'sending' || state?.busy;
       const saved = local?.phase === 'saved' || state?.reply;
       const unresolved = local?.phase === 'uncertain' || state?.request;
-      const mark = busy ? 'sending' : saved ? 'saved' : null;
+      const inCover = actionable && withCoverNote && Number.isSafeInteger(selected) && (busy || saved);
       for (const [index, { chip, suffix }] of (actionable ? buttons.entries() : [])) {
         if (chosen) chip.dataset.result = index === selected ? 'chosen' : 'other';
         else delete chip.dataset.result;
         chip.disabled = Boolean(stalePending || busy || saved || unresolved && index !== selected);
-        paintAnswerMark(chip, chosen && index === selected ? mark : null);
-        const tail = !chosen && index === defaultOrdinal ? defaultWords : '';
+        const tail = (!chosen || inCover) && index === defaultOrdinal ? defaultWords : '';
         if (suffix.textContent !== tail) suffix.textContent = tail;
         if (chip.dataset.marksDone !== undefined) {
           if (tail) chip.setAttribute('aria-description', 'Default option');
@@ -912,12 +902,11 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       retry.hidden = !active || !actionable || state?.revision !== row.revision || !state?.canRetry;
       if (close) close.disabled = Boolean(staleAct?.busy || staleAct?.done || busy || saved || unresolved);
       if (reopen) reopen.disabled = Boolean(staleAct?.busy || staleAct?.done);
-      const notice = active ? words() : '';
+      const notice = inCover ? 'You · ' + row.options[selected] : active ? words() : '';
       const phase = local?.phase ?? (state?.refused !== undefined ? 'refused' : null);
       group.toggleAttribute('data-answer-sending', Boolean(busy));
-      status.toggleAttribute('data-done-choice-saved', Boolean(notice && local?.showingSaved &&
-        local.replyId && local.selection === row.closes));
-      paintAnswerStatus(status, phase, notice);
+      group.toggleAttribute('data-choice-answered', Boolean(inCover));
+      paintAnswerStatus(status, inCover ? 'chosen' : phase, notice);
       layout();
     };
     group.dataset.choiceKey = key;
