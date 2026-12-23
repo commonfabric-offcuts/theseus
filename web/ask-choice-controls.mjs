@@ -38,9 +38,10 @@ const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 // One press and one saved operation belong to the Ask and addressed person,
 // whether they press in a cover or in the Reader.
 export class AskChoices {
-  constructor({ api, instanceId, authority, human = true, current = () => true, removed = () => false, refresh = () => {},
-    other = () => {}, prepareArchive = () => null, doneFiling, choiceFollowUp }) {
-    Object.assign(this, { api, instanceId, authority, human, current, removed, refresh, other, prepareArchive, doneFiling, choiceFollowUp });
+  constructor({ api, instanceId, viewer, authority, human = true, current = () => true, removed = () => false, refresh = () => {},
+    other = () => {}, prepareArchive = () => null, doneFiling, choiceFollowUp, prepareSnooze, woke }) {
+    Object.assign(this, { api, instanceId, viewer, authority, human, current, removed, refresh, other,
+      prepareArchive, doneFiling, choiceFollowUp, prepareSnooze, woke });
     this.states = new Map();
     this.staleStates = new Map();
     this.reviewActs = new Map();
@@ -720,7 +721,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false, answering, committing, otherReply, withCoverNote, withCoverReply, review, snooze = false,
+  current = () => true, replyAfterEdit = false, answering, committing, otherReply, withCoverNote, withCoverReply, review, snooze = false, rootId,
   otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
@@ -792,7 +793,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     };
     controls.push(other); lines.append(other);
     if (snooze) {
-      timer = snoozeChip(doc, row.ask_id, owner, current);
+      timer = snoozeChip(doc, row.ask_id, owner, current, rootId);
       controls.push(timer);
       lines.append(timer);
     }

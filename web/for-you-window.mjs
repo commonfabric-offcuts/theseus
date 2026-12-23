@@ -2084,7 +2084,7 @@ export class ForYouWindow {
     }
     const entry = { item, element, result: false, checkTier };
     const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
-    const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
+    const context = { viewer: reader, topicId: topic, rootId: item.root_id, nameOf, replyAfterEdit: true,
       current: () => this.available() && currentRow(), otherReply: (_row, opener) => openReply(opener),
       committing: () => () => this.settle(entry, '', 'chip'),
       answering: () => receipt => {
