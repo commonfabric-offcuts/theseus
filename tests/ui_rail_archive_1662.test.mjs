@@ -153,6 +153,23 @@ test('1662 a reload cannot take focus back from the reader or a different page',
   assert.deepEqual(focused, []);
 });
 
+test('1662 the reading row temporarily holds focus for a deleted folder until the next row is ready', async () => {
+  for (const timing of ['before', 'during', 'user']) {
+    const { outline, outcome, links } = setup();
+    const focused = [];
+    const tree = outline.tree = { current: links[0], currentKey: 'Trips', focusRow: (link, ring) => focused.push([link, ring]) };
+    const plan = railArchivePlan(outline, outcome, links[0], false);
+    const fallback = () => { tree.current = outline.doc.activeElement = links[5]; };
+    if (timing === 'before') fallback();
+    outline.reloadTopicPlacements = async () => {
+      fallback();
+      if (timing === 'user') tree.currentKey = 'stay';
+    };
+    await refreshRailArchive(outline, outline.handles, outcome, plan);
+    assert.deepEqual(focused, timing === 'user' ? [] : [[links[4], true]]);
+  }
+});
+
 test('1662 Undo names the tree that conflicted and distinguishes a lost answer', async () => {
   const { selection } = setup();
   const deleted = ['Trips', 'Work', 'Bookings'].map(name => ({ folder_id: name, folder_name: name,

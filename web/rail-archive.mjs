@@ -52,7 +52,7 @@ export function railArchivePlan(outline, outcome, row, selected) {
     [...topicIds].every(id => selection.ids.has(id)) && [...folderIds].every(id => selection.folderIds.has(id));
   return {
     folders, checkOpen, ids: [...topicIds].filter(id => !inTree.has(id)), matches,
-    anchor: nameOf(row), next, selected, focused: outline.doc.activeElement,
+    anchor: nameOf(row), next, selected, focused: outline.doc.activeElement, focusKey: outline.tree?.currentKey,
     deleted: [], kept: 0, unavailable: 0, refused: 0, unknown: 0,
   };
 }
@@ -134,10 +134,15 @@ export async function refreshRailArchive(outline, handles, outcome, plan, undo =
   if (!current) return;
   const { doc } = outline;
   const before = doc.activeElement;
-  const restore = undo || before === plan.focused || before === doc.body || outline.folderSelection.bar.contains(before);
+  // KeyTree can focus the reading row while holding the key of the
+  // removed row. A real move to another row changes that key.
+  const key = undo ? outline.tree?.currentKey : plan.focusKey;
+  const held = () => key != null && outline.tree.currentKey === key && outline.tree.current === doc.activeElement;
+  const restore = undo || before === plan.focused || before === doc.body || held() ||
+    outline.folderSelection.bar.contains(before);
   await outline.reloadTopicPlacements(current);
   const mayFocus = () => restore && handles === outline.handles && handles.readable?.() !== false &&
-    outline.outcomes.get(outcome.id) === current && (doc.activeElement === before || doc.activeElement === doc.body);
+    outline.outcomes.get(outcome.id) === current && (doc.activeElement === before || doc.activeElement === doc.body || held());
   if (!mayFocus()) return;
   // The regular folder refresh is deferred. Wait for a restored topic's
   // own open branch before deciding whether its row is available again.
