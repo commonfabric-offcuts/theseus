@@ -14,7 +14,7 @@ const question = 'Which trail should we mark first?';
 const note = 'Start at the upper bridge.';
 const topic = 'trails';
 
-async function seed(control, { actor, agent }, done, writing) {
+async function seed(control, { actor, agent }, done, writing, label) {
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Ridge survey', participants: [agent] }] });
   async function commit(args) {
     const receipt = await control({ operation_id: crypto.randomUUID(), ...args });
@@ -31,7 +31,7 @@ async function seed(control, { actor, agent }, done, writing) {
       args: { nature: 'Decision', reply_id: first, stands: 'The bridge is open.', done_when: 'The team has a trail plan.' } });
     revision = (await control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id: root } })).cover_revision;
   }
-  const options = [done ? 'North · Mark done' : 'North', 'South'];
+  const options = [done ? 'North · Mark done' : label, 'South'];
   const { message_id: id } = await post(agent, question, { join: true, whole_topic: true, post_args: {
     ...reply, intent: 'ask', addressees: [actor], go_ahead: false, ask_wait: { root_id: root, cover_revision: revision,
       questions: [{ actor_id: actor, text: question, options, default: options[1], reason: null, ...(done && { closes: 0 }) }] },
@@ -60,7 +60,7 @@ async function run(surface, outcome, width, look) {
   page.setDefaultTimeout(7000);
   try {
     const facts = await control({ method: 'ready' });
-    const { id, root, label } = await seed(control, facts, done, writing);
+    const { id, root, label } = await seed(control, facts, done, writing, outcome === 'plain-record' ? 'Record' : 'North');
     await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     await page.route('**/api/view', route => {
       const view = route.request().postDataJSON();
@@ -182,7 +182,13 @@ async function run(surface, outcome, width, look) {
     }
     const answered = response();
     release();
-    await answered;
+    const reply = await answered;
+    if (outcome === 'plain-record') {
+      const receipt = await reply.json();
+      assert.equal(receipt.status, 'committed');
+      assert.equal(receipt.result.wiki_record, undefined);
+      assert.equal(await toast.count(), 0);
+    }
     if (outcome === 'changed') {
       await toast.filter({ hasText: 'This question changed' }).waitFor();
       await button.waitFor();
@@ -249,6 +255,7 @@ try {
   for (const width of [390, 1280]) for (const look of ['paper', 'black']) {
     await run('cover', 'saved', width, look);
   }
+  await run('cover', 'plain-record', 390, 'paper');
   await run('for-you', 'changed', 390, 'paper');
   await run('for-you', 'unknown', 1280, 'black');
   await run('reader', 'unknown', 390, 'black');

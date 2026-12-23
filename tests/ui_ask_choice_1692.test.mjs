@@ -100,7 +100,7 @@ for (const timing of ['before', 'after']) test('1692 Undo ' + timing + ' receipt
   let press;
   const archive = { remember: action => (press = action) };
   const current = () => true, calls = [];
-  const toast = choiceUndo(null, current, archive, false);
+  const toast = choiceUndo(null, current, archive);
   const api = {
     async command(command) {
       calls.push(command);

@@ -32,7 +32,7 @@ export async function restoreDone({ write, read, revision, root, done, current }
 
 // Give the press an Undo immediately. Only its exact receipt can supply
 // the action. A press while the write is in flight queues a single Undo.
-export function choiceUndo(doc, current, archive, recording) {
+export function choiceUndo(doc, current, archive) {
   let notice, dismiss, action, focus, pressed = false;
   const take = () => {
     if (pressed || !current()) return false;
@@ -44,12 +44,9 @@ export function choiceUndo(doc, current, archive, recording) {
   };
   const undo = archive?.remember?.(take) ?? take;
   const title = archive?.title;
-  dismiss = showDossierUndo(doc, recording ? 'Recorded' : title ? 'Marked done “' + title + '”' : 'Marked done',
+  dismiss = showDossierUndo(doc, title ? 'Marked done “' + title + '”' : 'Marked done',
     undo, title, archive?.remember ? 'Undo ⌘Z' : 'Undo', {
-      onNotice: node => {
-        notice = node;
-        if (recording) node.classList.add('wiki-record-notice');
-      },
+      onNotice: node => { notice = node; },
     });
   return {
     cancel() { undo.discard?.(); dismiss?.(); },

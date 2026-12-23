@@ -142,9 +142,9 @@ export class AskChoices {
       return null;
     }
   }
-  recordedFact(doc, receipt, request, current, toast) {
+  recordedFact(doc, receipt, request, current) {
     const batch = receipt.result.wiki_record;
-    if (!doc || !batch?.wiki_id || batch.facts?.length !== 1) return toast?.cancel();
+    if (!doc || !batch?.wiki_id || batch.facts?.length !== 1) return;
     const command = { v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(),
       kind: 'knowledge.record_undo', target: { wiki_id: batch.wiki_id, operation_id: request.operation_id },
       args: {}, expected: { authority: request.expected.authority } };
@@ -166,11 +166,6 @@ export class AskChoices {
       }
     };
     const destination = [batch.wiki_name, batch.page_name].filter(Boolean).join(' › ');
-    if (toast) {
-      toast.label('Recorded in ' + destination);
-      toast.confirm(undo);
-      return;
-    }
     showDossierUndo(doc, 'Recorded in ' + destination, undo, undefined, 'Undo', {
       onNotice: notice => notice.classList.add('wiki-record-notice'),
     });
@@ -211,7 +206,6 @@ export class AskChoices {
     const pressed = group?.contains?.(focus) ? focus : null;
     const followUp = this.choiceFollowUp?.(row, ordinal);
     const closing = ordinal === row.closes;
-    const recordOption = /^record(?:ed)?(?: in .+)?$/iu.test(row.options[ordinal].trim());
     const pending = { request, busy: true, anchor };
     previous?.dismiss?.();
     this.states.set(key, pending);
@@ -223,7 +217,9 @@ export class AskChoices {
     catch (error) { failure = error; }
     const archive = pending.archive = closing
       ? previous?.archive ?? shared?.archive ?? this.prepareArchive(row, group, current) : null;
-    const offerUndo = () => closing || recordOption ? choiceUndo(doc, current, archive, !closing) : null;
+    // Only Done is identified before sending. Even “Record” can be
+    // an ordinary option, so Wiki Undo needs a confirmed wiki_record.
+    const offerUndo = () => closing ? choiceUndo(doc, current, archive) : null;
     let toast = previous?.queuedUndo ?? offerUndo();
     const feedback = pending.feedback = startAnswerFeedback(doc, row.ask_id, row.actor_id, row.revision, ordinal, redraw, group);
     if (feedback) Object.assign(feedback, { request, archive });
@@ -256,8 +252,10 @@ export class AskChoices {
         archive?.(saved.result);
         if (toast) confirmDone({ api: this.api, instanceId: this.instanceId, authority: request.expected.authority,
           current, refresh: this.refresh, row, doc, doneFiling: this.doneFiling, archive, toast }, saved.result);
-      } else if (saved.result.wiki_record) this.recordedFact(doc, saved, request, current, toast);
-      else toast?.cancel();
+      } else {
+        toast?.cancel();
+        if (saved.result.wiki_record) this.recordedFact(doc, saved, request, current);
+      }
       if (note) await note.committed();
       if (!current() || this.removed(reply)) return;
       if (this.current()) committed?.(saved);
@@ -460,7 +458,7 @@ export class AskChoices {
     if (receipt.result.archived) {
       const archive = pending.archive;
       archive?.(receipt.result);
-      const toast = choiceUndo(doc, pinned, archive, false);
+      const toast = choiceUndo(doc, pinned, archive);
       confirmDone({ api: this.api, instanceId: this.instanceId, authority: request.expected.authority,
         current: pinned, refresh: this.refresh, row, doc, doneFiling: this.doneFiling, archive, toast }, receipt.result);
     } else if (receipt.result.wiki_record) this.recordedFact(doc, receipt, request, pinned);
