@@ -9,6 +9,7 @@ from . import owner_signal
 from .contract import LIMITS, Refusal, _identifier, _json
 from .delivery import _now_ms
 from .message_edit import holding
+from .operation_records import spent_confirmation
 from .removal import ACTIVE
 from .retirement_handoff import PLAN_PREFIX, RetirementHandoff
 
@@ -189,6 +190,8 @@ class RetirementUndo(RetirementHandoff):
 
     @staticmethod
     def _retirement_open_ask(db, ask, topic):
+        if spent_confirmation(db, ask):
+            return False
         return db.execute(
             "SELECT 1 FROM messages m WHERE m.id=? AND m.topic_id=? AND m.intent='ask' AND " + ACTIVE +
             ' AND NOT EXISTS (SELECT 1 FROM question_closures c WHERE c.message_id=m.id) '

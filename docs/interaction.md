@@ -128,7 +128,8 @@ the usual marks and waits. Follow restores the global counts immediately.
   heading, a list item, a quote, a code block or a table, read as the Reader
   reads them (`passageSpans` in `web/message-format.mjs`). The empty space
   beside a short line takes the same light up to the edge of its words block.
-  When several passages share one row, the one Return quotes is underlined.
+  When passages share a row, the whole row lights without an underline.
+  Return quotes only the passage under the pointer.
   In a paragraph gap or on the author's line, the passage lit last stays lit.
   Moving with Shift held, or a Shift-click, grows the light
   from the passage lit first to the one under the pointer, from words dragged

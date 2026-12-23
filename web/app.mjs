@@ -2400,7 +2400,8 @@ function restoreListAnchor(saved, { painted = false } = {}) {
     // page's own scroll range. Keep enough room for the sheet or successor.
     const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction || coverRoom),
       Boolean(section || interaction || keepRoom),
-      { naturalLimit: atNaturalLimit, folding: afterAct?.mark.folding ? afterAct.mark : null, coverRoom, closeAtTop });
+      { naturalLimit: atNaturalLimit || Boolean(section && landing.saved),
+        folding: afterAct?.mark.folding ? afterAct.mark : null, coverRoom, closeAtTop });
     if (Math.abs(delta) > (section ? 1 : 0)) {
       const y = window.scrollY, wanted = y + delta;
       // A whole-pixel scroll port can truncate fractional deltas. Round to
@@ -2762,6 +2763,23 @@ let newBelowButton = null, recordFoldEnd = null, newBelowJump = null;
 let recordArrivalSerial = 0;
 let newBelowRoom = 0, newBelowTail = 0;
 const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - innerHeight - window.scrollY);
+// Pins and the Feed Wheelhouse load after the dossier. Let their real
+// height replace temporary space without dropping a bottom-only hold.
+function holdFeedPanel(panel, paint, changingDepth = false) {
+  const bounds = panel.getBoundingClientRect();
+  const holdHeader = window.scrollY <= 0 || topicHeaderInView() || bounds.height > 0 && bounds.top < innerHeight &&
+    (bounds.top >= 0 || changingDepth && bounds.bottom > 0);
+  return keepListAnchor(() => {
+    const owner = roomy;
+    const result = paint();
+    if (owner?.topRoom && owner === roomy && panel.getBoundingClientRect().height > bounds.height) {
+      roomy();
+      roomy = null;
+    }
+    return result;
+  }, null, { incoming: true, holdHeader });
+}
+
 function topicHeaderInView() {
   const viewport = window.visualViewport, top = viewport?.offsetTop ?? 0;
   const bottom = top + (viewport?.height ?? innerHeight);
@@ -3474,6 +3492,19 @@ function watchListAnchor() {
   };
   const sizes = new ResizeObserver(() => {
     interaction.settle();
+    if (anchorWatch?.interaction === interaction && anchorWatch.resume) {
+      const place = anchorWatch.resume;
+      anchorWatch.resume = null;
+      if (!retired && !topicUnavailable && !authorityReviewPending() && !list.hidden && !roomy &&
+          place.serial === landingSerial && place.gesture === readingGesture && place.y === window.scrollY &&
+          list.contains(place.anchor) && place.anchor.getClientRects().length) {
+        landDossierAnchor(list, place.anchor, place.top, true);
+        if (savedDossierHold?.saved && savedDossierHold.serial === landingSerial) {
+          savedDossierHold.y = window.scrollY;
+          savedDossierHold.offset = place.anchor.getBoundingClientRect().top;
+        }
+      }
+    }
     observedLayout();
     settleFeedAddress();
   });
@@ -3628,6 +3659,7 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
             set(padding - consumed);
             installed = room.style.getPropertyValue(side);
             added -= consumed;
+            release.topRoom -= consumed;
             scroll.y -= consumed;
           }
           release.keepTop = true;
@@ -3639,6 +3671,8 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
       else room.style.removeProperty(side);
       if (retained) { roomy = retained; return retained(scroll); }
     };
+    // Track only space this chain owns, including any uncollapsed margin.
+    release.topRoom = (retained?.topRoom ?? 0) + added;
     release.folding = folding;
     release.keepTop = retained?.keepTop || Boolean(folding && added > 0);
     release.scrollY = window.scrollY;
@@ -4944,12 +4978,7 @@ function registerOneDossierWorkflow(view) {
       // confirm outstanding dismissal receipts for absent roots.
       return Array.isArray(rows) ? workflow.rows(view.rows(rows)) : rows;
     },
-    hold: (paint, changingDepth) => {
-      const bounds = view.feedHost.getBoundingClientRect();
-      const holdHeader = topicHeaderInView() || bounds.height > 0 && bounds.top < innerHeight &&
-        (bounds.top >= 0 || changingDepth && bounds.bottom > 0);
-      keepListAnchor(paint, null, { incoming: true, holdHeader });
-    },
+    hold: (paint, changingDepth) => holdFeedPanel(view.feedHost, paint, changingDepth),
     openDock: opener => openDossiers.open(openDossiers.heading, opener),
     pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
     context: inFeed => ({ rows: inFeed || view.loading ? null : workflow.rows(),
@@ -9326,9 +9355,9 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   }
   const anchor = offset === null ? dossierHandle(section) ?? section : section;
   if (roomy) { roomy(); roomy = null; }
-  window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
-  if (roomy) roomy.scrollY = window.scrollY;
-  if (keepSaved) savedDossierHold = { root, offset: top, y: window.scrollY, serial: landingSerial };
+  landDossierAnchor(list, anchor, top, keepSaved);
+  if (keepSaved && window.scrollY > 0)
+    savedDossierHold = { root, offset: anchor.getBoundingClientRect().top, y: window.scrollY, serial: landingSerial, saved: true };
   rememberListAnchor(true);
   return true;
 }
@@ -9336,9 +9365,28 @@ function feedViewportTop() {
   return (window.visualViewport?.offsetTop ?? 0) + scrollPadding(getComputedStyle(document.documentElement), 'Top');
 }
 
+function landDossierAnchor(list, anchor, top, saved) {
+  // A saved coordinate may predate the panels above the feed. Clamp it to
+  // the document's own range. Only an explicit action can extend that range.
+  const delta = saved ? anchor.getBoundingClientRect().top - top : holdRoom(list, anchor, top, undefined, true);
+  const wanted = window.scrollY + delta;
+  window.scrollBy({ top: delta, behavior: 'instant' });
+  if (roomy) roomy.scrollY = window.scrollY;
+  // A long message can finish rendering after the first landing. Only a
+  // shortfall at the bottom can be made up by the feed gaining height.
+  if (anchorWatch) anchorWatch.resume = saved && wanted > window.scrollY + 1 ?
+    { anchor, top, y: window.scrollY, serial: landingSerial, gesture: readingGesture } : null;
+}
+
+function atFeedStart() {
+  // During a compensated scroll, the reader can still be inside top room.
+  return window.scrollY <= (roomy?.topRoom ?? 0);
+}
+
 function singleDossierPlace() {
   const section = singleDossier?.section();
   if (!section) return undefined;
+  if (atFeedStart()) return { atTop: true };
   const offset = section.getBoundingClientRect().top;
   const top = feedViewportTop();
   const original = section.querySelectorAll(':scope > [data-id], :scope > .stack-replies > [data-id]');
@@ -9390,7 +9438,7 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
   const prepared = prepareSingleDossier(root, current);
   if (!(prepared === true || await prepared) || !current()) return false;
   const place = restore && root !== view.root ?
-    (Number.isFinite(savedPlace?.offset) ? savedPlace : view.positions.get(root)) : null;
+    (savedPlace?.atTop || Number.isFinite(savedPlace?.offset) ? savedPlace : view.positions.get(root)) : null;
   if (place?.id && !views.messages.has(place.id)) {
     try { await loadDossierMembers(root, null, place.id, current, { keepPage: true }); }
     catch (error) {
@@ -9418,8 +9466,8 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
   const landingTop = feedViewportTop() + 16;
   const top = atCard ? place.cardTop : place && anchor === section ? place.offset :
     anchor === strip ? Math.min(landingTop, bounds.top + window.scrollY) : landingTop;
-  window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
-  if (roomy) roomy.scrollY = window.scrollY;
+  if (place?.atTop) window.scrollBy({ top: -window.scrollY, behavior: 'instant' });
+  else landDossierAnchor(list, anchor, top, Boolean(place));
   // Like an automatic queue choice, a topic return must not focus
   // a card and open its tools over the first line of the message.
   if (focus && !savedPlace?.single && !(fromPost && inline?.writingDossier)) {
@@ -10281,12 +10329,15 @@ function dossierPlace() {
   let saved = null;
   try {
     const place = JSON.parse(sessionStorage.getItem(key));
+    // A rail switch can retire an unscrolled center before pagehide can
+    // measure it. A root alone still means the natural top of the topic.
+    if (place?.single === true && !Number.isFinite(place.offset)) place.atTop = true;
     // A Feed scroll offset only applies to reload and history. A chosen
     // center also belongs to an ordinary visit through the outline.
     if (place?.single === true || navigation === 'reload' || navigation === 'back_forward') saved = place;
   } catch { /* this window has no saved place */ }
   history.scrollRestoration = 'manual';
-  let last = saved;
+  let last = saved, measuredY;
   const write = place => {
     last = place;
     try {
@@ -10294,7 +10345,7 @@ function dossierPlace() {
       else sessionStorage.removeItem(key);
     } catch { /* private storage can be unavailable */ }
   };
-  const rememberCenter = () => {
+  const rememberCenter = (hiding = false) => {
     const { root, inspectingKept, returning } = singleDossier;
     if (!root && (returning || !singleDossierStarted)) return;
     // Close or a swipe can leave the old center in the layout while
@@ -10303,20 +10354,26 @@ function dossierPlace() {
     // In-place moves retire the app before pagehide. The outgoing root
     // still belongs to this run, but its layout is no longer authoritative.
     if (!root || inspectingKept || leaving) return write(null);
+    // At unload the header can already be shorter. Keep the line the reader
+    // saw on the last scroll if the same center is still at that position.
+    const same = last?.single && last.root === root;
+    if (hiding && same && measuredY === window.scrollY && measuredY > 0 && !atFeedStart()) return;
     const measured = !retired && singleDossierPlace();
-    if (!measured && last?.single && last.root === root) return;
+    if (!measured && same) return;
+    measuredY = window.scrollY;
     write({ single: true, root, ...measured });
   };
   const remember = () => {
     if (retired || topicUnavailable || topic?.id !== topicId) return;
     if (stackFeed?.singleDossierWorkflow?.defer('place', remember)) return;
     if (singleDossier?.enabled) return rememberCenter();
+    if (atFeedStart()) return write({ atTop: true });
     const section = [...$('messages').querySelectorAll(':scope > .reply-stack')].find(inView);
     if (section) write({ root: section.dataset.stack, offset: section.getBoundingClientRect().top });
   };
   window.addEventListener('scroll', remember, { passive: true });
   window.addEventListener('pagehide', () => {
-    if (singleDossier?.enabled && !topicUnavailable && topic?.id === topicId) rememberCenter();
+    if (singleDossier?.enabled && !topicUnavailable && topic?.id === topicId) rememberCenter(true);
     else remember();
     window.removeEventListener('scroll', remember);
   }, { once: true });
@@ -11371,6 +11428,7 @@ async function initialize() {
     members: topicId => whisperPeople().members(topicId), uploadOwner: () => registry });
   configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverImage, payloadFiles: drawCoverPayloadFiles,
     runs: runServices({ api, binding: () => ({ instance_id: bootstrap.instance_id, authority: registry?.runtime.current ?? bootstrap.authority }),
+      canSchedule: () => bootstrap.actor_kind === 'human',
       canRun: topicId => coverWritingAvailable(topicId) && topic?.reader_may_say === true && !topic.replaced_by,
       changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); },
       knownReply: id => views?.messages.get(id),
@@ -12915,6 +12973,7 @@ async function initialize() {
     const gesture = readingGesture, landing = landingSerial;
     const current = () => !retired && !topicUnavailable && gesture === readingGesture && landing === landingSerial;
     const beforeRead = openingBackground?.waiting;
+    if (place?.atTop && !place.single) return;
     if (hasSavedPlace && !place.single && await landAtDossierHeader(place.root, place.offset, null, { current, keepSaved: true, beforeRead })) return;
     if (hasSavedPlace && !current()) return;
     if (messageAnswer.oldest_unread)
@@ -13076,11 +13135,7 @@ async function initialize() {
       openMessage: (id, opener, current) => landOnMessage(id, { exact: true, highlight: true, current }),
       openPreview: (id, opener, still) => openSource({ kind: 'message', id }, opener, null, 'reply', null, { still }),
       focusFeed: () => { const feed = $('messages'); feed.tabIndex = -1; feed.focus({ preventScroll: true }); },
-      hold: paint => {
-        const bounds = $('topic-pins').getBoundingClientRect();
-        const holdHeader = bounds.height > 0 && bounds.top >= 0 && bounds.top < innerHeight;
-        return keepListAnchor(paint, null, { incoming: true, holdHeader });
-      },
+      hold: paint => holdFeedPanel($('topic-pins'), paint),
       center: (root, still) => singleDossier?.enabled ? openSingleDossier(root, { restore: false, focus: false, still, fromPins: true }) : false,
     });
     const pins = topicPins, view = singleDossier;

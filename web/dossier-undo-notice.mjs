@@ -51,6 +51,8 @@ export function dossierUndoNotice(doc, words, undo, label = 'Undo ⌘Z', dossier
   return notice;
 }
 
+export const wrapRailArchive = notice => notice.classList.add('rail-archive-notice');
+
 export function showDossierUndo(doc, words, undo, title, label = 'Undo ⌘Z', { duration = DOSSIER_UNDO_MS,
   expired, removed, preserveFocus = false, onNotice, whenShown, afterNavigation, dismissOnUndo = true,
   tone = undo && label !== 'Open' ? 'done' : 'note' } = {}) {

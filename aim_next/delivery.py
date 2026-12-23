@@ -443,6 +443,12 @@ class Delivery:
     def _ack_reply_wait(self, db, actor, row):
         if not row["active"] or any(row[key] is not None for key in ("answer_id", "retraction_id", "request_id")):
             return []
+        if self._actor_kind(db, actor) == "human":
+            # A deliberate delivery.ack is a read. Automated settlement in
+            # _acknowledge (cancellation, editing, etc.) is not a sighting.
+            from . import action_notices
+            msg = db.execute("SELECT topic_id,seq FROM messages WHERE id=?", (row["message_id"],)).fetchone()
+            return action_notices.read_through(self, db, actor, msg["topic_id"], msg["seq"], msg["seq"])
         revision = row["revision"] if row["revision"] > 1 else None
         return self._settle_reply_ack(db, actor, row["message_id"], delivery_revision=revision)
 

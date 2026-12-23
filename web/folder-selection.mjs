@@ -1,5 +1,5 @@
 import { attemptOf } from './api.mjs';
-import { shortNoticeTitle, showDossierUndo } from './dossier-undo-notice.mjs';
+import { shortNoticeTitle, showDossierUndo, wrapRailArchive } from './dossier-undo-notice.mjs';
 import { hasPlacement } from './topic-navigation.mjs';
 import { validFolderTree } from './outline-folders.mjs';
 import { book, levelScope, orderOf } from './outline-order.mjs';
@@ -719,9 +719,9 @@ export class FolderSelection {
         topics_moved && topicWords(topics_moved),
         children_moved && `${children_moved} ${children_moved === 1 ? 'folder' : 'folders'}`
       ].filter(Boolean).join(' and ');
-      const deleted = `Deleted folder “${shortNoticeTitle(folder_name)}”`;
-      const words = lifted ? `${deleted}: ${lifted} moved up` : deleted;
-      this.offerUndo(words, () => this.undo({ outcome, operationId: result.undo.operation_id, edit: true }));
+      const ungrouped = `Ungrouped “${shortNoticeTitle(folder_name)}”`;
+      const words = lifted ? `${ungrouped} · ${lifted} moved up` : ungrouped;
+      this.offerUndo(words, () => this.undo({ outcome, operationId: result.undo.operation_id, edit: true }), { onNotice: wrapRailArchive });
       await this.outline.reloadTopicPlacements(outcome);
       if (sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
         (outcome.folders.rows.get(result.parent_id)?.button ?? outcome.name).focus({ preventScroll: true });
@@ -804,8 +804,8 @@ export class FolderSelection {
     }
   }
 
-  offerUndo(words, undo, { preserveFocus } = {}) {
-    this.undoNotice = { words, undo, preserveFocus, expires: Date.now() + UNDO_MS };
+  offerUndo(words, undo, { preserveFocus, onNotice } = {}) {
+    this.undoNotice = { words, undo, preserveFocus, onNotice, expires: Date.now() + UNDO_MS };
     this.keep();
     this.presentUndo();
   }
@@ -831,7 +831,7 @@ export class FolderSelection {
         this.keep();
       }
     },
-      undefined, 'Undo', { duration, preserveFocus: notice.preserveFocus });
+      undefined, 'Undo', { duration, preserveFocus: notice.preserveFocus, onNotice: notice.onNotice });
   }
 
   async refresh(outcome, receipt) {
