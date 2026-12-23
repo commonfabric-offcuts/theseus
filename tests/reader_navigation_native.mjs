@@ -60,7 +60,7 @@ export async function navigationChecks({ check, page, until, root, evidencePath,
     assert.equal(p.calls.some(c=>['topic','topic_messages','editor_state'].includes(c.payload?.name)),false,'root reads no fabricated topic/editor');
     // Two outcomes with the same title stay two links to two places, each its own Conversation (item 384); the grey line
     // under each name says where it stands (item 86), and its id is at the top of its own page.
-    const labels=await p.evaluate('[...document.querySelectorAll("#workspaces a")].slice(0,2).map(a=>({text:a.textContent,href:a.dataset.href}))');
+    const labels=await p.evaluate('[...document.querySelectorAll("#workspaces a")].slice(0,2).map(a=>({text:a.textContent,href:a.getAttribute("href")}))');
     assert.deepEqual(labels,[{text:'Same outcomeNo topics yet',href:'?conversation=outcome-00'},{text:'Same outcomeNo topics yet',href:'?conversation=outcome-01'}]);
     await shot(p,'outcomes-root');
     // With no Refresh button, a page reads its lists again after each commit
@@ -230,7 +230,7 @@ export async function navigationChecks({ check, page, until, root, evidencePath,
   await check('navigation native keyboard same-tab draft preservation failure and selected-image boundaries', async () => {
     await control({ method: 'navigation_topics', topics });
     const p = await page('topic-navigation', null, true);
-    await until(() => p.evaluate('document.querySelectorAll("#topics a[data-href][role=link]").length===3'), 'Topics must contain discoverable rail links');
+    await until(() => p.evaluate('document.querySelectorAll("#topics a[href]").length===3'), 'Topics must contain discoverable real links');
     assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(link('t1'))}).getAttribute('aria-current')`), 'page');
     const original = await run(p); await click(p, 't1');
     assert.equal(await run(p), original, 'current topic is a no-op');
