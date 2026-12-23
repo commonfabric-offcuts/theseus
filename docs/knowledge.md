@@ -1814,7 +1814,31 @@ enter it in the transaction that records them. Rolling back to schema
 Core counts it with `wiki_totals` inside the send transaction and refuses
 `WIKI_EMPTY` if there are no pages. For a successful send, the metadata key
 `wiki_done.v1:<message_id>` stores `wiki_id`, `name`, `pages`, `facts`, `tasks`,
-`proposed` and the message time in `at_ms`. The receipt survives edits unchanged.
+`proposed` and the message time in `at_ms`. Ordinary edits leave the receipt unchanged.
+
+When the current keeper records the first `wiki.ran` for a scheduled Tell,
+Core posts a completion Ask to the outcome owner in the Wiki’s topic. The
+Ask shows the run window in the schedule’s time zone and a counted receipt
+with `scheduled: true` and the keeper ID at run time. If escaping the Wiki
+name would exceed the Brief limit, only the summary shortens the name.
+The receipt keeps it in full. For Research Wikis, the receipt also freezes the
+number of opening questions answered and the total at that run. Manual
+Tells and repeat completions create no Ask. When no readable page exists,
+the scheduler still records the run time but sends no ready notice.
+
+The schedule remembers the Ask ID. The next scheduled completion revises
+that keeper’s still-open Ask, including the counts, time and choices, in
+one transaction. When a new keeper completes the next scheduled run, Core
+withdraws the previous open Ask with the note “Replaced by the newer run”
+and publishes the new keeper’s Ask together. Each Ask keeps its author.
+An answered, withdrawn or closed Ask stays in history
+and the new run gets its own Ask.
+
+**Looks right** is the default and settles the Ask. **Needs changes** opens
+a quoted reply to the current keeper, even on the previous keeper’s Ask.
+If there’s no keeper or default researcher, the owner chooses a recipient.
+When proposals are pending, **Review proposals**
+comes first and opens All in that Wiki’s Proposed view, even after a handoff.
 
 Feed and Reader look up a page of receipts by key. The optional `wiki_done`
 on each visible message adds the current `workspace_id` and `topic_id` for
