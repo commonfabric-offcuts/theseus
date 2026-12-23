@@ -23,6 +23,20 @@ test('1640 chip and next line use the saved local zone, slot and confirmation re
   for (const extra of [{paused:true}, {next_ms:null}, {skip_next_ms:when}]) assert.equal(scheduleSkip({ ...plan, ...extra }), null);
 });
 
+test('1640 a pending Once keeps the original slot even when the saved plan has cleared', t => {
+  const { draw } = setup(t);
+  const pending = { ask_id:'ask', waiting_on:'lee' };
+  const row = draw(pending);
+  const chip = row.querySelector('.cover-action-schedule');
+  assert.match(chip.text, /Once.*waiting on you/);
+  const confirmation_slot_ms = new Date(2026, 11, 30, 4, 27).getTime();
+  draw({ ...pending, confirmation_slot_ms });
+  assert.match(chip.text, /Once · 4:27 AM.*waiting on you/);
+  assert.deepEqual(scheduleWords({ ...pending, confirmation_slot_ms }, 'pat'), []);
+  draw({ ...pending, confirmation_slot_ms:confirmation_slot_ms + 60000 });
+  assert.match(chip.text, /Once · 4:28 AM.*waiting on you/);
+});
+
 test('1640 calendar and interval labels do not display the background activity poll', () => {
   for (const [kind, expected] of [['morning','Every morning 7:00 AM'], ['nightly','Nightly 7:00 AM'],
     ['weekly','Mon 7:00 AM'], ['custom','Mon, Wed, Fri 7:00 AM'], ['every_hours','Every 4 h'],

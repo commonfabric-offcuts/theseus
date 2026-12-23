@@ -61,9 +61,15 @@ function label(plan) {
   return name + ' ' + ready + time(plan.time);
 }
 
-export function scheduleWords({ schedule: plan, waiting_on, ask_id }, viewer) {
+export function scheduleWords({ schedule: plan, waiting_on, ask_id, confirmation_slot_ms }, viewer) {
   const waiting = ask_id && viewer && waiting_on === viewer;
-  if (!plan) return waiting ? ['Once', 'waiting on you'] : [];
+  if (!plan) {
+    if (!waiting) return [];
+    // Core consumes a one-time plan before the person answers. The Ask can
+    // arrive early or late, so use only the confirmed slot, in the reader's zone.
+    const slot = Number.isFinite(confirmation_slot_ms) ? ' · ' + time(localParts(confirmation_slot_ms).at) : '';
+    return ['Once' + slot, 'waiting on you'];
+  }
   const words = label(plan);
   if (waiting) return [words, 'waiting on you'];
   if (plan.paused) return ['Paused', words];
@@ -185,10 +191,8 @@ function showPicker(doc, anchor, action, current, submit) {
     const skipButton = button(skip ?? 'Skip', () => send({ skip_next_ms: plan.slot_ms ?? plan.next_ms }));
     skipButton.disabled = !skip;
     controls.append(button(plan.paused ? 'Resume' : 'Pause', () => send({ paused: !plan.paused })), skipButton);
-    const remove = button('Remove schedule', () => send(null));
-    remove.className = 'cover-schedule-remove';
     const line = node('div');
-    line.append(remove);
+    line.append(button('Remove schedule', () => send(null)));
     controls.append(line);
     form.append(controls);
   }
@@ -281,7 +285,7 @@ export function scheduleControl(doc) {
     const writable = () => canWrite() && services?.schedule && !ctx.privateRoot &&
       services.canSchedule() && ctx.current?.() !== false;
     const next = writable() && JSON.stringify([ctx.viewer, ctx.rootId, ctx.topicId, revision, action.id,
-      action.text, action.risky, action.schedule, action.waiting_on, action.ask_id]);
+      action.text, action.risky, action.schedule, action.waiting_on, action.ask_id, action.confirmation_slot_ms]);
     if (key !== next) {
       close?.();
       key = next;

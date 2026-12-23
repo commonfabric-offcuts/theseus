@@ -170,6 +170,9 @@ async function exercise(context, key, topic, phone, origin, { root, view, cover_
     }
     await edit('forecast');
     assert.match(await dialog.innerText(), /Next: starts 7:00 AM/);
+    const background = name => button(name).evaluate(el => getComputedStyle(el).backgroundColor);
+    assert.equal(await background('Remove schedule'), await background('Pause'));
+    assert.notEqual(await background('Save'), await background('Pause'));
     await shot('picker', dialog);
     await page.screenshot({ path: join(out, key + '-page.png') });
     await page.keyboard.press('Escape');
@@ -207,8 +210,9 @@ async function exercise(context, key, topic, phone, origin, { root, view, cover_
     for (const day of ['Tuesday', 'Thursday']) await press(button(day));
     await dialog.getByLabel('Timing').selectOption('ready');
     await dialog.getByLabel('Time', { exact: true }).fill('07:15');
-    await tell.uncheck();
+    assert.ok(await tell.isChecked() && !await ask.isChecked());
     await shot('custom', dialog);
+    await tell.uncheck();
     const value = dialog.getByLabel('Time', { exact: true });
     await value.fill('07:13');
     const prior = commands.length;

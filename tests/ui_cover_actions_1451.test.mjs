@@ -51,9 +51,9 @@ function setup(t, options = {}) {
   return { requests, draw, doc, services, advance, ticks };
 }
 
-test('Ready uses the last three of ten in order, makes the marks a history toggle and does not preload older replies', t => {
+test('Ready uses the last three of ten in order, links the newest and never reads old replies', t => {
   let reads = 0;
-  const { draw } = setup(t, { readReply: () => { ++reads; } });
+  const { draw } = setup(t, { readReply: async () => { ++reads; } });
   const runs = Array.from({ length: 10 }, (_, i) => completion(i === 8 ? 'failed' : 'done', now - 2 * hour - 9 + i, i));
   const row = draw({ runs });
   assert.match(row.text, /Pilot · ✓✗✓ · last run 2 h ago/);
@@ -61,6 +61,12 @@ test('Ready uses the last three of ten in order, makes the marks a history toggl
   assert.equal(row.querySelector('.cover-history'), null);
   assert.equal(reads, 0);
   assert.equal(row.querySelector('[title]'), null);
+  // Ready makes no historical reads. Expanding it links the latest owner reply.
+  press(row.querySelector('.cover-history-toggle'));
+  const lines = row.querySelectorAll('.cover-history-line');
+  assert.equal(lines.length, 10);
+  assert.match(lines[0].querySelector('a').href, /message=m-reply-9/);
+  assert.equal(reads, 9); // The failure loads only on Show why.
 });
 
 test('read-only covers and nonwriters see status without a Run control, including after a permission change', t => {

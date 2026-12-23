@@ -1944,7 +1944,6 @@ dialog.cover-schedule-picker{
   font:600 .875rem/1.3 system-ui,sans-serif;color:var(--ink);background:var(--paper);cursor:pointer
 }
 .cover-schedule-picker .cover-schedule-save{background:var(--soft)}
-.cover-schedule-picker .cover-schedule-remove{background:color-mix(in srgb,var(--warn) 14%,var(--panel))}
 .cover-schedule-picker button:hover:enabled{border-color:var(--muted)}
 .cover-schedule-picker button:disabled{color:var(--muted);cursor:default}
 .cover-schedule-picker :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
