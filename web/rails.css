@@ -3,6 +3,8 @@
    Left: the outline of every outcome, in the side rail. Right: the outcome's things, beside the
    page when there is room, a panel from the right at middle widths, a sheet from the bottom on a phone. */
 
+#rail a[data-href]{cursor:pointer}
+
 /* The outline takes the place of the outcome's own sections: the outcomes list, "← Outcomes",
    the Conversation row, the Pipeline row, the topics, and Skills and tools (on the right rail here). The page still reads them (a message's
    Add to pipeline follows the Pipeline row); they are not shown. */
@@ -1098,7 +1100,7 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 .ol-tile[data-color]>span{background:color-mix(in srgb,var(--outcome-color) 18%,var(--paper));color:color-mix(in srgb,var(--outcome-color) 80%,var(--ink))}
 :root[data-look=paper] .ol-tile[data-color]>span{color:color-mix(in srgb,var(--outcome-color) 55%,var(--ink))}
 .ol-tile:is(:hover,:focus-visible)>span{box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 40%,transparent)}
-.ol-tile[aria-pressed=true]>span{box-shadow:0 0 0 2px var(--ink)}
+.ol-tile:is([aria-pressed=true],[aria-current=page])>span{box-shadow:0 0 0 2px var(--ink)}
 #outline .ol-tile[data-dimmed=true]>span{
   background:color-mix(in srgb,var(--ink) 5%,var(--paper));
   color:color-mix(in srgb,var(--ink) 42%,var(--paper));font-weight:500

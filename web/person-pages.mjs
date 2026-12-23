@@ -1,9 +1,10 @@
+import { railLink } from './rail-links.mjs';
 import { readFailure } from './freshness.mjs';
 import { goAheadFor } from './wheelhouse.mjs';
 import { afterPaint } from './after-paint.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { glyph } from './glyphs.mjs';
-import { arrange, topicWikiTarget } from './topic-navigation.mjs';
+import { arrange, routeHref, topicWikiTarget } from './topic-navigation.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 
@@ -202,6 +203,7 @@ export class PeopleRail {
       this.buttons.set(key, el);
     }
     el.person = person;
+    railLink(el, routeHref(personTarget(person)));
     const { pip, count } = personBadge(person);
     el.firstChild.textContent = personInitials(person);
     el.firstChild.className = 'person-face' + (AGENT_PALETTE.includes(person.color) ? ' agent-' + person.color : '');
@@ -211,7 +213,8 @@ export class PeopleRail {
     el.dataset.tip = person.name;
     el.dataset.dimmed = String(this.outline.filter === 'waiting' && !count);
     el.setAttribute('aria-label', [person.name, ...(pip ? [person.new + ' new'] : []), ...(count ? [count + ' waiting on you'] : [])].join(', '));
-    el.setAttribute('aria-pressed', String(this.outline.handles?.personPage?.id === person.id));
+    if (this.outline.handles?.personPage?.id === person.id) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
     el.toggleAttribute('data-person-new', pip);
     return el;
   }
@@ -450,7 +453,7 @@ export class PersonPage {
     if (!column || !person) return;
     const topics = this.reads.pages.get('person_shared')?.topics ?? [];
     const dm = this.counts();
-    const signature = JSON.stringify([person.name, person.asks_waiting, dm, topics]);
+    const signature = JSON.stringify([person.name, person.dm_topic_id, person.asks_waiting, dm, topics]);
     if (this.columnKey === signature && column.firstChild) return;
     this.columnKey = signature;
     const light = node(doc, 'span', 'outcome-light');
@@ -458,8 +461,9 @@ export class PersonPage {
     const pencil = button(doc,'person-pencil', el => this.message(el),glyph('pencil',doc,15));
     pencil.setAttribute('aria-label','Message ' + person.name);
     const heading = node(doc,'div','person-column-head',light,node(doc,'strong','',person.name),pencil);
-    const row = (data, label, press) => {
+    const row = (data, label, target, press) => {
       const item = button(doc,'nav-item person-topic',press,node(doc,'span','',label));
+      railLink(item, routeHref(target));
       if (data.workspace_title) item.append(node(doc,'small','',data.workspace_title));
       if (data.unread) item.append(node(doc,'span','person-new-count',String(data.unread)));
       const waiting = data.wait_counts?.questions ?? data.needs_you;
@@ -469,10 +473,10 @@ export class PersonPage {
       }
       return item;
     };
-    const messages = row(dm, 'Messages', () => this.show('messages', true));
+    const messages = row(dm, 'Messages', personTarget(person), () => this.show('messages', true));
     messages.setAttribute('aria-current', 'page');
     column.replaceChildren(heading, messages, node(doc, 'h3', 'wh-label', 'Shared with ' + this.name),
-      ...topics.map(t => row(t, t.title, () => this.open({ kind:'topic', id:t.id },t.title))));
+      ...topics.map(t => row(t, t.title, { kind:'topic', id:t.id }, () => this.open({ kind:'topic', id:t.id },t.title))));
   }
   more(part, label) {
     const page = this.reads.pages.get(part);
