@@ -448,7 +448,9 @@ class WikiRecords:
         receipt = {'keeper_id': keeper_id, 'told_ms': told, 'message_id': message_id}
         if scheduled:
             receipt['scheduled'] = True
-            receipt['deadline_ms'] = ready_by_ms if ready_by_ms is not None else told + 2 * HOUR_MS
+            # A delayed runner can first wake the keeper after the target.
+            # Give that new run the same window as a Starts at wake.
+            receipt['deadline_ms'] = ready_by_ms if ready_by_ms is not None and ready_by_ms > told else told + 2 * HOUR_MS
         if not setup:
             db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                        (KEEPER_TELL_KEY + wiki_id, _json(receipt)))

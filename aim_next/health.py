@@ -1032,16 +1032,25 @@ class Health:
             db.execute("RELEASE health_watch_notice")
         return True
 
-    @staticmethod
-    def _health_author(db):
+    def _health_author(self, db, *, create=True):
         """Theseus's own member, registered with its first notice: disabled, so it is never on a
         team, in a list of people, or woken. A member someone registered under that name is
         not Theseus, and notices are never posted as them."""
         row = db.execute("SELECT kind,name,enabled FROM actors WHERE id=?", (HEALTH_ACTOR,)).fetchone()
         if row is None:
+            if not create:
+                return False
             db.execute("INSERT INTO actors(id,kind,name,enabled) VALUES (?,'agent','Theseus',0)", (HEALTH_ACTOR,))
+            self._actor_directory_change(db)
             return True
         return tuple(row) == ("agent", "Theseus", 0)
+
+    def _notice_author(self, db):
+        # A byline only. Never add the disabled account to a recipient list
+        # or assume a member with the same id speaks for the system.
+        if self._health_author(db, create=False):
+            return {"notice_author": {"id": HEALTH_ACTOR, "name": "Theseus"}}
+        return {}
 
     def _command_health_attention(self, db, actor, envelope):
         from .delivery import _now_ms

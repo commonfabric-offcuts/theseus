@@ -10,7 +10,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['app.mjs', 'reader.mjs', 'ask-choice-controls.mjs', 'question-withdrawal.mjs']);
+const build = pencilBuild(['app.mjs', 'people.mjs', 'reader.mjs', 'ask-choice-controls.mjs', 'question-withdrawal.mjs']);
 await mkdir(out, { recursive: true });
 const report = { engine, before, cases: [], errors: [] };
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -68,6 +68,8 @@ async function exercise(width, look, entry, option) {
       assert.ok(box && box.x >= 0 && box.x + box.width <= width);
     }
     assert.match(await host.innerText(), /Harbor routes didn['’]t finish\./);
+    assert.match(await host.innerText(), /Theseus/);
+    assert.doesNotMatch(await host.innerText(), /Someone/);
     await button.scrollIntoViewIfNeeded();
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: join(out, label + '-ask.png') });

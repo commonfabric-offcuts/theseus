@@ -222,7 +222,7 @@ def configure(store, db, wiki, now, *, topic, previous=None, resume=False, prese
                 if cadence == "weekly":
                     state["resume_from_ms"] = due
     retired = []
-    if previous is not None and (wiki["state"] != "current" or cadence not in SCHEDULED
+    if previous is not None and (wiki["state"] != "current" or _scheduled_cadence(wiki) is None
                                  or store._wiki_keeper_id(db, previous) != store._wiki_keeper_id(db, wiki)):
         state.pop("run_deadline_ms", None)
         retired = wiki_missed.retire(store, db, topic, wiki_id, store._wiki_tell_record(db, wiki_id))
@@ -323,17 +323,21 @@ def tick(store, db, now):
             state.pop("run_deadline_ms", None)
             _save(db, wiki_id, prior, state)
             continue
-        if state["next_due_ms"] <= now:
+        # A deadline can be queued independently of a future slot. Restore a
+        # missing slot without sending a second Tell for the outstanding run.
+        slot = prior.get("next_due_ms")
+        if slot is None or slot <= now:
             target = prior.get("ready_by_ms")
             if "schedule" in state:
-                if target is not None:
+                if slot is not None and target is not None:
                     state["last_target_ms"] = target
                 _plan_schedule(state, now)
             else:
                 state.update(_slot(now, cadence, weekday=prior.get("weekday")))
-            deadline = _tell(store, db, wiki, prior["next_due_ms"], target)
-            if deadline is not None:
-                state["run_deadline_ms"] = deadline
+            if slot is not None:
+                deadline = _tell(store, db, wiki, slot, target)
+                if deadline is not None:
+                    state["run_deadline_ms"] = deadline
         # A delayed tick may cross both dates. A new Tell supersedes the
         # older run, but an unread Tell still owns its original deadline.
         if "run_deadline_ms" in state and state["run_deadline_ms"] <= now:

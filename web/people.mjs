@@ -25,14 +25,15 @@ export function markSeatEnded(node, ended, description = '') {
 // directory went on past what was read.
 export async function readDirectory(api, instanceId, { pages = 10, readClass = 'background' } = {}) {
   const items = [];
-  let cursor = null;
+  let cursor = null, noticeAuthor;
   for (let n = 0; n < pages; n++) {
     const answer = checkedView(await api.view('actors', { limit: PAGE, ...(cursor === null ? {} : { cursor }) }, { readClass }), instanceId);
+    if (n === 0) noticeAuthor = answer.notice_author;
     for (const item of answer.items) items.push(item);
     cursor = answer.next_cursor;
     if (cursor === null) break;
   }
-  return { items, more: cursor !== null };
+  return { items, more: cursor !== null, ...(noticeAuthor ? { noticeAuthor } : {}) };
 }
 
 // Every member of an outcome; the team limit keeps this to a few pages.

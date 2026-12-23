@@ -84,6 +84,61 @@ class MissedCase(completion.ScheduledWikiCase):
         self.assertEqual(self.pending(), before)
         self.assertEqual(self.records(self.wiki)["keeper_tell"], record["keeper_tell"])
 
+    def test_late_ready_wake_gets_time_to_finish_and_unread_tell_keeps_its_deadline(self):
+        with self.clock("2026-12-13T21:00:00Z"):
+            self.update(self.wiki, schedule={"at": "15:00", "timezone": "UTC", "aim": "ready"})
+        self.renew("2026-12-14T15:05:00Z")
+        self.assertEqual(self.asks(), [])
+        tell = self.records(self.wiki)["keeper_tell"]
+        self.assertEqual(tell["deadline_ms"], utc_ms("2026-12-14T17:05:00Z"))
+        self.renew("2026-12-14T17:04:59Z")
+        self.assertEqual(self.asks(), [])
+        # Even a tick beyond the next slot cannot grant time to an older unread Tell.
+        self.renew("2026-12-15T15:05:00Z")
+        self.assertEqual(self.records(self.wiki)["keeper_tell"], tell)
+        self.one_ask()
+
+    def test_research_agent_clear_schedule_edit_and_restore_preserve_next_slot(self):
+        def researcher(agent):
+            self.committed(self.command("knowledge.research_agent", {"agent_id": agent}, {"workspace_id": "w1"}))
+
+        with self.clock("2026-12-13T21:00:00Z"):
+            researcher("agent-a")
+            self.update(self.wiki, keeper_id=None, cadence="daily")
+            self.read_tell(self.records(self.wiki)["keeper_tell"]["message_id"])
+        self.assertTrue(self.wake(14)["scheduled"])
+        with self.clock("2026-12-14T14:00:00Z"):
+            researcher(None)
+            self.update(self.wiki, schedule={"at": "18:00", "timezone": "UTC", "aim": "start"})
+            researcher("agent-a")
+        self.renew("2026-12-14T15:42:00Z")
+        self.one_ask()
+        self.assertEqual(self.schedule(self.wiki)["next_due_ms"], utc_ms("2026-12-14T18:00:00Z"))
+
+    def test_deadline_without_a_future_slot_repairs_the_plan_without_an_extra_tell(self):
+        tell = self.wake(14)
+        self.sql("UPDATE metadata SET value=json_remove(value,'$.next_due_ms') WHERE key=?",
+                 ("wiki-keeper-schedule:" + self.wiki["wiki_id"],))
+        self.renew("2026-12-14T15:42:00Z")
+        self.one_ask()
+        self.assertEqual(self.records(self.wiki)["keeper_tell"], dict(tell, read=True))
+        self.assertEqual(self.schedule(self.wiki)["next_due_ms"], utc_ms("2026-12-15T11:00:00Z"))
+
+    def test_verified_byline_is_never_a_recipient(self):
+        self.missed()
+        for view in ("capabilities", "actors"):
+            result = self.store.view("owner", view, {})
+            self.assertEqual(result["notice_author"], {"id": "theseus", "name": "Theseus"})
+            self.assertNotIn("theseus", [item["id"] for item in result.get("items", [])])
+        self.assertNotIn("notice_author", self.store.view("owner", "actors", {"kind": "agent"}))
+
+    def test_member_using_the_system_id_is_not_a_notice_author(self):
+        self.sql("INSERT INTO actors(id,kind,name,enabled) VALUES ('theseus','human','Other member',1)")
+        self.renew("2026-12-14T15:42:00Z")
+        self.assertFalse(self.asks())
+        for view in ("capabilities", "actors"):
+            self.assertNotIn("notice_author", self.store.view("owner", view, {}))
+
     def test_early_finish_cancels_deadline_and_late_finish_withdraws_only_the_miss(self):
         self.wake(14)
         self.committed(self.ran(14))

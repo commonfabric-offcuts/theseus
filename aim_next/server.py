@@ -1058,6 +1058,8 @@ class Handler(BaseHTTPRequestHandler):
                       "limits": capabilities["limits"], "authority": authority, "build": self.server.build.stamp}
             if isinstance(capabilities.get("outline_version"), str):
                 result["outline_version"] = capabilities["outline_version"]
+            if "notice_author" in capabilities:
+                result["notice_author"] = capabilities["notice_author"]
             if "prose" in capabilities:
                 result["prose"] = capabilities["prose"]
             if "steady_dossier_order" in capabilities:

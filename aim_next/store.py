@@ -776,7 +776,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                         "outline_version": outline_version[0] if outline_version else '0',
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
                         "actor_name": identity["name"],
-                        **({STEADY_ORDER: steady_order(db, actor), "prose": agent_prose.preference(db, actor)}
+                        **({STEADY_ORDER: steady_order(db, actor), "prose": agent_prose.preference(db, actor),
+                            **self._notice_author(db)}
                            if kind == "human" else {}),
                         **({"delegated_acts": True} if delegation.enabled()
                                                          or delegation.operator_writer(identity) else {}),
@@ -1175,7 +1176,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                     hosted = False
                 result["runtime"] = "hosted" if hosted else "mac"
             return result
-        return _bounded_page({"instance_id": self.instance_id}, rows, limit, item, "id")
+        extra = self._notice_author(db) if not (kind or directory_filter or args.get("cursor")) else {}
+        return _bounded_page({"instance_id": self.instance_id, **extra}, rows, limit, item, "id")
 
     def _view_workspace_members(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))

@@ -4636,9 +4636,10 @@ function topicOutsideAudience(id) {
 }
 // Only the label changes; all record lookup, color and routing keep the ID.
 const historicalActors = new Map();
-let paintedRetiredRevision = 0;
+let paintedRetiredRevision = 0, noticeAuthor;
 function displayActor(id) {
   if (!id) return id;
+  if (noticeAuthor?.id === id) return noticeAuthor.name;
   const historical = historicalActors.get(id);
   if (historical?.retired) return retiredName(historical);
   const name = directoryNames.get(id) || views?.participants?.find(person => actorId(person) === id && person.name)?.name
@@ -11171,6 +11172,7 @@ async function initialize() {
   try {
     const preparedBootstrap = await preparedOpening?.bootstrap;
     bootstrap = preparedBootstrap ?? await api.bootstrap();
+    noticeAuthor = bootstrap.notice_author;
     if (preparedBootstrap) api.adoptReadFormats(preparedBootstrap);
   }
   catch (error) {
@@ -13420,7 +13422,9 @@ let directoryRead = null, directoryPeople = [], directoryNames = new Map();
 async function refreshDirectory(fresh = false) {
   // A pre-existing lookup may have started before the change we are applying.
   while (fresh && directoryRead) await directoryRead.catch(() => {});
-  directoryRead ??= readDirectory(api, bootstrap.instance_id, { readClass: fresh ? 'foreground' : 'background' }).then(({ items }) => {
+  directoryRead ??= readDirectory(api, bootstrap.instance_id, { readClass: fresh ? 'foreground' : 'background' }).then(({ items, noticeAuthor: byline }) => {
+    // An open page can receive the first notice after its initial bootstrap.
+    noticeAuthor = byline;
     directoryPeople = items;
     outsideDirectory = new Map(items.filter(person => person.outside === true).map(person => [actorId(person), person]));
     directoryNames = new Map(items.map(person => [actorId(person), person.name]));
