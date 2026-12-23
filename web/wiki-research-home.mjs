@@ -1,3 +1,4 @@
+import { nextWikiRun } from './wiki-schedule.mjs';
 import { finishPaint } from './action-timing.mjs';
 import { NOT_TAKEN, notTaken } from './api.mjs';
 import { linkNode } from './links.mjs';
@@ -68,6 +69,7 @@ export class ResearchHome {
     this.hero.append(this.headline, this.picture.root, this.openingDetails);
     this.header = this.node('div', 'research-home-meta');
     this.keeperState = this.node('span', 'research-home-keeper-state');
+    this.nextRun = this.node('span', 'research-home-next-run');
     this.keeperAction = this.button('', () => this.changeKeeperStatus(this.keeperRequest), 'keeper-action');
     this.policyText = this.node('span', 'research-home-recording-policy');
     this.policyButton = this.button('', () => this.openKeeperPolicy(), 'keeper-policy');
@@ -78,7 +80,7 @@ export class ResearchHome {
     this.changed = this.node('span', 'research-home-recent');
     const statusWords = this.node('div', 'research-home-status-words');
     statusWords.append(keeper.root, this.keeperState, this.keeperAction, this.digest, this.changed,
-      this.policyText, this.policyButton, this.keeperFeedback);
+      this.policyText, this.policyButton, this.keeperFeedback, this.nextRun);
     this.header.append(statusWords);
     this.opening.append(this.hero, this.header);
     this.homePage = this.button('All facts and notes on this page ›', () => {
@@ -377,8 +379,10 @@ export class ResearchHome {
     } else if (lastRun) {
       const when = new Date(lastRun).toDateString() === new Date().toDateString() ? 'today' : date.format(lastRun);
       words = 'looked ' + when;
-      if (Number.isFinite(next)) words += ' · next ' + scheduleWeekday.format(next);
+      if (!header.schedule && Number.isFinite(next)) words += ' · next ' + scheduleWeekday.format(next);
     }
+    const nextRun = !overdue && header?.schedule ? nextWikiRun(header) : '';
+    if (this.nextRun.textContent !== nextRun) this.nextRun.textContent = nextRun;
     const pending = this.pendingActions.get(this.keeperPendingKey);
     const policy = header?.approve_first ? 'Asks before recording' : 'Records by itself';
     const interactive = Boolean(header && canManage);

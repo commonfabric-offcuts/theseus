@@ -443,7 +443,7 @@ test('a shipped preview replaces Accept with its release link and keeps the prev
   configureCoverActions({ accept: () => {} });
   try {
     const pending = coverSheet(doc, preview, context());
-    assert.equal(of(pending, 'cover-accept')[0].text, 'Accept');
+    assert.equal(of(pending, 'cover-accept')[0].text, '👍 Accept');
     const shipment = { how: 'release', release: 9, workspace_id: 'w1', item: 41 };
     for (const [done, href] of [
       [shipment, '?pipeline=w1&item=41'],
@@ -561,7 +561,7 @@ test('864 cover written query link stays active alongside 963 formatted words', 
   assert.equal([...words.descendants()].find(node => node.tag === 'strong').text, 'literal');
 });
 
-test('authored timestamps remain out of section headings across revisions and day changes', () => {
+test('authored fold times keep their dates and update in the same reading row', () => {
   const doc = miniDocument();
   const now = new Date(2026, 11, 8, 10, 30).getTime();
   const yesterday = new Date(2026, 11, 7, 9, 20).getTime();
@@ -577,20 +577,20 @@ test('authored timestamps remain out of section headings across revisions and da
     const [what, when, who] = sheet.querySelectorAll('.cover-field');
     const heading = what.children[0].children[0];
     const time = row => row.querySelector('.cover-section-written');
-    assert.equal(time(what), null);
-    assert.equal(time(when), null);
+    assert.equal(time(what).textContent, '9:20 AM Mon Dec 7');
+    assert.equal(time(when).textContent, '10:30 AM');
     assert.equal(time(who), null);
-    assert.equal(heading.text, 'What');
+    assert.equal(time(what).dateTime, new Date(yesterday).toISOString());
     const next = { ...read, sections: [{ ...read.sections[0], at_ms: now }, ...read.sections.slice(1)] };
     assert.notEqual(coverKey(read, context()), coverKey(next, context()));
     assert.equal(coverSheet(doc, next, context(), sheet), sheet);
     assert.equal(what.children[0].children[0], heading);
-    assert.equal(time(what), null);
+    assert.equal(time(what).textContent, '10:30 AM');
 
     clock.now = () => new Date(2026, 11, 9, 0, 1).getTime();
     repaintTimes(sheet);
-    assert.equal(time(what), null);
-    assert.equal(time(when), null);
+    assert.equal(time(what).textContent, '10:30 AM Tue Dec 8');
+    assert.equal(time(when).textContent, '10:30 AM Tue Dec 8');
   } finally {
     clock.now = originalNow;
   }

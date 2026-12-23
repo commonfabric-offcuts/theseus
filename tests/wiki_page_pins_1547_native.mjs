@@ -131,7 +131,7 @@ async function check(width, look) {
       });
       await visit('topic=t1');
       await tile.locator('.topic-pin-thumbnail img[data-pin-picture-ready]').waitFor();
-      assert.equal(await tile.locator('.topic-pin-kind').innerText(), 'Place');
+      assert.equal(await tile.locator('.topic-pin-kind').innerText(), 'Wiki · Place');
       assert.equal(reads, 0);
       await capture('strip');
       // The API editor deletes and restores the only pinned page. Keep

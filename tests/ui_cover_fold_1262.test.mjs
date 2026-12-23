@@ -1,10 +1,11 @@
 // Exercise the shared disclosure owner. Native input and geometry are covered
-// in calm_cover_1454_native.mjs.
+// in cover_sections_1618_native.mjs and calm_cover_1454_native.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { miniDocument } from './fixtures/mini_dom.mjs';
-import { coverSheet, coverQuoteSource, coverPeekSpan } from '../web/dossier-cover.mjs';
+import { configureCoverActions, coverSheet, coverQuoteSource, coverPeekSpan } from '../web/dossier-cover.mjs';
+import * as coverSections from '../web/cover-sections.mjs';
 import { sourcePosition } from '../web/message-format.mjs';
 
 const context = { viewer: 'reader1262', topicId: 'topic1262', rootId: 'root1262', nameOf: x => x };
@@ -50,14 +51,16 @@ function toggle(sheet, expand) {
   assert.equal(button(sheet).getAttribute('aria-expanded'), String(expand));
   assert.equal(open(sheet), expand);
 }
+const fold = (section, open) => { section.open = open; section.listeners.toggle(); };
 const textNodes = node => [...node.descendants()].filter(n => n.nodeType === 3);
 
-test('1454 writer annotations disappear and all bodies open together', () => {
+test('1618 Deep dive leaves the writer’s folded section closed', () => {
   const f = fixture(), sheet = f.paint(), all = sections(sheet);
   assert.equal(open(sheet), false);
   toggle(sheet, true);
   assert.equal(all.length, 2);
-  assert.ok(all.every(s => s.tagName === 'DIV' && !s.children[1].hidden));
+  assert.ok(all.every(s => s.tagName === 'DETAILS' && summary(s).tagName === 'SUMMARY'));
+  assert.deepEqual(all.map(s => s.open), [false, true]);
   assert.equal(summary(all[0]).textContent, 'Done'); assert.equal(all[0].children[1].textContent, 'Finished work');
   assert.equal(sheet.textContent.includes('{folded}'), false);
 });
@@ -125,7 +128,52 @@ test('1454 repeated, nested and renamed headings all follow the same switch', ()
   const next = f.paint({ stands: 'Intro\n\n' + stands.replaceAll('Same', 'Renamed') + ' later' });
   assert.equal(open(next), true);
   assert.equal(sections(next).length, 3);
-  assert.ok(sections(next).every(s => !s.hidden && !s.children[1].hidden));
+  assert.deepEqual(sections(next).map(s => s.open), [false, true, false]);
+});
+test('1618 inner fold explicit open beats closed default through repaint, revision and document reload', () => {
+  const f = fixture(), first = f.paint(); fold(sections(first)[0], true);
+  assert.equal(sections(f.paint({ revision: 9 }))[0].open, true);
+  const again = fixture(f.storage); assert.equal(sections(again.paint())[0].open, true);
+  assert.ok([...f.storage.values()].some(v => JSON.parse(v).some(x => x?.open === true)));
+});
+test('1618 inner fold explicit closed beats open default; changing annotation keeps the same choice identity', () => {
+  const f = fixture(), plain = base.stands.replace(' {folded}', ''), first = f.paint({ stands: plain });
+  const id = sections(first)[0].dataset.coverFoldSection; fold(sections(first)[0], false);
+  const marked = sections(f.paint())[0]; assert.equal(marked.dataset.coverFoldSection, id); assert.equal(marked.open, false);
+  fold(marked, true); assert.equal(sections(f.paint({ stands: plain }))[0].open, true);
+  assert.equal(sections(f.paint())[0].open, true);
+});
+test('1618 inner fold legacy1006 saved closed strings survive the new preference reader', () => {
+  const f = fixture(), sheet = f.paint({ stands: '## Done\n\nOld words' }), section = sections(sheet)[0];
+  const store = new Map([[section.dataset.coverFoldScope, JSON.stringify([section.dataset.coverFoldSection])]]);
+  const legacy = fixture(store); assert.equal(sections(legacy.paint())[0].open, false);
+  fold(sections(legacy.paint())[0], true); assert.equal(sections(fixture(store).paint())[0].open, true);
+});
+for (const value of ['{bad json', '{"closed":"wrong"}', '[null,7,{"section":7,"open":true},{"section":"other","open":false}]']) test('1618 inner fold corrupt preference uses defaults: ' + value, () => {
+  const f = fixture(), first = sections(f.paint())[0], storage = new Map([[first.dataset.coverFoldScope, value]]);
+  const all = sections(fixture(storage).paint()); assert.equal(all[0].open, false); assert.equal(all[1].open, true);
+});
+test('1618 inner fold refused storage keeps explicit in-document open and closed choices', () => {
+  const f = fixture(new Map(), true), first = f.paint(); fold(sections(first)[0], true); fold(sections(first)[1], false);
+  const again = sections(f.paint()); assert.equal(again[0].open, true); assert.equal(again[1].open, false);
+});
+test('1618 inner fold storage events synchronize mounted surfaces and clear resets each default', () => {
+  const f = fixture(), a = f.paint(), b = f.paint(), one = sections(a)[0], key = one.dataset.coverFoldScope;
+  f.storage.set(key, JSON.stringify([{ section: one.dataset.coverFoldSection, open: true }])); f.events.get('storage')({ key });
+  assert.equal(sections(a)[0].open, true); assert.equal(sections(b)[0].open, true);
+  f.storage.clear(); f.events.get('storage')({ key: null }); assert.equal(sections(a)[0].open, false); assert.equal(sections(a)[1].open, true);
+  f.events.get('storage')({ key: 'unrelated' }); assert.equal(sections(b)[0].open, false);
+});
+for (const field of ['viewer', 'topicId', 'rootId']) test('1618 inner fold reader scope isolates ' + field, () => {
+  const f = fixture(), a = f.paint(); fold(sections(a)[0], true);
+  const ctx = { ...context, [field]: 'different' }, patch = field === 'rootId' ? { root_id: 'different' } : {};
+  assert.equal(sections(f.paint(patch, ctx))[0].open, false);
+});
+test('1618 inner fold nested/repeated headings retain independent choices and renamed headings use their default', () => {
+  const f = fixture(), stands = '## Same {folded}\n\nA\n\n### Child\n\nB\n\n## Same {folded}\n\nC';
+  const all = sections(f.paint({ stands })); assert.equal(all.length, 3); fold(all[2], true);
+  const next = sections(f.paint({ stands: 'Intro\n\n' + stands + ' later' })); assert.deepEqual(next.map(s => s.open), [false, true, true]);
+  assert.equal(sections(f.paint({ stands: stands.replaceAll('Same', 'Renamed') }))[2].open, false);
 });
 test('1262 mapped Unicode/CRLF heading links and following words keep original source positions', () => {
   const f = fixture(), stands = 'Intro\r\n\r\n## **Döne** [result](https://example.test/x) {folded}\r\n\r\nExact later 🐇 words';
@@ -141,7 +189,7 @@ test('1262 mapped Unicode/CRLF heading links and following words keep original s
 });
 for (const stands of ['Ordinary {folded}', '## Literal \\{folded}\n\nBody', '## `{folded}`\n\nBody', '## Literal {folded} extra\n\nBody']) test('1262 annotation is terminal cover heading syntax only: ' + stands, () => {
   const f = fixture(), sheet = f.paint({ stands }); assert.ok(sheet.textContent.includes('{folded}'));
-  assert.ok(sections(sheet).every(s => s.tagName === 'DIV' && !s.hidden));
+  assert.ok(sections(sheet).every(s => s.tagName === 'DETAILS' && s.open));
 });
 test('1262 complete HTML fences retain their separate painter', () => {
   const sheet = fixture().paint({ stands: '# Literal\n```html\n<button>Run</button>\n```' });
@@ -184,17 +232,20 @@ test('1262 reorder and duplicate occurrences retain distinct item nodes and all 
 });
 test('1262 removing a focused item retires it and focuses the retained visible summary', () => {
   const f = fixture(), sheet = f.paint({ items: [item(1), item(2)] }); toggle(sheet, true);
+  fold(group(sheet), true);
   const old = rows(sheet)[0]; old.querySelector('a').focus(); f.paint({ items: [item(2)] }, context, sheet);
   assert.equal(old.isConnected, false); assert.equal(rows(sheet).length, 1); assert.equal(f.doc.activeElement, summary(group(sheet)));
 });
 test('1262 removing then restoring the item list keeps the saved explicit open preference', () => {
   const f = fixture(), sheet = f.paint({ items: [item(1)] }); toggle(sheet, true);
+  fold(group(sheet), true);
   f.paint({ items: [] }, context, sheet); assert.equal(group(sheet), null);
   f.paint({ items: [item(2)] }, context, sheet); assert.equal(open(sheet), true);
+  assert.equal(group(sheet).open, true);
 });
 test('1262 generated group identity cannot collide with an authored Items heading', () => {
   const f = fixture(), sheet = f.paint({ stands: '## Items {folded}\n\nWritten words', items: [item(1)] });
-  assert.notEqual(sections(sheet)[0], group(sheet));
+  assert.notEqual(sections(sheet)[0].dataset.coverFoldSection, group(sheet).dataset.coverFoldSection);
   toggle(sheet, true); assert.equal(sections(sheet)[0].children[1].textContent, 'Written words');
 });
 test('1262 mounted feed/Reader disclosures share choices without changing an outer Reader fold', () => {
@@ -274,5 +325,96 @@ test('1454 NOW quotes its current source cell even after a prefix is inserted in
     assert.deepEqual(coverQuoteSource(words), { kind: 'cover', id: context.rootId, revision, part: 'section.how' });
     const { start, end } = coverPeekSpan(words);
     assert.equal(text.slice(start, end), '**Check** path');
+  }
+});
+
+test('1618 pre-1454 saved choices restore verbatim within a single closed Deep dive', () => {
+  const scope = 'theseus:cover-sections:1:["reader1262","topic1262","root1262"]';
+  const ids = [['cover-help'], ['linked-items'], ['structured', 'why'], ['structured', 'settled']];
+  const heading = JSON.stringify([JSON.stringify([2, '## Next']), 0]);
+  const stored = JSON.stringify([heading, ...ids.map(id => ({ section: JSON.stringify(id), open: true }))]);
+  const f = fixture(new Map([[scope, stored]]));
+  const sheet = f.paint({ items: [item(1)], sections: [{ key: 'why', text: 'Plan' }, { key: 'settled', text: 'Yes' }] });
+  assert.equal(open(sheet), false);
+  const body = sheet.querySelector('.cover-deep-body');
+  for (const id of ids) {
+    const section = body.querySelectorAll('.cover-section').find(n => n.dataset.coverFoldSection === JSON.stringify(id));
+    assert.equal(section.dataset.coverFoldScope, scope);
+    assert.equal(section.open, true);
+  }
+  assert.equal(sections(sheet)[1].dataset.coverFoldSection, heading);
+  assert.equal(sections(sheet)[1].open, false);
+  assert.deepEqual([...f.storage], [[scope, stored]]);
+});
+
+test('1618 a preview jump reveals only its own ancestors and consumes one native toggle', () => {
+  const f = fixture(), patch = { stands: '## More {folded}\n\n### Details {folded}\n\n[Preview](https://example.test/map)' };
+  const sheet = f.paint(patch), copy = f.paint(patch);
+  const [outer, inner] = sections(sheet);
+  const link = inner.querySelector('a');
+  coverSections.revealCoverDetails(button(sheet));
+  assert.equal(open(sheet), false);
+  coverSections.revealCoverDetails(link);
+  assert.equal(open(sheet), true);
+  for (const node of [outer, inner]) {
+    assert.equal(node.open, true);
+    node.listeners.toggle();
+  }
+  assert.equal(open(copy), false);
+  assert.deepEqual(sections(copy).map(n => n.open), [false, false]);
+  assert.equal(f.storage.size, 0);
+  fold(inner, false);
+  fold(inner, true);
+  assert.equal(sections(copy)[1].open, true);
+  assert.equal(sections(fixture(f.storage).paint(patch))[1].open, true);
+});
+
+test('1618 closing a mounted section restores focus to that copy’s summary', () => {
+  const f = fixture(), patch = { items: [item(1)] };
+  const a = f.paint(patch), b = f.paint(patch);
+  toggle(a, true);
+  fold(group(a), true);
+  assert.equal(group(b).open, true);
+  rows(b)[0].querySelector('a').focus();
+  fold(group(a), false);
+  assert.equal(group(b).open, false);
+  assert.equal(f.doc.activeElement, summary(group(b)));
+  assert.equal(open(b), true);
+});
+
+test('1618 Settled starts closed even with a strip, and a saved open still takes precedence', () => {
+  const f = fixture();
+  const patch = { sections: [{ key: 'settled', text: '| Slot | Task |\n| --- | --- |\n| Now | Check signs |' }] };
+  const section = f.paint(patch).querySelector('.cover-structured-section');
+  assert.equal(section.open, false);
+  fold(section, true);
+  assert.equal(fixture(f.storage).paint(patch).querySelector('.cover-structured-section').open, true);
+});
+
+test('1618 the row choice jump reveals every saved-closed ancestor without changing their defaults', () => {
+  configureCoverActions({ sendChoices() {} });
+  try {
+    const { doc, paint, storage } = fixture();
+    const stands = '## Plan {folded}\n\n### Map {folded}\n\n| Task | Do |\n|---|---|\n| Bridge | Edit / Keep |';
+    const data = { ...base, stands, waiting: [{ actor_id: context.viewer, ask_id: 'choose-map',
+      ask_seq: 20, revision: 1, text: 'Which tasks should we keep?', options: [], default: null }] };
+    const sheet = paint(data);
+    const folds = sections(sheet);
+    assert.deepEqual(folds.map(n => n.open), [true, true]);
+    for (const section of folds) {
+      assert.equal(section.children[0].querySelector('.cover-choice-count').text, '· 1 row to choose');
+      section.open = false;
+      section.listeners.toggle();
+    }
+    const before = [...storage];
+    sheet.querySelector('.cover-choice-destination').onclick({ stopPropagation() {} });
+    assert.deepEqual(folds.map(n => n.open), [true, true]);
+    assert.equal(doc.activeElement, sheet.querySelector('.cover-row-choice'));
+    folds.forEach(n => n.listeners.toggle());
+    coverSheet(doc, { ...data, waiting: [] }, context, sheet);
+    assert.deepEqual(folds.map(n => n.open), [false, false]);
+    assert.deepEqual([...storage], before);
+  } finally {
+    configureCoverActions(null);
   }
 });
