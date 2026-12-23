@@ -974,11 +974,14 @@ in `recent` when a newly created page falls beyond the preview. Here
 ## Wiki page frame
 
 `knowledge_wikis` lists the current wikis in a readable topic, with
-`can_create` for the New wiki action. Open a wiki
-with `knowledge_wiki_contents` using its `wiki_id`. The response pages its
-current Contents by position and page ID. Each member is checked against its
-own outcome in the same query. The proposed count includes open proposals
-linked to this wiki, including unplaced proposals. Keeps text is a description.
+`can_create` for the New wiki action. Each item includes `home_page_id`,
+the ID of its current Home page at position zero in the same outcome, or
+`null` if none qualifies. The outcome list (`outcome_knowledge_wikis`) omits
+this field. Open a wiki with `knowledge_wiki_contents` using its `wiki_id`.
+The response pages its current Contents by position and page ID. Each
+member is checked against its own outcome in the same query. The proposed
+count includes open proposals linked to this wiki, including unplaced
+proposals. Keeps text is a description.
 
 Wiki Home displays the assigned keeper’s name (`keeper_name`, paired with
 `keeper_id`). The Contents response includes the owning `topic_revision`
