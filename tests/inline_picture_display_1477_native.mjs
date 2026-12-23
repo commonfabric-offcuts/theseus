@@ -539,8 +539,16 @@ try {
     await page.screenshot({ path: join(output, width + '-knowledge-files.png') });
 
     report.phase = width + ' picture viewer';
-    if (width === 390) await fileThumb.tap();
-    else await fileThumb.click();
+    const openPicture = files.getByRole('button', {
+      name: 'Open ' + wholeSource.attachments[0].name + ' in window', exact: true,
+    });
+    if (width === 390) {
+      await fileThumb.tap();
+      await openPicture.tap();
+    } else {
+      await fileThumb.click();
+      await openPicture.click();
+    }
     const pictureWindow = page.locator(width === 390 ? '#image-page img[src]' : '.image-window img[src]').first();
     await pictureWindow.waitFor();
     const pictureSrc = await pictureWindow.evaluate(async image => {
