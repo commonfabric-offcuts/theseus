@@ -818,6 +818,8 @@ export class ThingsRail {
   // A run starts: on a topic or a Conversation the rail shows, and the page's
   // header gets the button that opens it where it is not beside the page.
   begin(feed, route = null) {
+    this.host.querySelector('.person-tells')?.remove();
+    this.host.removeAttribute('data-person');
     this.notebookPage = null;
     this.unmountKnowledgeResources();
     this.close(false);
@@ -845,6 +847,13 @@ export class ThingsRail {
     }
   }
   ready(handles) {
+    if (handles.personPage) {
+      this.host.dataset.person = '';
+      this.host.hidden = false;
+      this.host.toggleAttribute('data-topic-dock', true);
+      this.host.append(handles.personPage.tells);
+      return;
+    }
     if (handles.route?.kind !== 'topic') { this.begin(false, handles.route); return; }
     if (!handles.topic) return;
     // Core sends media carrier changes only to human readers.

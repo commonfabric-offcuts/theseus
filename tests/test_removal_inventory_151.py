@@ -20,7 +20,7 @@ REFERENCE_OR_PRIVATE_VIEWS = {'assessment', 'assessments', 'cover_review', 'doss
 METADATA_VIEWS = {'actors', 'changes', 'colors', 'health', 'health_light', 'marks', 'onboarding_prompt',
     'opening', 'openings', 'source_topics', 'stack_namer', 'stack_positions', 'submission', 'submissions', 'topic_membership'}
 METADATA_VIEWS = {'actors', 'changes', 'colors', 'current_rule', 'work_context', 'health', 'health_light', 'hosted_seat_templates', 'hosted_seat_refresh', 'marks', 'onboarding_prompt',
-    'outcome_live', 'pipeline_row', 'reactions', 'releases', 'tool', 'tools', 'topic_tools', 'topic_unread',
+    'outcome_live', 'people', 'pipeline_row', 'reactions', 'releases', 'tool', 'tools', 'topic_tools', 'topic_unread',
     'wakes', 'workspace_counts', 'workspace', 'workspace_members', 'workspace_topics', 'workspaces', 'topic', 'outcome_light'}
 
 
@@ -46,6 +46,25 @@ class BoundaryCase(fixtures.ReaderCase):
                 self.assertNotIn('error', answer, answer)
                 self.assertNotIn('Removal fixture exact words', json.dumps(answer))
                 self.assertEqual(self.sql('SELECT * FROM message_first_exposures WHERE message_id=?', (message,)), [])
+
+    def test_people_counts_pending_writing_without_exposing_it(self):
+        # Other routes may hand over the words. Exercise this one on its own
+        # and prove a real content read crosses the boundary afterwards.
+        def count():
+            answer = self.store.view('agent-a', 'people', {})
+            self.assertNotIn('error', answer, answer)
+            self.assertNotIn('Removal fixture exact words', json.dumps(answer))
+            return next(item['new'] for item in answer['items'] if item['id'] == 'owner')
+
+        before = count()
+        message = self.post()
+        seen = 'SELECT by FROM message_first_exposures WHERE message_id=?'
+        self.assertEqual(self.sql(seen, (message,)), [])
+        for _ in range(2):
+            self.assertEqual(count(), before + 1)
+            self.assertEqual(self.sql(seen, (message,)), [])
+        self.assertIn('Removal fixture exact words', json.dumps(self.source_view(message, actor='agent-a')))
+        self.assertEqual(self.sql(seen, (message,)), [('agent-a',)])
 
     def test_complete_registry_has_one_projection_dispatch_and_two_reviewed_special_cases(self):
         groups = [CONTENT_VIEWS, REFERENCE_OR_PRIVATE_VIEWS, METADATA_VIEWS, {'capabilities', 'operation'}]

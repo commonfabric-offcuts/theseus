@@ -43,9 +43,12 @@ test('only the approved cover rewrite strings may say refresh; other pages rerea
   // Item 1299 uses the same glyph once. Its button says Update now.
   const wheelhouseGlyph = 'wheelhouse.mjs: refresh';
   assert.deepEqual(said.filter(words => words === wheelhouseGlyph), [wheelhouseGlyph]);
+  // The selected dossier menu shares one icon between Update N covers and its pending state.
+  const coversGlyph = 'dossier-set-menu.mjs: refresh';
+  assert.deepEqual(said.filter(words => words === coversGlyph), [coversGlyph]);
   // Item 738 explicitly adds a cover rewrite act. No module-wide exemption:
   // every permitted instruction, import, selector and storage identifier is exact.
-  assert.deepEqual(said.filter(words => words !== failedView && words !== wheelhouseGlyph && words !== pinImport &&
+  assert.deepEqual(said.filter(words => words !== failedView && words !== coversGlyph && words !== wheelhouseGlyph && words !== pinImport &&
     !imageActions.includes(words) && !coverHelp.includes(words) && !healthReport.includes(words)), [
     "app.mjs: ./cover-refresh.mjs",
     "cover-refresh.mjs: aim-next-cover-refresh:${JSON.stringify([binding.instance_id, binding.actor, root])}",
