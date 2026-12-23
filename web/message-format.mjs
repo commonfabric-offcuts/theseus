@@ -1527,14 +1527,14 @@ export function literalTextAt(doc, text, offset) {
   return placed(doc.createTextNode(text), { words: new Mapped(text, [[0, offset]], offset) });
 }
 
-// Literal labels keep their marks and links. Notebook display titles opt in
-// only to code/fences, using the same readers and source map as message words.
-export function literalWords(host, text, revision, { fences = false } = {}) {
+// Literal labels keep their marks and links. Compact Ask titles can show
+// inline code. Notebook display titles can also show a complete fence.
+export function literalWords(host, text, revision, { fences = false, inlineCode = false } = {}) {
   const words = Mapped.of(String(text)), doc=host.ownerDocument ?? globalThis.document;
   const literal=(from,to)=>placed(doc.createTextNode(words.text.slice(from,to)),{words:words.slice(from,to)});
   const nodes=[];
-  if(fences) {
-    const blocks=parseBlocks(words.text);
+  if(fences || (inlineCode && words.text.includes('`'))) {
+    const blocks=fences ? parseBlocks(words.text) : [];
     if(blocks.length===1 && blocks[0].fenced && blocks[0].complete && fenceOpen(words.text)?.end >= 0) {
       nodes.push(blockNode(blocks[0],doc,false,undefined,false,false));
     } else {
@@ -1545,7 +1545,7 @@ export function literalWords(host, text, revision, { fences = false } = {}) {
       }
       if(at<words.text.length || !nodes.length)nodes.push(literal(at,words.text.length));
     }
-    host.classList.add('formatted');
+    if(fences) host.classList.add('formatted');
   } else nodes.push(literal(0,words.text.length));
   host.replaceChildren(...nodes);
   SOURCE.set(host, { start: 0, end: words.text.length });
