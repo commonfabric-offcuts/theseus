@@ -82,11 +82,24 @@ original spelling for editing.
 ## Written query links and topic names
 
 Use `aim-next link ID` to copy Markdown for a message, topic, Notebook page,
-Wiki, or Wiki page. Add `--url-only` to print just the address. The read-only
+Wiki, Wiki page, or fact. Add `--url-only` to print just the address. The read-only
 `internal_link` view takes `{kind, id, revision?}` and returns `{link, title}`.
-The kinds are `topic`, `message`, `page`, `wiki` and `wiki_page`. Only a Notebook
+The kinds are `topic`, `message`, `page`, `wiki`, `wiki_page`, and `fact`. Only a Notebook
 page (`page`) takes a revision. `aim-next note link PAGE` also supports Notebook
 revisions.
+
+The read-only `id_links` view takes `{ids: [...]}` with up to 50 distinct
+spellings. Use `m-`, `t-`, `n-`, `wiki-`, `kp-`, or `k-` followed by 8 to 32
+lowercase hexadecimal digits. Malformed inputs and oversized batches receive
+`INVALID_ARGUMENT`. The result contains `instance_id` and an `items` list in
+first-seen order. Each row has the original `id`, its `full_id`, and the
+`kind`, `link`, and `title` used by `internal_link`. Repeated spellings appear
+once. The full ID and its abbreviations are distinct spellings.
+
+Core checks a full ID directly. For an abbreviation it reads at most two
+matching keys in that kind's index. Only a unique match proceeds to the
+same access check as a full ID. Missing, ambiguous, and unreadable IDs
+all leave no row, including when only one of two matches is readable.
 
 Wiki Home uses `?topic=TOPIC&wiki=WIKI`. A Wiki page uses
 `?topic=TOPIC&wiki=WIKI&page=PAGE`. The topic must own the Wiki, and an

@@ -468,6 +468,7 @@ VIEWS = {
     "pipeline_report": {"workspace_id", "day", "window"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
     "internal_link": {"kind", "id", "revision", "topic_id", "wiki_id"},
+    "id_links": {"ids"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
     "topic_mention_recipients": {"topic_id", "tokens", "excluded"},
     "rail_dimming": {"candidate", "version"},
