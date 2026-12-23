@@ -283,7 +283,7 @@ export class OutlineMenus {
           }
         } catch (error) {
           // A failed read or departure must not discard the confirmed Undo.
-          if (active() && !reportScriptFault(error)) this.notice('Could not check the open topic. Reopen it to see its status.');
+          if (active() && !reportScriptFault(error)) this.notice(new Error('Could not check the open topic. Reopen it to see its status.', { cause: error }));
         }
       }
       const binding = bindingOf(handles.bootstrap);

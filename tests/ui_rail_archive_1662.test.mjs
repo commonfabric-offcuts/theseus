@@ -207,7 +207,7 @@ test('1662 menu Archive keeps its standard command when a pending folder edit bl
 });
 
 test('1662 a tree closes only a confirmed archived home, and never hijacks a later navigation', async () => {
-  for (const mode of ['archived', 'alias', 'kept', 'changed', 'wrong-reader']) {
+  for (const mode of ['archived', 'alias', 'kept', 'changed', 'wrong-reader', 'unavailable']) {
     const { outline, outcome, selection, links } = setup();
     const { handles } = outline;
     outline.run = 1;
@@ -219,18 +219,23 @@ test('1662 a tree closes only a confirmed archived home, and never hijacks a lat
     handles.navigationCurrent = () => () => mode !== 'changed';
     handles.view = async () => ({ instance_id: mode === 'wrong-reader' ? 'elsewhere' : 'i',
       topic: { id: 'air', workspace_id: 'w', archived: mode !== 'kept' } });
-    const destinations = [], reports = [];
+    const failure = new Error('The topic could not be read.');
+    if (mode === 'unavailable') handles.view = async () => { throw failure; };
+    const destinations = [], reports = [], notices = [];
     handles.open = async target => {
       destinations.push(target);
       ++outline.run;
       outline.handles = { ...handles, route: target };
     };
     const menus = Object.assign(Object.create(OutlineMenus.prototype), { outline,
+      notice: error => notices.push(error),
       showTopicBatchResult: (_, report) => reports.push(report),
       commands: { send: async () => ({ operation_id: 'op', result: { workspace_id: 'w', folder_id: 'Trips',
         folder_name: 'Trips', undo: { operation_id: 'op' }, topics_archived: 1, topics_kept: 1, folders_deleted: 2 } }) } });
     await menus.runTopicBatch(handles, selection, outcome, { rail, entries: [], field: 'archived', value: true }, () => true);
     assert.deepEqual(destinations, mode === 'archived' ? [{ kind: 'workspace', id: 'w' }] : [], mode);
+    assert.equal(notices.length, mode === 'unavailable' ? 1 : 0, mode);
+    if (mode === 'unavailable') assert.equal(notices[0].cause, failure);
     assert.equal(reports.length, 1, mode);
     assert.equal(reports[0].choice.rail.deleted.length, 1, mode);
   }
