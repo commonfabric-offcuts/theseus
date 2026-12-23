@@ -77,19 +77,19 @@ export class ReleaseToasts {
     this.warning('updates', text, this.updateAction);
   }
 
-  transport(key, text, retry = () => this.retry()) {
+  transport(key, text, retry = () => this.retry(), quiet = true) {
     const action = text && (this.warnings.get(key)?.action ?? this.panel.button('connection-action', 'Try now', retry));
-    this.warning(key, text, action, true);
+    this.warning(key, text, action, quiet);
   }
 
   warning(key, text, action, quiet = false) {
     if (this.disposed) return;
     const prior = this.warnings.get(key);
     if (text) {
-      if (prior?.text === text && prior.action === action) return;
+      if (prior?.text === text && prior.action === action && prior.quiet === quiet) return;
       const began = prior?.began ?? this.now();
       if (prior && prior.action === action) {
-        prior.text = text;
+        prior.text = text; prior.quiet = quiet;
         prior.row.children[0].textContent = text;
       } else this.warnings.set(key, { text, began, action, quiet, row: this.panel.row(text, began, [action]) });
     } else if (!this.warnings.delete(key)) return;

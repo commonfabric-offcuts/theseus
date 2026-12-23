@@ -11315,7 +11315,7 @@ async function initialize() {
   api.readNotices.connect(releaseToasts);
   for (const id of ['app-status', 'topic-navigation-status']) {
     const line = $(id);
-    connectionRow(line, text => releaseToasts.transport(line, text));
+    connectionRow(line, (text, quiet) => releaseToasts.transport(line, text, undefined, quiet));
   }
   window.addEventListener('pagehide', event => { if (!event.persisted) releaseToasts.dispose(); });
   if (liveOffered(bootstrap) && !live) {
