@@ -238,9 +238,43 @@ test('1242 only the initial open displays an opening notice and a continuing wai
   assert.equal(line.list.children[0], row);
   assert.equal(line.list.children[1], sibling);
   assert.equal(row.inert, true);
+  const button = row.querySelectorAll('button')[1];
+  assert.equal(button.text, 'Sent');
+  assert.equal(button.disabled, true);
   refresh.resolve({ items: [time, day], next_cursor: null });
   await sent;
   assert.equal(row.inert, false);
+  assert.equal(button.text, 'Answer');
+  assert.equal(button.disabled, false);
   assert.equal(line.list.children[0], row);
   assert.equal(line.list.children[1], sibling);
+});
+
+test('1242 waiting shows Feed previews and a stale question never claims a send', async () => {
+  const items = [wait('first', '**Which route** should open `first`?'),
+    wait('next', '> Another choice.\n\n**Which route** should stay `open`?')];
+  const refresh = Promise.withResolvers(), started = Promise.withResolvers();
+  let stale = false;
+  const line = fixture(async args => {
+    if (!args.section) return { counts: { waiting: 1 } };
+    if (!stale) return { items, next_cursor: null };
+    started.resolve();
+    return refresh.promise;
+  }, { reply: async item => {
+    assert.equal(item, items[0]);
+    stale = true;
+    return false;
+  } });
+  await line.show('waiting', line.buttons.get('waiting'));
+  assert.deepEqual(line.list.querySelectorAll('p').map(p => p.text),
+    ['Which route should open first?', 'Which route should stay open?']);
+  const check = answer(line);
+  await started.promise;
+  const button = line.list.children[0].querySelectorAll('button')[1];
+  assert.equal(button.disabled, true);
+  assert.equal(button.text, 'Answer');
+  refresh.resolve({ items: items.slice(1), next_cursor: null });
+  await check;
+  assert.equal(line.list.childElementCount, 1);
+  assert.match(line.list.text, /Which route should stay open/);
 });

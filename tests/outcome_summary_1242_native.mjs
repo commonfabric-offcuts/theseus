@@ -96,10 +96,10 @@ try {
         ] },
       }, root ? planner : agent);
       // Two distinct authors keep both asks open in a single dossier.
-      const older = paired ? await askRoute('Which route should open first?') : null;
+      const older = paired ? await askRoute('**Which route** should open `first`?') : null;
       const revision = older ? (await control({ method: 'agent_view', actor: agent, name: 'dossier_cover',
         args: { message_id: older } })).cover_revision : 0;
-      const ask = await askRoute('Which route should stay open?', older, revision);
+      const ask = await askRoute(paired ? '**Which route** should stay `open`?' : 'Which route should stay open?', older, revision);
       const unread = paired ? 2 : 1;
       const buildTopic = key + '-build';
       await control({ method: 'light_outcome', exists: true, outcome: key, topic: { id: buildTopic, title: 'Build the crossing' } });
@@ -127,6 +127,8 @@ try {
       await press(sheet.getByRole('button', { name: 'Close', exact: true }));
       await press(summary.getByRole('button', { name: '1 waits on you' }));
       await sheet.getByText('Which route should stay open?', { exact: false }).waitFor();
+      const preview = () => sheet.locator('li > p').first().textContent();
+      if (paired) assert.match(await preview(), /^[^>*`]* · Which route should stay open\?$/);
       await page.screenshot({ path: join(output, key + '-waiting.png') });
       const answerHere = async (id, words) => {
         await press(sheet.getByRole('button', { name: 'Answer', exact: true }));
@@ -167,6 +169,9 @@ try {
           result.refresh = { before, during: await positions() };
           await page.screenshot({ path: join(output, key + '-refresh.png') });
           assert.deepEqual(result.refresh.during, before);
+          const sent = sheet.locator('li [data-answer]').first();
+          assert.equal(await sent.textContent(), 'Sent');
+          assert.ok(await sent.isDisabled());
           assert.equal(await sheet.locator(':scope > [role="status"]').textContent(), '');
         } finally {
           release.resolve();
@@ -178,6 +183,7 @@ try {
         assert.deepEqual(await waiting(), [older]);
         await sheet.getByText('Which route should open first?', { exact: false }).waitFor();
         assert.equal(await sheet.getByText('Nothing to show.').count(), 0);
+        assert.match(await preview(), /^[^>*`]* · Which route should open first\?$/);
         result.refresh.after = await positions();
         await page.screenshot({ path: join(output, key + '-older.png') });
         await answerHere(older, 'The hill route goes first.');

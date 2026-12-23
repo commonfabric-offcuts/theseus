@@ -1,3 +1,4 @@
+import { messagePreview } from './message-preview.mjs';
 import { showLine } from './lines.mjs';
 import { readFailure } from './freshness.mjs';
 
@@ -137,7 +138,12 @@ export class OutcomeSummary {
     // new siblings, leaving a focused editor connected even mid-refresh.
     for (const [key, row] of this.rows) {
       if (rows.has(key)) {
-        row.inert = false;
+        if (row.inert) {
+          const answer = row.querySelector('[data-answer]');
+          answer.textContent = 'Answer';
+          answer.disabled = false;
+          row.inert = false;
+        }
         continue;
       }
       if (key === this.openReply) rows.set(key, row);
@@ -216,10 +222,11 @@ export class OutcomeSummary {
     };
     row.append(open);
     if (section !== 'waiting' || !item.message_id || item.question === undefined) return row;
-    const question = this.make('p', item.question);
+    const question = this.make('p', messagePreview({ body: item.question }));
     if (item.by) question.prepend(this.make('strong', `${this.named(item.by)} · `));
     const answer = this.make('button', 'Answer');
     answer.type = 'button';
+    answer.dataset.answer = '';
     const replyHost = this.make('div');
     answer.onclick = async () => {
       if (!current() || answer.disabled) return;
@@ -229,18 +236,22 @@ export class OutcomeSummary {
         if (this.openReply && this.openReply !== item.message_id && !await this.keepReply(this.openReply)) return;
         if (!ownsReply()) return;
         this.openReply = item.message_id;
-        const settle = () => {
+        const settle = sent => {
           if (!current()) return;
           const focus = row.contains(row.ownerDocument.activeElement);
           // Keep the slot until its replacement arrives so the next Answer
           // button stays under the pointer. Do not accept a second send.
+          if (ownsReply()) this.beginAnswer();
           row.inert = true;
+          answer.disabled = true;
+          if (sent) answer.textContent = 'Sent';
           if (this.openReply === item.message_id) this.openReply = null;
           if (focus) this.closeButton.focus();
           void this.update();
           return this.page(section, this.generation, null, this.loadedPages);
         };
-        if (await this.reply(item, replyHost, answer, ownsReply, settle) === false && ownsReply()) await settle();
+        const opened = await this.reply(item, replyHost, answer, ownsReply, () => settle(true));
+        if (opened === false && ownsReply()) await settle(false);
       } catch (error) {
         if (!ownsReply()) return;
         if (['forbidden', 'authority'].includes(readFailure(error).kind)) return this.fence();
