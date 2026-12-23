@@ -49,7 +49,15 @@ export const contact = { answered: 0, live: false };
 const listeners = new Set();
 export const heard = listener => { listeners.add(listener); return () => listeners.delete(listener); };
 const learned = () => { for (const listener of [...listeners]) listener(); };
-export function answered() { contact.answered = tick(); learned(); }
+// A JSON read error proves contact but cannot clear a failed refresh.
+// A successful read or the feed reconnecting can, even before its handler runs.
+let refreshed = 0;
+export const refreshedAfter = at => refreshed > at;
+export function answered(recovered = true) {
+  contact.answered = tick();
+  if (recovered) refreshed = contact.answered;
+  learned();
+}
 function liveIs(up) {
   contact.live = up;
   if (up) answered(); else learned();
@@ -67,7 +75,7 @@ export function follow(live) {
     // down that opening it again says first does not.
     if (event.kind === 'commit' || event.kind === 'refused' || event.state === 'down') doubted = false;
     if (event.kind === 'state') liveIs(event.state === 'live');
-    else if (event.kind === 'commit') answered();
+    else if (event.kind === 'commit') answered(false);
   });
 }
 // An attempt that got no answer, when nothing has answered since it began, is
@@ -190,7 +198,18 @@ export function readSubject(name) {
   if (/^(outcome_)?knowledge(?:_|$)/.test(name)) return 'Knowledge';
   return Object.hasOwn(readSubjects, name) ? readSubjects[name] : null;
 }
-export const readMessage = name => 'Couldn’t refresh ' + (readSubject(name) ?? 'this view') + '.';
+// These labels do not opt a view into displayRead's automatic retries.
+const refreshLabels = {
+  people: 'People', person: 'this person’s page', person_shared: 'shared items',
+  topic_pins: 'pinned messages', wakes: 'agent wakes', topic_pulse: 'this topic’s activity',
+  outcome_pulse: 'this outcome’s activity', pipeline_item: 'this item', pipeline_row: 'the pipeline',
+  outline_star_pages: 'your stars', conversation: 'the conversation', topic_dossier_counts: 'the feed',
+  topic_membership: 'this topic', topic_author_history: 'the message history', source_topics: 'the topics',
+  workspace_team_cards: 'the team', health_light: 'Health', health: 'Health', releases: 'the releases',
+  editor_state: 'your writing', search: 'the search results', reactions: 'reactions',
+};
+export const readMessage = name => 'Couldn’t refresh ' + (readSubject(name) ??
+  (Object.hasOwn(refreshLabels, name) ? refreshLabels[name] : 'this page')) + '.';
 function publicAnswer(body, view) {
   if (body?.error?.code !== 'REQUEST_UNCONFIRMED') return body;
   return { ...body, error: { ...body.error, message: view ? readMessage(view) : 'Theseus couldn’t confirm the request.' } };
@@ -280,7 +299,7 @@ async function attempted(api, attempt, signal, read = null) {
   try {
     const result = await attempt();
     if (result !== PEOPLE_CHECKING) {
-      doubted = false; answered(); api.connectionAnswered?.(result, connection);
+      doubted = false; answered(Boolean(read && !result?.error)); api.connectionAnswered?.(result, connection);
     }
     return result;
   }
@@ -289,7 +308,7 @@ async function attempted(api, attempt, signal, read = null) {
     if (read && sessionRefused(error) && api.canRetryPeopleRead(read)) throw error;
     if (error instanceof AttemptError) {
       error.began = began;
-      if (!unreached(error)) { doubted = false; answered(); }
+      if (!unreached(error)) { doubted = false; answered(false); }
       else if (!signal?.aborted && contact.answered <= began) {
         unansweredAttempt(began); api.connectionMissed?.();
       }
