@@ -780,10 +780,13 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
     if (kind === 'escape') return placed(doc.createTextNode(text[start + 1]), { words: new Mapped(text[start + 1], [[0, m.pos(start + 1)]], m.at(start)) });
     if (kind === 'code') { const node = element('code', 'md-code', start, end); node.append(textNode(codeWords(inner))); return node; }
     if (kind in TAGS) { const node = element(TAGS[kind], '', start, end); for (const child of words(inner)) node.append(child); return node; }
-    // A bare address or id shows its own words.
-    if (!inner) return renderLink(doc, text.slice(start, end), link, node => placed(node,
-      node.nodeType === 3 ? { words: m.slice(start, end), bareId: link.bare } : { start: m.at(start), end: m.at(end), link: true,
-        ...(link.href && link.route?.kind !== 'topic' && { splitLink: link }) }));
+    if (!inner) return renderLink(doc, text.slice(start, end), link, (node, previous) => {
+      if (node.nodeType === 3) return placed(node, { words: m.slice(start, end), bareId: link.bare });
+      // A card can acquire a heading offset between drawing and resolution.
+      const current = SOURCE.get(previous)?.words;
+      return placed(node, { start: current?.left ?? m.at(start), end: current?.end() ?? m.at(end), link: true,
+        ...(link.href && link.route?.kind !== 'topic' && { splitLink: link }) });
+    });
     // A [named](link) shows other words than the message's, so it is quoted
     // whole (atomic), and what is drawn inside it maps to it.
     const placeLink = node => placed(node, { start: m.at(start), end: m.at(end), link: true, atomic: true,

@@ -10978,6 +10978,7 @@ async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
   const first = !api.signedOut;
   api.signedOut = true;
+  resolveIdsWith(null);
   api.readNotices?.dispose();
   closeOutsideInvite();
   imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
@@ -11097,6 +11098,7 @@ async function initialize() {
   $('inline-composer').inert = false;
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
+  resolveIdsWith(null);
   api = new Api(token); api.refused = () => run(reconnect);
   const client = api;
   api.commandChecks = new CommandChecks(api, $('page-notices'), () => !retired && api === client);
@@ -11126,6 +11128,15 @@ async function initialize() {
   }
   if (cachedRun && bootstrap?.build !== shell.build) { shell.leave(); return; }
   if (!bootstrap?.instance_id || !bootstrap.actor || bootstrap.error) throw Error('The instance and reader identity could not be established.');
+  // Each authenticated reader owns the names, misses and in-flight reads.
+  const instance = bootstrap.instance_id;
+  resolveIdsWith(async (ids, signal) => {
+    const stale = () => retired || api !== client || client.signedOut || signal.aborted;
+    if (stale()) throw new DOMException('The session ended.', 'AbortError');
+    const answer = await client.view('id_links', { ids }, { readClass: 'background', signal });
+    if (stale()) throw new DOMException('The session ended.', 'AbortError');
+    return checkedView(answer, instance).items;
+  }, proseIdOffsets);
   if (preparedOpening?.authored(bootstrap) && !notebookReturning()) openingBackground = holdOpeningReads(api);
   let identity = null;
   renewal ??= new SessionRenewal({ api, bootstrap, live: () => live, makeApi: fresh => new Api(fresh),
@@ -13603,12 +13614,6 @@ function topicName(id) {
   return topicNames.get(id);
 }
 nameTopicsWith(topicName);
-resolveIdsWith(async ids => {
-  const client = api, instance = bootstrap.instance_id;
-  const answer = await client.view('id_links', { ids }, { readClass: 'background' });
-  if (retired || api !== client || client.signedOut) return [];
-  return checkedView(answer, instance).items;
-}, proseIdOffsets);
 function navigateDestination(target, still, title, started, opening, depart) {
   // The editor saves have settled. Check other writing before the drawer
   // closes or the caller records a move. The shell checks again after I/O.

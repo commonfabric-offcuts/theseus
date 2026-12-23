@@ -153,59 +153,80 @@ export function webLinks(text, { partial = false, meter } = {}) {
 
 // One cache for the current page, including misses. Coalesce cards drawn
 // together and share in-flight reads with later renders of the same IDs.
-let lookup = null, proseIds = null;
+let lookup = null, proseIds = null, stopLookup = null;
 export function resolveIdsWith(read, prose = null) {
+  stopLookup?.();
+  stopLookup = lookup = null;
   proseIds = prose;
-  if (!read) { lookup = null; return; }
-  const cache = new Map(), waiting = new Map();
-  let scheduled = false;
+  if (!read) return;
+  const cache = new Map(), pending = new Map(), controller = new AbortController();
+  const { signal } = controller;
+  let waiting = [];
+  stopLookup = () => {
+    controller.abort();
+    // Settle both the current read and any chunks it has not started.
+    for (const finish of pending.values()) finish(null);
+    pending.clear();
+    waiting = [];
+  };
   async function flush() {
-    scheduled = false;
-    const all = [...waiting];
-    waiting.clear();
-    for (let i = 0; i < all.length && lookup === find; i += 50) {
+    const all = waiting;
+    waiting = [];
+    for (let i = 0; i < all.length && !signal.aborted; i += 50) {
       const batch = all.slice(i, i + 50);
       let answers;
       try {
-        const rows = await read(batch.map(([id]) => id));
+        const rows = await read(batch, signal);
+        if (signal.aborted) return;
         answers = new Map(rows.map(row => [row.id, row]));
       } catch {
+        if (signal.aborted) return;
         // A failed read is not a cached miss. Retry on the next drawing.
-        for (const [id, finish] of batch) { cache.delete(id); finish(null); }
-        continue;
       }
-      for (const [id, finish] of batch) {
-        const row = answers.get(id);
+      for (const id of batch) {
+        const row = answers?.get(id);
         const route = typeof row?.link === 'string' && row.link.startsWith('?') && writtenLink(row.link)?.route;
         const answer = route && typeof row.title === 'string' && row.title ? { route, title: row.title } : null;
-        cache.set(id, answer);
-        finish(answer);
+        if (answers) cache.set(id, answer);
+        else cache.delete(id);
+        pending.get(id)(answer);
+        pending.delete(id);
       }
     }
   }
-  function find(id) {
+  lookup = id => {
     if (!cache.has(id)) {
-      cache.set(id, new Promise(resolve => waiting.set(id, resolve)));
-      if (!scheduled) { scheduled = true; setTimeout(flush, 0); }
+      cache.set(id, new Promise(resolve => pending.set(id, resolve)));
+      if (!waiting.length) setTimeout(flush, 0);
+      waiting.push(id);
     }
     return cache.get(id);
-  }
-  lookup = find;
+  };
 }
 
 function idNode(doc, words, mark) {
   const find = lookup, answer = find(words);
-  const draw = result => {
+  const draw = (result, previous) => {
     const a = anchor(doc, result.title, result);
     a.title = words; a.dataset.bareId = '';
     a.dataset.words = String(words.length);
-    return mark(a);
+    return mark(a, previous);
   };
   if (answer?.route) return draw(answer);
   const held = mark(doc.createTextNode(words));
   answer?.then(result => {
-    if (result && lookup === find && held.parentNode && held.data === words)
-      held.parentNode.replaceChild(draw(result), held);
+    if (!result) return;
+    const replace = () => {
+      if (lookup !== find || !held.parentNode || held.data !== words) return;
+      // Replacing a selection endpoint removes it from the native Range.
+      const selection = doc.getSelection?.();
+      if (selection && !selection.isCollapsed && selection.containsNode(held, true)) {
+        doc.addEventListener('selectionchange', replace, { once: true });
+        return;
+      }
+      held.parentNode.replaceChild(draw(result, held), held);
+    };
+    replace();
   });
   return held;
 }

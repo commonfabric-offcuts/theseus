@@ -173,7 +173,9 @@ distinct spellings together with the background `id_links` read, up to 50
 per request. The page shares pending reads and remembers the result for
 each spelling, including an omitted result. Missing, ambiguous and
 unreadable spellings stay plain. After a failed request the next drawing
-can retry.
+can retry. Starting a new session cancels outstanding lookups and clears
+the previous reader’s results. If the answer arrives while the ID is
+selected, the name appears after the reader clears the selection.
 
 | Prefix | What the link shows |
 | --- | --- |

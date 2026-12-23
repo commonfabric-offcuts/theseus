@@ -35,7 +35,7 @@ const plainLine = line => dropEmphasis(line).replace(/\s+/g, ' ').trim();
 function lineOf(words, cut) {
   for (const line of words.text.matchAll(/[^\n]+/g)) {
     const text = plainLine(line[0]);
-    if (text) return { text, raw: line[0], partial: words.at(line.index + line[0].trimEnd().length) === cut };
+    if (text) return { text, raw: line[0], paragraph: words.text, offset: line.index, partial: words.at(line.index + line[0].trimEnd().length) === cut };
   }
   return null;
 }
@@ -102,10 +102,10 @@ function previewText(item, { text, quoted }) {
 // link. Project only complete ID spans from the original first line.
 function foldedIds(line, text) {
   if (line.code) return new Set();
-  if (!/[`*~_]|\]\(/.test(line.raw) || !bareIds(text).length) return null;
-  const prose = proseIdOffsets(line.raw), positions = new Set();
+  if (!/[`*~_]|\]\(/.test(line.paragraph ?? line.raw) || !bareIds(text).length) return null;
+  const prose = proseIdOffsets(line.paragraph ?? line.raw), positions = new Set();
   for (const { start, end } of bareIds(line.raw)) {
-    if (!prose.has(start)) continue;
+    if (!prose.has((line.offset ?? 0) + start)) continue;
     const right = plainLine(line.raw.slice(0, end)).length + (line.quoted ? 1 : 0);
     if (right > text.length) break;
     positions.add(right - (end - start));

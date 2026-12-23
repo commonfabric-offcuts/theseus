@@ -1407,3 +1407,63 @@ test('ID lookups cap each batch at 50 and retry transient errors without a stale
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(old.textContent, ids[0]);
 });
+
+test('a late ID answer preserves active selection and the offset of a composed card', async t => {
+  const links = await import('../web/links.mjs');
+  const before = globalThis.location;
+  globalThis.location = new URL('https://example.test/?topic=t1');
+  t.after(() => {
+    globalThis.location = before;
+    links.resolveIdsWith(null);
+    delete doc.getSelection; delete doc.addEventListener;
+  });
+  const id = 'm-12345678', prefix = '## Crossing\n\n', body = 'Go to ' + id + ' now.';
+  let resume, selected;
+  doc.getSelection = () => ({ isCollapsed: !selected, containsNode: node => node === selected });
+  doc.addEventListener = (type, fn) => { assert.equal(type, 'selectionchange'); resume = fn; };
+  links.resolveIdsWith(async () => [{ id, title: 'Arrival plan', link: '?topic=t1&message=' + id }]);
+  const card = new Element('span'), words = render(body);
+  card.append(words);
+  format.composeFormattedWords(card, prefix + body, 1, [{ node: words, offset: prefix.length }]);
+  selected = walk(words).find(n => n.data === id);
+  assert.ok(selected);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(words.textContent, body);
+  selected = null; resume();
+  const name = byTag(words, 'a')[0].childNodes[0];
+  assert.equal(name.data, 'Arrival plan');
+  const start = format.sourcePosition(name, 1), end = format.sourcePosition(name, 2, true);
+  assert.equal(format.copyDrawnPassage(card, start, end), id);
+});
+
+test('changing readers cancels the old batch and forgets cached names and omitted IDs', async t => {
+  const links = await import('../web/links.mjs');
+  const before = globalThis.location;
+  globalThis.location = new URL('https://example.test/?topic=t1');
+  t.after(() => { globalThis.location = before; links.resolveIdsWith(null); });
+  const ids = Array.from({ length: 55 }, (_, i) => 'm-' + i.toString(16).padStart(8, '0'));
+  const row = (id, title) => ({ id, title, link: '?topic=t1&message=' + id });
+  const seen = [];
+  let complete, signal;
+  links.resolveIdsWith(async (batch, current) => {
+    seen.push(batch);
+    if (seen.length === 1) return [row(ids[0], 'Earlier reader')];
+    signal = current;
+    return new Promise(resolve => { complete = resolve; });
+  });
+  const initial = render(ids.slice(0, 2).join(' '));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(initial.textContent, 'Earlier reader ' + ids[1]);
+  const pending = render(ids.slice(2).join(' '));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const fresh = [];
+  links.resolveIdsWith(async batch => { fresh.push(...batch); return [row(ids[1], 'Later reader')]; });
+  assert.equal(signal.aborted, true);
+  const current = render([ids[0], ids[1], ids[2], ids.at(-1)].join(' '));
+  complete([row(ids[2], 'Expired answer')]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(seen.map(batch => batch.length), [2, 50]);
+  assert.deepEqual(fresh, [ids[0], ids[1], ids[2], ids.at(-1)]);
+  assert.equal(pending.textContent, ids.slice(2).join(' '));
+  assert.equal(current.textContent, [ids[0], 'Later reader', ids[2], ids.at(-1)].join(' '));
+});

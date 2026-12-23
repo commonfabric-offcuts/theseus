@@ -566,6 +566,8 @@ test('literal and folded previews keep IDs in code and authored labels out of lo
   const fold = body => foldCard(new Element('button'), { id: 'm1', seq: 1, author_id: 'aim-core', addressees: ['aim-ux'], body }, doc);
   fold('`m-55555555` and **n-66666666**');
   fold('```\nkp-77777777\n```');
+  fold('See `m-88888888 here\nacross lines`.');
+  fold('[See m-99999999 here\nacross lines](?topic=t1)');
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(batches, [['m-22222222', 'n-66666666']]);
 });

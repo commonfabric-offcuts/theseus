@@ -31,6 +31,7 @@ try {
   await control({ method: 'agent_page', operation_id: 'links-note', item_id: note, topic_id: 't1',
     title: 'Dock hours', body: 'Meet at the dock at ten.' });
   const wiki = await control({ method: 'wiki_fact_links_setup' });
+  const unreadable = short((await control({ method: 'wiki_links_setup' })).private_page);
   const post = async (key, body, topic_id = 't1') => (await control({ method: 'agent_message', operation_id: key,
     sender: 'person', whole_topic: true, topic_id, body })).result.message_id;
   const named = await post('links-named', 'The boat leaves at noon.');
@@ -41,9 +42,9 @@ try {
   const names = ['Departure plan', 'Shore visits', 'Dock hours', 'Café visits', 'Nabi Cat Café', 'Nabi Cat Café', 'Message in Harbor'];
   const targets = ['?topic=t1&message=' + named, '?topic=' + topic, '?topic=t1&page=' + note, '?topic=t1&wiki=' + wiki.wiki,
     '?topic=t1&wiki=' + wiki.wiki + '&page=' + wiki.page, '?topic=t1#act=wiki-fact&choice=' + wiki.main, '?topic=t1&message=' + unnamed];
-  const cardText = 'Trip notes\n\n(' + ids.join('), (') + ').';
+  const cardText = 'Trip notes\n\nSee (' + ids.join('), (') + ').';
   const source = await post('links-source', cardText);
-  const plainText = 'Missing m-00000000 and ambiguous t-aaaaaaaa. Inside `n-11111111` or [m-33333333](?topic=t1) stays as written.\n\n```\nwiki-44444444\n```';
+  const plainText = 'Missing m-00000000, unreadable ' + unreadable + ' and ambiguous t-aaaaaaaa. Inside `n-11111111` or [m-33333333](?topic=t1) stays as written.\n\n```\nwiki-44444444\n```';
   const second = await post('links-second', 'Again ' + ids[0] + '. ' + plainText);
   if (before) {
     await control({ method: 'server_stop' });
@@ -94,10 +95,23 @@ try {
   } else {
     assert.equal(await words.locator('a').count(), 0);
     assert.ok((await words.textContent()).includes(ids[0]));
+    // Hold a selection across the asynchronous answer on the repeated ID.
+    await other.evaluate((node, id) => {
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) if (walker.currentNode.data === id) {
+        getSelection().setBaseAndExtent(walker.currentNode, 0, walker.currentNode, id.length);
+        return;
+      }
+      throw Error('No pending spelling');
+    }, ids[0]);
     await control({ method: 'read_release', hold_id: hold });
     held = false;
     await anchors.nth(6).waitFor();
+    assert.equal(await page.evaluate(() => getSelection().toString()), ids[0]);
+    await page.evaluate(() => getSelection().removeAllRanges());
     await other.locator('a[data-bare-id]').waitFor();
+    assert.ok((await other.textContent()).includes(unreadable));
+    assert.equal(await other.locator('[title*="Restricted Survey"]').count(), 0);
     assert.equal(await other.locator('a').count(), 2);
     assert.equal(await other.locator('code a').count(), 0);
     assert.deepEqual(await anchors.allTextContents(), names);
@@ -105,7 +119,7 @@ try {
     assert.deepEqual(await anchors.evaluateAll(all => all.map(a => a.getAttribute('href'))), targets);
     assert.equal(result.reads.length, 1);
     assert.equal(result.reads[0].priority, 'background');
-    assert.deepEqual(result.reads[0].ids.sort(), [...ids, 'm-00000000', 't-aaaaaaaa'].sort());
+    assert.deepEqual(result.reads[0].ids.sort(), [...ids, 'm-00000000', unreadable, 't-aaaaaaaa'].sort());
     await shot('names');
     const copied = await anchors.first().evaluate(a => {
       const range = document.createRange(), selection = getSelection();
@@ -137,10 +151,27 @@ try {
       await page.goto(feed + '&message=' + source);
       const inReader = page.locator('#reader[open] #source-body a[data-bare-id]');
       await inReader.nth(6).waitFor();
-      await inReader.first().evaluate(a => getSelection().setBaseAndExtent(a.firstChild, 1, a.firstChild, 4));
+      await inReader.first().scrollIntoViewIfNeeded();
+      const points = await inReader.first().evaluate(async a => {
+        await document.fonts.ready;
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const point = (node, offset) => {
+          const range = document.createRange();
+          range.setStart(node, offset); range.setEnd(node, offset + 1);
+          const b = range.getBoundingClientRect();
+          return { x: b.left + 1, y: b.top + b.height / 2 };
+        };
+        return [point(a.previousSibling, 0), point(a.firstChild, 4)];
+      });
+      await page.mouse.move(points[0].x, points[0].y);
+      await page.mouse.down();
+      await page.mouse.move(points[1].x, points[1].y, { steps: 12 });
+      await page.mouse.up();
+      result.drag = await page.evaluate(() => getSelection().toString());
+      assert.match(result.drag, /^See \(Depa/);
       await page.locator('#quote-selection').click();
       result.quote = await page.locator('#writing-body').inputValue();
-      assert.equal(result.quote, '> ' + ids[0] + '\n\n');
+      assert.equal(result.quote, '> See (' + ids[0] + '\n\n');
       await shot('quote');
     }
     assert.deepEqual(result.errors, []);
