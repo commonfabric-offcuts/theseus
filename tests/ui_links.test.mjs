@@ -571,3 +571,58 @@ test('literal and folded previews keep IDs in code and authored labels out of lo
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(batches, [['m-22222222', 'n-66666666']]);
 });
+
+async function previewLookups(t) {
+  here(t);
+  const links = await import('../web/links.mjs');
+  const { proseIdOffsets } = await import('../web/message-format.mjs');
+  const seen = [], old = globalThis.document;
+  globalThis.document = doc;
+  links.resolveIdsWith(async ids => { seen.push(...ids); return []; }, proseIdOffsets);
+  t.after(() => { globalThis.document = old; links.resolveIdsWith(null); });
+  return async () => { await new Promise(resolve => setTimeout(resolve, 0)); return seen; };
+}
+
+test('ID previews check the original reply before dropping lines, clipping or reusing a painted line', async t => {
+  const lookups = await previewLookups(t);
+  const { paintReplyLine } = await import('../web/replies.mjs');
+  const paint = (reply_to_excerpt, line = new Element('div')) =>
+    paintReplyLine(line, { reply_to: 'parent', reply_to_author: 'Lee', reply_to_excerpt });
+  paint('Check `m-11111111 here\nmore`.');
+  paint('See [m-22222222 here\nmore](?topic=t1).');
+  paint('Look at `m-33333333 ' + 'words '.repeat(10) + '`.');
+  paint('Read [m-44444444 ' + 'words '.repeat(10) + '](?topic=t1).');
+  paint('  Next   m-55555555 here.\nMore.');
+  const line = paint('Check [m-66666666 here\nmore](?topic=t1).');
+  assert.deepEqual(await lookups(), ['m-55555555']);
+  paint('Check [m-66666666 here\nmore] today.', line);
+  assert.deepEqual(await lookups(), ['m-55555555', 'm-66666666']);
+});
+
+test('ID previews keep incomplete code, labels and destinations plain in partial input', async t => {
+  const lookups = await previewLookups(t);
+  for (const source of ['m-aaaaaaaa then `m-11111111 here', '[m-22222222 here', '[m-33333333 here](?topic=',
+    '[m-44444444 here]', 'Read [m-55555555 on the next\nline']) {
+    wordNodes(source, { doc, partial: true });
+    inlineNodes(source, { doc, partial: true });
+    foldCard(new Element('button'), { id: 'm1', seq: 1, author_id: 'a', addressees: ['b'], body: source, preview: true }, doc);
+  }
+  assert.deepEqual(await lookups(), ['m-aaaaaaaa']);
+});
+
+test('ID previews reject joined or clipped spellings and keep the separate ID after markup', async t => {
+  const lookups = await previewLookups(t);
+  for (const body of ['See t-aaaaaaaa`b`.', 'See t-cccccccc**d**.', 'See `t-ee`eeeeee.',
+    '> See  t-99999999~~a~~ then **t-77777777**.', 'See t-88888888`0` next to t-88888888.']) {
+    foldCard(new Element('button'), { id: 'm1', seq: 1, author_id: 'a', addressees: ['b'], body }, doc);
+  }
+  assert.deepEqual(await lookups(), ['t-77777777', 't-88888888']);
+});
+
+test('ID previews preserve original code and label boundaries across collapsed whitespace in an opening', async t => {
+  const lookups = await previewLookups(t);
+  const source = '  See   m-abcdefab here.\n\n~~~\n  k-11111111\n~~~\n\n[Open t-22222222 ' + 'more '.repeat(55) + '](?topic=t1)';
+  const text = source.trim().replace(/\s+/g, ' ').slice(0, 239);
+  wordNodes(text, { doc, partial: true, idSource: source, collapse: true });
+  assert.deepEqual(await lookups(), ['m-abcdefab']);
+});

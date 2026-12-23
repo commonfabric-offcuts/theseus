@@ -100,15 +100,17 @@ function previewText(item, { text, quoted }) {
 
 // Dropping backticks for the fold must not turn a code sample into a
 // link. Project only complete ID spans from the original first line.
-function foldedIds(line, text) {
-  if (line.code) return new Set();
-  if (!/[`*~_]|\]\(/.test(line.paragraph ?? line.raw) || !bareIds(text).length) return null;
-  const prose = proseIdOffsets(line.paragraph ?? line.raw), positions = new Set();
+function foldedIds(line, text, partial) {
+  if (line.code) return new Map();
+  if (!/[`*~_\[]/.test(line.paragraph ?? line.raw) || !bareIds(text).length) return null;
+  const prose = proseIdOffsets(line.paragraph ?? line.raw, { partial }), positions = new Map();
   for (const { start, end } of bareIds(line.raw)) {
-    if (!prose.has((line.offset ?? 0) + start)) continue;
+    if (prose.get((line.offset ?? 0) + start) !== (line.offset ?? 0) + end) continue;
     const right = plainLine(line.raw.slice(0, end)).length + (line.quoted ? 1 : 0);
     if (right > text.length) break;
-    positions.add(right - (end - start));
+    // Removing marks can join more hex digits to an otherwise valid prefix.
+    const left = right - (end - start);
+    if (text.slice(left, right) === line.raw.slice(start, end)) positions.set(left, right);
   }
   return positions;
 }
@@ -121,7 +123,7 @@ export function messagePreviewParts(item, { folded = false } = {}) {
   const full = line.quoted ? `“${line.text}”` : line.text;
   const suffix = line.quoted && text === full ? '”' : '';
   const cutsWord = text === full ? line.partial : full[text.length - 1] !== ' ';
-  return { text: suffix ? text.slice(0, -1) : text, suffix, partial: cutsWord, idOffsets: foldedIds(line, text) };
+  return { text: suffix ? text.slice(0, -1) : text, suffix, partial: cutsWord, idOffsets: foldedIds(line, text, item?.preview === true) };
 }
 
 export function messagePreview(item) {

@@ -168,6 +168,11 @@ An ID stands alone between spaces or punctuation, including parentheses.
 A letter, digit or dash touching either end prevents a match. An ID inside
 code, a web address or an authored Markdown link keeps its original role.
 
+A reply or folded preview checks the original text before shortening it.
+A link must match the complete ID at the same place in that text. When
+the available excerpt might end inside code or a link label, IDs in that
+span stay plain until the missing text is available.
+
 A bare ID stays plain text until the reader can open it. Core resolves
 distinct spellings together with the background `id_links` read, up to 50
 per request. The page shares pending reads and remembers the result for

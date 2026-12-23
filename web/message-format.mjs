@@ -555,6 +555,9 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   // around a link is words. A target is read once: what a link's target holds
   // is passed over, and a ] inside a target that is no address closes no [.
   const named = new Array(n);
+  // A partial read can stop in the middle of code, a label or its target.
+  // Keep earlier IDs eligible, but wait for the rest before linking inside it.
+  let certainUntil = n;
   // Spans are indexed by their start in the normalized text.
   const spans = new Array(n);
   {
@@ -567,6 +570,7 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
         let len = 1;
         while (text[k + len] === '`') len++;
         const close = closing(k + len, len, n);
+        if (partial && close < 0) certainUntil = Math.min(certainUntil, k);
         k = (close >= 0 ? close + len : k + len) - 1;
       } else if (k < failedUntil) continue;
       else if (c === '[') open.push({ at: k, holdsLink: false });
@@ -589,9 +593,12 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
           // neither a bare URL nor a page name inside it becomes an action.
           if (keepRejectedLinks && !opener.holdsLink) spans[opener.at] = { kind: 'rejected', start: opener.at, end: u + 1 };
           failedUntil = u;
+        } else if (partial && (k + 1 === n || text[k + 1] === '(')) {
+          certainUntil = Math.min(certainUntil, opener.at);
         }
       }
     }
+    if (partial && open.length) certainUntil = Math.min(certainUntil, open[0].at);
     tick(meter, n);
   }
   const addresses = addressStarts(text), last = lastWords(text), ids = bareIds(text, { partial, last });
@@ -702,7 +709,7 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
         }
         while (nextId < ids.length && ids[nextId].start < i) nextId++;
         const id = ids[nextId];
-        if (id?.start === i && i >= noAddressBefore) { record({ start: i, end: id.end, kind: 'link', link: id }); i = id.end; continue; }
+        if (id?.start === i && i >= noAddressBefore && i < certainUntil) { record({ start: i, end: id.end, kind: 'link', link: id }); i = id.end; continue; }
       }
       i++;
     }
@@ -714,11 +721,11 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
 
 // A literal excerpt (for example the original message above a reply)
 // keeps its marks. Only link IDs that the formatted card would read.
-export function proseIdOffsets(text) {
-  const offsets = new Set();
+export function proseIdOffsets(text, { partial = false } = {}) {
+  const offsets = new Map(), cut = partial ? text.trimEnd().length : Infinity;
   const take = words => {
-    for (const span of readInlineSpans(words)) {
-      if (span?.link?.bare) offsets.add(words.pos(span.start));
+    for (const span of readInlineSpans(words, { partial: words.end() >= cut })) {
+      if (span?.link?.bare) offsets.set(words.pos(span.start), words.at(span.end));
     }
   };
   const visit = blocks => {
@@ -731,7 +738,7 @@ export function proseIdOffsets(text) {
       } else if (block.words) take(block.words);
     }
   };
-  visit(parseBlocks(text));
+  visit(parseBlocks(text, { partial }));
   return offsets;
 }
 

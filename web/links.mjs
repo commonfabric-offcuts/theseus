@@ -325,21 +325,42 @@ export function linkNode(doc, words, link, mark = node => node) {
   return named(link) ? topicLink(doc, words, link, mark) : mark(anchor(doc, words, link));
 }
 
+// A reply clips its first line. An opening also folds whitespace. Read the
+// source before either change so a missing closer cannot turn code into a
+// link. Each projected span must still cover its entire original spelling.
+function excerptIds(source, text, partial, collapse) {
+  const spans = proseIds(source, { partial });
+  if (source === text) return spans;
+  const projected = new Map(), leading = source.length - source.trimStart().length;
+  let previous = leading, at = 0;
+  for (const [start, end] of spans) {
+    const gap = source.slice(previous, start);
+    at += collapse ? gap.replace(/\s+/g, ' ').length : gap.length;
+    if (at >= text.length) break;
+    const right = at + end - start;
+    if (text.slice(at, right) === source.slice(start, end)) projected.set(at, right);
+    previous = end;
+    at = right;
+  }
+  return projected;
+}
+
 // text as nodes: its words, with each link an anchor. place(node, start,
 // end): told which characters of text each node stands for, an anchor that
 // takes a bare id's place once its topic is named among them.
-export function wordNodes(text, { doc = globalThis.document, partial = false, place = null, idOffsets = null } = {}) {
+export function wordNodes(text, { doc = globalThis.document, partial = false, place = null, idOffsets = null, idSource = null, collapse = false } = {}) {
   text = String(text ?? '');
   const nodes = [];
   let at = 0;
-  const checkProse = proseIds && /`|~~~|\]\(/.test(text);
+  const source = idSource ?? text;
+  const checkProse = proseIds && /`|~~~|\[/.test(source);
   const placed = (start, end) => node => { place?.(node, start, end); return node; };
   for (const link of webLinks(text, { partial })) {
     // Literal views keep the Markdown marks. Consult the message parser
     // only if both an ID and syntax that can hide one occur in this text.
     if (link.bare) {
-      if (checkProse) idOffsets ??= proseIds(text);
-      if (idOffsets && !idOffsets.has(link.start)) continue;
+      if (checkProse) idOffsets ??= excerptIds(source, text, partial, collapse);
+      if (idOffsets && idOffsets.get(link.start) !== link.end) continue;
     }
     if (link.start > at) nodes.push(placed(at, link.start)(doc.createTextNode(text.slice(at, link.start))));
     nodes.push(linkNode(doc, text.slice(link.start, link.end), link, placed(link.start, link.end)));
