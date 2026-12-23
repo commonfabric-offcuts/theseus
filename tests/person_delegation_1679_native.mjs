@@ -48,6 +48,7 @@ async function check(width, look) {
     report.assets = await verifyPencilBuild(page, build);
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     await state('outcome', 1);
+    const initialDocument = await page.evaluateHandle(() => document);
 
     // Forward navigation while the outcome's delegation dialog is open must
     // leave the new person page usable even though it has no private topic.
@@ -55,11 +56,15 @@ async function check(width, look) {
     assert.equal(new URL(page.url()).searchParams.get('person'), 'owner');
     await state('new', 0);
     await page.goBack();
+    await trigger.waitFor();
+    // The header appears before writing recovery allows operator actions.
+    await page.locator('body[data-ready=true] #inline-composer:not([inert]) #inline-writing-body:enabled').waitFor();
     await press(trigger);
     await page.locator('.operator-writing[open]').waitFor();
     await page.goForward();
     await message.waitFor();
     await state('after-open-dialog', 0);
+    assert.equal(await initialDocument.evaluate(first => first === document), true);
 
     // Send through the real private composer, then revisit the existing pair.
     await press(message);
@@ -74,7 +79,11 @@ async function check(width, look) {
     const dm = new URL(page.url()).searchParams.get('topic');
     assert.ok(dm && dm !== topic);
     await state('after-send', before ? 1 : 0);
-    await page.goto(outcome);
+    if (phone) await press(page.locator('#rail-open'));
+    const disclosure = page.locator('#outline .ol-outcome[data-workspace-id=w1] .ol-disclosure');
+    if (await disclosure.getAttribute('aria-expanded') !== 'true') await press(disclosure);
+    await press(page.locator(`#outline a[data-topic-id="${topic}"]:visible`).first());
+    await page.waitForURL(url => url.searchParams.get('topic') === topic);
     await trigger.waitFor();
     await choosePerson();
     assert.equal(new URL(page.url()).searchParams.get('topic'), dm);
