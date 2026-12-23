@@ -286,7 +286,7 @@ function cardFor(doc, data, context) {
       top.append(updateButton(doc, node, data, context));
     }
     if (context.visit.canChangeDepth) top.append(depthButton(node, context));
-    if (top.childNodes.length) card.append(top);
+    if (top.children.length) card.append(top);
     if (!pulse) {
       card.append(node('div', 'wh-empty', firstSummaryWords(data)));
       if (!asks?.length) return { card };
