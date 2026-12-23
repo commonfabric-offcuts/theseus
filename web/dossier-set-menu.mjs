@@ -384,9 +384,12 @@ export class DossierSetMenu {
     const size = this.selection.ids.size;
     const label = (session.files ? fileCount : session.links ? linkCount : session.notebook ? pageCount : dossierCount)(count);
     const words = reason ?? `Nothing changed. ${label} could not be used.`;
-    this.message(size ? `${words} Choose the action again.` : words);
     const next = anchor.getAttribute('aria-selected') === 'true' && anchor.isConnected
       ? anchor : this.selection.rowFor([...this.selection.ids][0]);
+    // The reopened menu already shows the refusal. A duplicate toast covers its actions on phones.
+    if (reason && next) this.dismissNotice();
+    else if (reason) this.message(words, null, undefined, 'trouble');
+    else this.message(size ? `${words} Choose the action again.` : words);
     if (next) this.open(next, at, { status: words, tags, focusKey });
   }
 
@@ -613,7 +616,8 @@ export class DossierSetMenu {
             ? refused.filter(each => each.code === 'PAGE_DELETED').map(each => each.item_id)
             : refused.filter(each => ['FORBIDDEN', 'STACK_CHANGED'].includes(each.code)).map(each => each.message_id);
           this.refresh(session, unavailable, { count: refused.length, tags: operation.key === 'tags', focusKey: operation.key, reason });
-        } else this.message(reason ?? `Nothing changed. ${(notebook ? pageCount : dossierCount)(refused.length)} could not be used.`);
+        } else if (reason) this.message(reason, null, undefined, 'trouble');
+        else this.message(`Nothing changed. ${(notebook ? pageCount : dossierCount)(refused.length)} could not be used.`);
       } else {
         if (linkRemoval && (problem?.code === 'REVISION_CONFLICT' || problem?.code?.startsWith('OUTCOME_'))) handles.menuChanged();
         this.message(problem?.message ?? 'Nothing changed.', null, undefined, 'trouble');
@@ -635,7 +639,8 @@ export class DossierSetMenu {
     this.showing = operation;
     if (coverRefresh) {
       const sent = receipt.result.changes.length, pending = receipt.result.unchanged.length;
-      const words = sent ? `Requested ${coverUpdates(sent)}.` + (pending ? ` ${pending} already pending.` : '')
+      const words = sent && pending ? `${sent} requested. ${pending} already pending.`
+        : sent ? `Requested ${coverUpdates(sent)}.`
         : `${coverUpdates(pending)} already pending.`;
       this.message(words, null, undefined, sent ? 'done' : 'note');
     } else if (rowArchive) {

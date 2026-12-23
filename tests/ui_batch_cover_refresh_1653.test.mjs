@@ -82,7 +82,7 @@ test('1653 an in-flight batch blocks duplicates and a pending race counts only r
   assert.equal(f.calls.length, 1);
   finish();
   await first;
-  assert.equal(f.notices.at(-1).words, 'Requested 1 cover update. 1 already pending.');
+  assert.equal(f.notices.at(-1).words, '1 requested. 1 already pending.');
   assert.equal(f.menu.pending.size, 0);
   const all = await fixture([cover('one', 0)], request => receipt(request, ['one']));
   await all.update().act();
@@ -128,6 +128,7 @@ test('1653 a refusal refreshes the same selection without resending a partial ba
   assert.equal(f.calls.length, 1);
   assert.equal(f.reads.length, 2);
   assert.match(f.menus.at(-1).status, /No cover requests sent/);
+  assert.equal(f.notices.length, 1, 'only the sending notice precedes the inline refusal');
   assert.equal(f.update().label, 'Update 1 cover');
   assert.equal(f.menu.pending.size, 0);
 });
