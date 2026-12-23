@@ -1883,6 +1883,46 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
     --knowledge-accent: #6cc3b0;
   }
 }
+/* Research Wiki scheduling is shared by New wiki and Wiki settings. */
+.wiki-schedule, .wiki-schedule-details {
+  display: grid;
+  min-width: 0;
+  gap: .45rem;
+}
+.wiki-schedule-details:empty { display: none; }
+.wiki-schedule-time, .wiki-schedule-days {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+}
+.wiki-schedule-time label { min-width: 0; }
+.wiki-schedule input[type=time] { box-sizing: border-box; min-width: 0; }
+.wiki-schedule-zone {
+  color: var(--knowledge-muted);
+  font: .8rem/1.3 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.wiki-schedule-days { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .3rem; }
+.wiki-schedule .wiki-schedule-days button {
+  padding: 0;
+  min-height: 2.3rem;
+  border: 1px solid var(--knowledge-line);
+  border-radius: .55rem;
+  background: var(--knowledge-paper);
+  color: var(--knowledge-ink);
+  font: 500 .9rem/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.wiki-schedule .wiki-schedule-days button[aria-pressed=true] {
+  border-color: var(--knowledge-accent);
+  background: var(--knowledge-accent);
+  color: var(--knowledge-paper);
+  font-weight: 700;
+}
+.wiki-schedule-days button:focus-visible { outline: 2px solid var(--knowledge-accent); outline-offset: 1px; }
+@media (max-width: 760px), (pointer: coarse) {
+  .wiki-schedule .wiki-schedule-days button { min-height: 44px; }
+}
 dialog.wiki-filing {
   box-sizing: border-box;
   width: min(34rem, calc(100% - 2rem));
@@ -2343,9 +2383,6 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
 .knowledge-resource-count[data-dossier-selection-count] { font-size: 0; }
 .knowledge-resource-count[data-dossier-selection-count]::after {
   content: attr(data-dossier-selection-count); color: var(--knowledge-accent); font-size: .6875rem;
-}
-.message-menu-list:is([aria-label="This page"],[aria-label="Link"],[aria-label="Image"],[aria-label="File"],[aria-label="PDF"]) > .menu-heading {
-  max-height: 28dvh; overflow: auto; overflow-wrap: anywhere; white-space: normal;
 }
 /* A preceding Undo notice must not cover the next shelf menu's last actions. */
 body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"]):has(> .menu-heading) {
