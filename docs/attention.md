@@ -765,12 +765,15 @@ Clicking a notification opens the topic, or, for a topic the reader has lost,
 the outcomes page. Neither the title, the counts nor a notification marks
 anything read.
 
-## Snoozing an Ask
+## Snoozing an Ask or an Accept card
 
 A person sends `ask.snooze` with target `{message_id}`, args `{until_ms}` and
-no expected message revision. The Ask must be waiting on that person
-(`NOT_WAITING`). The deadline must be an integer UTC millisecond after now
-and at most 365 days away (`INVALID_ARGUMENT`). Each person can have 200
+no expected message revision. The target must be an Ask waiting on that
+person or a current public deliverable awaiting that outcome owner's
+acceptance (`NOT_WAITING`). For a deliverable, use the payload message ID.
+For you, the dossier and Reader offer Accept, Reply… and Snooze in that
+order. Release notices keep OK and cannot be snoozed. The deadline must
+be an integer UTC millisecond after now and at most 365 days away (`INVALID_ARGUMENT`). Each person can have 200
 active snoozes (`TOO_MANY_SNOOZES`). Replacing one resets its timer.
 `ask.unsnooze` takes the same target and accepts empty args. Web sends
 `{if_until_ms}` with the displayed deadline for Wake now, Undo and Retry.
@@ -779,15 +782,18 @@ timer returns `SNOOZE_CHANGED` without changing it. An absent timer is a
 successful no-op. Waking never answers the question or reads the message.
 
 While the timer runs, that reader's waiting and addressed counts omit the
-Ask. Other addressees, unread counts and agent work checks keep their usual
-rules. The question still lists its waiting readers. Thread readers can see
+Ask or deliverable. The owner can still accept a snoozed deliverable from
+the dossier or Reader. Accepting, removing or replacing the payload clears
+the old timer. Other addressees, unread counts and agent work checks keep
+their usual rules. The question still lists its waiting readers. Thread readers can see
 active `question.snoozed` entries with `actor_id` and `until_ms`. The CLI
 prints these in local time. An answer clears the answering reader's timer.
 Resolution, withdrawal and removal clear all timers for that Ask.
 
 For you returns `snoozed` with a count and up to 50 visible items ordered
 by deadline. Each has `message_id`, `topic_id`, `workspace_id`, `asked_by`,
-`line`, `topic_title` and `until_ms`. Both plain and release-aware
+`line`, `topic_title` and `until_ms`. A deliverable also has `kind: "preview"`
+and uses its payload title for `line`. Both plain and release-aware
 windows include this list, including paged Answers. Only `release_only`
 reads omit it. The earliest previews that fit the remaining response
 budget are included. The count covers every visible snooze.
@@ -799,9 +805,9 @@ the reader answers the last displayed Ask before loading the next page.
 Existing integer cursors remain accepted.
 
 Counts return at the deadline. Health processes up to eight due timers at
-a time, checks that each Ask still waits, and queues a fresh Signal notice
-for configured readers. The woken Ask uses its wake time for arrival order
-and carries `wait.snooze` with `until_ms` and `woke_ms` until answered or
+a time, checks that each Ask or deliverable still waits, and queues a fresh
+Signal notice for configured readers. The woken card uses its wake time for
+arrival order and carries `wait.snooze` with `until_ms` and `woke_ms` until answered or
 snoozed again. The waiting reader also sees these times on that Ask as
 `question.snooze`, even when For you shows another Ask from the same dossier.
 The original message keeps its send time.

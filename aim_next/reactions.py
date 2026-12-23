@@ -281,6 +281,7 @@ class Reactions:
         self._sync_blocked_piece_for_message(db, message["id"], now=now)
         if value == 'yes':
             self._record_answer_receipt(db, actor, message, 'thumb', current + 1, value)
+            self._clear_answered_preview_timer(db, actor, message["id"])
         # A thumb reads/answers the message, leaving the person's fold choice
         # alone (1244). Replies still use Stacks._fold_answered.
         # The owner's 👍 on a cover's payload makes it Done, and taking it back takes Done back (Covers._cover_settle).
@@ -479,7 +480,8 @@ class Reactions:
 
     def _command_message_answer(self, db, actor, envelope):
         target, args, expected = envelope["target"], envelope["args"], envelope["expected"]
-        if set(args) != {"answer"} or args["answer"] not in ANSWERS:
+        if (args.keys() - {"answer", "note", "attachments"} or
+                not isinstance(args.get("answer"), str) or args["answer"] not in ANSWERS):
             raise Refusal("INVALID_ARGUMENT", "Name one message and answer yes (go ahead) or no (don't)")
         fenced = "message_revision" in expected
         message = self._reacted_message(db, actor, target, with_revision=fenced)
@@ -490,7 +492,7 @@ class Reactions:
             # The only exception is an addressed approver on an exact move Ask.
             if not move:
                 raise Refusal("NOT_ASKED", "Only a person this message asks can answer it")
-        from .ask_cover import is_closed_as_stale
+        from .ask_cover import answer_writing, is_closed_as_stale
         from .stale_asks import silence_closed
         if is_closed_as_stale(db, message["id"], actor):
             raise Refusal("QUESTION_NOT_WAITING", "Reopen the stale Ask before answering")
@@ -508,6 +510,8 @@ class Reactions:
         answer = args["answer"]
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"], "answer": answer}
         if row is not None and row["value"] == answer:
+            if "note" in args or "attachments" in args:
+                raise Refusal("INVALID_ARGUMENT", "That answer is already saved. Send your note in a reply.")
             return dict(result, answer_revision=current, changed=False), []
         version, _settled, cleared = self._react(db, actor, message, "answer", answer, current + 1, _now_ms(), True)
         # The asker is told as a reply is: a short message from the person to
@@ -516,9 +520,9 @@ class Reactions:
         if move:
             result["move_approval"] = move[0]
         said, affected = self._publish(db, actor, envelope["operation_id"], message["topic_id"], {
-            "body": body, "attachments": [], "quotes": [], "addressees": [message["author_id"]],
+            **answer_writing(args, body), "quotes": [], "addressees": [message["author_id"]],
             **({"reply_passage": move[1]} if move else {}),
-            "reply_to": message["id"], "intent": "tell"}, decision_reply=True)
+            "reply_to": message["id"], "intent": "tell"}, decision_reply=True, own_attachments_only=True)
         if move:
             result["reply_basis"] = said["reply_basis"]
         self._record_answer_receipt(db, actor, message, 'answer', current + 1, answer, said['message_id'])

@@ -23,7 +23,7 @@ class Native:
         self.passage = passage
         self.reason = None
         self.body = 'Continue: the named artifact is present; the queue is external.'
-        self.no_tldr = None
+        self.no_tldr = self.long_reason = None
 
     def call(self, method, params):
         self.calls.append((method,params))
@@ -45,6 +45,7 @@ class Native:
             result = {'data':[{'turnId':params['turnId'],'item':{'type':'agentMessage','phase':'final_answer',
                 'text':json.dumps({'body':self.body,
                     **({'no_tldr': self.no_tldr} if self.no_tldr is not None else {}),
+                    **({'long_reason': self.long_reason} if self.long_reason is not None else {}),
                     'recommendation':'continue','evidence_message_ids':[self.source],
                     'next_checkpoint':'Verify the deployed artifact',
                     **({'reply_without_quote':self.reason} if self.reason is not None else {'reply_passage':self.passage})})}}], 'nextCursor':None}
@@ -121,6 +122,7 @@ class DispatchCase(unittest.TestCase):
 
         self.identity = self.ok(self.request(op='summary-exception', assignment='Review the next artifact'))['assessment_id']
         self.native.no_tldr = '  The result uses a fixed report format.  '
+        self.native.long_reason = '  The entire review belongs in this report.  '
         result = self.run_assessment()
         self.assertEqual(result['status'], 'reported')
         self.assertEqual(result['no_tldr'], self.native.no_tldr.strip())

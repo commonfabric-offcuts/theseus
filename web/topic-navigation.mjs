@@ -248,6 +248,32 @@ function topicListTitle(title, limit) {
   return title;
 }
 
+// The open topic owns the title and placement. Only a strictly newer
+// attention update can supersede the list's reader-specific fields.
+const readerFields = ['wait_counts', 'waiting_roots', 'waiting_on', 'asks', 'cover_waiting',
+  'unread', 'addressed', 'needs_you'];
+function currentRow(retained, current) {
+  const row = { ...retained, ...current };
+  if (!retained) return row;
+  if (!(current.wait_counts_at > (retained.read_ms ?? 0))) {
+    for (const key of readerFields) {
+      if (Object.hasOwn(retained, key)) row[key] = retained[key];
+      else delete row[key];
+    }
+    delete row.wait_counts_at;
+  } else if (validWaitCounts(current.wait_counts) && current.needs_you == null) {
+    // Attention omits Core's combined total. Subtract the old waits to
+    // isolate named messages that were not also Asks, then add live waits.
+    const previous = waitTotal(retained.wait_counts), waiting = waitTotal(current.wait_counts);
+    if (waiting !== previous || !validWaitCounts(retained.wait_counts)) {
+      const named = row.addressed ?? 0;
+      const separate = Math.min(named, Math.max(0, needsYou(retained) - previous));
+      row.needs_you = separate + waiting;
+    }
+  }
+  return row;
+}
+
 // Only workspace navigation data lives here. Existing sessions own all writing.
 export class TopicPages {
   // apart: the open topics are listed apart from the outcome's Build topics,
@@ -280,7 +306,7 @@ export class TopicPages {
     const items = [...loaded.values()].filter(item => item.id !== current?.id && inRoot(item));
     const retained = loaded.get(current?.id);
     if (visibleHere && (confirmed || !retained || inRoot(retained))) {
-      const row = { ...retained, ...current };
+      const row = currentRow(retained, current);
       if (typeof current.title === 'string' && current.title_truncated === undefined) delete row.title_truncated;
       items.push(row);
     }
@@ -307,16 +333,26 @@ export class TopicPages {
     if (answer.next_cursor !== null && (!answer.items.length || answer.next_cursor !== topicPosition(answer.items.at(-1)))) fail();
     // The person's own order of the outcome's topics, which every page carries (outline-order.mjs).
     const order = orderOf(answer, true);
+    // wait_counts_at is a commit sequence, not wall time. workspace_topics
+    // may omit a watermark. The draft captures the attention version before
+    // the read, so an update arriving during the request can still win.
+    const read_ms = answer.read_ms ?? answer.commit_seq ?? this.current?.wait_counts_at;
+    const snapshot = item => {
+      const row = structuredClone(item);
+      if (read_ms != null) row.read_ms = read_ms;
+      else if (validWaitCounts(row.wait_counts)) row.read_ms ??= 0;
+      return row;
+    };
     if (cursor === null) {
       const item = answer.conversation_topic;
       if (item != null && (typeof item.id !== 'string' || !item.id || item.workspace_id !== this.workspaceId || typeof item.title !== 'string' || !Number.isSafeInteger(item.list_position) || item.list_position < 0)) fail();
       this.loaded.clear();
-      this.conversation = item == null ? null : structuredClone(item);
+      this.conversation = item == null ? null : snapshot(item);
       this.outlineScope = answer.outline_scope;
       this.folders = answer.folders;
       this.selectedHome = answer.selected_home;
     }
-    for (const item of answer.items) this.loaded.set(item.id, structuredClone(item));
+    for (const item of answer.items) this.loaded.set(item.id, snapshot(item));
     if (order) this.order = order;
     this.next = answer.next_cursor; this.started = true;
     if (groups !== undefined) this.groups = { done: groups.done, archived: groups.archived };
@@ -712,7 +748,7 @@ export class TopicRail {
   question(id, advance = false) {
     for (const list of this.lists) {
       const item = list.pages.items.find(item => item.id === id);
-      if (item) return advance ? nextQuestionOf(item, this.reader) : questionOf(item, this.reader);
+      if (item) return railQuestion(item, this.reader, advance);
     }
     return null;
   }
@@ -805,7 +841,7 @@ export class TopicRail {
     if (this.selectTopic) link.draggable = hasPlacement(item);
     if ((Number.isSafeInteger(waiting) && waiting > 0) || (this.outline && showWaitBadge)) link.setAttribute('data-cover-waiting', '');
     else link.removeAttribute('data-cover-waiting');
-    const question = questionOf(item, this.reader);
+    const question = railQuestion(item, this.reader);
     link.href = routeHref(hasUnread(item)
       ? topicTarget(item.id, null, 'unread')
       : topicTarget(item.id, question, question || showWaitBadge ? 'waiting' : null));
@@ -1183,6 +1219,13 @@ const questionsOf = (item, reader) => (Array.isArray(item?.asks) ? item.asks : [
 export const firstActiveQuestionOf = (item, reader) => oldestFirst(questionsOf(item, reader))[0]?.message_id ?? null;
 export const questionOf = (item, reader) => firstActiveQuestionOf(item, reader) ?? waitingQuestion(item, reader);
 export const nextQuestionOf = (item, reader) => presses.next('topic:' + item.id, questionsOf(item, reader))?.message_id ?? waitingQuestion(item, reader);
+// Attention can clear the last Ask before the topic's message list catches
+// up. Keep the link and a plain press in sync with the badge. Conversation
+// still allows inspection of another person's question.
+function railQuestion(item, reader, advance = false) {
+  if (item.kind !== 'conversation' && validWaitCounts(item.wait_counts) && !item.wait_counts.questions) return null;
+  return advance ? nextQuestionOf(item, reader) : questionOf(item, reader);
+}
 // What a topic's row carries after its title, in the outline and in the right
 // rail alike (item 297): its unread count (marked when part of it was sent to
 // the reader by name), where it stands (Waiting on you, Ready for review…) and
@@ -1201,7 +1244,8 @@ export const landsOnUnread = (target, event = null) => Boolean(
   event?.detail === 0 && target?.querySelector?.('.rail-pip[data-lands]') ||
   event?.detail === 0 && target?.querySelector?.('.unread-count[data-lands]'));
 export const landsOnWaiting = target => Boolean(target?.closest?.('.rail-need[data-lands]') || target?.closest?.('.topic-state[data-lands]'));
-export const hasReaderWait = (item, reader) => waitTotal(item?.wait_counts) > 0 || waitsOn(item).includes(reader);
+export const hasReaderWait = (item, reader) => validWaitCounts(item?.wait_counts)
+  ? waitTotal(item.wait_counts) > 0 : waitsOn(item).includes(reader);
 // Only the left outline uses the three states. Keep the unread destination
 // separate from the question destination, even when they share one row.
 export function paintRailPip(host, item) {
