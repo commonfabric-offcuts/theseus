@@ -39,6 +39,19 @@ def main():
         activity = post("t1", "The sign shop needs the artwork by Thursday.")
         shared = post("t1", "Can we use blue for the signs at 10 AM?", "ask")
         jordan = post("t1", "Can I order the green paint?", "ask", "third")
+        if "--rail" in sys.argv:
+            for topic, title in (("t2", "Paint gate"), ("t3", "Shopping list")):
+                source = {"kind": "new_topic", "id": "open-" + topic, "workspace_id": "w1"}
+                case.committed(case.save_draft("draft-" + topic, source, topic, "Garden supplies",
+                               opening={"workspace_id": "w1", "title": title, "participants": ["agent-a"]}))
+                case.committed(case.prepare("draft-" + topic, topic, submission="send-" + topic, send_op="create-" + topic))
+                case.committed(case.command("topic.create_and_send", {"submission_id": "send-" + topic},
+                               target={"topic_id": topic}, op="create-" + topic))
+            case.committed(case.command("folder.create", {"name": "Filing"}, {"workspace_id": "w1"}))
+            case.committed(case.command("message.star", {"starred": True}, {"message_id": activity}, {"star_revision": 0}))
+            case.committed(case.memory(item="garden-note", actor="owner", title="Garden note"))
+            case.committed(case.command("memory.star", {"starred": True}, {"item_id": "garden-note"}, {"star_revision": 0}))
+            post("t1", "https://example.org/garden")
         profile = case.path.parent / "person-pages.json"
         write_profile(profile, case.path, case.store.instance_id, "owner", binding=case.binding)
         server = server_for_profile(profile, 0, ROOT / "web")

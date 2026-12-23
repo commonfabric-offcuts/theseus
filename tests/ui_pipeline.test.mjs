@@ -210,7 +210,7 @@ test('the rail’s Pipeline row shows while the pipeline is on, with Waiting on 
   answer = { pipeline: { title: 'Release pipeline', asks: 1, work: null } };
   await row.load();
   const [link] = host.children;
-  assert.deepEqual([section.hidden, row.on, link.text, link.href, link['aria-current']], [false, true, 'Release pipelineWaiting on you', '?pipeline=w1', 'page']);
+  assert.deepEqual([section.hidden, row.on, link.text, link.dataset.href, link['aria-current']], [false, true, 'Release pipelineWaiting on you', '?pipeline=w1', 'page']);
   answer = { error: { message: 'busy' } };
   assert.equal(await row.load(), false);
   assert.equal(host.children[0], link, 'a failed read keeps what was shown');

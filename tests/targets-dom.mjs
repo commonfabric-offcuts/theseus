@@ -17,7 +17,15 @@ export function installDocument(t) {
     get childNodes() { return this.children; }
     get firstChild() { return this.children[0] ?? null; }
     get lastChild() { return this.children[this.children.length - 1] ?? null; }
-    get dataset() { return Object.fromEntries(Object.entries(this.attributes).filter(([k]) => k.startsWith('data-')).map(([k, v]) => [k.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase()), v])); }
+    get dataset() {
+      const data = Object.fromEntries(Object.entries(this.attributes).filter(([k]) => k.startsWith('data-'))
+        .map(([k, v]) => [k.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase()), v]));
+      return new Proxy(data, { set: (values, key, value) => {
+        this.setAttribute('data-' + key.replace(/[A-Z]/g, c => '-' + c.toLowerCase()), value);
+        values[key] = String(value);
+        return true;
+      } });
+    }
     get textContent() { return this.children.map(child => child.textContent).join(''); }
     set textContent(value) { for (const child of this.children) child.parent = null; this.children = []; if (String(value) !== '') this.append(String(value)); }
     get className() { return this.attributes.class ?? ''; }
