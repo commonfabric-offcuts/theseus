@@ -182,9 +182,13 @@ class OutlineOrder:
         if places == current:
             return dict(result, order_revision=revision, changed=False), []
         revision += 1
+        affected = self._write_outline_order(db, actor, within, workspace_id, encoded, revision)
+        return dict(result, order_revision=revision, changed=True), affected
+
+    def _write_outline_order(self, db, actor, within, workspace_id, encoded, revision):
         db.execute("INSERT INTO outline_orders(actor_id,within,ids,revision) VALUES (?,?,?,?) "
                    "ON CONFLICT(actor_id,within) DO UPDATE SET ids=excluded.ids,revision=excluded.revision",
                    (actor, within, encoded, revision))
         kind, key = ("topic_order", workspace_id) if workspace_id else ("outcome_order", actor)
         self._change(db, "actor", actor, kind, key, revision)
-        return dict(result, order_revision=revision, changed=True), [{"kind": kind, "id": key, "version": revision}]
+        return [{"kind": kind, "id": key, "version": revision}]

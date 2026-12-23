@@ -72,10 +72,11 @@ export function coverAnswers(doc, wait, context) {
       for (const choice of buttons) choice.disabled = true;
       status.textContent = '';
       try {
-        const receipt = await current.reactions.answer({
+        const send = writing => context.current?.() !== false && current.reactions.answer({
           id: wait.ask_id, revision: wait.revision,
           reactions: { version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: wait.answer_revision }
-        }, answer, null, null, host);
+        }, answer, null, null, host, writing);
+        const receipt = await (context.withCoverNote ? context.withCoverNote(button, send) : send());
         await recorded?.(receipt, answer);
       } catch (error) { status.textContent = error.message; }
       finally {
