@@ -38,7 +38,9 @@ function fixture(t, fields = {}) {
       assert.equal(mark.firstElementChild.getAttribute('data-glyph'), icon);
       assert.equal(mark.firstElementChild.getAttribute('width'), '14');
       assert.equal(mark.dataset.state, state);
-      assert.equal(button.getAttribute('aria-label').split(', ').includes('pinned'), icon === 'pin');
+      const label = button.getAttribute('aria-label');
+      assert.equal(label.split(', ').includes('pinned'), icon === 'pin');
+      if (icon === 'pin') assert.ok(label.startsWith('pinned, '));
     }
   };
   const pins = new TopicPins({ host, topicId: 't', bootstrap: { instance_id: 'i', actor: 'a' },

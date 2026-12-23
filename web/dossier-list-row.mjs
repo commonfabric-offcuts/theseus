@@ -59,8 +59,8 @@ export function paintDossierListRow(controls, row, current = false, {
     ? [(inWindow || closed) && feedState, coverWords].filter(Boolean).join(' · ')
     : [coverWords, closed && 'not in the feed'].filter(Boolean).join(' · ');
   const provenance = row.outside === true && row.author_name;
-  const label = [row.title, provenance && outsideName(provenance, row), row.done && 'Done', row.waits && 'waits on you', row.unread && `${row.unread} new`,
-    folder && pinned && 'pinned', row.starred && 'starred', row.reply_draft && 'unsent reply',
+  const label = [folder && pinned && 'pinned', row.title, provenance && outsideName(provenance, row), row.done && 'Done', row.waits && 'waits on you', row.unread && `${row.unread} new`,
+    row.starred && 'starred', row.reply_draft && 'unsent reply',
     folder ? spoken : [spoken, closed && 'not in the feed'].filter(Boolean).join(' · '),
     waitWords(row.wait_counts), folder && feedState].filter(Boolean).join(', ');
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);

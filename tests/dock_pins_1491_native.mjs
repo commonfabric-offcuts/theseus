@@ -57,7 +57,7 @@ try {
       const nested = await post('Bridge inspection');
       const child = await post('The footbridge reopens on Monday.', { reply_to: nested });
       const fresh = await post('Trail conditions', { sender: agent, divergence_reason: 'A separate update about the trail.' });
-      const waiting = await post('Weekend departure');
+      const waiting = await post('Weekend departure and arrangements for the return trip over the mountain pass');
       const target = await post('Route map');
       const cover = await control({ method: 'stack_act', operation_id: op(), sender: actor, message_id: waiting,
         kind: 'stack.cover', args: { nature: 'Decision', waiting: [{ text: 'Choose a time to leave', default: 'Nine' }] } });
@@ -110,10 +110,20 @@ try {
           const row = document.querySelector(selector + ' button[data-open-dossier="' + id + '"]');
           const mark = row.querySelector('.open-dossier-mark');
           const icon = mark.firstElementChild;
+          const title = row.querySelector('.open-dossier-title');
+          const bounds = title.getBoundingClientRect(), box = icon.getBoundingClientRect();
+          const action = row.parentElement.querySelector('.open-dossier-unread-action:not([hidden])');
+          const hit = action?.getBoundingClientRect();
           return [name, { glyph: icon.dataset.glyph, first: window.dockFirst[selector + id],
+            selected: row.getAttribute('aria-current'), muted: getComputedStyle(row.querySelector('.open-dossier-detail')).color,
+            titleX: bounds.x, gap: bounds.x - box.right, offset: bounds.y + bounds.height / 2 - box.y - box.height / 2,
+            clipped: title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis',
+            actionGap: hit && hit.left - bounds.right, actionX: hit?.x,
+            clickable: hit && action.contains(document.elementFromPoint(hit.x + hit.width / 2, hit.y + hit.height / 2)),
             text: row.getAttribute('aria-label'), state: mark.dataset.state, color: getComputedStyle(mark).color,
             stroke: getComputedStyle(icon.querySelector('path')).stroke, size: icon.getBoundingClientRect().width }];
         })), { selector, ids });
+        const desktopRail = !phone && selector === rail;
         for (const [name, entry] of Object.entries(rows)) {
           const pinned = !baseline && !['closed', 'nested'].includes(name);
           const icon = pinned ? 'pin' : ['closed', 'kept'].includes(name) ? 'dossier-closed' : 'dossier-open';
@@ -121,11 +131,32 @@ try {
           assert.equal(entry.glyph, icon, name);
           assert.equal(entry.text.split(', ').includes('pinned'), pinned, name);
           assert.equal(entry.state, name === 'waiting' ? 'waiting' : name === 'fresh' ? 'new' : 'read', name);
-          assert.equal(entry.size, 14);
+          if (pinned) assert.ok(entry.text.startsWith('pinned, '));
+          // Desktop intentionally hides ordinary folders to leave room for titles.
+          assert.equal(entry.size, desktopRail && !pinned ? 0 : 14, name);
+          if (desktopRail && pinned) {
+            assert.equal(entry.color, entry.muted);
+            assert.equal(entry.gap, 4);
+            assert.ok(Math.abs(entry.offset) <= 1, name + ' alignment');
+          }
           assert.equal(entry.stroke, entry.color);
         }
-        assert.notEqual(rows.waiting.color, rows.kept.color);
-        assert.notEqual(rows.fresh.color, rows.nested.color);
+        if (desktopRail) {
+          assert.equal(rows.fresh.selected, 'true');
+          assert.equal(rows.waiting.clipped, true);
+          assert.ok(rows.waiting.actionGap >= 0);
+          assert.ok(rows.waiting.clickable && rows.fresh.clickable);
+          assert.equal(rows.target.titleX - rows.nested.titleX, baseline ? 0 : 18);
+          if (!baseline) {
+            const selected = page.locator(rail + ' ' + button(fresh));
+            await selected.hover();
+            const pin = selected.locator('.open-dossier-mark');
+            assert.equal(await pin.evaluate(el => getComputedStyle(el).color), rows.fresh.muted);
+          }
+        } else {
+          assert.notEqual(rows.waiting.color, rows.kept.color);
+          assert.notEqual(rows.fresh.color, rows.nested.color);
+        }
         return rows;
       }
       await openRail();
@@ -157,6 +188,10 @@ try {
           const row = page.locator(selector + ' ' + button(target));
           await row.locator('.open-dossier-mark [data-glyph="' + icon + '"]').waitFor({ state: 'attached' });
           assert.equal((await row.getAttribute('aria-label')).split(', ').includes('pinned'), on && !baseline);
+          if (!phone && selector === rail) {
+            const width = await row.locator('.open-dossier-mark .glyph').evaluate(el => el.getBoundingClientRect().width);
+            assert.equal(width, on && !baseline ? 14 : 0);
+          }
         }
         sample.changes.push({ action, icon });
         release();

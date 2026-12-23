@@ -580,6 +580,17 @@ html body .message-menu-list.dock-join-menu{z-index:96}
   #things li:has(>.open-dossier-unread-action:not([hidden]))>.open-dossier-row{grid-template-columns:minmax(0,1fr)}
   #things .open-dossier-row>.open-dossier-mark,
   #things .open-dossier-unread[data-signal=new]{display:none}
+  /* Keep the caption flush with the shelf so its unread shortcut stays
+     on the edge. Only a pinned row needs space before its title. */
+  #things .open-dossier-row:has(>.open-dossier-mark>[data-glyph=pin]){
+    align-content:center;
+    >.open-dossier-mark{
+      display:flex;grid-area:1/1;place-self:start;margin:0;padding:0;height:1lh;
+      @media(forced-colors:none){color:var(--muted)}
+    }
+    >.open-dossier-words{grid-area:1/1}
+    .open-dossier-caption,.open-dossier-detail{padding-inline-start:calc(14px + 4px)}
+  }
   #things .open-dossier-row:has(>.open-dossier-mark[data-state=new]){
     .open-dossier-title{font-weight:600}
     .open-dossier-caption{

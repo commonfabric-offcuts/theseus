@@ -787,6 +787,9 @@ the reader pinned that opening as a whole dossier or cover in this topic.
 Pinning a picture or an individual reply leaves the folder unchanged.
 The Dock uses this field before the Pins summary arrives, then follows the
 reader's confirmed pin changes, including Undo, in both lists.
+The desktop rail puts a muted pin before the title only on pinned rows.
+The unread shortcut stays on the shelf edge. In the popup and on touch
+screens the pin replaces the folder and keeps its state color.
 
 With `include_notices: true`, an open public agent post that makes no ask
 and is the only visible message in its dossier carries
