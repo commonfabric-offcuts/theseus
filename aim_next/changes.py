@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from .contract import LIMITS, Refusal, _identifier, _json, _page_size
 from .knowledge import DISPUTE_KEY, DISPUTE_KEY_ACCESS, LINKED_CHANGE_READABLE
+from .wiki_page_stars import WIKI_STAR_CHANGE_READABLE
 
 
 _CHANGE_PAGE = (
@@ -11,7 +12,7 @@ _CHANGE_PAGE = (
 )
 _SCOPE_CHANGE_PAGE = _CHANGE_PAGE.format(key="c.resource_id")
 _ACTOR_CHANGE_PAGE = _CHANGE_PAGE.format(
-    key=f"CASE WHEN ({DISPUTE_KEY_ACCESS}) AND ({LINKED_CHANGE_READABLE}) THEN "
+    key=f"CASE WHEN ({DISPUTE_KEY_ACCESS}) AND ({LINKED_CHANGE_READABLE}) AND ({WIKI_STAR_CHANGE_READABLE}) THEN "
         f"CASE WHEN c.resource_kind='linked_knowledge' THEN json_extract(c.resource_id,'$[1]') "
         f"ELSE {DISPUTE_KEY} END END")
 

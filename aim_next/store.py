@@ -125,12 +125,13 @@ from .wiki_recording import command_actor as wiki_recording_actor
 from .wiki_suggestions import WikiSuggestions
 from .wiki_frame import WikiFrameViews
 from .wiki_build import WikiBuild
+from .wiki_page_stars import WIKI_PAGE_STAR_UP
 from .wiki_views import WikiViews
 from .wiki_pictures import WikiPictures
 from .wiki_dossiers import WikiDossiers
 from .knowledge_wiki_later import WIKI_LATER_UP
 from .data_subjects import DataSubjectMessages
-SCHEMA_VERSION = "108"
+SCHEMA_VERSION = "109"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -241,7 +242,8 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
                               WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA + list(EMOJI_UP) + list(DESIGN_UP) +
                               DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP + KNOWLEDGE_HISTORY_UP +
-                              WIKI_UP + WIKI_LATER_UP + WIKI_PLACEMENT_INDEX_UP + PULSE_UP + OUTCOME_PULSE_UP + PEOPLE_SCHEMA):
+                              WIKI_UP + WIKI_LATER_UP + WIKI_PLACEMENT_INDEX_UP + PULSE_UP + OUTCOME_PULSE_UP +
+                              PEOPLE_SCHEMA + WIKI_PAGE_STAR_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -770,7 +772,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 from .dossier_positions import FORMAT
                 outline_version = db.execute("SELECT value FROM metadata WHERE key=?", ('outcome_list:' + actor,)).fetchone()
                 return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"],
-                                         "image_stars": ["image-stars-v1"], "outline_star_pages": ["outline-star-pages-v1"],
+                                         "image_stars": ["image-stars-v1"],
+                                         "outline_star_pages": ["outline-star-pages-v1", "outline-star-pages-v2"],
                                          "dossier_reading": ["dossier-reading-v1"]},
                         "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
                         "authority": self._authority.facts(fence.record), "runner": self._runner_facts(db),
@@ -1324,7 +1327,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             {"kind": "workspace", "id": workspace["id"], "version": version}]
 
     def _view_outline_star_pages(self, db, actor, args):
-        """First dossier, Notebook and picture star pages for one slice of the visible outline."""
+        """First dossier, Notebook, picture and Wiki star pages for visible outline topics."""
         topics = args.get("topic_ids")
         if not isinstance(topics, list) or not 1 <= len(topics) <= 20:
             raise Refusal("INVALID_ARGUMENT", "Name one to twenty outline topics")
@@ -1343,7 +1346,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 pictures = self._view_image_stars(db, actor, scope)
             except Refusal as refusal:
                 pictures = {"instance_id": self.instance_id, "error": {"code": refusal.code, "message": refusal.message}}
-            return {"topic_id": topic, "stars": dossiers, "memory_stars": pages, "image_stars": pictures}
+            return {"topic_id": topic, "stars": dossiers, "memory_stars": pages, "image_stars": pictures,
+                    "wiki_page_stars": self._wiki_star_page(db, actor, topic, scope)}
 
         # Each parent keeps its own cursor for More. The outside page also
         # respects the usual byte bound when previews are unusually large.

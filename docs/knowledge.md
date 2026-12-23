@@ -461,6 +461,7 @@ sources, author and original topic when placed or moved.
 | `knowledge.page_rename` | `{page_id}` | `name` |
 | `knowledge.page_retire` | `{page_id}` | None |
 | `knowledge.page_restore` | `{page_id, operation_id}` | None. Requires `expected.page_revision` from the Delete receipt. |
+| `knowledge.page_star` | `{wiki_id, page_id}` | `starred` (boolean). Requires `expected.star_revision`. |
 | `knowledge.page_done` | `{page_id}` | `done` (boolean) |
 | `knowledge.page_description_set` | `{wiki_id, page_id}` | `words` and `fact_id` (null before the first line). Requires `expected.fact_revision`, or 0 when there is no current line. |
 | `knowledge.page_link` | `{page_id}` | `linked` (boolean) and `facts`, 1–25 distinct `{fact_id, fact_revision}` selections |
@@ -503,6 +504,24 @@ contains `fact_id`, `fact_revision`, and `words`. With
 `fact_count` for the Delete confirmation. Copy link uses
 `?topic=TOPIC&wiki=WIKI&page=PAGE`. Saved links with `wiki_page` open the same
 page. Both forms check topic access and the page's current membership in that Wiki.
+
+A reader can star a current member page in a readable Wiki. A star belongs to
+that reader and that Wiki/page pair. `knowledge_page` with a `wiki_id` and
+`knowledge_wiki_sections` include `starred` and `star_revision` inside `page`.
+A pair the reader has never changed returns `false` and revision `0`. Each
+committed act returns `{wiki_id, page_id, starred, star_revision}`. The actor's
+private changes stream records `wiki_page_star` with the JSON array
+`[wiki_id, page_id]` as `resource_id`. Reading that stream still requires
+current access to the Wiki and page.
+
+`wiki_page_stars` accepts `topic_id`, optional `limit`, and the numeric
+`cursor` from the last page. From the Wiki's owning topic it returns the current
+reader's starred rows, newest star first, as `{star, wiki_id, wiki_name,
+page_id, page_name, topic_id}`. It omits retired pages, archived Wikis, and
+inaccessible pages even if the reader starred them before. Undo of retirement
+restores the original star if the reader still has access. The same view is
+included as `wiki_page_stars` in each readable `outline_star_pages` topic.
+Core advertises the additive shape as `outline-star-pages-v2` alongside v1.
 
 Placing a fact requires a current page and `expected.fact_revision`.
 The field belongs to the page's topic, and field names use case-folded

@@ -4,6 +4,7 @@ from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _js
 from .data_subjects import contents_unread, sections_unread, wiki_unread
 from .knowledge_pages import PAGE_COLUMNS
 from .knowledge import RECALL_READABLE, _knowledge_text
+from .wiki_page_stars import WikiPageStars
 from .wiki_proposals import PLACED_PROPOSALS
 
 
@@ -156,7 +157,7 @@ def _pack_discussion_marks(page, field, *additional_refs):
     return page
 
 
-class WikiFrameViews:
+class WikiFrameViews(WikiPageStars):
     def _signal_wiki_page(self, db, page_id, workspace_id):
         # This reuses the linked Knowledge actor key. The changes reader
         # rechecks both outcomes before sending it, just as for linked facts.
@@ -236,7 +237,10 @@ class WikiFrameViews:
 
     def _wiki_frame_page(self, db, actor, wiki_id, page_id):
         wiki = self._wiki(db, actor, wiki_id)
-        page = self._wiki_page(db, actor, page_id)
+        return self._wiki_member_page(db, actor, wiki, page_id)
+
+    def _wiki_member_page(self, db, actor, wiki, page_id):
+        page = self._wiki_page(db, actor, page_id, checked_workspace=wiki['workspace_id'])
         if page['state'] != 'current' or db.execute(
             "SELECT 1 FROM knowledge_wiki_pages WHERE wiki_id=? AND page_id=?",
             (wiki['id'], page['id']),
@@ -398,7 +402,8 @@ class WikiFrameViews:
             db, actor, page, [*(row['name'] for row in rows[:limit]), *fixed_tabs],
         ) if rows or 'cursor' in args else {}
         topic_title = db.execute("SELECT title FROM topics WHERE id=?", (page['topic_id'],)).fetchone()
-        answer = {'instance_id': self.instance_id, 'page': dict(page, topic_title=topic_title['title']),
+        star = self._wiki_page_star(db, actor, args['wiki_id'], page['id'])
+        answer = {'instance_id': self.instance_id, 'page': dict(page, topic_title=topic_title['title'], **star),
                   **_discussion_marks(db, unread)}
         if not overview and first_page:
             note = None
