@@ -147,7 +147,11 @@ async function verifyReadOnly(p, host, name) {
   await code.scrollIntoViewIfNeeded();
   await p.evaluate(() => document.fonts.ready);
   assert.equal(await code.getAttribute('title'), null);
-  assert.notEqual(await code.evaluate(e => getComputedStyle(e).backgroundColor), 'rgba(0, 0, 0, 0)');
+  const { designed, background } = await code.evaluate(element => ({
+    designed: Boolean(element.closest('.designed-card')),
+    background: getComputedStyle(element).backgroundColor,
+  }));
+  assert.equal(background === 'rgba(0, 0, 0, 0)', !designed && !process.argv.includes('--control'));
   const place = () => code.evaluate(element => {
     const chip = element.getBoundingClientRect(), line = element.parentElement.getBoundingClientRect();
     return [chip.left - line.left, chip.top - line.top, chip.width, chip.height].map(value => Math.round(value * 100) / 100);

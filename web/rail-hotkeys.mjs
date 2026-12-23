@@ -1,3 +1,4 @@
+import { linkHref } from './rail-links.mjs';
 import { parseRoute, routeHref, routeKey } from './topic-navigation.mjs';
 
 export const RAIL_DIGITS = Object.freeze(['1','2','3','4','5','6','7','8','9','0']);
@@ -67,7 +68,7 @@ export class RailHotkeys {
         if (this.queued) return; this.queued = true;
         queueMicrotask(()=>{ this.queued = false; this.paint(); });
       });
-      this.observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['href','data-topic-id','data-workspace-id','data-page-id','data-dossier-id']});
+      this.observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['href','data-href','data-topic-id','data-workspace-id','data-page-id','data-dossier-id']});
     }
   }
   begin() { this.handles = null; this.bound=false; this.current=null; this.menu?.close(false); }
@@ -83,14 +84,14 @@ export class RailHotkeys {
   }
   ready(handles) { this.handles=handles; this.bind(handles.bootstrap); }
   rows() {
-    const rows = [...this.root.querySelectorAll('a[href]')];
+    const rows = [...this.root.querySelectorAll('a[href], a[data-href]')];
     if (this.health) rows.push(this.health);
     return rows;
   }
   describe(row) {
     if (!row || (row !== this.health && !this.root.contains(row))) return null;
     try {
-      const url = new URL(row.href,this.doc.defaultView.location.href);
+      const url = new URL(linkHref(row),this.doc.defaultView.location.href);
       if (url.origin !== this.doc.defaultView.location.origin || url.pathname !== '/') return null;
       let target = row.pageTarget ?? parseRoute(url);
       // Topic questions evolve; the identity is the topic, while an actual

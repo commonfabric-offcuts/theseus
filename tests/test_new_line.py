@@ -340,10 +340,11 @@ class CountLeadsThereCase(ReaderCase):
         for depth in range(1, 19):
             author = "owner" if depth % 2 else "agent-a"
             previous = self.post(author, "Bed %d: more compost" % depth, reply_to=previous,
-                                 **({} if author == "owner" else {"addressees": ["owner"], "intent": "tell"}))
+                                 **({} if author == "owner" else {"addressees": ["owner"], "intent": "tell", "exchange": "Spring beds"}))
             # Other talk between agents lands between the dossier's replies, as it does in a busy topic.
             self.post("agent-b", "Watering rota note %d" % depth, addressees=["agent-a"], intent="tell")
-        target = self.post("agent-a", "The 9:58 note: the tomatoes go in the south bed.", reply_to=previous, addressees=["owner"], intent="tell")
+        target = self.post("agent-a", "The 9:58 note: the tomatoes go in the south bed.", reply_to=previous,
+                           addressees=["owner"], intent="tell", exchange="Spring beds")
         newer = previous = target
         for n in range(118):
             if n % 2:
@@ -352,7 +353,7 @@ class CountLeadsThereCase(ReaderCase):
                 # The reader's own replies answer the agent's, never the note itself, which a reply would settle.
                 author = "owner" if n % 4 == 2 else "agent-a"
                 previous = self.post(author, "Later reply %d" % n, reply_to=previous,
-                                     **({} if author == "owner" else {"addressees": ["owner"], "intent": "tell"}))
+                                     **({} if author == "owner" else {"addressees": ["owner"], "intent": "tell", "exchange": "Spring beds"}))
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id='t1' AND seq>(SELECT seq FROM messages WHERE id=?)", (target,)), [(118,)])
         # Everything else is read; the 9:58 note alone waits for the reader.
         seq = self.at(target)["seq"]

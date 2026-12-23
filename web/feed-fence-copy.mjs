@@ -107,6 +107,14 @@ export function mountFeedFences(host) {
     if (!on && (anchor.contains(event.relatedTarget) || control.contains(event.relatedTarget))) return;
     control.toggleAttribute('data-hover', on);
   }
+  function copyFocus(event, focused) {
+    const anchor = fences.get(event.target);
+    if (anchor?.classList.contains('inline-code-click')) {
+      anchor.toggleAttribute('data-copy-focus', focused && event.target.matches(':focus-visible'));
+    }
+  }
+  layer.addEventListener('focusin', event => copyFocus(event, true));
+  layer.addEventListener('focusout', event => copyFocus(event, false));
   const mutation = new win.MutationObserver(reconcile);
   mutation.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden','class','data-folded','data-head-open'] });
   resize.observe(host);

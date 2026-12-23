@@ -955,7 +955,7 @@ export class TopicPins {
     }
     for (const item of [...row.items.values()].sort((a, b) => a.seq - b.seq)) {
       if (pin.kind === 'cover') continue;
-      const signature = JSON.stringify([revisionOf(item), item.removal, item.withdrawal, item.preview,
+      const signature = JSON.stringify([revisionOf(item), item.removal, item.withdrawal, item.preview, item.struck,
         item.attachments, item.design, item.acts?.name, item.question, item.answered_in, item.subjects, item.wiki_done, item.replied]);
       const old = row.nodes.get(item.id);
       if (old?.signature === signature) {

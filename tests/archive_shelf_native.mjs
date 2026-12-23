@@ -312,7 +312,7 @@ try {
       await page.locator(`.shelf-dossier[data-id="${ids.two}"]`).click(); await becomes(d => d.feed.includes(ids.two) && d.ghosts === 0, 'two brought back');
       await archive(ids.three); await becomes(d => d.replicas.length === 1 && d.replicas[0].id === ids.three && d.ghosts === 0, 'three on the shelf again'); seen.push('shelf taking over closes Archived (N)');
       for (const [to, wants] of [[there, 0], [here, 1], [there, 0], [here, 1]]) {
-        await page.evaluate(id => document.querySelector(`#rail a[href$="topic=${id}"]`).click(), to);
+        await page.evaluate(id => document.querySelector(`#outline a.nav-item[data-topic-id="${id}"]`).click(), to);
         d = await becomes(d => d.replicas.length === wants && d.feed.includes(wants ? ids.two : away.elsewhere) && !d.feed.includes(wants ? away.elsewhere : ids.two), `moved in place to ${to}`);
         assert.equal(d.shelves <= 1, true, `one shelf in the rail after moving to ${to}, not ${d.shelves}`);
       }

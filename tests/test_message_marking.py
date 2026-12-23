@@ -60,7 +60,7 @@ class SweepCase(test_message_exposure.HeldOutcomeCase):
         messages = [row[0] for row in self.sql("SELECT id FROM messages ORDER BY seq")]
         topics = ["t1", "t2", self.conversation, "tTight"]
         deliveries = [row[0] for row in self.sql("SELECT id FROM deliveries WHERE recipient_id=? ORDER BY seq", (actor,))]
-        calls = [("workspace_links", {"workspace_id": "w1"}), ("assessment", {"assessment_id": "a-none"}), ("changes", {}), ("workspace", {"workspace_id": "w1"}), ("workspaces", {}),
+        calls = [("people", {}), ("workspace_links", {"workspace_id": "w1"}), ("assessment", {"assessment_id": "a-none"}), ("changes", {}), ("workspace", {"workspace_id": "w1"}), ("workspaces", {}),
                  ("outcome_light", {"workspace_id": "w1"}), ("workspace_topics", {"workspace_id": "w1"}), ("topic_images", {"topic_id": "t1"}),
                  ("topic_pulse", {"topic_id": "t1"}), ("outcome_pulse", {"workspace_id": "w1"}),
                  ("memory_items", {"owner_scope": {"kind": "topic", "id": "t1"}}), ("memory_current", {"item_id": "memory-none"}),
@@ -73,6 +73,7 @@ class SweepCase(test_message_exposure.HeldOutcomeCase):
                  ("stars", {}), ("tools", {"workspace_id": "w1"}), ("tool", {"tool_id": "act-ledger"})]
         calls += [("pipeline", {"workspace_id": "w1", "section": section}) for section in ("now", "next", "later", "candidates")]
         calls.append(("hosted_seat_refresh", {"workspace_id": "w1", "actor_ids": ["agent-a"]}))
+        calls.append(("id_links", {"ids": messages[:LIMITS["id_links"]]}))
         calls += [("pipeline_item", {"workspace_id": "w1", "number": number}) for number in (1, 2, 3)]
         for topic in topics:
             calls.append(("cover_review", {"topic_id": topic}))

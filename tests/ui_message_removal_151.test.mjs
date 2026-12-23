@@ -21,6 +21,7 @@ function menu(item, actorKind = 'human') {
   const start = app.indexOf('function sharedMessageMenuItems('), end = app.indexOf('async function withMenuSource(', start);
   assert.ok(start >= 0 && end > start);
   const context = {
+    personPage: null,
     window: { matchMedia: () => ({ matches: false }) }, document: {}, topicUnavailable: false, outcomeReached: false,
     editRights: () => ({ actor: 'owner', actorKind }), stackFeed: null, topic: null, cardIn: () => null,
     messageEntries: new Map(), cardScroll: null, mayEdit: () => false, messageEdit: null, updateMenuItem: () => null,
