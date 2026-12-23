@@ -413,6 +413,10 @@ For example, to run on workdays at 7 AM, send these arguments.
   A due slot requiring confirmation posts a linked Ask from the action
   owner quoting the action. The action shows `waiting_on` (the setter)
   and `ask_id` while open, even after a one-time schedule clears.
+  For a readable, open confirmation, `confirmation_slot_ms` gives the
+  original scheduled slot in Unix milliseconds, even if the runner asked
+  early or late. The field is omitted after closure, expiry, withdrawal
+  or loss of read access.
   Use `message.choose` on that Ask. Run (ordinal 0) starts the quoted
   action once with `{confirmed_by}` credit. Skip (ordinal 1) records
   `said skip`. Text replies and thumbs never authorize execution.
