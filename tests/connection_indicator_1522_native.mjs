@@ -114,12 +114,17 @@ async function compare(origin, width, look, scheme) {
       return range.getClientRects().length;
     }), 1);
     assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth));
-    if (!phone) {
-      const stamp = await panel.locator('li[data-kind=info] time').boundingBox();
-      const actions = await panel.locator('.connection-actions').boundingBox();
-      assert.ok(actions.y >= stamp.y + stamp.height);
+    // A single Reload can fit beside the timestamp. Allow wrapping when
+    // needed, but the label, timestamp and action must never overlap.
+    const reload = panel.getByRole('button', { name: 'Reload' });
+    await reload.waitFor();
+    const stamp = panel.locator('li[data-kind=info] time');
+    const boxes = await Promise.all([label, stamp, reload].map(node => node.boundingBox()));
+    for (const [index, box] of boxes.entries()) {
+      assert.ok(box && box.width > 0 && box.height > 0);
+      for (const prior of boxes.slice(0, index))
+        assert.ok(box.x >= prior.x + prior.width || box.y >= prior.y + prior.height);
     }
-    await panel.getByRole('button', { name: 'Reload' }).waitFor();
     assert.equal(await panel.getByRole('link').count(), 0);
     assert.equal(await dot.getAttribute('data-state'), 'good');
     await shot('updated');
