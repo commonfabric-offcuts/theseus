@@ -191,6 +191,8 @@ Raw commands and saved writing accept a nonblank `long_reason`. Health
 reports `agent_prose_override` with `count` and `last_ms`. Retrying the same
 operation counts once. The lead advisory remains independent.
 
+Under **Settings › You**, **Agent replies** lets a person choose Brief or
+Detailed across devices. Resetting device settings keeps this choice.
 A signed-in person can use `person.prose_set` with empty target, the usual
 authority pin and `args` of `{"mode":"detailed"}` or `{"mode":"brief"}`.
 The result, the person's own `capabilities` and `/api/bootstrap` expose

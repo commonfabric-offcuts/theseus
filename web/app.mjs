@@ -11295,6 +11295,7 @@ async function initialize() {
       return items;
     },
     end: grant => endOperatorGrant(api, bootstrap, grant),
+    command: (envelope, options) => client.command(envelope, options),
   });
   document.addEventListener('focusin', event => {
     if (releaseToasts.host) releaseToasts.place();
