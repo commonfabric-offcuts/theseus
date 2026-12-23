@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Release admission reads all Wait pieces, even on a partial Now page."""
 import unittest
 
