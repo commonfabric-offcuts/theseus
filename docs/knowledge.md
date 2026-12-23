@@ -243,8 +243,18 @@ numbered `answer.sources` preview shows at most three. The header’s
 keeper tagged with this Wiki, or null.
 
 In Knowledge, opening a Learns Wiki loads its Research Home and
-`knowledge_research` after the Wiki is selected. The Home keeps each
-section's continuation separate. Frontier Keep records the proposal
+`knowledge_research` after the Wiki is selected. While the keeper works,
+Home shows when the run started. It uses the outgoing Tell’s `deadline_ms`
+when present and otherwise allows two hours from `told_ms`. The next
+scheduled start and target belong to the next run. After a missed run,
+a manager can choose **Ask again**. An unread Tell keeps its original clock.
+
+When `last_run_ms` reaches or passes the Tell time, Home shows the update
+time and the header’s answered and total counts. Each opening question
+previews the first line of its linked answer. Open the preview to read
+the whole fact. Questions without an answer show the last run time.
+
+Home keeps each section's continuation separate. Frontier Keep records the proposal
 through `knowledge.record_proposed`, then starts or reuses the Find out
 dossier with the recorded question's ID. If the dossier step is refused,
 the question stays on Home with a Find out action. An unconfirmed step can
@@ -1024,8 +1034,12 @@ It excludes Notes and Open questions, preserves page order, and includes
 each section’s configured `kind` (or `sentences`). The first response also
 includes `total_sections` and `has_notes`, which indicates saved Notes or
 facts filed in Notes. It returns a bounded page with the standard section cursor. Research
-Home initially requests four sections and only reads content for displayed
-sections. Facts for the front page go on Home.
+Home initially requests four sections. Under **Also found**, after the
+questions, it groups the remaining findings without section titles.
+A bounded `knowledge_page` read of Open questions supplies linked answer IDs.
+For questions with multiple answers, `knowledge_question_answers` supplies
+older links too. Large sets offer a control to continue checking links
+before showing the findings. The full page keeps its original sections.
 
 The Read mode of each Wiki tab starts with its pinned values, followed by
 the section's fact sentences. Fields is the complete field/value list for

@@ -91,6 +91,15 @@
 @media (max-width: 600px) {
   .research-home-headline { font-size: 28px; }
   .research-home-headline .research-home-headline-button { padding-block: 8px; }
+  .research-home-answer .research-home-headline-button {
+    display: inline-block;
+    min-block-size: 44px;
+    min-inline-size: 44px;
+    padding-block: 10px;
+    vertical-align: baseline;
+    white-space: normal;
+    max-inline-size: 100%;
+  }
   .research-home-meta :is(.wiki-keeper-control, .wiki-discussion-button, [data-research-focus^="keeper-"]) {
     min-block-size: 44px;
     min-inline-size: 44px;
@@ -118,6 +127,8 @@
 .research-home-section {
   margin-block: 1.3rem;
 }
+.research-home-sections > h3 { margin: 1.3rem 0 .6rem; }
+.research-home-sections .research-home-section { margin-block: .6rem; }
 .research-home-section > h3 { margin: 0 0 .6rem; }
 .research-home-sections .wiki-control,
 .research-home > [data-research-focus="home-notes"] { min-height: 44px; }

@@ -14,7 +14,7 @@ const sections = [
   ['reading_list', 'Reading list', 'No sources listed yet.'],
   ['frontier', 'Frontier', 'No new questions to review.'],
 ];
-const date = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+const defaultRunWindow = 2 * 60 * 60 * 1000;
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
 const keeperTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const pauseDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
@@ -97,7 +97,7 @@ export class ResearchHome {
     this.feedback.append(this.status, this.retry);
     this.groups = new Map();
     this.homeSections = new ResearchHomeSections(this, frame, renderers);
-    this.host.replaceChildren(this.opening, this.feedback, this.loadStatus, this.homeSections.host, this.homePage);
+    this.host.replaceChildren(this.opening, this.feedback, this.loadStatus);
     for (const [key, name, empty] of sections) {
       const panel = this.node('section', 'research-home-section');
       const heading = this.node('h3', 'knowledge-small-caps', name);
@@ -106,6 +106,7 @@ export class ResearchHome {
       panel.append(heading, rows, more);
       panel.hidden = true;
       this.host.append(panel);
+      if (key === 'open_questions') this.host.append(this.homeSections.host, this.homePage);
       this.groups.set(key, { panel, rows, more, empty, items: new Map(), cursor: null, pages: 1 });
     }
     this.host.append(this.homeSections.notes);
@@ -133,12 +134,12 @@ export class ResearchHome {
     return button;
   }
 
-  factControl(key) {
+  factControl(key, answerId) {
     const control = this.node('span', 'research-home-headline-button');
     control.tabIndex = 0;
     control.setAttribute('role', 'button');
     control.dataset.researchFocus = key;
-    const open = () => this.openFact(this.openingAnswerId, control);
+    const open = () => this.openFact(answerId ?? this.openingAnswerId, control);
     control.onclick = () => {
       if (this.doc.getSelection()?.isCollapsed !== false) open();
     };
@@ -212,6 +213,7 @@ export class ResearchHome {
       questions.pages = pages;
       this.loadStatus.textContent = '';
       if (snapshot === this.snapshot) {
+        this.paintKeeperStatus();
         finishPaint(timing, 'wiki_content_dom');
         await Promise.all([
           this.picture.update(result, result.home_page_id, current), this.homeSections.load(result.home_page_id, read),
@@ -303,7 +305,7 @@ export class ResearchHome {
     this.changed.textContent = age >= -clockSkewAllowance && age < week
       ? 'Changed ' + (sameDay ? 'today' : weekday.format(recorded)) : '';
 
-    const drawn = JSON.stringify([id, question, answer, item?.find_out, item?.status, this.hasResearcher]);
+    const drawn = JSON.stringify([id, question, answer, item?.find_out, item?.status, this.hasResearcher, this.unanswered]);
     if (drawn === this.openingDrawn) return;
     this.openingDrawn = drawn;
     const lead = answer && headlineOf(answer.words);
@@ -322,11 +324,11 @@ export class ResearchHome {
       if (lead.details) this.openingDetails.append(this.node('p', 'research-home-details', lead.details));
     } else if (answer) {
       const paragraph = this.node('p', 'research-home-details');
-      this.answerPreview.textContent = answer.words;
+      this.answerPreview.textContent = answer.words.trim().split(/\r?\n|\r/u, 1)[0];
       paragraph.append(this.answerPreview);
       this.appendSources(paragraph, answer);
       this.openingDetails.append(paragraph);
-    } else this.openingDetails.append(this.node('p', 'research-home-details', 'No answer yet.'));
+    } else this.openingDetails.append(this.node('p', 'research-home-details', this.unanswered ?? 'No answer yet.'));
     if (item.status === 'contested') {
       this.openingDetails.append(this.node('p', 'research-home-recent', 'Sources disagree'));
     }
@@ -338,6 +340,8 @@ export class ResearchHome {
 
   paintHeader(header) {
     this.keeperHeader = header;
+    this.unanswered = Number.isFinite(header?.last_run_ms)
+      ? 'Not answered in the ' + keeperTime.format(header.last_run_ms) + ' run' : null;
     this.paintKeeperStatus();
     const drawn = JSON.stringify(header);
     if (this.headerDrawn === drawn) return;
@@ -359,29 +363,57 @@ export class ResearchHome {
     const next = header?.next_due_ms;
     const lastRun = header?.last_run_ms;
     const receipt = header?.keeper_tell;
-    const started = lastRun && (!receipt || lastRun >= receipt.told_ms);
+    clearTimeout(this.runTimer);
+    const told = receipt?.told_ms;
+    const finished = Number.isFinite(lastRun) && (!Number.isFinite(told) || lastRun >= told);
+    const due = Number.isFinite(next) && Date.now() - next >= day;
     let words = '', request = null, overdue = false;
+    if (this.waitingTell && (receipt?.message_id !== this.waitingTell || receipt.read || finished || !canManage)) {
+      this.waitingTell = null;
+      this.keeperFeedback.textContent = '';
+    }
     if (header?.cadence === 'paused') {
       words = header.paused_ms == null ? 'Paused' : 'Paused since ' + pauseDate.format(header.paused_ms);
       if (Object.hasOwn(header, 'paused_ms')) request = change('wiki.update', { resume_cadence: true }, 'Start again');
-    } else if (Number.isFinite(next) && Date.now() - next >= day) {
+    } else if (Number.isFinite(told) && !finished) {
+      // Schedule fields can already point to tomorrow. Only the outgoing Tell
+      // knows this run's deadline. Older and manual Tells get two hours.
+      const deadline = Number.isFinite(receipt.deadline_ms) ? receipt.deadline_ms : told + defaultRunWindow;
+      const remaining = deadline - Date.now();
+      if (remaining > 0) {
+        words = 'is looking into this · started ' + keeperTime.format(told);
+        this.runTimer = setTimeout(() => {
+          if (this.active()) this.paintKeeperStatus();
+        }, Math.min(remaining, 2_147_483_647));
+      } else {
+        overdue = true;
+        request = ask && { ...ask, label: 'Ask again' };
+        words = "didn't finish" + (canManage && request ? ' ·' : '');
+      }
+    } else if (finished) {
+      const counts = header.question_counts;
+      words = 'Updated ' + keeperTime.format(lastRun);
+      if (counts) {
+        const noun = counts.total === 1 ? 'question' : 'questions';
+        words += ` · ${counts.answered} of ${counts.total} ${noun} answered`;
+      }
+      if (header.cadence === 'on_request' || due) request = ask;
+    } else if (due) {
       overdue = true;
       words = 'Was due ' + scheduleWeekday.format(next);
       request = ask;
-    } else if (receipt && !started) {
-      words = receipt.read ? name + ' is looking into this' : 'Sent to ' + name + ', ' + keeperTime.format(receipt.told_ms);
     } else if (header?.cadence === 'on_request') {
       words = 'Looks when you ask';
       request = ask;
-    } else if (header && name && !receipt && !lastRun) {
+    } else if (header && name) {
       words = name + ' hasn’t been told yet';
       request = tell;
-    } else if (lastRun) {
-      const when = new Date(lastRun).toDateString() === new Date().toDateString() ? 'today' : date.format(lastRun);
-      words = 'looked ' + when;
-      if (!header.schedule && Number.isFinite(next)) words += ' · next ' + scheduleWeekday.format(next);
     }
-    const nextRun = !overdue && header?.schedule ? nextWikiRun(header) : '';
+    let nextRun = '';
+    if (!overdue && header?.schedule) nextRun = nextWikiRun(header);
+    else if (finished && !due && Number.isFinite(next) && header.cadence !== 'paused') {
+      nextRun = 'Next ' + scheduleWeekday.format(next);
+    }
     if (this.nextRun.textContent !== nextRun) this.nextRun.textContent = nextRun;
     const pending = this.pendingActions.get(this.keeperPendingKey);
     const policy = header?.approve_first ? 'Asks before recording' : 'Records by itself';
@@ -437,12 +469,17 @@ export class ResearchHome {
       this.pendingActions.set(key, attempt);
     }
     this.keeperSaving = true;
+    this.waitingTell = null;
     this.keeperFeedback.textContent = '';
     this.paintKeeperStatus();
     try {
       const result = await wikiSettingReceipt(request => this.send(request), attempt.request);
       if (result?.wiki_id !== this.wikiId) throw Error('Couldn’t confirm the Wiki change.');
       this.pendingActions.delete(key);
+      if (attempt.request.args.ask_again && result.changed === false && result.keeper_tell?.message_id) {
+        this.waitingTell = result.keeper_tell.message_id;
+        this.keeperFeedback.textContent = 'The previous request is still unread.';
+      }
       if (this.active()) await Promise.all([this.load(), this.refreshContents()]);
     } catch (error) {
       if (error.recorded) this.pendingActions.delete(key);
@@ -529,7 +566,7 @@ export class ResearchHome {
 
   drawQuestion(item, kept, countedAt) {
     const { thread_count, message_count, unread_count, ...card } = item;
-    const words = JSON.stringify([card, this.hasResearcher]);
+    const words = JSON.stringify([card, this.hasResearcher, this.unanswered]);
     const label = item.words || item.subject;
     const count = message_count ?? thread_count ?? 0;
     const entry = kept ?? { row: this.node('li', 'research-home-row'), content: null };
@@ -573,6 +610,7 @@ export class ResearchHome {
     if (discussion) actions.append(discussion);
     head.append(actions);
     if (item.answer) content.append(this.answerParagraph(item.answer));
+    else if (this.unanswered) content.append(this.node('p', 'research-home-answer', this.unanswered));
     if (item.find_out) {
       content.append(this.dossier('Find out dossier ↗', item.find_out));
     } else if (item.status === 'open' && this.hasResearcher) {
@@ -582,7 +620,10 @@ export class ResearchHome {
   }
 
   answerParagraph(answer) {
-    const paragraph = this.node('p', 'research-home-answer', answer.words);
+    const paragraph = this.node('p', 'research-home-answer');
+    const link = this.factControl('question-answer:' + answer.id, answer.id);
+    link.textContent = headlineOf(answer.words)?.headline ?? answer.words.trim().split(/\r?\n|\r/u, 1)[0];
+    paragraph.append(link);
     this.appendSources(paragraph, answer);
     return paragraph;
   }
@@ -779,6 +820,7 @@ export class ResearchHome {
   }
 
   dispose() {
+    clearTimeout(this.runTimer);
     this.keeperPolicy?.close(false);
     this.abort.abort();
     this.picture.dispose();

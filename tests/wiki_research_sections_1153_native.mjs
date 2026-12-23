@@ -100,7 +100,10 @@ try {
   await panel.getByRole('button', { name: 'Tidal ecology Learns', exact: true }).click();
   const overview = panel.locator('.research-home');
   const list = overview.locator('.research-home-sections');
-  const headings = list.getByRole('heading', { level: 3 });
+  const sectionOrder = async () => {
+    assert.deepEqual(await list.getByRole('heading', { level: 3 }).allTextContents(), ['Also found']);
+    return list.locator('.research-home-section:not([data-section="Notes"])').evaluateAll(rows => rows.map(row => row.dataset.section));
+  };
   const openQuestions = overview.getByRole('heading', { name: 'Open questions', exact: true });
   const notes = overview.getByRole('button', { name: 'Notes ›', exact: true });
   const more = overview.getByRole('button', { name: 'Show 2 more sections', exact: true });
@@ -111,16 +114,20 @@ try {
   await access.waitFor();
   const [moreBox, accessBox] = await Promise.all([more.boundingBox(), access.boundingBox()]);
   assert.ok(Math.abs(accessBox.y - moreBox.y - moreBox.height - 8) < 1, 'the two controls are 8 px apart');
-  for (const name of first) await list.getByRole('heading', { name, exact: true }).waitFor();
-  assert.deepEqual(await headings.allTextContents(), first);
+  for (const name of first) await list.locator(`[data-section="${name}"]`).waitFor();
+  assert.deepEqual(await sectionOrder(), first);
   assert.equal(await openQuestions.count(), 1);
   assert.ok(await list.evaluate(host => Boolean(host.compareDocumentPosition(
-    host.parentElement.querySelector('.research-home-section:not([data-section]) h3')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+    host.parentElement.querySelector('.research-home-section:not([data-section]) h3')) & Node.DOCUMENT_POSITION_PRECEDING)));
   assert.equal(await notes.isVisible(), false);
   const initial = reads.filter(call => call.args?.page_id === seeded.home);
   assert.equal(initial.filter(call => call.name === 'knowledge_wiki_sections' && call.args.overview).length, 1);
-  assert.deepEqual(initial.filter(call => call.args.section && !call.args.page_subject)
-    .map(call => call.args.section).sort(), [...first].sort());
+  // Structured panels also check for comment deadlines in a bounded background read.
+  const deadline = call => call.name === 'knowledge_page' && call.args.limit === 100 &&
+    ['Dates', 'Sites', 'Next survey'].includes(call.args.section);
+  assert.ok(initial.filter(deadline).length <= 3);
+  assert.deepEqual(initial.filter(call => call.args.section && !call.args.page_subject && !deadline(call))
+    .map(call => call.args.section).sort(), [...first, 'Open questions'].sort());
   if (!records) assert.equal(initial.filter(call => call.args.page_subject).length, 0);
   let checkRecordCard;
   if (records) {
@@ -184,16 +191,16 @@ try {
   await expansionRequested;
   releaseFindings();
   await list.getByRole('button', { name: 'The shoal shelters young fish.', exact: true }).waitFor();
-  assert.deepEqual(await headings.allTextContents(), first);
+  assert.deepEqual(await sectionOrder(), first);
   const saved = await control({ method: 'wiki_research_sections_note', page: seeded.home });
   assert.equal(saved.status, 'committed');
   await notes.waitFor();
-  assert.deepEqual(await headings.allTextContents(), [...first, 'Methods', 'Sources'],
+  assert.deepEqual(await sectionOrder(), [...first, 'Methods', 'Sources'],
     'The refresh paints the requested sections while the original expansion is held.');
-  if (width > 390) assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Methods');
+  if (width > 390) assert.equal(await page.evaluate(() => document.activeElement.dataset.section), 'Methods');
   releaseExpansion();
   await list.getByRole('button', { name: 'Compare the two public surveys.', exact: true }).waitFor();
-  assert.deepEqual(await headings.allTextContents(), [...first, 'Methods', 'Sources']);
+  assert.deepEqual(await sectionOrder(), [...first, 'Methods', 'Sources']);
   await checkRecordCard?.();
 
   const refresh = page.waitForResponse(response => {
@@ -228,7 +235,7 @@ try {
     await card.getByText('Survey the tidal channel.', { exact: true }).waitFor();
     await card.getByRole('button', { name: 'Close' }).click();
   }
-  assert.deepEqual(await headings.allTextContents(), [...first, 'Methods', 'Sources']);
+  assert.deepEqual(await sectionOrder(), [...first, 'Methods', 'Sources']);
   if (full) {
     await list.getByRole('button', { name: '＋ Add task' }).click();
     taskInput = list.getByRole('textbox', { name: 'New task' });

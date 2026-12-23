@@ -91,7 +91,7 @@ try {
         await meta.getByText('Robin hasn’t been told yet', { exact: true }).waitFor();
         assert.equal(homeReads, 1);
         await press(meta.getByRole('button', { name: 'Tell Robin', exact: true }));
-        await meta.getByText(/^Sent to Robin,/).waitFor();
+        await meta.getByText(/^is looking into this · started /).waitFor();
         const told = (await view()).wiki.keeper_tell;
         assert.equal(told.keeper_id, 'fixture-keeper-b');
         assert.equal(commands.filter(command => command.kind === 'wiki.tell_keeper').length, 1);
@@ -134,19 +134,20 @@ try {
       // The scheduler ships separately. These fixtures supply its agreed Home fields.
       for (const [fields, status, action] of [
         [{ keeper_tell: null }, 'Robin hasn’t been told yet', 'Tell Robin'],
-        [{ keeper_tell: receipt }, /^Sent to Robin,/, null],
-        [{ keeper_tell: { ...receipt, read: true } }, 'Robin is looking into this', null],
+        [{ keeper_tell: receipt }, /^is looking into this · started /, null],
+        [{ keeper_tell: { ...receipt, read: true } }, /^is looking into this · started /, null],
         [{ keeper_tell: null, cadence: 'on_request' }, 'Looks when you ask', 'Ask Robin'],
         [{ keeper_tell: null, cadence: 'weekly', next_due_ms: now - 2 * day }, /^Was due /, 'Ask Robin'],
         [{ keeper_tell: null, cadence: 'paused' }, 'Paused', null],
         [{ keeper_tell: null, cadence: 'paused', paused_ms: now }, /^Paused since /, 'Start again'],
-        [{ keeper_tell: null, cadence: 'weekly', last_run_ms: now - day, next_due_ms: now + day }, / · next /, null],
+        [{ keeper_tell: null, cadence: 'weekly', last_run_ms: now - day, next_due_ms: now + day }, /^Updated /, null],
       ]) {
         header = { last_run_ms: null, next_due_ms: null, ...fields };
         await openHome();
         const state = meta.locator('.research-home-keeper-state');
         await state.filter({ hasText: status }).waitFor();
         if (action) await meta.getByRole('button', { name: action, exact: true }).waitFor();
+        if (fields.last_run_ms) await meta.locator('.research-home-next-run').filter({ hasText: /^Next / }).waitFor();
         if (String(status).includes('Was due')) {
           assert.ok(await contrast(state) >= 4.5);
           await page.screenshot({ path: join(output, engine + '-' + width + '-' + look + '-overdue.png') });

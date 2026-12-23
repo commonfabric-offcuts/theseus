@@ -149,9 +149,19 @@ try {
 
   assert.equal((await post('1165-agent-reply', ref, 'The first count was at low tide.', root.message_id)).status, 'committed');
   await thread.getByText('The first count was at low tide.', { exact: true }).waitFor();
-  assert.equal(await inline.textContent(), '💬 1', 'a reply belongs to its existing discussion');
+  // An unread badge shows new messages. Its accessible name still carries
+  // the full message count, while the view distinguishes threads from replies.
+  const checkCounts = async (roots, total) => {
+    const result = await view('knowledge_subject_messages', { topic_id: 't1', kind: 'fact', ref });
+    assert.equal(result.thread_count, roots);
+    assert.equal(result.message_count, total);
+    await page.waitForFunction(({ button, total }) => button.textContent === '💬 ' + total ||
+      button.getAttribute('aria-label').endsWith(', ' + total + ' messages, ' + button.querySelector('.discussion-unread')?.textContent),
+    { button: await inline.elementHandle(), total });
+  };
+  await checkCounts(1, 2);
   assert.equal((await post('1165-agent-survey-note', ref, 'Another survey also found young fish.')).status, 'committed');
-  await inline.filter({ hasText: '💬 2' }).waitFor();
+  await checkCounts(2, 3);
 
   const change = 'A second shoal borders the inlet.';
   assert.equal((await addFinding('new-finding', change)).changed, true);
@@ -159,7 +169,7 @@ try {
   assert.equal(await writer.evaluate((node, before) => node === before, original), true);
   assert.equal(await writer.inputValue(), draft);
   assert.equal(await inline.getAttribute('aria-expanded'), 'true');
-  assert.equal(await inline.textContent(), '💬 2');
+  await checkCounts(2, 3);
   assert.equal(await thread.evaluate((host, id) => {
     let above = host.parentElement.previousElementSibling;
     while (above?.matches('.wiki-prose-thread')) above = above.previousElementSibling;
@@ -189,7 +199,7 @@ try {
         page: seeded.home, section: 'Earlier survey ' + index, words: 'Earlier fieldwork.', at: index, keeper: seeded.keeper });
       assert.equal(added.changed, true);
     }
-    await frame.getByRole('heading', { name: 'Earlier survey 4', exact: true }).waitFor();
+    await frame.locator('[data-section="Earlier survey 4"]').waitFor();
     assert.equal(await writer.evaluate((node, before) => node === before, original), true);
     assert.equal(await writer.inputValue(), draft);
   }

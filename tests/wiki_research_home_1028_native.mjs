@@ -50,7 +50,7 @@ try {
   assert.equal(modules.filter(path => path.endsWith('.mjs')).length, 1);
   assert.equal(modules.filter(path => path.endsWith('.css')).length, 1);
   assert.equal(views.filter(name => name === 'knowledge_research').length, 1);
-  assert.match(await home.locator('.research-home-meta').innerText(), /Kiran\s*▾?\s+looked today/);
+  assert.match(await home.locator('.research-home-meta').innerText(), /Kiran\s*▾?\s+Updated .+ · 1 of 2 questions answered/);
   assert.match(await home.getByRole('link', { name: 'Digest ›' }).getAttribute('href'), new RegExp(seeded.digest));
   const answered = home.locator('.research-home-opening');
   await answered.getByRole('button', { name: 'Early surveys point to restored tidal flow.', exact: true }).waitFor();
@@ -111,6 +111,14 @@ try {
   assert.ok(!afterDrop.open_questions.some(row => row.id === dropped));
 
   const recovery = seeded.frontier['Where should we sample next?'];
+  // Losing the write response alone now recovers the receipt automatically.
+  // Also interrupt its status lookup so the manual retry path remains covered.
+  const interrupted = new Set();
+  await page.route('**/api/view', async route => {
+    const { name, args } = route.request().postDataJSON();
+    if (name === 'operation' && interrupted.has(args.operation_id)) return route.abort('failed');
+    return route.continue();
+  });
   let disposition = 'refuse';
   await page.route('**/api/command', async route => {
     const request = route.request().postDataJSON();
@@ -124,6 +132,7 @@ try {
       disposition = 'continue';
       const response = await route.fetch();
       assert.equal((await response.json()).status, 'committed');
+      interrupted.add(request.operation_id);
       await route.abort('failed');
       return;
     }
@@ -155,6 +164,7 @@ try {
       loseKeepReceipt = false;
       const response = await route.fetch();
       assert.equal((await response.json()).status, 'committed');
+      interrupted.add(request.operation_id);
       return route.abort('failed');
     }
     return route.continue();
