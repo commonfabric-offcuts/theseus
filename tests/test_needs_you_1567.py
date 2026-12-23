@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import closing
 from unittest.mock import patch
 
-from aim_next import addressing, store as storage
+from aim_next import addressing, message_edit, store as storage
 from reader_fixture import ReaderCase
 import test_for_you_721 as fixtures
 import test_workspace_topic_folders_916 as folders
@@ -116,6 +116,16 @@ class NeedsYouCase(ReaderCase):
                                         target={"message_id": tell}, expected={"message_revision": revision},
                                         actor="agent-a"))
             self.assert_rail(needs, 1, 0)
+
+    def test_plain_word_probe_keeps_mention_and_quote_boundaries(self):
+        mentions = [self.post(body, intent="tell", addressees=["owner"])
+                    for body in ("For @owner", "> For @owner")]
+        with patch.object(message_edit, "PLAIN_PROBE", True), \
+                patch.object(message_edit, "marked_words", wraps=message_edit.marked_words) as words:
+            result = self.view("workspace_counts", workspace_ids=["w1"])["items"][0]
+        self.assertEqual((result["needs_you"], result["addressed"]), (1, 2))
+        for message in mentions:
+            self.assertEqual(sum(call.args[0] == message for call in words.call_args_list), 1)
 
     def test_visibility_and_archive_follow_the_existing_counts(self):
         self.ask("Will this work?")
