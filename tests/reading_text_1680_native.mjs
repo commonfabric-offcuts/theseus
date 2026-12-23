@@ -75,6 +75,8 @@ async function checkWords(host, { type = 'system', black = false, wiki = false }
       codeSize: codeStyle && parseFloat(codeStyle.fontSize) / parseFloat(values(code.parentElement).fontSize),
       padding: codeStyle && codeStyle.padding,
       resting: codeStyle && codeStyle.backgroundColor,
+      editable: code?.classList.contains('inline-code-editable') ?? false,
+      editableFill: expectedColor('color-mix(in srgb, var(--ink) 8%, transparent)'),
       fence: fence && values(fence).backgroundColor,
       type,
     };
@@ -93,7 +95,7 @@ async function checkWords(host, { type = 'system', black = false, wiki = false }
       assert.equal(actual.codeWeight, '400');
       assert.ok(Math.abs(actual.codeSize - .88) < .012, 'inline code keeps its relative size');
       assert.equal(actual.padding, '0px');
-      assert.equal(actual.resting, 'rgba(0, 0, 0, 0)');
+      assert.equal(actual.resting, actual.editable ? actual.editableFill : 'rgba(0, 0, 0, 0)');
     }
   }
   if (!wiki) assert.ok(actual.bold || actual.code, 'the fixture contains rich text');
@@ -168,6 +170,39 @@ async function checkCopy(page, host, { phone, feed }) {
     Array.from({ length: phone ? 1 : 2 }, () => ({ text: codeWords, activation: true })));
 }
 
+async function editableBox(host) {
+  const code = host.locator('code.md-code.inline-code-editable').first();
+  await code.waitFor();
+  const values = await code.evaluate(node => {
+    const reference = document.createElement('span');
+    reference.style.color = 'color-mix(in srgb, var(--ink) 8%, transparent)';
+    node.append(reference);
+    const expected = getComputedStyle(reference).color;
+    reference.remove();
+    const button = node.querySelector('.inline-code-copy') ||
+      document.querySelector('button[aria-controls="' + node.id + '"]');
+    return {
+      background: getComputedStyle(node).backgroundColor,
+      expected,
+      copy: button?.getAttribute('aria-label'),
+      slotWidth: button?.getBoundingClientRect().width,
+    };
+  });
+  assert.equal(values.copy, 'Copy');
+  assert.ok(values.slotWidth > 0);
+  if (!release) assert.equal(values.background, values.expected, 'the editable Copy slot stays inside the subtle box');
+  return values;
+}
+
+async function notebookView(page, dialog, mode) {
+  const button = dialog.getByRole('group', { name: 'Notebook view' }).getByRole('button', { name: mode, exact: true });
+  if (await button.isVisible()) await button.click();
+  else {
+    await dialog.getByRole('button', { name: 'This page', exact: true }).click();
+    await page.getByRole('group', { name: 'View', exact: true }).getByText(mode, { exact: true }).click();
+  }
+}
+
 async function screenshot(page, name) {
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: join(output, name + '.png'), animations: 'disabled' });
@@ -176,11 +211,17 @@ async function screenshot(page, name) {
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   const topic = 'reading-text-demo';
-  await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Harbor field guide' }] });
+  const ownTopic = 'reading-own';
+  await control({ method: 'navigation_topics', topics: [
+    { id: topic, title: 'Harbor field guide' },
+    { id: ownTopic, title: 'My note about the harbor' },
+  ] });
   const post = (operation, sender, body, args = {}) => committed({
     method: 'agent_message', topic_id: topic, operation_id: 'reading-' + operation, sender, body, ...args,
   });
   const first = await post('agent', agent, prose, { join: true, divergence_reason: 'Open the sample reading thread.' });
+  const own = await post('own', 'person', 'Meet at the `east gate` before you take the path.',
+    { topic_id: ownTopic, divergence_reason: 'Open the editable code example.' });
   const root = await post('root', actor, 'Harbor field guide', { divergence_reason: 'Seed the fixture dossier.' });
   const reply = await post('cover-reply', agent, 'The field guide is ready for review.',
     { reply_to: root.message_id, reply_without_quote: 'Prepare the sample cover.' });
@@ -274,14 +315,7 @@ try {
           const dialog = sheet.locator('#notebook-sheet-dialog[open]');
           await dialog.waitFor();
           const rendered = dialog.locator('.notebook-text.notebook-rendered');
-          if (!await rendered.isVisible()) {
-            const textView = dialog.getByRole('group', { name: 'Notebook view' }).getByRole('button', { name: 'Text', exact: true });
-            if (await textView.isVisible()) await textView.click();
-            else {
-              await dialog.getByRole('button', { name: 'This page', exact: true }).click();
-              await sheet.getByRole('group', { name: 'View', exact: true }).getByText('Text', { exact: true }).click();
-            }
-          }
+          if (!await rendered.isVisible()) await notebookView(sheet, dialog, 'Text');
           await rendered.locator('code.md-code').first().waitFor({ state: 'attached' });
           report.push({ name, surface: 'Notebook sheet', values: await checkWords(rendered, { black }) });
           await screenshot(sheet, name + '-notebook');
@@ -291,7 +325,31 @@ try {
             assert.ok(await dialog.evaluate(node => node.classList.contains('notebook-docked')));
             report.push({ name, surface: 'Notebook side by side', values: await checkWords(rendered, { black }) });
           }
+          await notebookView(sheet, dialog, 'Cards');
+          const cards = dialog.locator('.deck-cards');
+          const opening = dialog.locator('.deck-opening');
+          const cardWords = cards.locator('.deck-words').filter({ has: sheet.locator('.inline-code-editable') }).first();
+          const box = await editableBox(cardWords);
+          const intro = await opening.evaluate(element => {
+            const swatch = document.createElement('span');
+            swatch.style.color = 'var(--muted)';
+            element.append(swatch);
+            const muted = getComputedStyle(swatch).color;
+            swatch.remove();
+            return { rendered: getComputedStyle(element).color, muted };
+          });
+          assert.equal(intro.rendered, intro.muted, 'the Notebook intro stays muted');
+          const cardInk = await cardWords.evaluate(element => getComputedStyle(element).color);
+          if (look === 'paper') assert.equal(cardInk, 'rgb(74, 70, 62)', 'Paper cards retain their warm ink');
+          report.push({ name, surface: 'Notebook Cards', box, intro, cardInk });
+          await screenshot(sheet, name + '-cards');
           await sheet.close();
+
+          const ownFeed = await open(context, origin, '/?topic=' + ownTopic);
+          const ownPreview = ownFeed.locator('#messages .message-card[data-id="' + own.message_id + '"] .message-preview');
+          report.push({ name, surface: 'Own Feed', box: await editableBox(ownPreview) });
+          await screenshot(ownFeed, name + '-own-feed');
+          await ownFeed.close();
 
           const pageHere = await open(context, origin, '/?workspace=w1&page=reading-notebook&revision=1');
           const here = pageHere.locator('#page-here .page-here-body');

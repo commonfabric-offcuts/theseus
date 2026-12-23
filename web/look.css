@@ -64,6 +64,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .notebook-sheet-title{font-family:var(--look-book);font-weight:700;font-size:1.25rem;letter-spacing:0}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) :is(.deck-opening,.deck-words){font-family:var(--look-book);font-size:1.04rem}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .deck-opening{font-size:1.12rem}
+    :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .deck-card:not(.deck-tinted) .deck-words{--reading-prose-ink:#4a463e}
   }
   @media(prefers-color-scheme:light){:root[data-look=paper]{
     --look-deep:#e7e6e1;--look-floor:#f4f4f1;--muted:#5e686f;
@@ -699,8 +700,10 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   .message-preview, #source-body:not([data-designed]:not([data-designed-plain])),
   .cover-stands, .cover-section-body, .wiki-prose-paragraph) {
   --reading-code: color-mix(in srgb, var(--accent) 40%, var(--ink));
-  color: color-mix(in srgb, var(--ink) 90%, transparent);
+  color: var(--reading-prose-ink, color-mix(in srgb, var(--ink) 90%, transparent));
   line-height: 1.7;
+
+  &.deck-opening { color: var(--muted); }
 
   :root[data-look=black] & {
     --reading-code: color-mix(in srgb, var(--ink) 76%, transparent);
@@ -726,7 +729,10 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     box-decoration-break: clone;
   }
 
-  /* The author can still reach the adjacent Copy control when editing code. */
+  /* Keep the editable Copy slot legible even while its control is hidden. */
+  .md-code.inline-code-editable {
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+  }
   .md-code:not(.inline-code-editable.feed-fence-anchor) { padding: 0; }
 
   .md-code.inline-code-click:is(:hover, :focus-visible, [data-copy-focus], [data-copied],
