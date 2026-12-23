@@ -80,12 +80,14 @@ test('1544 recovery offers only Reload and Dismiss, even after Health supplies t
   await health.heard({ kind: 'commit', seq: 11, health: { seq: 11, red: [] } });
   assert.equal(reads, 2);
   assert.equal(f.owner.release.dossier, dossier);
+  assert.equal(f.owner.observe(answer(live({ dossier, build: 'd'.repeat(20) }), 12)), false);
+  assert.equal(f.owner.release.build, build);
   assert.equal(info.querySelectorAll('a').length, 0);
   assert.equal(buttons.length, 1);
   assert.equal(buttons[0].textContent, 'Reload');
   buttons[0].onclick(); assert.equal(reloads, 1);
   f.owner.panel.open(); f.owner.panel.dismiss.onclick(); assert.equal(f.owner.panel.opened, false);
-  f.owner.observe(answer(live({ dossier }), 12)); assert.equal(f.info(), info);
+  f.owner.observe(answer(live({ dossier }), 13)); assert.equal(f.info(), info);
 });
 
 test('1544 a repeated offer keeps the buttons and latest action, and only marks the row after reconnect', () => {
