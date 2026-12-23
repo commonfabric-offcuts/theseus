@@ -2289,7 +2289,11 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
 @media (max-width: 760px), (pointer: coarse) {
   .topic-wiki-tile:not([hidden]) { display: flex; flex-direction: column; align-items: center; align-self: stretch; }
   .topic-wiki-menu { position: static; opacity: 1; width: 44px; min-height: 44px; margin-top: auto; }
-  .topic-wiki-menu, .menu-sheet[aria-label="This wiki"] button { -webkit-user-select: none; user-select: none; }
+  /* The sheet can cover its opener before the browser's tap highlight fades. */
+  .topic-wiki-tile, .topic-wiki-tile button, .menu-sheet[aria-label="This wiki"] button {
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  }
 }
 .topic-wiki-meta {
   display: flex; flex-wrap: wrap; justify-content: center;

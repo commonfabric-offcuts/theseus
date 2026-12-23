@@ -24,8 +24,8 @@ async function check(width, look) {
   const { control, exit, errors } = fixtureControl(fixture);
   const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 960 },
     isMobile: phone, hasTouch: phone, colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
-  const page = await context.newPage();
-  page.setDefaultTimeout(10000);
+  let page;
+  context.setDefaultTimeout(12000);
   const press = target => phone ? target.tap() : target.click();
   const capture = async name => {
     await page.screenshot({ path: join(out, key + '-' + name + '.png'), animations: 'disabled' });
@@ -41,17 +41,22 @@ async function check(width, look) {
     const topic = { topic_id: 't1' };
     const pinned = async () => (await api.view('topic_pins', topic)).pins.some(p => p.kind === 'wiki_page' && p.id === home);
     assert.equal(await pinned(), true);
-    page.on('pageerror', error => row.errors.push(error.message));
-    await page.addInitScript(theme => {
+    await context.addInitScript(theme => {
       localStorage.setItem('theseus-look', theme);
       Object.defineProperty(navigator.clipboard, 'writeText', { value: async url => { window.copied = url; } });
       Object.defineProperty(navigator, 'share', { value: async data => { window.shared = data; } });
     }, look);
-    const tile = page.locator('.topic-wiki-choice[data-wiki-id="' + wiki + '"]');
-    const more = page.locator('.topic-wiki-tile').filter({ has: tile }).locator('.topic-wiki-menu');
-    const menu = page.getByRole('menu', { name: 'This wiki', exact: true });
-    const strip = page.locator('#topic-pins .topic-pin[data-kind=wiki_page]');
+    let tile, more, menu, strip;
     const visit = async (url, id = 't1') => {
+      // A fresh page for each account and surface keeps WebKit from reporting
+      // the previous app's cancelled background reads against a new origin.
+      await page?.close();
+      page = await context.newPage();
+      page.on('pageerror', error => row.errors.push(error.message));
+      tile = page.locator('.topic-wiki-choice[data-wiki-id="' + wiki + '"]');
+      more = page.locator('.topic-wiki-tile').filter({ has: tile }).locator('.topic-wiki-menu');
+      menu = page.getByRole('menu', { name: 'This wiki', exact: true });
+      strip = page.locator('#topic-pins .topic-pin[data-kind=wiki_page]');
       await page.goto(url + '/?topic=' + id);
       await page.locator('body[data-ready=true]').waitFor();
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
@@ -69,6 +74,7 @@ async function check(width, look) {
       await capture('control');
       await press(tile);
       await page.locator('.research-home').waitFor();
+      assert.deepEqual(row.errors, []);
       console.log(key, 'control has no menu and still opens');
       return;
     }
@@ -131,8 +137,15 @@ async function check(width, look) {
       const point = { x: body.x + body.width / 2, y: body.y + 25 };
       await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
       await menu.waitFor();
+      assert.equal(await page.evaluate(() => getSelection().isCollapsed), true);
       await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await checkMenu('Unpin');
+      await capture('hold');
+      row.hold = await menu.evaluate(el => ({
+        collapsed: getSelection().isCollapsed, selected: getSelection().toString(),
+        rowSelection: getComputedStyle(el.querySelector('button')).userSelect,
+      }));
+      assert.deepEqual(row.hold, { collapsed: true, selected: '', rowSelection: 'none' });
       await session.detach();
       assert.equal(await page.locator('.wiki-page-frame').count(), 0);
       row.context = 'touch hold and release';
@@ -141,6 +154,13 @@ async function check(width, look) {
     await press(more);
     row.editor = await checkMenu('Unpin');
     await capture('menu');
+    if (phone && engine === 'chromium') {
+      row.tap = await more.evaluate(button => ({
+        collapsed: getSelection().isCollapsed,
+        highlights: [...button.parentElement.children].map(el => getComputedStyle(el).webkitTapHighlightColor),
+      }));
+      assert.deepEqual(row.tap, { collapsed: true, highlights: ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'] });
+    }
     await press(item(copy));
     await page.waitForFunction(() => window.copied);
     row.link = await page.evaluate(() => window.copied);
@@ -217,7 +237,7 @@ async function check(width, look) {
     assert.deepEqual(row.errors, []);
     console.log(key, 'passed');
   } catch (error) {
-    console.error(key, row.errors, (await page.locator('body').innerText()).slice(-520));
+    console.error(key, row.errors, await page?.locator('body').innerText().then(s => s.slice(-520)).catch(() => ''));
     await capture('failed').catch(() => {});
     throw error;
   } finally {
@@ -228,7 +248,7 @@ async function check(width, look) {
   }
 }
 try {
-  for (const width of [1280, 390]) for (const look of ['black', 'paper']) {
+  for (const width of [390, 1280]) for (const look of ['black', 'paper']) {
     if (!only.length || only.includes(width + '-' + look)) await check(width, look);
   }
 } finally { await browser.close(); }
