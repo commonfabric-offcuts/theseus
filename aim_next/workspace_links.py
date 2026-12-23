@@ -160,8 +160,15 @@ def comparison_url(url):
     return url[:start] + "/" + "/".join(path) + url[start + len(parsed.path):]
 
 
-def saved_link_groups(db, workspace, keys=None):
-    rows = db.execute("SELECT seq,url,removed FROM workspace_links WHERE workspace_id=? ORDER BY ms DESC,seq DESC", (workspace,))
+def link_sequence(seq):
+    if type(seq) is not int or not 1 <= seq <= 9223372036854775807:
+        raise Refusal("INVALID_ARGUMENT", "Name a saved Link's sequence")
+    return seq
+
+
+def saved_link_groups(db, workspace, keys=None, *, titles=False):
+    fields = "seq,url,removed,title" if titles else "seq,url,removed"
+    rows = db.execute(f"SELECT {fields} FROM workspace_links WHERE workspace_id=? ORDER BY ms DESC,seq DESC", (workspace,))
     groups = {}
     for row in rows:
         key = comparison_url(row["url"])
@@ -233,8 +240,7 @@ class WorkspaceLinks:
 
     def _tag_link(self, db, actor, workspace, seq):
         self._workspace(db, actor, workspace)
-        if type(seq) is not int or not 1 <= seq <= 9223372036854775807:
-            raise Refusal("INVALID_ARGUMENT", "Name a saved Link's sequence")
+        link_sequence(seq)
         row = db.execute("SELECT * FROM workspace_links WHERE workspace_id=? AND seq=?", (workspace, seq)).fetchone()
         if row is not None and not row["removed"]:
             key = comparison_url(row["url"])
