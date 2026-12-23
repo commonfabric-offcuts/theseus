@@ -64,7 +64,7 @@ and delete take the last known folder revision with `--expected`.
 | `folder.edit_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
 | `folder.move` | `{workspace_id, folder_id}` | `{parent_id, before_id?}` | `folder_revision` |
 | `folder.move_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
-| `folder.place` | `{workspace_id}` | `{topic_ids?, folder_ids?, dest, mode}` | No folder revision |
+| `folder.place` | `{workspace_id}` | `{topic_ids?, folder_ids?, dest, mode, before?, after?}` | Optional `order_revision` for positioned placement and `folder_revision` for a single-folder move |
 | `folder.place_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
 
 A name is trimmed, must be nonempty, and can take up to 4,096 UTF-8 bytes.
@@ -151,6 +151,20 @@ home. Mode `alias` adds an alias in the
 named folder, and `unalias` removes it. Both require a folder and leave the
 home alone, even if it is in the named folder. Other aliases stay where they are.
 
+For an exact position in the destination, pass either `before` or `after`
+with the sibling row key (`topic:ID` or `folder:ID`). This works for moves
+to a folder or the outcome root and for aliases in a folder. A positioned
+drop keeps the reader's personal mixed order and changes it in the same
+transaction as the placement. The destination must contain the anchor, and
+its order must fit the mixed-order limits. When supplied, the
+`order_revision` must match the destination's current order revision.
+A rail drag of one folder sends the `folder_revision` observed at drag start.
+If the folder changed before the drop, Core refuses before changing membership
+or the destination order.
+Done and Archived topics can still be filed or aliased. They keep any
+existing rank and add no rank among the open siblings.
+Omitting both keys keeps the usual placement behavior.
+
 The result contains `workspace_id`, `dest`, `changes`, `unchanged`, and
 `undo`. Each changed row contains `topic_id`, its placement `revision`, and
 `before` and `after` snapshots with `home` (folder ID or null) and `alias`
@@ -186,20 +200,25 @@ delete it. Undo removes the new subfolder if it is still empty. Deletion moves
 the folder’s home topics and direct subfolders up to its parent.
 
 On desktop, dragging a selected row carries all selected topics. Dragging
-another row selects just that topic. To move topics, drop on a folder or
-outcome name, or on a child row or gap in the destination list. The heading
-lights up and the tag beside the pointer names the destination, even when
-the heading is offscreen. Hover over a folded folder for 600 ms to open it.
-Hold Option over a folder name to add aliases. Option over a topic row or
-gap does nothing. Dropping between rows reorders topics for the reader
-when the whole selection is in that list. If the selection spans lists,
-dragging any selected row moves the group to the destination list.
+another row selects just that topic. Drop a topic or folder into a different
+open level to insert it at the line. The tag beside the pointer names the
+destination, even when its heading is offscreen. The lower three quarters
+of an open folder name targets its first child slot. An outcome name targets
+its first root slot for a move from inside a folder. The line is indented to
+the destination level. A closed folder's center band still files the drop
+inside. Hover there for 600 ms to open the folder. Hold Option to add topic
+aliases at the shown slot in an open folder or inside a closed folder.
+An Option drop needs at least one topic whose home is outside that folder.
+While the destination order is saving in this tab, the insertion target
+waits for the confirmed order. A new positioned drop then uses that revision.
+Dropping between rows reorders topics for the reader when the whole
+selection is in that list. When the selection spans lists, dragging any
+selected row moves the group to the destination list.
 Within a list, the insertion line follows the pointer through gaps and side
 padding. The top half of a topic, including its starred items, targets the
 position before it. The bottom half targets the position after it. The top
 quarter of a folder name targets the position before the folder. The bottom
-quarter of a closed folder name targets the position after it. The rest of
-the name moves the selection inside. Hold near the top or bottom of the
+quarter of a closed folder name targets the position after it. Hold near the top or bottom of the
 list to scroll. Dropping on any selected topic or its starred items leaves
 the selection in place, even when it spans lists. Dropping a folder on
 itself also leaves it in place.
@@ -217,6 +236,9 @@ folders, with the same before and after snapshots as `folder.move`. The
 same Undo restores those folders to their prior parents and positions. It
 refuses the entire reversal when a moved folder changed or restoring the
 tree would exceed its limits or introduce a cycle.
+A positioned receipt also returns the destination's `order` when it
+changed. The same Undo puts back that order and the placement together.
+A newer destination order refuses the entire reversal.
 The placement revisions also cover folder creation with topics and folder
 deletion. Editing a folder name leaves this reversal available. Retrying either
 command with its original request ID replays its existing receipt.

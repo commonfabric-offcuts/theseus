@@ -3,6 +3,7 @@ from __future__ import annotations
 """Cover definitions are authored. Their run state belongs to Core."""
 
 import json
+import time
 from pathlib import Path
 
 from test_dossier_covers import CoverCase
@@ -67,7 +68,7 @@ class CoverActions(CoverCase):
     def test_state_follows_ids_through_ordinary_writes_reorder_replacement_and_removal(self):
         root, reply, _ = self.dossier()
         self.committed(self.cover(root, {"actions": [CHECK, SEND]}))
-        active = {"by": "owner", "at_ms": 100, "run_message_id": reply}
+        active = {"by": "owner", "at_ms": int(time.time() * 1000), "run_message_id": reply}
         history = [{"outcome": "failed", "at_ms": 90, "reply_message_id": reply}]
         original = [dict(CHECK, open=active, runs=history), dict(SEND, open=None, runs=[{"outcome": "done"}])]
         self.set_stored_actions(root, original)

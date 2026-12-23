@@ -21,6 +21,7 @@ export const GLYPH_OF = Object.freeze({
   // A dossier's title bar ⋯ on a phone (item 473): Reply to the first message takes the title bar's own Reply.
   'Reply to the first message': 'reply', 'Reply to the latest message':'reply',
   'Ask about this dossier': 'waits',
+  'Update cover': 'refresh', 'Requesting an update': 'refresh',
   'Ask for a cover': 'coverplus',
   'Open the cover request': 'link',
   'Copy Link': 'link', 'Show full message': 'full', Edit: 'pencil', 'Edit page': 'pencil', 'Mark unread': 'unread', 'Mark read': 'read',
@@ -37,7 +38,7 @@ export const GLYPH_OF = Object.freeze({
   'People settings': 'settings', 'Agent settings': 'settings',
 });
 // Items whose words carry a number or a section's name.
-const NAMED = [[/^Copy Link to Revision \d+$/, 'link'], [/^Move to \S.*$/, 'moveto'], [/^Set aside to \S.*…$/, 'moveto']];
+const NAMED = [[/^Awaiting .+’s new cover$/, 'refresh'], [/^Copy Link to Revision \d+$/, 'link'], [/^Move to \S.*$/, 'moveto'], [/^Set aside to \S.*…$/, 'moveto']];
 
 // The glyph the item with these words carries, or null for words no menu offers.
 export const glyphOf = label => (Object.hasOwn(GLYPH_OF, label) ? GLYPH_OF[label] : NAMED.find(([words]) => words.test(label))?.[1] ?? null);
@@ -62,6 +63,7 @@ export const APPROVED = Object.freeze({
   // their final page in #6045.
   key: { d: 'M14.5 10a5 5 0 1 0-4.5 4.5L16 20h4v-4h-2v-2h-2z M7.5 9h.01' },
   // Item 66 uses the same plus in the Files and Links heads.
+  activity: { d: 'M4 6h.01 M8 6h12 M4 12h.01 M8 12h12 M4 18h.01 M8 18h8' },
   add: { d: 'M12 5v14M5 12h14' },
   // Item 1382's emoji picker magnifier, approved in #33164.
   search: { d: 'M15.75 15.75 20 20 M17.5 10.75a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 0 1 13.5 0Z' },

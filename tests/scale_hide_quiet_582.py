@@ -63,7 +63,7 @@ def main():
             assert result["hidden"] == len(result["changes"]) == total
             hidden = {"open": 0, "archived": 0, "done": 0, "open_dossiers": total}
             assert elapsed("feed after hide", feed) == hidden
-            assert elapsed("rail after hide", rail) == hidden
+            assert elapsed("rail after hide", rail) == dict(hidden, trashed=0)
             undo = elapsed("undo", lambda: seed.command("stack.batch_undo", {},
                            {**topic, "operation_id": operation}, actor="reader"))
             assert len(undo["changes"]) == total

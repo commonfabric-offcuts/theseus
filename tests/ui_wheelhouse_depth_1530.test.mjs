@@ -68,6 +68,35 @@ async function mounted({ feed = true, outcome = false, asks = [], offline = fals
   return { doc, host, calls, summary, toggle, opened };
 }
 
+test('rich topic and Conversation headers contain only available controls, even before the first summary', async t => {
+  environment(t);
+  for (const outcome of [false, true]) for (const empty of [false, true]) {
+    const { summary, toggle } = await mounted({ outcome, empty, id: [outcome, empty].join('-') });
+    if (!outcome) {
+      assert.equal(summary.card.getAttribute('aria-label'), 'Topic summary');
+      assert.ok(summary.card.querySelector(empty ? '.wh-first' : '.wh-summary'));
+      await toggle();
+    }
+    const header = () => summary.card.querySelector('.wh-top');
+    const controls = () => header().children.map(child => child.dataset.whFocus);
+    assert.equal(summary.card.getAttribute('aria-label'), 'Wheelhouse');
+    assert.deepEqual(controls(), ['heartbeat', 'update', 'depth']);
+    const context = summary.options.context;
+    summary.options.context = () => ({ ...context(), readOnly: true });
+    summary.refresh();
+    await turn();
+    assert.deepEqual(controls(), ['depth']);
+    assert.equal(header().querySelector('.wh-depth').text, 'Lighter ‹');
+    // A fixed-depth reader has no header controls at all.
+    summary.visit.canChangeDepth = false;
+    summary.refresh();
+    await turn();
+    assert.equal(header(), null);
+    assert.equal(summary.card.getAttribute('aria-label'), 'Wheelhouse');
+    assert.ok(summary.card.querySelector(empty ? '.wh-empty' : '.wh-headline'));
+  }
+});
+
 test('topic Feed expands with topic-only Course, Log, worker and bounded open count, then folds in place', async t => {
   environment(t);
   const { doc, host, calls, toggle, opened } = await mounted();

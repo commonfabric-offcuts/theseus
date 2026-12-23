@@ -33,6 +33,15 @@ export const lineText = what => [...new Set(parts(what).filter(words).map(part =
 // Each connection line until something answers after its latest failure: what
 // it says, and when that failure was.
 const connection = new Map();
+const connectionRows = new WeakMap();
+
+// Only transport-only lines opt in. A local notice with its own action
+// remains in its original place, including unconfirmed sends and saves.
+export function connectionRow(element, write) {
+  if (!write) { connectionRows.delete(element); connection.delete(element); return; }
+  connectionRows.set(element, write);
+  if (connection.has(element)) settle(element, connection.get(element));
+}
 // A line with persistent status text and controls can repaint its own
 // contents while sharing the visibility and dismissal of the other lines.
 export function showLineVisibility(element, visible, { dismissible = true } = {}) {
@@ -49,6 +58,12 @@ const paint = (element, given) => {
 const settle = (element, { given, at }) => {
   if (answeredAfter(at)) connection.delete(element);
   const shows = unanswered(at);
+  const row = connectionRows.get(element);
+  if (row) {
+    row(shows ? lineText(given) : '');
+    paint(element, []);
+    return;
+  }
   paint(element, shows ? given : []);
   if (shows) element.dataset.unreached = ''; else delete element.dataset.unreached;
 };
@@ -68,6 +83,7 @@ export function showLine(element, what) {
     settle(element, line);
   } else {
     connection.delete(element);
+    connectionRows.get(element)?.('');
     paint(element, given);
     delete element.dataset.unreached;
   }

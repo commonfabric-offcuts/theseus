@@ -443,7 +443,7 @@ test('a shipped preview replaces Accept with its release link and keeps the prev
   configureCoverActions({ accept: () => {} });
   try {
     const pending = coverSheet(doc, preview, context());
-    assert.equal(of(pending, 'cover-accept')[0].text, 'Accept');
+    assert.equal(of(pending, 'cover-accept')[0].text, '👍 Accept');
     const shipment = { how: 'release', release: 9, workspace_id: 'w1', item: 41 };
     for (const [done, href] of [
       [shipment, '?pipeline=w1&item=41'],

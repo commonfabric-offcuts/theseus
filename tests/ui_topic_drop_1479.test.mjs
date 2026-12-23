@@ -3,6 +3,7 @@ import test from 'node:test';
 import { FolderDrag, slot } from '../web/folder-drag.mjs';
 import { OutlineRail } from '../web/outline-rail.mjs';
 import { FolderSelection } from '../web/folder-selection.mjs';
+import { book, levelScope } from '../web/outline-order.mjs';
 import { miniDocument, matches } from './fixtures/mini_dom.mjs';
 
 function rail() {
@@ -108,7 +109,7 @@ test('a mixed selection can be dragged from either occurrence into either list',
   add(stars, 'ol-dossier');
   const { outcome, source } = drag.held;
   const selection = Object.assign(Object.create(FolderSelection.prototype), {
-    outcome, outline: {}, folderIds: new Set(), admits: () => true,
+    outcome, outline: drag.outline, folderIds: new Set(), admits: () => true,
   });
   for (const [row, list, extra] of [[root, host, top], [other.button, other.children, across]]) {
     selection.ids = new Set([source.dataset.topicId, extra.dataset.topicId]);
@@ -141,7 +142,7 @@ test('an alias in another list does not prevent local reordering of a selection'
   const { outcome, source } = drag.held;
   across.dataset.topicId = source.dataset.topicId;
   const selection = Object.assign(Object.create(FolderSelection.prototype), {
-    outcome, outline: {}, folderIds: new Set(), admits: () => true,
+    outcome, outline: drag.outline, folderIds: new Set(), admits: () => true,
     ids: new Set([source.dataset.topicId, sibling.dataset.topicId]), marked: new Set([source, sibling, across]),
   });
   const item = { id: source.dataset.topicId, home: home.folder.id, aliases: ['Other'] };
@@ -172,6 +173,76 @@ test('a same-folder row splits at its midpoint and never files in its middle', (
   assert.equal(over(sibling, false, 11.99).style, 'before');
   assert.equal(over(sibling, false, 1).style, 'before');
   assert.equal(over(sibling, false, 23).style, 'after');
+});
+
+function enablePositionedDrops(drag, folder, row) {
+  const scope = 'test:positioned:' + folder.folder.id;
+  book.scopes.delete(scope);
+  folder.rail = { scope, pages: { order: { level: true } } };
+  drag.outline.orderRows = (_outcome, host) => new Map(
+    [...host.children].filter(child => child.dataset.topicId).map(child => ['topic:' + child.dataset.topicId, child]));
+  drag.held.homes = new Map([['held', 'Home']]);
+  drag.measure();
+  return { scope, key: 'topic:' + row.dataset.topicId };
+}
+
+test('Option drag never offers an alias in the selection home, including its header and held row', () => {
+  const { drag, over, home, other, across, sibling } = rail();
+  enablePositionedDrops(drag, home, sibling);
+  enablePositionedDrops(drag, other, across);
+  for (const row of [sibling, home.button, drag.held.source]) assert.equal(over(row, true), null);
+  assert.equal(over(across, true)?.mode, 'alias');
+});
+
+test('a positioned target waits for its order to settle and uses the confirmed revision', async t => {
+  const { drag, over, other, across } = rail();
+  const { scope, key } = enablePositionedDrops(drag, other, across);
+  t.after(() => book.scopes.delete(scope));
+  const answer = Promise.withResolvers();
+  const sent = book.place(scope, [key], () => answer.promise);
+  assert.equal(over(across, false, 1), null);
+  answer.resolve({ status: 'committed', result: { ids: [key], order_revision: 1 } });
+  await sent;
+  drag.measure();
+  assert.deepEqual(over(across, false, 1).position, { args: { before: key }, revision: 1 });
+});
+
+test('a positioned write or Undo owns the destination order until its receipt is learned', async t => {
+  const outcome = { id: 'positioned-receipt-test' }, dest = 'folder';
+  const scope = levelScope(outcome.id, dest), unrelated = levelScope(outcome.id, 'elsewhere');
+  const messages = [];
+  t.after(() => {
+    book.scopes.delete(scope);
+    book.forgetScope(scope);
+    book.forgetScope(unrelated);
+  });
+  const outline = { sender: {}, handles: {}, tree: { say: words => messages.push(words) } };
+  const selection = outline.folderSelection = Object.assign(Object.create(FolderSelection.prototype), {
+    outcome, outline, doc: { activeElement: null }, admits: () => true, say: () => {}, keep: () => {}, refresh: async () => {},
+    envelope: (_handles, kind, target, args, expected) => ({ kind, target, args, expected }),
+    submit(action) { this.pending = action; },
+  });
+  selection.place('move', dest, 'Folder', { ids: ['held'] }, { args: { before: 'topic:anchor' }, revision: 0 });
+  assert.equal(selection.pending.orderScope, scope);
+  book.rememberUndo({ scope, ids: [] }, ['topic:anchor']);
+  book.rememberUndo({ scope: unrelated, ids: [] }, ['topic:other']);
+  assert.equal(OutlineRail.prototype.save.call(outline, scope, [], null), false);
+  assert.deepEqual(messages, ['Wait for the folder placement to finish.']);
+
+  const order = { entries: [{ kind: 'topic', id: 'anchor' }], revision: 2 };
+  selection.pending = null;
+  // The same receipt path runs after a placement and after its Undo.
+  await selection.finish({ outcome, mode: 'undo' }, {
+    status: 'committed', result: { dest, changes: [], order },
+  }, false);
+  assert.deepEqual(book.ids(scope), ['topic:anchor']);
+  assert.equal(book.entry(scope).revision, 2);
+  assert.equal(book.lastUndoFor(scope), undefined);
+  assert(book.lastUndoFor(unrelated));
+
+  selection.undo({ outcome, operationId: 'move-previous', orderScope: scope });
+  assert.equal(selection.pending.envelope.kind, 'folder.place_undo');
+  assert.equal(selection.pending.orderScope, scope);
 });
 
 test('a removed destination, inert list or foreign outcome cannot accept a drop', () => {

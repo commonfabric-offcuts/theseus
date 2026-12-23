@@ -240,3 +240,29 @@ test('1495 the opening card and dossier palettes offer three ordered pin choices
     }
   }
 });
+
+for (const [label, glyph] of [['Update cover', 'refresh'], ['Ask for a cover', 'coverplus'], ['Open the cover request', 'link']]) {
+  test('1650 dossier presents one labeled cover action before filing and tags: ' + label, t => {
+    const calls = [];
+    const { menu } = opening(t, { label: 'This dossier', items: [
+      item('star', 'Star for me', 'star'), item('Tags…'), item('File to wiki…'),
+      item('cover-refresh', label, glyph, { act: () => calls.push(label) }),
+    ] });
+    assert.deepEqual(names(menu.root.querySelector('.palette-marks')), ['Star for me']);
+    const rows = menu.root.querySelector('.palette-rows');
+    assert.deepEqual(names(rows), [label, 'File to wiki…', 'Tags…']);
+    assert.equal(buttons(rows)[0].textContent, label);
+    press(buttons(rows)[0]);
+    assert.deepEqual(calls, [label]);
+  });
+}
+
+test('1650 a pending cover cannot be requested from the dossier menu again', t => {
+  const { menu } = opening(t, { label: 'This dossier', items: [item('Tags…'),
+    item('cover-refresh', 'Awaiting Sam’s new cover', 'refresh', { awaiting: true, act: assert.fail })] });
+  const row = buttons(menu.root.querySelector('.palette-rows'))[0];
+  assert.equal(row.textContent, 'Awaiting Sam’s new cover');
+  assert.equal(row.getAttribute('aria-disabled'), 'true');
+  press(row);
+  assert.ok(menu.root.isConnected);
+});

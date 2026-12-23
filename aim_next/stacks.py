@@ -1344,7 +1344,13 @@ class Stacks:
             if into["id"] == message["id"] or self._join_loop(db, message, into["id"]):
                 raise Refusal("INVALID_ARGUMENT", "A stack cannot join a stack inside itself")
         owner = actor if personal else ""
-        current = self._act_revision(db, message["id"], kind, owner)
+        if kind == "trash":
+            # Fetch both fields together so stamping the receipt costs no extra statement.
+            latest = db.execute("SELECT revision,value FROM message_acts WHERE message_id=? AND kind='trash' "
+                                "AND owner=? ORDER BY revision DESC LIMIT 1", (message["id"], owner)).fetchone()
+            current = latest["revision"] if latest else 0
+        else:
+            current = self._act_revision(db, message["id"], kind, owner)
         if envelope["expected"][expected_name] != current:
             raise Refusal("REVISION_CONFLICT", "This changed since it was read; nothing was changed", {expected_name: current})
         if value.get("minted"):
@@ -1352,7 +1358,10 @@ class Stacks:
             if namer != actor:
                 code, words = NOT_THE_NAMER[why]
                 raise Refusal(code, words % namer if "%s" in words else words)
-        prior = self._act_value(db, message["id"], kind, owner) or NONE[kind]
+        if kind == "trash":
+            prior = json.loads(latest["value"]) if latest else NONE[kind]
+        else:
+            prior = self._act_value(db, message["id"], kind, owner) or NONE[kind]
         done_undo_request = None
         if kind == "aside":
             prior = dict(prior)
@@ -1402,6 +1411,9 @@ class Stacks:
             same = same and dossier_order.rank(db, actor, message["topic_id"], message["id"])["key"] == value["key"]
         if same:
             return dict(result, **value, **{expected_name: current, "changed": False}), []
+        if kind == "trash":
+            # The write advances this sequence once. Replays retain the original stamp.
+            result["trash_commit_seq"] = self._commit_seq(db) + 1
         revision = current + 1
         # The newest act in the topic its reader had heard of before this one: a page that read the topic's places at
         # that act or later knows that only its own act came since (docs/reply-stacks.md, item 426).

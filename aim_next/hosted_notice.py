@@ -118,7 +118,7 @@ def developer_instructions(actor_id, cli, profile_path, broker=None):
         "The reply examples below also need your actual chosen passage flags or explicit reason.",
         "For progress: cover MESSAGE --now \"The build is running\" --next \"Verify the build\"",
         "In an outcome's conversation add --part while work is still owed; ordinary topics do not accept --part.",
-        "For completion: reply MESSAGE --tells PERSON \"Built and verified; here is the result.\"",
+        "For completion: reply MESSAGE --tells PERSON \"**The fix passed its checks and is ready for review.**\"",
         "Addressing someone chooses the recipient, not the stack. Existing post --reply-to remains supported.",
         "Decisions: ask with options and a default; FYIs are tells.",
         "When writing to a person, give every pipeline item number a short description. "

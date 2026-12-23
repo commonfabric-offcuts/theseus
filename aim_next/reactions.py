@@ -281,6 +281,7 @@ class Reactions:
         self._sync_blocked_piece_for_message(db, message["id"], now=now)
         if value == 'yes':
             self._record_answer_receipt(db, actor, message, 'thumb', current + 1, value)
+            self._clear_answered_preview_timer(db, actor, message["id"])
         # A thumb reads/answers the message, leaving the person's fold choice
         # alone (1244). Replies still use Stacks._fold_answered.
         # The owner's 👍 on a cover's payload makes it Done, and taking it back takes Done back (Covers._cover_settle).

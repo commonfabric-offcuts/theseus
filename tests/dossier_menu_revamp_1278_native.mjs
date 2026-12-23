@@ -116,15 +116,18 @@ try {
             ['menu', 'More for this dossier', false], ['keep', single ? 'Put away' : 'Close · it stays in the Dock', false],
           ]);
           assert.deepEqual(await menu.locator('.palette-marks button').evaluateAll(nodes => nodes.map(node => node.dataset.menuKey)),
-            mine ? ['star', 'cover-refresh', 'Edit', 'Copy Link', 'Copy text'] :
-              ['star', 'Mark unread', 'cover-refresh', 'Copy Link', 'Copy text']);
+            mine ? ['star', 'Edit', 'Copy Link', 'Copy text'] :
+              ['star', 'Mark unread', 'Copy Link', 'Copy text']);
+          const coverAction = mine ? 'Ask for a cover' : 'Update cover';
+          assert.equal(await choice(coverAction).count(), 1);
+          assert.equal(await choice(coverAction).locator('svg').getAttribute('data-glyph'), mine ? 'coverplus' : 'refresh');
           assert.equal(await choice('Retract').count() + await choice('Unsend').count(), Number(mine));
           assert.equal(await menu.locator('.palette-retract svg[data-glyph=trash]').count(), Number(mine));
           assert.equal(await menu.locator('button[title]').count(), 0);
           const labels = await menu.locator('button').evaluateAll(nodes => nodes.map(node => node.dataset.menuLabel));
           const ordered = ['Reply', 'Star for me', 'Copy Link', 'Copy text', ...(phone ? [] : ['Floating window']), 'Tab', 'Window',
             single ? 'Put away · stays in the Dock' : 'Close · stays in the Dock', 'Mark done', 'Archive',
-            'Move to Trash', 'File to wiki…', 'Tags…', 'Start a new dossier',
+            'Move to Trash', coverAction, 'File to wiki…', 'Tags…', 'Start a new dossier',
             'Start a topic from this', 'Move dossier to a new topic', 'Move to topic…'];
           assert.ok(!labels.includes('Split back out…'), 'replies alone do not make a joined dossier');
           let prior = -1;
@@ -205,7 +208,7 @@ try {
             await load(other);
             await open(other);
             const [refresh] = await Promise.all([command('stack.cover_refresh', other),
-              activate(choice('Ask for update'))]);
+              activate(choice('Update cover'))]);
             assert.equal((await refresh.json()).status, 'committed');
             const next = single && await post(agent, 'Unread survey awaits');
             if (next) await page.locator('#things button[data-open-dossier="' + next + '"]').waitFor();

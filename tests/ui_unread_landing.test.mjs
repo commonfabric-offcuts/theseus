@@ -4,9 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { Marks } from '../web/marks.mjs';
-import { TopicRail, paintMarks } from '../web/topic-navigation.mjs';
+import { paintMarks } from '../web/topic-navigation.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
-import { miniDocument } from './fixtures/mini_dom.mjs';
+import { foldFixture } from './fixtures/rail_topic_fold_1161.mjs';
 import { seenRanges } from '../web/card-reading.mjs';
 import { forgetSeenReplyOffers } from '../web/reply-stacks.mjs';
 
@@ -88,10 +88,13 @@ test('B1 a background landing waits until shown and a departed landing clears no
   const away = fixture(); away.hide(); await away.landOnUnread(); away.offscreen(); away.show(); assert.equal(away.sent.length, 0);
 });
 test('B2 Return on an unread topic row reaches the unread landing in both rails', t => {
-  const had = globalThis.document, doc = miniDocument(); globalThis.document = doc; t.after(() => { globalThis.document = had; });
-  const item = { id: 'beds', title: 'Spring beds', unread: 2 }, opened = [];
-  const rail = { links: new Map(), creating: new Map(), rowItems: new WeakMap(), activate: TopicRail.prototype.activate, pages: {}, reader: 'fixture', title: () => item.title, question: () => 'question', open: (...args) => opened.push(args) };
-  const outline = TopicRail.prototype.row.call(rail, item);
+  const item = { id: 'beds', title: 'Spring beds', unread: 2 };
+  const { doc, rail, opens: opened, close } = foldFixture({ rows: [item] });
+  t.after(close);
+  rail.outline = true;
+  rail.question = () => 'question';
+  const outline = rail.row(item);
+  assert.equal(outline.dataset.href, '?topic=beds&at=unread');
   outline.onclick({ button: 0, detail: 0, target: outline, preventDefault() {} });
   assert.equal(opened[0]?.[3], 'unread', 'B2: Return on the topic row must reach what its unread count promises');
   const right = { doc, wide: { matches: true }, handles: { open: target => opened.push(target) } };
