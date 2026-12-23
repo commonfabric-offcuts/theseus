@@ -6,7 +6,7 @@ from .contract import LIMITS, Refusal, _body, _bounded_page, _identifier, _page_
 from .delivery import _now_ms
 from .message_edit import held_refusal
 from .sources import NAMED, seen_topics
-from . import whispers
+from . import agent_prose, whispers
 from .standing_conversation import partial
 
 
@@ -73,7 +73,7 @@ class Openings:
         # A topic's first message is never a whisper: nobody else would see the topic begin.
         if "whisper" in args:
             whispers.refuse_opening(args)
-        if set(args) - {SOURCE_FIELD, "folder_id", "part", "no_tldr"} != SAVED_FIELDS:
+        if set(args) - {SOURCE_FIELD, "folder_id", "part", "no_tldr", "long_reason"} != SAVED_FIELDS:
             raise Refusal("INVALID_ARGUMENT", "A save carries the whole writing, and optionally its folder and the message it answers")
         workspace_id = _identifier(args["workspace_id"], "workspace_id")
         topic_id = _identifier(args["topic_id"], "topic_id")
@@ -106,6 +106,8 @@ class Openings:
             payload["folder_id"] = _identifier(args["folder_id"], "folder_id")
         if "no_tldr" in args:
             payload["no_tldr"] = args["no_tldr"]
+        if "long_reason" in args:
+            payload["long_reason"] = agent_prose.reason(args["long_reason"])
         if kept is not None:
             payload[SOURCE_FIELD] = kept
         # Taking only part of a conversation item into this topic leaves the item New.
@@ -157,8 +159,9 @@ class Openings:
         elif source is not None:
             folder_affected = self._inherit_folder_home(db, actor, row["workspace_id"], row["topic_id"], source)
         writing = {"body": saved["body"], "attachments": saved["attachments"], "quotes": [], "addressees": []}
-        if "no_tldr" in saved:
-            writing["no_tldr"] = saved["no_tldr"]
+        for key in ("no_tldr", "long_reason"):
+            if key in saved:
+                writing[key] = saved[key]
         if not saved["body"].strip() and not saved["attachments"] and source is not None:
             # Started from a message with nothing written: its words open the topic, quoted.
             started = self._source(db, actor, {"kind": "message", "id": source})

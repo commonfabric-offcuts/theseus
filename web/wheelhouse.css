@@ -51,20 +51,12 @@
   font-size: .75rem;
   color: var(--muted);
 }
-.wh-top, .wh-mark, .wh-facts, .wh-word, .wh-person, .wh-people {
+.wh-top, .wh-facts, .wh-word, .wh-person, .wh-people {
   display: flex;
   align-items: center;
   gap: 7px;
 }
 .wh-top { position: relative; gap: 10px; font-weight: 500; }
-/* Let the title use the space left by the mark and controls, even in a wrapping Feed header. */
-.wh-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .wh-heartbeat, .wh-update {
   flex: none;
   display: inline-grid;
@@ -136,9 +128,8 @@
 .wh-update:disabled { opacity: .55; }
 .wh-update[aria-disabled="false"]:hover { border-color: var(--accent); }
 .wh-update .item-waiting { padding: 0; }
-.wh-mark, .wh-label { font-size: .6875rem; font-weight: 650; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
-.wh-mark { flex: none; white-space: nowrap; font-weight: 750; letter-spacing: .12em; color: var(--accent); }
-.wh-mark::before, .wh-word::before {
+.wh-label { font-size: .6875rem; font-weight: 650; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.wh-word::before {
   content: "";
   flex: none;
   width: 9px;
@@ -146,7 +137,6 @@
   border-radius: 50%;
   background: var(--accent);
 }
-.wh-mark::before { outline: 3px solid color-mix(in srgb, var(--accent) 28%, transparent); }
 .wh-empty { font-size: .9375rem; margin-block: 12px 4px; color: var(--ink); }
 .wh-headline { margin: 14px 0 4px; font-size: 1.5625rem; font-weight: 700; line-height: 1.22; letter-spacing: -.01em; text-wrap: balance; }
 .wh-byline { margin-block-end: 14px; }
@@ -383,6 +373,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   white-space: nowrap;
   vertical-align: middle;
 }
+.wh-top > .wh-depth:only-child { margin-inline-start: auto; }
 .wh-dive { white-space: nowrap; }
 .wh-topic .wh-depth { height: 28px; font-size: .6875rem; }
 .wh-summary .wh-byline:has(.wh-depth-retry) { flex-wrap: wrap; }
@@ -433,7 +424,6 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   .wh-first:has(.wh-dive) { font-size: .6875rem; column-gap: .1875rem; }
   .wh-byline:has(.wh-dive) { column-gap: .1875rem; }
   .wh-top:has(.wh-depth) { gap: .375rem; }
-  .wh-top:has(.wh-depth) .wh-mark { letter-spacing: .04em; gap: .3rem; }
   .wh-top:has(.wh-depth) .wh-cadence-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 30%; }
 }
 @container (max-width: 330px) {

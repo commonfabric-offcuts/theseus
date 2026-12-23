@@ -122,6 +122,10 @@ export class OrderBook {
     return this.scopes.get(scope);
   }
   ids(scope) { const entry = this.scopes.get(scope); return entry ? entry.pending ?? entry.ids : []; }
+  isSaving(scope) {
+    const entry = this.scopes.get(scope);
+    return !!(entry?.sending || entry?.pending);
+  }
   // A listener hears every change: (scope) => void. host: a part of the page;
   // once it has left the page its listener goes.
   listen(listener, host = null) { const held = { listener, host }; this.listeners.add(held); return () => this.listeners.delete(held); }
@@ -176,6 +180,7 @@ export class OrderBook {
     if (index !== -1) this.undos.splice(index, 1);
   }
   forget() { this.undos = []; }
+  forgetScope(scope) { this.undos = this.undos.filter(action => action.scope !== scope); }
   forgetThrough(action) {
     const end = this.undos.indexOf(action);
     if (end !== -1) this.undos = this.undos.filter((each, index) => each.scope !== action.scope || index > end);

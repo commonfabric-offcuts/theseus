@@ -178,7 +178,7 @@ class WikiCadenceCase(test_agent_cli.AgentCLIBase):
         self.renew("2026-03-15T10:00:00Z")
         [(message, _)] = self.tells(wiki)
         self.assertEqual(self.sql("SELECT body FROM messages WHERE id=?", (message,)),
-                         [("Please start on the wiki **Tide records**. Its questions are on its Home page.",)])
+                         [("Please work on **Tide records**: answer each open question on its Home page in plain English, then record the run.",)])
 
     def test_legacy_wikis_seed_without_replaying_the_release_slot(self):
         legacy = self.create()
@@ -301,7 +301,7 @@ class WikiCadenceCase(test_agent_cli.AgentCLIBase):
         clock = {"at": "02:30", "timezone": "America/New_York", "aim": "start"}
         # Sunday 02:30 is in the spring gap. Monday wins over the next Sunday.
         with self.clock("2026-03-07T19:00:00Z"), patch(
-                "aim_next.wiki_cadence.plan_local_slot", wraps=plan_local_slot) as plan:
+                "aim_next.cadence_plan.plan_local_slot", wraps=plan_local_slot) as plan:
             wiki = self.create("learns", cadence="weekly", schedule=dict(clock, days=[7, 1, 7]))
             self.assertEqual(plan.call_count, 2)
             self.assertEqual(self.records(wiki)["schedule"], dict(clock, days=[1, 7]))

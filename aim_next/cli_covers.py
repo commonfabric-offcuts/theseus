@@ -165,7 +165,11 @@ def cover_lines(root, revision, cover, owner, *, nature=None):
         if active := action.get("open"):
             status = "Running" if int(time.time() * 1000) - active["at_ms"] < RETRY_MS else "No result yet, can retry"
             lines.append("    %s · %s at %s · %s" % (status, active["by"], _at(active["at_ms"]), active["run_message_id"]))
-        for result in reversed(action.get("runs", ())):
+        for result in action.get("runs", ()):
+            if result["outcome"] in ("skipped", "no_result"):
+                reason = result.get("reason", "no reply within an hour")
+                lines.append("    %s at %s · %s" % (result["outcome"], _at(result["at_ms"]), reason))
+                continue
             lines.append("    %s at %s · run %s · reply %s" %
                          (result["outcome"], _at(result["at_ms"]), result["run_message_id"], result["reply_message_id"]))
     if hero := cover.get("hero"):
