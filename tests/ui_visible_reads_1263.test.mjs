@@ -26,7 +26,7 @@ function fixture(count = 3) {
   const list = { hidden: false }, main = { inert: false }, forYouSheet = { open: false };
   const document = { visibilityState: 'visible', focused: true, hasFocus() { return this.focused; } };
   let receipt = { recorded: true, status: 'committed', result: { acknowledged: 1 } };
-  const context = { retired: false, readingStopped: false, unreadLandingBusy: false, topicUnavailable: false, denied: false, atUnread: false,
+  const context = { partner: null, retired: false, readingStopped: false, unreadLandingBusy: false, topicUnavailable: false, denied: false, atUnread: false,
     laidOut: true, desktopTopicBar: null, messageWindows: null, innerWidth: 1200, innerHeight: 800, listAccessEpoch: 0, halfShown: new Set(), atMiddle: new Set(), seenEntries: new Map(),
     coverReadEntries: new Map(),
     bootstrap: { instance_id: 'fixture1263', actor: 'viewer', authority: { authority_id: 'a', authority_epoch: 'e' } },

@@ -182,6 +182,8 @@ class TopicState:
                 "state": topic["state"], "note": topic["state_note"], "waiting_on": old_waiting})
         args = envelope.get("args", {})
         self._conversation_update_refused(topic, args)
+        if args.keys() & {"title", "archived"}:
+            self._dm_refused(topic)
         if not args or not set(args) <= {"title", "archived", "state", "note", "waiting_on", "keep_note", "no_tldr", "long_reason"}:
             raise Refusal("INVALID_ARGUMENT", "A topic update changes its title, whether it is archived, its state, note or who it waits on")
         if "long_reason" in args:
