@@ -190,7 +190,6 @@ async function check(width, look, strip) {
       await press(entry.locator('.who-chip'));
       await press(entry.locator('[data-intent="tell"]:visible'));
       await press(entry.locator('[id$="-who-panel"]').getByRole('button', { name:'Close', exact:true }));
-      const sent = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON().kind === 'message.send');
       await press(entry.locator('.compose-send:enabled'));
       const confirmation = page.locator('#reply-target-confirm[open]');
       await confirmation.waitFor();
@@ -199,7 +198,23 @@ async function check(width, look, strip) {
       if (messageId === data.shared) {
         assert.match(await confirmation.innerText(), /11 AM/);
         assert.doesNotMatch(await confirmation.innerText(), /10 AM/);
+        const count = () => report.commands.filter(kind => kind === 'message.send').length;
+        const sentBefore = count();
+        await shot('confirm-before');
+        await fixture.control({ method:'edit_again' });
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await entry.locator('.wh-question').filter({ hasText:'12 AM' }).waitFor({ timeout:15000 });
+        await confirmation.waitFor({ state:'hidden' });
+        assert.equal(count(), sentBefore);
+        assert.equal(await field.inputValue(), 'Yes, the garden needs it.');
+        await shot('confirm-cancelled');
+        await press(entry.locator('.compose-send:enabled'));
+        await confirmation.waitFor();
+        assert.match(await confirmation.innerText(), /12 AM/);
+        assert.doesNotMatch(await confirmation.innerText(), /11 AM/);
+        await shot('confirm-reopened');
       }
+      const sent = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON().kind === 'message.send');
       await press(confirmation.getByText('Send reply', { exact:true }));
       const receipt = await (await sent).json();
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));

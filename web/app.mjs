@@ -1818,8 +1818,12 @@ async function checkReplyTarget(editor, presentation, host,
       paintReplyTarget(host, target, target.dossier);
     }
     const different = topicId !== shown?.id;
-    if ((different || target.archived) &&
-        !await confirmReplyTarget($('reply-target-confirm'), target, different ? shown?.title ?? personPage?.person?.name ?? 'People' : null)) return null;
+    if (different || target.archived) {
+      const dialog = $('reply-target-confirm');
+      const confirm = () => confirmReplyTarget(dialog, target, different ? shown?.title ?? personPage?.person?.name ?? 'People' : null);
+      const approved = personPage ? await personPage.confirmReply(sourceRef.id, topicId, dialog, confirm) : await confirm();
+      if (!approved) return null;
+    }
     return current() ? target.archived : null;
   } catch (error) {
     if (!current()) return null;

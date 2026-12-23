@@ -50,10 +50,12 @@ def main():
                 if request["method"] == "ready":
                     answer = dict(origin=server.origin, dm=dm, jordan=jordan, shared=shared, incoming=incoming, outgoing=outgoing,
                                   tell=tell, activity=activity, instance=case.store.instance_id)
-                elif request["method"] == "edit":
+                elif request["method"] in ("edit", "edit_again"):
+                    first = request["method"] == "edit"
+                    hour = 11 if first else 12
                     answer = case.committed(case.command("message.edit", {
-                        "body": "Can we use blue for the signs at 11 AM?",
-                    }, {"message_id": shared}, {"message_revision": 1}, actor="other-reader"))
+                        "body": f"Can we use blue for the signs at {hour} AM?",
+                    }, {"message_id": shared}, {"message_revision": 1 if first else 2}, actor="other-reader"))
                 elif request["method"] == "reach":
                     # The only shared outcome leaves the active rail. Both private topics remain.
                     case.sql("INSERT INTO outcome_reached VALUES ('w1','Garden ready','[]','owner',1)")

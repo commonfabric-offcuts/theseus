@@ -317,6 +317,7 @@ export class PersonPage {
   }
   dispose() {
     this.dead = true;
+    this.checkConfirmation?.();
     delete this.doc.body.dataset.personPage;
     delete this.doc.body.dataset.personTab;
     this.tells.remove();
@@ -330,6 +331,7 @@ export class PersonPage {
     this.person = null;
     this.chip.disabled = true;
     this.reads = new PersonReads(this.id, this.read);
+    this.checkConfirmation?.();
     this.panel.replaceChildren();
     this.waitingPanel.replaceChildren();
     this.tells.replaceChildren();
@@ -501,6 +503,7 @@ export class PersonPage {
     else this.renderWaiting();
   }
   renderWaiting() {
+    this.checkConfirmation?.();
     const { waitingPanel, reads } = this;
     const sections = parts.waiting.map((part,index) =>
       this.waiting(part, reads.pages.get(part), waitingPanel.children[index]));
@@ -557,6 +560,24 @@ export class PersonPage {
   replyQuestion(messageId, topicId) {
     return this.reads.pages.get('waiting_on_me')?.items.find(row =>
       row.message_id === messageId && row.topic_id === topicId);
+  }
+  async confirmReply(messageId, topicId, dialog, confirm) {
+    const original = this.replyQuestion(messageId, topicId);
+    if (!original) return confirm();
+    // A close event can already be queued when Waiting refreshes. Invalidate
+    // its result too, even if the author later restores the original words.
+    let invalid = false;
+    const check = () => {
+      const row = this.replyQuestion(messageId, topicId);
+      if (!invalid && !this.dead && row && row.excerpt === original.excerpt &&
+          row.topic_title === original.topic_title && row.dossier_title === original.dossier_title) return true;
+      invalid = true;
+      if (dialog.open) dialog.close('cancel');
+      return false;
+    };
+    this.checkConfirmation = check;
+    try { return await confirm() && check(); }
+    finally { if (this.checkConfirmation === check) this.checkConfirmation = null; }
   }
   waiting(part, page, previous) {
     const { doc, viewer, name } = this, incoming = part === 'waiting_on_me';

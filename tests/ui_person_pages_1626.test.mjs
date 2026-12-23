@@ -322,6 +322,36 @@ test('Waiting rechecks an open explanation below an unchanged first line, never 
   assert.doesNotMatch(page.waitingPanel.text,/11 AM/);
 });
 
+test('An open confirmation belongs to the displayed question, even when the Send click is already queued', async () => {
+  const page = tabPage();
+  const draw = excerpt => {
+    const row = {message_id:'q', topic_id:'shared', topic_title:'Signs', workspace_title:'School', excerpt};
+    page.reads.pages.set('waiting_on_me', {total:excerpt ? 1 : 0, items:excerpt ? [row] : []});
+    page.renderWaiting();
+  };
+  const dialog = {open:true, close(value) { this.open = false; this.returnValue = value; }};
+  let finish;
+  const confirm = () => new Promise(resolve => { finish = resolve; });
+  draw('10 AM');
+  const first = page.confirmReply('q','shared',dialog,confirm);
+  draw('10 AM');
+  assert.equal(dialog.open, true);
+  draw('11 AM');
+  assert.equal(dialog.open, false);
+  assert.equal(dialog.returnValue, 'cancel');
+  finish(true);
+  assert.equal(await first, false);
+  dialog.open = true;
+  const second = page.confirmReply('q','shared',dialog,confirm);
+  dialog.open = false;
+  finish(true);
+  draw(null);
+  draw('11 AM');
+  assert.equal(await second, false);
+  assert.equal(await page.confirmReply('q','shared',dialog,async () => true), true);
+  assert.equal(page.checkConfirmation, null);
+});
+
 test('An Older request waits for access revalidation and uses the new cursor', async () => {
   for (const part of ['activity','tells','waiting_on_me','waiting_on_them']) {
     let resume, revoked = false;
