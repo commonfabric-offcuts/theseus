@@ -104,6 +104,28 @@ class ProseCase(unittest.TestCase):
                         "\\[link](https://example.org/)", "https://example.org/"):
             self.refused(self.post("a" * 595 + literal))
 
+    def test_literal_web_destinations_count_in_full_on_send_and_edit(self):
+        def words(target):
+            return "x" * 596 + f"[read]({target})"
+
+        def edit(target):
+            message = self.sent(self.post("short"))["message_id"]
+            return self.command("message.edit", {"body": words(target)}, {"message_id": message},
+                                {"message_revision": 1}, actor="agent-a")
+
+        for target in ("https://", "https://example.org:bad/", "https://example.org:65536/",
+                       "https://example.org:+80/", "https://[::1]junk/", "https://[127.0.0.1]/",
+                       "https://[broken/", "https://bad%20host/", "http://999.1.2.3/"):
+            with self.subTest(target=target, action="send"):
+                self.refused(self.post(words(target)))
+            with self.subTest(target=target, action="edit"):
+                self.refused(edit(target))
+        for target in ("https://example.org:8443/a", "http://[::1]/", "<https://example.org/a b>"):
+            with self.subTest(target=target):
+                self.sent(self.post(words(target)))
+                self.sent(edit(target))
+                self.refused(self.post(words(target) + "!"))
+
     def test_exempt_public_writing_and_private_reply(self):
         for recipients in ([], ["agent-b"]):
             self.assertEqual(self.sent(self.post(BRIEF * 3, recipients))["warnings"][0]["code"], "TLDR_MISSING")

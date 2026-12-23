@@ -68,6 +68,21 @@ def _bare_ends(line, start, escaped):
     return trimmed, end
 
 
+def _usable_web_target(target):
+    # The reader leaves malformed web links literal. Reuse the browser host
+    # rules without imposing a saved workspace link's path or length limits.
+    from .workspace_links import _host
+    try:
+        parts = urlsplit(target)
+        # Older urlsplit accepts signed ports and ignores junk after IPv6.
+        authority = parts.netloc.rpartition("@")[2]
+        if not re.fullmatch(r"(?:\[[0-9a-fA-F]*:[0-9a-fA-F:.]*\]|[^:\[\]]+)(?::[0-9]*)?", authority):
+            return False
+        return bool(_origin(parts) and _host(parts.hostname))
+    except ValueError:
+        return False
+
+
 def _line_targets(line, *, named_only=False):
     """Raw spans of named and bare links, skipping escapes and inline code."""
     ticks = {match.start(): match.end() for match in _RUN.finditer(line)}
@@ -115,7 +130,8 @@ def _line_targets(line, *, named_only=False):
                 if end is not None:
                     start, stop = n + (3 if angled else 2), end - angled
                     target = _ESCAPE.sub(r"\1", line[start:stop])
-                    if (target.startswith(("?", "/?")) or _SCHEME.match(target)
+                    if (target.startswith(("?", "/?"))
+                            or (_SCHEME.match(target) and (not named_only or _usable_web_target(target)))
                             or (angled and target.lower().startswith(("/", "~", "file:")))):
                         named[opening] = (start, stop, angled, end)
                         last_link_end = end
