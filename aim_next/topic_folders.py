@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import uuid
 
-from .contract import LIMITS, Refusal, _body, _identifier, _json, _revision
+from .contract import (LIMITS, Refusal, _body, _identifier, _json, _revision,
+                       manages_topic, topic_management_roles)
 from .delivery import _now_ms
 from .outline_order import _level_key
 
@@ -177,7 +178,7 @@ class TopicFolders:
     def _check_folder_subtrees(self, db, workspace, roots):
         depth_limit, row_limit = LIMITS["folder_depth"], LIMITS["folder_tree_rows"]
         level = dict(roots)
-        seen = set(level)
+        seen = dict(level)
         while level:
             if max(level.values()) > depth_limit:
                 raise Refusal("FOLDER_DEPTH", "The folder and its descendants must fit within eight levels")
@@ -193,6 +194,7 @@ class TopicFolders:
                 raise Refusal("INVALID_ARGUMENT", "The selection has too many folders and descendants to move at once")
             level = {child["id"]: level[child["parent_id"]] + 1 for child in children}
             seen.update(level)
+        return seen  # Breadth-first insertion order puts each parent before its children.
 
     def _write_folder_moves(self, db, workspace, moves):
         changes, affected = [], []
@@ -394,45 +396,83 @@ class TopicFolders:
             "SELECT id FROM topic_folders WHERE workspace_id=? AND parent_id IS ? AND position=? AND id<>? ORDER BY id",
             (folder["workspace_id"], folder["parent_id"], folder["position"], folder["id"]))]
 
+    def _set_folder_topics_archived(self, db, workspace, actor, topic_ids, *, archived):
+        roles = topic_management_roles(db, actor, [workspace])
+        changed = set()
+        for topic_id in topic_ids:
+            topic = self._topic(db, actor, topic_id)
+            if topic["workspace_id"] != workspace:
+                raise Refusal("FOLDER_TOPIC_NOT_FOUND", "Choose topics from this outcome")
+            if bool(topic["archived"]) == archived:
+                continue
+            if topic["kind"] == "conversation" or not manages_topic(db, topic, actor, roles=roles):
+                if archived:
+                    continue  # Keep the home one level above the deleted tree.
+                raise Refusal("FORBIDDEN", "You can no longer restore all the archived topics")
+            self._set_topic_state(db, topic, actor, {"archived": archived})
+            changed.add(topic_id)
+        return changed
+
     def _command_folder_delete(self, db, actor, envelope):
-        if envelope["args"]:
-            raise Refusal("INVALID_ARGUMENT", "Folder deletion takes no arguments")
+        args = envelope["args"]
+        archive = args.get("archive_topics", False)
+        if set(args) - {"archive_topics"} or type(archive) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Folder deletion takes only an optional archive_topics boolean")
         folder = self._folder_write_target(db, actor, envelope)
         workspace, folder_id, parent = folder["workspace_id"], folder["id"], folder["parent_id"]
-        self._folder_depth(db, workspace, folder_id)
+        depth = self._folder_depth(db, workspace, folder_id)
+        deleting = [folder_id]
+        descendants, children = [], []
+        if archive:
+            # Only the root slot can have surviving occupants. Every lower
+            # slot belongs to a parent being removed and restored with it.
+            deleting = list(self._check_folder_subtrees(db, workspace, [(folder_id, depth)]))
+            descendants = [dict(row) for row in db.execute(
+                "SELECT f.* FROM json_each(?) ids CROSS JOIN topic_folders f ON f.id=ids.value ORDER BY ids.key",
+                (_json(deleting[1:]),))]
+        else:
+            children = db.execute("SELECT id,position,revision FROM topic_folders "
+                                  "WHERE workspace_id=? AND parent_id=? ORDER BY position,id",
+                                  (workspace, folder_id)).fetchall()
+
         entries = db.execute(
-            "SELECT entry.topic_id,entry.alias,coalesce(parent.alias,0) AS parent_alias "
+            "SELECT entry.folder_id,entry.topic_id,entry.alias,coalesce(parent.alias,0) AS parent_alias "
             "FROM folder_entries entry LEFT JOIN folder_entries parent ON parent.folder_id=? "
-            "AND parent.topic_id=entry.topic_id AND entry.alias=0 AND parent.alias=1 WHERE entry.folder_id=?", (parent, folder_id)).fetchall()
-        topic_ids = [entry["topic_id"] for entry in entries]
+            "AND parent.topic_id=entry.topic_id AND entry.alias=0 AND parent.alias=1 "
+            "WHERE entry.folder_id IN (SELECT value FROM json_each(?))", (parent, _json(deleting))).fetchall()
+        homes = [entry["topic_id"] for entry in entries if not entry["alias"]]
+        archived = self._set_folder_topics_archived(db, workspace, actor, homes, archived=True) if archive else set()
+        # A topic may have a home and several shortcuts in the deleted tree.
+        topic_ids = list(dict.fromkeys(entry["topic_id"] for entry in entries))
         self._advance_folder_placements(db, topic_ids)
         revisions = self._folder_placement_revisions(db, topic_ids)
-        db.execute("DELETE FROM folder_entries WHERE folder_id=? AND alias=1", (folder_id,))
-        if parent is None:
-            moved = db.execute("DELETE FROM folder_entries WHERE folder_id=?", (folder_id,)).rowcount
-        else:
-            db.execute("DELETE FROM folder_entries WHERE folder_id=? AND alias=1 "
-                       "AND topic_id IN (SELECT topic_id FROM folder_entries WHERE folder_id=?)", (parent, folder_id))
-            moved = db.execute("UPDATE folder_entries SET folder_id=? WHERE folder_id=?", (parent, folder_id)).rowcount
-        children = db.execute("SELECT id,position,revision FROM topic_folders "
-                              "WHERE workspace_id=? AND parent_id=? ORDER BY position,id",
-                              (workspace, folder_id)).fetchall()
+        db.execute("DELETE FROM folder_entries WHERE folder_id IN (SELECT value FROM json_each(?))",
+                   (_json(deleting),))
+        moved = len(homes) - len(archived)
+        if parent is not None:
+            db.executemany("INSERT INTO folder_entries(folder_id,topic_id,alias) VALUES (?,?,0) "
+                           "ON CONFLICT(folder_id,topic_id) DO UPDATE SET alias=0",
+                           [(parent, topic) for topic in homes if topic not in archived])
         if children:
             position = self._last_folder_position(db, workspace, parent)
             db.executemany("UPDATE topic_folders SET parent_id=?,position=?,revision=revision+1 WHERE id=?",
                            [(parent, order, child["id"]) for order, child in enumerate(children, position + 1)])
-        db.execute("DELETE FROM topic_folders WHERE id=?", (folder_id,))
+        db.executemany("DELETE FROM topic_folders WHERE id=?", [(ident,) for ident in reversed(deleting)])
         revision = folder["revision"] + 1
         operation_id = envelope["operation_id"]
         # A folder can contain many topics. Keep the inverse in Core and the receipt compact.
         inverse = {"folder": dict(folder), "children": [dict(child) for child in children],
-                   "slot_occupants": self._folder_slot_occupants(db, folder), "entries": [dict(entry, revision=revisions[entry["topic_id"]]) for entry in entries]}
+                   "slot_occupants": self._folder_slot_occupants(db, folder),
+                   "entries": [dict(entry, revision=revisions[entry["topic_id"]]) for entry in entries]}
+        result = {"workspace_id": workspace, "folder_id": folder_id, "folder_name": folder["name"],
+                  "parent_id": parent, "revision": revision, "topics_moved": moved,
+                  "children_moved": len(children), "undo": {"operation_id": operation_id}}
+        if archive:
+            inverse.update(descendants=descendants, archived_topics=sorted(archived))
+            result.update(folders_deleted=len(deleting), topics_archived=len(archived), topics_kept=moved)
         db.execute("INSERT INTO metadata(key,value) VALUES (?,?)",
                    (DELETION_INVERSE + _json([actor, operation_id]), _json(inverse)))
-        return {"workspace_id": workspace, "folder_id": folder_id, "folder_name": folder["name"],
-                "parent_id": parent, "revision": revision, "topics_moved": moved,
-                "children_moved": len(children), "undo": {"operation_id": operation_id}}, self._folder_change(
-                    db, workspace, folder_id, revision)
+        return result, self._folder_change(db, workspace, folder_id, revision)
 
     def _command_folder_edit_undo(self, db, actor, envelope):
         target = envelope["target"]
@@ -459,11 +499,11 @@ class TopicFolders:
                        (forward["previous_name"], revision, folder_id))
         else:
             folder_id, revision = forward["folder_id"], forward["revision"] + 1
-            self._restore_deleted_folder(db, workspace, actor, forward_id, revision, conflict)
+            self._restore_deleted_folder(db, workspace, actor, forward_id, conflict)
         return {"workspace_id": workspace, "folder": dict(self._folder(db, workspace, folder_id)),
                 "undo_of": forward_id}, self._folder_change(db, workspace, folder_id, revision)
 
-    def _restore_deleted_folder(self, db, workspace, actor, forward_id, revision, conflict):
+    def _restore_deleted_folder(self, db, workspace, actor, forward_id, conflict):
         key = DELETION_INVERSE + _json([actor, forward_id])
         saved = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
         if saved is None:
@@ -481,15 +521,22 @@ class TopicFolders:
         lifted = dict(db.execute(
             "SELECT id,revision FROM topic_folders WHERE workspace_id=? AND parent_id IS ? "
             "AND id IN (SELECT value FROM json_each(?))", (workspace, parent, child_ids)))
-        topic_ids = [entry["topic_id"] for entry in entries]
+        topic_ids = list(dict.fromkeys(entry["topic_id"] for entry in entries))
         placements = self._folder_placement_revisions(db, topic_ids)
         if (any(lifted.get(child["id"]) != child["revision"] + 1 for child in children)
                 or any(placements[entry["topic_id"]] != entry["revision"] for entry in entries)):
             raise conflict
 
-        db.execute("INSERT INTO topic_folders(id,workspace_id,parent_id,name,position,revision,created_by,created_ms) "
-                   "VALUES (?,?,?,?,?,?,?,?)", (folder_id, workspace, parent, folder["name"], folder["position"],
-                                                revision, folder["created_by"], folder["created_ms"]))
+        # Old Ungroup inverses have only the root. Its descendants were lifted
+        # and retain their IDs. A subtree deletion instead saved every row.
+        deleted = [folder] + inverse.get("descendants", [])
+        if db.execute("SELECT 1 FROM topic_folders WHERE id IN (SELECT value FROM json_each(?)) LIMIT 1",
+                      (_json([row["id"] for row in deleted]),)).fetchone():
+            raise conflict
+        db.executemany("INSERT INTO topic_folders(id,workspace_id,parent_id,name,position,revision,created_by,created_ms) "
+                       "VALUES (?,?,?,?,?,?,?,?)",
+                       [(row["id"], workspace, row["parent_id"], row["name"], row["position"],
+                         row["revision"] + 2, row["created_by"], row["created_ms"]) for row in deleted])
         db.executemany("UPDATE topic_folders SET parent_id=?,position=?,revision=revision+1 WHERE id=?",
                        [(folder_id, child["position"], child["id"]) for child in children])
         too_deep = db.execute(
@@ -500,12 +547,17 @@ class TopicFolders:
         if too_deep:
             raise conflict
 
+        archived = set(inverse.get("archived_topics", []))
+        # Only homes that moved up could have replaced a surviving parent alias.
+        lifted_homes = [entry for entry in entries if not entry["alias"] and entry["topic_id"] not in archived]
         if parent is not None:
-            db.executemany("DELETE FROM folder_entries WHERE folder_id=? AND topic_id=?",
-                           [(parent, entry["topic_id"]) for entry in entries if not entry["alias"]])
-        restored = [(folder_id, entry["topic_id"], entry["alias"]) for entry in entries]
-        restored.extend((parent, entry["topic_id"], 1) for entry in entries if entry["parent_alias"])
+            db.executemany("DELETE FROM folder_entries WHERE folder_id=? AND topic_id=? AND alias=0",
+                           [(parent, entry["topic_id"]) for entry in lifted_homes])
+        restored = [(entry.get("folder_id", folder_id), entry["topic_id"], entry["alias"]) for entry in entries]
+        restored.extend((parent, entry["topic_id"], 1) for entry in lifted_homes if entry["parent_alias"])
         db.executemany("INSERT INTO folder_entries(folder_id,topic_id,alias) VALUES (?,?,?)", restored)
+        if archived:
+            self._set_folder_topics_archived(db, workspace, actor, inverse["archived_topics"], archived=False)
         self._advance_folder_placements(db, topic_ids)
         db.execute("DELETE FROM metadata WHERE key=?", (key,))
 
