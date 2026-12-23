@@ -12,7 +12,7 @@ import { topicFieldFences, topicUpdateEnvelope } from './topic-state.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 import { showDossierUndo, wrapRailArchive } from './dossier-undo-notice.mjs';
-import { railDeleteTarget, railArchivePlan, deleteRailFolders, restoreRailFolders,
+import { railDeleteTarget, railFocus, railArchivePlan, deleteRailFolders, restoreRailFolders,
   railArchiveWords, railRestoreWords, refreshRailArchive } from './rail-archive.mjs';
 import { placementWords } from './folder-selection.mjs';
 import { noteAt } from './press-note.mjs';
@@ -340,6 +340,8 @@ export class OutlineMenus {
       const owner = this.outline.handles;
       if (!sameReader(owner)) return;
       const active = () => this.outline.handles === owner && owner.readable?.() !== false;
+      // Capture the person's place before the first inverse can yield.
+      const undoFocus = rail && railFocus(this.outline);
       const folders = folderUndos ? await restoreRailFolders(rail, selection, owner, this.commands, active) : null;
       let restored = folders?.restored ?? 0;
       for (const { topic, receipt, useClose } of archiveUndo) {
@@ -356,7 +358,7 @@ export class OutlineMenus {
       }
       if (this.outline.handles === owner) {
         if (restored) {
-          if (rail) void refreshRailArchive(this.outline, owner, outcome, rail, true).catch(error => this.notice(error));
+          if (rail) void refreshRailArchive(this.outline, owner, outcome, rail, undoFocus).catch(error => this.notice(error));
           else this.outline.reload();
           owner.menuChanged?.();
         }

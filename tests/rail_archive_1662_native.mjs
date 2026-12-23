@@ -164,6 +164,40 @@ try {
     await focus(folder(root));
     assert.equal(await read(3), false);
 
+    // Hold the inverse while the person starts writing. Check keyboard
+    // input after the restored row renders, without refocusing the editor.
+    await folder(root).press(shortcut);
+    await folder(root).waitFor({ state: 'detached' });
+    await focus(folder(shortcutFolder));
+    const isInverse = request => request.url().endsWith('/api/command') &&
+      request.postDataJSON().kind === 'folder.edit_undo';
+    let resume;
+    const held = new Promise(resolve => { resume = resolve; });
+    const delay = async route => {
+      if (isInverse(route.request())) await held;
+      await route.continue();
+    };
+    await page.route('**/api/command', delay);
+    const composer = page.locator('#inline-writing-body');
+    try {
+      await Promise.all([page.waitForRequest(isInverse), undo()]);
+      if (!await composer.isVisible()) await page.locator('#new-message').click();
+      await composer.fill('Still writing');
+    } finally {
+      resume();
+    }
+    await folder(root).waitFor();
+    await page.getByText('Restored.', { exact: true }).last().waitFor();
+    await page.unroute('**/api/command', delay);
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    await page.keyboard.insertText(' after Undo');
+    assert.equal(await composer.inputValue(), 'Still writing after Undo');
+    assert.ok(await composer.evaluate(el => el === document.activeElement));
+    assert.equal(await read(3), false);
+    await page.screenshot({ path: out + '/undo-composer.png' });
+    await composer.fill('');
+    console.log(engine, 'A delayed folder inverse preserved typing in the composer.');
+
     await row(1).click({ modifiers: [modifier] });
     await row(2).click({ modifiers: [modifier] });
     await row(2).press(shortcut);

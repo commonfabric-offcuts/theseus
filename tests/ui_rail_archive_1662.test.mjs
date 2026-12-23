@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OutlineMenus } from '../web/outline-menus.mjs';
 import { KEY_WORDS } from '../web/pane-keys.mjs';
-import { railDeleteTarget, railArchivePlan, deleteRailFolders, restoreRailFolders,
+import { railDeleteTarget, railFocus, railArchivePlan, deleteRailFolders, restoreRailFolders,
   railArchiveWords, railRestoreWords, refreshRailArchive } from '../web/rail-archive.mjs';
 
 const row = (topicId, folderId) => ({
@@ -149,7 +149,7 @@ test('1662 a reload cannot take focus back from the reader or a different page',
   outline.reloadTopicPlacements = async () => { outline.doc.activeElement = {}; };
   await refreshRailArchive(outline, handles, outcome, plan);
   outline.reloadTopicPlacements = async () => { outline.handles = {}; };
-  await refreshRailArchive(outline, handles, outcome, plan, true);
+  await refreshRailArchive(outline, handles, outcome, plan, railFocus(outline));
   assert.deepEqual(focused, []);
 });
 
@@ -167,6 +167,28 @@ test('1662 the reading row temporarily holds focus for a deleted folder until th
     };
     await refreshRailArchive(outline, outline.handles, outcome, plan);
     assert.deepEqual(focused, timing === 'user' ? [] : [[links[4], true]]);
+  }
+});
+
+test('1662 Undo honors focus changes during the inverse and still refreshes placements', async () => {
+  for (const move of ['none', 'composer', 'another row', 'return to rail', 'fallback']) {
+    const { outline, outcome, links } = setup();
+    const focused = [];
+    const tree = outline.tree = { current: links[0], currentKey: 'Trips', focusRow: link => focused.push(link) };
+    const plan = railArchivePlan(outline, outcome, links[0], false);
+    tree.current = outline.doc.activeElement = links[4];
+    tree.currentKey = 'other';
+    if (move === 'return to rail') outline.doc.activeElement = {};
+    const activation = railFocus(outline);
+    if (move === 'return to rail') outline.doc.activeElement = tree.current;
+    if (move === 'composer') outline.doc.activeElement = {};
+    if (move === 'another row' || move === 'fallback') tree.current = outline.doc.activeElement = links[5];
+    if (move === 'another row') tree.currentKey = 'stay';
+    let refreshed = 0;
+    outline.reloadTopicPlacements = async () => { ++refreshed; };
+    await refreshRailArchive(outline, outline.handles, outcome, plan, activation);
+    assert.equal(refreshed, 1, move);
+    assert.deepEqual(focused, move === 'none' || move === 'fallback' ? [links[0]] : [], move);
   }
 });
 
