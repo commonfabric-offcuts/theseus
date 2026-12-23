@@ -68,18 +68,21 @@ export class WikiTileMenu {
     return true;
   }
 
-  close() {
+  close(restore = false) {
     this.cancelHold();
     this.pending?.abort();
-    this.menu?.close(false);
+    this.menu?.close(restore);
     this.menu = null;
   }
 
   async open(tile, at = null) {
     const panel = this.panel, { doc } = panel, win = doc.defaultView;
     const anchor = tile.querySelector('.topic-wiki-menu');
-    const active = () => panel.active() && !panel.home.hidden && !tile.hidden && anchor.isConnected;
+    const active = () => panel.active() && panel.atOverview && !panel.home.hidden && !tile.hidden && anchor.isConnected;
     if (!active()) return;
+    // A second press on the opener only dismisses the menu. It must still
+    // work when an Outcome permission read is slow or unavailable.
+    if (!at && this.menu?.root.isConnected && this.menu.anchor === anchor) return this.close(true);
     this.pending?.abort();
     const wiki = tile.wiki;
     const say = words => {

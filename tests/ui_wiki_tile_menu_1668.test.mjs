@@ -126,3 +126,45 @@ test('an Outcome checks the selected Wiki’s topic and cancels an outstanding p
   assert.ok(!panel.wikiTileMenu.menu);
   assert.equal(listeners.size, 0);
 });
+
+test('a second press on the Outcome menu trigger closes immediately without another access read', async () => {
+  const { panel, load } = setup();
+  await load([wiki]);
+  panel.outcome = true;
+  let reads = 0;
+  panel.doc.addEventListener = () => {};
+  panel.read = () => { reads++; return new Promise(() => {}); };
+  const anchor = panel.wikiRows.querySelector('.topic-wiki-menu');
+  let restored = false;
+  panel.wikiTileMenu.menu = { anchor, root: { isConnected: true }, close: restore => { restored = restore; } };
+  const closing = anchor.onclick();
+  assert.equal(reads, 0);
+  assert.ok(restored);
+  await closing;
+});
+
+for (const destination of ['file discussion', 'closed Wiki', 'All facts']) {
+  test('leaving the shelf for ' + destination + ' dismisses the menu and cancels a late access read', async () => {
+    const { panel, load } = setup();
+    await load([wiki]);
+    let closed = 0;
+    panel.wikiTileMenu.menu = { close() { closed++; } };
+    const pending = panel.wikiTileMenu.pending = new AbortController();
+    if (destination === 'file discussion') {
+      panel.discussion = {};
+      panel.doc.head = { append: link => link.onload() };
+      panel.home.before = host => panel.host.insertBefore(host, panel.home);
+      panel.read = async () => ({ topic_id: 't1', kind: 'file', counts: {} });
+      await panel.openFileDiscussion({ topicId: 't1', kind: 'file', ref: 'file', label: 'Survey' }, () => true);
+      assert.equal(panel.home.hidden, true);
+    } else if (destination === 'closed Wiki') {
+      await panel.showClosedWikiAddress(() => {}, () => true);
+      assert.equal(panel.home.hidden, true);
+    } else {
+      panel.showFacts(true, false);
+      assert.equal(panel.home.dataset.view, 'facts');
+    }
+    assert.equal(closed, 1);
+    assert.equal(pending.signal.aborted, true);
+  });
+}

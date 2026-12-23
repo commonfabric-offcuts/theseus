@@ -223,9 +223,22 @@ async function check(width, look) {
     assert.equal(await strip.locator('.topic-pin-kind').innerText(), 'Wiki');
     await capture('strip');
     const { conversation } = await api.view('conversation', { workspace_id: 'w1' });
+    let accessReads = 0;
     await visit(origin, conversation.topic_id);
+    page.on('request', request => {
+      if (request.url().endsWith('/api/view') && request.postDataJSON().name === 'knowledge_wiki') accessReads++;
+    });
     await press(more);
     row.outcome = await checkMenu(null);
+    if (!phone) {
+      const previous = accessReads;
+      assert.ok(previous > 0);
+      await press(more);
+      await menu.waitFor({ state: 'detached' });
+      assert.equal(accessReads, previous);
+      await press(more);
+      await checkMenu(null);
+    }
     await press(item(copy));
     await page.waitForFunction(() => window.copied);
     assert.equal(await page.evaluate(() => window.copied), row.link);

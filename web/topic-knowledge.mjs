@@ -329,6 +329,7 @@ export class TopicKnowledge {
 
   // Every home starts on the shelves. A direct fact link can still open the list.
   showFacts(open, focus = true) {
+    if (open) this.wikiTileMenu.close();
     this.factsOpen = open;
     this.paintHomeView();
     if (focus) (open ? this.factsBack : this.allFacts).focus({ preventScroll: true });
@@ -646,7 +647,7 @@ export class TopicKnowledge {
         }),
       });
       this.wikiFrame = frame;
-      this.home.hidden = true;
+      this.hideHome();
       this.host.append(host);
       frame.pageBody.querySelector('h2')?.focus({ preventScroll: true });
       status.remove();
@@ -690,6 +691,11 @@ export class TopicKnowledge {
 
   canLeave() { return this.activeDiscussions?.canLeave() !== false; }
 
+  hideHome() {
+    this.wikiTileMenu.close();
+    this.home.hidden = true;
+  }
+
   async closeFileDiscussion() {
     const discussion = this.fileDiscussions;
     if (discussion && !await discussion.fold(false)) return false;
@@ -716,7 +722,7 @@ export class TopicKnowledge {
     const row = this.node('div', 'wiki-source-file');
     host.append(close, title, row);
     this.home.before(host);
-    this.home.hidden = true;
+    this.hideHome();
     const frame = {
       doc: this.doc, host, active: () => this.active() && this.fileDiscussionHost === host,
       node: (...args) => this.node(...args), button: (...args) => this.button(...args),
@@ -735,7 +741,7 @@ export class TopicKnowledge {
   async showClosedWikiAddress(paint, current) {
     if (!this.closeWiki(false)) return false;
     const notice = this.linkNotice = this.node('div', 'wiki-link-address');
-    this.home.hidden = true;
+    this.hideHome();
     this.host.append(notice);
     const attached = () => current() && this.linkNotice === notice;
     await paint(notice, attached);
