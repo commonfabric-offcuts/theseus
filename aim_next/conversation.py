@@ -1019,6 +1019,8 @@ class Conversation:
         if not record_only:
             if settles:
                 covered += self._set_linked_wait(db, actor, parent["id"], False)
+                self._clear_answered_preview_timer(db, actor, parent["id"],
+                                                   decision_id=message_id if decision_reply else None)
             reopened = self._message_activity(db, topic, actor, message_id, sent_ms)
         if record_only:
             waited = []
