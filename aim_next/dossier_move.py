@@ -189,6 +189,7 @@ def has_reply_paths(db, found, after):
 class DossierMove:
     def _move_root(self, db, actor, message_id):
         message, topic = self._acted_message(db, actor, {"message_id": message_id})
+        self._dm_refused(topic)
         root = StackRoots(db, actor).root(message["id"])
         # Do not offer an operation on a partial/reader-relative root whose hidden parent could be left behind.
         first = db.execute("SELECT m.reply_to,(SELECT json_extract(value,'$.into') FROM message_acts a "
@@ -226,6 +227,7 @@ class DossierMove:
             destination = self._topic(db, actor, lift["from_topic_id"])
         else:
             destination = self._topic(db, actor, args["topic_id"])
+        self._dm_refused(destination)
         if destination["id"] == source["id"] or destination["workspace_id"] != source["workspace_id"]:
             raise Refusal("INVALID_ARGUMENT", "Choose another topic in this outcome")
         if any(t["archived"] or t["kind"] == "conversation" or t["replaced_by"] is not None for t in (source, destination)):
@@ -260,6 +262,8 @@ class DossierMove:
                            ("message_blocks", "message_id"), ("message_reactions", "message_id"), ("message_addressees", "seq")):
             values = [item["seq"] for item in found] if key == "seq" else ids
             db.execute("UPDATE %s SET topic_id=? WHERE %s IN (%s)" % (table, key, marks), [destination["id"]] + values)
+        from . import action_notices
+        action_notices.move_replies(db, source["id"], destination["id"], found)
         # Preserve each reader's personal position with the dossier. The root
         # identity stays the same; a previous visit's dormant row is replaced.
         db.execute("INSERT INTO dossier_order SELECT actor_id,?,root_id,key,entry_key,tie FROM dossier_order "

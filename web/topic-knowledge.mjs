@@ -7,9 +7,9 @@ import { messageOf } from './links.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { KnowledgeShelf } from './knowledge-shelf.mjs';
 import { pinTile } from './pin-tile.mjs';
-import { replaceChanged } from './replace-changed.mjs';
 import { searchExcerpt } from './search-excerpt.mjs';
 import { WikiDiscussions } from './wiki-discussions.mjs';
+import { WikiTileMenu } from './wiki-tile-menu.mjs';
 import { OutcomeKnowledgeSections } from './outcome-knowledge.mjs';
 export { KnowledgePaste } from './knowledge-paste.mjs';
 
@@ -167,6 +167,7 @@ export class TopicKnowledge {
     this.wikis.setAttribute('aria-label', 'Wikis');
     this.wikis.hidden = true;
     this.wikiRows = this.node('div', 'topic-wiki-rows');
+    this.wikiTileMenu = new WikiTileMenu(this);
     this.wikiSlots = Infinity;
     this.wikiMore = this.button('More wikis', () => this.moreWikis(), 'knowledge-more');
     this.newWikiButton = this.button('', () => this.newWiki(), 'knowledge-new-wiki');
@@ -328,6 +329,7 @@ export class TopicKnowledge {
 
   // Every home starts on the shelves. A direct fact link can still open the list.
   showFacts(open, focus = true) {
+    if (open) this.wikiTileMenu.close();
     this.factsOpen = open;
     this.paintHomeView();
     if (focus) (open ? this.factsBack : this.allFacts).focus({ preventScroll: true });
@@ -386,8 +388,11 @@ export class TopicKnowledge {
   fitWikis() {
     const rows = [...this.wikiRows.children];
     const limit = Math.max(1, this.wikiSlots - (this.newWikiButton.hidden ? 0 : 1));
-    if (rows.indexOf(this.doc.activeElement) >= limit) this.wikisExpanded = true;
-    rows.forEach((row, index) => { row.hidden = !this.wikisExpanded && index >= limit; });
+    const focus = this.wikiTileMenu.focusedControl();
+    if (rows.findIndex(row => row.contains(focus)) >= limit) this.wikisExpanded = true;
+    rows.forEach((row, index) => {
+      row.hidden = row.querySelector('.topic-wiki-choice').hidden = !this.wikisExpanded && index >= limit;
+    });
     this.wikiMore.hidden = !this.wikiRetry && !this.wikiCursor && !rows.some(row => row.hidden);
   }
 
@@ -396,7 +401,7 @@ export class TopicKnowledge {
     if (!first || this.wikiRetry) return this.loadWikis(this.wikiCursor);
     this.wikisExpanded = true;
     this.fitWikis();
-    first.focus();
+    first.querySelector('.topic-wiki-choice').focus();
   }
 
   async loadWikis(cursor = null, read = null) {
@@ -415,29 +420,31 @@ export class TopicKnowledge {
           throw Error('These wikis belong to a different place.');
         while (this.active() && this.pressHold?.within(this.wikiRows)) await this.pressHold.over();
         if (!this.active()) return;
-        const focused = this.wikiRows.contains(this.doc.activeElement)
-          ? this.doc.activeElement.dataset.wikiId : undefined;
+        const focus = this.wikiTileMenu.focusedControl();
+        const focused = this.wikiRows.contains(focus) ? focus.closest('.topic-wiki-tile')?.wiki.id : undefined;
+        const focusSelector = focus?.classList?.contains('topic-wiki-menu') ? '.topic-wiki-menu' : '.topic-wiki-choice';
         const refs = answer.items.map(wiki => wiki.id);
         if (!this.outcome) this.wikiUnread = receiveDiscussionMarks(this.wikiUnread, answer, refs);
         const rows = answer.items.map((wiki, index) => {
-          const open = this.button('', () => this.openWiki({ ...wiki, topic_id: wiki.topic_id ?? answer.topic_id }),
-            'topic-wiki-choice');
+          const target = { ...wiki, topic_id: wiki.topic_id ?? answer.topic_id };
+          const open = this.button('', () => this.openWiki(target), 'topic-wiki-choice');
           open.dataset.wikiId = wiki.id;
           const mark = discussionMark(this.doc);
           paintDiscussionMark(mark, this.wikiUnread?.counts[wiki.id]);
           this.wikiCard(open, wiki, mark);
           // Preserve an unchanged fold, but allow focus to follow a reordered wiki
           // into the overflow. fitWikis then keeps that focused tile visible.
-          if (!cursor && wiki.id !== focused && this.wikiRows.children[index]?.hidden) open.hidden = true;
-          return open;
+          const tile = this.wikiTileMenu.tile(open, target, answer.can_create === true);
+          if (!cursor && wiki.id !== focused && this.wikiRows.children[index]?.hidden) tile.hidden = open.hidden = true;
+          return tile;
         });
         if (cursor) {
           // A full first page may have fit without a local fold. Show the
           // requested page immediately even in that case.
           this.wikisExpanded = true;
           this.wikiRows.append(...rows);
-        } else if (replaceChanged(this.wikiRows, rows)) {
-          rows.find(row => row.dataset.wikiId === focused)?.focus({ preventScroll: true });
+        } else if (this.wikiTileMenu.replaceRows(rows)) {
+          rows.find(row => row.wiki.id === focused)?.querySelector(focusSelector).focus({ preventScroll: true });
         }
         this.wikiCursor = answer.next_cursor;
         this.wikiRetry = false;
@@ -451,13 +458,14 @@ export class TopicKnowledge {
         this.paintHomeView();
         // Disabling More during the read may have returned focus to the body.
         if (cursor && moreFocused && this.wikiMore.hidden &&
-            (this.doc.activeElement === this.wikiMore || this.doc.activeElement === this.doc.body)) rows[0]?.focus();
+            (this.doc.activeElement === this.wikiMore || this.doc.activeElement === this.doc.body)) rows[0]?.querySelector('.topic-wiki-choice').focus();
       } catch (error) {
         if (!this.active()) return;
         if (error.details?.error?.code === 'FORBIDDEN') {
           this.closeWiki(false, true);
           this.keeper = null;
           this.updateKeeper?.();
+          this.wikiTileMenu.close();
           this.wikiRows.replaceChildren();
           this.newWikiButton.hidden = true;
           this.wikis.hidden = this.tell.hidden = true;
@@ -544,6 +552,7 @@ export class TopicKnowledge {
   async openWiki(wiki, pageId = null, refreshContents = false, requested = () => true, remember = true,
     { initialOverview = !pageId } = {}) {
     if (!this.active() || !requested()) return;
+    this.wikiTileMenu?.close();
     if (this.wikiOpening?.id === wiki.id && this.wikiOpening.pageId === pageId &&
         this.wikiOpening.initialOverview === initialOverview && this.wikiOpening.requested()) return;
     const selected = remember && this.beginWikiChoice?.();
@@ -638,7 +647,7 @@ export class TopicKnowledge {
         }),
       });
       this.wikiFrame = frame;
-      this.home.hidden = true;
+      this.hideHome();
       this.host.append(host);
       frame.pageBody.querySelector('h2')?.focus({ preventScroll: true });
       status.remove();
@@ -682,6 +691,11 @@ export class TopicKnowledge {
 
   canLeave() { return this.activeDiscussions?.canLeave() !== false; }
 
+  hideHome() {
+    this.wikiTileMenu.close();
+    this.home.hidden = true;
+  }
+
   async closeFileDiscussion() {
     const discussion = this.fileDiscussions;
     if (discussion && !await discussion.fold(false)) return false;
@@ -708,7 +722,7 @@ export class TopicKnowledge {
     const row = this.node('div', 'wiki-source-file');
     host.append(close, title, row);
     this.home.before(host);
-    this.home.hidden = true;
+    this.hideHome();
     const frame = {
       doc: this.doc, host, active: () => this.active() && this.fileDiscussionHost === host,
       node: (...args) => this.node(...args), button: (...args) => this.button(...args),
@@ -727,7 +741,7 @@ export class TopicKnowledge {
   async showClosedWikiAddress(paint, current) {
     if (!this.closeWiki(false)) return false;
     const notice = this.linkNotice = this.node('div', 'wiki-link-address');
-    this.home.hidden = true;
+    this.hideHome();
     this.host.append(notice);
     const attached = () => current() && this.linkNotice === notice;
     await paint(notice, attached);
@@ -747,15 +761,15 @@ export class TopicKnowledge {
     if (this.newWikiSheet?.frame === frame) this.newWikiSheet.dispose();
     frame.dispose();
     frame.host.remove();
-    if (restore) [...this.wikiRows.children].find(button => button.dataset.wikiId === frame.wiki.id)
-      ?.focus({ preventScroll: true });
+    if (restore) [...this.wikiRows.children].find(tile => tile.wiki.id === frame.wiki.id)
+      ?.querySelector('.topic-wiki-choice').focus({ preventScroll: true });
     return true;
   }
 
   paintWikiDiscussionMarks(answer, refs = answer.items.map(wiki => wiki.id)) {
     this.wikiUnread = receiveDiscussionMarks(this.wikiUnread, answer, refs);
     for (const row of this.wikiRows.children) {
-      paintDiscussionMark(row.querySelector('.discussion-unread'), this.wikiUnread.counts[row.dataset.wikiId]);
+      paintDiscussionMark(row.querySelector('.discussion-unread'), this.wikiUnread.counts[row.wiki.id]);
     }
   }
 
@@ -765,7 +779,7 @@ export class TopicKnowledge {
       const wikiRows = async () => {
         if (this.outcome) return;
         const topicId = this.topic.id;
-        const refs = [...this.wikiRows.children].map(row => row.dataset.wikiId);
+        const refs = [...this.wikiRows.children].map(row => row.wiki.id);
         for await (const marks of readDiscussionMarks(read, 'knowledge_wikis', { topic_id: topicId }, refs)) {
           if (!this.active() || marks.answer.topic_id !== topicId) return;
           const paint = () => {
@@ -781,6 +795,7 @@ export class TopicKnowledge {
       if (!this.active()) return;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;
       this.closeWiki(false, true);
+      this.wikiTileMenu.close();
       this.wikiRows.replaceChildren();
       this.newWikiButton.hidden = true;
       this.wikis.hidden = true;
@@ -1670,6 +1685,7 @@ export class TopicKnowledge {
   }
 
   dispose() {
+    this.wikiTileMenu?.close();
     this.shelfObserver?.disconnect();
     this.outcomeSections?.dispose();
     this.fileDiscussions?.dispose();

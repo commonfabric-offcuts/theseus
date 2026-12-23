@@ -631,7 +631,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       await p.point('#notebook-text');
       await p.evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File([Uint8Array.from(atob(${JSON.stringify(bytes)}),c=>c.charCodeAt(0))],'reached-chart.png',{type:'image/png'}));document.querySelector('#notebook-text').dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}));})()`);
       await until(async () => (await view('memory_current', { item_id: id })).attachments.length === 1, 'the image is saved to the page');
-      await until(() => p.evaluate("[...document.querySelectorAll('#deck-page .notebook-image button')].some(b=>b.textContent==='Remove'&&b.checkVisibility())"), 'its writer may remove the image');
+      await until(() => p.evaluate("[...document.querySelectorAll('#deck-page .notebook-image button')].some(b=>b.getAttribute('aria-label')==='Remove reached-chart.png'&&b.checkVisibility())"), 'its writer may remove the image');
       assert.deepEqual(p.errors, []); await p.close();
       for (const [kind, args] of [['outcome.kind_set', { kind: 'reach' }], ['outcome.reach', { words: 'Done', unmet_confirmed: true }]])
         assert.equal((await control({ method: 'targets', kind, operation_id: `${outcome}-${kind}`, workspace_id: outcome, args })).status, 'committed');
@@ -656,11 +656,12 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       } });
       await sheetShows(p, 'Final plan');
       await until(() => p.evaluate("document.querySelector('#new-message-sheet .notebook-sheet-status').textContent==='To read' && Boolean(document.querySelector('#new-message-sheet .notebook-image'))"), 'the page opens to read, its image listed');
+      await p.point(SHEET_PAGE + ' .notebook-image-fold');
       const reads = p => p.evaluate(`(()=>{const v=e=>Boolean(e?.checkVisibility()),q=s=>document.querySelector(s),note=q('#new-message-sheet .notebook-sheet-views .notebook-draft-note');
         return {toggle:v(q('#new-message-sheet .notebook-draft-toggle')),note:[v(note),note?.textContent,note?.getAttribute('aria-description')],
           images:document.querySelectorAll(${JSON.stringify(SHEET_PAGE + ' .notebook-image')}).length,
-          remove:[...document.querySelectorAll(${JSON.stringify(SHEET_PAGE + ' .notebook-image button')})].filter(v).map(b=>b.textContent),
-          add:v(q(${JSON.stringify(SHEET_PAGE + ' .notebook-images>button')})),writable:!q(${JSON.stringify(SHEET_PAGE + ' .notebook-text')}).readOnly}})()`);
+          remove:[...document.querySelectorAll(${JSON.stringify(SHEET_PAGE + ' :is(.notebook-image-remove,.notebook-image-retry)')})].filter(v).map(b=>b.textContent),
+          add:v(q(${JSON.stringify(SHEET_PAGE + ' .notebook-images>button:not(.notebook-image-fold)')})),writable:!q(${JSON.stringify(SHEET_PAGE + ' .notebook-text')}).readOnly}})()`);
       assert.deepEqual(await reads(p), { toggle: false, note: [true, 'Draft', 'A draft: agents do not read this page until the mark is cleared'], images: 1, remove: [], add: false, writable: false },
         'the page reads as a draft, with nothing to write with');
       assert.deepEqual(await p.evaluate('globalThis.statusesSeen'), ['To read'], 'the saving sign never says anything of theirs is kept or saved');

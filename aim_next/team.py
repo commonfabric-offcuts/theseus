@@ -12,12 +12,13 @@ from heapq import nlargest, nsmallest
 from secrets import token_urlsafe
 from threading import Lock
 
-from . import reply_passages, snoozes, stale_asks
+from . import action_notices, reply_passages, snoozes, stale_asks
 from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .ask_choice_views import ask_rows
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
 from .choice_context import choice_context
 from .data_subjects import answer_dismissals, discussion_answers
+from .people import reader_title
 from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, manages_topic, organises, topic_management_roles
 from .covers import dossier_question_ids
 from .delivery import _now_ms
@@ -919,7 +920,8 @@ class Team(TeamOutputs):
             topic = db.execute("SELECT workspace_id,substr(CAST(title AS BLOB),1,1025) FROM topics WHERE id=?",
                                (row["topic_id"],)).fetchone()
             item.update(cover_revision=self._act_revision(db, row["root_id"], "cover", ""),
-                        topic_title=_prefix(topic[1])[0], workspace_id=topic[0],
+                        topic_title=reader_title(db, actor, topic[0], row["topic_id"], _prefix(topic[1])[0], preview=True),
+                        workspace_id=topic[0],
                         outcome_color=self._outcome_color(db, actor, topic[0])["color"])
             item["wait"].update(author_id=source["author_id"], sent_ms=source["sent_ms"])
             if row.get("notice"):
@@ -955,6 +957,9 @@ class Team(TeamOutputs):
         page.update(self._for_you_checking_page(db, actor, checking, check_cursor))
         if (not release_only and "cursor" not in args and "checking_cursor" not in args
                 and timers.human):
+            notices = action_notices.pending(db, actor, workspace, excluded_workspace, excluded, quiet=routes.quiet)
+            if notices:
+                page["action_notices"] = notices
             page.update(discussion_answers(db, actor, workspace=workspace, excluded_workspace=excluded_workspace,
                                            topic=answer_topic, dismissed=dismissed_answers, window=window, quiet=routes.quiet))
         return finish(page)

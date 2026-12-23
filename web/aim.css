@@ -52,7 +52,7 @@ dialog::backdrop{background:#17252666;backdrop-filter:blur(2px)}
 @media(prefers-color-scheme:dark){:root{--paper:#151c1f;--panel:#1b2427;--ink:#e0e8e5;--muted:#9aaba8;--line:#35433f;--accent:#4e9b85;--on-accent:#0b2019;--soft:#263d35;--focus:#b5bdbc;--row-hover:#252e30;--row-current:#313a3c;--select-fill:#2b3436;--select-edge:#747c7c;--text-select:#464f51;--warn:#e8c67f;--warn-bg:#3d3420;--note:#554a1c;--alert:#ff8a80}button.primary{color:#0b2019}}
 @media(prefers-reduced-motion:no-preference){dialog[open]{animation:appear .12s ease-out}@keyframes appear{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}}
 /* Comparison is an overlay; asynchronous status never reallocates the reader. */
-#version-review{width:min(48rem,calc(100vw - 2rem));height:min(46rem,calc(100dvh - 2rem));display:none;grid-template-rows:auto auto minmax(0,1fr) auto;gap:1rem;padding:1.2rem;overflow:hidden}#version-review[open]{display:grid}#version-review>header,#version-review>footer{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}#version-review>header h2{flex:1}#review-content{overflow:auto;min-height:0;overflow-wrap:anywhere}#review-content section{padding:1rem 0;border-bottom:1px solid var(--line)}#review-content pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}#review-content button{margin:.35rem .4rem .35rem 0}#review-content input[type=checkbox]{width:1.25rem;height:1.25rem;vertical-align:middle}#review-versions{padding:.05rem .4rem;min-height:1.6rem;font-size:.75rem;align-self:flex-start}#pending-submissions>button{font-size:.78rem;min-height:2rem;padding:.15rem .5rem}#topic-pending{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem}#version-review #review-status[hidden]{display:none}#review-content:focus-visible,#review-title:focus{outline:2px solid var(--focus);outline-offset:3px}@media(max-width:760px){#version-review{width:100%;height:100dvh;max-height:100dvh;margin:0;padding:.9rem}#review-versions{min-height:2.2rem}#version-review>footer button{flex:1;white-space:normal}}
+#version-review{width:min(48rem,calc(100vw - 2rem));height:min(46rem,calc(100dvh - 2rem));display:none;grid-template-rows:auto auto minmax(0,1fr) auto;gap:1rem;padding:1.2rem;overflow:hidden}#version-review[open]{display:grid}#version-review>header,#version-review>footer{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}#version-review>header h2{flex:1}#version-review>footer{grid-row:4}#review-undo{flex-basis:100%}#review-content{grid-row:3;overflow:auto;min-height:0;overflow-wrap:anywhere}#review-content section{padding:1rem 0;border-bottom:1px solid var(--line)}#review-content pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}#review-content button{margin:.35rem .4rem .35rem 0}#review-content input[type=checkbox]{width:1.25rem;height:1.25rem;vertical-align:middle}#review-versions{padding:.05rem .4rem;min-height:1.6rem;font-size:.75rem;align-self:flex-start}#pending-submissions>button{font-size:.78rem;min-height:2rem;padding:.15rem .5rem}#topic-pending{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem}#version-review #review-status[hidden]{display:none}#review-content:focus-visible,#review-title:focus{outline:2px solid var(--focus);outline-offset:3px}@media(max-width:760px){#version-review{width:100%;height:100dvh;max-height:100dvh;margin:0;padding:.9rem}#review-versions{min-height:2.2rem}#version-review>footer button{flex:1;white-space:normal}#version-review #review-discard-all{flex-basis:100%}}
 /* Image actions stay outside the writing field; an empty reply keeps its height. A composer's images are a strip of thumbnails (.image-strip, below). Elsewhere (a new topic's opening) an image row spans its list, its words filling the space before its buttons, and its buttons sit on the line of its words' first line, so neither its words changing (Uploading, then Ready) and wrapping onto more lines nor a button coming in before Remove moves Remove within its row (item 116). A thumbnail shows first, at the row's top, in a row at least 30rem wide, and holds its place before it loads (over the page's [hidden] rule), so it moves neither; beside one, the words give way down to 5rem before a button wraps, so the buttons keep the line they have without it. A narrower row, on a phone, shows none: a thumbnail there would take the room its words need, so their lines would change as Check confirmation or Retry upload comes in and the row would move. What moves the row itself (a row above growing) cannot take a held press from Remove either: image-rows.mjs. */
 :not(.image-strip)>.image-choice{flex:1 1 100%;display:flex;align-items:baseline;flex-wrap:wrap;gap:.3rem;font-size:.8rem;overflow-wrap:anywhere}:not(.image-strip)>.image-choice button{font-size:.75rem;padding:.2rem .4rem;min-height:2.5rem}:not(.image-strip)>.image-choice span{flex:1 1 8rem;min-width:0}.image-thumb{width:2.75rem;height:2.75rem;object-fit:cover;border-radius:.35rem;border:1px solid var(--line);background:var(--soft);flex-shrink:0;align-self:flex-start}.image-thumb[hidden]{display:none}.image-pick{display:flex;flex-direction:column;gap:.15rem;width:max-content;max-width:100%;max-height:13rem;overflow:auto;flex-shrink:0;padding:.3rem;border:1px solid var(--line);border-radius:.6rem;background:var(--panel);box-shadow:0 .4rem 1.2rem rgba(0,0,0,.12)}.image-pick[hidden]{display:none}.image-pick>p{margin:.3rem .4rem;font-size:.8rem}.image-option{display:flex;align-items:center;gap:.6rem;min-height:2.75rem;padding:.25rem .5rem .25rem .25rem;border:0;border-radius:.4rem;background:transparent;color:var(--ink);text-align:left;font-size:.85rem;cursor:pointer}.image-option[aria-selected=true],.image-option:hover{background:var(--soft)}.image-option-words{display:flex;flex-direction:column;min-width:0}.image-option-name{overflow-wrap:anywhere}.image-option-words .muted{font-size:.75rem}@media (pointer:coarse){.image-option{min-height:3rem}}
 /* A message with a private note shows it on the note's tile: the soft yellow --note fill, light and dark. */
@@ -196,12 +196,8 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 #source-body:not(.reader-line-field) .hover-quote {
   background-color: var(--pointer-lit-field,var(--lit-field,var(--light-field,#000)));
 }
-/* Limit highlight styling to glyphs on the painted rows. When other words
-   share a lit row, underline just the words Return quotes. */
-[data-pointer-light-ink]::highlight(reader-lit-passage-quote),
-[data-pointer-light-ink]::highlight(lit-passage-quote),
-[data-pointer-light-ink]::highlight(notebook-lit-passage-quote) { text-decoration: underline; }
-/* A background layer paints each lit line. The highlight supplies the ink. */
+/* A background layer paints each lit line. The quoted passage and other
+   words sharing the line use the same ink. */
 :is(.message-card,.message-pane,.dossier-cover) { --lit-field:#000; }
 :is(.message-card,.message-pane) { --message-passage-background:var(--pointer-lit-field,var(--lit-field)); }
 /* In the dark scheme every card lifts its lit passage the same grey, the ink at 42% over black (#5e6160): a black field
@@ -1779,10 +1775,41 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .notebook-conflict{padding:1rem;border:1px solid var(--accent);border-radius:.8rem}
 .notebook-conflict h2{font-size:1rem}.notebook-conflict button{margin:.5rem .5rem 0 0}
 .notebook-latest{white-space:pre-wrap;overflow-wrap:anywhere;max-height:18rem;overflow:auto;font:inherit;padding:.75rem;background:var(--soft)}
-.notebook-images{display:grid;gap:.5rem}.notebook-images>button{justify-self:start}
-.notebook-image-rows{display:grid;gap:.4rem}.notebook-image{display:flex;align-items:center;gap:.65rem;min-width:0;flex-wrap:wrap}
-.notebook-image>span{flex:1;min-width:8rem;overflow-wrap:anywhere}.notebook-image .image-thumb{width:3rem;height:3rem;object-fit:contain;object-position:center}
-.notebook-image>.notebook-file-open{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:start}
+.notebook-images{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:.5rem}
+.notebook-images>button{justify-self:start}
+.notebook-image-fold{display:flex;align-items:center;gap:3px;max-width:100%;overflow:hidden;min-height:32px;padding:.25rem .4rem;
+  border:0;border-radius:.4rem;background:transparent;color:var(--muted);font-size:.8rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase}
+.notebook-image-fold:hover{background:var(--row-hover);color:var(--ink)}
+.notebook-image-fold>span:first-child{margin-right:.3rem}
+.notebook-image-thumb{display:block;flex:none}
+.notebook-image-fold .image-thumb{display:block;width:22px;height:16px;object-fit:cover;border-radius:3px;border:1px solid var(--line)}
+.notebook-image-rows{position:relative;display:flex;flex-wrap:nowrap;align-items:flex-start;gap:.5rem;overflow-x:auto;scrollbar-width:thin;padding-bottom:.25rem}
+.notebook-image-rows>.attachment-removal{flex:0 0 12rem;overflow-wrap:anywhere}
+.notebook-image{position:relative;flex:0 0 7.5rem;min-width:0;display:flex;flex-direction:column;gap:.25rem}
+.notebook-image-picture{display:block;width:100%;padding:0;border:none;background:transparent;min-height:5rem;text-align:left}
+.notebook-image-picture:hover{background:transparent}
+.notebook-image-fold:focus-visible,.notebook-image-picture:focus-visible,.notebook-image>.sent-file-tile:focus-visible,.notebook-image-retry:focus-visible{outline-offset:-2px}
+.notebook-image .notebook-image-thumb{height:5rem;border-radius:.45rem;background:var(--soft)}
+.notebook-image .image-thumb{display:block;width:100%;height:5rem;object-fit:cover;border-radius:.45rem;border:1px solid var(--line)}
+.notebook-image-name{display:block;margin-top:.25rem;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:.74rem;color:var(--muted)}
+.notebook-image-picture:hover .notebook-image-name{color:var(--ink)}
+.notebook-image>.sent-file-tile{width:100%;min-width:0;min-height:5rem;text-align:start}
+.notebook-image .file-kind{padding-right:1.7rem}
+.notebook-image-state{overflow-wrap:anywhere;font-size:.8rem}
+.notebook-image-state:empty{display:none}
+.notebook-image-retry{padding:.25rem;font-size:.8rem;white-space:normal}
+.notebook-image-remove,.notebook-image-remove:hover{position:absolute;top:0;right:0;width:34px;height:34px;min-height:0;padding:0;border:0;background:transparent}
+.notebook-image-remove>span{position:absolute;top:4px;right:4px;display:grid;place-items:center;width:26px;height:26px;border:1px solid var(--line);border-radius:50%;
+  background:color-mix(in srgb,var(--paper) 82%,transparent);color:var(--ink);font-size:1.15rem;line-height:1}
+.notebook-image-remove:hover>span{background:var(--paper);border-color:var(--muted)}
+@media(pointer:coarse){
+  .notebook-image-fold{min-height:44px}
+  .notebook-image-remove,.notebook-image-remove:hover{width:44px;height:44px}
+  .notebook-image-remove>span{width:32px;height:32px}
+}
+@media(max-width:760px){
+  .notebook-image-fold .notebook-image-thumb{display:none}
+}
 .source-attachment{display:inline-flex;flex-wrap:wrap;align-items:center;gap:.35rem;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .attachment-removal{display:block;min-width:0;overflow-wrap:anywhere}
 #source-attachments>.attachment-removal{flex-basis:100%}
@@ -2523,6 +2550,7 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .toast-tray > .release-toast > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .toast-tray > .release-toast > .dossier-notice-with-title { white-space:pre; }
 .toast-tray:has(> .draft-move-notice) { max-width:min(40rem,var(--toast-width,calc(100vw - 2rem))); }
+.toast-tray > .rail-archive-notice > span,
 .toast-tray > .draft-move-notice > span,
 .toast-tray > .wiki-record-notice > span,
 .toast-tray > .release-toast[data-tone=trouble] > span { display:block; white-space:normal; overflow-wrap:anywhere; }

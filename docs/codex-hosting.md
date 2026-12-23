@@ -367,6 +367,20 @@ the file. If the list has two spellings that differ only in case, use one
 of the exact spellings. A refused address is returned only to the tool caller. Successful
 submission logs record a recipient count and the RFC Message-ID.
 
+For an email with files, pass `attachments` as an array of up to three
+absolute local paths, for example `["/tmp/chart.png", "/tmp/report.pdf"]`.
+Omit the field or pass `[]` for the same plain-text email without files.
+Each attachment must be a readable regular file. The tool rejects symbolic
+links and checks the file signature for PNG, JPEG, GIF, WebP or PDF.
+Files may omit the extension. If a filename uses a supported extension,
+it must match the file signature.
+
+The limits are 10 MB per file and 20 MB combined, measured before encoding
+(1 MB = 1,048,576 bytes). MIME encoding adds overhead, so the mail provider
+may still refuse a large message. The tool checks all recipients before
+reading attachments and validates every file before connecting to SMTP.
+If a file fails validation, correct the named path and send again.
+
 The local server submits through Gmail SMTP with TLS and the watcher's
 existing app password. Gmail's OAuth draft tools stay available through the
 existing project and route settings. Keep the local server script and
@@ -381,6 +395,170 @@ If Gmail acceptance is unconfirmed, check Sent before trying again.”
 Check the tool catalog in Kalyan’s normal turn and verify that his Gmail
 draft tool still creates a draft. Verify one live send only after the
 operator authorizes the message and its recipients.
+
+### Approved iMessage sender
+
+The hosted account runs `tools/imessage_send_mcp.py` on `/usr/bin/python3`.
+It can submit a request and read its receipt. A separate **Standard** macOS
+login runs the signed **Theseus Messages.app**. Only the app controls
+Messages. Installing a release does not enable either side. Use this tool
+only for a message and recipients explicitly authorized by the requester.
+
+The previous LaunchAgent ran the helper directly with Python. On the affected
+Mac, neither the `/usr/bin/python3` shim nor Xcode’s `Python.app` declares
+`NSAppleEventsUsageDescription`. macOS denies their Automation request
+(`-1743`). The [dedicated sender](../tools/dedicated-sender/README.md)
+has its own identity (`local.theseus.imessage`), purpose string and Apple
+Events entitlement. Leave the hosted MCP route on system Python.
+
+For an existing queue, **preserve the private ID ledger and receipts**.
+Check the account permissions below, then follow the
+[installation and consent steps](#install-and-authorize-the-sender).
+
+#### Prepare the two accounts
+
+1. In System Settings → Users & Groups, create a Standard user, here called
+   `messageuser`. Log in as that user, open Messages and sign in to the
+   intended iMessage account. Keep that session logged in with Fast User
+   Switching. After every Mac restart, log back in to this user.
+2. Have an administrator create a local group `theseusmessages` containing
+   **only** the hosted account and `messageuser`. Log back in after changing
+   group membership. In a fresh location on a local Mac filesystem, create
+   the following directories. Substitute the actual account and release
+   paths. Keep the scripts and their parent under administrator control.
+   The hosted account must have no write access to the helper, the receipt
+   directory, the LaunchAgent or the private state.
+
+```sh
+spool=/Users/Shared/TheseusMessages
+sudo install -d -o root -g theseusmessages -m 0750 "$spool"
+sudo install -d -o root -g theseusmessages -m 2770 "$spool/requests"
+sudo install -d -o messageuser -g theseusmessages -m 2750 "$spool/receipts"
+sudo install -d -o root -g wheel -m 0755 /Library/TheseusMessages
+sudo install -o root -g wheel -m 0644 /absolute/live/tools/imessage_helper.py /absolute/live/tools/imessage_spool.py /Library/TheseusMessages/
+```
+
+3. As `messageuser`, create `~/.theseus-messages` with mode 0700 and
+   `~/.theseus-messages/approved-recipients` with mode 0600. Give neither
+   path a shared ACL. Enter one bare email address or international phone
+   number beginning with `+` per line. Use no spaces, names or comments.
+   The helper rereads the entire list for each new ID. Matching ignores
+   ASCII case and uses the approved spelling. Any unapproved recipient,
+   malformed entry, duplicate or unreadable list refuses the whole request.
+   Keep this directory private and preserve its ID records across upgrades.
+
+#### Install and authorize the sender
+
+1. **Build and verify offline.** In a reviewed checkout on the target Mac,
+   run the following as an ordinary user with Xcode command-line tools.
+   Use a fresh build directory. The default signature is ad hoc. Set
+   `SIGN_IDENTITY` before building to use a local signing identity.
+
+   ```sh
+   cd tools/dedicated-sender
+   ./test.sh
+   ./build.sh
+   app="$PWD/build/Theseus Messages.app"
+   codesign --verify --strict --verbose=2 "$app"
+   codesign -d --verbose=4 "$app" 2>&1 | grep -E 'Identifier=|CDHash=|Signature='
+   ```
+
+   Tests use temporary queues, simulated consent and a local echo. They
+   cannot establish an Automation grant or prove device delivery.
+
+2. **Install only with operator approval.** Pause hosted submissions and
+   confirm there are no outstanding requests. If replacing a sender,
+   stop the old LaunchAgent and save its plist outside
+   `~/Library/LaunchAgents` before switching. Follow
+   the [operator checklist](../tools/dedicated-sender/README.md#operator-steps-after-review)
+   to install the reviewed bundle in `/Applications`, the bridge and plist
+   template in `/Library/TheseusMessages`, and compare the installed CDHash
+   with the reviewed build. Keep the app and scripts administrator-owned.
+
+3. **Grant consent before activation.** In the dedicated login, open Messages,
+   check the account, then open **Theseus Messages** from Applications in
+   Finder. Opening it without arguments only checks consent. It starts no
+   worker and sends nothing. Choose **Request Permission** if offered.
+   Confirm result `0` and check **System Settings → Privacy & Security →
+   Automation → Theseus Messages → Messages**. Reopen and verify `0` without
+   a prompt. A one-shot launchd invocation with `--status` checks passively.
+   For `-600`, open Messages and check again. For denial, an undecided result
+   or any other error, leave submissions paused. Never send to trigger consent.
+
+4. **Activate only after approval.** With the queue still empty, follow the
+   checklist to load the supplied [Aqua LaunchAgent](../tools/dedicated-sender/local.theseus.imessage.plist)
+   in the dedicated graphical session. It runs
+   `/Applications/Theseus Messages.app/Contents/MacOS/TheseusMessages --serve`.
+   Confirm one app parent and one isolated Python child. The child runs
+   `/usr/bin/python3 -I -B -S /Library/TheseusMessages/imessage_bridge.py`
+   and uses the existing helper to check approvals, prepare files and record
+   receipts. It passes typed data over private pipes. The app checks consent
+   without prompting before each recipient and dispatches only on result
+   `0`. A blocked dispatch leaves a failed receipt. A live test requires
+   separate authorization.
+
+5. **Update or roll back.** Pause submissions and check for outstanding
+   requests before stopping the service. For a Python-only update, replace
+   the reviewed bridge, helper and spool files together outside the signed
+   bundle. Replacing the app can require fresh consent. To
+   [roll back](../tools/dedicated-sender/README.md#roll-back), boot out the
+   new agent, move its plist out of LaunchAgents and restore only an
+   authorized configuration. Keep the old plist outside LaunchAgents if it
+   lacked permission. Preserve the queue, approvals, receipts and private
+   state throughout.
+
+#### Configure the hosted route
+
+Skip this step if the route is already configured. For a new route, stop
+the runner, add this entry to the intended route's existing
+`mcp_servers` map, preserve the other entries, then restart the runner.
+
+```json
+{
+  "imessage_send": {
+    "command": "/usr/bin/python3",
+    "args": ["-I", "/absolute/live/tools/imessage_send_mcp.py", "--spool", "/Users/Shared/TheseusMessages"]
+  }
+}
+```
+
+`send_imessage` takes a unique opaque `id` (1–128 letters, digits, dots,
+underscores or hyphens, starting with a letter or digit), `recipients`
+(1–100 distinct addresses), nonblank `text` (up to 64 KiB in UTF-8), and
+optional `attachments` (up to three absolute local PNG, JPEG or GIF paths).
+Use physical paths without symlinks. On macOS the tool maps the standard
+`/tmp` and `/var` prefixes to `/private/tmp` and `/private/var`. It checks
+the image signature and requires a matching suffix when one is present.
+Each file may contain up to 10 MB and the total up to 20 MB before encoding
+(1 MB equals 1,000,000 bytes).
+The app sends each recipient a separate message, text first and then
+images in order. It does not create a group conversation.
+
+Each request contains the copied image bytes in one atomically published
+file. Treat this folder as sensitive. Both group members can read pending
+requests. A never-started request expires after 60 seconds and is cleared
+when the helper processes it. The helper records its decision privately,
+publishes a receipt containing only a hashed ID and status, then removes
+the request. Reusing an ID returns the original outcome even if the caller
+changed the content. Never recycle an ID for another message.
+
+Messages can read an image after the send command returns. The helper
+keeps its copies under the Messages user's private
+`~/.theseus-messages/outbox/` for 15 minutes after the last send attempt,
+including partial sends. It removes older copies on the next queue check.
+If the helper stops, cleanup resumes at its next start. Keep the private
+receipt files in the state directory so earlier IDs stay protected.
+
+- `sent` means Messages accepted the commands. Delivery to a device is unverified.
+- `refused` means validation or approval failed before sending.
+- `failed` can mean a partial send or interruption. The helper records this
+  outcome before asking the app to send so a restart cannot repeat the send.
+- `no receipt` after up to 60 seconds leaves the outcome unknown. The tool
+  never retries automatically. Check the helper and Messages before taking
+  further action. Never generate another ID to retry an uncertain send.
+
+Run `/usr/bin/python3 -I -B tests/test_imessage_send_mcp.py` to exercise the
+queue with a fake runner. The tests require no account or live send.
 
 ## Route map entry
 

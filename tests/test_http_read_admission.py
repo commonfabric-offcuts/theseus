@@ -170,6 +170,19 @@ class HTTPReadAdmissionTests(unittest.TestCase):
                     self.assertFalse(body["recorded"])
                     self.assertEqual(self.probe.created, before)
 
+    def test_people_uses_background_admission_even_without_a_read_class(self):
+        entered, release = self.probe.hold("people")
+        first = self.pool.submit(self.request, "people")
+        self.assertTrue(entered.wait(1))
+        try:
+            second = self.pool.submit(self.request, "another", "background")
+            self.queued("background", 1)
+            self.assertEqual(self.request("workspaces")[0], 200)
+        finally:
+            release.set()
+        self.assertEqual(first.result()[0], 200)
+        self.assertEqual(second.result()[0], 200)
+
     def test_background_holds_one_slot_and_foreground_and_commands_progress(self):
         entered, release = self.probe.hold("bg-first")
         first = self.pool.submit(self.request, "bg-first", "background")

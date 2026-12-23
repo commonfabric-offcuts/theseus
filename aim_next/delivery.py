@@ -250,6 +250,17 @@ NAMED_OUTSIDE_LISTS = ("(t.archived=0 OR NOT EXISTS (SELECT 1 FROM workspaces w 
                        "WHERE m.workspace_id=w.id AND m.actor_id=d.recipient_id))))")
 
 
+# A human subscription in someone else's topic can use the directed index
+# only while no join, move or unscored delivery requires live ancestry.
+INDEXED_SUBSCRIPTION = (
+    "NOT EXISTS (SELECT 1 FROM message_acts INDEXED BY topic_join_acts WHERE topic_id=t.id AND kind='join') "
+    "AND NOT EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_from_topic WHERE from_topic_id=t.id) "
+    "AND NOT EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_to_topic WHERE topic_id=t.id) "
+    "AND NOT EXISTS (SELECT 1 FROM directed_deliveries u INDEXED BY pending_unscored_group_deliveries "
+    "                WHERE u.group_id=g.id AND u.state='pending' AND u.unjoined_for_reader IS NULL)"
+)
+
+
 # How long work a recipient was told of, and left pending, waits before it is
 # named again: after an accepted notice, and after a hosted turn completed.
 REWAKE_MS = 60000
@@ -432,6 +443,12 @@ class Delivery:
     def _ack_reply_wait(self, db, actor, row):
         if not row["active"] or any(row[key] is not None for key in ("answer_id", "retraction_id", "request_id")):
             return []
+        if self._actor_kind(db, actor) == "human":
+            # A deliberate delivery.ack is a read. Automated settlement in
+            # _acknowledge (cancellation, editing, etc.) is not a sighting.
+            from . import action_notices
+            msg = db.execute("SELECT topic_id,seq FROM messages WHERE id=?", (row["message_id"],)).fetchone()
+            return action_notices.read_through(self, db, actor, msg["topic_id"], msg["seq"], msg["seq"])
         revision = row["revision"] if row["revision"] > 1 else None
         return self._settle_reply_ack(db, actor, row["message_id"], delivery_revision=revision)
 
@@ -649,11 +666,7 @@ class Delivery:
             fast_row = db.execute(
                 "SELECT g.id FROM topics t CROSS JOIN delivery_groups g ON g.topic_id=t.id "
                 "WHERE t.id=? AND t.creator_id<>? AND g.recipient_id=? AND g.kind='subscription' AND g.active=1 "
-                "AND NOT EXISTS (SELECT 1 FROM message_acts INDEXED BY topic_join_acts WHERE topic_id=t.id AND kind='join') "
-                "AND NOT EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_from_topic WHERE from_topic_id=t.id) "
-                "AND NOT EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_to_topic WHERE topic_id=t.id) "
-                "AND NOT EXISTS (SELECT 1 FROM directed_deliveries u INDEXED BY pending_unscored_group_deliveries "
-                "                WHERE u.group_id=g.id AND u.state='pending' AND u.unjoined_for_reader IS NULL)",
+                "AND " + INDEXED_SUBSCRIPTION,
                 (topic_id, actor, actor)).fetchone()
             if fast_row is not None:
                 fast_group = fast_row[0]

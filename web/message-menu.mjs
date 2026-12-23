@@ -37,7 +37,7 @@ import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 import { FeedPassages } from './feed-passages.mjs';
-import { drawnRevision, hasTextDisplayRules } from './message-format.mjs';
+import { drawnRevision, needsSourceCopy } from './message-format.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { noteAt } from './press-note.mjs';
 import { reach } from './arrow-reach.mjs';
@@ -572,7 +572,7 @@ export class MessageMenu {
   // ends a drag selecting words leaves it, so the words stay selected.
   claim(target, selectDossier = true) {
     const at = target?.nodeType === 1 ? target : target?.parentElement, focused = this.doc.activeElement;
-    if (!at || at.closest('.message-edit-in-card, .dossier-end-status, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply, [data-card-tool]') ||
+    if (!at || at.closest('.message-changes-toggle, .message-edit-history-button, .message-edit-in-card, .dossier-end-status, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply, [data-card-tool]') ||
         writing(at) || writing(focused) || focused?.isContentEditable || this.doc.getSelection?.()?.isCollapsed === false) return;
     const tab = selectDossier && this.host.contains(at) && !at.closest('.only-new')
       ? at.closest('.stack-head:not(.stack-tab-details)') : null;
@@ -1180,7 +1180,7 @@ export class MessageMenu {
     const start = selection.getRangeAt(0).startContainer;
     const entry = this.entryOf(start.nodeType === 1 ? start : start.parentElement);
     const words = entry && cardIn(entry)?.querySelector(':scope > .message-preview');
-    if (!words || !hasTextDisplayRules(words)) return;
+    if (!words || !needsSourceCopy(words, selection.getRangeAt(0))) return;
     const selected = this.passages.selected(entry, { copy: true });
     if (selected && !copySelectedText(event, selected.text)) noteAt(words, SELECTION_COPY_REFUSED, this.doc);
   }

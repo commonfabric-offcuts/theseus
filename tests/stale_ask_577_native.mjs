@@ -57,7 +57,7 @@ async function exercise(facts, width, theme, surface, api) {
     const cardChoices = card.locator('.message-ask-choices');
     const reader = page.locator('#reader-ask-choices');
     if (surface === 'reader') {
-      await press(cover.getByRole('link', { name: 'Waits on you' }));
+      await press(cover.locator('.cover-wait-source'));
       await page.locator('#reader[open]').waitFor();
     }
     if (surface === 'card' && !await cardChoices.getByRole('button', { name: 'Close as stale' }).isVisible()) {
@@ -70,11 +70,23 @@ async function exercise(facts, width, theme, surface, api) {
     const buttonBox = await close.boundingBox(), groupBox = await group.boundingBox();
     const minimum = mobile ? 44 : 24;
     assert.ok(buttonBox.width >= minimum && buttonBox.height >= minimum, JSON.stringify(buttonBox));
-    assert.ok(Math.abs(buttonBox.x + buttonBox.width - groupBox.x - groupBox.width) <= 2);
+    if (surface === 'cover' || formal) {
+      assert.equal(await close.textContent(), 'Close as stale');
+      assert.equal(await close.evaluate(b => b.previousElementSibling.textContent), 'Snooze');
+    } else {
+      assert.equal(await close.textContent(), '×');
+      assert.ok(Math.abs(buttonBox.x + buttonBox.width - groupBox.x - groupBox.width) <= 2);
+    }
     if (formal) assert.equal(await group.locator('button.cover-answer').count(), 2);
     await group.screenshot({ path: join(out, name + '-waiting.png') });
     await press(close);
     const reopen = group.getByRole('button', { name: 'Reopen' });
+    if (surface === 'card') {
+      // Wait for the response to fold the original ask before reopening its card.
+      const stack = page.locator(`#messages .reply-stack[data-stack="${id}"]`);
+      await press(stack.locator(':scope > .stack-record-toggle[aria-expanded="false"]'));
+      await press(card.locator('.stack-record-row'));
+    }
     await reopen.waitFor();
     assert.equal(await group.locator('.ask-choice-chip[aria-disabled=true]').count(), formal ? 0 : 2);
     assert.equal(await group.locator('[data-result=chosen]').count(), 0);

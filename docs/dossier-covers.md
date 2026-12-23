@@ -389,6 +389,15 @@ automatic run in a private exchange. Send `schedule: null` to remove a
 schedule. The receipt returns the root, action ID, unchanged cover
 revision and schedule. Retry with the same operation ID.
 
+On public Web covers, people who can write in the topic can select the
+clock beside **Run** to create a schedule. Select the schedule itself to
+change the timing, pause or resume it, skip the displayed slot, or remove it.
+The picker shows times in the saved time zone. **Tell me when it's done**
+starts checked. **Ask me before it runs** is required for risky actions.
+Escape, Cancel and an outside press dismiss the picker and return focus to
+the clock. A waiting confirmation is marked **waiting on you** for the person
+who can answer it.
+
 For example, to run on workdays at 7 AM, send these arguments.
 
 ```json
@@ -410,8 +419,39 @@ For example, to run on workdays at 7 AM, send these arguments.
   next run time. Send just the changed options to keep the existing plan.
   New schedules default to `tell_when_done: true` and `confirm_first: false`.
   A risky action requires `confirm_first` or returns `SCHEDULE_REFUSED_RISKY`.
-  A due slot requiring confirmation cannot start automatically. Until
-  confirmation Asks are available it records a `not confirmed` skip.
+  A due slot requiring confirmation posts a linked Ask from the action
+  owner quoting the action. The action shows `waiting_on` (the setter)
+  and `ask_id` while open, even after a one-time schedule clears.
+  For a readable, open confirmation, `confirmation_slot_ms` gives the
+  original scheduled slot in Unix milliseconds, even if the runner asked
+  early or late. The field is omitted after closure, expiry, withdrawal
+  or loss of read access.
+  Use `message.choose` on that Ask. Run (ordinal 0) starts the quoted
+  action once with `{confirmed_by}` credit. Skip (ordinal 1) records
+  `said skip`. Text replies and thumbs never authorize execution.
+  A timed choice expires at the next due instant, including when the runner
+  is late. An empty activity poll does not expire a choice. The next due slot
+  withdraws an unanswered Ask and records `not confirmed`. Changing the timing
+  or definition, pausing or canceling the plan invalidates old consent.
+
+When `tell_when_done` was on at launch, the setter's first `for_you`
+page includes `action_notices` for unread results, newest first (up to 20).
+Each row has `root_id`, `action_id`, `topic_id`, `workspace_id`, `text`,
+`owner`, `reply_id`, `outcome` (`done` or `failed`) and `at_ms`. A newer
+result replaces the previous notice for the same reader and action.
+The text names the action at launch even if its title changes later.
+These rows add no waits or badges. Reading the current reply hides its
+notice, including a read before the owner records the result. A subscription
+copy that starts settled does not count as a read. The setter can read a
+reply even without a delivery. Replying, thumbing up and explicitly
+acknowledging a delivery also count as reads. An edit makes the new words
+eligible again unless the notice has already been dismissed or replaced.
+For replies posted before notice tracking was installed, Core can recover
+earlier `topic.read_through` receipts when recording the result. It does
+not infer older reads from reactions, replies or delivery state.
+To open or dismiss one, send `action.notice_seen` with target
+`{message_id: root_id}` and arguments `{action_id, reply_id}`. A stale
+dismissal returns `changed: false` and preserves the newer result.
 
 The schedule belongs to the person who set it. Editing the cover with
 the same action ID keeps it. A missing ID drops its schedule at due time.
@@ -477,9 +517,16 @@ While the action is **Running**, another press cannot start a second run.
 After an hour without a result, **No result yet** appears and **Run** becomes
 available again. **Done** shows the first line of the owner’s reply for an
 hour, then returns to the owner, the last three marks in completion order
-and the age of the latest result. The newest mark opens its run. **Failed**
-keeps **Show why** available until the next run starts. It expands the
-reply in place. **Open the run** leads back to the notice.
+and the age of the latest result. **Failed** keeps **Show why** available
+until the next run starts. It expands the reply in place. **Open the run**
+leads back to the notice.
+
+Select the marks and age, or **Run history** during another status, to see
+the last ten runs in place, newest first. Each entry gives the local time,
+the run credit when available, and the result. Successful entries link to
+the first line of the reply. **Show why** opens a failure in place. Skips
+and unanswered runs explain what happened without fetching a reply.
+**Show fewer** closes the list.
 
 ### Release charts and payloads
 
