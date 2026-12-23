@@ -738,12 +738,24 @@ class Knowledge:
         workspace = self._workspace(db, actor, topic["workspace_id"])["id"]
         names = _knowledge_names(args.get("names", []))
         fields, sources = self._knowledge_fields(db, actor, topic["id"], {
-            key: value for key, value in args.items() if key != "names"
+            key: value for key, value in args.items() if key not in ("names", "answers")
         }, default_kind="question" if args.get("kind") == "question" else "fact")
         fact_id, change = self._insert_knowledge_fact(db, actor, envelope["operation_id"], workspace,
                                                       topic["id"], fields, sources, 0, _now_ms(), names=names)
+        if "answers" in args:
+            result, linked = self._link_direct_answer(db, actor, fact_id, 1, args["answers"])
+            return result, [change] + linked
         self._signal_knowledge_topic(db, topic["id"])
         return _knowledge_result(fact_id, 1), [change]
+
+    def _link_direct_answer(self, db, actor, fact_id, revision, question_id):
+        # History allows one act per target and operation. The link gets its own
+        # history ID inside the caller's savepoint, just like a Wiki placement.
+        return self._command_knowledge_link(db, actor, {
+            "operation_id": "answer-link-" + uuid.uuid4().hex,
+            "target": {"fact_id": fact_id}, "expected": {"fact_revision": revision},
+            "args": {"rel": "answers", "target_kind": "fact", "target_id": question_id},
+        })
 
     def _command_knowledge_supersede(self, db, actor, envelope):
         fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong"))
