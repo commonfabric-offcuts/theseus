@@ -1771,13 +1771,25 @@ function sourceAttachments(presentation) {
   reader.placeEnd?.();
 }
 
+function currentReplyTarget(presentation, ref, destination) {
+  // A Waiting reply keeps its original editor while the author can edit the
+  // Ask. Use the current question for display without changing the source
+  // identity used to validate the editor and the send.
+  const question = ref.sourceRef?.kind === 'message' && personPage?.replyQuestion(ref.sourceRef.id, ref.topicId);
+  const shown = question && presentation?.source
+    ? { source: { ...presentation.source, body: question.excerpt } } : presentation;
+  const target = replyTarget(shown, ref, destination);
+  if (target && question) target.dossier = question.dossier_title;
+  return target;
+}
+
 function paintComposerTarget(host, editor, presentation) {
   const topicId = editor?.context.topicId;
   const destination = topic?.id === topicId ? topic : presentation?.replyDestination ??
     (personPage && presentation?.topic?.id === topicId ? presentation.topic
       : { title: conversationPlace(topicId)?.name ?? topicRail?.title(topicId) });
-  const target = replyTarget(presentation, { sourceRef: editor?.sourceRef, topicId }, destination);
-  paintReplyTarget(host, target, target && personPage?.replyDossier(editor.sourceRef.id, topicId));
+  const target = currentReplyTarget(presentation, { sourceRef: editor?.sourceRef, topicId }, destination);
+  paintReplyTarget(host, target, target?.dossier);
 }
 
 let checkingReplyTarget = null;
@@ -1799,11 +1811,11 @@ async function checkReplyTarget(editor, presentation, host,
     if (!current()) return null;
     if (destination?.id !== topicId || typeof destination.archived !== 'boolean')
       throw Error('The reply destination could not be confirmed. Your writing is kept.');
-    const target = replyTarget(presentation, { sourceRef, topicId }, destination);
+    const target = currentReplyTarget(presentation, { sourceRef, topicId }, destination);
     if (!target) throw Error('The reply’s source could not be confirmed. Your writing is kept.');
     if (host) {
       presentation.replyDestination = destination;
-      paintReplyTarget(host, target, personPage?.replyDossier(sourceRef.id, topicId));
+      paintReplyTarget(host, target, target.dossier);
     }
     const different = topicId !== shown?.id;
     if ((different || target.archived) &&
@@ -13916,6 +13928,10 @@ function buildPersonPage(id, dm = null) {
       shell.drawer?.close();
       if (topicId === topic?.id) inline?.popWithRecipients([id], { returnFocus: opener, intent: 'tell' });
       else shell.write({ kind: 'topic', id: topicId }, person.name);
+    },
+    repaintReply: (row, label) => {
+      const card = registry?.cards.get(row.message_id);
+      if (card?.topic.id === row.topic_id) paintComposerTarget(label, card.editors.reply, card);
     },
     reply: (row, host, opener, current) => run(async () => {
       if (!topic) await preparePersonWriting();

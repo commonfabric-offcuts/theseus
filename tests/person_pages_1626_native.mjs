@@ -154,9 +154,32 @@ async function check(width, look, strip) {
     };
     const answerShared = async (messageId, partner) => {
       const entry = page.locator('.person-waiting [data-ask="' + messageId + '"]');
+      const more = entry.locator('.wh-disclosure');
+      if (messageId === data.shared) {
+        await press(more);
+        await entry.locator('.wh-explanation').filter({ hasText:'10 AM' }).waitFor();
+      }
       await press(entry.locator('.wh-reply'));
       const field = entry.locator('textarea[id$="-writing-body"]');
       await field.fill('Yes, the garden needs it.');
+      if (messageId === data.shared) {
+        await field.evaluate(el => el.setSelectionRange(4, 8));
+        const original = await field.elementHandle();
+        await shot('edit-before');
+        await fixture.control({ method:'edit' });
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await entry.locator('.wh-question').filter({ hasText:'11 AM' }).waitFor({ timeout:15000 });
+        await shot('edit-after');
+        assert.equal(await field.evaluate((el, old) => el === old && document.activeElement === el, original), true);
+        assert.deepEqual(await field.evaluate(el => [el.selectionStart, el.selectionEnd]), [4, 8]);
+        assert.equal(await field.inputValue(), 'Yes, the garden needs it.');
+        assert.equal(await more.getAttribute('aria-expanded'), 'false');
+        assert.doesNotMatch(await entry.textContent(), /10 AM/);
+        await press(more);
+        await entry.locator('.wh-explanation').filter({ hasText:'11 AM' }).waitFor();
+        assert.doesNotMatch(await entry.textContent(), /10 AM/);
+        await shot('edit-reopened');
+      }
       await press(tab('shared'));
       await press(tab('waiting'));
       assert.equal(await field.inputValue(), 'Yes, the garden needs it.');
@@ -173,6 +196,10 @@ async function check(width, look, strip) {
       await confirmation.waitFor();
       assert.ok((await confirmation.innerText()).includes(partner));
       assert.match(await confirmation.innerText(), /Signage/);
+      if (messageId === data.shared) {
+        assert.match(await confirmation.innerText(), /11 AM/);
+        assert.doesNotMatch(await confirmation.innerText(), /10 AM/);
+      }
       await press(confirmation.getByText('Send reply', { exact:true }));
       const receipt = await (await sent).json();
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));

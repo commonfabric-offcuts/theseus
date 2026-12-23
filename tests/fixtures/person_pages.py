@@ -37,7 +37,7 @@ def main():
         incoming = post(dm, "Can we move the bulb planting to 10 AM?", "ask")
         outgoing = post("t1", "Could you check the sign layout?", "ask", "owner")
         activity = post("t1", "The sign shop needs the artwork by Thursday.")
-        shared = post("t1", "Can we use blue for the garden signs?", "ask")
+        shared = post("t1", "Can we use blue for the signs at 10 AM?", "ask")
         jordan = post("t1", "Can I order the green paint?", "ask", "third")
         profile = case.path.parent / "person-pages.json"
         write_profile(profile, case.path, case.store.instance_id, "owner", binding=case.binding)
@@ -50,6 +50,10 @@ def main():
                 if request["method"] == "ready":
                     answer = dict(origin=server.origin, dm=dm, jordan=jordan, shared=shared, incoming=incoming, outgoing=outgoing,
                                   tell=tell, activity=activity, instance=case.store.instance_id)
+                elif request["method"] == "edit":
+                    answer = case.committed(case.command("message.edit", {
+                        "body": "Can we use blue for the signs at 11 AM?",
+                    }, {"message_id": shared}, {"message_revision": 1}, actor="other-reader"))
                 elif request["method"] == "reach":
                     # The only shared outcome leaves the active rail. Both private topics remain.
                     case.sql("INSERT INTO outcome_reached VALUES ('w1','Garden ready','[]','owner',1)")

@@ -226,6 +226,102 @@ test('Waiting refresh preserves a live reply but removes answered or no longer v
   assert.doesNotMatch(page.waitingPanel.text,/Green/);
 });
 
+test('An edit replaces the expanded question and its controls without detaching the reply', async () => {
+  let time = '10 AM';
+  const page = tabPage({ read:async (name, { source_ref }) => {
+    assert.equal(name, 'source');
+    return { source_ref, topic_id:'shared', body:'Meet at ' + time + '?' };
+  } });
+  page.tab = 'waiting';
+  const create = page.doc.createElement;
+  page.doc.createElement = tag => Object.assign(create(tag), {ownerDocument:page.doc});
+  const draw = title => {
+    const row = {message_id:'q', topic_id:'shared', topic_title:title, workspace_title:'School', excerpt:'Meet at ' + time + '?'};
+    row.question = {choice_rows:[{ask_id:'q', actor_id:'reader', text:row.excerpt, revision:1,
+      can_choose:true, options:[time, 'Later'], default:time}]};
+    page.reads.pages.set('waiting_on_me', {total:1, items:[row]});
+    page.render();
+  };
+  draw('Signs');
+  const find = selector => page.waitingPanel.querySelector(selector);
+  const host = find('.person-reply'), draft = page.doc.createElement('textarea');
+  await find('.wh-disclosure').onclick();
+  assert.match(find('.wh-explanation').text,/10 AM/);
+  host.dataset.cardReply = '';
+  host.append(draft);
+  draft.value = 'My reply';
+  draft.focus();
+  time = '11 AM';
+  draw('Schedule');
+  assert.equal(find('.person-reply'), host);
+  assert.equal(draft.isConnected, true);
+  assert.equal(draft.value, 'My reply');
+  assert.match(find('.wh-detail').text,/Schedule/);
+  assert.equal(find('.ask-choice-chip').dataset.option, '11 AM');
+  assert.doesNotMatch(page.waitingPanel.text,/10 AM/);
+  assert.equal(find('.wh-disclosure').getAttribute('aria-expanded'), 'false');
+  await find('.wh-disclosure').onclick();
+  assert.match(find('.wh-explanation').text,/11 AM/);
+  assert.doesNotMatch(page.waitingPanel.text,/10 AM/);
+});
+
+test('A late More response or failure after an edit cannot replace the new question or interrupt opening Reply', async () => {
+  for (const fail of [false,true]) {
+    let finish, owns;
+    const page = tabPage({ read:(_, { source_ref }) => new Promise((resolve,reject) => {
+      finish = body => body ? resolve({source_ref, topic_id:'shared', body}) : reject(Error());
+    }), reply:async (row, host, opener, current) => { owns = current; } });
+    page.tab = 'waiting';
+    const draw = excerpt => {
+      const row = {message_id:'q', topic_id:'shared', topic_title:'Signs', workspace_title:'School', excerpt};
+      page.reads.pages.set('waiting_on_me', {total:1, items:[row]});
+      page.render();
+    };
+    draw('10 AM');
+    const find = selector => page.waitingPanel.querySelector(selector);
+    const opening = find('.wh-reply').onclick();
+    const first = find('.wh-disclosure').onclick(), stale = finish;
+    draw('11 AM');
+    assert.equal(owns(), true);
+    await opening;
+    const next = find('.wh-disclosure').onclick();
+    finish('11 AM');
+    await next;
+    stale(fail ? null : '10 AM');
+    await first;
+    assert.equal(find('.wh-explanation').text, '11 AM');
+    assert.equal(find('.wh-expanded').hidden, false);
+    assert.equal(page.notice.text, '');
+  }
+});
+
+test('Waiting rechecks an open explanation below an unchanged first line, never a closed one', async () => {
+  const row = {message_id:'q', topic_id:'shared', topic_title:'Signs', workspace_title:'School', excerpt:'When can we meet?'};
+  const page = tabPage();
+  page.tab = 'waiting';
+  let body = '10 AM', requests = 0;
+  page.reads = new PersonReads('maya', async () => ({person_id:'maya', part:'waiting_on_me', total:1, items:[row]}));
+  page.read = async (_, { source_ref }) => {
+    ++requests;
+    return {source_ref, topic_id:'shared', body:row.excerpt + '\n' + body};
+  };
+  await page.load('waiting_on_me');
+  const more = page.waitingPanel.querySelector('.wh-disclosure');
+  await more.onclick();
+  assert.match(page.waitingPanel.text,/10 AM/);
+  body = '11 AM';
+  await page.load('waiting_on_me');
+  assert.doesNotMatch(page.waitingPanel.text,/10 AM/);
+  assert.match(page.waitingPanel.text,/11 AM/);
+  await more.onclick();
+  await page.load('waiting_on_me');
+  assert.equal(requests, 2);
+  body = 'noon';
+  await more.onclick();
+  assert.match(page.waitingPanel.text,/noon/);
+  assert.doesNotMatch(page.waitingPanel.text,/11 AM/);
+});
+
 test('An Older request waits for access revalidation and uses the new cursor', async () => {
   for (const part of ['activity','tells','waiting_on_me','waiting_on_them']) {
     let resume, revoked = false;
@@ -290,14 +386,14 @@ test('Waiting names only the dossier matching the reply source and topic', () =>
   ]});
   const host = Object.assign(page.doc.createElement('div'), {ownerDocument:page.doc});
   const target = {title:'Signage',excerpt:'May I order it?'};
-  paintReplyTarget(host, target, page.replyDossier('question','t1'));
+  paintReplyTarget(host, target, page.replyQuestion('question','t1')?.dossier_title);
   assert.equal(host.text, 'Reply in Signage › Green paint · “May I order it?”');
   paintReplyTarget(host, target, target.excerpt);
   assert.equal(host.text, 'Reply in Signage · “May I order it?”');
-  assert.equal(page.replyDossier('other','t1'), undefined);
-  assert.equal(page.replyDossier('question','t2'), undefined);
+  assert.equal(page.replyQuestion('other','t1'), undefined);
+  assert.equal(page.replyQuestion('question','t2'), undefined);
   page.reads.pages.clear();
-  assert.equal(page.replyDossier('question','t1'), undefined);
+  assert.equal(page.replyQuestion('question','t1'), undefined);
 });
 
 test('Private waiting adds only the bounded For you total and ignores superseded reads', async () => {

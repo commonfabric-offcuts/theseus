@@ -104,7 +104,10 @@ export class PersonReads {
       args.cursor = page.next_cursor;
     } while (true);
     this.depth.set(part, count);
-    if (!more && before && JSON.stringify(before) === JSON.stringify(page)) return;
+    // The Waiting list doesn't include edits below the excerpt. Give open
+    // disclosures a chance to recheck the source even on an identical page.
+    if (!more && before && JSON.stringify(before) === JSON.stringify(page))
+      return part === 'waiting_on_me' ? before : undefined;
     this.pages.set(part, page);
     return page;
   }
@@ -244,6 +247,7 @@ const tabs = { messages:'conversation', activity:'activity', waiting:'agents', s
 const titleCase = text => text[0].toUpperCase() + text.slice(1);
 const place = row => row.is_dm ? 'Messages' : row.workspace_title + ' › ' + row.topic_title;
 const destination = row => ({ kind:'topic', id:row.topic_id, message:row.message_id });
+const waitingCards = new WeakMap();
 const activeReply = '.person-reply[data-card-reply],.person-reply[data-opening]';
 const parts = { messages:[], activity:['activity'], waiting:['waiting_on_me','waiting_on_them'], shared:['person_shared'] };
 
@@ -365,10 +369,14 @@ export class PersonPage {
     for (const part of needed) this.load(part);
   }
   async load(part, more = false) {
-    const reads = this.reads;
+    const reads = this.reads, before = reads.pages.get(part);
     try {
       const page = await reads.load(part, more);
       if (!page || !this.current() || this.reads !== reads) return;
+      if (part === 'waiting_on_me' && page === before) {
+        for (const entry of this.waitingPanel.querySelectorAll('.wh-wait')) waitingCards.get(entry)?.recheck();
+        return;
+      }
       if (part === 'tells') this.renderTells();
       else {
         if (part === 'person_shared') this.drawColumn();
@@ -546,9 +554,9 @@ export class PersonPage {
     if (!page.items.length && page.next_cursor == null) tells.append(node(doc,'p','muted','No messages yet.'));
     tells.append(...this.more('tells','Older messages'));
   }
-  replyDossier(messageId, topicId) {
+  replyQuestion(messageId, topicId) {
     return this.reads.pages.get('waiting_on_me')?.items.find(row =>
-      row.message_id === messageId && row.topic_id === topicId)?.dossier_title;
+      row.message_id === messageId && row.topic_id === topicId);
   }
   waiting(part, page, previous) {
     const { doc, viewer, name } = this, incoming = part === 'waiting_on_me';
@@ -563,27 +571,31 @@ export class PersonPage {
       return [entry.dataset.ask, entry];
     }));
     for (const row of page?.items ?? []) {
-      const kept = writing.get(row.message_id);
-      if (kept && kept.dataset.topic === row.topic_id) {
-        kept.querySelector('.wh-question').textContent = row.excerpt;
+      const prior = writing.get(row.message_id);
+      const kept = prior?.dataset.topic === row.topic_id ? prior : null;
+      const card = waitingCards.get(kept);
+      if (card && card.row === row && card.author === this.person.name) {
         children.push(kept);
         continue;
       }
-      const entry = node(doc,'div','wh-wait');
+      const entry = kept ?? node(doc,'div','wh-wait');
       entry.dataset.ask = row.message_id;
       entry.dataset.topic = row.topic_id;
       const link = () => this.open(destination(row),row.topic_title);
       const detail = node(doc,'div','wh-detail',incoming ? this.person.name : 'You asked ' + name, ' · ',
         clock(row.sent_ms),' · in ',button(doc,'person-link',link,place(row)));
       const actions = node(doc,'div','wh-actions');
-      const replyHost = node(doc,'div','person-reply');
+      const replyHost = kept?.querySelector('.person-reply') ?? node(doc,'div','person-reply');
       const prompt = node(doc,'div','wh-question');
       prompt.textContent = row.excerpt;
-      const current = () => this.current() && entry.isConnected;
       if (incoming) {
+        // The composer can outlive a set of controls, including a pending
+        // source or permission read. Each read belongs to its own controls.
+        const current = () => this.current() && actions.isConnected;
+        const ownsReply = () => this.current() && replyHost.isConnected;
         const reply = async opener => {
           replyHost.dataset.opening = '';
-          try { await this.reply(row,replyHost,opener,current); }
+          try { await this.reply(row,replyHost,opener,ownsReply); }
           finally { delete replyHost.dataset.opening; }
         };
         const choice = row.question?.choice_rows?.find(c => c.actor_id === viewer && c.ask_id === row.message_id);
@@ -605,27 +617,41 @@ export class PersonPage {
           }).catch(() => {}); // The source link remains available.
         }
         if (!controls?.querySelector('.ask-choice-other')) actions.append(button(doc,'wh-reply',reply,'Reply…'));
-        const more = button(doc,'wh-disclosure',async el => {
-          if (extra.hidden && !extra.childNodes.length) {
-            el.disabled = true;
-            try {
-              const source = await this.read('source',{source_ref:{kind:'message', id:row.message_id}});
-              if (!current()) return;
-              if (source.topic_id !== row.topic_id || source.source_ref?.id !== row.message_id ||
-                  source.removal || source.withdrawal || source.withheld) throw Error();
-              extra.append(node(doc,'div','wh-explanation',source.body),button(doc,'person-link',link,'Open question ›'));
-            } catch { if (current()) this.say('Could not open that question.'); return; }
-            finally { el.disabled = false; }
-          }
-          extra.hidden = !extra.hidden;
-          el.textContent = extra.hidden ? 'More' : 'Less';
-          el.setAttribute('aria-expanded', String(!extra.hidden));
-        },'More');
         const extra = node(doc,'div','wh-expanded');
-        extra.hidden = true;
-        more.setAttribute('aria-expanded','false');
+        let generation = 0;
+        const show = open => {
+          extra.hidden = !open;
+          more.textContent = open ? 'Less' : 'More';
+          more.setAttribute('aria-expanded', String(open));
+          if (!open) extra.replaceChildren();
+        };
+        const reveal = async () => {
+          const request = ++generation;
+          const live = () => current() && request === generation;
+          more.disabled = true;
+          try {
+            const source = await this.read('source',{source_ref:{kind:'message', id:row.message_id}});
+            if (!live()) return;
+            if (source.topic_id !== row.topic_id || source.source_ref?.id !== row.message_id ||
+                source.removal || source.withdrawal || source.withheld) throw Error();
+            if (extra.querySelector('.wh-explanation')?.textContent !== source.body)
+              extra.replaceChildren(node(doc,'div','wh-explanation',source.body),button(doc,'person-link',link,'Open question ›'));
+            show(true);
+          } catch {
+            if (!live()) return;
+            show(false);
+            this.say('Could not open that question.');
+          } finally { if (live()) more.disabled = false; }
+        };
+        const more = button(doc,'wh-disclosure',() => extra.hidden ? reveal() : show(false));
+        show(false);
         actions.append(more);
-        entry.append(detail,prompt,actions,extra,replyHost);
+        waitingCards.set(entry, {row, author:this.person.name, recheck:() => {
+          if (!extra.hidden || more.disabled) return reveal();
+        }});
+        arrange(entry,[detail,prompt,actions,extra,replyHost],replyHost);
+        const label = replyHost.querySelector('.reply-target');
+        if (label) this.repaintReply(row, label);
       } else {
         const nudge = button(doc,'chip', async el => {
           el.disabled = true;
