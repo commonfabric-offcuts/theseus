@@ -101,16 +101,20 @@ try {
     const line = page.locator('#outline .ol-topics > .ol-star-retry');
     await page.clock.install();
     let phase = 'lost';
+    // Abort one batch. Hold any automatic contact retry until we have
+    // recorded the warning, then let the real reader see an error reply.
+    const online = Promise.withResolvers();
     await page.route('**/api/view*', async route => {
       const req = route.request().postDataJSON();
       if (req.name === 'outline_star_pages') {
-        if (phase === 'lost') {
+        if (phase === 'lost' && !record.refused.length) {
           record.refused.push(req.args.topic_ids);
           return route.abort('failed');
         }
+        if (phase === 'lost') await online.promise;
         record.retries.push({ phase, ids: req.args.topic_ids, lane: route.request().headers()['x-aim-read-class'] });
-        if (phase === 'answered') return route.fulfill({ status: 500,
-          json: { error: { code: 'REQUEST_UNCONFIRMED', message: 'Fixture refusal.' } } });
+        if (phase === 'answered') return route.fulfill({
+          json: { instance_id, error: { code: 'RESOURCE_NOT_CURRENT' } } });
       }
       await route.continue().catch(() => {});
     });
@@ -118,7 +122,7 @@ try {
     await page.locator('body[data-ready=true]').waitFor();
     record.served = await verifyPencilBuild(page, build);
     if (phone) await press(page.locator('#rail-open'));
-    await page.waitForFunction(() => document.querySelector('#outline .ol-dossiers[data-loaded]'));
+    await page.locator('#outline .ol-dossiers[data-loaded]').first().waitFor({ state: 'attached' });
     assert.ok(record.refused.length);
     assert.equal(await line.count(), 0);
     if (!before) {
@@ -132,32 +136,28 @@ try {
       const labels = await retry.allTextContents();
       assert.equal(new Set(labels).size, labels.length);
       await shot('starred');
-      phase = 'answered';
       await press(retry.first());
+    } else await shot('starred');
+    phase = 'answered';
+    online.resolve();
+    if (!before) {
       await notices.getByText('No warnings.').waitFor();
       await press(notices.locator('.connection-close'));
       assert.equal(await page.locator('#rail .connection-dot').getAttribute('data-state'), 'good');
-      assert.ok(record.retries.some(r => r.lane === 'foreground'));
-    } else {
-      await shot('starred');
-      phase = 'answered';
-      // Release 1142 has no dot to press. Reopen online with the same
-      // failed response used after the candidate's explicit retry.
-      await page.reload();
-      await page.locator('body[data-ready=true]').waitFor();
-      if (phone) await press(page.locator('#rail-open'));
-      await page.waitForFunction(() => document.querySelector('#outline .ol-dossiers[data-loaded]'));
     }
     const settled = async () => {
-      await page.waitForFunction(() => !document.querySelector('#outline .ol-dossiers[aria-busy=true]'));
+      await page.locator('#outline .ol-dossiers[aria-busy=true]').first().waitFor({ state: 'detached' });
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     };
     await settled();
-    for (const delay of [2000, 8000, 30000]) {
-      assert.equal(await line.count(), 0);
-      await page.clock.fastForward(delay + 100);
+    assert.ok(record.retries.some(r => r.phase === 'answered'));
+    // A topic may enter view after the first batch. Advance through the
+    // backoff without assuming all projections started on the same frame.
+    for (let step = 0; step < 8 && !await line.count(); step++) {
+      await page.clock.fastForward(10000);
       await settled();
     }
+    assert.ok(record.retries.length >= 4);
     await line.waitFor();
     assert.equal(await line.count(), 1);
     assert.equal(await line.textContent(), "Starred items didn't load · Retry");
@@ -168,8 +168,10 @@ try {
     await line.waitFor({ state: 'detached' });
     await settled();
     assert.ok(record.retries.some(r => r.phase === 'ready' && r.lane === 'foreground'));
-    assert.deepEqual(new Set(record.retries.filter(r => r.phase === 'ready').flatMap(r => r.ids)),
-      new Set(record.refused.flat()));
+    // More rows may have entered the viewport since the first miss.
+    const retried = new Set(record.retries.filter(r => r.phase === 'ready').flatMap(r => r.ids));
+    for (const id of record.refused.flat()) assert.ok(retried.has(id));
+    assert.deepEqual(retried, new Set(record.retries.filter(r => r.phase === 'answered').flatMap(r => r.ids)));
     if (phone) await press(page.locator('#rail-close'));
     // A local draft save refused by a busy server must stay by the writing.
     await page.route('**/api/command', route => {

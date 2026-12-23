@@ -102,15 +102,32 @@ test('1522 read and update retries remain independent, newest first, with a sepa
   owner.dispose();
 });
 
-test('1522 a read during a brief outage cannot break the quiet interval', () => {
-  const { owner, at } = setup();
+test('1522 a read during a brief outage cannot break the quiet interval', t => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const { doc, owner, at } = setup();
+  const host = doc.byId('page-notices');
+  host.ownerDocument = doc;
+  const reads = new ReadNotices(host, () => true, () => Boolean(owner.gap));
+  const row = reads.offer('a', 'topic', () => {}, () => {});
   owner.start(false, true);
   at(100);
+  reads.connect(owner);
+  row.failed();
   owner.updates('Updates delayed', () => {});
   assert.equal(at(2000).tone, 'good');
   owner.updates('');
+  t.mock.timers.tick(2250);
+  row.failed();
+  assert.equal(owner.panel.view.rows.length, 0);
+  assert.equal(host.children.length, 0);
   owner.recovered();
+  t.mock.timers.tick(1750);
   assert.equal(at(4000).last, undefined);
+  assert.equal(owner.panel.view.rows.length, 0, 'time alone must not reveal a stale failure');
+  row.failed();
+  assert.equal(owner.panel.view.rows.length, 1, 'a fresh failure can offer a retry');
+  reads.clear('a');
+  assert.equal(owner.panel.view.tone, 'good');
 });
 
 test('1522 two feed cursors share one visible action without losing either owner', async () => {
