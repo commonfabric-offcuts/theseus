@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { returnIntent } from '../web/pane-keys.mjs';
 import { TopicPins } from '../web/topic-pins.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -48,6 +49,28 @@ test('pins share the feed painter without taking the feed entry or repainting un
   pins.close(row);
   assert.equal(first.current(), false);
   assert.deepEqual(dropped, [first.card]);
+});
+
+test('Return after a pointer press belongs to the pinned change or history control outside the feed', () => {
+  for (const selector of ['.message-changes-toggle', '.message-edit-history-button', '.message-edit-history button']) {
+    const target = { matches: query => query.split(', ').includes(selector), closest: () => null };
+    const doc = { activeElement: target, querySelector: () => null };
+    assert.equal(returnIntent({ key: 'Enter', target }, doc, { contains: () => false }, undefined, false), null);
+  }
+});
+
+test('a pin repaints when redlines arrive or clear at the same revision', async t => {
+  const { draw, painted, dropped } = await panel(t);
+  const clean = { ...message, revision: 2 };
+  const edited = { ...clean, struck: { revision: 1, cuts: [{ at: 0, words: 'old ' }], added: [] } };
+  draw(clean);
+  draw(edited);
+  draw(structuredClone(edited));
+  assert.deepEqual(painted.map(paint => paint.item), [clean, edited]);
+  draw(clean);
+  assert.deepEqual(painted.map(paint => paint.item), [clean, edited, clean]);
+  assert.deepEqual(dropped, [painted[0].card, painted[1].card]);
+  assert.ok(painted[2].current());
 });
 
 test('a design or answer change updates the open card without a text revision', async t => {
