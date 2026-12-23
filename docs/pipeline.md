@@ -795,11 +795,12 @@ Now (zero before a plan). These run `pipeline.express_set` with `item`,
 `workspace_id` and require `release_plan_revision`. The owner can act
 directly. A member acting on the owner's instructions must cite a readable
 owner message in this outcome whose current text names the item number.
-Check that the owner actually authorized the action before citing it.
+A withdrawn Ask cannot authorize setting or clearing a mark. Check that
+the owner actually authorized the action before citing it.
 Core records the cited revision and checks it again as the setter at
-admission. An edit, removal or loss of access makes the mark stale, even
-if the new words still mention the item. A later change leaves an
-admitted decision intact.
+admission. An edit, withdrawal, removal or loss of access makes the mark
+stale, even if the words still mention the item. A later change leaves
+an admitted decision intact.
 
 One frozen, approved single-item piece waiting to combine can be marked.
 The item history records who marked it, why, and the authority. A second

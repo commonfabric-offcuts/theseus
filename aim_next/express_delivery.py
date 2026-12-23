@@ -56,7 +56,8 @@ class ExpressDelivery:
             message = self._because(db, actor, message_id)
         except Refusal:
             raise refusal from None
-        if message["author_id"] != workspace["owner_id"] or removal_value(db, message_id) is not None:
+        if (message["author_id"] != workspace["owner_id"] or removal_value(db, message_id) is not None
+                or self._withdrawal_value(db, message_id) is not None):
             raise refusal
         if not db.execute("SELECT 1 FROM topics WHERE id=? AND workspace_id=?",
                           (message["topic_id"], workspace["id"])).fetchone():

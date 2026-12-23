@@ -28,6 +28,9 @@ class Mark:
     def clear(self, rev=1, actor="owner", **kwargs):
         return self.command("pipeline.express_clear", kwargs, TARGET, {"release_plan_revision": rev}, actor=actor)
 
+    def owner_ask(self, body="Please expedite #1"):
+        return self.post(body, actor="owner", intent="ask", addressees=["agent-a"], go_ahead=False)
+
     def board(self):
         return self.store.view("owner", "pipeline", TARGET)
 
@@ -98,6 +101,36 @@ class CoreExpress(Mark, Freeze987):
         self.assertNotIn("express_required", self.item(2))
         self.committed(self.combine([old]))
         self.assertNotIn("express", self.board()["release_piece"])
+
+    def test_withdrawn_ask_cannot_authorize_set(self):
+        self.ready(1)
+        ask = self.owner_ask()
+        self.committed(self.command("message.withdraw", {}, {"message_id": ask}))
+        self.rejected(self.mark(actor="agent-a", authority_message_id=ask), "EXPRESS_AUTHORITY")
+
+    def test_withdrawn_ask_cannot_authorize_clear(self):
+        self.ready(1)
+        self.committed(self.mark())
+        ask = self.owner_ask("Clear Express for #1")
+        self.committed(self.command("message.withdraw", {}, {"message_id": ask}))
+        self.rejected(self.clear(actor="agent-a", authority_message_id=ask), "EXPRESS_AUTHORITY")
+        self.assertEqual(self.options()["express"]["status"], "current")
+
+    def test_withdrawal_after_merge_admission_preserves_decision_and_retry(self):
+        self.ready(2, judged=False)
+        piece = self.ready(1)
+        spec = self.landing(piece, [1])
+        ask = self.owner_ask()
+        mark = self.committed(self.mark(actor="agent-a", authority_message_id=ask))["release_plan"]["express"]
+        admission = {"judged": True, "express": mark}
+        reservation = self.reserve(spec, admission)
+        self.committed(self.command("message.withdraw", {}, {"message_id": ask}))
+        self.assertEqual(self.options()["landing_gate"]["express"], mark)
+        self.assertEqual(self.reserve(spec, admission), reservation)
+        self.committed(self.combine([piece]))
+        self.assertEqual(self.board()["release_piece"]["express"], mark)
+        self.ship(252, [1])
+        self.assertEqual(self.store.view("owner", "releases", {})["items"][0]["express"], mark)
 
     def test_removed_owner_message_makes_mark_stale(self):
         self.ready(1)
@@ -449,7 +482,7 @@ class ExpressEntry(Mark, Binder987):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
-    def test_cli_to_guard_before_and_after_combine(self):
+    def waiting_sources(self):
         other = self.piece([2], "ordinary")
         self.committed(self.freeze(other, ["web/ordinary.mjs"]))
         self.wait(other)
@@ -466,6 +499,23 @@ class ExpressEntry(Mark, Binder987):
         (self.repo / "bin/aim-next").symlink_to(Path(deploy.__file__).resolve().parents[1] / "bin/aim-next")
         config = SimpleNamespace(live=self.repo, python="/usr/bin/python3", pipeline_broker=None,
                                  pipeline_profile=self.profile, pipeline_instance="test-instance", pipeline_outcome="w1")
+        return other, piece, head, config
+
+    def test_withdrawal_before_admission_restores_ordinary_guard_and_combine(self):
+        other, _, head, config = self.waiting_sources()
+        ask = self.owner_ask()
+        self.committed(self.mark(actor="agent-a", authority_message_id=ask))
+        self.assertEqual(deploy.admit(config, head)["deferred_by_express"], [{"piece_id": other, "items": [2]}])
+        self.committed(self.command("message.withdraw", {}, {"message_id": ask}))
+        with self.assertRaisesRegex(deploy.Refused, "ordinary heads first"):
+            deploy.admit(config, head)
+        self.assertEqual(self.options()["express"]["status"], "stale")
+        self.assertNotIn("express_required", self.item(2))
+        self.committed(self.combine([other]))
+        self.assertNotIn("express", self.board()["release_piece"])
+
+    def test_cli_to_guard_before_and_after_combine(self):
+        other, piece, head, config = self.waiting_sources()
         citation = self.post("Please mark item 1 Express", actor="owner")
         with self.assertRaisesRegex(deploy.Refused, "ordinary heads first"):
             deploy.admit(config, head)
