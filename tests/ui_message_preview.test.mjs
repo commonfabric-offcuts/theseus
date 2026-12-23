@@ -97,7 +97,8 @@ test('dossier and folded previews show a written link’s label and keep a bare 
     assert.equal(preview({ body: 'See https://example.test/_trails_/west' }), 'See https://example.test/_trails_/west');
   }
   assert.deepEqual(messagePreviewParts({ body: '> ' + body }, { folded: true }),
-    { text: '“See the map.', suffix: '”', partial: false });
+    { text: '“See the map.', suffix: '”', partial: false,
+      links: [{ href: 'https://example.test/_trails_/(west)', route: null, written: true, start: 5, end: 12 }] });
 });
 
 test('the preview limit applies to the label and the remaining visible words', () => {
@@ -121,7 +122,7 @@ test('preview formatting can close after the first line of a block', () => {
   assert.equal(messagePreview({ body: 'Run `echo [a](https://example.test)\nnext`' }),
     'Run echo [a](https://example.test)');
   assert.deepEqual(messagePreviewParts({ body: 'See **the map', preview: true }, { folded: true }),
-    { text: 'See **the map', suffix: '', partial: true });
+    { text: 'See **the map', suffix: '', partial: true, links: [] });
 });
 
 test('an empty message shows nothing, and one with only attachments says what is attached', () => {

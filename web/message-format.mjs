@@ -830,19 +830,38 @@ function stripInlineMarks(source, emphasisOnly) {
   return source.text.split('').filter((_, index) => !marks[index]).join('');
 }
 
+function plainProjection(source, spans, end) {
+  const marks = inlineMarks(source, spans, false);
+  const offsets = new Uint32Array(end + 1);
+  let text = '';
+  for (let i = 0; i < end; i++) {
+    if (!marks[i]) text += source.text[i];
+    offsets[i + 1] = text.length;
+  }
+  return { text, offsets };
+}
+
+// Keep the original destinations with the plain words a fold will render.
+export function inlineWordsAndLinks(source) {
+  const spans = readInlineSpans(source, { labelsOnly: true });
+  const { text, offsets } = plainProjection(source, spans, source.text.length);
+  const links = [];
+  for (const span of spans) {
+    if (!span?.link) continue;
+    const [from, to] = span.inner ?? [span.start, span.end];
+    links.push({ ...span.link, start: offsets[from], end: offsets[to] });
+  }
+  return { text, links };
+}
+
 // Read before cutting: code and labels may close on a later line. Map the
 // original links into the plain first line so removing marks cannot create
 // a link out of literal code, a label or two adjacent fragments.
 export function inlineExcerpt(input, limit) {
   const source = Mapped.of(input);
   const spans = readInlineSpans(source, { labelsOnly: true, partial: true });
-  const marks = inlineMarks(source, spans, false);
-  const end = source.text.split('\n', 1)[0].length, offsets = new Uint32Array(end + 1);
-  let line = '';
-  for (let i = 0; i < end; i++) {
-    if (!marks[i]) line += source.text[i];
-    offsets[i + 1] = line.length;
-  }
+  const end = source.text.split('\n', 1)[0].length;
+  const { text: line, offsets } = plainProjection(source, spans, end);
   const leading = line.length - line.trimStart().length, first = line.trim();
   const prefix = Array.from(first).slice(0, limit).join('').trimEnd();
   const text = prefix.length < first.length ? prefix + '…' : prefix;

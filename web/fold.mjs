@@ -21,9 +21,6 @@ export function betweenOthers(item, viewer, kind) {
   return kind === 'human' && to.length > 0 && !to.includes(viewer) && item.author_id !== viewer && item.reply_to_author !== viewer;
 }
 
-const foldWords = item => item.text;
-const cutShort = item => item.partial;
-
 const folds = new WeakMap();
 
 // The fold for card, which keeps its own place in the list: data-id and
@@ -63,7 +60,7 @@ export function paintFoldWords(entry, message, nameOf) {
   if (fold) {
     if (nameOf) fold.nameOf = nameOf;
     const item = messagePreviewParts(message, { folded: true });
-    linkWords(fold.words, foldWords(item), { partial: cutShort(item) });
+    linkWords(fold.words, item.text, { links: item.links });
     fold.words.prepend(fold.recipients);
     if (item.suffix) fold.words.append(fold.words.ownerDocument.createTextNode(item.suffix));
     fold.wordsRevision = revisionOf(message);

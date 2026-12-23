@@ -8,7 +8,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
-const build = pencilBuild(['message-preview.mjs', 'message-format.mjs', 'reply-stacks.mjs', 'open-dossiers.mjs']);
+const build = pencilBuild(['message-preview.mjs', 'message-format.mjs', 'reply-stacks.mjs', 'open-dossiers.mjs', 'fold.mjs']);
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -33,7 +33,8 @@ try {
     return receipt.result;
   };
   const topic = 'route-map-1671';
-  await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Planning walking routes', participants: [agent] }] });
+  const other = 'fixture-outside-agent';
+  await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Planning walking routes', participants: [agent, other] }] });
   const body = 'See [the _map_](https://example.test/harbor/west).';
   const { message_id: root } = await commit('1671-opening', {
     method: 'agent_message', topic_id: topic, sender: agent, join: true, member: true, read: true,
@@ -47,6 +48,15 @@ try {
     message_id: root, args: { level: 'open' } });
   await commit('1671-fold', { method: 'stack_act', sender: actor, kind: 'message.fold',
     message_id: reply, args: { folded: true } });
+
+  const target = 'https://example.test/harbor/west', addressLabel = 'https://example.test/old-map';
+  const quiet = (id, label) => commit(id, {
+    method: 'agent_message', topic_id: topic, sender: agent, whole_topic: true, read: true,
+    body: `See [${label}](${target}) here.`,
+    post_args: { intent: 'tell', addressees: [other], divergence_reason: 'A note for the other walker.' },
+  });
+  const plain = await quiet('1671-quiet-map', 'the _map_');
+  const address = await quiet('1671-quiet-address', addressLabel);
 
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [390, 1440]) for (const look of ['black', 'paper']) {
@@ -77,22 +87,33 @@ try {
       await shot('feed');
       const tab = await title.textContent(), folded = await fold.textContent();
 
+      const automaticLinks = [];
+      for (const { message_id } of [plain, address]) {
+        const words = page.locator(`.message-fold[data-id="${message_id}"] .fold-line .fold-words`);
+        await words.waitFor();
+        automaticLinks.push(await words.locator('a').evaluateAll(links => links.map(link => [link.textContent, link.href])));
+        await words.scrollIntoViewIfNeeded();
+      }
+      await shot('automatic');
       const dock = page.locator(phone ? '#open-dossiers-popup' : '#things [data-key="dossiers"]');
       if (await dock.getAttribute('open') === null)
         await press(phone ? page.locator('#open-dossiers-count') : dock.locator('summary'));
       const railTitle = dock.locator(`[data-open-dossier="${root}"] .open-dossier-title`);
       await railTitle.waitFor();
       await shot('rail');
-      results.push({ width, look, tab, folded, rail: await railTitle.textContent(), faults, served });
+      const rail = await railTitle.textContent();
+      results.push({ width, look, tab, folded, rail, automaticLinks, faults, served });
     } finally {
       await page.close();
     }
   }
   assert.equal(results.length, 4);
-  for (const { width, look, tab, folded, rail, faults } of results) {
+  for (const { width, look, tab, folded, rail, automaticLinks, faults } of results) {
     assert.deepEqual(faults, []);
     assert.deepEqual({ tab, folded, rail }, { tab: 'See the map.', folded: 'See the map.', rail: 'See the map.' },
       `${width}px ${look} preview labels`);
+    assert.deepEqual(automaticLinks, [[['the map', target]], [[addressLabel, target]]],
+      `${width}px ${look} automatic fold links`);
   }
 } finally {
   await browser?.close();
