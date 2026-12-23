@@ -98,7 +98,7 @@ try {
       });
 
       const check = ({ chip, send, head, field, chipWidth, chipScroll, viewport, pageScroll,
-        headWidth, headScroll, frameWidth, frameScroll }, surface) => {
+        headWidth, headScroll, frameWidth, frameScroll }, surface, longRecipient) => {
         const label = `${engine} ${width} ${look} ${surface}`;
         assert.ok(Math.abs((chip.top + chip.bottom) - (send.top + send.bottom)) <= 2,
           `${label}: recipient and Send must share a row`);
@@ -107,17 +107,14 @@ try {
         assert.ok(chip.left >= head.left - 1 && chip.right <= send.left && send.right <= head.right + 1 &&
           head.right - send.right <= 6, `${label}: controls fit and Send sits at the row end`);
         assert.ok(field.top >= send.bottom, `${label}: writing goes below Send`);
-        assert.ok(chipScroll > chipWidth, `${label}: the long recipient name needs to fit by truncating`);
+        if (longRecipient) assert.ok(chipScroll > chipWidth, `${label}: the long recipient name truncates`);
         assert.ok(viewport === width && pageScroll <= viewport && headScroll <= headWidth + 1 &&
           frameScroll <= frameWidth + 1, `${label}: no horizontal overflow`);
       };
-      if (controlRun) {
-        result.wrapped = Math.abs((result.table.chip.top + result.table.chip.bottom) -
-          (result.table.send.top + result.table.send.bottom)) > 2;
-        continue;
+      if (!controlRun) {
+        check(result.table, 'Fields', true);
+        check(result.fieldRow, 'Field row', true);
       }
-      check(result.table, 'Fields');
-      check(result.fieldRow, 'Field row');
 
       await who.tap();
       const panel = composer.getByRole('dialog', { name: /^Who sees/ });
@@ -127,6 +124,9 @@ try {
       await panel.getByRole('button', { name: 'Close', exact: true }).tap();
       await composer.locator('.who-chip').filter({ hasText: 'Everyone here' }).waitFor();
       assert.equal(await send.locator('.send-word').textContent(), 'Send');
+      result.everyone = await measure();
+      await screenshot('everyone');
+      if (!controlRun) check(result.everyone, 'Everyone here', false);
       await send.tap();
       await discussion.getByText(words, { exact: true }).waitFor();
       await field.press('Escape');
@@ -150,7 +150,8 @@ try {
   await writeFile(join(output, engine + '.json'), JSON.stringify(cases, null, 2) + '\n');
 }
 if (controlRun) {
-  assert.ok(cases.some(result => result.width === 320 && result.wrapped),
-    'the Release 1149 control should reproduce the wrap at 320 px');
+  const wraps = ({ chip, send }) => Math.abs((chip.top + chip.bottom) - (send.top + send.bottom)) > 2;
+  assert.ok(cases.some(result => result.width === 320 && [result.table, result.everyone].some(wraps)),
+    'the control should reproduce the wrap at 320 px');
 }
 console.log(`${engine}: ${cases.length} Wiki phone composer cases ${controlRun ? 'measured on control' : 'passed'}`);
