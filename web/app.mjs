@@ -14019,7 +14019,7 @@ function buildPersonPage(id, dm = null) {
     },
     people: () => {
       if (panes.outline?.phone) shell.drawer?.open();
-      const row = document.querySelector('#outline :is(.ol-strip,.people-wide:not([hidden])) [data-person-id][aria-pressed=true]');
+      const row = document.querySelector('#outline :is(.ol-strip,.people-wide:not([hidden])) [data-person-id][aria-current=page]');
       row?.focus();
     },
     land: () => { shell.drawer?.close(); window.scrollTo({ top: 0 }); },
