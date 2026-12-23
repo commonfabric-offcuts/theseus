@@ -21,7 +21,7 @@ export function betweenOthers(item, viewer, kind) {
   return kind === 'human' && to.length > 0 && !to.includes(viewer) && item.author_id !== viewer && item.reply_to_author !== viewer;
 }
 
-const foldWords = item => item.text;
+const foldWords = ({ text, links }) => ({ text, links });
 const cutShort = item => item.partial;
 
 const folds = new WeakMap();

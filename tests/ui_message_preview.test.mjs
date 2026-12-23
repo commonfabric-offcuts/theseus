@@ -3,7 +3,7 @@
 // stacks a folded message's row shows its author's own words …") read the row on the real page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachmentTitle, dossierPreview, foldedMessagePreview, messagePreview } from '../web/message-preview.mjs';
+import { attachmentTitle, dossierPreview, foldedMessagePreview, messagePreview, messagePreviewParts } from '../web/message-preview.mjs';
 import { clock } from '../web/times.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { dossierPage } from '../web/notebook-dossiers.mjs';
@@ -87,6 +87,42 @@ test('the marks that begin a line, a list\'s dash or number, a task\'s box or a 
   assert.equal(messagePreview({ body: '```js\nconst a = 1;\n```' }), 'const a = 1;');
   // A dash inside the line is the author's.
   assert.equal(messagePreview({ body: 'bank this - not a request' }), 'bank this - not a request');
+});
+
+test('dossier and folded previews show a written link’s label and keep a bare URL literal', () => {
+  const body = 'See [the _map_](https://example.test/_trails_/(west)).';
+  for (const preview of [messagePreview, dossierPreview, foldedMessagePreview]) {
+    assert.equal(preview({ body }), 'See the map.');
+    assert.equal(preview({ body: '> ' + body }), '“See the map.”');
+    assert.equal(preview({ body: 'See https://example.test/_trails_/west' }), 'See https://example.test/_trails_/west');
+  }
+  assert.deepEqual(messagePreviewParts({ body: '> ' + body }, { folded: true }),
+    { text: '“See the map.', suffix: '”', partial: false,
+      links: [{ href: 'https://example.test/_trails_/(west)', route: null, written: true, start: 5, end: 12 }] });
+});
+
+test('the preview limit applies to the label and the remaining visible words', () => {
+  const destination = 'https://example.test/' + 'long-path/'.repeat(25);
+  assert.equal(messagePreview({ body: 'See [the map](' + destination + ') after lunch.' }), 'See the map after lunch.');
+  const words = 'Route ' + 'north '.repeat(40).trimEnd();
+  const label = messagePreview({ body: '[' + words + '](' + destination + ')' });
+  assert.equal(label, messagePreview({ body: words }));
+  assert.ok(label.length <= 200 && label.endsWith('north…'));
+});
+
+test('link syntax inside a code example stays literal in the preview', () => {
+  const syntax = '[the map](https://example.test/west)';
+  assert.equal(messagePreview({ body: '`' + syntax + '`' }), syntax);
+  assert.equal(messagePreview({ body: '```md\n' + syntax + '\n```' }), syntax);
+});
+
+test('preview formatting can close after the first line of a block', () => {
+  assert.equal(messagePreview({ body: '**First line\nsecond line**' }), 'First line');
+  assert.equal(messagePreview({ body: 'See [the harbor\nmap](https://example.test/harbor).' }), 'See the harbor');
+  assert.equal(messagePreview({ body: 'Run `echo [a](https://example.test)\nnext`' }),
+    'Run echo [a](https://example.test)');
+  assert.deepEqual(messagePreviewParts({ body: 'See **the map', preview: true }, { folded: true }),
+    { text: 'See **the map', suffix: '', partial: true, links: [] });
 });
 
 test('an empty message shows nothing, and one with only attachments says what is attached', () => {

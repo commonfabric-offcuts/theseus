@@ -327,6 +327,51 @@ test('a folded message\'s line shows its first line\'s web addresses as links, a
   } finally { globalThis.document = previous; }
 });
 
+test('an automatic fold keeps the destination of a plain link label', () => {
+  const card = new Element('article');
+  const item = { id: 'map', seq: 1, author_id: 'writer', addressees: ['reader'] };
+  const fold = foldCard(card, { ...item, body: 'See [the  _map_](https://destination.example/map) here.' }, doc);
+  const words = fold.querySelector('.fold-words');
+  assert.equal(words.text, ' to reader: See the map here.');
+  assert.deepEqual(words.querySelectorAll('a').map(link => [link.textContent, link.href]),
+    [['the map', 'https://destination.example/map']]);
+});
+
+test('an automatic fold repaint uses the authored destination when the label looks like a URL', () => {
+  const item = { id: 'map', seq: 1, author_id: 'writer', addressees: ['reader'] };
+  const fold = foldCard(new Element('article'), { ...item, body: 'See the map.' }, doc);
+  paintFoldWords(fold, { ...item, body: '> See [https://label.example/map](https://destination.example/map).' });
+  const words = fold.querySelector('.fold-words');
+  assert.equal(words.text, ' to reader: “See https://label.example/map.”');
+  assert.deepEqual(words.querySelectorAll('a').map(link => [link.textContent, link.href]),
+    [['https://label.example/map', 'https://destination.example/map']]);
+});
+
+test('automatic folds do not link literal code or a clipped link label', () => {
+  const item = { id: 'map', seq: 1, author_id: 'writer', addressees: ['reader'],
+    body: 'Run `https://literal.example/map` next.' };
+  const fold = foldCard(new Element('article'), item, doc);
+  assert.equal(fold.querySelector('.fold-words').querySelector('a'), null);
+
+  paintFoldWords(fold, { ...item, body: '[https://label.example/map ' + 'passage '.repeat(40) + '](https://destination.example/map)' });
+  const words = fold.querySelector('.fold-words');
+  assert.ok(words.text.endsWith('…'));
+  assert.equal(words.querySelector('a'), null);
+});
+
+test('automatic folds keep spaces between words outside the adjacent link labels', () => {
+  const item = { id: 'map', seq: 1, author_id: 'writer', addressees: ['reader'],
+    body: 'See [ map ](https://destination.example/map) here.' };
+  const fold = foldCard(new Element('article'), item, doc);
+  const words = fold.querySelector('.fold-words');
+  assert.equal(words.text, ' to reader: See map here.');
+  assert.deepEqual(words.querySelectorAll('a').map(link => link.textContent), ['map']);
+
+  paintFoldWords(fold, { ...item, body: 'See [the ](https://destination.example/first)[map](https://destination.example/second).' });
+  assert.equal(words.text, ' to reader: See the map.');
+  assert.deepEqual(words.querySelectorAll('a').map(link => link.textContent), ['the', 'map']);
+});
+
 test('a retracted folded link keeps its destination and original-word strike outside the terminal label', t => {
   here(t);
   const previous = globalThis.document; globalThis.document = doc;
