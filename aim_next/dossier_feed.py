@@ -235,7 +235,7 @@ class VisibleWaitDossiers:
         return self.visible[root]
 
 
-def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None):
+def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None, count_trashed=False):
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
     parent_visible = VISIBLE.replace("m.", "parent.")
@@ -253,20 +253,24 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None)
         narrowed = (" AND addressed.topic_id=:topic AND addressed.actor_id=:recipient"
                     " AND m.author_id=:actor AND m.reply_to IS NULL")
         params["recipient"] = recipient
+    # Only the unfiltered rail needs a Trash total. Read the same latest act
+    # once per root, either as a projection or as the usual exclusion.
+    trash = ("(SELECT json_extract(a.value,'$.trashed') FROM message_acts a"
+             " WHERE a.message_id=m.id AND a.kind='trash' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1)")
     return db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
         " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true',"
         " json_type(a.value,'$.done.ask_id')='text',json_extract(a.value,'$.done') IS NOT NULL) FROM message_acts a"
-        "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside"
+        "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside" +
+        (", " + trash + " AS trashed" if count_trashed else "") +
         " FROM " + source +
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
         " WHERE m.topic_id=:topic AND " + VISIBLE + narrowed +
         " AND NOT EXISTS (SELECT 1 FROM messages parent"
         "  WHERE parent.id=coalesce(nullif((SELECT json_extract(a.value,'$.into') FROM message_acts a"
         "   WHERE a.message_id=m.id AND a.kind='join' AND a.owner='' ORDER BY a.revision DESC LIMIT 1),''),m.reply_to)"
-        "  AND parent.topic_id=:topic AND " + parent_visible + ")"
-        " AND coalesce((SELECT json_extract(a.value,'$.trashed') FROM message_acts a"
-        "  WHERE a.message_id=m.id AND a.kind='trash' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1),0)=0"
+        "  AND parent.topic_id=:topic AND " + parent_visible + ")" +
+        ("" if count_trashed else " AND coalesce(" + trash + ",0)=0") +
         " ORDER BY rank DESC,tie DESC,m.seq DESC", params)
 
 
@@ -306,15 +310,18 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                             if include_kept else list(open_rows[:limit + 1]))
             return selected, dict(counts), []
 
-    rows = _topic_root_rows(db, actor, topic, tag)
+    rows = _topic_root_rows(db, actor, topic, tag, count_trashed=tag is None)
     context = {} if context is None else context
     selected = []
-    open_count = archived = done_count = kept_count = 0
+    open_count = archived = done_count = kept_count = trashed = 0
     open_rows, listed_rows = [], []
     open_ids = collect_open if collect_open is not None else ([] if cache_key is not None else None)
     stars = None
     gaps, anchor, gap = [], None, None
     for row in rows:
+        if tag is None and row["trashed"]:
+            trashed += 1
+            continue
         boundary, keep, choice_done, done = (
             json.loads(row["aside"]) if row["aside"] is not None else (None, False, False, False)
         )
@@ -371,6 +378,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                 gap["first_ms"] = min(gap["first_ms"], stamp) if gap["first_ms"] is not None else stamp
                 gap["last_ms"] = max(gap["last_ms"], stamp) if gap["last_ms"] is not None else stamp
     counts = {"open": open_count, "archived": archived, "done": done_count}
+    if tag is None:
+        counts["trashed"] = trashed
     if kept_count:
         counts["open_dossiers"] = open_count + kept_count
     if cache_key is not None:

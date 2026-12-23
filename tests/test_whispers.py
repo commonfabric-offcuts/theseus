@@ -1133,6 +1133,8 @@ VIEW_PATHS = {
 }
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
+    "aim_next/action_schedules.py": ("internal sequence cursor only. The bounded poll ignores whispers, "
+                                      "then check the setter's dossier root before triggering", 2),
     "aim_next/image_stars.py": ("_topic admits the reader, then visible() checks each current message before its "
                                 "picture, removal or star can be returned or changed", 1),
     "aim_next/pulse_cadence.py": ("the last sequence is an internal watermark only. A refresh requires a public, "
