@@ -161,9 +161,12 @@ export async function refreshRailArchive(outline, handles, outcome, plan, undoFo
   for (const link of current.topics.querySelectorAll(rows)) {
     if (visible(link)) links.set(JSON.stringify(nameOf(link)), link);
   }
+  // A newly rendered data-href link has no native tab stop. Visit it
+  // through KeyTree before focusing, even if its next redraw is pending.
+  const { tree } = outline;
   for (const ref of undoFocus ? [plan.anchor] : plan.next) {
     const target = links.get(JSON.stringify(ref));
-    if (target) return outline.tree.focusRow(target, true);
+    if (target) return tree.go(tree.rowOf(target), { ring: true });
   }
-  outline.tree.focusRow(current.name, true);
+  tree.go(tree.rowOf(current.name), { ring: true });
 }

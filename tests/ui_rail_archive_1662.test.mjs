@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OutlineMenus } from '../web/outline-menus.mjs';
+import { KeyTree } from '../web/key-tree.mjs';
 import { KEY_WORDS } from '../web/pane-keys.mjs';
 import { railDeleteTarget, railFocus, railArchivePlan, deleteRailFolders, restoreRailFolders,
   railArchiveWords, railRestoreWords, refreshRailArchive } from '../web/rail-archive.mjs';
@@ -153,11 +154,35 @@ test('1662 a reload cannot take focus back from the reader or a different page',
   assert.deepEqual(focused, []);
 });
 
+test('1662 Undo gives a newly drawn topic the rail tab stop before focusing it', async () => {
+  const { outline, outcome, links } = setup();
+  const prior = links[5], restored = links[4];
+  const plan = railArchivePlan(outline, outcome, restored, false);
+  prior.tabIndex = 0;
+  outline.doc.activeElement = prior;
+  const tree = outline.tree = Object.assign(Object.create(KeyTree.prototype), {
+    doc: outline.doc, current: prior, currentKey: 'stay',
+    list: () => [prior, restored].map(el => ({ el, key: el.dataset.topicId })),
+  });
+  for (const el of [prior, restored]) el.getAttribute = () => el.tabIndex == null ? null : String(el.tabIndex);
+  outline.reloadTopicPlacements = async () => {
+    // A rail link has data-href but no native href or tab stop until the tree visits it.
+    restored.dataset.href = '?topic=other';
+    restored.focus = () => { if (restored.tabIndex != null) outline.doc.activeElement = restored; };
+  };
+  await refreshRailArchive(outline, outline.handles, outcome, plan, railFocus(outline));
+  assert.equal(outline.doc.activeElement, restored);
+  assert.equal(tree.currentKey, 'other');
+  assert.equal(restored.tabIndex, 0);
+  assert.equal(prior.tabIndex, -1);
+});
+
 test('1662 the reading row temporarily holds focus for a deleted folder until the next row is ready', async () => {
   for (const timing of ['before', 'during', 'user']) {
     const { outline, outcome, links } = setup();
     const focused = [];
-    const tree = outline.tree = { current: links[0], currentKey: 'Trips', focusRow: (link, ring) => focused.push([link, ring]) };
+    const tree = outline.tree = { current: links[0], currentKey: 'Trips',
+      rowOf: el => ({ el }), go: (row, { ring }) => focused.push([row.el, ring]) };
     const plan = railArchivePlan(outline, outcome, links[0], false);
     const fallback = () => { tree.current = outline.doc.activeElement = links[5]; };
     if (timing === 'before') fallback();
@@ -174,7 +199,8 @@ test('1662 Undo honors focus changes during the inverse and still refreshes plac
   for (const move of ['none', 'composer', 'another row', 'return to rail', 'fallback']) {
     const { outline, outcome, links } = setup();
     const focused = [];
-    const tree = outline.tree = { current: links[0], currentKey: 'Trips', focusRow: link => focused.push(link) };
+    const tree = outline.tree = { current: links[0], currentKey: 'Trips',
+      rowOf: el => ({ el }), go: row => focused.push(row.el) };
     const plan = railArchivePlan(outline, outcome, links[0], false);
     tree.current = outline.doc.activeElement = links[4];
     tree.currentKey = 'other';
