@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import NamedTuple
 
+from .people import reader_title
 from .contract import READABLE, Refusal, _json, _prefix
 from .delivery import _now_ms
 
@@ -216,7 +217,8 @@ def section(store, db, reader, active, workspace, excluded_workspace, routes):
             count += 1
             if len(items) < 50:
                 item = dict(message_id=ask, topic_id=topic, workspace_id=outcome, asked_by=row["author_id"],
-                            topic_title=_prefix(row["title"])[0], until_ms=active[ask])
+                            topic_title=reader_title(db, reader, outcome, topic, _prefix(row["title"])[0], preview=True),
+                            until_ms=active[ask])
                 if payload:
                     item.update(kind="preview", line=payload["text"])
                 else:

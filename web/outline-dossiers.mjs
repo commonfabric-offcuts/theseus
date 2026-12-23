@@ -1,3 +1,4 @@
+import { railLink } from './rail-links.mjs';
 import { swipeLanding } from './after-paint.mjs';
 // The reader's starred dossiers under loaded topic rows (715). Each topic is
 // read in bounded star pages; the existing guard owns every navigation.
@@ -190,7 +191,12 @@ export class OutlineDossiers {
       this.saved.set(state.id, state);
     }
   }
+  clearNotice(state) {
+    state.notices?.clear(state);
+    state.notices = null;
+  }
   clearRecoveries() {
+    for (const state of this.states.values()) this.clearNotice(state);
     if (this.recoveries?.size) this.outline.scheduleStarRecovery?.();
     this.recoveries?.clear(); this.unhear?.(); this.unhear = null;
   }
@@ -253,6 +259,7 @@ export class OutlineDossiers {
         this.viewport?.unobserve(state.parent);
         this.viewport?.unobserve(state.box);
         state.pendingMore = null;
+        this.clearNotice(state);
         state.box.remove(); state.visible = false;
         this.deferRecovery(state);
       }
@@ -277,6 +284,7 @@ export class OutlineDossiers {
         if (state.visible) this.viewport?.unobserve(state.parent);
         state.visible = true; state.parent = parent;
         state.stale ||= returned;
+        if (returned && state.error?.lostContact) this.paint(state);
         state.parentVisible = state.boxVisible = false;
         state.inViewport = !this.viewport;
         this.viewport?.observe(parent);
@@ -448,6 +456,9 @@ export class OutlineDossiers {
         if (retry) this.cancelRecovery(state);
         state.error = readFailure(error);
         state.error.more = more;
+        // An answered failure belongs to the shared starred-list clock.
+        // Only a first page waiting for contact goes into Connection.
+        state.error.lostContact = !more && state.error.kind === 'retry' && unreached(error);
         const previousStars = state.stars;
         if (state.error.kind === 'forbidden' || state.error.kind === 'reconnect') state.stars = [];
         if (state.stars !== previousStars) state.prefixCleared = true;
@@ -583,8 +594,8 @@ export class OutlineDossiers {
     words.classList.toggle('retracted-words', Boolean(star.removal));
     link.replaceChildren('★ ', glyph('image', doc, '0.9em'), ' ', words);
     paintRemoval(link, star, doc);
-    if (star.removal) link.removeAttribute('href');
-    else link.href = routeHref(target);
+    if (star.removal) delete link.dataset.href;
+    else railLink(link, routeHref(target), true);
     return link;
   }
 
@@ -647,7 +658,7 @@ export class OutlineDossiers {
       words.classList.toggle('retracted-words', item?.removal?.kind === 'retracted');
       paintRemoval(link, item, doc);
       link.setAttribute('aria-label', (this.pageStars?'Starred page: ':'Starred dossier: ') + title + counted);
-      link.href = routeHref(target);
+      railLink(link, routeHref(target), true);
       alive.add(id); nodes.push(link);
     }
     for (const [id, link] of state.links) if (!alive.has(id)) {
@@ -655,6 +666,14 @@ export class OutlineDossiers {
       state.links.delete(id);
     }
     const noun = this.pictureStars ? 'pictures' : this.pageStars ? 'pages' : 'dossiers';
+    const notices = state.error?.lostContact && this.outline.handles?.api?.readNotices;
+    if (state.notices && (state.notices !== notices || !state.visible)) this.clearNotice(state);
+    if (notices && state.visible && !state.notices) {
+      state.notices = notices;
+      notices.offer(state, 'starred ' + noun, () => this.load(state, false, null, { foreground: true }),
+        () => { state.notices = null; },
+        { message: 'Starred ' + noun + ' could not be read.', label: 'Retry starred ' + noun, immediate: true, quiet: true });
+    }
     if (state.error?.kind === 'retry' && state.error.more) {
       const line = state.box.querySelector('.ol-star-retry') ?? doc.createElement('span');
       if (!line.childElementCount) {

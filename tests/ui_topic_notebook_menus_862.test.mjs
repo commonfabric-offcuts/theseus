@@ -59,7 +59,7 @@ test('862 a Conversation row from the actual topic list opens no empty menu', as
   }, { workspace_id: 'w' });
   const pages = new TopicPages('i', 'w', null);
   assert.equal(pages.accept(answer), true); assert.equal(pages.items.length, 1);
-  const row = TopicRail.prototype.row.call({ links: new Map(), creating: new Map(), rowItems: new Map(), reader: 'reader', pages,
+  const row = TopicRail.prototype.row.call({ outline: true, links: new Map(), creating: new Map(), rowItems: new Map(), reader: 'reader', pages,
     question: () => null, activate() { assert.fail('menu opening navigated'); } }, pages.items[0]);
   f.outline.list.append(row);
   assert.equal(row.dataset.topicId, 't'); assert.equal(f.menus.row(row), row);
@@ -70,7 +70,8 @@ test('862 a Conversation row from the actual topic list opens no empty menu', as
   const tabs = [];
   f.doc.defaultView.open = (...args) => tabs.push(args);
   f.shown[0].items[0].act();
-  assert.deepEqual(tabs, [[row.href, '_blank', 'noopener']]);
+  assert.equal(row.dataset.href, '?topic=t');
+  assert.deepEqual(tabs, [[row.dataset.href, '_blank', 'noopener']]);
   assert.deepEqual(f.sent, []); assert.equal(f.menus.pending, null);
 });
 
@@ -374,7 +375,7 @@ test('862 actual rail wiring provides shared Notebook owners and topic arrivals 
   // Supply the module dependencies explicitly when extracting readyRails.
   const topicClosing={start(){assert.equal(calls.length,1,'rails are ready before recovery starts');closing.push(['start']);},send(...args){closing.push(['send',...args]);return 'kept';}};
   const newPersonMarker = 'theseus-new-person:reader';
-  const env={shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},captureImageStar(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
+  const env={personPage:null,shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},captureImageStar(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
   const pin = { key: 'pin-page', label: 'Pin to top' };
   let inTopic = false;
   env.forYouDismissals = () => new Map();

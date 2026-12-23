@@ -160,15 +160,23 @@ async function scene(width, look) {
       if (!rich) assert.equal(await depth.getAttribute('aria-label'), 'Dive deeper: open the full Wheelhouse here');
       const state = await card.evaluate(el => {
         const rect = selector => el.querySelector(selector)?.getBoundingClientRect().toJSON();
-        const h = el.querySelector('.wh-headline'), title = el.querySelector('.wh-title');
+        const h = el.querySelector('.wh-headline');
         return { width: el.clientWidth, overflow: el.scrollWidth - el.clientWidth, height: rect('.wh-depth').height,
-          title: title && [title.clientWidth, title.scrollWidth], depth: rect('.wh-depth'), schedule: rect('.wh-heartbeat'),
+          header: rect('.wh-top'), depth: rect('.wh-depth'), schedule: rect('.wh-heartbeat'),
           refresh: rect('.wh-update'), heading: h && [h.textContent.length, h.clientHeight, h.scrollHeight,
             parseFloat(getComputedStyle(h).lineHeight), getComputedStyle(h).webkitLineClamp],
           top: el.getBoundingClientRect().top, viewport: innerWidth, text: el.innerText.slice(0, 90) };
       });
       log.states.push({ name, rich, ...state });
       assert.ok(state.overflow <= 1, JSON.stringify(state));
+      if (rich) {
+        assert.equal(await card.locator('.wh-mark, .wh-title').count(), 0);
+        assert.equal(await card.getAttribute('aria-label'), 'Wheelhouse');
+        assert.ok(Math.abs(state.depth.right - state.header.right) <= 1, 'Controls meet the right edge');
+        assert.ok(state.schedule.right <= state.refresh.left && state.refresh.right <= state.depth.left);
+        if (phone) for (const control of [state.schedule, state.refresh, state.depth])
+          assert.ok(control.width >= 44 && control.height >= 44, 'Phone controls keep 44 px targets');
+      }
       assert.ok(state.height >= (phone ? 44 : rich ? 36 : 28));
       for (const button of [state.depth, state.refresh, state.schedule]) assert.ok(button.x >= 0 && button.right <= width);
       if (!empty) {
@@ -182,7 +190,6 @@ async function scene(width, look) {
           assert.ok(Math.abs(state.heading[1] - 2 * state.heading[3]) < 2);
         }
         if (!rich) assert.ok(Math.abs(state.depth.y - state.schedule.y) < 2, JSON.stringify(state));
-        if (rich && phone && name.startsWith('topic')) assert.ok(state.title[0] > 0 && state.title[0] < state.title[1]);
       }
       if (name.endsWith('-default') || name.endsWith('-changed')) log.states.at(-1).contrast = await contrast(page, depth);
       await shot(name);
@@ -347,6 +354,36 @@ async function scene(width, look) {
       await toggle(false);
       assert.deepEqual(log.writes.map(w => w.id), [topicAsk, outcomeAsk]);
       assert.ok(log.writes.every(w => w.status === 'committed' && w.reply));
+
+      await commit({ method: 'targets', kind: 'outcome.kind_set', args: { kind: 'reach' } });
+      await commit({ method: 'targets', kind: 'outcome.reach',
+        args: { words: 'The new trail map is ready.', unmet_confirmed: true } });
+      const light = await api.view('outcome_light', { workspace_id: 'w1' });
+      assert.equal(light.lead.kind, 'reached');
+      await visit(conversation.topic_id);
+      const compact = card.locator('.wh-depth[aria-expanded="false"]');
+      await compact.waitFor();
+      await card.locator('.wh-heartbeat, .wh-update').first().waitFor({ state: 'detached' });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const header = card.locator('.wh-top');
+      for (const attempt of [1, 2]) {
+        await compact.waitFor();
+        await press(depth);
+        const lighter = header.locator('.wh-depth[aria-expanded="true"]');
+        await lighter.waitFor();
+        assert.deepEqual(await header.locator(':scope > *').evaluateAll(nodes => nodes.map(node => node.className)),
+          ['wh-depth']);
+        const controls = await lighter.evaluate(button => {
+          const bounds = button.getBoundingClientRect();
+          return { rightGap: button.parentElement.getBoundingClientRect().right - bounds.right, height: bounds.height };
+        });
+        log.states.push({ name: 'outcome-reached-rich', attempt, ...controls });
+        assert.ok(Math.abs(controls.rightGap) <= 1, 'Reached Conversation Depth must touch the right header edge');
+        if (phone) assert.ok(controls.height >= 44);
+        if (attempt === 1) await shot('outcome-reached-rich');
+        await press(lighter);
+      }
+      await compact.waitFor();
     }
     assert.deepEqual(log.failures, []);
     console.log('PASS', key, before ? 'control' : 'candidate');

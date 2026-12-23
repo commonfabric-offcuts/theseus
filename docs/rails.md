@@ -119,6 +119,13 @@ opens a title line under the row and files the new topic inside that folder.
 In the outcome row menu, New topic and New folder follow Open in new tab.
 The folder menu starts with New topic inside and New folder inside.
 
+Left-rail destinations live in `data-href` so hovering or focusing a row does
+not put a URL preview over the rail. The tree keeps one Tab stop and arrow
+navigation. Standalone rows have the link role and their own Tab stop.
+Enter follows the row’s normal click path. Middle-click opens its current
+address in a new tab, including the private topic once two people have a
+thread. Message text and the cards on the outcome page keep ordinary links.
+
 Choose **Open in new tab** from a topic, outcome, Conversation balloon or
 starred dossier in the left rail, or from the topic header. The new tab
 follows the link and the original tab stays in place. The action is absent
