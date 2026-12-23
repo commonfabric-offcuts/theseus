@@ -243,6 +243,8 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| stages OUTCOME [--set FILE] | add OUTCOME --title T [--size S] [--section S] [--group G] [--from m-…] [--note TEXT] TEXT|- "
          "| add-source OUTCOME N (--from m-… | --page ID | --note TEXT) | move OUTCOME N (--above M | --below M | --to SECTION [--note TEXT] | --undo EVENT) "
          "| freeze PIECE --repo ABSOLUTE_REPO --base FULL_SHA --head FULL_SHA [--check-design] "
+         "| express-set OUTCOME ITEM --expected REV --reason TEXT [--authority MESSAGE] "
+         "| express-clear OUTCOME --expected REV [--authority MESSAGE] "
          "| piece OUTCOME N,M --stage S [--topic TOPIC | --take-next --clock FILE] [--operation ID] | enter-stage PIECE STAGE [--round N] [--left approved|sent-back|passed|held] "
          "| move-piece PIECE --topic TOPIC --expected N | stage-note PIECE TEXT | combine OUTCOME --release N --pieces P,Q --topic TOPIC [--ask MSG] | finish PIECE "
          "| watch-checks OUTCOME RUN --repo OWNER/NAME --head FULL_SHA [--timeout SECONDS] [--check-run] [--attempt N] "

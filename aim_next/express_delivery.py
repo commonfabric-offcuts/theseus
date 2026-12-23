@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .contract import Refusal, _json
 from .delivery import _now_ms
-from .message_edit import words
+from .message_edit import current_words
 from .release_options import read_plan, save_plan
 from .removal import value as removal_value
 
@@ -48,10 +48,11 @@ class ExpressDelivery:
             raise refusal from None
         if message["author_id"] != workspace["owner_id"] or removal_value(db, message_id) is not None:
             raise refusal
-        row = db.execute("SELECT " + words("m", plain=True) + " AS body FROM messages m "
-                         "JOIN topics t ON t.id=m.topic_id WHERE m.id=? AND t.workspace_id=? AND m.sent_ms IS NOT NULL",
-                         (message_id, workspace["id"])).fetchone()
-        if not row or not self._body_names_item(row["body"], item):
+        if not db.execute("SELECT 1 FROM topics WHERE id=? AND workspace_id=?",
+                          (message["topic_id"], workspace["id"])).fetchone():
+            raise refusal
+        body, _, _ = current_words(db, message_id, plain=True)
+        if not body or not self._body_names_item(body, item):
             raise refusal
 
     def _visible_express(self, db, actor, mark):
@@ -61,6 +62,11 @@ class ExpressDelivery:
             except Refusal:
                 return dict(mark, authority_message_id=None)
         return mark
+
+    def _visible_release_plan(self, db, actor, record):
+        if not record.get("express"):
+            return record
+        return dict(record, express=self._visible_express(db, actor, record["express"]))
 
     def _command_pipeline_express_set(self, db, actor, envelope):
         return self._change_express(db, actor, envelope, setting=True)

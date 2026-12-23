@@ -343,7 +343,7 @@ class PipelineVerbs:
                 # As the page draws Now: the release being put together, then each piece in the order the view gives
                 # them (nearest to live first, item 567), then the items not in a piece, in their placed order.
                 head = self.last_page
-                plan = head["facts"].get("release_options") or {}
+                plan = (head.get("facts") or {}).get("release_options") or {}
                 if plan.get("express"):
                     mark = plan["express"]
                     self.out.plain("Express %d · %s · %s · %s" % (mark["item"], mark["status"], mark["by"], mark["reason"]))

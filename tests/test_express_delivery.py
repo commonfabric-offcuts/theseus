@@ -8,6 +8,8 @@ import unittest
 from types import SimpleNamespace
 
 from tools import deploy
+from tools.landing import admission_preflight, decisions, landing_path_reading
+from test_judged_train_1087 import BRANCH, REPOSITORY, Remote
 from test_gauntlet_987 import Freeze987
 from test_gauntlet_source_987 import Binder987
 from test_gauntlet_admission_987 import Admission987
@@ -79,6 +81,27 @@ class CoreExpress(Mark, Freeze987):
         self.assertNotIn("express", self.options())
         self.assertEqual(self.options()["revision"], 2)
         self.assertEqual(self.store.view("owner", "releases", {})["items"][0]["express"], mark)
+
+    def test_current_words_readability_outcome_and_private_evidence(self):
+        self.ready(1)
+        edited = self.post("Express 1", actor="owner")
+        self.committed(self.command("message.edit", {"body": "Only 12"}, {"message_id": edited},
+                                    {"message_revision": 1}))
+        self.rejected(self.mark(actor="agent-a", authority_message_id=edited), "EXPRESS_AUTHORITY")
+        self.committed(self.command("workspace.create", {"id": "w2", "title": "Other", "team": ["agent-a"]}))
+        source = {"kind": "new_topic", "id": "another", "workspace_id": "w2"}
+        self.committed(self.save_draft("draft", source, "t2", "Expedite item 1",
+            opening={"workspace_id": "w2", "title": "Other", "participants": ["agent-a"]}))
+        self.committed(self.prepare("draft", "t2", submission="other", send_op="open-other"))
+        foreign = self.committed(self.command("topic.create_and_send", {"submission_id": "other"},
+                                             {"topic_id": "t2"}, op="open-other"))["message_id"]
+        self.rejected(self.mark(actor="agent-a", authority_message_id=foreign), "EXPRESS_AUTHORITY")
+        private = self.post("Express 1", actor="owner", whisper=True, addressees=["agent-a"])
+        self.rejected(self.mark(actor="agent-b", authority_message_id=private), "EXPRESS_AUTHORITY")
+        self.committed(self.mark(actor="agent-a", authority_message_id=private))
+        self.assertEqual(self.options()["express"]["authority_message_id"], private)
+        self.assertNotIn(private, str(self.store.view("agent-b", "pipeline", TARGET)))
+        self.assertNotIn(private, str(self.item(1, actor="agent-b")))
 
     def test_requires_single_frozen_approval_and_reason(self):
         piece = self.piece([1])
@@ -159,6 +182,32 @@ class GuardExpress(Admission987):
         self.publish()
         with self.assertRaisesRegex(deploy.Refused, "classification missing"):
             deploy.admit(self.config, self.head)
+
+    def test_early_read_distinguishes_deferred_waiters_and_keeps_producer_checks(self):
+        self.publish()
+        self.config.repository, self.config.release_branch = REPOSITORY, BRANCH
+        merge = self.proposed_merge(self.base, self.head, 987)
+        report = admission_preflight.preflight(deploy, self.config, self.repo, merge, [987])
+        self.assertEqual(report["status"], "ready for early checks", report)
+        self.assertEqual(report["deferred_by_express"][0]["items"], [42])
+        self.assertEqual(landing_path_reading.reading(report, self.base, merge, {})["blocking_waiters"], [])
+        selectors = {"pr": 7, "run": 101, "check": 201}
+        remote = Remote(self.head, self.base)
+        self.assertEqual(deploy.admit(self.config, merge, producer=selectors, github=remote)["express"], self.mark)
+        remote.row("/check-runs/201")["conclusion"] = "failure"
+        with self.assertRaisesRegex(deploy.Refused, "Verdict"):
+            deploy.admit(self.config, merge, producer=selectors, github=remote)
+
+    def test_merge_rechecks_ordinary_and_judged_source_before_github(self):
+        spec = {"items": [987], "piece": "p-987", "approved_head": self.head}
+        current = {"express_required": self.mark, "piece": self.source}
+        decisions.require_express_source(spec, current)
+        for changed in (dict(spec, items=[987, 42]), dict(spec, piece="p-42"), dict(spec, approved_head=self.base)):
+            with self.assertRaisesRegex(RuntimeError, "Express"):
+                decisions.require_express_source(changed, current)
+        self.source["approval"]["at_ms"] += 1
+        with self.assertRaisesRegex(RuntimeError, "Express"):
+            decisions.require_express_source(spec, current)
 
     def test_other_guarded_commit_with_matching_trailer_is_insufficient(self):
         self.publish()

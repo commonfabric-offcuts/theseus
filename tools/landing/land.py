@@ -72,10 +72,7 @@ def read_group_offer():
 def require_free_group_gate(observed):
     if observed.get('release_merge_pending'):
         raise RuntimeError('Confirm the admitted group merge before another landing can merge')
-    mark = observed.get('express_required')
-    if mark and (ITEMS != [mark['item']] or PIECE != mark['piece_id']
-                 or (observed['piece'].get('freeze') or {}).get('head_commit') != mark['head_commit']):
-        raise RuntimeError(f"Express item {mark['item']} must land alone first")
+    decisions.require_express_source(SPEC, observed)
 
 def clear_failed_group_merge():
     clear_unmerged_gate(OUT, SPEC, Recorder(SETTINGS), read_pr(), BRANCH, remote_base,

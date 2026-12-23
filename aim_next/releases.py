@@ -309,11 +309,17 @@ class Releases:
         rows = db.execute(RECORDS + where + sort + " LIMIT ?", params + [limit + 1]).fetchall()
         from .express_delivery import RELEASE_KEY
 
+        # Read the page's optional decisions together. Ordinary releases
+        # retain the original result shape and need no per-row lookups.
+        keys = [RELEASE_KEY + str(row["number"]) for row in rows]
+        marks = dict(db.execute("SELECT key,value FROM metadata WHERE key IN (SELECT value FROM json_each(?))",
+                                (_json(keys),)))
+
         def visible_record(row):
             item = release_item(row)
-            stored = db.execute("SELECT value FROM metadata WHERE key=?", (RELEASE_KEY + str(row["number"]),)).fetchone()
+            stored = marks.get(RELEASE_KEY + str(row["number"]))
             if stored:
-                item["express"] = self._visible_express(db, actor, json.loads(stored[0]))
+                item["express"] = self._visible_express(db, actor, json.loads(stored))
             return item
 
         return _bounded_page({"instance_id": self.instance_id}, rows, limit, visible_record, "release")

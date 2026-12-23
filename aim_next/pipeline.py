@@ -1568,8 +1568,7 @@ class Pipeline(ExpressDelivery, DayCover, PieceFreezes, PieceLandingPaths, Audit
                    if transfer and (not release_piece or release_piece["id"] != transfer["piece_id"]) else None)
         shipped = bool(release and release["commit_sha"] == transfer["merge_commit"]
                        and _loads(release["items"], []) == record["selected"]["items"])
-        if record.get("express"):
-            record = dict(record, express=self._visible_express(db, actor, record["express"]))
+        record = self._visible_release_plan(db, actor, record)
         options = release_options(work_pieces, release_piece, stage_rows, _now_ms(), record=record,
                                   sources=sources, group_sources=group_sources, live_base=live_base, shipped=shipped,
                                   express_current=bool(self._current_express(db, workspace["id"], record)))
@@ -1601,12 +1600,12 @@ class Pipeline(ExpressDelivery, DayCover, PieceFreezes, PieceLandingPaths, Audit
             raise Refusal("EXPRESS_REQUIRED", "The marked Express item takes the next release alone")
         return workspace, stages, pieces, cache, record
 
-    def _save_release_plan(self, db, workspace, record):
+    def _save_release_plan(self, db, actor, workspace, record):
         record.pop("merge_gate", None)
         record["revision"] += 1
         save_plan(db, workspace["id"], record)
         revision = self._bump(db, workspace["id"], "release_plan")
-        return {"release_plan": record, "pipeline_revision": revision}, []
+        return {"release_plan": self._visible_release_plan(db, actor, record), "pipeline_revision": revision}, []
 
     def _command_pipeline_release_group_record(self, db, actor, envelope):
         args = envelope["args"]
@@ -1639,10 +1638,10 @@ class Pipeline(ExpressDelivery, DayCover, PieceFreezes, PieceLandingPaths, Audit
             raise Refusal("INVALID_ARGUMENT", "The fallback must be in the future and within the group comparison window")
         previous = record["group"]
         if previous and all(previous.get(key) == value for key, value in args.items()):
-            return {"release_plan": record, "changed": False}, []
+            return {"release_plan": self._visible_release_plan(db, actor, record), "changed": False}, []
         record["group"] = dict(args, sources=selected, by=actor, at_ms=now_ms,
                                operation_id=envelope["operation_id"])
-        return self._save_release_plan(db, workspace, record)
+        return self._save_release_plan(db, actor, workspace, record)
 
     def _command_pipeline_release_plan_choose(self, db, actor, envelope):
         args = envelope["args"]
@@ -1661,7 +1660,7 @@ class Pipeline(ExpressDelivery, DayCover, PieceFreezes, PieceLandingPaths, Audit
                               "items": [item["number"] for item in option["items"]], "sources": option["sources"],
                               "estimated_live_ms": option["estimated_live_ms"],
                               "group": option.get("evidence")}
-        return self._save_release_plan(db, workspace, record)
+        return self._save_release_plan(db, actor, workspace, record)
 
     def _command_pipeline_release_group_offer(self, db, actor, envelope):
         args = envelope["args"]
