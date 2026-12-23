@@ -5,7 +5,7 @@ import { NotebookPage } from '../web/notebook-page.mjs';
 
 // Use the real page controls and reconciliation. The detached DOM never
 // requests media. The native case covers decoding, sizing and activation.
-function fixture(item, files = [], { actor = 'reader', body = '' } = {}) {
+function fixture(item, files = [], { actor = 'reader', body = '', attachFiles = false } = {}) {
   const doc = miniDocument(), create = doc.createElement;
   doc.createElement = tag => Object.defineProperties(create(tag), {
     ownerDocument: { value: doc },
@@ -13,7 +13,7 @@ function fixture(item, files = [], { actor = 'reader', body = '' } = {}) {
     lastElementChild: { get() { return this.children.at(-1); } },
   });
   const page = Object.assign(Object.create(NotebookPage.prototype), {
-    doc, item, bootstrap: { instance_id: 'island', actor }, readOnly: false,
+    doc, item, attachFiles, bootstrap: { instance_id: 'island', actor }, readOnly: false,
     writing: { images: [], value: { body, attachments: files.map(({id}) => ({id})) },
       base: { source: { source_ref: { kind: 'memory', id: item, revision: 1 }, attachments: files } },
       reading: false, readOnly: false },
@@ -126,11 +126,27 @@ test('a fresh upload or failure reveals its controls once, retry keeps its entry
 
 test('published files keep their own file tile and do not consume an image preview', () => {
   const p = fixture('mixed', [{ id: 'file', name: 'notes.txt', content_type: 'text/plain', inline: false }, picture('sun')]);
+  assert.equal(p.imageFold.text, '▶ FILES · 2');
   assert.equal(p.imageFold.querySelectorAll('img').length, 1);
   p.imageFold.onclick();
+  assert.equal(p.imageFold.text, '▼ FILES · 2');
   const file = p.imageRows.children[0];
   assert.equal(file.picture.hidden, true);
   assert.equal(file.openButton.hidden, false);
   assert.equal(file.openButton.getAttribute('aria-label'), 'Open notes.txt in a new tab');
   assert.equal(file.openButton.classList.contains('sent-file-tile'), true);
+});
+
+test('Wiki Notes uses FILES even with only an image, and the heading follows the tiles on regular pages', () => {
+  const wiki = fixture('wiki', [picture('sky')], { attachFiles: true });
+  assert.equal(wiki.imageFold.text, '▶ FILES · 1');
+  wiki.imageFold.onclick();
+  assert.equal(wiki.stripAdd.textContent, 'Attach file');
+  const page = fixture('transition', [picture('rose')]);
+  page.writing.images.push({ id: 'pending-file', type: 'application/pdf', name: 'Map.pdf' });
+  page.paintImages();
+  assert.equal(page.imageFold.text, '▼ FILES · 2');
+  page.writing.images[0].removed = true;
+  page.paintImages();
+  assert.equal(page.imageFold.text, '▼ IMAGES · 1');
 });

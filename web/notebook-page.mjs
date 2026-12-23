@@ -1522,7 +1522,9 @@ export class NotebookPage extends DeckPage {
     const folded=tiles.length>0&&!expandedImages.has(this.imageKey);
     if(tiles.length){
       if(!this.imageFold.parentNode)this.imagePanel.prepend(this.imageFold);
-      this.imageLabel.textContent=(folded?'▶':'▼')+' IMAGES · '+tiles.length;
+      const files=this.attachFiles||tiles.some(({descriptor,own})=>
+        descriptor ? !descriptor.inline : !own?.type?.startsWith('image/'));
+      this.imageLabel.textContent=(folded?'▶ ':'▼ ')+(files?'FILES':'IMAGES')+' · '+tiles.length;
       this.imageFold.setAttribute('aria-expanded',String(!folded));
     } else this.imageFold.remove();
     this.imageRows.hidden=folded;

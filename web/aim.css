@@ -1792,7 +1792,7 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .notebook-image{position:relative;flex:0 0 7.5rem;min-width:0;display:flex;flex-direction:column;gap:.25rem}
 .notebook-image-picture{display:block;width:100%;padding:0;border:none;background:transparent;min-height:5rem;text-align:left}
 .notebook-image-picture:hover{background:transparent}
-.notebook-image-picture:focus-visible,.notebook-image>.sent-file-tile:focus-visible,.notebook-image-retry:focus-visible{outline-offset:-2px}
+.notebook-image-fold:focus-visible,.notebook-image-picture:focus-visible,.notebook-image>.sent-file-tile:focus-visible,.notebook-image-retry:focus-visible{outline-offset:-2px}
 .notebook-image .notebook-image-thumb{height:5rem;border-radius:.45rem;background:var(--soft)}
 .notebook-image .image-thumb{display:block;width:100%;height:5rem;object-fit:cover;border-radius:.45rem;border:1px solid var(--line)}
 .notebook-image-name{display:block;margin-top:.25rem;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:.74rem;color:var(--muted)}

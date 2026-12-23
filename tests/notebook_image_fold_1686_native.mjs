@@ -46,9 +46,9 @@ try {
         record.cancelledOnExit.push(line);
       } else report.errors.push(line);
     });
-    const replacePage = async key => {
+    const replacePage = async (key, topic = 't1') => {
       leaving = true;
-      try { await page.goto(origin + '/?topic=t1&page=' + key, { waitUntil: 'commit' }); }
+      try { await page.goto(origin + '/?topic=' + topic + '&page=' + key, { waitUntil: 'commit' }); }
       finally { leaving = false; }
     };
     const press = locator => phone ? locator.tap() : locator.click();
@@ -94,7 +94,11 @@ try {
     record[phone ? 'sheet' : 'docked'] = await folded();
     await shot('folded');
     for (let i = 0; i < 2; ++i) {
-      await press(head);
+      if (i === 1 && !phone) {
+        await head.press('Space');
+        assert.equal(await head.evaluate(el => getComputedStyle(el).outlineOffset), '-2px');
+        await shot('focus');
+      } else await press(head);
       assert.equal(await head.getAttribute('aria-expanded'), 'true');
       await tiles.nth(7).locator('img').waitFor();
       await sheet.getByRole('button', { name: 'Add image', exact: true }).waitFor();
@@ -189,6 +193,30 @@ try {
       assert.equal(await tiles.nth(i).getAttribute('title'), 'Paste-' + i + '.png');
       await press(head);
     }
+    await page.waitForLoadState('networkidle');
+    // A read-only page can contain both a file and an image. Only the
+    // picture contributes a thumbnail and neither tile may be removed.
+    const reader = await control({ method: 'agent_topic', operation_id: id + '-reader', title: 'Visitor log',
+      body: 'Reading the field notes.', team: true, watching: true });
+    const mixed = id + '-mixed';
+    const saved = await control({ method: 'agent_page', item_id: mixed, operation_id: mixed, topic_id: reader.topic_id,
+      title: 'Visitor log', body: 'A walk along the coast.',
+      attachments: [{ name: 'Tides.txt', text: 'Tide log.' }, { name: 'Coast.png', png: [120, 80] }] });
+    assert.equal(saved.status, 'committed');
+    await replacePage(mixed, reader.topic_id);
+    await head.waitFor();
+    await page.waitForLoadState('networkidle');
+    assert.equal((await head.textContent()).trim(), '▶ FILES · 2');
+    assert.equal(await head.locator('img:visible').count(), phone ? 0 : 1);
+    await shot('files-folded');
+    await press(head);
+    assert.equal((await head.textContent()).trim(), '▼ FILES · 2');
+    await sheet.getByRole('button', { name: 'Open Tides.txt in a new tab' }).waitFor();
+    await tiles.nth(1).locator('img').waitFor();
+    assert.equal(await sheet.locator('.notebook-text').evaluate(el => el.readOnly), true);
+    assert.equal(await sheet.locator('.notebook-image-remove:visible,.notebook-image-retry:visible').count(), 0);
+    assert.equal(await sheet.getByRole('button', { name: 'Add image', exact: true }).count(), 0);
+    await shot('files-open');
     await page.waitForLoadState('networkidle');
     leaving = true;
     await page.close();
