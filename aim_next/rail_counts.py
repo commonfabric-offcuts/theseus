@@ -30,7 +30,8 @@ class RailCounts:
         # A paged Build list needs unread mentions beyond the visible page,
         # as well as counts for any displayed rows outside the open list.
         if displayed is not None:
-            topics = sorted(displayed.union(topics))
+            counted_topics = topics if self.timers.human else self.waits.keys()
+            topics = sorted(displayed.union(counted_topics))
         self.overlap = {}
         self.mentioned = {} if self.timers.human else None
         self.unread = store._unread(db, actor, topics=topics, workspaces=workspaces,
@@ -55,6 +56,11 @@ class RailCounts:
             for field in result:
                 result[field] += row[field]
         return result
+
+    def needs_for_batch(self, addressed):
+        """Include agent waits beyond the visible page in the whole Build total."""
+        waits = sum(sum(row.values()) for row in self.waits.values())
+        return addressed + waits - sum(self.overlap.values())
 
     def outcome(self, workspace, build):
         topics = self.by_workspace[workspace]

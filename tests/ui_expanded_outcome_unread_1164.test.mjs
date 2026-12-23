@@ -234,7 +234,7 @@ test('1568 the outline repaints the same row for a needs-only change and preserv
   assert.equal(landsOnUnread(link, { detail: 0 }), true, 'Return recognizes the painted unread pip');
   assert.equal(landsOnUnread(link, { detail: 1 }), false, 'a pointer must hit the mark');
   assert.equal(rail.row({ ...row, needs_you: 2 }) === link, true);
-  assert.equal(link.querySelector('.rail-need').textContent, '2', 'a read Ask and a new Tell both count');
+  assert.equal(link.querySelector('.rail-need').textContent, '2', 'a read Ask and an unread mention both count');
   const moves = [];
   rail.open = (...args) => moves.push(args[3]);
   rail.activateTopic = null;
@@ -251,11 +251,15 @@ test('1568 the outline repaints the same row for a needs-only change and preserv
   assert.equal(link.querySelector('.rail-need'), null);
   rail.row(read);
   assert.equal(link.querySelector('.rail-need').textContent, '1', 'an older snapshot falls back to waits');
-  rail.row({ ...row, state: 'active', waiting_on: [], wait_counts: { questions: 0, to_accept: 0 }, needs_you: 1 });
+  const direct = { ...row, state: 'active', waiting_on: [], wait_counts: { questions: 0, to_accept: 0 }, needs_you: 0 };
+  rail.row(direct);
+  assert.equal(link.querySelector('.rail-pip').dataset.lands, 'unread');
+  assert.equal(link.querySelector('.rail-need'), null, 'an addressed Tell alone keeps only the unread pip');
+  rail.row({ ...direct, needs_you: 1 });
   const named = link.querySelector('.rail-need');
   assert.equal(named.dataset.lands, undefined);
   link.onclick({ button: 0, target: named, preventDefault() {} });
-  assert.equal(moves.at(-1), 'unread', 'a Tell alone has no question destination');
+  assert.equal(moves.at(-1), 'unread', 'a mention alone has no question destination');
 });
 
 test('1568 double-clicking the unread pip navigates twice while the title can still rename', t => {
