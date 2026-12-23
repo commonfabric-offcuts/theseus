@@ -68,6 +68,19 @@ def _bare_ends(line, start, escaped):
     return trimmed, end
 
 
+def bare_address_spans(line):
+    """Bare HTTP(S) spans in a preview line after written links become labels."""
+    escaped = {match.start(1) for match in _ESCAPE.finditer(line)}
+    end = 0
+    for scheme in _SCHEME.finditer(line):
+        start = scheme.start()
+        if start < end or _word_before(line, start):
+            continue
+        stop, end = _bare_ends(line, start, escaped)
+        if _usable_web_target(line[start:stop]):
+            yield start, stop
+
+
 def _usable_web_target(target):
     # The reader leaves malformed web links literal. Reuse the browser host
     # rules without imposing a saved workspace link's path or length limits.
