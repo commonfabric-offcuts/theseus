@@ -57,7 +57,7 @@ async function exercise(facts, width, theme, surface, api) {
     const cardChoices = card.locator('.message-ask-choices');
     const reader = page.locator('#reader-ask-choices');
     if (surface === 'reader') {
-      await press(cover.getByRole('link', { name: 'Waits on you' }));
+      await press(cover.locator('.cover-wait-source'));
       await page.locator('#reader[open]').waitFor();
     }
     if (surface === 'card' && !await cardChoices.getByRole('button', { name: 'Close as stale' }).isVisible()) {
@@ -82,8 +82,10 @@ async function exercise(facts, width, theme, surface, api) {
     await press(close);
     const reopen = group.getByRole('button', { name: 'Reopen' });
     if (surface === 'card') {
-      await group.locator('.ask-choice-reopen').waitFor({ state: 'attached' });
-      if (!await reopen.isVisible()) await press(page.locator('#messages .stack-earlier').filter({ hasText: '1 earlier message' }));
+      // Wait for the response to fold the original ask before reopening its card.
+      const stack = page.locator(`#messages .reply-stack[data-stack="${id}"]`);
+      await press(stack.locator(':scope > .stack-record-toggle[aria-expanded="false"]'));
+      await press(card.locator('.stack-record-row'));
     }
     await reopen.waitFor();
     assert.equal(await group.locator('.ask-choice-chip[aria-disabled=true]').count(), formal ? 0 : 2);
