@@ -54,22 +54,18 @@ try {
         for (let parent = card; parent; parent = parent.parentElement) scroll.push(parent.scrollTop);
         return { url: location.href, x, y, width, height, scroll };
       });
-      const receipt = button => button.locator('.notebook-card-copy-receipt.said');
+      const receipt = page.locator('.toast-tray > .copy-toast').last();
       const notice = deck.locator('.notebook-page-notice');
       const feedback = async (button, words, before) => {
-        await deck.locator('.deck-copy-status, .notebook-page-notice').filter({ hasText: words }).first().waitFor();
+        await receipt.filter({ hasText: words }).waitFor();
         const noticeSize = (await notice.textContent()).length;
         const after = await layoutAt(button);
         assert.equal(noticeSize, 0, `${name} page notice inserted ${noticeSize} characters and moved the card ${after.y - before.y}px`);
-        const label = receipt(button);
-        await label.waitFor();
-        assert.equal(await label.textContent(), words);
         assert.deepEqual(after, before);
-        const bounds = await label.boundingBox(), anchor = await button.boundingBox();
-        assert.ok(bounds && anchor && bounds.x < anchor.x + anchor.width &&
-          bounds.x + bounds.width > anchor.x && (Math.abs(bounds.y + bounds.height - anchor.y) < 12 ||
-          Math.abs(bounds.y - anchor.y - anchor.height) < 12));
-        assert.equal(await deck.locator('.deck-copy-status[role=status]').textContent(), words + '.');
+        assert.equal(await receipt.textContent(), words);
+        assert.equal(await receipt.getAttribute('data-tone'), words === 'Text copied' ? 'done' : 'trouble');
+        assert.equal(await receipt.locator('[role=status]').textContent(), words);
+        assert.equal(await button.locator('.notebook-card-copy-receipt').count(), 0);
       };
       const refuse = async (button, before, take = () => press(button)) => {
         const previous = await readClipboard();
@@ -116,7 +112,7 @@ try {
       assert.equal(await readSelection(), selectedWords);
       await page.screenshot({ path: join(output, name + '-copy-confirmed.png') });
       await page.keyboard.press('Shift');
-      await receipt(displayedCopy).waitFor({ state: 'hidden' });
+      await receipt.waitFor({ state: 'hidden' });
       assert.equal(await displayedCopy.getAttribute('aria-label'), 'Copy card text');
       if (phone && colorScheme === 'light') {
         const originalScroll = await displayedCopy.evaluate(button => {
@@ -130,9 +126,8 @@ try {
         // Tap the exposed button at this position to exercise the clipped edge.
         await refuse(displayedCopy, await layoutAt(displayedCopy),
           () => page.touchscreen.tap(anchor.x + anchor.width / 2, anchor.y + anchor.height / 2));
-        const label = await receipt(displayedCopy).boundingBox();
-        assert.ok(label.y >= anchor.y + anchor.height);
-        assert.ok(label.y + label.height <= pane.y + pane.height);
+        const label = await receipt.boundingBox();
+        assert.ok(label.y >= 0 && label.y + label.height <= viewport.height);
         await deck.evaluate((sheet, scroll) => { sheet.scrollTop = scroll; }, originalScroll);
       }
 

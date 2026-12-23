@@ -110,7 +110,7 @@ test('copy selected Notebook cards keeps source headings in page order', () => {
 });
 
 test('copy writes both types once, falls back to plain, and says when both fail', async () => {
-  const writes = [], notices = [];
+  const writes = [];
   let richRefused = false, plainRefused = false;
   class ClipboardItem { constructor(blobs) { this.blobs = blobs; } }
   const clipboard = {
@@ -125,9 +125,10 @@ test('copy writes both types once, falls back to plain, and says when both fail'
       writes.push(plain);
     },
   };
-  const doc = { defaultView: { ClipboardItem, navigator: { platform: 'MacIntel', clipboard } } };
+  const doc = documentPort();
+  doc.defaultView = { ClipboardItem, navigator: { platform: 'MacIntel', clipboard } };
   const contents = () => ({ plain: 'words', html: '<b>words</b>' });
-  const choose = copyWordsChoice({ doc, contents, status: words => notices.push(words) });
+  const choose = copyWordsChoice({ doc, contents });
   assert.equal(choose.label, 'Copy text');
   await choose.act();
   richRefused = true;
@@ -135,11 +136,12 @@ test('copy writes both types once, falls back to plain, and says when both fail'
   plainRefused = true;
   await choose.act();
   assert.deepEqual(writes, [[['text/plain', 'words'], ['text/html', '<b>words</b>']], 'words']);
-  assert.deepEqual(notices, ['Text copied.', 'Text copied.', 'Could not copy. Select the text and use Copy.']);
+  assert.deepEqual(doc.body.querySelectorAll('.copy-toast').map(row => [row.children[0].textContent, row.dataset.tone]),
+    [['Text copied', 'done'], ['Text copied', 'done'], ['Could not copy', 'trouble']]);
 });
 
 test('copy selected text writes both flavors and keeps exact plain text on fallback', async () => {
-  const writes = [], notices = [];
+  const writes = [];
   let refused = false;
   class ClipboardItem { constructor(blobs) { this.blobs = blobs; } }
   const clipboard = {
@@ -150,32 +152,35 @@ test('copy selected text writes both flavors and keeps exact plain text on fallb
     },
     writeText(text) { writes.push(text); },
   };
-  const doc = { defaultView: { ClipboardItem, navigator: { platform: 'MacIntel', clipboard } } };
+  const doc = documentPort();
+  doc.defaultView = { ClipboardItem, navigator: { platform: 'MacIntel', clipboard } };
   const selection = { plain: 'exact\n  selected words', html: '<pre><code>exact\n  selected words</code></pre>' };
-  const choice = copyWordsChoice({ doc, selection, status: text => notices.push(text) });
+  const choice = copyWordsChoice({ doc, selection });
   assert.equal(choice.label, 'Copy selected text');
   assert.equal(choice.keys, '⌘C');
   await choice.act();
   refused = true;
   await choice.act();
-  const whitespace = copyWordsChoice({ doc, selection: { plain: '  ', html: '  ' }, status: text => notices.push(text) });
+  const whitespace = copyWordsChoice({ doc, selection: { plain: '  ', html: '  ' } });
   await whitespace.act();
   assert.deepEqual(writes, [[selection.plain, selection.html], selection.plain, '  ']);
-  assert.deepEqual(notices, ['Selection copied.', 'Selection copied.', 'Selection copied.']);
+  assert.deepEqual(doc.body.querySelectorAll('.copy-toast').map(row => row.children[0].textContent),
+    ['Selection copied', 'Selection copied', 'Selection copied']);
 });
 
 test('copy cannot write a whole source that arrives after its opening changes', async () => {
   let advance, current = true;
   const body = new Promise(resolve => { advance = resolve; });
-  let written = false, said = false;
-  const doc = { defaultView: { navigator: { platform: '', clipboard: { writeText() { written = true; } } } } };
-  const choice = copyWordsChoice({ doc, contents: () => body, current: () => current, status: () => { said = true; } });
+  let written = false;
+  const doc = documentPort();
+  doc.defaultView = { navigator: { platform: '', clipboard: { writeText() { written = true; } } } };
+  const choice = copyWordsChoice({ doc, contents: () => body, current: () => current });
   const attempt = choice.act();
   current = false;
   advance({ plain: 'stale words', html: '<p>stale words</p>' });
   await attempt;
   assert.equal(written, false);
-  assert.equal(said, false);
+  assert.equal(doc.body.querySelector('.copy-toast'), null);
 });
 
 test('retaining a repainted cover takes the newest copy words', () => {

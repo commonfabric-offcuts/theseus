@@ -9,6 +9,7 @@ function positionTray(tray, doc, host) {
   const windows = local ? null : doc.getElementById('message-windows');
   const phone = win.matchMedia('(max-width:760px)');
   const sendButton = local ? host.querySelector('.compose-send') : doc.getElementById('inline-send');
+  const readerComposer = host.id === 'reader' ? host.querySelector('#reader-composer') : null;
   const sheet = doc.getElementById('new-message-sheet');
   const feed = sheet?.parentElement;
   const positionProperties = ['--toast-right', '--toast-bottom', '--toast-width'];
@@ -22,6 +23,10 @@ function positionTray(tray, doc, host) {
   children.observe(tray, { childList: true });
   if (local) sizes.observe(host);
   if (sendButton) sizes.observe(sendButton);
+  if (readerComposer) {
+    sizes.observe(readerComposer);
+    children.observe(host, { attributes: true, attributeFilter: ['data-layout'] });
+  }
   win.addEventListener('scroll', schedule, true);
   win.addEventListener('resize', schedule);
   win.visualViewport?.addEventListener('resize', schedule);
@@ -121,6 +126,12 @@ function positionTray(tray, doc, host) {
       const edge = fitRight(Math.max(inset, win.innerWidth - right + inset));
       const base = Math.max(inset, win.innerHeight - bottom + inset);
       set('--toast-width', Math.max(0, width - inset * 2));
+      // In stacked Reader the whole reply bar needs clearance, even when
+      // Send is hidden. A tall tray can scroll within the space above it.
+      if (readerComposer && host.dataset.layout === 'stacked') {
+        const composer = readerComposer.getBoundingClientRect();
+        if (composer.height) return placeAt(edge, Math.max(base, win.innerHeight - composer.top + gap));
+      }
       if (reload || tray.querySelector('.draft-move-notice')) {
         // Keep the writing and actions visible during the Undo window.
         // A full-height Wiki may only have space above its sticky footer.

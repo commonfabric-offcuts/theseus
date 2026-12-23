@@ -1,4 +1,4 @@
-import { dismissMenuUndos } from './toast-tray.mjs';
+import { dismissMenuUndos, mountToast } from './toast-tray.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { menuColorSwatches } from './color-picker.mjs';
 import { keepWindowOverlayScroll } from './window-scroll.mjs';
@@ -453,8 +453,7 @@ export class MessageMenu {
     }, true);
     // Content above the lit card can grow or shrink without a scroll (the
     // side rail filling in above the topic on a phone, a card arriving): the
-    // page's size changes, and the bar follows its card. Its ⋯ changes width
-    // too ("Link copied"), and the bar keeps to its corner.
+    // page's size changes, and the bar follows its card.
     this.sizes = new doc.defaultView.ResizeObserver(() => this.place());
     // A reply stack's head that comes to show only its row loses its bar, and
     // gets it back once its full message shows again, as a message a dossier
@@ -527,7 +526,7 @@ export class MessageMenu {
   menuOpen() {
     return open?.anchor === this.buttons.pin || this.moreFor(this.lit)?.getAttribute('aria-expanded') === 'true';
   }
-  // The lit entry's menu and "Link copied" anchor live on its byline or bar.
+  // The lit entry's menu anchor lives on its byline or bar.
   moreFor(entry) {
     if (!entry || entry !== this.lit) return null;
     const byline = this.bylineTools(entry)?.querySelector('[data-tool=menu]');
@@ -608,8 +607,6 @@ export class MessageMenu {
     } else if (!entry && this.lit) this.sizes.disconnect();
     if (this.lit && this.lit !== entry) {
       this.lit.classList.remove('lit'); cardIn(this.lit).classList.remove('lit');
-      // "Link copied" was said of the message the light leaves.
-      unsay(this.buttons.more);
       this.pinDrop?.cancel();
       if (open?.anchor === this.buttons.pin) open.close(false);
     }
@@ -1534,30 +1531,17 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   return menu;
 }
 
-// Says on the ⋯ button what was just done ("Link copied") until the next press
-// or key anywhere, when it shows ⋯ again. A press changes it back once it has
-// landed (its click), not as it starts: the words are wider than ⋯, so a
-// press on the button itself would otherwise end beside it and open nothing.
-export function sayOn(button, words, doc = globalThis.document, { dismissOnResize = false } = {}) {
-  const before = button.dataset.said ?? button.textContent;
-  button.dataset.said = before; button.textContent = words; button.classList.add('said');
-  const win = dismissOnResize ? doc.defaultView : null;
-  const back = () => {
-    doc.removeEventListener('click', back, true); doc.removeEventListener('keydown', back, true);
-    win?.removeEventListener('resize', back);
-    if (button.textContent === words) { button.textContent = before; button.classList.remove('said'); }
-    delete button.dataset.said;
-  };
-  doc.addEventListener('click', back, true); doc.addEventListener('keydown', back, true);
-  win?.addEventListener('resize', back);
-}
-
-// Takes back what sayOn said, at once: the ⋯ it was said on now stands for
-// another message.
-export function unsay(button) {
-  if (button.dataset.said === undefined) return;
-  button.textContent = button.dataset.said; button.classList.remove('said');
-  delete button.dataset.said;
+// Use the active modal at the time the clipboard answers. The tray owns
+// dismissal, including the full display time for a failed copy.
+export function copyToast(doc, copied, success = 'Link copied', failure = 'Could not copy') {
+  if (!doc?.body) return;
+  const notice = doc.createElement('div');
+  notice.className = 'release-toast copy-toast';
+  const status = doc.createElement('span');
+  status.setAttribute('role', 'status');
+  status.textContent = copied ? success : failure;
+  notice.append(status);
+  return mountToast(doc, notice, { duration: 2000, tone: copied ? 'done' : 'trouble' });
 }
 
 // What a copy the clipboard refused says, wherever a message's words are copied.
@@ -1581,7 +1565,7 @@ export async function copyText(text, nav = globalThis.navigator) {
 
 const linkCopies = new WeakMap();
 
-export async function copyLinkWithNotice(link, { copy = copyText, line, notice, current = () => true, selectionHint = true }) {
+export async function copyLinkWithNotice(link, { copy = copyText, line, doc = line?.ownerDocument, notice, current = () => true, selectionHint = true }) {
   const refusal = 'The link could not be copied here' +
     (selectionHint ? '. Select it to copy it: ' : ': ') + link;
   const previous = line?.firstChild;
@@ -1589,6 +1573,8 @@ export async function copyLinkWithNotice(link, { copy = copyText, line, notice, 
   if (line) linkCopies.set(line, attempt);
   const copied = await copy(link);
   if (!current() || line && linkCopies.get(line) !== attempt) return false;
+  copyToast(doc, copied);
+  // Keep the selectable URL as a recovery path when clipboard access is denied.
   if (!copied) notice(refusal);
   // The same text node must still belong to the line after the clipboard answers.
   else if (previous?.nodeType === 3 && previous.textContent === refusal && line.firstChild === previous) notice('');

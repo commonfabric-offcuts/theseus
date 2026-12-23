@@ -1,12 +1,12 @@
 // A message's menu (docs/links.md, "A message's menu"), below the browser: what
-// it lists, where it sits, how keys and presses move and close it, the words
-// the ⋯ says after Copy Link, and the clipboard's answer. The native checks in
+// it lists, where it sits, how keys and presses move and close it, the shared
+// copy confirmation, and the clipboard's answer. The native checks in
 // tests/links_native.mjs press it in a real browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mountToast } from '../web/toast-tray.mjs';
 import { showDossierUndo } from '../web/dossier-undo-notice.mjs';
-import { openMessageMenu, sayOn, copyText, copyLinkWithNotice } from '../web/message-menu.mjs';
+import { openMessageMenu, copyToast, copyText, copyLinkWithNotice } from '../web/message-menu.mjs';
 import { copyKey, selectAllKey } from '../web/writing-input.mjs';
 import { Element, miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -211,19 +211,34 @@ test('inside the Reader a menu belongs to the Reader\'s dialog, so it shows abov
   assert.equal(root.parent, dialog);
 });
 
-test('the ⋯ says what was just done until the next press has landed or a key is pressed anywhere, then shows ⋯ again', () => {
+test('1462 copy reports in the active dialog, leaves ⋯ alone and protects a refusal under pressure', async () => {
   const { doc, anchor } = page();
+  const dialog = doc.createElement('dialog');
+  doc.body.append(dialog);
+  dialog.append(anchor);
   anchor.textContent = '⋯';
-  sayOn(anchor, 'Link copied', doc);
-  assert.deepEqual([anchor.textContent, anchor.classList.contains('said')], ['Link copied', true]);
-  sayOn(anchor, 'Link copied', doc);
-  doc.fire('keydown', {});
-  assert.deepEqual([anchor.textContent, anchor.classList.contains('said'), doc.listening()], ['⋯', false, 0], 'said twice, still ⋯ after one key');
-  sayOn(anchor, 'Link copied', doc);
-  doc.fire('pointerdown', { target: anchor });
-  assert.equal(anchor.textContent, 'Link copied', 'a press that has only started keeps the words, so it lands on the button they size');
-  doc.fire('click', { target: anchor });
-  assert.deepEqual([anchor.textContent, doc.listening()], ['⋯', 0], 'the press landed: ⋯ again');
+  doc.querySelector = selector => selector === 'dialog:modal' ? dialog : null;
+  const receipts = [];
+  const attempt = async copied => {
+    await copyLinkWithNotice('https://fixture.invalid', { doc, copy: async () => copied, notice() {} });
+    const tray = dialog.querySelector('.toast-tray');
+    const row = tray.children.at(-1);
+    assert.equal(row.classList.contains('release-toast'), true);
+    assert.equal(row.dataset.tone, copied ? 'done' : 'trouble');
+    assert.equal(row.querySelector('[role="status"]').textContent, copied ? 'Link copied' : 'Could not copy');
+    assert.equal(row.querySelector('button'), null);
+    assert.equal(anchor.textContent, '⋯');
+    receipts.push(row);
+  };
+  await attempt(false);
+  await attempt(true);
+  await attempt(true);
+  await attempt(true);
+  assert.ok(dialog.contains(receipts[0]));
+  assert.ok(!dialog.contains(receipts[1]));
+  const toast = copyToast(doc, true, 'Cards copied');
+  assert.equal(dialog.querySelector('.toast-tray').children.at(-1).children[0].textContent, 'Cards copied');
+  toast.dismiss();
 });
 
 test('the copy key is ⌘C on a Mac and Ctrl-C elsewhere, with no other modifier, as Select All is ⌘A and Ctrl-A', () => {

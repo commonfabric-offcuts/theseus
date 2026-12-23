@@ -111,7 +111,7 @@ try {
       });
       await reviewCheck('Copy failure survives a subsequent actual Live repaint',async()=>{
         await page.evaluate(()=>{window.savedCopy1021=navigator.clipboard.writeText;navigator.clipboard.writeText=async()=>{throw Error('isolated clipboard refusal');};});
-        try{await menu(site,'Copy link');const url=`${origin}/copy-refusal/${key}`;await set(workspace,url,'Live after Copy refusal');await anchor(url).waitFor();await section.locator('.notice').filter({hasText:'Could not copy this link.'}).waitFor();result.copyRefusalKept=true;}
+        try{await menu(site,'Copy link');const url=`${origin}/copy-refusal/${key}`;await set(workspace,url,'Live after Copy refusal');await anchor(url).waitFor();await page.locator('.toast-tray > .copy-toast[data-tone=trouble]').filter({hasText:'Could not copy'}).waitFor();result.copyRefusalKept=true;}
         finally{await page.evaluate(()=>{navigator.clipboard.writeText=window.savedCopy1021;});}
       });
       await reviewCheck('menu Rename cannot steal an in-flight Add refusal',async()=>{
@@ -214,7 +214,7 @@ try {
       await anchor(custom).focus();await page.keyboard.press('Shift+F10');await page.getByRole('menu',{name:'Link'}).getByRole('menuitem',{name:'Copy link',exact:true}).click();
       assert.deepEqual(await page.evaluate(()=>window.copied1021),[custom]);
       const feedbackURL=`${origin}/copy-feedback/${key}`;result.receipts.push(await set(workspace,feedbackURL,'Live repaint after Copy'));
-      await anchor(feedbackURL).waitFor();await page.locator('#things').getByText('Link copied.',{exact:true}).waitFor();result.copyFeedback=true;
+      await anchor(feedbackURL).waitFor();await page.locator('.toast-tray > .copy-toast').filter({hasText:/^Link copied$/}).waitFor();result.copyFeedback=true;
       await menu(legacy,'Remove');await anchor(legacy).waitFor({state:'detached'});
       phase='leaving';await page.reload();await page.locator('body[data-ready=true]').waitFor();phase='active';await openRail();await anchor(custom).waitFor();assert.equal(await anchor(legacy).count(),0);
       const geometry=async()=>section.locator('a[data-outcome-link]').evaluateAll(nodes=>nodes.map(n=>({url:n.href,box:(()=>{const b=n.getBoundingClientRect();return{left:b.left,right:b.right,top:b.top,bottom:b.bottom};})()})));
