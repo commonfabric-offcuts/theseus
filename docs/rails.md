@@ -133,6 +133,9 @@ The left rail uses three states for topics, folded folders and outcomes.
 - **Needs you** keeps the bright title and pip and adds one gold count.
   Core's `needs_you` counts unread messages sent to you by name and open
   requests for you, counting an unread Ask once. Reading clears a Tell.
+  Answering the last Ask or archiving its dossier clears that wait in the
+  open topic's row, including inside a folder, as soon as attention updates.
+  This uses the existing reads. On a tie the topic list supplies the counts.
   An Ask stays until answered, withdrawn or settled. Older pages without
   this field use their waiting count. The two header chips still count
   new messages and waits separately. On a highlighted topic or a folded

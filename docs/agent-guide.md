@@ -354,8 +354,7 @@ People can opt into **Detailed** for up to **1,500 characters**. Apply the
 strictest preference among the people addressed. If anyone uses Brief, keep
 the whole message Brief.
 
-Follow these limits as writing guidance even before Core enforces them.
-Where the CLI supports it, use `--long REASON` for a single message only
+Core checks the limit when you send or edit. Use `--long REASON` once
 when the detail must appear inline. Explain why a link won’t work. Health
 tracks each use.
 

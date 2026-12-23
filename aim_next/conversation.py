@@ -5,7 +5,7 @@ from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
 from . import delegation, dossier_exchanges, mail_delivery, media_removal, message_design
-from . import agent_tldr, reply_passages
+from . import agent_prose, agent_tldr, reply_passages
 from . import addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
@@ -228,7 +228,7 @@ IMAGE_WINDOW = 200
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
-POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr", "cover_check", "wiki_done"}
+POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr", "long_reason", "cover_check", "wiki_done"}
 
 
 def _preview(value, size=1024):
@@ -893,6 +893,9 @@ class Conversation:
         message_id = message_id or "m-" + uuid.uuid4().hex
         sent_ms = _now_ms()
         advisory = {}
+        if (actor != HEALTH_ACTOR and not (internal_notice or record_only or run_notice)
+                and (agent_post if writer == actor else self._actor_kind(db, writer) == "agent")):
+            agent_prose.enforce(db, [private] if private else addressees, authored, snapshot.get("long_reason"), sent_ms)
         if (actor != HEALTH_ACTOR and (len(authored) > agent_tldr.BODY_LIMIT or "no_tldr" in snapshot)
                 and self._actor_kind(db, writer) == "agent"):
             advisory = agent_tldr.publication(db, writer, operation_id, authored, snapshot.get("no_tldr"), sent_ms)
@@ -977,7 +980,8 @@ class Conversation:
         # still pending where it counts, is settled as reading it on screen
         # would. An agent's deliveries are its work, which it acknowledges
         # itself (delivery.ack), so its replies settle nothing.
-        if parent is not None and not health_recovery and self._actor(db, actor)["kind"] == "human":
+        # A scheduled Run can be authored by the disabled internal notice agent.
+        if parent is not None and not health_recovery and self._actor_kind(db, actor) == "human":
             # A human cannot receive the synthetic answer delivery for an agent's Ask.
             answered = db.execute("SELECT d.* FROM deliveries d INDEXED BY ordinary_message_delivery "
                                   "CROSS JOIN delivery_groups g ON g.id=d.group_id "

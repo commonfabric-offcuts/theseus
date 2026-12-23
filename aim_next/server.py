@@ -1063,6 +1063,8 @@ class Handler(BaseHTTPRequestHandler):
                       "limits": capabilities["limits"], "authority": authority, "build": self.server.build.stamp}
             if isinstance(capabilities.get("outline_version"), str):
                 result["outline_version"] = capabilities["outline_version"]
+            if "prose" in capabilities:
+                result["prose"] = capabilities["prose"]
             if "steady_dossier_order" in capabilities:
                 result["steady_dossier_order"] = capabilities["steady_dossier_order"]
             if capabilities["actor_kind"] == "human" and self.request_actor == self.server.operator_actor:

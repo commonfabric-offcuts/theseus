@@ -34,6 +34,7 @@ def register(verb):
     asking.add_argument("--ask")
     asking.add_argument("--ask-in", dest="ask_in", metavar="TOPIC")
     target.add_argument("--ask-wait", help="literal ask_wait JSON for --ask-in")
+    target.add_argument("--long", metavar="REASON", help="length exception for the Ask sent by --ask-in")
     target.add_argument("--no-tldr", metavar="REASON", help="summary exception for the Ask sent by --ask-in")
     target.add_argument("text")
     settle = verb("target-settle")
@@ -139,8 +140,12 @@ class TargetVerbs:
                     self.refuse("INVALID_ARGUMENT", "--ask-wait needs a JSON object; nothing was sent")
             if options.no_tldr is not None:
                 args["ask"]["no_tldr"] = options.no_tldr
+            if options.long is not None:
+                args["ask"]["long_reason"] = options.long
         if options.ask_wait is not None and not options.ask_in:
             self.refuse("INVALID_ARGUMENT", "--ask-wait goes with --ask-in; nothing was sent")
+        if options.long is not None and not options.ask_in:
+            self.refuse("INVALID_ARGUMENT", "--long requires --ask-in")
         if options.no_tldr is not None and not options.ask_in:
             self.refuse("INVALID_ARGUMENT", "--no-tldr goes with --ask-in; nothing was sent")
         result = self.command("target.propose", {"workspace_id": options.outcome}, args,
