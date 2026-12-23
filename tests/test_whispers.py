@@ -940,7 +940,7 @@ class WhisperPausedWakesCase(hosted_tests.HostedCase):
             self.assertEqual(self.command("delivery.ack", target={"delivery_id": item["id"]}, actor="agent-a")["status"], "committed")
         receipt = self.command("message.post", {"body": "Just between us", "addressees": ["agent-a"], "whisper": True}, target={"topic_id": "t1"})
         self.assertEqual(receipt["status"], "committed", receipt)
-        self.now += 31000
+        self.now += 31_000 + 300_000  # lease expiry and the wake notice grace period
         owner = self.store.view("owner", "wakes", {})
         self.assertFalse(owner["runner"]["live"])
         self.assertEqual((owner["quiet"], owner.get("notice")), ([{"actor_id": "agent-a", "waiting": 1, "why": "wakes_paused"}], {"waiting_agents": 1}))
@@ -972,7 +972,7 @@ class WhisperPausedWakesCase(hosted_tests.HostedCase):
         done(self.command("opening.publish", {}, target={"opening_id": "o2"}, expected={"opening_revision": 1}, actor="reader-two"))
         done(self.command("message.post", {"body": "On the record", "addressees": ["agent-a"], "intent": "tell"}, target={"topic_id": "t2"},
                           actor="reader-two"))
-        self.now += 31000
+        self.now += 31_000 + 300_000  # lease expiry and the wake notice grace period
         owner = self.store.view("owner", "wakes", {})
         self.assertFalse(owner["runner"]["live"])
         self.assertEqual([(item["actor_id"], item["why"]) for item in owner["quiet"]], [("agent-a", "wakes_paused")])

@@ -1386,6 +1386,14 @@ class RunnerNoticeCase(HealthCase):
         self.now = due
         self.assertEqual(self.store.settle_health_due(due)["status"], "settled")
         self.assertEqual([body.split(",")[0] for _, body in self.notices()], ["Health: The agent runner was stopped and no runner has taken its place"])
+        # The owner's wake banner has its own grace period. Its refresh
+        # must not repeat the Health post, even when no one else commits.
+        self.assertNotIn("notice", self.store.view("owner", "wakes", {}))
+        self.assertEqual(self.due(), stopped["ended_ms"] + 300_000)
+        self.now = self.due()
+        self.assertEqual(self.store.settle_health_due(self.now)["status"], "settled")
+        self.assertEqual(self.store.view("owner", "wakes", {})["notice"], {"waiting_agents": 1})
+        self.assertEqual(len(self.notices()), 1)
         self.assertIsNone(self.due())
 
     def test_a_paused_runner_is_not_stopped_so_nothing_more_is_told(self):

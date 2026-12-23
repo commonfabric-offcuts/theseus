@@ -35,6 +35,19 @@ PARKED_AFTER = 3
 # and new work still reaches it.
 ANSWERING = "(unanswered_wakes<%d OR named_seq IS NULL OR last_seq>named_seq)" % PARKED_AFTER
 QUIET_LIMIT = 100
+RELEASE_GRACE_MS = 30 * 60_000
+STOP_GRACE_MS = 5 * 60_000
+
+
+def wake_notice_due(runner):
+    """The owner's banner deadline, or None for an immediate notice."""
+    since = runner.get("since_ms")
+    if since is None or runner["state"] not in ("stopped", "exited", "unrenewed"):
+        return None
+    release = runner["state"] == "stopped" and runner.get("reason") == "release"
+    return since + (RELEASE_GRACE_MS if release else STOP_GRACE_MS)
+
+
 
 WAKE_HEALTH_SCHEMA = [
     "ALTER TABLE recipient_schedule ADD COLUMN unanswered_wakes INTEGER NOT NULL DEFAULT 0",
@@ -95,7 +108,10 @@ class WakeHealth:
         if state["state"] == "paused":
             return {"live": False, "state": "paused", "reason": state["reason_code"]}
         if state["state"] == "stopped":
-            return {"live": False, "state": "stopped", "since_ms": state["ended_ms"]}
+            light = {"live": False, "state": "stopped", "since_ms": state["ended_ms"]}
+            if state["reason_code"] == "release":
+                light["reason"] = "release"
+            return light
         if state["state"] == "exited":
             return {"live": False, "state": "exited", "reason": state["reason_code"], "since_ms": state["ended_ms"]}
         if state["state"] == "running":
@@ -114,9 +130,8 @@ class WakeHealth:
     def _view_wakes(self, db, actor, args):
         """Agents whose wakes are not getting through: parked ones, or every woken agent with work while wakes are not going out.
 
-        While wakes are not going out and work waits for a routed agent in an
-        outcome the reader owns, the reader gets a notice: someone has to start
-        the runner again, or see why it stopped."""
+        Routed names show the pause immediately. After the grace period, the
+        owner also sees a notice if work is still waiting in their outcome."""
         from .delivery import _now_ms
         now = _now_ms()
         runner = self._runner_light(db, now)
@@ -144,6 +159,9 @@ class WakeHealth:
         quiet = on_record_wake_health(db, actor, quiet)
         result = {"instance_id": self.instance_id, "runner": runner, "quiet": quiet}
         if not live and quiet:
+            due = wake_notice_due(runner)
+            if due is not None and now < due:
+                return result
             # The reader is told of the agents whose work waits in an outcome the reader owns.
             owned = db.execute("SELECT count(DISTINCT g.recipient_id) FROM delivery_groups g "
                                "JOIN deliveries d ON d.group_id=g.id AND d.state='pending' JOIN messages m ON m.id=d.message_id AND " + READ_BY + " "

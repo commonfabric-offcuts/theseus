@@ -828,6 +828,30 @@ class EffectsRunnerCase(unittest.TestCase):
         self.assertEqual(self.sql('SELECT state,reason_code,lease_until_ms,ended_ms FROM runner_state'),
                          [('stopped',None,stopped_at,stopped_at)])
 
+    def test_a_deploy_in_another_process_marks_the_graceful_stop_as_a_release(self):
+        self.api()
+        self.wait.stop_at = 28
+        deploy = """
+import os, sys
+from pathlib import Path
+from aim_next import release_stop
+with release_stop.planned(Path(sys.argv[1]), os.getppid()):
+    print("ready", flush=True)
+    sys.stdin.read()
+"""
+        with subprocess.Popen(["/usr/bin/python3", "-c", deploy, str(self.profile.db_path)],
+                              cwd=Path(__file__).resolve().parents[1], text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+            try:
+                self.assertEqual(process.stdout.readline(), "ready\n")
+                self.assertTrue(self.loop()["stop_recorded"])
+                self.assertEqual(self.sql("SELECT state,reason_code FROM runner_state"), [("stopped", "release")])
+            finally:
+                process.stdin.close()
+        self.assertEqual(process.returncode, 0)
+        from aim_next import release_stop
+        self.assertIsNone(release_stop.reason(self.profile.db_path))
+
     def test_a_stop_core_cannot_record_still_stops_and_says_so(self):
         self.api(); self.wait.stop_at=28
         with mock.patch.object(self.store,'stop_runner',side_effect=RunnerError('DATABASE_BUSY','fixture',retryable=True)):

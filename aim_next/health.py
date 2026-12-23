@@ -59,6 +59,7 @@ from .query_links import query_link
 from .removal import unsent
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
+from .wake_health import wake_notice_due
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
 from . import codex_quota, health_watchers, hosted_connector_health, machine_health, mail_watcher_health, owner_signal, owner_wait_notices, runner_faults
 from .agent_roles import ROLE_MASK_SQL, audit_holders, role_holders, roles_in_mask
@@ -964,8 +965,13 @@ class Health:
         if state["state"] == "running" and state["lease_until_ms"] is not None and state["lease_until_ms"] > now:
             moments.append(state["lease_until_ms"])
         runner = reds.get("runner")
-        if runner is not None and not runner["posted"] and runner["tell_ms"] is not None:
-            moments.append(runner["tell_ms"])
+        if runner is not None:
+            if not runner["posted"] and runner["tell_ms"] is not None:
+                moments.append(runner["tell_ms"])
+            # Refresh the owner banner even if the stopped runner makes no more commits.
+            notice_due = wake_notice_due(runner)
+            if notice_due is not None and notice_due > now:
+                moments.append(notice_due)
         return min(moments) if moments else None
 
     def _read_owner_wait_notices(self, db, fence, now):

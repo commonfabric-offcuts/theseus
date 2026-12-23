@@ -24,6 +24,7 @@ from aim_next import server as server_module
 from aim_next.server import create_server, RequestError
 from aim_next.stacks import KINDS as STACK_KINDS, current_acts
 from fixtures.ui_attachments import publish_attachments
+from fixtures.ui_wakes import record_past_runner_exit
 from fixtures.source_item_757 import native_control as item_757_control
 
 
@@ -2660,7 +2661,7 @@ def main():
                                 answer = store().acquire_runner(guard, lease_ms=120000)
                             answer = {"status": answer["status"], "lease_until_ms": answer.get("lease_until_ms")}
                         elif action == "runner_killed":
-                            answer = store().record_runner_exit(os.getpid(), -9)
+                            answer = record_past_runner_exit(store())
                         elif action == "park":
                             with sqlite3.connect(str(path)) as db:
                                 db.execute("UPDATE recipient_schedule SET unanswered_wakes=3,unanswered_since_ms=? WHERE recipient_id=?",
