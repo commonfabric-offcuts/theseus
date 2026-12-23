@@ -251,8 +251,8 @@ async function run(page, origin, root, topic, sample, key, phone, actor, agent) 
     await first.waitFor();
     assert.equal(await first.evaluate(n => document.activeElement === n), true);
     assert.ok(await first.evaluate(n => n.getBoundingClientRect().top >= 0 && n.getBoundingClientRect().bottom <= innerHeight));
-    assert.equal(await toggle.evaluate(n => localStorage.getItem(n.dataset.coverDiveScope)), 'open');
-    row.interactions = 'Choose in What opens, saves, scrolls and focuses Keep';
+    assert.equal(await toggle.evaluate(n => localStorage.getItem(n.dataset.coverDiveScope)), null);
+    row.interactions = 'Choose in What temporarily opens, scrolls and focuses Keep';
   } else if (phone) await press(toggle);
   else await toggle.press('Enter');
   await body.waitFor();
@@ -260,7 +260,9 @@ async function run(page, origin, root, topic, sample, key, phone, actor, agent) 
   assert.equal(await toggle.getAttribute('data-news'), null);
   assert.equal(await body.evaluate(n => getComputedStyle(n).borderTopWidth), '0px');
   assert.equal(await body.locator('.cover-stands').textContent(), sample.stands);
-  assert.equal(await body.locator('details.cover-section,.cover-section-count,.cover-section-written').count(), 0);
+  assert.equal(await body.locator('.cover-section-count').count(), 0);
+  assert.equal(await body.locator('details.cover-structured-section').count(),
+    await body.locator('.cover-field').count());
   assert.ok(await body.locator('.cover-keeper').isVisible());
   assert.equal(await sheet.evaluate(n => n.scrollWidth - n.clientWidth), 0);
   if (sample === samples.build) {
@@ -332,8 +334,12 @@ async function run(page, origin, root, topic, sample, key, phone, actor, agent) 
   await page.waitForLoadState('networkidle');
   await page.reload();
   await ready();
+  if (sample === samples.table) {
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    await stored();
+    return;
+  }
   await body.waitFor();
-  if (sample === samples.table) return;
   await toggle.press('Space');
   assert.equal(await body.isVisible(), false);
   await stored();

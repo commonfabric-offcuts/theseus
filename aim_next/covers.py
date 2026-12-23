@@ -626,9 +626,31 @@ class Covers(VisualParts, CoverRuns):
                 authors.setdefault(source["author_id"], {}).setdefault(source["id"], (source, {}, payload))
         return authors
 
-    def _dossier_wait_kinds(self, db, actor, topic_id, question_counts=None):
+    def _dossier_list_waits(self, db, actor, topic, question_counts=None):
+        # Use one clock snapshot for both the badge and the wake time, even
+        # when a timer expires partway through assembling a long list.
+        timers = snoozes.read(db, actor)
+        active = timers.active if timers.human else {}
+        wakes = {}
+        # A timer can survive archival. Only a current Ask can set the stage.
+        if (active and not topic["archived"] and topic["replaced_by"] is None
+                and self._closed(db, topic["workspace_id"]) is None):
+            candidates = db.execute(
+                "SELECT " + ASK_COLUMNS + " FROM messages m WHERE m.id IN (SELECT value FROM json_each(?)) "
+                "AND m.topic_id=? AND m.private_to IS NULL AND " + ACTIVE,
+                (json.dumps(list(active)), topic["id"]))
+            asks = [row["id"] for row in candidates
+                    if not withheld(row["id"]) and self._ask_waits(db, topic, row, actor)]
+            ancestry = StackRoots(db, actor)
+            ancestry.prefetch(asks, minimum=1)
+            for ask in asks:
+                root = ancestry.root(ask)
+                wakes[root] = min(wakes.get(root, active[ask]), active[ask])
+        return self._dossier_wait_kinds(db, actor, topic["id"], question_counts, snoozed=active), wakes
+
+    def _dossier_wait_kinds(self, db, actor, topic_id, question_counts=None, *, snoozed=None):
         kinds = {}
-        for row, authors, kind in self._dossiers_with_checking(db, actor, topic_id=topic_id):
+        for row, authors, kind in self._dossiers_with_checking(db, actor, topic_id=topic_id, snoozed=snoozed):
             root = row["message_id"]
             kinds[root] = kind
             if question_counts is not None and kind == "questions":

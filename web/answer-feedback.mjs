@@ -3,6 +3,9 @@
 import { pendingPayload, validWaitCounts } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
 
+// Retries share the exact request, even on another copy of an Ask. Keep
+// the local draft owner off the wire and bound to that original request.
+export const answerWriting = new WeakMap();
 const documents = new WeakMap();
 const countReceipts = new WeakMap();
 const painters = new WeakMap();
@@ -219,8 +222,15 @@ function projectDossierCounts(doc, reader, topic, asks, dossierForAsk) {
   if (remaining) topic.waiting_roots = [...remaining.values()];
 }
 
-export function answerRefusal(error, kind) {
+export function answerRefusal(error, kind, writing = null) {
   const { code, current_versions } = error ?? {};
+  if (writing) {
+    if (code === 'BODY_TOO_LARGE') return { words: 'Shorten your note and choose again.', canRetry: false };
+    if (code === 'TOO_MANY_ATTACHMENTS') return { words: 'Remove a file or choose smaller files and try again.', canRetry: false };
+    if (code === 'ATTACHMENT_NOT_READY') return { words: 'Wait for your files to finish uploading and try again.', canRetry: true };
+    if (code === 'MEDIA_REMOVED' || code === 'FORBIDDEN' && writing.args.attachments?.length)
+      return { words: 'A file is unavailable. Remove it or attach it again.', canRetry: false };
+  }
   if (code === 'FACT_STATE' || code === 'PAGE_STATE' ||
       code === 'REVISION_CONFLICT' && Number.isSafeInteger(current_versions?.fact_revision))
     return { words: 'This proposal changed. Nothing was recorded. Check the Wiki before answering.', canRetry: false };

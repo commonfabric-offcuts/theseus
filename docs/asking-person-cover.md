@@ -149,8 +149,27 @@ writer's wait. The cover briefly shows “✓ You answered” with the time.
 A clear request or an explicit “Ask [asker] back” leaves the original
 question open. A go-ahead or a record-owned decision keeps its settlement path.
 
-Core publishes the stored option verbatim as the person's public reply to the
-Ask, using ordinary reply delivery and exact settlement. The result names the
+On a dossier cover, choosing an option sends the words and files in that
+cover’s Ask field with the answer. The field says “Your note goes with the
+option you pick.” The Ask button and ⌘↵ still send a separate question to the
+keeper. If the keeper becomes unavailable, the reader can still edit the
+note and remove files before answering. Reply… and Other… move the writing
+into the reply to the selected Ask. If an older question links to a newer
+message and only Reply… is available, the composer opens on that message
+without quoting the old question. An occupied reply composer keeps its own
+draft, and the cover keeps the note.
+
+`message.choose` and `message.answer` accept optional `args.note` and
+`args.attachments`. Supplying either requires words after trimming or at
+least one ready attachment that belongs to the sender. Core publishes the
+choice label or go-ahead answer, then a blank line and the trimmed note
+when present, with the files on that same public reply. The cover waits
+for uploads and clears its saved draft only after the exact operation commits.
+A refusal keeps the writing. An uncertain retry uses the original payload,
+and a late receipt leaves newer writing alone. `message.close_stale` accepts
+neither field.
+
+The note and files leave the recorded decision unchanged. The result names the
 Ask and topic in `message_id` and `topic_id` and includes
 `choice: {reply_id, option, ordinal}`. The existing link's JSON stores that
 same `choice` in the same transaction. A wording edit preserves that answer's

@@ -66,10 +66,15 @@ class BatchDoneCase(StackCase):
             row, = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})["items"]
             return row["stack_position"]
 
+        self.assertEqual(position()["archived_by"], "agent-a")
         same = self.mark(self.targets(root, other))
         self.committed(same)
-        self.assertEqual(position()["archived_by"], "agent-a")
+        personal = position()
+        self.assertEqual(personal["aside_done"]["operation_id"], same["operation_id"])
+        self.assertNotIn("archived_by", personal)
         self.committed(self.undo(same))
+        self.assertEqual(position()["archived_by"], "agent-a")
+        self.assertNotIn("aside_done", position())
         self.post("New activity", reply_to=root, addressees=["owner"], intent="tell")
         later = self.mark(self.targets(root, other))
         self.committed(later)
