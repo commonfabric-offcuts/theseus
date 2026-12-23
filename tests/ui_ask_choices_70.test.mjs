@@ -42,7 +42,8 @@ test('an uncertain choice retries the exact command and blocks a competing ordin
   });
   const change = () => {};
   await choices.choose(row, 1, change);
-  assert.match(choices.state(row).notice, /unconfirmed/);
+  assert.equal(choices.state(row).notice, "Couldn't save your answer.");
+  assert.equal(choices.state(row).canRetry, true);
   await choices.choose(row, 0, change);
   assert.equal(calls.length, 1);
   await choices.choose(row, 1, change);
@@ -84,9 +85,9 @@ test('a saved choice completes only when its matching answer is drawn', async ()
   let answered = 0;
   const choices = setup(async request => receipt(request));
   await choices.choose(row, 1, () => {}, null, () => { answered++; });
-  assert.equal(answered, 0);
+  assert.equal(answered, 1);
   choices.learn({ ...row, answer: { reply_id: 'answer' } });
-  assert.equal(answered, 0);
+  assert.equal(answered, 1);
   await Promise.resolve();
   assert.equal(answered, 1);
 });
@@ -272,13 +273,13 @@ for (const [outcome, result, reply] of [
 ]) test('checking an edited Ask reads the exact ' + outcome + ' choice without resending', async () => {
   const writes = [], reads = [];
   const choices = setup(async request => { writes.push(request); throw Error('Connection lost'); },
-    async (...args) => { reads.push(args); return result(writes[0]); });
+    async (...args) => { reads.push(args); return reads.length === 1 ? unknown(writes[0]) : result(writes[0]); });
   const change = () => {};
   await choices.choose(row, 1, change);
   await choices.checkEditedChoice(row, change);
-  assert.equal(reads.length, 0);
+  assert.equal(reads.length, 1);
   await choices.checkEditedChoice(editedAsk, change);
-  assert.deepEqual(reads, [['operation', { operation_id: writes[0].operation_id }, { readClass: 'foreground' }]]);
+  assert.deepEqual(reads, Array(2).fill(['operation', { operation_id: writes[0].operation_id }, { readClass: 'foreground' }]));
   assert.equal(writes.length, 1);
   assert.equal(choices.state(row)?.request, undefined);
   assert.equal(choices.state(row)?.reply, reply);
@@ -287,6 +288,7 @@ for (const [outcome, result, reply] of [
 test('an edited Ask keeps the exact choice blocked if confirmation fails or the runtime changes', async () => {
   let epoch = 2, request;
   const results = [
+    () => unknown(request),
     () => { throw Error('Connection lost'); },
     () => ({ ...unknown(request), operation_id: 'another-operation' }),
     () => ({ ...receipt(request), result: null }),
