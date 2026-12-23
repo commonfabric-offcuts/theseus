@@ -123,13 +123,15 @@ def agent_example(cli, profile, request_directory, selected_ref, operation_prefi
     topic = delivered["topic_id"]
     draft, submission = operation_prefix + "-draft", operation_prefix + "-submission"
     sent_to = list(addressees)
-    command("save", "draft.save", {"draft_id": draft}, {"source_ref": selected_ref,
+    receipt = command("save", "draft.save", {"draft_id": draft}, {"source_ref": selected_ref,
         "topic_id": topic, "generation": operation_prefix + "-generation", "body": reply_text,
         "attachments": [], "quotes": [{"source": selected_ref, "excerpt": selected["body"]}],
         "addressees": sent_to, "intent": intent, "reply_to": delivered["source_ref"]["id"],
         "reply_without_quote": reply_without_quote}, {"draft_revision": 0})
-    command("prepare", "submission.prepare", {"topic_id": topic}, {"draft_id": draft,
-        "submission_id": submission, "send_operation_id": operation_prefix + "-send"}, {"draft_revision": 1})
+    slot = receipt["result"]
+    command("prepare", "submission.prepare", {"topic_id": topic}, {"draft_id": slot["draft_id"],
+        "body": reply_text, "submission_id": submission, "send_operation_id": operation_prefix + "-send"},
+        {"draft_revision": slot["draft_revision"]})
     sent = command("send", "message.send", {"topic_id": topic}, {"submission_id": submission})
     found = view("lookup", "operation", {"operation_id": operation_prefix + "-send"})
     assert found == sent
@@ -173,6 +175,29 @@ receipt and stderr say `TLDR_AMBIGUOUS`. The health reading `tldr_missing`
 counts committed `TLDR_MISSING` warnings and reports the time of the last
 one. A nonblank exception is recorded in the send result.
 
+## Length of agent messages to people
+
+Core checks agent writing on publication and edit, including delegated sends
+and private replies. The strictest enabled human recipient sets the limit.
+Brief allows 600 Unicode code points and Detailed allows 1,500. Core excludes
+its reply prefix, leading @mentions, attachments and Markdown link destinations.
+Only the label counts for a named link. Unaddressed posts, agent-only writing
+and generated notices are exempt.
+
+If Core returns `TOO_LONG_FOR_PERSON`, link the supporting detail or give
+`--long REASON` for that send or edit. The option is available on `post`,
+`reply`, `whisper`, `edit`, `start` and the Ask paths described above.
+Raw commands and saved writing accept a nonblank `long_reason`. Health
+reports `agent_prose_override` with `count` and `last_ms`. Retrying the same
+operation counts once. The lead advisory remains independent.
+
+Under **Settings › You**, **Agent replies** lets a person choose Brief or
+Detailed across devices. Resetting device settings keeps this choice.
+A signed-in person can use `person.prose_set` with empty target, the usual
+authority pin and `args` of `{"mode":"detailed"}` or `{"mode":"brief"}`.
+The result, the person's own `capabilities` and `/api/bootstrap` expose
+`prose` as `"brief"` (default) or `"detailed"`.
+
 ## Public writing for a person
 
 The delegated posting contract uses the agent's own profile. Once delegation
@@ -212,8 +237,8 @@ above; `binding`, `view` and `command` are unchanged.
 | `folder rename OUTCOME FOLDER NAME --expected REV`, `folder delete OUTCOME FOLDER --expected REV` | Renames or deletes at the supplied folder revision. Delete moves the folder's children and home topics one level up. |
 | `read TOPIC [--after SEQ \| --dossier ROOT [--before SEQ]] [--limit N]` | Prints messages with sequence (instance-wide, so not contiguous within a topic), ID, author, addressees, full body and one line per attachment (see [Attachments](#attachments)). An authored exchange label appears in the heading. The dossier form shows derived exchange membership, state and readable continuations. An edited message prints its latest words, with "(edited, revision N)" after its heading; the `source` view carries `revision` and `edited_ms` too. A message its author has open in Edit prints "(held: its author is editing it)" in place of its words, and a `[waiting]` line on it prints "(held)"; the views carry `withheld: true` ([message-edit.md](message-edit.md#holding-a-message-while-it-is-edited)). Acknowledges nothing. |
 | `inbox` | Lists pending deliveries, oldest first: topic title, sequence, author, preview, delivery ID. A correction (its author edited a message you were sent) prints as `correction "TITLE" #SEQ AUTHOR edited m-… to revision N: PREVIEW  [d-… in t-…]`, its preview the words of that revision ([message-edit.md](message-edit.md)). |
-| `reply MESSAGE [--asks A,B \| --tells A,B] [--ask-wait JSON] [--part] [--exchange LABEL [--continues MESSAGE]] [--go-ahead] [--subject KIND:REF,...] [--blocks piece:P\|release:N] [--operation ID] [--attach FILE]... TEXT\|-` | Reads that exact message through `source`, derives its topic and sends `message.post` with `reply_to=MESSAGE`. Use for progress, questions and completion in an existing stack; `post TOPIC` deliberately starts a new subject. An exchange label is shared within the dossier, and a continuation names a message of the earlier exchange. Recipients remain explicit, and deliveries are not acknowledged. Accepts the same sending options as `post`, without a topic or reply-target override; `--part` applies only to an assigned outcome-conversation item. Missing/unreadable targets send nothing; delivery ids get a message-id diagnostic; whispers require `whisper`. With `--json`, a successful text-only reply prints two lines: the source view, then the post receipt. Attachment results, if any, appear between them. The source view alone is not proof of sending; check the exit status and receipt. See [agent-replies.md](agent-replies.md). |
-| `answer MESSAGE (--go-ahead \| --no-go-ahead) [--operation ID]` | Records the bound person's decision on a go-ahead Ask through `message.answer`, fenced on that person's current answer revision. Prints the decision, operation ID and the exact reply when Core creates one. With `--json`, it prints the reactions read for a new operation, then the command receipt and, when created, the reply source. A repeat with the same operation reuses its original receipt and reads the reply at its current topic, even if its dossier moved. Use a fresh operation to change a decision. Core accepts only a person addressed by the Ask. |
+| `reply MESSAGE [--asks A,B \| --tells A,B] [--ask-wait JSON] [--part] [--exchange LABEL [--continues MESSAGE]] [--go-ahead] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P\|release:N] [--operation ID] [--attach FILE]... TEXT\|-` | Reads that exact message through `source`, derives its topic and sends `message.post` with `reply_to=MESSAGE`. Use for progress, questions and completion in an existing stack; `post TOPIC` deliberately starts a new subject. An exchange label is shared within the dossier, and a continuation names a message of the earlier exchange. Recipients remain explicit, and deliveries are not acknowledged. Accepts the same sending options as `post`, without a topic or reply-target override; `--part` applies only to an assigned outcome-conversation item. Missing/unreadable targets send nothing; delivery ids get a message-id diagnostic; whispers require `whisper`. With `--json`, a successful text-only reply prints two lines: the source view, then the post receipt. Attachment results, if any, appear between them. The source view alone is not proof of sending; check the exit status and receipt. See [agent-replies.md](agent-replies.md). |
+| `answer MESSAGE (--go-ahead \| --no-go-ahead) [--operation ID]` | Records the bound person's decision on a go-ahead Ask through `message.answer`, fenced on that person's current answer revision. Prints the decision, operation ID and the exact reply when Core creates one. With `--json`, it prints the reactions read for a new operation, then the command receipt and, when created, the reply source. A repeat with the same operation reuses its original receipt and reads the reply at its current topic, even if its dossier moved. Use a fresh operation to change a decision. Core accepts an addressed person or, for a single owner-placed move Ask, the designated move approver. |
 | `mint MESSAGE [--expected N] WORDS\|-` | Names the dossier MESSAGE is in, as its namer: `stack.name` with `minted: true` on the dossier's first message (read through `stack_namer`), fenced on `--expected`, the name's revision when you were told to name it, or else the revision read now. Two to five words for what the dossier is about. Refused `ALREADY_NAMED` once anyone named it and `NOT_THE_NAMER` from anyone but its namer (the outcome's coordinator when it is an enabled agent taking part in the topic, or else the first agent that replied), nothing changed. Prints `named the dossier of m-… "WORDS"`. You are told to run it by a delivery's `[you name its dossier: mint ROOT --expected N "two to five words"]` in `inbox` and `watch`, the hosted notice's line, or the line `reply` and `post --reply-to` print after `posted …` when your reply makes you its namer ([reply-stacks.md](reply-stacks.md#minted-names-479)). |
 | `cover --parts` | Reads the Core visual parts registry. Prints each part's name, when to use it, and a one-line example in registry order. With `--json`, returns the full registry. |
 | `cover MESSAGE --refresh [--expected N] [--operation ID]` | Requests a new cover through `stack.cover_refresh`, using the existing durable outbox and delivery/wake path. Prints the recipient, request message and observed revision; another press while pending returns that request. Use `retry OPERATION` after an interrupted answer, retaining the exact request. No cover-writing options accompany `--refresh`. A plain `cover MESSAGE` also prints refresh state. Recipient defaults, honest refusals and completion rules: [cover-refresh.md](cover-refresh.md). |
@@ -222,7 +247,7 @@ above; `binding`, `view` and `command` are unchanged.
 | `action.result ROOT ACTION RUN REPLY done\|failed [--operation ID]` | As the current action owner, record the outcome using the [Run notice and your direct reply](agent-guide.md#handling-a-cover-run). |
 | `cover MESSAGE [--expected N] [--stands TEXT] [--waits TEXT --default TEXT]... [--no-waits] [--hero-from MESSAGE] [--no-hero] [--payload TEXT --from MESSAGE [--link TARGET] [--kind K] [--done-by MESSAGE]] [--no-payload]` | Prints or writes the cover of the dossier MESSAGE is in (item 624, [dossier-covers.md](dossier-covers.md)): `stack.cover` on the dossier's first message, read through `dossier_cover`. With no option it prints the cover (`cover of the dossier of m-… (revision N, by WHO at TIME)`, then `stands:`, each `waits on OWNER: TEXT (default: …)`, and the payload with `payload proposed: …` or `done: OWNER's 👍 at TIME` / `done: OWNER's word (m-…) at TIME`), or `no cover on the dossier of m-… (revision N)`. Each option sets its field and leaves the others: `--stands` one line (`""` clears it); `--waits TEXT --default TEXT`, once per thing waiting on the outcome's owner, at most four, each with what holds if they say nothing (`--no-waits` clears them); `--payload TEXT --from MESSAGE`, a message of the dossier that delivered it, with `--link` (message, topic or page ID, query link or HTTP(S) address), `--kind` (answer, decision, preview, page, release) and `--done-by`, the owner's own reply to that message that made it done, as it has them (`--no-payload` clears it). Fenced on `--expected`, or else the revision read now; refused `REVISION_CONFLICT` with the current revision when someone moved it, `STACK_CHANGED` when the first message moved, `INVALID_ARGUMENT` for a payload outside the dossier, `WHISPER_STAYS_PRIVATE` for a whisper as an on-record dossier's payload, nothing changed. There is no way to say Done: the owner's 👍 on the payload's message gives it, or their own reply to it named with `--done-by`; Core refuses `DONE_BY_OWNER` to anything that names `done`, and to a `--done-by` that is not the owner's own reply to the payload's message. Prints `wrote the cover of the dossier of m-…` (or `no change to …`) and the cover as Core recorded it. |
 | `edit MESSAGE --expected N TEXT\|-` | New words for a message you wrote, in place: one `message.edit` (`-` reads them from stdin), fenced on `--expected`, the revision you read (`read` shows "(edited, revision N)", else 1). A correction to your own words is an edit of them, not a follow-up message. Refused `FORBIDDEN` for a message you did not write, `REVISION_CONFLICT` (naming the current revision) when it moved on, and `INVALID_ARGUMENT` for the words already there; nothing changes. Every reader is told; each agent that was handed the old words gets a correction, and each person who had read them sees them struck through beside the new ones, the message unread for them again where their delivery of it counts ([message-edit.md](message-edit.md)). Prints `edited m-… to revision N (corrections: C; unread again: U)`: C agents sent a correction, U people it made unread for again. |
-| `post TOPIC [--asks A,B \| --tells A,B] [--ask-wait JSON] [--reply-to MESSAGE] [--subject KIND:REF,...] [--blocks piece:P\|release:N] [--operation ID] [--attach FILE]... TEXT\|-` | Sends one `message.post`; `-` reads the text from stdin, and each `--attach` sends a file with it (see [Attachments](#attachments)). With `--operation ID` it is sent under that operation id, so sending the same post again answers with the message already recorded, and different words under the same id are refused (`OPERATION_PAYLOAD_MISMATCH`), nothing sent. `--operation` takes no `--attach`, whose files upload afresh each run, so a repeat would never be the same post: the pair is refused (`INVALID_ARGUMENT`) before anything is uploaded. A post in a done topic makes it active again ([topic-list.md](topic-list.md#a-message-in-a-done-topic)), so post a closing summary before `state TOPIC done`. A message to someone says whether it asks or tells them (see [Asking and telling](#asking-and-telling)); with neither it goes to the topic and names nobody. |
+| `post TOPIC [--asks A,B \| --tells A,B] [--ask-wait JSON] [--reply-to MESSAGE] [--subject KIND:REF,...] [--wiki-done WIKI] [--blocks piece:P\|release:N] [--operation ID] [--attach FILE]... TEXT\|-` | Sends one `message.post`; `-` reads the text from stdin, and each `--attach` sends a file with it (see [Attachments](#attachments)). With `--operation ID` it is sent under that operation id, so sending the same post again answers with the message already recorded, and different words under the same id are refused (`OPERATION_PAYLOAD_MISMATCH`), nothing sent. `--operation` takes no `--attach`, whose files upload afresh each run, so a repeat would never be the same post: the pair is refused (`INVALID_ARGUMENT`) before anything is uploaded. A post in a done topic makes it active again ([topic-list.md](topic-list.md#a-message-in-a-done-topic)), so post a closing summary before `state TOPIC done`. A message to someone says whether it asks or tells them (see [Asking and telling](#asking-and-telling)); with neither it goes to the topic and names nobody. |
 | `whisper TOPIC --to NAME [--reply-to MESSAGE] TEXT\|-` | Sends one `message.post` with `whisper: true` to NAME alone (see [whispers.md](whispers.md)). An agent only answers: `--reply-to` names a whisper sent to it, and `--to` the person who sent it. Prints `whispered m-… to NAME in t-…`. `read` shows a whisper you are in as `#470 m-… tony whispers to aim-ux` with a note under its body; `inbox` and `watch` print `whisper "TITLE" …` for one sent to you. Nobody else ever sees it. |
 | `coordinator OUTCOME NAME\|--none` | Chooses who answers in the outcome's conversation (`workspace.coordinator_set`, any outcome reader, recorded as the caller); see [conversation.md](conversation.md). |
 | `participant TOPIC ACTOR` | Adds an enabled person or agent to an existing topic (`participation.set`, fenced on the topic revision read). Any topic reader may, under their own identity. Prints `ACTOR takes part in TOPIC`; `--json` prints the topic view and receipt. `retry OPERATION` returns the saved act's receipt ([agent-settings.md](agent-settings.md)). |
@@ -358,9 +383,66 @@ for permissions, late results and history.
 
 ## Wiki pages
 
-Use `aim-next wiki show WIKI` to see if it has **Ask before recording** enabled.
-For those Wikis, use `aim-next know propose WIKI TOPIC` to offer a sourced
-change for the person to record. Use `aim-next wiki check PAGE` to count page-quality
+When reporting a finished Wiki, add `--wiki-done WIKI` to `reply` or `post`,
+even in a different topic. You must be able to read the Wiki. If it has no
+pages, Core refuses with `WIKI_EMPTY` and sends nothing. Readers who can open
+the Wiki see a link with counts from when you sent the message. Later edits
+leave that receipt unchanged.
+
+### Build a Wiki from JSON
+
+Use `aim-next wiki build WIKI FILE|- [--operation ID]` on a Wiki that allows
+direct recording. Supply one UTF-8 JSON object in a file or on standard input.
+
+```json
+{
+  "source": "m-example",
+  "pages": [{
+    "name": "Travel", "kind": "Guide", "description": "Train connections",
+    "sections": [{
+      "name": "Departures",
+      "view": {"kind": "table", "rows": "records", "columns": ["Platform"]},
+      "facts": [{"subject": "Westbound", "words": "Leaves from platform 4.",
+                 "field": "Platform", "value": "4", "one": true, "date": "2027-06-11T08:10"}],
+      "tasks": [{"subject": "Tickets", "words": "Collect the tickets.", "date": "2027-06-10"}]
+    }],
+    "notes": "Bring the booking reference."
+  }]
+}
+```
+
+Give the source message ID and up to 12 pages. Each page needs a name.
+The default kind is `Guide`. Each section needs a name and may supply a
+[view](knowledge.md#build-a-wiki-in-one-transaction), facts and tasks. Give
+each fact or task a subject and words. The field defaults to `Note`. Facts
+also accept `kind` (including `question`) and `unchecked`. Tasks accept
+`owner` (actor ID) and `from` (name). Either can override `source` or give
+`date` as a day or local wall time without a zone, or `date_ms` instead.
+
+The command sets views before adding rows and prints a line per page,
+then current Wiki totals. Use the page’s `description` for its subtitle.
+A one-value `Description` in `About` can be a section fact only in a records
+table with a subject distinct from the page. A repeat keeps matching views,
+Descriptions and Notes. It keeps facts by page, section, field, subject and words, and tasks
+by page, section and subject. To correct existing entries, use the individual
+editing commands. Unknown keys identify their path. Above 12 pages, 300 facts
+and tasks combined, or 256 KiB, split the file by page. A refused build leaves
+the Wiki unchanged.
+
+### Record individual changes
+
+Check **Ask before recording** with `aim-next wiki show WIKI`.
+For `Recording: the keeper records directly`, use `know add` and `fact place`
+for sourced facts, including those the owner stated or requested. Cite their
+message. For an open question, use `know add TOPIC --kind question` with
+the subject, sources and question text, then `fact place` with the returned
+ID and revision. For `Recording: ask first` or an offer requiring approval, use
+`know propose WIKI TOPIC` and check the returned state. Add `--question`
+to that offer for an open question. If it is `proposed`,
+leave Record to the person. For any `current` fact, check its placement and
+source with `page show PAGE` before describing it as recorded.
+
+Use `aim-next wiki check PAGE` to count page-quality
 findings in the current facts. It flags values longer than 120 characters, dates
 and amounts in prose, fields used once, and unconfirmed claims without an unchecked
 note. These are text checks for the author to review. On a Research Wiki, the
@@ -372,19 +454,35 @@ question for a current answer whose first line contains text and fits within
 `aim-next wiki check WIKI` form reports the first opening answer as before.
 Use `aim-next wiki guide` for the ordered authoring steps. Create a Wiki on a
 topic with `aim-next wiki create TOPIC --name NAME --purpose keeps|learns
-[--asked-in MESSAGE] [--keeps TEXT] [--keeper AGENT] [--approve-first] [--operation ID]`.
+[--asked-in MESSAGE] [--keeps TEXT] [--keeper AGENT] [--operation ID]`.
 If a person who manages the topic asked you to create it there, use
 `--asked-in MESSAGE` with their actual request. A topic manager creating
 directly can omit it. The optional `--keeps` describes the Wiki's scope.
-Set Ask before recording at creation with `--approve-first` and use offers
-for facts that need the person's approval.
+Only a person can turn on **Ask before recording** in Wiki settings.
+While it is off, record sourced facts directly.
+
+Set a schedule on `wiki create` or `wiki update WIKI` with
+`--cadence daily|nightly|weekly|on_request|paused`. For example,
+`aim-next wiki update WIKI --cadence weekly --days 1,2,3,4,5 --at 07:00 --tz America/New_York --ready-by`
+targets weekday mornings. Use `--start` to start at that time instead.
+Timing flags replace the schedule. Omitted time, zone and aim default
+to 03:00, America/Los_Angeles and start. Weekdays use Monday 1 through
+Sunday 7. `wiki show WIKI` gives the next start and any ready target.
+Use `wiki update WIKI --resume` to restore a paused schedule. Update
+checks the topic revision automatically, or takes `--expected N`.
+With `--operation ID`, include `--expected N` for a repeatable update.
 
 `aim-next page new --wiki WIKI --name NAME --kind KIND [--operation ID]` creates
 a page that immediately appears in `aim-next wiki contents WIKI`. The original
 `aim-next page new TOPIC --name NAME --kind KIND` still creates a topic-only
 page and warns if the topic has a Wiki. Use `aim-next page show PAGE` to read
 its sections, values, dates and first readable source. Use `--history` to
-include earlier values or `--cursor` to continue. `page rename PAGE --name NAME`,
+include earlier values. Each read shows up to 20 facts by default. Change
+that with `--limit N`. When more facts remain, the last line shows how many
+you received and the total matching count. Append the printed `--cursor`
+argument to the same command to continue. JSON includes `total_count`
+on every read and a null `next_cursor` on the last one.
+`page rename PAGE --name NAME`,
 `page retire PAGE`, and `page done PAGE [--clear]` change the page.
 
 `page duplicates WORKSPACE NAME` checks matching page names and current facts
@@ -396,8 +494,20 @@ a distinct name.
 `fact place FACT --page PAGE --field FIELD --section SECTION --expected REVISION`
 places or moves the same fact. Use `--cardinality one` when first defining a
 one-value field. `--value VALUE` supplies its short display value, and
-`--clear-value` clears it. `--date YYYY-MM-DD` records a calendar date in UTC.
+`--clear-value` clears it. On `fact place` or `task add`, give
+`--date YYYY-MM-DD` for a whole day or `--date YYYY-MM-DDTHH:MM` for a local
+clock time at the place. Use a 24-hour time without seconds, a zone or an
+offset. For example, `--date 2027-06-11T08:10` reads back as `2027-06-11 08:10`
+in `page show`. Midnight reads back as a whole day.
 `know propose` accepts the same date flag or `--date-ms`.
+The millisecond value encodes the same calendar fields in UTC.
+
+If `fact place` reports `FIELD_OCCUPIED`, the field holds a different
+subject's value. To keep both, save a table with `--rows records` on the
+section and retry with the same fact. Use `fact place --replace` only
+when the new fact should supersede the old one. A same-subject update
+needs no flag. In either case the receipt prints `Replaced SUBJECT: WORDS`
+for each superseded fact.
 
 `page view PAGE --section SECTION` reads the saved view setting. Use
 `--kind timeline|table|checklist|chart` to set it and read it back, with
@@ -408,10 +518,13 @@ one-value field. `--value VALUE` supplies its short display value, and
 or the returned `--cursor`.
 
 `task add PAGE --section SECTION --subject SUBJECT [--from NAME]
-[--date YYYY-MM-DD] [--sources JSON] WORDS|-` adds a task. From may name someone
+[--date DATE] [--sources JSON] WORDS|-` adds a task. From may name someone
 outside Theseus. `--owner ACTOR` separately assigns a task to someone in the outcome.
 
-To file claims from a saved Notebook entry on an existing Wiki page, use
+To file a claim from a saved Notebook entry directly, use
+`know add TOPIC --subject SUBJECT --sources '[{"kind":"page","ref":"ITEM"}]' WORDS`,
+then `fact place` with the returned ID and revision. Check the destination
+with `page show PAGE`. When approval is required, use
 `know propose WIKI TOPIC --note ITEM --quote QUOTE --subject SUBJECT --words WORDS
 --page PAGE --section SECTION --field FIELD --why REASON`. Use a unique exact
 passage. The offer cites its saved revision and lines.
@@ -427,7 +540,8 @@ When following a search cursor, repeat the Wiki scope and inclusion choice.
 uses the same Core search as the server. The default scope is the hosted
 seat's outcome or the actor's single readable outcome. When scope is
 ambiguous, choose `--outcome` or `--topic`. Use `--everywhere` to search
-across everything the actor can read. Knowledge leads the default groups.
+across readable outcomes you follow and instance-wide people. You can still
+search an unfollowed outcome or topic directly. Knowledge leads the default groups.
 A Knowledge hit carries `outcome: {id, title}`, `match.fact_id`, `match.revision`,
 and up to two `sources: [{kind, ref, label}]`. Its URL opens the fact's topic.
 Knowledge uses the existing outcome membership rule, including in a topic's
@@ -572,14 +686,19 @@ default replies become Asks that a named agent can close for themselves with
 
 ## Knowledge
 
+- `wiki list OUTCOME [--limit N] [--cursor CURSOR]` lists all current Wikis you can read across the outcome's topics, including those you don't keep. Each row gives the Wiki ID and name, owning topic ID, available keeper (if any), and Direct recording or Ask before recording. By default the CLI follows every page. Either option requests one page. Pass the JSON cursor from More to continue.
+  With `--json`, each line is one `outcome_knowledge_wikis` page. Each item includes `approve_first` from the same `knowledge_wiki` read as `wiki show WIKI`. Check the exit status before using the results. A refused read stops the command.
 - `wiki mine [--section wikis|topics] [--cursor CURSOR] [--limit N]` lists the bound keeper's current Wikis and reading topics in readable outcomes. Continue each list with its section and JSON cursor.
 - `wiki contents WIKI [--cursor CURSOR] [--limit N]` reads current accessible member pages.
 - `wiki proposed WIKI [--set-aside] [--cursor CURSOR] [--limit N]` reads open offers or the Set aside queue.
-- `know propose WIKI TOPIC --why REASON (--message MESSAGE | --note ITEM --quote QUOTE) [--operation ID] ...` offers a change for a person to review. Give a fact's `--subject SUBJECT --words TEXT|-`, add `--question` for an open question, or use `--move FACT` to propose moving a current fact. A placement uses `--page PAGE` or `--new-page NAME --page-kind KIND` with `--field FIELD --section SECTION`. A short field value uses `--value TEXT`. An ordinary fact's date uses `--date-ms MS` and can be given without a placement. A task uses `--task`, with optional `--date-ms MS` for the due date and `--owner ACTOR`. Use `--answers QUESTION` to name the open question a source answers, and `--aside REASON` to propose into Set aside.
+- `know propose WIKI TOPIC --why REASON (--message MESSAGE | --note ITEM --quote QUOTE) [--operation ID] ...` offers a change for a person to review. Give a fact's `--subject SUBJECT --words TEXT|-`, add `--question` for an open question, or use `--move FACT` to propose moving a current fact. A placement uses `--page PAGE` or `--new-page NAME --page-kind KIND` with `--field FIELD --section SECTION`. A short field value uses `--value TEXT`. An ordinary fact can take `--date DATE` or `--date-ms MS` without a placement. A task uses `--task`, with either date flag for the due date and `--owner ACTOR`. Use `--answers QUESTION` to name the open question a source answers, and `--aside REASON` to propose into Set aside.
 - For `--note` the CLI finds the unique exact quote in the current saved Notebook revision and submits its inclusive line range. Quotes with no match or more than one match are refused. If the write's confirmation is lost, use `retry OPERATION` to resend the saved request with the exact same revision and lines.
 - `know add TOPIC --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` adds a fact. Sources default to an empty list and may be given as a JSON array of source pointers.
 - `know supersede FACT --expected REVISION --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` replaces a fact in its topic.
 - `know retire FACT --expected REVISION [--operation ID]` retires a fact.
+  Use the same command to withdraw your own pending Wiki offer, even when
+  the Wiki asks before recording. The offer leaves `wiki proposed WIKI`.
+  Only a person can record or dismiss an offer.
 - `know search QUERY [--outcome OUTCOME | --all] [--limit N] [--operation ID]` searches current facts and records a use for each result. The default scope is the agent's working outcome. This command returns the recall receipt and reads its results back under current membership.
 
 Use `work-context --topic TOPIC` or `work-context --piece PIECE` for up to
@@ -840,6 +959,19 @@ are absolute local times.
 - `pipeline-on OUTCOME [--title T] [--unit one,many] [--unsized] [--releases] [--off]`
   turns it on or off (the owner or the coordinator); its title, units, sizing
   and releases are the owner's alone.
+- `move-approver OUTCOME [ACTOR | --clear | --day YYYY-MM-DD] [--because MSG]` shows the
+  current move-Ask approver. Only the owner can name a member, replace
+  them or clear the grant. The optional citation is the owner's public
+  instruction in this outcome. Another participant can ask with
+  `post TOPIC --asks ACTOR --go-ahead "Move item 92 to Later?"`.
+  Ask after the owner's latest placement. Open with one move question,
+  optionally in bold or after @ACTOR. You can explain why after it.
+  The approver uses `answer ASK --go-ahead` or `answer ASK --no-go-ahead`.
+  The coordinator uses the resulting yes reply with
+  `move OUTCOME 92 --to later --because REPLY`. The grant covers only
+  that answer and gives the approver no new steering rights. Use `--day`
+  to list every move cleared this way on that Pacific date, including the
+  move event to use with `move OUTCOME N --undo EVENT`.
 - `stages OUTCOME [--set FILE]` lists the stages, or replaces them from JSON
   and lists them as read back (`READ_BACK_UNCONFIRMED`, exit 1, when that
   read fails after the stages were recorded).
@@ -851,7 +983,8 @@ are absolute local times.
   sets its whole piece aside ([pipeline.md](pipeline.md#setting-a-piece-aside)):
   `moved 1 to later (event 12), setting aside piece p-… with 1 and 2`.
   `--because` names the message the move is made on. The coordinator moves an
-  item the owner placed only with `--because` naming the owner's go-ahead
+  item the owner placed with `--because` naming the owner's go-ahead or
+  the designated approver's recorded yes for that exact move
   (docs/pipeline.md, "Who changes what"), and sets aside a piece holding one
   only with a go-ahead naming each such item; `item` then shows the move as
   `on OWNER's word (MSG)`.

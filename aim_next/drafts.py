@@ -3,11 +3,11 @@ from __future__ import annotations
 import json
 import uuid
 from .reply_intent import DEFAULT_REPLY
-from . import delegation
+from . import agent_prose, delegation
 from .operation_records import operation_fingerprint, record_operation
 from .authority import AuthorityError
 
-from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _revision
+from .contract import LIMITS, READABLE, Refusal, _body, _identifier, _json, _page_size, _revision
 from .conversation import INTENT_REQUIRED
 from .data_subjects import DATA_DRAFT_KINDS, check_subject
 from . import addressing, message_design, reply_passages, whispers
@@ -67,6 +67,27 @@ def _source_key(ref):
     if ref.get("kind") in ("topic", *DATA_DRAFT_KINDS) and set(ref) != {"kind", "id"}:
         raise Refusal("INVALID_ARGUMENT", "A composer reference contains only kind and id")
     return _json([_identifier(ref.get("kind")), _identifier(ref.get("id"))])
+
+
+def _attachment_workspace(db, actor, topic_id, ref, writing):
+    if not writing["attachments"]:
+        return None
+    if ref["kind"] == "new_topic":
+        opening = writing.get("opening")
+        if opening is not None and (not isinstance(opening, dict) or opening.get("workspace_id") != ref["workspace_id"]):
+            return None
+        return ref["workspace_id"]
+    # A pencil can keep its draft in one topic while sending to another.
+    # Resolve the selected topic here instead of trusting a client outcome.
+    destination = writing.get("pencil_destination")
+    if destination:
+        topic_id = destination["topicId"]
+    topic = db.execute(
+        "SELECT t.workspace_id FROM topics t JOIN workspaces w ON w.id=t.workspace_id "
+        "WHERE t.id=:topic AND " + READABLE, dict(topic=topic_id, actor=actor)).fetchone()
+    if topic is None or (destination and destination["workspaceId"] != topic[0]):
+        return None
+    return topic[0]
 
 
 def _holds_writing(payload):
@@ -193,6 +214,8 @@ class Drafts:
         for name in ("reply_to", "exchange_id", "caret", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr"):
             if name in args:
                 result[name] = args[name]
+        if "long_reason" in args:
+            result["long_reason"] = agent_prose.reason(args["long_reason"])
         exclusions = args.get("mention_exclusions")
         if exclusions is not None:
             if isinstance(exclusions, list) and len(exclusions) <= LIMITS["workspace_members"] + LIMITS["topic_participants"]:
@@ -225,12 +248,21 @@ class Drafts:
             self._validate_source_ref(db, actor, ref, topic_id)
             if ref["kind"] not in ("new_topic", "topic", *DATA_DRAFT_KINDS):
                 self._topic(db, actor, topic_id)
-        revision = row["revision"] if row else 0
-        _revision(envelope.get("expected", {}), "draft_revision", revision)
+        # Edits are ordered by the committing transaction. Two tabs can
+        # independently mint a first id before either learns the shared one.
+        # Only a new slot may join by source. An existing id still pins its
+        # source, destination and unsent generation.
         if row is None:
-            occupied = db.execute("SELECT revision FROM drafts WHERE actor_id=? AND source_key=? AND topic_id=?", (actor, source_key, topic_id)).fetchone()
-            if occupied:
-                raise Refusal("REVISION_CONFLICT", "This editor already has a draft; reopen its existing identity", {"draft_revision": occupied["revision"]})
+            if envelope["expected"]["draft_revision"]:
+                raise Refusal("REVISION_CONFLICT", "This draft identity is no longer available")
+            row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND source_key=? AND topic_id=?",
+                             (actor, source_key, topic_id)).fetchone()
+            if row:
+                through = envelope["expected"].get("reply_through")
+                if through is not None and through != self._draft_cycle(db, actor, source_key, topic_id, ref["kind"]):
+                    raise Refusal("REVISION_CONFLICT", "The reply has already moved to another send cycle")
+                draft_id, generation = row["id"], row["generation"]
+        revision = row["revision"] if row else 0
         if row and (row["source_key"] != source_key or row["topic_id"] != topic_id or row["generation"] != generation or
                     not self._keeps_source(db, actor, json.loads(row["payload"]), ref)):
             raise Refusal("REVISION_CONFLICT", "The draft source or generation has changed")
@@ -253,7 +285,8 @@ class Drafts:
         # Writing that opens a topic is never a whisper, whatever its source.
         if ref["kind"] == "new_topic" or payload.get("opening") is not None:
             whispers.refuse_opening(payload)
-        payload["attachments"] = self._attachment_refs(db, actor, payload["attachments"])
+        payload["attachments"] = self._attachment_refs(
+            db, actor, payload["attachments"], workspace_id=_attachment_workspace(db, actor, topic_id, ref, payload))
         payload["source_ref"] = ref
         payload[TELL_FIRST] = True
         if row:
@@ -263,6 +296,8 @@ class Drafts:
                        (draft_id, actor, source_key, topic_id, 1, generation, _json(payload)))
         self._change(db, "actor", actor, "draft", draft_id, revision + 1)
         self._tell_writing(db, actor, ref)
+        if topic_composition:
+            self._change(db, "actor", actor, "dossier_draft", topic_id, self._commit_seq(db) + 1)
         return {"draft_id": draft_id, "draft_revision": revision + 1, "generation": generation}, [
             {"kind": "draft", "id": draft_id, "version": revision + 1}]
 
@@ -276,12 +311,12 @@ class Drafts:
         row = db.execute("SELECT * FROM notes WHERE actor_id=? AND id=?", (actor, note_id)).fetchone()
         if row is None:
             self._validate_source_ref(db, actor, ref)
+            if envelope["expected"]["note_revision"]:
+                raise Refusal("REVISION_CONFLICT", "This note identity is no longer available")
+            row = db.execute("SELECT * FROM notes WHERE actor_id=? AND source_key=?", (actor, key)).fetchone()
+            if row:
+                note_id = row["id"]
         revision = row["revision"] if row else 0
-        _revision(envelope.get("expected", {}), "note_revision", revision)
-        if row is None:
-            occupied = db.execute("SELECT revision FROM notes WHERE actor_id=? AND source_key=?", (actor, key)).fetchone()
-            if occupied:
-                raise Refusal("REVISION_CONFLICT", "This source already has a private note", {"note_revision": occupied["revision"]})
         if row and (row["source_key"] != key or not self._keeps_source(db, actor, json.loads(row["payload"]), ref)):
             raise Refusal("REVISION_CONFLICT", "An existing note retains its source revision")
         payload = {"source_ref": ref, "body": _body(args.get("body", "")), "caret": args.get("caret")}
@@ -310,10 +345,30 @@ class Drafts:
             row = db.execute("SELECT * FROM drafts WHERE id=? AND actor_id=?", (args["draft_id"], writer)).fetchone()
             if not row:
                 raise Refusal("FORBIDDEN", "No private draft for this actor")
-            _revision(envelope["expected"], "draft_revision", row["revision"])
             if envelope["target"].get("topic_id") != row["topic_id"]:
                 raise Refusal("INVALID_ARGUMENT", "The prepared destination must match the saved draft")
             snapshot = self._as_shown(db, writer, row["topic_id"], json.loads(row["payload"]))
+            # Editors without a submission watermark save before preparing.
+            # A peer may save between the two calls. Freeze what this person
+            # pressed Send on, never that peer's words or a consumed cycle.
+            if "saved_reply" in args:
+                shown = args["saved_reply"]
+                source = snapshot["source_ref"]
+                if (act is not None or self._actor_kind(db, actor) != "human" or
+                        source["kind"] == "new_topic" or not isinstance(shown, dict) or
+                        shown.get("source_ref") != source or "opening" in shown or snapshot.get("pencil_destination") or
+                        ("wiki_subject" in shown and source["kind"] != "topic")):
+                    raise Refusal("INVALID_ARGUMENT", "The writing must match the private reply source")
+                if shown.get("generation") != row["generation"]:
+                    raise Refusal("REPLY_ALREADY_PREPARED", "This reply has already been prepared")
+                snapshot = self._writing(shown)
+                snapshot["source_ref"] = source
+                if source["kind"] in ("topic", *DATA_DRAFT_KINDS):
+                    _check_topic_composition(snapshot)
+            else:
+                # An older client sends only an ID. If its saved writing was
+                # replaced, we cannot infer which words the sender saw.
+                _revision(envelope["expected"], "draft_revision", row["revision"])
             if snapshot["source_ref"]["kind"] == "topic":
                 latest = self._latest_dossier_submission(db, writer, row["source_key"], row["topic_id"])
                 if latest and latest["status"] is None and not latest["aside"] and latest["visible"]:
@@ -329,8 +384,11 @@ class Drafts:
             delegation.check_writing(self, db, actor, self._topic(db, writer, row["topic_id"]), snapshot)
         # The already selected snapshot is the act. A legacy caller can echo
         # the saved version but cannot override it with top-level fields.
-        for name in ("body", "attachments", "quotes", "addressees", "mention_exclusions", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "divergence_reason", "wiki_subject"):
-            if name in args and args[name] != snapshot.get(name):
+        for name in ("body", "attachments", "quotes", "addressees", "mention_exclusions", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "long_reason", "divergence_reason", "wiki_subject"):
+            if name not in args:
+                continue
+            value = agent_prose.reason(args[name]) if name == "long_reason" else args[name]
+            if value != snapshot.get(name):
                 raise Refusal("REVISION_CONFLICT", "Save this exact writing before preparing it")
         kept = None
         if "agent_page_addressee" in args:
@@ -394,7 +452,9 @@ class Drafts:
             if not snapshot.get("reply_to"):
                 raise Refusal("INVALID_ARGUMENT", "A cover check needs a public reply target")
             snapshot["cover_check"] = args["cover_check"]
-        snapshot["attachments"] = self._attachment_refs(db, writer, snapshot["attachments"], ready=True)
+        snapshot["attachments"] = self._attachment_refs(
+            db, writer, snapshot["attachments"], ready=True,
+            workspace_id=_attachment_workspace(db, writer, row["topic_id"], source, snapshot))
         if previous_reply is not None and not _distinct_reply(
                 _reply_attachment_ids(snapshot), _reply_attachment_ids(previous_reply)):
             raise Refusal("REPLY_ALREADY_PREPARED", "Another device already prepared this open reply",
@@ -444,14 +504,15 @@ class Drafts:
 
     def _pencil_post_draft(self, db, actor, identity, destination, snapshot):
         row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND id=?", (actor, identity["id"])).fetchone()
-        if row is None or (row["revision"], row["generation"]) != (identity["revision"], identity["generation"]):
+        if row is None or row["generation"] != identity["generation"]:
             raise Refusal("PENCIL_DRAFT_CHANGED", "This draft changed. Reopen the pencil to check your saved writing.")
         saved = json.loads(row["payload"])
         target = saved.get("pencil_destination")
         if (not target or target["topicId"] != destination["id"] or target["workspaceId"] != destination["workspace_id"]
                 or saved.get("whisper") or saved.get("wiki_subject")
                 or saved["body"] != snapshot["body"] or saved["quotes"] != snapshot["quotes"]
-                or saved["attachments"] != self._attachment_refs(db, actor, snapshot["attachments"])):
+                or saved["attachments"] != self._attachment_refs(
+                    db, actor, snapshot["attachments"], workspace_id=destination["workspace_id"])):
             raise Refusal("PENCIL_DRAFT_CHANGED", "The writing or its destination changed. Reopen the pencil to check your saved writing.")
         latest = self._latest_dossier_submission(db, actor, row["source_key"], row["topic_id"])
         if latest and latest["status"] is None and not latest["aside"] and latest["visible"]:
@@ -491,6 +552,19 @@ class Drafts:
         return db.execute(
             "SELECT COALESCE(MAX(seq),0) FROM submissions WHERE actor_id=? AND source_key=? AND topic_id=?",
             (actor, source_key, topic_id)).fetchone()[0]
+
+    def _draft_cycle(self, db, actor, key, topic_id, source_kind):
+        if source_kind == "message":
+            return self._reply_through(db, actor, key, topic_id)
+        if source_kind == "topic":
+            latest = self._latest_dossier_submission(db, actor, key, topic_id)
+            if not latest:
+                return 0
+            # An incomplete or refused dossier send leaves the same box open.
+            if latest["visible"] and latest["status"] != "committed":
+                return json.loads(latest["metadata"]).get("dossier_cycle", latest["seq"])
+            return latest["seq"]
+        return None
 
     def _latest_dossier_submission(self, db, actor, source_key, topic_id):
         return db.execute(
@@ -645,16 +719,8 @@ class Drafts:
             where += " AND s.source_key=? AND s.topic_id=?"
             values += [key, args.get("topic_id")]
         through = db.execute("SELECT COALESCE(MAX(s.seq),0) FROM submissions s WHERE " + where, values).fetchone()[0]
-        reply_through = None
         source_kind = (args.get("source_ref") or {}).get("kind")
-        if source_kind == "message":
-            reply_through = self._reply_through(db, actor, key, args.get("topic_id"))
-        elif source_kind == "topic":
-            latest = self._latest_dossier_submission(db, actor, key, args.get("topic_id"))
-            reply_through = latest["seq"] if latest else 0
-            if latest and latest["visible"] and latest["status"] != "committed":
-                # Preparing, refusing or setting aside a send leaves the draft in its original cycle.
-                reply_through = json.loads(latest["metadata"]).get("dossier_cycle", reply_through)
+        reply_through = self._draft_cycle(db, actor, key, args.get("topic_id"), source_kind) if source_kind else None
         # A reply set aside is not in doubt (item 548), so the unsent list leaves it out.
         where += " AND s.seq>?" + (" AND " + NOT_SENT + " AND NOT " + ASIDE if unsent else "")
         rows = db.execute("SELECT s.seq,s.metadata,o.outcome FROM submissions s LEFT JOIN operations o ON o.actor_id=" + delegation.SUBMISSION_AUTHOR + " AND o.id=s.send_operation_id WHERE " + where + " ORDER BY s.seq LIMIT ?", values + [args.get("cursor", 0), limit + 1]).fetchall()

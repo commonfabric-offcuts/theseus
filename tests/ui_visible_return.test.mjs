@@ -100,6 +100,24 @@ function fixture({ useShell = false, distinctReply = false } = {}) {
   return { doc, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, make, move, native: () => native };
 }
 
+test('1611 a pointer press quiets the same focused dossier until the next navigation key', () => {
+  for (const keys of [{ key: 'Tab' }, { key: 'ArrowRight', metaKey: true }, { key: 'ArrowDown' }]) {
+    const { doc, host, toggle, pointerDown, press } = fixture();
+    const pointer = () => host.getAttribute('data-dossier-pointer') !== null;
+    doc.activeElement = toggle;
+    toggle.focusVisible = true;
+    assert.equal(pointer(), false);
+    pointerDown(toggle);
+    assert.equal(doc.activeElement, toggle);
+    assert.equal(pointer(), true);
+    press({ key: 'Meta', metaKey: true });
+    press({ key: 'ArrowRight', isComposing: true });
+    assert.equal(pointer(), true, 'a modifier or composition alone does not navigate');
+    press({ ...keys, stopped: true }); // Only the capture listener controls the ring.
+    assert.equal(pointer(), false, keys.key);
+  }
+});
+
 test('1330 the message bar tracks page geometry only while a message is lit', () => {
   const { menu, doc, host, a, b } = fixture();
   const { sizes } = menu;
@@ -211,6 +229,15 @@ test('784 a rail link showing its actual focus ring keeps native navigation', ()
   const e = f.press(); assert.equal(e.defaultPrevented, false); assert.equal(f.native(), 1); assert.deepEqual(f.calls, []);
 });
 
+test('1465 Return on Make coordinator activates the card even with no visible focus ring', () => {
+  const f = fixture(), button = f.make('button', 'agent-card-coordinate', f.doc.body);
+  f.menu.light(f.a);
+  button.focus();
+  assert.equal(f.press().defaultPrevented, false);
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.native(), 1);
+});
+
 test('528 the focused Cover changes disclosure owns Return without a focus ring', () => {
   const f = fixture(), disclosure = f.make('button', 'stack-cover-changes', f.section);
   f.menu.light(f.a);
@@ -303,4 +330,15 @@ test('784 default no-outline route uses the existing pencil sheet on this page, 
 test('784 unringed rail focus over an inert feed opens New message, never the covered outline or rail topic', () => {
   const f = fixture(); f.menu.light(f.a); f.host.parentElement.setAttribute('inert', ''); f.doc.activeElement = f.link;
   f.press(); assert.deepEqual(f.calls, [['write', null]]); assert.equal(f.native(), 0);
+});
+
+test('1557 the visible outcome link keeps Return following a pointer press', () => {
+  const f = fixture(), link = f.make('a', 'workspace-eyebrow-link', f.doc.body);
+  link.setAttribute('href', '?conversation=w1');
+  f.menu.light(f.a);
+  f.pointerDown(link);
+  link.focus();
+  assert.equal(f.press().defaultPrevented, false);
+  assert.equal(f.native(), 1);
+  assert.deepEqual(f.calls, []);
 });

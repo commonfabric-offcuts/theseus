@@ -82,9 +82,13 @@ export class RailHotkeys {
     this.choices.refresh(); this.paint();
   }
   ready(handles) { this.handles=handles; this.bind(handles.bootstrap); }
-  rows() { return [...this.root.querySelectorAll('a[href]')]; }
+  rows() {
+    const rows = [...this.root.querySelectorAll('a[href]')];
+    if (this.health) rows.push(this.health);
+    return rows;
+  }
   describe(row) {
-    if (!row || !this.root.contains(row)) return null;
+    if (!row || (row !== this.health && !this.root.contains(row))) return null;
     try {
       const url = new URL(row.href,this.doc.defaultView.location.href);
       if (url.origin !== this.doc.defaultView.location.origin || url.pathname !== '/') return null;
@@ -94,7 +98,7 @@ export class RailHotkeys {
       if (row.dataset.topicId) target = {kind:'topic',id:row.dataset.topicId};
       else if (row.dataset.workspaceId) target = {kind:'workspace',id:row.dataset.workspaceId};
       const id = targetKey(target), copy = row.cloneNode(true);
-      for (const part of copy.querySelectorAll('.rail-hotkeycap, .sr-only, .unread-count, .topic-state, .topic-work, .standing')) part.remove();
+      for (const part of copy.querySelectorAll('.rail-hotkeycap, .sr-only, .unread-count, .rail-need, .topic-state, .topic-work, .standing')) part.remove();
       const label = labelText(copy.textContent.replace(/\s+/g,' ').trim());
       return label ? { id,target,label } : null;
     } catch { return null; }
@@ -104,7 +108,7 @@ export class RailHotkeys {
     this.choices.assign(item.target,digit,item.label); this.paint();
   }
   keydown(event) {
-    if (event.defaultPrevented || event.isComposing || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || !this.bound || !this.current() || this.handles?.readable?.()===false || this.root.closest('[inert]')) return false;
+    if (event.target?.closest?.('#settings-dialog') || event.defaultPrevented || event.isComposing || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || !this.bound || !this.current() || this.handles?.readable?.()===false || this.root.closest('[inert]')) return false;
     const digit = /^Digit([0-9])$/.exec(event.code ?? '')?.[1];
     const item = this.choices.values.find(item=>item.digit===digit);
     if (!item) return false;
@@ -130,7 +134,7 @@ export class RailHotkeys {
       if (cap.textContent!==mine.digit) cap.textContent=mine.digit;
       row.classList.add('rail-has-hotkey'); row.setAttribute('aria-keyshortcuts','Alt+'+mine.digit);
     }
-    const keys = this.root.querySelector('.ol-keys');
+    const keys = this.doc.getElementById('keyboard-shortcuts');
     if (keys) {
       let guide=keys.querySelector('.rail-hotkey-guide');
       const words='Option + number: '+(RAIL_DIGITS.flatMap(digit=>this.choices.values.filter(item=>item.digit===digit).map(item=>`${digit} — ${item.label}`)).join('; ') || 'assign a number in an item’s context menu.');

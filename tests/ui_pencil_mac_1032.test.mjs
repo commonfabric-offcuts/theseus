@@ -48,7 +48,7 @@ test('Command-N starts a dossier on the topic without taking the folder, note or
   assert.equal(used, true);
   assert.equal(event.defaultPrevented, true);
   assert.deepEqual(f.calls, ['pop', 'message']);
-  assert.equal(pencilShortcut(chord, 'conversation'), null);
+  assert.equal(pencilShortcut(chord, true), null);
   for (const modifier of ['altKey', 'ctrlKey', 'shiftKey', 'isComposing'])
     assert.equal(pencilShortcut({ ...chord, [modifier]: true }), null);
   assert.equal(pencilShortcut({ code: 'KeyN', altKey: true }), 'note-card');

@@ -44,14 +44,17 @@ class HeartbeatCase(ReaderCase):
         return self.sql("SELECT private_to FROM messages WHERE author_id=? AND operation_id LIKE 'pulse-refresh:%' "
                         "ORDER BY seq", (HEALTH_ACTOR,))
 
-    def test_hand_default_shared_permission_fence_and_unschedule(self):
-        self.assertEqual(self.heartbeat(), dict(cadence="hand", revision=0, writer_id="agent-a",
+    def test_activity_default_shared_permission_fence_and_unschedule(self):
+        self.assertEqual(self.heartbeat(), dict(cadence="after_activity", revision=0, writer_id="agent-a",
                                                 coordinator=True, can_change=True, next_due_ms=None))
         self.participation("other-reader", True)
         self.assertFalse(self.heartbeat("other-reader")["can_change"])
         self.rejected(self.schedule("morning", actor="other-reader"), "FORBIDDEN")
         self.rejected(self.schedule("weekly"), "INVALID_ARGUMENT")
         self.rejected(self.schedule(["morning"]), "INVALID_ARGUMENT")
+        # The public opening arms the new default. A summary clears it.
+        with clock(START):
+            self.write()
         self.renew(START)
         self.assertEqual(self.notices(), [])
         with clock(START):
@@ -136,21 +139,26 @@ class HeartbeatCase(ReaderCase):
         self.renew(fall)
         self.assertEqual(len(self.notices()), 2)
 
-    def test_unavailable_writer_retries_and_archived_topic_stays_quiet(self):
+    def test_unavailable_writer_waits_for_another_post_and_archived_topic_stays_quiet(self):
         with clock(START):
             self.committed(self.schedule("after_activity"))
         self.sql("UPDATE actors SET enabled=0 WHERE id='agent-a'")
         self.assertIsNone(self.heartbeat()["writer_id"])
         self.renew(START)
         self.assertEqual(self.notices(), [])
+        self.assertEqual(self.sql("SELECT key FROM metadata WHERE key LIKE 'pulse-due:%'"), [])
         self.sql("UPDATE actors SET enabled=1 WHERE id='agent-a'")
         self.renew(START + HOUR)
-        self.assertEqual(self.notices(), [("agent-a",)])
+        self.assertEqual(self.notices(), [])
         with clock(START + HOUR):
+            self.post()
+        self.renew(START + HOUR + 1000)
+        self.assertEqual(self.notices(), [("agent-a",)])
+        with clock(START + HOUR + 1000):
             self.write()
             self.post()
         self.sql("UPDATE topics SET archived=1 WHERE id='t1'")
-        self.renew(START + 2 * HOUR)
+        self.renew(START + 2 * HOUR + 1000)
         self.assertEqual(self.notices(), [("agent-a",)])
 
     def test_existing_summary_ignores_older_messages_and_idle_tick_reads_only_the_index(self):

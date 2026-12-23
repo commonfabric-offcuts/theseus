@@ -1,4 +1,5 @@
 import { currentImages, imageBarrier, freezeImages, readableUploads, refusedAtDraft } from './upload-state.mjs';
+import { freezeKnowledgeLinks, restoreKnowledgeLinks } from './knowledge-draft.mjs';
 
 // Private writing state. DOM, transport and persistence are separate owners.
 const copy = value => structuredClone(value);
@@ -16,6 +17,15 @@ export const noWriting = () => copy(NO_WRITING);
 export function addressingChoice(choice) {
   if (choice === 'whisper') return { whisper: true, intent: null };
   return { whisper: false, intent: choice };
+}
+
+// The first attachment counts as writing. A Send waiting for that attachment
+// must expect the same names and intent as the edit that attaches it.
+export function offeredAddressing(draft, offered, addressing) {
+  return {
+    addressees: [...offered, ...draft.addressees.filter(name => !offered.includes(name))],
+    ...(addressing && draft.intent == null && draft.whisper == null ? addressingChoice(addressing.intent) : {}),
+  };
 }
 
 // Whether there is anything to send: words (a quote is words in the field) or
@@ -190,11 +200,9 @@ export class Editor {
       else if (Object.hasOwn(patch, field)) this.draft[field] = copy(patch[field]);
     }
     if (offered.length && holdsWriting(this.draft)) {
-      this.draft.addressees = [...offered, ...this.draft.addressees.filter(name => !offered.includes(name))];
-      if (addressing && this.draft.intent == null && this.draft.whisper == null) {
-        Object.assign(this.draft, addressingChoice(addressing.intent));
-        addressing.applied = true;
-      }
+      const choice = offeredAddressing(this.draft, offered, addressing);
+      Object.assign(this.draft, choice);
+      if (Object.hasOwn(choice, 'intent')) addressing.applied = true;
     }
     if (addressing?.applied && this.draft.addressees.every(name => addressing.names.includes(name)) &&
         !holdsWriting({ ...this.draft, addressees: [] })) {
@@ -241,8 +249,17 @@ export class Editor {
     const result = receipt.result ?? {};
     const revision = kind === 'note.save' ? result.note_revision : result.draft_revision;
     if (!Number.isInteger(revision) || revision < (target.revision ?? 0)) return false;
-    if (kind === 'draft.save' && (result.draft_id !== target.id || result.generation !== target.generation)) return false;
-    if (kind === 'note.save' && result.note_id !== target.id) return false;
+    const note = kind === 'note.save', id = note ? result.note_id : result.draft_id;
+    if (typeof id !== 'string' || !id || !note && (typeof result.generation !== 'string' || !result.generation)) return false;
+    // Concurrent first saves start with provisional identities. The recorded
+    // reply to this exact operation binds both tabs to the winning slot.
+    if (id !== target.id || !note && result.generation !== target.generation) {
+      if (ticket.draft.revision !== 0 || target.revision !== 0 || revision < 2 || id === target.id) return false;
+      // The local successor still awaits its own generation and revision.
+      if (pending && this.draft.id === target.id && this.draft.revision === null) this.draft.id = id;
+      target.id = id;
+      if (!note) target.generation = result.generation;
+    }
     target.revision = revision;
     if (pending) pending.savedVersion = Math.max(pending.savedVersion ?? -1, ticket.localVersion);
     else if (bindDraft) { this.ackVersion = Math.max(this.ackVersion, ticket.localVersion); this.follow(); }
@@ -277,6 +294,7 @@ export class Editor {
       status: 'preparing', preparationConfirmed: false, receipt: null, presentPending: true,
     };
     freezeImages(this, submission);
+    freezeKnowledgeLinks(this, submission);
     this.submissions.push(submission);
     // A stays visible in submissions. New keystrokes have a separate local home
     // immediately, even before the server assigns the successor generation.
@@ -335,6 +353,7 @@ export class Editor {
         holdsWriting(this.draft) || this.imageReservation || this.imageBusy || this.uploadOpaque ||
         (visibleDossier(item) ? this.sendConflict : this.conflict) || this.authorityRecovery) return false;
     for (const field of DRAFT_FIELDS) if (Object.hasOwn(item.snapshot, field)) this.draft[field] = copy(item.snapshot[field]);
+    restoreKnowledgeLinks(this, item);
     this.replyEdit = this.visibleReply && item.snapshot.reply_through === this.draft.reply_through &&
       Number.isSafeInteger(item.replyEditCommit) ? { through: this.draft.reply_through, commit: item.replyEditCommit } : null;
     this.localVersion++;
@@ -389,19 +408,22 @@ export function restoreEditor(context, serverDraft, journal) {
     for (const field of ['format', 'key', 'context', 'sourceRef', 'draft', 'localVersion', 'ackVersion', 'submissions', 'conflict', 'clientCycleId', 'uploadState', 'attempts', 'activeAuthority', 'authorityRecovery', 'replyEdit']) delete editor.journalExtras[field];
   }
   const unsettled = journal.submissions.some(item => ['preparing', 'prepared'].includes(item.status) && !item.detached);
-  const kept = journal.format === 2 || journal.localVersion > journal.ackVersion || unsettled || journal.conflict;
+  const pendingSave = journal.attempts?.some(entry => entry.ticket && !entry.receipt && !entry.detached);
+  const dirty = journal.localVersion > journal.ackVersion;
+  const protectedWork = unsettled || journal.authorityRecovery || editor.uploadOpaque ||
+    journal.uploadState?.entries?.length || journal.submissions.some(item => item.waitingForBox && !item.detached);
+  const conflict = journal.conflict;
+  const oldRevision = conflict && (conflict.error?.code === 'REVISION_CONFLICT' || !conflict.error && conflict.remote);
+  const kept = dirty || pendingSave || protectedWork || conflict && !oldRevision;
   if (kept) {
     for (const field of ['sourceRef', 'draft', 'localVersion', 'ackVersion', 'submissions', 'conflict']) editor[field] = copy(journal[field]);
     if (context.sourceRef.kind === 'topic' && !Number.isSafeInteger(editor.draft.reply_through) &&
         Number.isSafeInteger(serverDraft?.reply_through)) editor.draft.reply_through = serverDraft.reply_through;
-    // A successor whose prepare reply was lost must first reconcile preparation.
-    // A different server revision in a known generation is a visible conflict.
-    if (serverDraft && editor.draft.generation && !(journal.conflict && !Object.hasOwn(journal.conflict, 'remote')) &&
-        (serverDraft.generation !== editor.draft.generation || serverDraft.revision !== editor.draft.revision ||
-         journal.format === 2 && editor.submissions.some(item => refusedAtDraft(item, serverDraft)))) {
-      editor.conflict = { remote: copy(serverDraft), attempted: copy(editor.draft),
-        ...(editor.visibleReply ? { error: { code: 'REVISION_CONFLICT' } } : {}) };
-    }
+    // Offline input still belongs to the same box. Its next save is an
+    // ordinary write. A send that rotated the slot must reconcile separately.
+    if (oldRevision && !unsettled && (!serverDraft?.revision ||
+        editor.draft.revision === 0 || editor.draft.id === serverDraft.id && editor.draft.generation === serverDraft.generation))
+      editor.conflict = null;
   }
   const sameRevision = serverDraft && ['id', 'generation', 'revision'].every(
     field => serverDraft[field] === journal.draft[field]);

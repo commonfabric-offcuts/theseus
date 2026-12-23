@@ -8,7 +8,7 @@ import reader_fixture as fixtures
 from aim_next.contract import LIMITS
 
 
-FIELDS = {"id", "unread", "addressed", "build", "cover_waiting", "wait_counts", "light", "color", "color_revision"}
+FIELDS = {"id", "unread", "addressed", "needs_you", "build", "cover_waiting", "wait_counts", "light", "color", "color_revision"}
 
 
 class OutlineCountsCase(fixtures.ReaderCase):
@@ -30,6 +30,7 @@ class OutlineCountsCase(fixtures.ReaderCase):
                                     target={"topic_id": "t1"}, expected={"topic_revision": version}))
         arrived = self.counts()[0]
         self.assertEqual((arrived["unread"], arrived["addressed"]), (before["unread"] + 1, before["addressed"] + 1))
+        self.assertEqual(arrived["needs_you"], 1)
         self.assertEqual(arrived["light"]["light"], "waiting")
         self.assertEqual(arrived["light"]["short"]["count"], 1)
         listed = self.store.view("owner", "workspaces", {})["items"][0]
@@ -41,6 +42,7 @@ class OutlineCountsCase(fixtures.ReaderCase):
         self.assertEqual((read["unread"], read["addressed"]), (before["unread"], before["addressed"]))
         self.committed(self.command("message.mark", {"marked": True}, target={"message_id": message}, expected={"mark_revision": 0}))
         marked = self.counts()[0]
+        self.assertEqual(marked["needs_you"], 0)
         self.assertEqual((marked["unread"], marked["addressed"]), (read["unread"] + 1, read["addressed"]))
         self.committed(self.command("message.mark", {"marked": False}, target={"message_id": message}, expected={"mark_revision": 1}))
         self.assertEqual(self.counts()[0], read)

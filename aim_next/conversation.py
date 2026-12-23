@@ -1,19 +1,21 @@
 from __future__ import annotations
 
+from .people import reader_title
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
-from . import delegation, dossier_exchanges, mail_delivery, message_design
-from . import agent_tldr, reply_passages
+from . import delegation, dossier_exchanges, mail_delivery, media_removal, message_design
+from . import agent_prose, agent_tldr, reply_passages
 from . import addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
-from . import data_subjects
+from . import data_subjects, wiki_done
 from .wiki_notes import NOTES_PREFIX, visible_notes_quote
 
 import json
 import uuid
 from collections import Counter
+from itertools import islice
 
 from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, manages_topic, _body, _identifier, _json, _page_size, _prefix, _revision
 from .delivery import _now_ms
@@ -226,7 +228,7 @@ IMAGE_WINDOW = 200
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
-POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr", "cover_check"}
+POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr", "long_reason", "cover_check", "wiki_done"}
 
 
 def _preview(value, size=1024):
@@ -247,10 +249,10 @@ def _reply_words_preview(whole, cut, basis):
     return {"tail": body[visible:], "partial": len(body) < len(words)}
 
 
-def _topic_display_title(db, topic):
+def _topic_display_title(db, actor, topic):
     if topic["kind"] == "conversation":
         return db.execute("SELECT title FROM workspaces WHERE id=?", (topic["workspace_id"],)).fetchone()[0]
-    return topic["title"]
+    return reader_title(db, actor, topic["workspace_id"], topic["id"], topic["title"])
 
 
 class Conversation:
@@ -480,7 +482,7 @@ class Conversation:
                 or not isinstance(confirmation, str) or not confirmation.strip() or len(confirmation) > 300):
             raise Refusal("INVALID_ARGUMENT", "A no-decision confirmation names a reason of up to 300 characters for a public Tell")
         snapshot = self._writing({key: value for key, value in args.items()
-                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues", "mail_delivery", "design", "cover_check")},
+                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues", "mail_delivery", "design", "cover_check", "wiki_done")},
                                  mail=delivery is not None)
         # An Ask that asks for a go-ahead offers its people ✅ and 🚫 (reactions.py); only a post says so.
         snapshot["go_ahead"] = go_ahead_flag(args)
@@ -505,11 +507,12 @@ class Conversation:
                 raise Refusal("DESTINATION_AUDIENCE_CHANGED",
                               "The selected destination has different people named in the writing. Your draft is kept.")
         exchange = dossier_exchanges.write_value(self, db, actor, snapshot, args)
+        receipt = wiki_done.count(self, db, actor, args["wiki_done"]) if "wiki_done" in args else None
         deferred_superseded = [] if blocks is not None else None
         deferred_reopened = [] if blocks is not None else None
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot,
                                          mail=delivery is not None, label_key=dossier_exchanges.label_key(exchange),
-                                         cover_check=args.get("cover_check"),
+                                         cover_check=args.get("cover_check"), wiki_receipt=receipt,
                                          deferred_superseded_blocks=deferred_superseded,
                                          deferred_reopened_topics=deferred_reopened)
         if delivery is not None:
@@ -522,6 +525,8 @@ class Conversation:
             # A post's subjects are written with it, so an ask and its subject never come apart (pipeline.py).
             topic = db.execute("SELECT id,workspace_id FROM topics WHERE id=?", (topic_id,)).fetchone()
             self._record_subjects(db, actor, topic, result["message_id"], subjects)
+            if args.get("ask_wait") and not snapshot["go_ahead"]:
+                self._bind_proposal_choices(db, actor, topic, result["message_id"], subjects)
         if blocks is not None:
             # What an ask holds is written with it, so the ask and the piece or release it holds never come apart (blocking.py).
             result = dict(result, blocks=self._record_blocks(db, result["message_id"], blocks))
@@ -691,7 +696,8 @@ class Conversation:
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
-                 message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False):
+                 message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False,
+                 wiki_receipt=None, own_attachments_only=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -748,7 +754,8 @@ class Conversation:
         # It is neither authored prose nor a take on the Conversation item.
         if run_notice and not (internal_notice and record_only and addressed_only and parent is not None):
             raise ValueError("A cover Run notice must be a generated, addressed-only reply")
-        basis = None if health_recovery or run_notice else reply_passages.validate(self, db, writer, snapshot)
+        basis = None if health_recovery or run_notice else reply_passages.validate(
+            self, db, writer, snapshot, decision_reply=decision_reply)
         intent = self._intent(db, actor, snapshot)
         ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
             snapshot["body"], snapshot["attachments"]) is None
@@ -775,7 +782,9 @@ class Conversation:
         if snapshot.get("go_ahead") and (intent != "ask" or private is not None):
             raise Refusal("INVALID_ARGUMENT", GO_AHEAD_NEEDS_ASK)
         linked = self._check_ask_wait(db, actor, topic, snapshot, intent, private) if cover_check is None else None
-        snapshot["attachments"] = self._attachment_refs(db, writer, snapshot["attachments"], ready=True, mail=mail)
+        snapshot["attachments"] = self._attachment_refs(
+            db, writer, snapshot["attachments"], ready=True, mail=mail,
+            workspace_id=None if mail or own_attachments_only else topic["workspace_id"])
         if not snapshot["body"].strip() and not snapshot["attachments"]:
             raise Refusal("EMPTY_MESSAGE", "A message needs writing or a ready attachment")
         if snapshot.get("exchange_id"):
@@ -884,6 +893,9 @@ class Conversation:
         message_id = message_id or "m-" + uuid.uuid4().hex
         sent_ms = _now_ms()
         advisory = {}
+        if (actor != HEALTH_ACTOR and not (internal_notice or record_only or run_notice)
+                and (agent_post if writer == actor else self._actor_kind(db, writer) == "agent")):
+            agent_prose.enforce(db, [private] if private else addressees, authored, snapshot.get("long_reason"), sent_ms)
         if (actor != HEALTH_ACTOR and (len(authored) > agent_tldr.BODY_LIMIT or "no_tldr" in snapshot)
                 and self._actor_kind(db, writer) == "agent"):
             advisory = agent_tldr.publication(db, writer, operation_id, authored, snapshot.get("no_tldr"), sent_ms)
@@ -897,6 +909,8 @@ class Conversation:
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        if wiki_receipt is not None:
+            wiki_done.record(db, message_id, sent_ms, wiki_receipt)
         if keep_watch:
             db.execute("UPDATE health_watches SET closed=0 WHERE source_id=? AND agent_id=?", (parent["id"], actor))
         if dossier is not None:
@@ -966,7 +980,8 @@ class Conversation:
         # still pending where it counts, is settled as reading it on screen
         # would. An agent's deliveries are its work, which it acknowledges
         # itself (delivery.ack), so its replies settle nothing.
-        if parent is not None and not health_recovery and self._actor(db, actor)["kind"] == "human":
+        # A scheduled Run can be authored by the disabled internal notice agent.
+        if parent is not None and not health_recovery and self._actor_kind(db, actor) == "human":
             # A human cannot receive the synthetic answer delivery for an agent's Ask.
             answered = db.execute("SELECT d.* FROM deliveries d INDEXED BY ordinary_message_delivery "
                                   "CROSS JOIN delivery_groups g ON g.id=d.group_id "
@@ -1009,6 +1024,8 @@ class Conversation:
         if not record_only:
             if settles:
                 covered += self._set_linked_wait(db, actor, parent["id"], False)
+                self._clear_answered_preview_timer(db, actor, parent["id"],
+                                                   decision_id=message_id if decision_reply else None)
             reopened = self._message_activity(db, topic, actor, message_id, sent_ms)
         if record_only:
             waited = []
@@ -1251,6 +1268,8 @@ class Conversation:
         if ref.get("kind") == "message" and not (source.get("withheld") or source.get("removal")):
             self._source_image_stars(db, actor, source)
         if ref.get("kind") == "message" and not (source.get("withheld") or source.get("removal") or source.get("withdrawal")):
+            if self._outside_access is None:
+                wiki_done.enrich(db, actor, {source["source_ref"]["id"]: source})
             current = source["revision"]
             if "edit_history_before" in ref:
                 before = ref["edit_history_before"]
@@ -1274,7 +1293,7 @@ class Conversation:
 
     def _view_reply_destination(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
-        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": _topic_display_title(db, topic),
+        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": _topic_display_title(db, actor, topic),
                 "archived": bool(topic["archived"])}}
 
     def _view_topic(self, db, actor, args):
@@ -1318,8 +1337,8 @@ class Conversation:
         if retired_revision is not None:
             topic['retired_revision'] = retired_revision
         topic = derived_conversation(topic, asks)
-        if topic["kind"] == "conversation":
-            topic["outcome_title"] = _topic_display_title(db, topic)
+        field = "outcome_title" if topic["kind"] == "conversation" else "title"
+        topic[field] = _topic_display_title(db, actor, topic)
         # D10: the outcome's target, closed, above the conversation; None for an outcome to keep with no target and no checks.
         target = None if self._outside_access is not None else self._outcome_target_line(db, actor, topic["workspace_id"])
         return {"instance_id": self.instance_id, "topic": topic, "participants": participants, "summary": summary,
@@ -1364,21 +1383,37 @@ class Conversation:
             "editor": None,
         }
         feed_budget = LIMITS["summary_utf8_bytes"] - _json_bytes(plain(answer)) + len("null")
-        answer["feed"] = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget)
-        counts = answer["feed"]["counts"]
+        attention_bytes = {}
+        feed = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget, opening_attention=attention_bytes)
+        answer["feed"] = feed
+        counts = feed["counts"]
         # Pack the existing cards and editor before the optional waiting-root projection.
         waiting_roots = counts.pop("waiting_roots")
-        left = LIMITS["summary_utf8_bytes"] - len(_json(plain(answer)).encode("utf-8"))
-        if left < 0:
+        left = LIMITS["summary_utf8_bytes"] - _json_bytes(plain(answer))
+        optional_bytes = sum(attention_bytes.values())
+        if left + optional_bytes < 0:
             raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
         try:
             answer["editor"] = self._view_editor_state(db, actor, {
                 "source_ref": {"kind": "topic", "id": topic_id},
                 "topic_id": topic_id, "limit": 20, "unsent": True,
-            }, submission_budget=left + len("null"))
+            }, submission_budget=left + optional_bytes + len("null"))
         except Refusal as exc:
             if exc.code != "VIEW_TOO_LARGE":
                 raise
+        if attention_bytes:
+            media_removal.project(db, answer["editor"])
+            over = _json_bytes(plain(answer["editor"])) - len("null") - left
+            if 0 < over <= optional_bytes:
+                # Preserve the combined editor when the ordinary feed left
+                # enough room. Discard sparse rows from the end of the preview.
+                drop = set()
+                for mid, size in reversed(attention_bytes.items()):
+                    drop.add(mid)
+                    over -= size
+                    if over <= 0:
+                        break
+                feed["items"] = [item for item in feed["items"] if item["id"] not in drop]
         counts["waiting_roots"] = waiting_roots
         return answer
 
@@ -1398,15 +1433,17 @@ class Conversation:
             result["gaps"] = gaps
         return result
 
-    def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None):
-        from .dossier_feed import PAGE_SIZE, REPLIES, cursor_key, key, page_roots, recent_members
+    def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None, opening_attention=None):
+        from .dossier_feed import (
+            ATTENTION_PREVIEW_BYTES, OPENING_CARDS, PAGE_SIZE, REPLIES, attention_preview_ids, collect_unread_preview,
+            cursor_key, key, page_roots, recent_members,
+        )
         from .edit_placement import latest_moved_reply
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(PAGE_SIZE, _page_size(args))
         context = {}
         roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
                                      cursor_key(args.get("through")), context=context, binding=self.binding)
-        counts.update(self._topic_agent_attention(db, actor, topic["id"]))
         counts["knowledge_unread"] = data_subjects.knowledge_unread(db, actor, topic)
         dismissed = data_subjects.answer_dismissals(args)
         if "cursor" not in args and counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
@@ -1420,13 +1457,47 @@ class Conversation:
                 moved = latest_moved_reply(db, actor, root, context)
                 if moved is not None and moved not in preview_ids:
                     preview_ids.append(moved)
-        layouts = (dossier_exchanges.feed_layouts(self, db, actor, topic, members, preview_ids)
+        known = set(preview_ids)
+        preview_waits = dict.fromkeys(members, ())
+        preview_unread = {root: set() for root in members}
+        ancestry = context.setdefault("roots", StackRoots(db, actor))
+        unread_rows = (collect_unread_preview(db, actor, topic["id"], ancestry, known, preview_unread)
+                       if members else None)
+        counts.update(self._topic_agent_attention(db, actor, topic["id"], unread_rows=unread_rows,
+                                                  preview_waits=preview_waits))
+        # Keep the contiguous preview first, then attention rows even when
+        # there is too little room to fit their full exchange layouts.
+        row_limit = min(OPENING_CARDS, LIMITS["page_max"]) if opening_budget is not None else LIMITS["page_max"]
+        room = max(0, row_limit - len(preview_ids))
+        attention_ids = dict.fromkeys(islice(attention_preview_ids(preview_waits, preview_unread, known), room))
+        layouts = (dossier_exchanges.feed_layouts(
+            self, db, actor, topic, members, preview_ids, attention_ids, row_limit)
                    if self._actor_kind(db, actor) == "human" else {})
-        expanded_ids = preview_ids + [mid for extras, _ in layouts.values() for mid in extras]
+        expanded_ids = preview_ids + list(attention_ids) + [
+            mid for extras, _ in layouts.values() for mid in extras if mid not in attention_ids
+        ]
         answer = self._view_topic_messages(db, actor, {"topic_id": topic["id"]}, dossier_preview_ids=expanded_ids,
                                            dossier_context=context, dossier_layouts=layouts, opening_budget=opening_budget)
-        handed = {item["id"] for item in answer["items"]}
-        partial = {mid for extras, _ in layouts.values() if not handed.issuperset(extras) for mid in extras}
+        handed = {item["id"]: item for item in answer["items"]}
+        complete_extras, partial = set(), set()
+        for extras, _ in layouts.values():
+            if all(mid in handed for mid in extras):
+                complete_extras.update(extras)
+            else:
+                partial.update(mid for mid in extras if mid not in attention_ids)
+        attention_bytes = Counter()
+        for mid in attention_ids:
+            item = handed.get(mid)
+            if item is not None and mid not in complete_extras:
+                item.pop("dossier_layout_extra", None)
+                root = item["stack_position"]["root_id"]
+                size = _json_bytes(plain(item)) + 1
+                if attention_bytes[root] + size > ATTENTION_PREVIEW_BYTES:
+                    partial.add(mid)
+                else:
+                    attention_bytes[root] += size
+                    if opening_attention is not None:
+                        opening_attention[mid] = size
         if partial:
             answer["items"] = [item for item in answer["items"] if item["id"] not in partial]
         dossiers = []
@@ -1438,7 +1509,7 @@ class Conversation:
             shown = [row["seq"] for row in replies[:REPLIES] if row["id"] in handed]
             earlier = None
             complete = (root in layouts and len(shown) == min(REPLIES, len(replies)) and
-                        handed.issuperset(layouts[root][0]))
+                        all(mid in handed for mid in layouts[root][0]))
             if not complete and len(shown) < len(replies):
                 earlier = min(shown) if shown else replies[0]["seq"] + 1
             dossiers.append({"root_id": root, "message_cursor": earlier})
@@ -1469,8 +1540,8 @@ class Conversation:
                                      collect_open=notice_summary)
         stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots else None
         question_counts = {} if args.get("one_dossier") else None
-        waits = self._dossier_wait_kinds(db, actor, topic["id"], question_counts) if roots else {}
-        items = open_list_items(db, actor, topic, roots[:limit], waits,
+        waits, wakes = self._dossier_list_waits(db, actor, topic, question_counts) if roots else ({}, {})
+        items = open_list_items(db, actor, topic, roots[:limit], waits, wakes,
                                 include_placement=True, include_notices=args.get("include_notices", False),
                                 newest_unread=question_counts is not None, stars=stars)
         if question_counts is not None:
@@ -1486,7 +1557,7 @@ class Conversation:
                   "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
         if notice_summary is not None:
             if len(roots) > limit:
-                result.update(notice_read_counts(db, actor, topic, notice_summary, waits,
+                result.update(notice_read_counts(db, actor, topic, notice_summary, waits, wakes,
                                                  moving=args.get("include_moving", False)))
             else:
                 visible_notices = [row for row in items if "notice" in row]
@@ -1665,6 +1736,9 @@ class Conversation:
         self._block_fields(db, items)
         self._withdrawal_fields(db, items)
         self._removal_fields(db, actor, items)
+        if self._outside_access is None:
+            wiki_done.enrich(db, actor, {item["id"]: item for item in items
+                                         if not (item["withheld"] or item["removal"] or item["withdrawal"])})
         self._answered_in_fields(db, actor, items)
         self._mark_message_files(db, actor, topic["id"], items, human=human)
         self._question_fields(db, actor, items)
@@ -1736,12 +1810,16 @@ class Conversation:
                   "relevant_versions": {"topic": topic["version"]}, **self._new_line(db, actor, topic["id"])}
         if args.get("window_snapshot"):
             from .stacks import _seen_seq
-            answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, topic),
+            answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, actor, topic),
                           newest_seq=_seen_seq(db, actor, topic["id"]))
         # The early body bound cannot account for reaction, removal, reading,
         # private-writing and act fields added afterward. Bound the final plain
         # envelope too, dropping only the far end of this traversal. Markers
         # from dropped rows never reach the shared exposure boundary.
+        if dossier_preview_ids is not None:
+            # Final handover annotates removals too. Include those fields when
+            # sizing both the feed page and the sparse replies it carries.
+            media_removal.project(db, items)
         total_budget = min(LIMITS["summary_utf8_bytes"], opening_budget) if opening_budget is not None else LIMITS["summary_utf8_bytes"]
         byte_limit = total_budget - (4096 if dossier_preview_ids is not None else 0)
         return _bounded_topic_messages(answer, args, byte_limit, named=args.get("message_ids") is not None,

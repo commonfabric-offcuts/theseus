@@ -191,6 +191,37 @@ class WhoIsInItCase(ConversationCase):
         self.assertEqual(self.participants(), ["owner"])
         self.assertIsNone(self.found()["coordinator"])
 
+    def test_only_a_new_agent_fills_a_vacancy_in_the_membership_act(self):
+        def change(member, present=True, revision=None):
+            return self.command("workspace.member_set", {"actor_id": member, "present": present},
+                                target={"workspace_id": "w1"},
+                                expected={"workspace_revision": self.versions()[0] if revision is None else revision})
+
+        self.committed(change("agent-a", False))
+        self.assertIsNone(self.found()["coordinator"])
+        self.committed(change("other-reader"))
+        self.committed(change("agent-b"))  # Already on the team.
+        self.assertIsNone(self.found()["coordinator"])
+        self.assertEqual(self.participants(), ["other-reader", "owner"])
+        workspace, topic = self.versions()
+        self.rejected(change("outsider", revision=workspace - 1), "REVISION_CONFLICT")
+        self.assertIsNone(self.found()["coordinator"])
+        self.assertEqual(self.committed(change("outsider"))["version"], workspace + 1)
+        self.assertEqual(self.versions(), (workspace + 1, topic + 1))
+        self.assertEqual(self.found()["coordinator"]["actor_id"], "outsider")
+        self.assertEqual(self.participants(), ["other-reader", "outsider", "owner"])
+        self.committed(change("agent-a"))
+        self.assertEqual(self.found()["coordinator"]["actor_id"], "outsider")
+        self.assertEqual(self.deliveries(self.posted()), ["other-reader", "outsider"])
+
+    def test_explicit_human_coordinator_survives_adding_an_agent(self):
+        self.committed(self.command("workspace.coordinator_set", {"actor_id": "owner"},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": self.versions()[0]}))
+        self.committed(self.command("workspace.member_set", {"actor_id": "outsider", "present": True},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": self.versions()[0]}))
+        self.assertEqual(self.found()["coordinator"]["actor_id"], "owner")
+        self.assertEqual(self.participants(), ["owner"])
+
     def test_a_person_joining_the_team_joins_it_and_an_agent_joining_does_not(self):
         workspace, topic = self.versions()
         self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True}, target={"workspace_id": "w1"},

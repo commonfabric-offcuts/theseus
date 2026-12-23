@@ -34,15 +34,30 @@ function age(ms) {
   return Math.floor(ms / day) + ' d ago';
 }
 
+// Older covers arrive in completion order. Newer ones start with the latest
+// entry and can include skipped slots and timeouts without a reply.
+function runStatus(action) {
+  const history = action.runs.filter(run => run.run_message_id && (run.outcome === 'no_result' ||
+    ((run.outcome === 'done' || run.outcome === 'failed') && run.reply_message_id && run.reply_source)))
+    .sort((a, b) => b.at_ms - a.at_ms);
+  // On older servers a timed-out run remained open. Keep its own notice
+  // link until a newer result or active run takes its place.
+  const last = history[0];
+  const open = action.open ?? (last?.outcome === 'no_result'
+    ? { ...last, at_ms: last.started_ms ?? last.at_ms - hour } : null);
+  return { ...action, open, runs: history.filter(run => run.outcome !== 'no_result') };
+}
+
 function runPhase(action, now) {
   if (action.open) return now - action.open.at_ms < hour ? 'running' : 'silent';
-  const last = action.runs.at(-1);
+  const last = action.runs[0];
   if (last?.outcome === 'failed') return 'failed';
   return last && now - last.at_ms < hour ? 'done' : 'ready';
 }
 
 export function runReplyKey(action, services) {
-  const last = !action.open && action.runs.at(-1);
+  const { open, runs } = runStatus(action);
+  const last = !open && runs[0];
   if (!last) return null;
   const reply = services?.knownReply?.(last.reply_message_id);
   return reply && [reply.revision, reply.current_revision, reply.preview, !!reply.withheld, !!reply.removal, !!reply.withdrawal];
@@ -165,7 +180,7 @@ function createRow(doc) {
       status.append(owner);
       if (!last) return;
       status.append(' · ');
-      for (const result of action.runs.slice(-3)) {
+      for (const result of action.runs.slice(0, 3).reverse()) {
         const failed = result.outcome === 'failed', mark = failed ? '✗' : '✓';
         const node = result === last ? openRun(result, mark) : make('span', '', mark);
         node.className = 'cover-action-mark' + (failed ? ' cover-action-failed' : '');
@@ -180,7 +195,7 @@ function createRow(doc) {
 
   function paint() {
     clock.clearTimeout(timer);
-    const now = clock.now(), value = current(), last = value.open ?? value.runs.at(-1);
+    const now = clock.now(), value = current(), last = value.open ?? value.runs[0];
     const write = writable(), state = runPhase(value, now), running = state === 'running';
     if (!write || running) confirming = false;
     const phase = busy ? 'sending' : confirming ? 'confirm' : state;
@@ -265,6 +280,7 @@ function createRow(doc) {
     row,
     tick() { if (row.isConnected) paint(); },
     show(next, context, runtime, version) {
+      next = runStatus(next);
       if (revision !== version) {
         request = confirmed = null;
         busy = false;
@@ -272,7 +288,7 @@ function createRow(doc) {
       }
       if (action?.text !== next.text || action?.owner !== next.owner || action?.risky !== next.risky ||
           action?.open?.run_message_id !== next.open?.run_message_id ||
-          action?.runs.at(-1)?.run_message_id !== next.runs.at(-1)?.run_message_id) {
+          action?.runs[0]?.run_message_id !== next.runs[0]?.run_message_id) {
         confirming = expanded = false;
       }
       action = next; ctx = context; services = runtime; revision = version;

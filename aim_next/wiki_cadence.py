@@ -2,14 +2,16 @@ from __future__ import annotations
 
 from datetime import datetime, time
 import json
+import re
 from zoneinfo import ZoneInfo
 
+from .cadence_plan import plan_schedule as _plan_schedule
 from .contract import Refusal, _json
 from .health import HEALTH_ACTOR
-from .schedule_timing import plan_local_slot
+from .schedule_timing import _local_timing, plan_local_slot
 
 
-SCHEDULED = ("nightly", "weekly")
+SCHEDULED = ("daily", "nightly", "weekly")
 NEXT = "wiki-keeper-next-due"
 STATE = "wiki-keeper-schedule:"
 QUEUE = "wiki-keeper-due:"
@@ -18,6 +20,10 @@ SEED = "seed:"
 BATCH = 20
 PACIFIC = "America/Los_Angeles"
 WALL_TIME = "03:00:00"
+# Drop only the old plan on reconfiguration. Completion history belongs
+# to the Wiki, including while it is paused or running on request.
+PLAN_FIELDS = {"cadence", "weekday", "schedule", "next_due_ms", "ready_by_ms", "last_target_ms",
+               "paused_ms", "previous_cadence", "resume_from_ms"}
 
 
 def effective_cadence(wiki):
@@ -33,6 +39,48 @@ def read_state(db, wiki_id):
 
 def resume_cadence(wiki, state):
     return state.get("previous_cadence", "nightly" if wiki["mode"] == "keeps" else "weekly")
+
+
+def checked_schedule(args, cadence, now, prior=None):
+    if "schedule" not in args:
+        return None
+    value = args["schedule"]
+    required = {"at", "timezone", "aim"}
+    if (cadence not in SCHEDULED or not isinstance(value, dict)
+            or not required <= value.keys() <= required | {"days"}):
+        raise Refusal("INVALID_ARGUMENT", "Give a scheduled Wiki a time, time zone, aim and optional days")
+    if value["aim"] not in ("start", "ready"):
+        raise Refusal("INVALID_ARGUMENT", "Choose start or ready for the Wiki schedule")
+    at = value["at"]
+    if not isinstance(at, str) or not re.fullmatch(r"[0-9]{2}:[0-9]{2}", at):
+        raise Refusal("INVALID_ARGUMENT", "Use HH:MM for the Wiki schedule")
+    zone, _, _ = _local_timing({"kind": "daily", "timezone": value["timezone"], "at": at + ":00"})
+    if "days" in value:
+        days = value["days"]
+        if not isinstance(days, list) or not days or any(type(d) is not int or not 1 <= d <= 7 for d in days):
+            raise Refusal("INVALID_ARGUMENT", "Choose days from 1 (Monday) through 7 (Sunday)")
+        return dict(value, days=sorted(set(days)))
+    if cadence == "weekly":
+        old = prior or {}
+        days = old.get("schedule", {}).get("days")
+        weekday = old.get("weekday") or datetime.fromtimestamp(now / 1000, zone).isoweekday()
+        return dict(value, days=days or [weekday])
+    return value
+
+
+def projection(wiki):
+    state = json.loads(wiki["cadence_schedule"] or "{}")
+    cadence = effective_cadence(wiki)
+    if cadence == "paused":
+        cadence = state.get("previous_cadence")
+    schedule = state.get("schedule")
+    if schedule is None and cadence in SCHEDULED:
+        schedule = {"at": WALL_TIME[:5], "timezone": PACIFIC, "aim": "start"}
+        if cadence == "weekly" and "weekday" in state:
+            schedule["days"] = [state["weekday"]]
+    return {"schedule": schedule, "schedule_explicit": "schedule" in state,
+            "next_due_ms": state.get("next_due_ms"),
+            "ready_by_ms": state.get("ready_by_ms"), "paused_ms": state.get("paused_ms")}
 
 
 def _scheduled_cadence(wiki):
@@ -105,35 +153,83 @@ def _preserved_weekly_slot(store, db, wiki_id, now, prior):
     return _slot(now if due is None else max(now, due - 1), "weekly", weekday=weekday)
 
 
-def configure(store, db, wiki, now, *, previous=None, resume=False, preserve_slot=False):
+def _reschedule(db, wiki_id, prior, state):
+    _save(db, wiki_id, prior, state)
+    if prior.get("next_due_ms") != state.get("next_due_ms"):
+        _next_due(db)
+
+
+def anchor_weekly(db, wiki, told):
+    # Only legacy weekly schedules follow a manual Tell's weekday.
+    prior = read_state(db, wiki["id"])
+    if "schedule" not in prior:
+        _reschedule(db, wiki["id"], prior, dict(prior, **_slot(told, "weekly")))
+
+
+def saved_plan(wiki, state):
+    # Recompute future deadlines at Undo. Keep a legacy weekly slot as an
+    # earliest allowed wake, and never roll back completion history.
+    plan = {key: state[key] for key in PLAN_FIELDS - {"next_due_ms", "ready_by_ms"} if key in state}
+    if "weekday" in plan and "next_due_ms" in state:
+        plan["resume_from_ms"] = state["next_due_ms"]
+    return {"cadence": wiki["cadence"], "state": plan}
+
+
+def configure(store, db, wiki, now, *, previous=None, resume=False, preserve_slot=False, schedule=None,
+              restore_plan=None):
     wiki_id = wiki["id"]
     prior = read_state(db, wiki_id)
     cadence = effective_cadence(wiki)
-    if cadence == "paused":
+    state = {key: value for key, value in prior.items() if key not in PLAN_FIELDS}
+    plan = prior if restore_plan is None else restore_plan
+    if cadence == "paused" and restore_plan is not None:
+        state.update(plan)
+    elif cadence == "paused":
         state = dict(prior)
         state.pop("next_due_ms", None)
+        state.pop("ready_by_ms", None)
         if previous is not None and previous["cadence"] != "paused":
             previous_cadence = effective_cadence(previous)
             state.update(paused_ms=now, previous_cadence=previous_cadence)
-            if previous_cadence == "weekly":
+            if previous_cadence == "weekly" and "schedule" not in prior:
                 weekly = _preserved_weekly_slot(store, db, wiki_id, now, prior)
                 state.update(weekday=weekly["weekday"], resume_from_ms=weekly["next_due_ms"])
         elif previous is None:
             state.update(paused_ms=now)
-    elif _scheduled_cadence(wiki):
-        if cadence == "weekly" and (resume or preserve_slot):
-            state = _preserved_weekly_slot(store, db, wiki_id, now, prior)
-        else:
-            state = _slot(now, cadence)
-        if wiki["state"] != "current":
-            due = state.pop("next_due_ms")
-            if cadence == "weekly":
-                state["resume_from_ms"] = due
-    else:
-        state = {}
-    _save(db, wiki_id, prior, state)
-    if prior.get("next_due_ms") != state.get("next_due_ms"):
-        _next_due(db)
+    elif cadence in SCHEDULED:
+        if schedule is None and plan.get("cadence") == cadence:
+            schedule = plan.get("schedule")
+        if schedule is not None:
+            state.update(cadence=cadence, schedule=schedule)
+            if schedule == plan.get("schedule") and "last_target_ms" in plan:
+                state["last_target_ms"] = plan["last_target_ms"]
+            if _scheduled_cadence(wiki) and wiki["state"] == "current":
+                _plan_schedule(state, now)
+        elif _scheduled_cadence(wiki):
+            if cadence == "weekly" and (resume or preserve_slot or restore_plan is not None):
+                state.update(_preserved_weekly_slot(store, db, wiki_id, now, plan))
+            else:
+                state.update(_slot(now, cadence))
+            if wiki["state"] != "current":
+                due = state.pop("next_due_ms")
+                if cadence == "weekly":
+                    state["resume_from_ms"] = due
+    _reschedule(db, wiki_id, prior, state)
+
+
+def completed(db, wiki, receipt, last_run_ms):
+    """Credit the current keeper's scheduled Tell once, even across retries."""
+    if not receipt or not receipt.get("scheduled") or receipt["told_ms"] > last_run_ms:
+        return False
+    prior = read_state(db, wiki["id"])
+    if prior.get("last_completed_tell_id") == receipt["message_id"]:
+        return False
+    samples = prior.get("durations_ms", [])[-2:] + [last_run_ms - receipt["told_ms"]]
+    state = dict(prior, durations_ms=samples, last_completed_tell_id=receipt["message_id"])
+    if "ready_by_ms" in state:
+        _plan_schedule(state, last_run_ms)
+    _reschedule(db, wiki["id"], prior, state)
+    return True
 
 
 def _seed(store, db, now, cursor):
@@ -203,10 +299,18 @@ def tick(store, db, now):
             db.execute("DELETE FROM metadata WHERE key=?", (key,))
             continue
         cadence = _scheduled_cadence(wiki) if wiki and wiki["state"] == "current" else None
+        state = dict(prior)
         if cadence is None:
-            _save(db, wiki_id, prior, {name: value for name, value in prior.items() if name != "next_due_ms"})
+            state.pop("next_due_ms", None)
+            state.pop("ready_by_ms", None)
+            _save(db, wiki_id, prior, state)
             continue
-        state = _slot(now, cadence, weekday=prior.get("weekday"))
+        if "schedule" in state:
+            if "ready_by_ms" in prior:
+                state["last_target_ms"] = prior["ready_by_ms"]
+            _plan_schedule(state, now)
+        else:
+            state.update(_slot(now, cadence, weekday=prior.get("weekday")))
         _save(db, wiki_id, prior, state)
         _tell(store, db, wiki, due)
     _next_due(db, initialized=True)

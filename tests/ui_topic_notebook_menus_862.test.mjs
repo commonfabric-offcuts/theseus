@@ -42,9 +42,9 @@ test('1060 a page moved to an outcome retains its own scoped rail menu',async()=
 });
 
 test('862 a Topic row opens its named shared menu without navigating or sending', async () => {
-  const f = fixture('topic'); await f.menus.open(f.row);
+  const f = fixture('topic'); f.row.href = '?topic=t'; await f.menus.open(f.row);
   assert.deepEqual(f.reads, [['topic', { topic_id: 't' }]]);
-  assert.deepEqual(f.shown[0].items.map(x => x.label), ['Mark Done', 'Archive', 'Mark all read', 'Rename', 'Topic settings…', 'Copy Link', 'Move up', 'Move down']);
+  assert.deepEqual(f.shown[0].items.map(x => x.label), ['Open in new tab', 'Mark Done', 'Archive', 'Mark all read', 'Rename', 'Topic settings…', 'Copy Link', 'Move up', 'Move down']);
   assert.deepEqual(f.sent, []);
 });
 
@@ -65,7 +65,13 @@ test('862 a Conversation row from the actual topic list opens no empty menu', as
   assert.equal(row.dataset.topicId, 't'); assert.equal(f.menus.row(row), row);
   await f.menus.open(row);
   assert.deepEqual(f.reads, [['topic', { topic_id: 't' }]]);
-  assert.equal(f.shown.length, 0); assert.deepEqual(f.sent, []); assert.equal(f.menus.pending, null);
+  assert.equal(f.shown.length, 1);
+  assert.deepEqual(f.shown[0].items.map(item => item.label), ['Open in new tab']);
+  const tabs = [];
+  f.doc.defaultView.open = (...args) => tabs.push(args);
+  f.shown[0].items[0].act();
+  assert.deepEqual(tabs, [[row.href, '_blank', 'noopener']]);
+  assert.deepEqual(f.sent, []); assert.equal(f.menus.pending, null);
 });
 
 test('862 a starred Notebook row opens the existing list from one named read', async () => {
@@ -368,13 +374,15 @@ test('862 actual rail wiring provides shared Notebook owners and topic arrivals 
   // Supply the module dependencies explicitly when extracting readyRails.
   const topicClosing={start(){assert.equal(calls.length,1,'rails are ready before recovery starts');closing.push(['start']);},send(...args){closing.push(['send',...args]);return 'kept';}};
   const newPersonMarker = 'theseus-new-person:reader';
-  const env={shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},captureImageStar(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
+  const env={personPage:null,shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},captureImageStar(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
   const pin = { key: 'pin-page', label: 'Pin to top' };
   let inTopic = false;
+  env.forYouDismissals = () => new Map();
   env.picturePinItems = () => [];
   env.pagePinItems = (id, scope) => inTopic && id === 'p' && scope.id === 't' ? [pin] : [];
   appFunction('function readyRails(', '// A notification opens',env,'readyRails')('w');
   const ports=calls[0],choose=()=>{};assert.deepEqual(ports.notebookMenu(f.record,f.row,choose),[f.record,choose]);assert.equal(ports.topicMenuAction,env.runTopicMenuAction);
+  assert.equal(ports.forYouDismissals, env.forYouDismissals);
   assert.equal(ports.picturePinItems, env.picturePinItems);
   inTopic = true;
   assert.deepEqual(ports.notebookMenu(f.record, f.row, choose), [pin, f.record, choose]);
@@ -455,4 +463,19 @@ test('a rail tag retries the same revision and sends a new operation for a later
   await commands.send(handles, request('clear', 1, false));
   await commands.send(handles, request('later-apply', 2, true));
   assert.deepEqual(sent, ['first-apply', 'first-apply', 'clear', 'later-apply']);
+});
+
+test('1510 the fresh Notebook permission wins over an already open Knowledge writer', async () => {
+  const f = notebookPorts(notebookSource()), row = { openResource() {} };
+  const choice = { key: 'delete', label: 'Delete page', act: () => f.calls.push('deleted') };
+  const writer = { pageState: f.source };
+  const page = { writing: writer, menuItems: () => [choice], deleteUI: { offerUndo: w => f.calls.push(w) } };
+  f.setLoaded(page);
+  for (const source of [{ ...f.source, reader_may_delete: false }, { ...f.source, deleted: true }]) {
+    assert.equal(f.rail.items(source, () => {}, null, row).some(item => item.key === 'delete'), false);
+    await assert.rejects(f.rail.act(source, 'delete', choice.label, row, null, f.handles), /changed/);
+  }
+  assert.deepEqual(f.calls, []);
+  await f.rail.act(f.source, 'delete', choice.label, row, null, f.handles);
+  assert.deepEqual(f.calls, ['deleted', writer]);
 });

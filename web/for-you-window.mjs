@@ -3,7 +3,9 @@ import { swipeLanding } from './after-paint.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit } from './ask-check-age.mjs';
-import { choiceControls } from './ask-choice-controls.mjs';
+import { snoozeOwner, choiceControls } from './ask-choice-controls.mjs';
+import { retireReplacedTimers, snoozeChip, wakeWords } from './ask-snooze.mjs';
+import { holdPressedWake, paintSnoozed } from './for-you-snoozed.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
@@ -11,6 +13,7 @@ import { DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { ForYouArrivals } from './for-you-arrivals.mjs';
 import { forYouPayloadLink, forYouRow, forYouSourceLinks, forYouWords } from './for-you-row.mjs';
+import { resizeForYouSheet } from './for-you-sheet.mjs';
 import { glyph } from './glyphs.mjs';
 import { readFailure } from './freshness.mjs';
 import { holdInteraction, interactionTarget, watchReadingIntent } from './interaction-anchor.mjs';
@@ -175,11 +178,11 @@ function forYouContext(doc, wait, heading, title) {
 }
 
 export class ForYouWindow {
-  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, snoozedChanged, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, dismissalChanged, notice,
     readSource, watchSourceChanges, paintAttachments, thumbAsk, dismissedAnswers = new Map(), openAnswer, thumbAnswer,
     replyToAnswer, keepAnswerReply, answerDismissed }) {
-    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
+    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, snoozedChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
       reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource, paintAttachments, thumbAsk });
     Object.assign(this, { dismissedAnswers, openAnswer, thumbAnswer, replyToAnswer, keepAnswerReply, answerDismissed });
     this.answers = new Map();
@@ -317,9 +320,18 @@ export class ForYouWindow {
     }
   }
 
-  available() {
+  available({ leavingRail = false } = {}) {
     return !this.listeners.signal.aborted && (this.phone.matches || this.desktop.matches) &&
-      this.current() && this.doc.visibilityState === 'visible';
+      this.current({ leavingRail }) && this.doc.visibilityState === 'visible';
+  }
+
+  async followLink(target, title, opener, currentRow) {
+    if (!this.available() || this.fenced || !currentRow()) return;
+    // Closing clears resumeRail. On a kept outcome only this navigation
+    // can outlive that sheet. Background reads must stay stopped.
+    const leavingRail = Boolean(this.resumeRail);
+    if (this.sheet?.open && !await this.closeSheet()) return;
+    if (this.available({ leavingRail }) && !this.fenced && currentRow()) this.navigate(target, title, opener);
   }
 
   answerTopic() {
@@ -446,6 +458,25 @@ export class ForYouWindow {
     if (this.scope) this.paint();
   }
 
+  // Topic grouping and the workspace filter are independent. The drawer
+  // starts with both widened, even on a page without a current topic.
+  openRail(opener, resume) {
+    if (!this.phone.matches || this.fenced || this.sheet?.open) return false;
+    this.resumeRail = resume;
+    if (!this.available()) { this.resumeRail = null; return false; }
+    this.finishScope();
+    this.finishOutcome();
+    if (this.topic) this.scope = { opener, everywhere: true, searchPages: initialTopicPages };
+    else this.outcomeOpener = opener;
+    this.everywhere = true;
+    this.closed = null;
+    this.readFailed = false;
+    this.resetEmpty();
+    this.resetPages();
+    opener.setAttribute('aria-expanded', 'true');
+    return this.openSheet(null, true);
+  }
+
   openOutcome(opener) {
     if (this.topic) return this.openTopic(opener, true);
     if (!this.available() || !this.workspace || this.fenced) return false;
@@ -543,6 +574,8 @@ export class ForYouWindow {
     else this.everywhere = !this.everywhere;
     this.closed = null;
     this.resetEmpty();
+    // A scope change can arrive empty without ever showing a row. A manual open stays open.
+    this.emptyArmed = this.onDesktopOutcome();
     this.resetPages();
   }
 
@@ -596,7 +629,7 @@ export class ForYouWindow {
         if (same() && refreshing) {
           this.readFailed = true;
           if (this.phone.matches) this.phoneAvailabilityChanged?.();
-          if (this.outcomeOpener) this.paint();
+          if (this.outcomeOpener || this.resumeRail) this.paint();
         }
         if (same() && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) this.fence();
         return;
@@ -738,6 +771,11 @@ export class ForYouWindow {
         phone: this.phone.matches,
       });
     }
+    const hadSnoozed = this.hasSnoozed;
+    if (refreshing) {
+      this.snoozed = checking?.snoozed;
+      retireReplacedTimers(snoozeOwner(), this.snoozed?.items);
+    }
     this.loadedWorkspace = workspace;
     this.readRows = readRows;
     this.cursor = after;
@@ -755,6 +793,7 @@ export class ForYouWindow {
     this.fenced = false;
     this.readFailed = false;
     this.loaded = true;
+    if (hadSnoozed !== this.hasSnoozed) this.snoozedChanged?.();
     this.paint();
     if (restoredFocus) this.restoreRowFocus(restoredFocus[0], restoredFocus[1]);
     this.scheduleAgeRefresh();
@@ -906,6 +945,10 @@ export class ForYouWindow {
     return rows.length > 0;
   }
 
+  get hasSnoozed() {
+    return this.snoozed?.count > 0 && this.loadedWorkspace === this.readWorkspace();
+  }
+
   get hasChecking() {
     return this.checkingCount > 0 && this.loadedWorkspace === this.readWorkspace();
   }
@@ -1051,7 +1094,7 @@ export class ForYouWindow {
     if (choiceIndex >= 0) return { kind: 'choice', index: choiceIndex, option: active.dataset.option, item: row.item };
     for (const cls of [
       'cover-accept', 'cover-answer-retry', 'ask-choice-retry', 'ask-choice-close',
-      'ask-choice-reopen', 'for-you-dismiss',
+      'ask-choice-reopen', 'ask-snooze', 'for-you-dismiss',
     ]) {
       if (active.classList?.contains(cls)) return { kind: 'committing-class', cls, item: row.item };
     }
@@ -1158,6 +1201,8 @@ export class ForYouWindow {
 
   holdReadingRow() {
     const body = this.list?.parentElement;
+    const wake = holdPressedWake(this.snoozedSection, body);
+    if (wake) return wake;
     const interaction = interactionTarget(body);
     const restore = holdInteraction(body, interaction);
     if (!restore && !body?.scrollTop) return null;
@@ -1277,6 +1322,7 @@ export class ForYouWindow {
       this.list.addEventListener('pointerdown', event => this.startTear(event), { signal: this.listeners.signal });
       this.empty = node(this.doc, 'p', 'for-you-empty', 'Nothing needs you');
       this.empty.setAttribute('role', 'status');
+      this.snoozedSection = node(this.doc, 'section', 'for-you-snoozed');
       this.answerSection = node(this.doc, 'section', 'for-you-answers');
       this.answerList = node(this.doc, 'div', 'for-you-answer-list');
       this.answerMore = node(this.doc, 'button', 'for-you-more', 'Show more answers');
@@ -1312,7 +1358,7 @@ export class ForYouWindow {
       this.outcomeScopeButton.onclick = () => this.changeOutcomeScope();
       this.frame.footer.append(this.outcomeScopeButton);
     }
-    if (this.list.parentNode !== body) body.append(this.scopeBar, this.list, this.moreRows, this.answerSection, this.empty);
+    if (this.list.parentNode !== body) body.append(this.scopeBar, this.list, this.moreRows, this.answerSection, this.snoozedSection, this.empty);
   }
 
   makeSheet() {
@@ -1329,7 +1375,7 @@ export class ForYouWindow {
     this.sheetMore.onclick = () => this.more(this.sheetMore);
     const closer = node(this.doc, 'button', 'for-you-sheet-close', '✕');
     closer.setAttribute('aria-label', 'Close For you');
-    const close = () => this.closeSheet().catch(this.notice);
+    const close = () => this.closeSheet(true).catch(this.notice);
     closer.onclick = close;
     sheet.addEventListener('cancel', event => {
       if (event.defaultPrevented) return;
@@ -1337,7 +1383,9 @@ export class ForYouWindow {
       close();
     });
     this.stopOutsideSheet = closeOnOutsideClick(sheet, close, this.win);
-    header.append(this.sheetTitle, this.sheetMore, closer);
+    const handle = node(this.doc, 'button', 'for-you-sheet-handle');
+    header.append(handle, this.sheetTitle, this.sheetMore, closer);
+    this.sheetResize = resizeForYouSheet(sheet, header, handle, close, this.motion, this.listeners.signal);
     this.sheetBody = node(this.doc, 'div', 'for-you-sheet-body');
     this.sheetBody.addEventListener('scroll', () => this.scheduleSourceReads(), { passive: true, signal: this.listeners.signal });
     this.sheetFooter = node(this.doc, 'footer', 'for-you-sheet-footer');
@@ -1363,7 +1411,7 @@ export class ForYouWindow {
     return true;
   }
 
-  async closeSheet() {
+  async closeSheet(returnToRail = false) {
     for (const row of this.rows.values()) {
       if (!await this.keepRowReply(row)) return;
     }
@@ -1371,17 +1419,19 @@ export class ForYouWindow {
       if (this.keepAnswerReply && !await this.keepAnswerReply(row.item)) return;
     }
     if (!this.sheet?.open) return false;
-    return this.finishSheet();
+    return this.finishSheet(returnToRail);
   }
 
-  finishSheet() {
+  finishSheet(returnToRail = true) {
+    const resume = returnToRail && this.resumeRail;
     this.hideSheet();
-    const restored = this.finishScope(true) || this.finishOutcome(true);
+    const restored = this.finishScope(!resume) || this.finishOutcome(!resume);
     if (this.everywhere) {
       this.everywhere = false;
       this.resetPages();
     }
-    if (!restored && !this.chip.hidden) this.chip.focus({ preventScroll: true });
+    if (resume) resume();
+    else if (!restored && !this.chip.hidden) this.chip.focus({ preventScroll: true });
     else if (!restored) {
       const title = this.chip.closest('.topic-header')?.querySelector('#topic-title');
       if (title) {
@@ -1397,7 +1447,11 @@ export class ForYouWindow {
     if (!this.sheet?.open) return;
     this.arrivals?.stop();
     this.resetEmpty();
+    this.sheetResize?.reset();
     this.sheet.close();
+    this.resumeRail = null;
+    this.releaseRailStep?.();
+    this.releaseRailStep = null;
     this.sourceViewport = null;
     this.chip.setAttribute('aria-expanded', 'false');
     this.menu?.close(false);
@@ -1410,7 +1464,7 @@ export class ForYouWindow {
     this.sheet.toggleAttribute('data-topic-scope', Boolean(this.scope));
     this.sheetMore.hidden = !this.topic?.count && !this.topic?.answers;
     const tally = forYouTitle(this.sheetTitle, count);
-    const emptyHere = !first && !this.visibleAnswers().length && this.loaded && this.cursor == null && !this.everywhere;
+    const emptyHere = !first && !this.hasSnoozed && !this.visibleAnswers().length && this.loaded && this.cursor == null && !this.everywhere;
     const topicNarrowed = this.scope && !this.scope.everywhere;
     const otherOutcomes = this.elsewhere || this.elsewhereReleases || this.elsewhereDeadlines;
     const widenTopic = topicNarrowed && (!otherOutcomes || this.scopeCounts(visible, shownCount).elsewhere !== '0' ||
@@ -1435,7 +1489,9 @@ export class ForYouWindow {
     this.playTitleArrival(tally, count);
     const compactEmpty = emptyHere && Boolean(footer || this.hasChecking) && !this.empty.hidden;
     this.sheet.toggleAttribute('data-empty-outcome', compactEmpty);
+    const empty = !this.empty.hidden;
     if (compactEmpty) this.empty.hidden = true;
+    this.sheetResize.setEmpty(empty);
     this.updateEmptyTimer();
   }
 
@@ -1521,10 +1577,9 @@ export class ForYouWindow {
     }
     const elsewhere = this.onDesktopOutcome() && !this.everywhere &&
       (this.elsewhere > 0 || this.elsewhereReleases > 0 || this.elsewhereDeadlines > 0);
-    this.keepElsewhereSummary = elsewhere && !this.scope && !this.outcomeOpener;
     const checking = this.hasChecking;
     const answerRows = this.visibleAnswers();
-    const answers = answerRows.length > 0;
+    const answers = answerRows.length > 0 || this.hasSnoozed;
     // A topic's header opens its closed list. Elsewhere, the existing
     // automatic window still gives arrivals somewhere to be read.
     if (!this.scope && this.topic && (!this.frame || this.frame.panel.hidden) &&
@@ -1561,11 +1616,22 @@ export class ForYouWindow {
       if (!this.motion.matches) frame.panel.animate([{ translate: `0 ${entranceDistance}px`, opacity: 0 }, { translate: '0 0', opacity: 1 }], 180);
     }
     const outcomeStarting = this.outcomeOpener && !this.loaded;
-    const emptyOutcome = !first && !answers && elsewhere && !count;
+    // A topic tally can be "0" or "0+" while the rest of the outcome still has work.
+    const emptyOutcome = elsewhere && this.loaded && this.cursor == null &&
+      shownCount === 0 && !visible.length && !answers;
     const titleCount = first || this.scope || elsewhere || checking ? count : more ? shownCount : 0;
     frame.byline.classList.toggle('for-you-empty-byline', emptyOutcome);
     if (outcomeStarting) {
       frame.byline.textContent = this.readFailed ? ' — Could not read For you' : ' — Loading…';
+    } else if (folded && emptyOutcome) {
+      const parts = this.elsewhereCounts().map(({ count, question, short }) =>
+        ` ${count} ${question ? 'elsewhere' : short}`);
+      parts.unshift(' — Nothing here');
+      // Keep separators on the preceding line when the caption wraps.
+      const groups = parts.map((text, index) => index + 1 < parts.length ? text + ' ·' : text);
+      if (frame.byline.textContent !== groups.join('')) {
+        frame.byline.replaceChildren(...groups.map(text => node(this.doc, 'span', '', text)));
+      }
     } else if (first || (this.scope && !folded) || elsewhere || checking || answers) {
       const peek = isNotice(first) ? noticeHeading(first)
         : first ? `${this.nameOf(first.wait.author_id)}: ${withoutInlineEmphasis(first.wait.text)}` : '';
@@ -1707,11 +1773,13 @@ export class ForYouWindow {
     const sheetOpen = this.sheet?.open;
     const visibleReply = rows.some(row => (row.result || (sheetOpen && row.superseded &&
       row.element.querySelector('.card-reply-composer:not([hidden])'))) && this.showsRow(row));
-    const answersShown = this.paintAnswers();
+    const answersShown = this.paintAnswers() || this.hasSnoozed;
+    if (this.snoozedSection) paintSnoozed(this.snoozedSection, this.hasSnoozed && this.snoozed, this.nameOf,
+      this.heightKey + ':snoozed', () => this.available() && !this.fenced && this.hasSnoozed);
     // A result row is confirmation, not another outstanding wait. Opening
     // an already empty surface must never start the countdown.
     if ((!sheetOpen && this.frame.state.folded) || rows.some(row => row.result && row.replacedWait)) this.resetEmpty();
-    else if (first || answersShown || this.hasChecking || this.cursor != null || (!sheetOpen && this.keepElsewhereSummary)) {
+    else if (first || answersShown || this.hasChecking || this.cursor != null) {
       this.resetEmpty();
       this.emptyArmed = sheetOpen ? Boolean(first?.wait?.ask_id) : Boolean(first || answersShown || this.hasChecking);
     } else if (this.emptyArmed) {
@@ -1720,10 +1788,10 @@ export class ForYouWindow {
       if (this.list.parentElement.querySelector('.card-reply-composer:not([hidden])')) this.resetEmpty();
       else this.emptySince ??= this.now();
     }
-    const outcomeStarting = this.outcomeOpener && !this.loaded;
-    this.empty.hidden = outcomeStarting ? !sheetOpen
+    const sheetStarting = (this.outcomeOpener || this.resumeRail) && !this.loaded;
+    this.empty.hidden = sheetStarting ? !sheetOpen
       : Boolean(first || answersShown || ((scope || sheetOpen) && (!this.loaded || this.cursor != null)) || visibleReply);
-    const emptyWords = outcomeStarting && sheetOpen ? (this.readFailed ? 'Could not read For you' : 'Loading…')
+    const emptyWords = sheetStarting && sheetOpen ? (this.readFailed ? 'Could not read For you' : 'Loading…')
       : desktopOutcome && !this.everywhere ? 'Nothing here needs you' : 'Nothing needs you';
     if (this.empty.textContent !== emptyWords) this.empty.textContent = emptyWords;
     if (this.outcomeScopeButton) {
@@ -1916,6 +1984,13 @@ export class ForYouWindow {
         ? 'Show this outcome ›' : `${elsewhere} more in this outcome ›` };
     }
     if (this.everywhere) return { label: 'Only this outcome ›' };
+    const counts = this.elsewhereCounts();
+    // The phone sheet keeps its existing text link.
+    const links = counts.map(part => part.question ? `${part.count}${empty ? '' : ' more'} in other outcomes` : part.words);
+    return { label: links.length ? links.join(' · ') + ' ›' : '', counts };
+  }
+
+  elsewhereCounts() {
     const counts = [];
     if (this.elsewhere) counts.push({ count: this.elsewhere, question: true, short: 'other outcomes',
       words: `${this.elsewhere} waiting on you in other outcomes` });
@@ -1926,9 +2001,7 @@ export class ForYouWindow {
       const short = this.elsewhereDeadlines === 1 ? 'deadline' : 'deadlines';
       counts.push({ count: this.elsewhereDeadlines, short, words: `${this.elsewhereDeadlines} comment ${short} elsewhere` });
     }
-    // The phone sheet keeps its existing text link.
-    const links = counts.map(part => part.question ? `${part.count}${empty ? '' : ' more'} in other outcomes` : part.words);
-    return { label: links.length ? links.join(' · ') + ' ›' : '', counts };
+    return counts;
   }
 
   paintOutcomeButton(label, counts) {
@@ -1959,7 +2032,7 @@ export class ForYouWindow {
 
   key(item) {
     return isNotice(item) ? rowId(item)
-      : JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision, item.wait.confirmed_ms ?? null]);
+      : JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision, item.wait.confirmed_ms ?? null, item.wait.snooze?.woke_ms ?? null]);
   }
 
   repaintPictureTitles() {
@@ -2019,6 +2092,10 @@ export class ForYouWindow {
       },
     };
     const heading = card.querySelector('.agent-card-wait-source');
+    if (wait.snooze?.woke_ms) {
+      element.classList.add('for-you-woken');
+      heading.before(node(doc, 'span', 'ask-snooze-line', wakeWords(wait.snooze)));
+    }
     if (Number.isFinite(wait.confirmed_ms)) {
       const confirmed = node(doc, 'span', 'for-you-confirmed', 'Still needed · confirmed ');
       confirmed.append(timeNode(wait.confirmed_ms, doc));
@@ -2045,6 +2122,9 @@ export class ForYouWindow {
     };
     const actions = node(doc, 'div', 'agent-card-wait-actions');
     Object.assign(entry, { actions, status });
+    const owner = snoozeOwner();
+    const timerId = wait.kind === 'preview' ? wait.message_id : wait.ask_id;
+    const allowSnooze = Boolean(owner && timerId && !release && wait.payload_kind !== 'release');
     if (release || wait.kind === 'preview') {
       const landing = release || wait.payload_kind === 'release';
       const words = landing ? 'OK' : this.accept ? '👍 Accept' : 'Open to accept';
@@ -2067,7 +2147,7 @@ export class ForYouWindow {
     } else {
       const answers = wait.go_ahead && !wait.go_ahead_changed
         ? coverAnswers(doc, wait, context)
-        : choiceControls(doc, { ...wait, can_close_stale: false }, context);
+        : choiceControls(doc, { ...wait, can_close_stale: false }, { ...context, snooze: allowSnooze });
       if (answers) actions.append(answers);
     }
     const runAction = (button, doneRevision = null) => async () => {
@@ -2154,6 +2234,11 @@ export class ForYouWindow {
       actions.append(reply);
     }
     entry.replyButton = reply;
+    let snooze = actions.querySelector('.ask-snooze');
+    if (reply && allowSnooze && !snooze) {
+      snooze = snoozeChip(doc, timerId, owner, context.current, item.root_id);
+      reply.after(snooze);
+    }
     if (reply && wait.ask_id && this.thumbAsk) {
       entry.updateDone = source => {
         if (!canFinishAsk(item, source, reader)) {
@@ -2174,7 +2259,7 @@ export class ForYouWindow {
         : 'ask-choice-chip for-you-still-needed';
       const check = node(doc, 'button', classes, 'Still needed?');
       check.onclick = runAction(check);
-      if (reply) reply.after(check);
+      if (reply) (snooze ?? reply).after(check);
       else actions.append(check);
       checkControl = check;
       const choiceGroup = check.closest('.ask-choice-group');
@@ -2198,8 +2283,9 @@ export class ForYouWindow {
       watchAnswerFeedback(checkControl ?? element, () => {
         const fb = answerFeedback(doc, wait.ask_id, reader, wait.revision);
         if (fb?.phase === 'saved' && this.showingAnswer(item, fb)) entry.savedAt ??= this.now();
-        if (!checkControl) return;
         const answering = Boolean(fb && fb.phase !== 'refused');
+        if (snooze) snooze.disabled = Boolean(entry.checking || entry.superseded || answering);
+        if (!checkControl) return;
         if (checkControl.classList.contains('for-you-still-needed')) {
           if (answering) checkControl.dataset.result = 'other';
           else delete checkControl.dataset.result;
@@ -2214,15 +2300,7 @@ export class ForYouWindow {
     cue.setAttribute('aria-hidden', 'true');
     link.append(glyph('dossier', doc, 15), node(doc, 'span', 'for-you-dossier-name', title), cue);
     link.href = href;
-    const followDossier = async opener => {
-      if (!context.current()) return;
-      try {
-        if (this.sheet?.open && !await this.closeSheet()) return;
-        if (context.current()) this.navigate(target, title, opener);
-      } catch (error) {
-        this.notice(error);
-      }
-    };
+    const followDossier = opener => this.followLink(target, title, opener, currentRow).catch(error => this.notice(error));
     link.onclick = dossierName.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault();
@@ -2304,12 +2382,12 @@ export class ForYouWindow {
     const status = node(doc, 'span', 'cover-answer-status');
     status.setAttribute('role', 'status');
     const entry = { item, element, actions, status, result: false, checkTier: null };
-    const current = () => element.isConnected && this.available() && !this.fenced &&
-      !entry.result && !entry.superseded && this.rows.get(id) === entry;
-    link.onclick = async event => {
+    const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(id) === entry;
+    const current = () => this.available() && !this.fenced && currentRow();
+    link.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault();
-      if (current() && (!this.sheet?.open || await this.closeSheet()) && current()) this.navigate(target, item.title, link);
+      return this.followLink(target, item.title, link, currentRow).catch(error => this.notice(error));
     };
     thumb.onclick = async () => {
       if (!current() || thumb.disabled) return;
@@ -2559,6 +2637,10 @@ export class ForYouWindow {
 
   fence() {
     this.fenced = true;
+    const hadSnoozed = this.hasSnoozed;
+    this.snoozed = null;
+    if (this.snoozedSection) paintSnoozed(this.snoozedSection, null);
+    if (hadSnoozed) this.snoozedChanged?.();
     this.answers.clear();
     this.answerCount = 0;
     this.answerCursor = null;
@@ -2592,9 +2674,11 @@ export class ForYouWindow {
     this.win.clearTimeout(this.ageTimer);
     if (this.placement) this.win.cancelAnimationFrame(this.placement);
     this.sizes?.disconnect();
+    this.releaseRailStep?.();
     this.stopOutsideSheet?.();
     this.menu?.close(false);
     this.frame?.panel.remove();
+    this.sheetResize?.reset();
     this.sheet?.remove();
     this.thumbAnswers.clear();
     this.sourceReads.clear();

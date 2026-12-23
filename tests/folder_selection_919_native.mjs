@@ -103,7 +103,7 @@ try {
   await page.waitForFunction(() => {
     const rail = document.getElementById('rail'), bar = rail.querySelector('.ol-selection-bar');
     const foot = rail.querySelector('.rail-foot');
-    return Math.abs(parseFloat(getComputedStyle(foot).paddingBottom) - bar.getBoundingClientRect().height) < 1;
+    return Math.abs(foot.getBoundingClientRect().bottom - bar.getBoundingClientRect().top) < 1;
   });
   const layout = await bar.evaluate(element => {
     const summary = element.querySelector('.ol-selection-summary').getBoundingClientRect();

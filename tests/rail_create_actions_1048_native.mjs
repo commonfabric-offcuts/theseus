@@ -134,8 +134,12 @@ try {
           await count.waitFor();
         };
         const spacing = page.getByRole('group', { name: 'Rail spacing' });
-        if (!await spacing.isVisible()) await page.locator('#rail .rail-prefs > summary').click();
-        const choose = density => spacing.getByRole('button', { name: density, exact: true }).click();
+        const choose = async density => {
+          await page.locator('#settings-open').click();
+          await page.locator('#settings-dialog [data-section="Side rail"]').click();
+          await spacing.getByRole('button', { name: density, exact: true }).click();
+          await page.keyboard.press('Escape');
+        };
         run.spacing = [];
         for (const [density, width] of [['Compact', 264], ['Regular', 280]]) {
           await choose(density);
@@ -423,7 +427,9 @@ try {
       await activate(disclosure);
       await folderName.waitFor({ state: 'hidden' });
       const outcomeMenu = await menu(outcomeName, 'This outcome');
-      await checkMenu(outcomeMenu, 4, outcomeMenuOrder);
+      await checkMenu(outcomeMenu, 5, [
+        [phone ? 'Open in new tab' : 'Open in new tab⌘-click', 'openpage'], ...outcomeMenuOrder,
+      ]);
       await shot('outcome-menu');
       await rename(await command('folder.create',
         () => activate(outcomeMenu.getByRole('menuitem', { name: 'New folder', exact: true }))),

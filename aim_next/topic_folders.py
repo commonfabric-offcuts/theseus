@@ -7,6 +7,7 @@ import uuid
 
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _revision
 from .delivery import _now_ms
+from .outline_order import _level_key
 
 
 FOLDER_SCHEMA = [
@@ -27,6 +28,7 @@ FOLDER_DOWN = ("DROP TABLE folder_entries", "DROP TABLE topic_folders")
 FOLDER_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM topic_folders) OR EXISTS (SELECT 1 FROM folder_entries)"
 PLACEMENT_REVISION = "folder_placement:"
 DELETION_INVERSE = "folder_deletion_inverse:"
+POSITIONED_ORDER_INVERSE = "folder_positioned_order:"
 ADVANCE_REVISION = " ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1"
 
 
@@ -35,6 +37,20 @@ def _folder_name(value):
     if not name or len(name.encode("utf-8")) > LIMITS["folder_name_utf8_bytes"]:
         raise Refusal("INVALID_ARGUMENT", "A folder needs a nonempty name within the folder name limit")
     return name
+
+
+def _merge_row_ranks(listed, saved):
+    # Match placeIn in web/outline-order.mjs, keeping unranked runs with
+    # the row immediately before them in the default order.
+    runs = {key: [key] for key in saved}
+    first = []
+    run = first
+    for key in listed:
+        if key in runs:
+            run = runs[key]
+        else:
+            run.append(key)
+    return first + [key for rank in saved for key in runs[rank]]
 
 
 class TopicFolders:
@@ -99,7 +115,7 @@ class TopicFolders:
         for item in items:
             item.update(placements[item["id"]])
 
-    def _folder_counts(self, db, workspace_id, unread, waits):
+    def _folder_counts(self, db, workspace_id, rail):
         # Membership was checked for the whole requested page. Match the
         # outline's tree row limit before looking up any placements.
         limit = LIMITS["folder_tree_rows"]
@@ -108,7 +124,8 @@ class TopicFolders:
         if len(parents) > limit:
             return None
         result = {}
-        if not parents or not (unread or waits):
+        topics = rail.by_workspace[workspace_id]
+        if not parents or not topics:
             return result
         reached = {}
         for topic, folder in db.execute(
@@ -116,23 +133,21 @@ class TopicFolders:
                 "CROSS JOIN topics t ON t.id=counted.value "
                 "CROSS JOIN folder_entries e ON e.topic_id=t.id "
                 "WHERE t.workspace_id=? AND t.kind='topic' AND t.archived=0 AND t.state<>'done'",
-                (_json(list(unread.keys() | waits.keys())), workspace_id)):
+                (_json(list(topics)), workspace_id)):
             folders = reached.setdefault(topic, set())
             while folder in parents and folder not in folders:
                 folders.add(folder)
                 folder = parents[folder]
         for topic, folders in reached.items():
-            new, addressed = unread.get(topic, (0, 0))
-            wait = waits.get(topic)
+            row = rail.topic(topic)
             for folder in folders:
                 total = result.setdefault(folder, {
-                    "unread": 0, "addressed": 0, "wait_counts": {"questions": 0, "to_accept": 0},
+                    "unread": 0, "addressed": 0, "needs_you": 0, "wait_counts": {"questions": 0, "to_accept": 0},
                 })
-                total["unread"] += new
-                total["addressed"] += addressed
-                if wait:
-                    total["wait_counts"]["questions"] += wait["questions"]
-                    total["wait_counts"]["to_accept"] += wait["to_accept"]
+                for field in ("unread", "addressed", "needs_you"):
+                    total[field] += row[field]
+                for kind in total["wait_counts"]:
+                    total["wait_counts"][kind] += row["wait_counts"][kind]
         return result
 
     def _folder_ancestors(self, db, workspace_id, folder_id):
@@ -555,15 +570,77 @@ class TopicFolders:
                   "undo": {"operation_id": operation}}
         return result, self._write_folder_placements(db, workspace, dest, changes)
 
+    def _folder_drop_rows(self, db, workspace, dest, saved):
+        limit = LIMITS["order_ids"] + 1
+        folders = [("folder", row["id"]) for row in db.execute(
+            "SELECT id FROM topic_folders WHERE workspace_id=? AND parent_id IS ? ORDER BY position,id LIMIT ?",
+            (workspace, dest, limit))]
+        if dest is None:
+            source = "topics t INDEXED BY workspace_topic_order"
+            membership = "NOT EXISTS (SELECT 1 FROM folder_entries e WHERE e.topic_id=t.id AND e.alias=0)"
+            values = (workspace, limit)
+        else:
+            source = "folder_entries e CROSS JOIN topics t ON t.id=e.topic_id"
+            membership = "e.folder_id=?"
+            values = (workspace, dest, limit)
+        topics = [("topic", row["id"]) for row in db.execute(
+            "SELECT t.id FROM " + source + " WHERE t.workspace_id=? AND " + membership +
+            " AND t.kind='topic' AND t.archived=0 AND (t.state='done')=0"
+            " ORDER BY t.list_position DESC,t.id DESC LIMIT ?", values)]
+        present = set(folders + topics)
+        ranks = [key for key in saved if key in present]
+        ranked = set(ranks)
+        # Match the rail's leading arrivals when at least one folder has a rank.
+        leading = (next((i for i, key in enumerate(topics) if key in ranked), len(topics))
+                   if any(key in ranked for key in folders) else 0)
+        return _merge_row_ranks(topics[:leading] + folders + topics[leading:], ranks)
+
+    def _position_folder_selection(self, db, actor, workspace, dest, side, anchor, held, order, operation,
+                                   membership_changed):
+        saved = [(entry["kind"], entry["id"]) for entry in order["entries"]]
+        shown = self._folder_drop_rows(db, workspace, dest, saved)
+        if anchor not in shown or anchor in held:
+            raise Refusal("INVALID_ARGUMENT", "Choose an unselected sibling in the destination's open rows")
+        if not held:
+            return None, []
+        rest = [key for key in shown if key not in held]
+        index = rest.index(anchor) + (side == "after")
+        ordered = rest[:index] + held + rest[index:]
+        if ordered == shown and not membership_changed:
+            return None, []
+        # Keep ranks for Done and Archived rows while the main rail is open.
+        saved_set = set(saved)
+        ranked = _merge_row_ranks(saved + [key for key in ordered if key not in saved_set], ordered)
+        if (len(ranked) > LIMITS["order_ids"]
+                or len(_json([key[1] for key in ranked]).encode("utf-8")) > LIMITS["order_utf8_bytes"]):
+            raise Refusal("INVALID_ARGUMENT", "The positioned drop exceeds the destination order limit")
+        within = _level_key(workspace, dest)
+        previous = self._order_row(db, actor, within)
+        if previous is None and dest is None:
+            legacy = self._order_row(db, actor, workspace)
+            inverse = [{"kind": "topic", "id": topic} for topic in json.loads(legacy["ids"])] if legacy else []
+        else:
+            inverse = json.loads(previous["ids"]) if previous else []
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,?)",
+                   (POSITIONED_ORDER_INVERSE + _json([actor, operation]), _json(inverse)))
+        entries = [{"kind": kind, "id": row_id} for kind, row_id in ranked]
+        revision = order["revision"] + 1
+        affected = self._write_outline_order(db, actor, within, workspace, _json(entries), revision)
+        return {"entries": entries, "revision": revision}, affected
+
     def _command_folder_place(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if (set(target) != {"workspace_id"} or not {"dest", "mode"} <= set(args)
-                or set(args) - {"topic_ids", "folder_ids", "dest", "mode"}
+                or set(args) - {"topic_ids", "folder_ids", "dest", "mode", "before", "after"}
                 or args["mode"] not in ("move", "alias", "unalias")):
             raise Refusal("INVALID_ARGUMENT", "Choose a selection, a destination and Move, Alias or Remove alias")
         workspace = self._workspace(db, actor, target["workspace_id"])["id"]
         self._refuse_if_closed(db, actor, workspace)
         dest, mode = args["dest"], args["mode"]
+        position = {"before", "after"} & args.keys()
+        expected = envelope["expected"]
+        if len(position) > 1 or (position and mode == "unalias") or ("order_revision" in expected and not position):
+            raise Refusal("INVALID_ARGUMENT", "Use before or after for a positioned move or alias")
         if mode != "move" and args.get("folder_ids"):
             raise Refusal("INVALID_ARGUMENT", "Aliases are for topics")
         if dest is not None:
@@ -573,6 +650,20 @@ class TopicFolders:
         homes, folders = self._folder_selection_rows(db, workspace, args)
         if not homes and not folders:
             raise Refusal("INVALID_ARGUMENT", "Choose at least one topic or folder")
+        if "folder_revision" in expected:
+            if homes or len(folders) != 1:
+                raise Refusal("INVALID_ARGUMENT", "A folder revision applies to a move of one folder")
+            _revision(expected, "folder_revision", folders[0]["revision"])
+        if position:
+            side, = position
+            key = args[side]
+            kind, _, row_id = key.partition(":") if isinstance(key, str) else ("", "", "")
+            if kind not in ("topic", "folder"):
+                raise Refusal("INVALID_ARGUMENT", "The position must name a topic or folder row key")
+            anchor = kind, _identifier(row_id, "position")
+            order = self._outline_level_order(db, actor, workspace, dest)
+            if "order_revision" in expected:
+                _revision(expected, "order_revision", order["revision"])
         topic_ids = [row["topic_id"] for row in homes]
         aliases = {row[0] for row in db.execute(
             "SELECT topic_id FROM folder_entries WHERE folder_id=? AND alias=1 "
@@ -589,11 +680,27 @@ class TopicFolders:
             else:
                 changes.append({"topic_id": topic, "revision": revisions[topic] + 1, "before": before, "after": after})
         folder_changes, affected = self._place_selected_folders(db, workspace, dest, folders)
-        undo = {"operation_id": envelope["operation_id"]} if changes or folder_changes else None
-        result = {"workspace_id": workspace, "dest": dest, "changes": changes, "unchanged": unchanged, "undo": undo}
+        affected.extend(self._write_folder_placements(db, workspace, dest, changes))
+        operation = envelope["operation_id"]
+        result = {"workspace_id": workspace, "dest": dest, "changes": changes, "unchanged": unchanged}
         if folder_changes:
             result["folder_changes"] = folder_changes
-        return result, affected + self._write_folder_placements(db, workspace, dest, changes)
+        if position:
+            moved_folders = {change["folder_id"] for change in folder_changes}
+            held = [("folder", folder["id"]) for folder in folders
+                    if folder["parent_id"] == dest or folder["id"] in moved_folders]
+            open_topics = {row[0] for row in db.execute(
+                "SELECT id FROM topics WHERE id IN (SELECT value FROM json_each(?))"
+                " AND archived=0 AND state<>'done'", (_json(topic_ids),))}
+            held.extend(("topic", row["topic_id"]) for row in homes
+                        if row["topic_id"] in open_topics and (mode == "move" or row["folder_id"] != dest))
+            placed_order, order_affected = self._position_folder_selection(
+                db, actor, workspace, dest, side, anchor, held, order, operation, bool(affected))
+            if placed_order is not None:
+                result["order"] = placed_order
+                affected.extend(order_affected)
+        result["undo"] = {"operation_id": operation} if affected else None
+        return result, affected
 
     def _undo_selected_folders(self, db, workspace, changes):
         if not changes:
@@ -637,7 +744,8 @@ class TopicFolders:
         if receipt.get("status") != "committed" or forward.get("workspace_id") != workspace:
             raise Refusal("FORBIDDEN", "No committed folder placement of yours in this outcome")
         old_changes, old_folder_changes = forward["changes"], forward.get("folder_changes", [])
-        if not old_changes and not old_folder_changes and row["kind"] != "folder.create":
+        old_order = forward.get("order")
+        if not old_changes and not old_folder_changes and not old_order and row["kind"] != "folder.create":
             raise Refusal("INVALID_ARGUMENT", "This placement left every topic and folder where it was")
         topic_ids = [row["topic_id"] for row in old_changes]
         self._folder_topic_homes(db, workspace, topic_ids)
@@ -645,6 +753,13 @@ class TopicFolders:
         if any(revisions[row["topic_id"]] != row["revision"] for row in old_changes):
             raise Refusal("REVISION_CONFLICT", "The topic placement changed. Nothing was restored.")
         dest = forward["dest"]
+        if old_order:
+            within = _level_key(workspace, dest)
+            current = self._order_row(db, actor, within)
+            inverse_key = POSITIONED_ORDER_INVERSE + _json([actor, forward_id])
+            inverse = db.execute("SELECT value FROM metadata WHERE key=?", (inverse_key,)).fetchone()
+            if current is None or inverse is None or current["revision"] != old_order["revision"]:
+                raise Refusal("REVISION_CONFLICT", "The destination order changed. Nothing was restored.")
         folders = {row["before"]["home"] for row in old_changes} | {dest}
         folders.discard(None)
         if folders and db.execute(
@@ -669,6 +784,11 @@ class TopicFolders:
         if folder_changes:
             result["folder_changes"] = folder_changes
             affected.extend(folder_affected)
+        if old_order:
+            affected.extend(self._write_outline_order(
+                db, actor, within, workspace, inverse["value"], current["revision"] + 1))
+            db.execute("DELETE FROM metadata WHERE key=?", (inverse_key,))
+            result["order"] = self._outline_level_order(db, actor, workspace, dest)
         if created:
             db.execute("DELETE FROM topic_folders WHERE id=?", (dest,))
             affected.extend(self._folder_change(db, workspace, dest, created["revision"] + 1))

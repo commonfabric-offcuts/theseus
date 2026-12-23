@@ -172,15 +172,15 @@ try {
   await goto('topic=' + conversation);
   await address(row(root), 'Timetable');
   await publish(root, 'From the Conversation.');
-  await goto('workspace=w1');
+  await goto('workspace=w1&legacy=1');
   const card = page.locator('.outcome-topic-card[data-topic-id="' + root + '"]');
   await address(card, 'Timetable');
   await shot('outcome');
   await publish(root, 'From an Outcome card.');
   await address(row(source), 'Station notes');
   await chip.click();
-  await sheet.locator('#inline-kind-conversation[aria-selected=true]').waitFor();
-  assert.equal(await sheet.locator('#inline-kind-message').isVisible(), false);
+  await sheet.locator('#inline-kind-message[aria-selected=true]').waitFor();
+  await chip.waitFor({ state: 'hidden' });
   await close();
   await row(root).click();
   await page.waitForURL(url => url.searchParams.get('topic') === root);

@@ -1189,12 +1189,18 @@ def main():
                         answer = {"wiki": wiki, "page": page_id, "source": source, "keeper": agent,
                                   "keeper_name": info["wiki"].get("keeper_name"),
                                   "questions": questions, "existing": existing["fact_id"], "proposal": proposal}
+                    elif "--wiki-done-fixture" in sys.argv and request["method"] == "wiki_done_setup":
+                        from fixtures.wiki_done_1597 import setup
+                        answer = setup(command, on_team("wiki-done"), request["before"])
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_record_setup":
+                        from fixtures.wiki_record_choice_1490 import setup
+                        answer = setup(command, on_team, actor)
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_setup":
                         from unittest.mock import patch
                         agent = on_team("wiki-proposed")
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-proposed-create", {
-                            "name": "Rivera household", "purpose": "keeps", "keeper_id": agent,
+                            "name": "Rivera household", "purpose": "keeps", "keeper_id": agent, "approve_first": True,
                         }, topic)["result"]["wiki_id"]
                         source = command("message.post", "wiki-proposed-dossier", {
                             "body": "Mice in cars", "divergence_reason": "A dated proposal source for the fixture.",
@@ -1260,6 +1266,9 @@ def main():
                             "name": name, "kind": "Place", "allow_duplicate": False,
                             "instructions": "", "attachments": [], "photo_ref": None,
                         }, {"wiki_id": request["wiki"]})
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_competition":
+                        from fixtures.wiki_batches_1584 import competition
+                        answer = competition(command, request)
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_crowd":
                         agent = request["keeper"]
                         start, count = request.get("start", 0), request.get("count", 13)
@@ -2525,8 +2534,12 @@ def main():
                         if request.get("legacy_ask_revision"):
                             from unittest.mock import patch
                             edit = patch.object(Store, "_revise_linked_ask", return_value=[])
+                        changes = {"body": request["body"]}
+                        if "append_images" in request:
+                            images = published(request["operation_id"], request["append_images"], request["sender"])
+                            changes["attachments"] = [{"id": aid} for aid in request["keep_ids"]] + images
                         with edit:
-                            answer = command("message.edit", request["operation_id"], {"body": request["body"]}, {"message_id": request["message_id"]},
+                            answer = command("message.edit", request["operation_id"], changes, {"message_id": request["message_id"]},
                                              {"message_revision": request.get("revision", 1)}, sender=request["sender"], refusable=True)
                     elif freshness and request["method"] == "emoji_reactor":
                         person = "p-94600f084ee9445bbd3bb383f82399f1"
@@ -2571,11 +2584,8 @@ def main():
                         answer = command("message.thumb", request["operation_id"], {"thumbed": request.get("thumbed", True)},
                                          {"message_id": request["message_id"]}, {"thumb_revision": revision}, sender=request["sender"])
                     elif freshness and request["method"] == "archive_for":
-                        sender, request_id = request["sender"], request["request_id"]
-                        source = store().view(sender, "source", {"source_ref": {"kind": "message", "id": request_id}})
-                        answer = command("stack.archive_for", request["operation_id"], {"request_id": request_id},
-                                         {"message_id": request["root"], "reader_id": actor},
-                                         {"request_revision": source["revision"]}, sender=sender, refusable=True)
+                        from fixtures.requested_archive import archive_for
+                        answer = archive_for(request, store(), command, actor)
                     elif freshness and request["method"] == "stack_act":
                         # A star, a stack's short name, a join, a place or a dossier's cover, as another person or
                         # an agent makes it through Core (docs/reply-stacks.md, docs/dossier-covers.md), fenced on
@@ -2595,7 +2605,7 @@ def main():
                         elif request["kind"] == "action.run":
                             cover = store().view(request["sender"], "dossier_cover", {"message_id": request["message_id"]})
                             expected = {"cover_revision": cover["cover_revision"]}
-                        elif request["kind"] == "action.result":
+                        elif request["kind"] in ("action.result", "message.withdraw"):
                             expected = {}
                         elif request["kind"] == "stack.tag":
                             sender = request["sender"]

@@ -250,6 +250,17 @@ NAMED_OUTSIDE_LISTS = ("(t.archived=0 OR NOT EXISTS (SELECT 1 FROM workspaces w 
                        "WHERE m.workspace_id=w.id AND m.actor_id=d.recipient_id))))")
 
 
+# A human subscription in someone else's topic can use the directed index
+# only while no join, move or unscored delivery requires live ancestry.
+INDEXED_SUBSCRIPTION = (
+    "NOT EXISTS (SELECT 1 FROM message_acts INDEXED BY topic_join_acts WHERE topic_id=t.id AND kind='join') "
+    "AND NOT EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_from_topic WHERE from_topic_id=t.id) "
+    "AND NOT EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_to_topic WHERE topic_id=t.id) "
+    "AND NOT EXISTS (SELECT 1 FROM directed_deliveries u INDEXED BY pending_unscored_group_deliveries "
+    "                WHERE u.group_id=g.id AND u.state='pending' AND u.unjoined_for_reader IS NULL)"
+)
+
+
 # How long work a recipient was told of, and left pending, waits before it is
 # named again: after an accepted notice, and after a hosted turn completed.
 REWAKE_MS = 60000
@@ -483,7 +494,8 @@ class Delivery:
             self._change(db, "actor", actor, "delivery", row["id"], 2)
         return [row["id"] for row in rows]
 
-    def _unread(self, db, actor, topics=None, workspaces=None, *, quiet=(), exceptions=()):
+    def _unread(self, db, actor, topics=None, workspaces=None, *, quiet=(), exceptions=(),
+                counted_asks=(), overlap=None, timers=None):
         """{topic_id: [unread, addressed, workspace_id]} for this actor's pending deliveries and marks.
 
         Unread is what has not been acknowledged, which for a person means not
@@ -531,7 +543,10 @@ class Delivery:
             listener_values += (_json(sorted(quiet)),)
             values = listener_values + (_json(sorted(exceptions)),)
         index = "sqlite_autoindex_delivery_groups_1" if topics is not None else "eligible_groups"
-        person = self._actor_kind(db, actor) == "human"
+        if timers is None:
+            from . import snoozes
+            timers = snoozes.read(db, actor)
+        person = timers.human
         listening = SUBSCRIBED if person else LISTENING
         listeners = (
             "FROM delivery_groups g INDEXED BY " + index + " CROSS JOIN topics t ON t.id=g.topic_id "
@@ -586,15 +601,27 @@ class Delivery:
         for row in subscriptions:
             entry = counts.setdefault(row["topic_id"], [0, 0, row["workspace_id"]])
             entry[0] += row["pending"]
-        for row in db.execute("SELECT m.topic_id,t.workspace_id,COUNT(*) AS pending FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 "
+        # Count the intersection in the same scoped pass over named deliveries.
+        # One JSON parameter avoids a variable per Ask or a query per dossier.
+        snoozed = timers.active
+        intersection, parameters = "", (actor,) + values
+        if snoozed:
+            intersection = ",COUNT(*) FILTER (WHERE m.id IN (SELECT value FROM json_each(?))) AS sleeping"
+            parameters = (_json(list(snoozed)),) + parameters
+        if counted_asks:
+            intersection = ",COUNT(*) FILTER (WHERE m.id IN (SELECT value FROM json_each(?))) AS overlap" + intersection
+            parameters = (_json(sorted(counted_asks)),) + parameters
+        for row in db.execute("SELECT m.topic_id,t.workspace_id,COUNT(*) AS pending" + intersection +
+                              " FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 "
                               "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending' "
                               "CROSS JOIN messages m ON m.id=d.message_id CROSS JOIN topics t ON t.id=m.topic_id "
                               "WHERE " + ADDRESSED + " AND g.pending_count>0"
-                              + direct_scope + " GROUP BY m.topic_id",
-                              (actor,) + values):
+                              + direct_scope + " GROUP BY m.topic_id", parameters):
+            if counted_asks and row["overlap"]:
+                overlap[row["topic_id"]] = row["overlap"]
             entry = counts.setdefault(row["topic_id"], [0, 0, row["workspace_id"]])
             entry[0] += row["pending"]
-            entry[1] += row["pending"]
+            entry[1] += row["pending"] - (row["sleeping"] if snoozed else 0)
         for row in db.execute("SELECT k.topic_id,t.workspace_id,COUNT(*) AS marked FROM message_marks k INDEXED BY reader_marks "
                               "CROSS JOIN topics t ON t.id=k.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id "
                               "WHERE k.actor_id=? AND " + MARKED + mark_scope + " GROUP BY k.topic_id",
@@ -633,11 +660,7 @@ class Delivery:
             fast_row = db.execute(
                 "SELECT g.id FROM topics t CROSS JOIN delivery_groups g ON g.topic_id=t.id "
                 "WHERE t.id=? AND t.creator_id<>? AND g.recipient_id=? AND g.kind='subscription' AND g.active=1 "
-                "AND NOT EXISTS (SELECT 1 FROM message_acts INDEXED BY topic_join_acts WHERE topic_id=t.id AND kind='join') "
-                "AND NOT EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_from_topic WHERE from_topic_id=t.id) "
-                "AND NOT EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_to_topic WHERE topic_id=t.id) "
-                "AND NOT EXISTS (SELECT 1 FROM directed_deliveries u INDEXED BY pending_unscored_group_deliveries "
-                "                WHERE u.group_id=g.id AND u.state='pending' AND u.unjoined_for_reader IS NULL)",
+                "AND " + INDEXED_SUBSCRIPTION,
                 (topic_id, actor, actor)).fetchone()
             if fast_row is not None:
                 fast_group = fast_row[0]
@@ -704,16 +727,20 @@ class Delivery:
         from .unfollow import Routes
 
         routes = Routes(db, actor)
+        from . import snoozes
+        timers = snoozes.read(db, actor)
+        snoozed = timers.active
         exceptions, uncovered = set(), {}
         if routes.quiet:
             visibility = VisibleWaitDossiers(db, actor)
             for workspace, ask in self._unfollow_questions(db, actor, routes.quiet, uncovered=routes):
                 if visibility.includes(ask["topic_id"], ask["id"]):
                     exceptions.add(ask["id"])
-                    uncovered.setdefault(ask["topic_id"], ask)
-        counts = self._unread(db, actor, quiet=routes.quiet, exceptions=exceptions)
+                    if ask["id"] not in snoozed:
+                        uncovered.setdefault(ask["topic_id"], ask)
+        counts = self._unread(db, actor, quiet=routes.quiet, exceptions=exceptions, timers=timers)
         waiting, waiting_topics, waiting_outcomes = self._waiting_on_reader(
-            db, actor, here_id, quiet=routes.quiet, uncovered=uncovered)
+            db, actor, here_id, quiet=routes.quiet, uncovered=uncovered, snoozed=snoozed)
         group = self._addressed_group(db, actor)
         # Newest first in index order, passing over messages in archived topics the
         # outcome's list holds for the reader, as the totals do.
@@ -722,6 +749,9 @@ class Delivery:
             scope = (" AND (t.workspace_id NOT IN (SELECT value FROM json_each(?)) "
                      "OR m.id IN (SELECT value FROM json_each(?)))")
             params = (_json(sorted(routes.quiet)), _json(sorted(exceptions)))
+        if snoozed:
+            scope += " AND m.id NOT IN (SELECT value FROM json_each(?))"
+            params += (_json(list(snoozed)),)
         rows = [] if group is None else db.execute(
             "SELECT d.* FROM deliveries d INDEXED BY pending_group_deliveries CROSS JOIN messages m ON m.id=d.message_id "
             "CROSS JOIN topics t ON t.id=m.topic_id WHERE d.group_id=? AND d.state='pending' AND " + NAMED_OUTSIDE_LISTS

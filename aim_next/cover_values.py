@@ -23,6 +23,7 @@ import json
 import re
 from contextlib import closing
 
+from . import action_schedules, delivery, snoozes
 from .choice_context import choice_context
 from .contract import READABLE, Refusal, _identifier
 from .health import HEALTH_ACTOR
@@ -168,6 +169,8 @@ def cover_actions(db, definitions, previous):
         action = dict(definition, open=old.get("open"), runs=old.get("runs", []))
         if old.get("superseded"):
             action["superseded"] = old["superseded"]
+            if old.get("superseded_runs"):
+                action["superseded_runs"] = old["superseded_runs"]
         actions.append(action)
     return actions
 
@@ -444,10 +447,18 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
             answer = db.execute("SELECT revision FROM message_reactions WHERE message_id=? AND actor_id=? AND kind='answer'",
                                 (wait["ask_id"], actor)).fetchone()
             wait["answer_revision"] = answer[0] if answer else 0
+    # Only look up a timer after its Ask has passed the reader's visibility check.
+    linked = [(wait, (wait.get("actor_id") or owner, wait["ask_id"])) for wait in waiting if wait.get("ask_id")]
+    if linked:
+        timers = snoozes.badges(db, [pair for _, pair in linked])
+        for wait, pair in linked:
+            if pair in timers:
+                wait["snoozed"] = [{"actor_id": pair[0], "until_ms": timers[pair]}]
     cover = {"stands": value["stands"], "waiting": waiting,
              "payload": dict(payload) if payload is not None else None, "by": by, "at_ms": at_ms, "owner": owner}
     if value.get("actions"):
-        cover["actions"] = [shown_action(action) for action in value["actions"]]
+        actions = [shown_action(action) for action in value["actions"]]
+        cover["actions"] = action_schedules.project(db, root, actions, delivery._now_ms())
     if closed_asks:
         cover["closed_asks"] = closed_asks
     chart_asks, release_by_workspace = [], {}

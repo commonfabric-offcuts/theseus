@@ -168,7 +168,7 @@ async function verify(page, facts, width, run) {
   await activate(options.first());
   assert.equal(await field.inputValue(), 'Long title ');
   assert.match(await destination.textContent(), new RegExp(long));
-  assert.equal(await destination.getAttribute('title'), null);
+  assert.equal(await destination.getAttribute('title'), 'Isolated wiring › ' + long);
   run.widths = await sheet.evaluate(dialog => {
     const chip = dialog.querySelector('#inline-post-destination').getBoundingClientRect();
     const send = dialog.querySelector('#inline-send').getBoundingClientRect();
@@ -277,7 +277,7 @@ async function verify(page, facts, width, run) {
       await fresh.getByRole('link', { name: 'Open dossier', exact: true }).waitFor({ timeout: 8000 });
       assert.match(await fresh.locator('#inline-save-state').textContent(), /Sent to Isolated wiring › Copper trail · Open dossier/);
       assert.equal(await fresh.locator('#inline-post-destination').isVisible(), false);
-      assert.equal(await fresh.locator('#inline-conversation-new').isVisible(), false);
+      assert.equal(await fresh.getByRole('tab', { name: 'Conversation', exact: true }).count(), 0);
       assert.equal(await fresh.locator('#inline-writing-body').inputValue(), '');
       assert.ok(confirmations.some(args => args.operation_id === posted().at(-1).operation_id));
       assert.deepEqual(sentAgain, []);

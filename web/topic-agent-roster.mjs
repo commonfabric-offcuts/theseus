@@ -1,54 +1,113 @@
 import { actorId, actorName, paintActorChoice } from './actor-names.mjs';
 import { arrange } from './topic-navigation.mjs';
+import { glyph } from './glyphs.mjs';
+import { glideShelf, unfoldMotion } from './fold-motion.mjs';
+
+const peopleFirst = (a, b) => Number(agent(a)) - Number(agent(b));
+const participant = (row, id = actorId(row)) => ({ ...row, actor_id: id, kind: agent(row) ? 'agent' : 'human' });
+const svgNS = 'http://www.w3.org/2000/svg';
+
+function rosterPicture(doc, isAgent) {
+  const svg = doc.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const outline = doc.createElementNS(svgNS, 'path');
+  outline.setAttribute('d', isAgent
+    ? 'M2.5 10.5 7.6 13.6 12 3.5l4.4 10.1 5.1-3.1-3.7 9.5H6.2Z M7.6 13.6h8.8'
+    : 'M12 4.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7 M5.5 20v-1.2c0-2.9 2.8-5.3 6.5-5.3s6.5 2.4 6.5 5.3V20');
+  outline.setAttribute('stroke', 'currentColor');
+  outline.setAttribute('stroke-width', '1.7');
+  outline.setAttribute('stroke-linecap', 'round');
+  outline.setAttribute('stroke-linejoin', 'round');
+  outline.setAttribute('fill', 'none');
+  if (isAgent) {
+    const sail = doc.createElementNS(svgNS, 'path');
+    sail.setAttribute('d', 'M12 3.5l4.4 10.1H12Z');
+    sail.setAttribute('fill', 'currentColor');
+    sail.setAttribute('fill-opacity', '.55');
+    svg.append(sail);
+  }
+  svg.append(outline);
+  return svg;
+}
+
+const words = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 
 const agent = row => row.kind !== 'person' && row.kind !== 'human';
 export const topicWorker = row => agent(row) && row.enabled !== false && !row.retired && !row.seat_ended && row.seat_state !== 'ended';
 
+// A closed or archived dossier need not have a message in the loaded Feed window.
+export function topicHasNoDossiers(views) {
+  const counts = views.dossierPaging?.counts;
+  return views.messageTarget === null && !views.messages.size && !(counts?.open_dossiers ?? counts?.open) && !counts?.archived;
+}
+
 export class TopicAgentRoster {
-  constructor(page) {
-    Object.assign(this, { page, doc: page.doc, ...page.topicAgents.roster });
-    this.sectionHeader = this.node('header', 'topic-roster-heading');
+  constructor(page, activity) {
+    Object.assign(this, { page, activity, doc: page.doc, ...page.topicAgents.roster });
+    this.sectionHeader = this.node('header', 'knowledge-materials-head topic-roster-heading');
     this.backHost = page.back.parentElement;
     this.backLabel = page.back.textContent;
-    this.heading = this.node('h2', '', 'In this topic');
-    this.hint = this.node('span', '', 'The agents in this topic · they get its messages');
-    this.sectionHeader.append(this.heading, this.hint);
+    this.hint = this.node('span', 'knowledge-resource-count');
+    const heading = this.node('h2');
+    const arrow = this.node('span', 'topic-roster-chevron', '›');
+    arrow.setAttribute('aria-hidden', 'true');
+    this.toggle = this.button('', 'topic-roster-toggle');
+    this.toggle.append(arrow, this.node('span', 'knowledge-small-caps', 'Agents and people'), this.hint);
+    heading.append(this.toggle);
+    this.sectionHeader.append(heading);
+    this.foldKey = 'theseus-topic-roster:' + JSON.stringify([this.instanceId, this.reader, page.topicAgents.topicId]);
+    try {
+      const saved = this.doc.defaultView.localStorage.getItem(this.foldKey);
+      if (saved === 'open' || saved === 'closed') this.choice = saved === 'open';
+    } catch { /* Device storage is optional. */ }
+    this.toggle.onclick = () => {
+      this.choice = !this.shelfOpen;
+      this.showShelf(this.choice, true);
+      try { this.doc.defaultView.localStorage.setItem(this.foldKey, this.choice ? 'open' : 'closed'); }
+      catch { /* Keep the choice for this visit. */ }
+    };
+
     this.firstButton = this.button('', 'topic-first-message');
     this.firstButton.hidden = true;
     this.firstButton.setAttribute('aria-haspopup', 'dialog');
-    this.firstDestination = this.node('span', 'first-message-destination');
-    const title = this.node('span', 'first-message-title');
-    title.append('“', this.firstDestination, '”');
     this.firstHint = this.node('span', 'first-message-hint');
-    this.firstHint.append('Starts a dossier in ', title,
-      this.node('span', 'first-message-hint-tail', ' · their replies land there'));
-    this.firstButton.append(this.node('span', '', 'Write the first message…'), this.firstHint);
+    this.firstButton.append(glyph('pencil', this.doc, 16),
+      this.node('span', '', 'Write the first message…'), this.firstHint);
     this.firstButton.onclick = () => {
-      const addressees = this.firstAddressees();
+      const addressees = this.firstAddressees().map(actorId);
       if (addressees.length && this.firstMessage?.available()) this.firstMessage.open(this.firstButton, addressees);
     };
-    this.line = this.node('div', 'topic-roster-add');
-    this.label = this.node('span', 'topic-roster-label');
-    this.outcome = this.node('strong');
-    this.label.append('Add from ', this.outcome, ':');
-    this.team = this.node('span', 'topic-roster-choices');
-    this.other = this.button('Other agents ›', 'topic-roster-other');
+    this.hereHeading = this.node('h3');
+    this.teamHeading = this.node('h3');
+    this.here = this.node('section', 'knowledge-resource-group topic-roster-here');
+    this.team = this.node('section', 'knowledge-resource-group topic-roster-team');
+    this.other = this.button('', 'topic-roster-other');
     this.other.setAttribute('aria-expanded', 'false');
+    this.otherLabel = this.node('span', 'knowledge-small-caps');
+    this.chevron = this.node('span', 'topic-roster-chevron', '›');
+    this.chevron.setAttribute('aria-hidden', 'true');
+    this.preview = this.node('span', 'topic-roster-preview');
+    this.other.append(this.otherLabel, this.chevron, this.preview);
     this.other.onclick = () => { void this.showOther(!this.expanded); };
-    this.others = this.node('span', 'topic-roster-choices topic-roster-outside');
+    this.otherHeading = this.node('h3', 'topic-roster-disclosure');
+    this.otherHeading.append(this.other);
+    this.others = this.node('section', 'knowledge-resource-group topic-roster-outside');
+    this.none = this.node('p', 'knowledge-empty topic-roster-none', 'Everyone on the team is here');
     this.error = this.node('p', 'team-note');
     this.error.setAttribute('role', 'status');
-    this.none = this.node('em', 'topic-roster-none', 'everyone on the team is here');
-    this.line.append(this.label, this.team, this.none, this.other, this.others);
-    if (page.management) {
-      const create = page.management.add;
-      create.textContent = 'New agent…';
-      create.classList.add('topic-roster-create');
-      this.line.append(create);
-    }
+    this.grid = this.node('div', 'knowledge-grid');
+    this.grid.append(this.here, this.team, this.others);
+    const shelf = this.node('div', 'knowledge-shelf');
+    shelf.append(this.grid);
+    this.fold = this.node('div', 'topic-roster-fold');
+    this.fold.append(shelf);
     this.host = this.node('section', 'topic-agent-roster');
-    this.host.append(this.sectionHeader, this.line, this.error, this.firstButton);
-    this.buttons = new Map();
+    this.host.append(this.sectionHeader, this.fold, this.error, this.firstButton);
+    if (page.management) this.newAgent = this.addTile('New agent…', 'topic-roster-create team-add-agent', page.management.add);
+    this.newPerson = this.addTile('Add person…', 'topic-roster-person-add');
+    this.newPerson.firstElementChild.onclick = () => this.openPeople(this.newPerson.firstElementChild);
+    this.tiles = new Map();
     this.short = new Map();
     this.arrivals = new Set();
   }
@@ -90,7 +149,45 @@ export class TopicAgentRoster {
     return recent.id === this.seenCreation ? null : recent;
   }
 
+  addTile(label, className, button = this.button('')) {
+    const line = this.node('div', 'topic-pin-line topic-roster-add-tile');
+    button.className = `topic-pin-open ${className}`;
+    button.replaceChildren(this.node('span', 'topic-pin-icon', '+'), this.node('span', 'topic-pin-name', label));
+    button.firstElementChild.setAttribute('aria-hidden', 'true');
+    line.append(button);
+    return line;
+  }
+
+  showShelf(open, animate = false) {
+    const { fold, toggle } = this;
+    const glide = animate && fold.animate && !this.doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const from = glide && fold.getBoundingClientRect().height;
+    this.folding?.cancel();
+    this.folding = null;
+    this.shelfOpen = open;
+    this.paintCount();
+    toggle.setAttribute('aria-expanded', String(open));
+    if (!open && fold.contains(this.doc.activeElement)) toggle.focus({ preventScroll: true });
+    fold.inert = !open;
+    fold.hidden = !open && !glide;
+    if (!glide) return;
+    const to = open ? fold.getBoundingClientRect().height : 0;
+    const motion = this.folding = fold.animate([{ height: from + 'px', overflow: 'clip' },
+      { height: to + 'px', overflow: 'clip' }], unfoldMotion);
+    motion.onfinish = () => {
+      if (this.folding !== motion) return;
+      fold.hidden = !open;
+      this.folding = null;
+    };
+  }
+
+  // A link reveals its destination immediately, without changing the reader's preference.
+  reveal() {
+    if (!this.shelfOpen || this.folding) this.showShelf(true);
+  }
+
   async showOther(expanded) {
+    if (expanded) this.reveal();
     this.expanded = this.page.outside = expanded;
     this.paint(this.page.answer);
     if (!expanded || this.readingDirectory) return;
@@ -107,12 +204,14 @@ export class TopicAgentRoster {
   }
 
   focus() {
-    (this.other.hidden ? this.page.backTarget() : this.other).focus({ preventScroll: true });
+    this.reveal();
+    (this.others.hidden ? this.page.backTarget() : this.other).focus({ preventScroll: true });
   }
 
   focusChoice(member) {
-    const choice = this.buttons.get(member);
+    const choice = this.tiles.get(member)?.button;
     if (!choice) return false;
+    this.reveal();
     lightRosterTarget(choice);
     return true;
   }
@@ -120,18 +219,84 @@ export class TopicAgentRoster {
   paint(answer) {
     this.host.hidden = !answer;
     if (!answer) { this.paintFirst(); return; }
-    const { people, busy, mayAdd, error } = this.state();
-    const here = people.filter(agent);
+    const { people, busy, mayAdd, manage, error } = this.state();
+    const here = [...people].sort(peopleFirst);
     const joined = new Set(here.map(actorId));
-    const teamIds = new Set(answer.items.map(actorId));
-    const team = answer.items.filter(topicWorker);
-    const addable = team.filter(row => !joined.has(actorId(row)));
-    const otherCount = Number.isSafeInteger(answer.directory_agents) ? Math.max(0, answer.directory_agents -
-      team.length - here.filter(row => topicWorker(row) && !teamIds.has(actorId(row))).length) : null;
+    const byId = new Map(answer.items.map(row => [actorId(row), row]));
+    const team = answer.items.filter(row => row.enabled !== false && !joined.has(actorId(row)) &&
+      (!agent(row) || topicWorker(row))).sort(peopleFirst);
+    const otherRows = this.directory().filter(row => topicWorker(row) && !byId.has(actorId(row)) && !joined.has(actorId(row)));
+    const counted = Number.isSafeInteger(answer.directory_agents) ? Math.max(0, answer.directory_agents -
+      answer.items.filter(topicWorker).length -
+      here.filter(row => topicWorker(row) && !byId.has(actorId(row))).length) : 0;
+    const otherCount = Math.max(counted, otherRows.length);
+    const otherVisible = Boolean(mayAdd && (otherCount || this.expanded));
+    const expanded = otherVisible && Boolean(this.expanded);
+    const outside = expanded ? otherRows : [];
+    const creation = this.newAgent && !this.newAgent.firstElementChild.hidden;
+    const layout = JSON.stringify([here.map(actorId), team.map(actorId), outside.map(actorId), otherVisible, expanded, creation, mayAdd]);
+    const active = this.doc.activeElement;
+    const held = this.grid.contains(active);
+    const paint = () => {
+      const inTopic = here.map(row => this.tile(row, byId.get(actorId(row)), { here: true, busy, mayAdd, manage }));
+      const invite = { busy, mayAdd };
+      const fromTeam = team.map(row => this.tile(row, row, invite));
+      const fromDirectory = outside.map(row => this.tile(row, null, { ...invite, outside: true }));
+      const shown = new Set([...here, ...team, ...otherRows].map(actorId));
+      for (const id of this.tiles.keys()) if (!shown.has(id)) this.tiles.delete(id);
+
+      this.here.hidden = !inTopic.length;
+      words(this.hereHeading, `In this topic · ${here.length}`);
+      words(this.teamHeading, `${answer.title || 'Outcome'} team · ${team.length}`);
+      this.others.hidden = !otherVisible;
+      this.other.setAttribute('aria-expanded', String(expanded));
+      words(this.otherLabel, `Other agents · ${otherCount}`);
+      const preview = otherRows.slice(0, 4).map(row => this.page.personChoice(row, otherRows));
+      const more = Math.max(0, otherCount - preview.length);
+      words(this.preview, preview.length ? preview.join(', ') + (more ? ` and ${more} more` : '') : '');
+      arrange(this.here, [this.hereHeading, ...inTopic], active?.closest('.topic-pin-line'));
+      arrange(this.team, [this.teamHeading, ...(team.length ? fromTeam : [this.none]),
+        ...(creation && !expanded ? [this.newAgent] : []), ...(mayAdd ? [this.newPerson] : [])],
+      active?.closest('.topic-pin-line'));
+      arrange(this.others, [this.otherHeading, ...(creation && expanded ? [this.newAgent] : []), ...fromDirectory],
+        active?.closest('.topic-pin-line'));
+      if (held && this.doc.activeElement === this.doc.body) {
+        const tile = active?.closest('.topic-pin-line');
+        const target = active.isConnected && !active.closest('[hidden]') ? active :
+          tile?.isConnected ? tile.firstElementChild : otherVisible ? this.other : this.page.backTarget();
+        target?.focus({ preventScroll: true });
+      }
+    };
+    if (this.layout && this.layout !== layout) this.moveTiles(paint);
+    else paint();
+    this.layout = layout;
+
+    this.hereCount = here.length;
+    this.paintCount();
+    words(this.error, error || (expanded ? this.directoryError : '') || '');
+    this.error.hidden = !this.error.textContent;
+    this.paintFirst();
+  }
+
+  paintCount() {
+    words(this.hint, `· ${this.hereCount ?? 0} here` + (this.shelfOpen ? " · they get this topic's messages" : ''));
+  }
+
+  firstAddressees() {
+    return this.page.answer
+      ? this.state().people.filter(person => topicWorker(person) && person.receiving !== false) : [];
+  }
+
+  paintFirst() {
+    const empty = this.empty();
+    if (this.wasEmpty !== empty) {
+      // A live first post must leave the balloon available for the open pencil's Cancel.
+      if (!this.fold.contains(this.pencilOpener?.())) {
+        this.showShelf(this.choice ?? empty, this.wasEmpty !== undefined && this.choice === undefined);
+      }
+      this.wasEmpty = empty;
+    }
     const picking = Boolean(this.firstMessage?.empty());
-    this.heading.textContent = picking ? 'Pick who works here' : `In this topic · ${here.length}`;
-    this.hint.textContent = picking ? "Agents you add here get this topic's messages." :
-      'The agents in this topic · they get its messages';
     const back = this.page.back;
     if (picking !== this.sectionHeader.hasAttribute('data-pick-topic-agents')) {
       const focus = this.doc.activeElement === back;
@@ -140,68 +305,133 @@ export class TopicAgentRoster {
       (picking ? this.sectionHeader : this.backHost).append(back);
       if (focus) back.focus({ preventScroll: true });
     }
-    this.outcome.textContent = `${answer.title} team`;
-    this.line.hidden = !mayAdd && this.page.management?.add.hidden !== false;
-    this.label.hidden = !mayAdd;
-    this.none.hidden = !mayAdd || addable.length > 0;
-    this.other.hidden = !mayAdd || (!this.expanded && otherCount === 0);
-    this.other.textContent = this.expanded ? 'Other agents ⌄' :
-      `Other agents${otherCount === null ? '' : ` · ${otherCount}`} ›`;
-    this.other.setAttribute('aria-expanded', String(Boolean(this.expanded)));
-    this.others.hidden = !mayAdd || !this.expanded;
-    const otherRows = this.expanded && mayAdd ? this.directory().filter(row =>
-      topicWorker(row) && !teamIds.has(actorId(row)) && !joined.has(actorId(row))) : [];
-    const active = this.doc.activeElement;
-    const choices = (rows, outside) => rows.map(row => this.choice(row, busy, outside));
-    const onTeam = choices(mayAdd ? addable : [], false);
-    const outside = choices(otherRows, true);
-    arrange(this.team, onTeam, this.team.contains(active) ? active : null);
-    arrange(this.others, outside, this.others.contains(active) ? active : null);
-    const shown = new Set([...onTeam, ...outside]);
-    for (const [id, button] of this.buttons) if (!shown.has(button)) this.buttons.delete(id);
-    this.error.textContent = error || (this.expanded ? this.directoryError : '') || '';
-    this.error.hidden = !this.error.textContent;
-    this.paintFirst();
-  }
-
-  firstAddressees() {
-    return this.page.answer ? this.state().people.filter(topicWorker).map(actorId) : [];
-  }
-
-  paintFirst() {
-    const first = this.firstMessage;
-    this.firstButton.hidden = !first?.available() || !this.firstAddressees().length;
+    const first = this.firstMessage, people = this.firstAddressees();
+    this.firstButton.hidden = !first?.available() || !people.length;
     if (!this.firstButton.hidden) {
-      const title = first.title().trim();
-      this.firstDestination.textContent = title;
-      this.firstHint.setAttribute('aria-description', title);
+      const recipients = people.map(row => this.page.personChoice(row, people)).join(', ');
+      const hint = `to ${recipients} · starts a dossier in “${first.title().trim()}” · their replies land there`;
+      words(this.firstHint, hint);
+      this.firstHint.title = hint;
     }
   }
 
-  choice(row, busy, outside) {
-    const id = actorId(row);
-    let button = this.buttons.get(id);
-    if (!button) {
-      button = this.button('', 'topic-roster-choice');
-      this.buttons.set(id, button);
+  tile(row, member, { here = false, outside = false, busy, mayAdd, manage }) {
+    const id = actorId(row), isAgent = agent(row);
+    let tile = this.tiles.get(id);
+    if (!tile) {
+      const line = this.node('div', 'topic-pin-line');
+      const button = this.button('', 'topic-pin-open');
+      const icon = this.node('span', 'topic-pin-icon');
+      const picture = this.node('span', 'topic-roster-picture');
+      const plus = this.node('span', 'topic-roster-plus', '+');
+      const name = this.node('span', 'topic-pin-name');
+      const state = this.node('span', 'topic-roster-state');
+      icon.setAttribute('aria-hidden', 'true');
+      picture.append(rosterPicture(this.doc, isAgent));
+      icon.append(picture, plus);
+      button.append(icon, name, state);
+      const talk = this.button('', 'topic-roster-action topic-roster-talk');
+      talk.append(glyph('conversation', this.doc, 14));
+      const remove = this.button('×', 'topic-roster-action topic-roster-remove');
+      line.append(button, talk, remove);
+      tile = { line, button, name, state, picture, plus, talk, remove };
+      this.tiles.set(id, tile);
     }
+    const { line, button, name, state, picture, plus, talk, remove } = tile;
+    const person = participant(row, id), self = id === this.reader;
+    const canRemove = here && !self && manage && (person.outside !== true || person.invited_by === this.reader);
     const label = this.page.personChoice(row, this.page.answer.items);
-    const arrival = button.classList.contains('team-card-arrival') ? 'team-card-arrival' : '';
-    button.className = ['topic-roster-choice', this.color({ ...row, actor_id: id }), arrival].filter(Boolean).join(' ');
-    button.textContent = `+ ${label}`;
-    button.setAttribute('aria-label', `Add ${label}`);
-    button.setAttribute('aria-disabled', String(busy));
-    button.toggleAttribute('data-outside', outside);
-    button.onclick = async () => {
-      if (!this.page.current() || button.getAttribute('aria-disabled') === 'true') return;
-      const focused = this.doc.activeElement === button;
-      if (await this.change({ ...row, actor_id: id, kind: 'agent' }, true) && focused &&
-          this.page.current() && this.doc.activeElement === this.doc.body) {
-        const group = outside ? this.others : this.team;
-        (group.firstElementChild ?? (!this.other.hidden ? this.other : this.page.backTarget())).focus();
-      }
+    const wait = here && isAgent ? this.page.waitSummary(id) : null;
+    const activity = isAgent && !outside ? this.activity(member ?? row) : null;
+    line.dataset.rosterActor = id;
+    line.className = ['topic-pin-line', 'topic-roster-tile', this.color(person)].filter(Boolean).join(' ');
+    line.toggleAttribute('data-here', here);
+    line.toggleAttribute('data-outside', outside);
+    line.toggleAttribute('data-person', !isAgent);
+    line.toggleAttribute('data-you', self);
+    picture.toggleAttribute('data-busy', Boolean(activity?.busy));
+    plus.hidden = here || !mayAdd;
+    words(name, label);
+    const status = self && !isAgent ? 'you' : outside ? '' : wait?.count ? `${wait.count} waiting on you`
+      : isAgent && !member ? 'not on the team' : activity?.text ?? '';
+    words(state, status);
+    state.hidden = !status;
+    state.toggleAttribute('data-wait', Boolean(wait?.count));
+    state.title = status;
+    button.classList.toggle('topic-roster-choice', !here);
+    button.title = label;
+    button.setAttribute('aria-label', here ? label : `Add ${label}`);
+    if (status) button.setAttribute('aria-description', status);
+    else button.removeAttribute('aria-description');
+    if (here && !isAgent) button.setAttribute('aria-haspopup', 'menu');
+    else button.removeAttribute('aria-haspopup');
+    button.setAttribute('aria-disabled', String(Boolean(!here && (busy || !mayAdd))));
+    button.onclick = () => {
+      if (!this.page.current()) return;
+      if (here) {
+        if (isAgent) this.page.focusAgent(id);
+        else this.personMenu(person, label, Boolean(member), button);
+      } else if (!busy && mayAdd) return this.change(person, true);
     };
-    return button;
+    talk.hidden = !here || self || row.enabled === false || row.seat_ended || row.receiving === false;
+    talk.title = `Write to ${label}…`;
+    talk.setAttribute('aria-label', talk.title);
+    talk.setAttribute('aria-haspopup', 'dialog');
+    talk.onclick = () => this.address(person, talk);
+    remove.hidden = !canRemove;
+    remove.title = 'Remove from topic';
+    remove.setAttribute('aria-label', `Remove ${label} from topic`);
+    remove.setAttribute('aria-disabled', String(Boolean(busy)));
+    remove.onclick = () => {
+      if (canRemove && !busy && this.page.current()) return this.change(person, false, {
+        undo: { duration: 6000, words: `Removed ${label} from this topic` },
+      });
+    };
+    return line;
+  }
+
+  moveTiles(change) {
+    const { grid } = this, view = this.doc.defaultView;
+    if (!grid.getClientRects().length || !grid.animate || view.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      for (const motion of this.motions ?? []) motion.cancel();
+      return change();
+    }
+    const before = grid.getBoundingClientRect();
+    const visible = () => [...grid.querySelectorAll('.topic-pin-line:not([data-departing])')]
+      .filter(line => line.getClientRects().length);
+    const old = new Map(), fading = new Map();
+    for (const [line, tile] of [...visible().map(line => [line, line]), ...(this.departed ?? [])]) {
+      old.set(line, tile.getBoundingClientRect());
+      fading.set(line, { tile, opacity: Number(view.getComputedStyle(tile).opacity) });
+    }
+    for (const motion of this.motions ?? []) motion.cancel();
+    this.departed = new Map();
+    change();
+    const after = grid.getBoundingClientRect(), current = new Set(visible());
+    const motions = this.motions = glideShelf(grid, before, after, old, current);
+    for (const line of current) {
+      const opacity = fading.get(line)?.opacity ?? 0;
+      if (opacity < 1) motions.push(line.animate([{ opacity }, { opacity: 1 }], unfoldMotion));
+    }
+    for (const [line, rect] of old) {
+      if (current.has(line)) continue;
+      const { tile, opacity } = fading.get(line);
+      const ghost = tile.cloneNode(true);
+      ghost.dataset.departing = '';
+      ghost.inert = true;
+      ghost.setAttribute('aria-hidden', 'true');
+      Object.assign(ghost.style, { position: 'absolute', left: `${rect.left - after.left}px`,
+        top: `${rect.top - after.top}px`, width: `${rect.width}px` });
+      grid.append(ghost);
+      this.departed.set(line, ghost);
+      const fade = ghost.animate([{ opacity }, { opacity: 0 }], unfoldMotion);
+      const settled = () => {
+        ghost.remove();
+        if (this.departed.get(line) === ghost) this.departed.delete(line);
+      };
+      fade.onfinish = fade.oncancel = settled;
+      motions.push(fade);
+    }
   }
 
   shortCard(row) {

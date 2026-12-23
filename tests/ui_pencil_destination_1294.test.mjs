@@ -6,6 +6,25 @@ import { Editor, noWriting } from '../web/editor.mjs';
 import { InlineComposer } from '../web/inline-composer.mjs';
 
 const target = { kind: 'topic', topicId: 'station', workspaceId: 'field', outcome: 'Field', topic: 'Readings' };
+
+test('1579 the Pencil chip exposes the full current destination on hover and keeps its clear action', () => {
+  const doc = miniDocument();
+  const $ = doc.byId;
+  const chip = $('post-destination');
+  chip.firstElementChild = doc.createElement('span');
+  const composer = { $, root: $('composer'), conversation: {}, destinationMode: () => false, waitingImageSend: () => false };
+  const paint = selected => InlineComposer.prototype.paintDestination.call(composer, selected);
+  for (const topic of ['Readings', 'West station measurements and weekly weather observations']) {
+    paint({ ...target, topic });
+    assert.equal(chip.getAttribute('title'), 'Field › ' + topic);
+    assert.equal(chip.firstElementChild.textContent, 'New dossier in Field › ' + topic);
+    assert.equal(chip.getAttribute('aria-label'), 'Clear destination Field › ' + topic);
+  }
+  paint(null);
+  assert.equal(chip.hidden, true);
+  assert.equal(chip.getAttribute('title'), null);
+});
+
 function transfer() {
   const context = { instanceId: 'instance', actor: 'reader', topicId: 'source', kind: 'reply' };
   const from = new Editor({ ...context, sourceRef: { kind: 'message', id: 'root' } }, noWriting());

@@ -232,6 +232,24 @@ function bucketFor(doc, host) {
   return bucket;
 }
 
+// A docked reader can host its own menu and tray, but it shares the
+// page's layer. Only a modal dialog separates it from surrounding notices.
+function toastLayer(doc, host) {
+  if (host === doc.body || !doc.defaultView?.HTMLDialogElement) return host;
+  return host.closest('dialog:modal') ?? doc.body;
+}
+
+export function dismissMenuUndos(doc, host) {
+  const page = trays.get(doc);
+  if (!page) return;
+  const layer = toastLayer(doc, host);
+  for (const [owner, bucket] of page) {
+    if (toastLayer(doc, owner) !== layer) continue;
+    // Removing a row can promote a queued one, which goes through show below.
+    for (const entry of [...bucket.shown]) entry.menuOpened();
+  }
+}
+
 export function activeToastScope(doc) {
   return (doc.defaultView?.HTMLDialogElement && doc.activeElement?.closest?.('dialog:modal')) ?? doc.querySelector?.('dialog:modal') ?? doc.body;
 }
@@ -250,8 +268,25 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
   ];
   for (const [event, run] of listeners) notice.addEventListener(event, run);
 
+  const dismissible = () => undo && !persistent && notice.dataset.tone !== 'trouble';
+  function menuOpen() {
+    const layer = toastLayer(doc, host);
+    for (const menu of layer.querySelectorAll?.('.message-menu-list') ?? []) {
+      // A dialog loses [open] before its close handler removes the menu.
+      if (menu.closest('dialog:not([open])')) continue;
+      if (toastLayer(doc, menu.closest('dialog[open]') ?? doc.body) === layer) return true;
+    }
+    return false;
+  }
   const entry = {
     topLayer,
+    menuOpened() {
+      if (!dismissible()) return;
+      // A pressed Undo still owns its work. Detach the view without
+      // firing removed or starting an expiry while that work is pending.
+      if (held) leave();
+      else entry.evict();
+    },
     protected: () => persistent || notice.dataset.tone === 'trouble' || held || focused || over,
     show(tray) {
       tray.append(notice);
@@ -261,6 +296,13 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
       const show = whenShown;
       whenShown = null;
       show?.();
+      // A queued offer or a late pin receipt can arrive under an open
+      // menu. Let the caller store its dismiss handle before retiring it.
+      if (dismissible() && menuOpen()) {
+        queueMicrotask(() => {
+          if (bucket?.shown.includes(entry) && menuOpen()) entry.menuOpened();
+        });
+      }
     },
     dismiss,
     evict() {
@@ -341,6 +383,10 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
   return {
     dismiss, move,
     pause() { held = true; updateClock(); },
-    resume() { held = false; updateClock(); },
+    resume() {
+      held = false;
+      if (active && !bucket) move(activeToastScope(doc));
+      else updateClock();
+    },
   };
 }

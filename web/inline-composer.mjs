@@ -4,6 +4,7 @@ import { paintAddress, visitingAddressTip } from './people.mjs';
 import { paintOutsideWriting } from './outside-agent.mjs';
 import { recipientChoices, writingState, imagesReadyForSend, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
+import { knowledgeLinks, writingWords, withLinks, changeLinks } from './knowledge-draft.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { HistoryField } from './send-history.mjs';
 import { replyChoiceContext, paintChoice, chosen, choiceOf, canWhisper, unnamed, sending, naming, whisperDraft } from './whisper-choice.mjs';
@@ -27,7 +28,6 @@ import { PencilConversation } from './pencil-conversation.mjs';
 import { destinationName, PencilDestination } from './pencil-destination.mjs';
 import { destinationPeople, moveNames, needsReview, offerMove, planMove, replyBody, undoMove } from './draft-move.mjs';
 import { dossierOccupied, dossierImage } from './dossier-writing.mjs';
-import { SheetDossier } from './sheet-dossier.mjs';
 import { holdsWriting, noWriting, written } from './editor.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { CardDesignPicker } from './card-design-picker.mjs';
@@ -165,7 +165,7 @@ export class InlineComposer {
       this.paintStatus();
     });
     this.kinds = outcome ? ['message'] : ['message', 'note-card'];
-    if (outcome) for (const kind of ['message', 'note-card']) this.$('kind-' + kind).hidden = true;
+    if (outcome) this.$('kind-note-card').hidden = true;
     if (!cardReply && callbacks.search) {
       this.kinds.push('search');
       this.search = new PencilSearch({
@@ -191,17 +191,15 @@ export class InlineComposer {
       this.searchInput = new PencilInput(this, { field: this.search.input });
     }
     if (!cardReply && callbacks.conversation) {
-      const showTab = callbacks.conversation.showTab !== false;
-      if (showTab) this.kinds.push('conversation');
       this.conversation = new PencilConversation({ ...callbacks.conversation, changed: () => {
-        if (this.disposed) return;
-        this.paintStatus();
-        if (this.mode === 'conversation') this.historyField?.refreshOffer();
+        if (!this.disposed) this.paintStatus();
       } });
-      this.$('kind-conversation').hidden = !showTab;
-      this.$('conversation-new').addEventListener('click', () => {
-        this.conversation.newQuestion();
-        this.field.focus({ preventScroll: true });
+      const earlier = this.$('earlier-post');
+      earlier.hidden = true;
+      this.conversation.earlierPost.then(href => {
+        if (!href || this.disposed) return;
+        earlier.querySelector('a').href = href;
+        earlier.hidden = false;
       });
     }
     for (const kind of this.kinds) this.bindKindTab(kind);
@@ -271,6 +269,7 @@ export class InlineComposer {
       this.kind = this.mode === 'dossier-reply' ? 'message' : this.mode;
       const returnFocus = this.popReturnFocus; this.popReturnFocus = null;
       this.popSent = null;
+      this.resourceSent = null;
       const discardedWikiMessage = !sending && this.discardEmptyWikiMessage();
       if ((this.firstOfferEditor && this.clearFirstOffer()) || discardedWikiMessage) this.paintRecipients();
       if (returnFocus === headerPencil || returnFocus === callbacks.headerNote) returnFocus?.setAttribute('aria-expanded', 'false');
@@ -309,6 +308,7 @@ export class InlineComposer {
     this.sheet?.addEventListener('wheel', event => this.scrollRail(event), { passive: false });
     if (!cardReply) this.pencilInput = new PencilInput(this);
     this.input=new WritingInput({field:this.field,editor:()=>this.editor,admits:()=>this.admits(),readOnly:()=>this.state().readOnly,
+      fieldWords: writingWords, draftBody: (editor, words) => withLinks(words, knowledgeLinks(editor)),
       members:()=>this.members(),mentions:()=>this.kind==='message',
       broadcast:()=>broadcastChoice(this),
       changed: editor => {
@@ -334,7 +334,7 @@ export class InlineComposer {
         field: this.field, api, instance: bootstrap.instance_id,
         source: () => this.presentation?.topic.id,
         admits: () => this.sheet.open && this.popped && this.destinationMode() &&
-          !this.conversation.pending && !this.conversation.result && !this.state().readOnly,
+          !this.conversation.pending && !this.state().readOnly,
         choose: (target, query) => this.applyDestination(target, query),
       });
       this.$('post-destination').onclick = () => this.clearPostDestination();
@@ -426,7 +426,7 @@ export class InlineComposer {
     if (this.pencilKey) this.root.ownerDocument.removeEventListener('keydown', this.pencilKey, true);
     this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.dispose();
     this.historyField?.dispose();
-    this.dossier?.dispose(); this.destinationPick?.dispose();
+    this.destinationPick?.dispose();
     this.designPicker?.dispose();
     this.stopDockedGrowth?.();
     this.sheetHeight?.dispose();
@@ -466,14 +466,14 @@ export class InlineComposer {
       reply.notice('Review your drafts before moving this reply.');
       return;
     }
-    if (holdsWriting(editor.draft) || dossierOccupied(editor) || this.conversation.pending || this.conversation.result) {
+    if (holdsWriting(editor.draft) || dossierOccupied(editor) || this.conversation.pending) {
       reply.notice('Dossier already has a draft. Open it ⌥D');
       return;
     }
     const opening = this.opening, cycle = from.clientCycleId, destinationCycle = editor.clientCycleId;
     const owned = () => available() && this.opening === opening && from.clientCycleId === cycle &&
       editor.clientCycleId === destinationCycle &&
-      !this.conversation.pending && !this.conversation.result;
+      !this.conversation.pending;
     const current = options => owned() && !needsReview(editor, options) && !needsReview(from, options);
     const before = draft.body;
     const work = reply.callbacks.uploads?.(from)?.selectionWork?.();
@@ -620,13 +620,13 @@ export class InlineComposer {
     });
   }
   destinationMode() {
-    return !this.agentDay && ['message', 'conversation'].includes(this.mode ?? this.kind);
+    return !this.agentDay && (this.mode ?? this.kind) === 'message';
   }
   selectedPost() {
     const conversation = this.conversation;
     if (!this.destinationMode()) return null;
     if (conversation?.pending) return conversation.pending.target ?? null;
-    return this.editor?.draft.pencil_destination;
+    return this.editor?.draft.pencil_destination ?? this.defaultDestination;
   }
   clearRoutedReceipt() {
     if (!this.routedReceipt) return;
@@ -659,15 +659,17 @@ export class InlineComposer {
       if (focused) this.field.focus({ preventScroll: true });
     }, 10_000);
   }
-  clearPostedDestination() {
-    this.conversation.result = null;
-    this.conversation.words = '';
-  }
   async clearPostDestination() {
     const p = this.presentation, editor = this.editor;
-    if (this.state().readOnly || this.conversation.pending || this.conversation.result) return;
+    if (this.state().readOnly || this.conversation.pending) return;
     const target = editor.draft.pencil_destination;
-    if (!target) return;
+    this.defaultDestination = null;
+    if (!target) {
+      this.paintRecipients();
+      this.paintStatus();
+      this.field.focus({ preventScroll: true });
+      return;
+    }
     this.dismissMove?.();
     editor.edit({ pencil_destination: null });
     this.destinationClearing = editor;
@@ -675,36 +677,26 @@ export class InlineComposer {
     this.paintStatus();
     try {
       if (!await this.callbacks.conversation.keepDraft(p, editor)) throw Error('Could not clear the destination. Your draft is kept.');
-      if (this.admits(p, editor) && this.mode === 'conversation') this.conversation.load();
     } catch (error) {
       editor.edit({ pencil_destination: target });
       this.notice(error, p, editor);
     } finally {
       this.destinationClearing = null;
       if (this.admits(p, editor)) {
-        if (this.outcome && this.mode === 'message' && !this.selectedPost()) this.chooseKind('conversation');
+        this.paintRecipients();
         this.paintStatus();
         this.field.focus({ preventScroll: true });
       }
     }
   }
   state() {
-    const conversing = this.mode === 'conversation', selected = this.selectedPost();
-    const posting = conversing || Boolean(selected);
+    const selected = this.selectedPost();
     const waiting = this.waitingImageSend();
-    const note = this.kind === 'note-card' && !conversing, busy = waiting || this.destinationClearing === this.editor || this.pageBusy() ||
-      posting && (this.conversation.sending || this.conversation.checking || this.postingSelected === this.editor);
+    const note = this.kind === 'note-card', busy = waiting || this.destinationClearing === this.editor || this.pageBusy() ||
+      selected && (this.conversation.sending || this.conversation.checking || this.postingSelected === this.editor);
     const active = this.admits(), writable = active && this.callbacks.writable?.(this.editor) !== false;
-    const canWait = writable && !busy && (!posting || !this.conversation.pending);
-    let imageWork = canWait ? this.callbacks.uploads?.(this.editor)?.selectionWork?.() : null;
-    // The Conversation field can take a paste before its destination read
-    // finishes. Wait for that same read, even if the picture finished first.
-    if (canWait && conversing && !selected && this.conversation.loading && this.conversation.destinationRead &&
-        (imageWork || this.editor.draft.attachments.length && !imageBarrier(this.editor))) {
-      const { destinationRead } = this.conversation;
-      imageWork = { selections: currentImages(this.editor), destinationRead,
-        tasks: [...(imageWork?.tasks ?? []), destinationRead] };
-    }
+    const canWait = writable && !busy && (!selected || !this.conversation.pending);
+    const imageWork = canWait ? this.callbacks.uploads?.(this.editor)?.selectionWork?.() : null;
     const state = writingState(this.editor, { active, writable, note, imageWork: Boolean(imageWork),
       status: this.callbacks.status, sign: this.callbacks.sign });
     state.imageWork = imageWork;
@@ -719,16 +711,9 @@ export class InlineComposer {
     state.sendDisabled ||= Boolean(busy || (note && (this.noteDestinationUnconfirmed() || this.callbacks.notebook?.mayWrite !== true ||
       state.readOnly || !this.editor.context.topicId || this.editor.submissions.some(s => s.status === 'preparing' && !s.detached))));
     state.readOnly ||= Boolean(busy); state.addDisabled ||= Boolean(busy);
-    if (posting) {
-      const { destination, loading, pending, result } = this.conversation;
-      const verifyingConversation = loading && !selected;
-      if (pending) state.sendDisabled = Boolean(!this.admits() || state.readOnly || verifyingConversation || result ||
-        this.editor.authorityRecovery || this.editor.unavailable);
-      else state.sendDisabled ||= Boolean(result || !selected && (this.editor.draft.whisper ||
-        (verifyingConversation || !destination) && !imageWork?.destinationRead));
-    }
-    // Outcome pages have no local Dossier sender. Clearing a destination
-    // returns the editor to Conversation once its saved draft is safe.
+    if (selected && this.conversation.pending) state.sendDisabled = Boolean(!active || state.readOnly ||
+      this.editor.authorityRecovery || this.editor.unavailable);
+    // An outcome has no local Dossier sender. Clearing the chip requires a new choice.
     if (this.outcome && this.mode === 'message' && !selected) state.sendDisabled = true;
     if (this.conversation?.pending?.target) {
       // Other writing can resume after this exact post's receipt is settled.
@@ -771,7 +756,7 @@ export class InlineComposer {
     });
   }
   // Only the single-dossier center supplies a Reply destination.
-  defaultKind() { return this.outcome ? 'conversation' : this.dossierReply ? 'dossier-reply' : 'message'; }
+  defaultKind() { return this.dossierReply ? 'dossier-reply' : 'message'; }
   hasDockedDossier() {
     const editor = this.editor;
     return Boolean(editor && (dossierOccupied(editor) || editor.conflict || editor.sendConflict ||
@@ -848,7 +833,7 @@ export class InlineComposer {
   }
   get dossierPencilOpen() { return Boolean(this.sheet?.open && this.callbacks.oneDossierMode?.()); }
   get pencilOwnsTabFocus() {
-    return this.dossierPencilOpen && (this.mode !== 'conversation' || !this.conversation?.result);
+    return this.dossierPencilOpen;
   }
   focusWritingEnd(field) {
     field.focus({ preventScroll: true });
@@ -879,16 +864,9 @@ export class InlineComposer {
       const host = this.$('center-dossier-reply');
       return host?.hidden ? null : host?.querySelector('textarea[id$="-writing-body"]:not([hidden])');
     }
-    return this.mode === 'conversation' ? this.dossier?.reply.editingField : null;
-  }
-  // The normal Outcome pencil still offers Conversation and Search.
-  // Its Dossier tab belongs only to this addressed opening.
-  get addressedDossier() {
-    return this.opening && this.targetedOpening === this.opening &&
-      Boolean(this.editor?.draft.pencil_destination || this.conversation?.pending?.target);
+    return null;
   }
   chooseKind(kind, { fromStrip = false } = {}) {
-    if (this.outcome && kind === 'message' && !this.addressedDossier) return false;
     if (this.agentDay || (!this.callbacks.notebook && !this.search && !this.conversation && !this.dossierReply) ||
         kind === 'dossier-reply' && !this.dossierReply || !this.admits() || this.waitingImageSend() ||
         this.pageBusy() || this.destinationClearing || this.postingSelected || this.conversation?.sending || !this.kinds.includes(kind) ||
@@ -899,14 +877,13 @@ export class InlineComposer {
     this.mode = kind;
     this.historyField?.reset();
     if (kind === 'dossier-reply') this.kind = 'message';
-    else if (kind !== 'search' && kind !== 'conversation') this.kind = kind;
+    else if (kind !== 'search') this.kind = kind;
     this.bar.close(); this.images?.close(); this.input?.mentions?.close(); this.destinationPick?.close();
     if (kind === 'note-card') this.loadNotePages();
-    if (kind === 'conversation' || this.selectedPost()) this.recoverConversationWriting();
-    if (this.selectedPost()) this.checkSelectedPost();
-    if (kind === 'conversation') {
-      if (!this.selectedPost()) this.conversation.load();
-      this.callbacks.openConversation?.();
+    if (kind === 'message') this.callbacks.openWriting?.();
+    if (this.selectedPost()) {
+      this.recoverConversationWriting();
+      this.checkSelectedPost();
     }
     this.paintStatus();
     if (this.pencilOwnsTabFocus) this.focusPencilTab();
@@ -980,9 +957,8 @@ export class InlineComposer {
   paintKind() {
     const mode = this.mode ?? this.kind;
     const searching = mode === 'search';
-    const conversing = mode === 'conversation';
     const replying = mode === 'dossier-reply' && Boolean(this.dossierReply);
-    const note = this.kind === 'note-card' && !conversing && !replying;
+    const note = this.kind === 'note-card' && !replying;
     const canNote = this.callbacks.notebook?.mayWrite === true;
     const fixedDestination = this.agentDay;
     const canChoose = !fixedDestination && (canNote || Boolean(this.search || this.conversation || this.dossierReply));
@@ -1008,8 +984,7 @@ export class InlineComposer {
     for (const kind of this.kinds) {
       const button = this.$('kind-' + kind);
       button.setAttribute('aria-selected', String(kind === mode)); button.tabIndex = kind === mode ? 0 : -1;
-      button.hidden = kind === 'message' && this.outcome && !this.addressedDossier ||
-        kind === 'note-card' && !canNote || kind === 'dossier-reply' && !this.dossierReply;
+      button.hidden = kind === 'note-card' && !canNote || kind === 'dossier-reply' && !this.dossierReply;
       button.disabled = this.pageBusy() || button.hidden;
     }
     if (!this.cardReply) {
@@ -1026,9 +1001,9 @@ export class InlineComposer {
         panel.removeAttribute('aria-labelledby');
       }
     }
-    this.$('who-chip').hidden = Boolean(fixedDestination) || note || conversing;
+    this.$('who-chip').hidden = Boolean(fixedDestination) || note;
     for (const name of ['plus-button', 'attachments']) this.$(name).hidden = false;
-    if (note || conversing) for (const name of ['who-panel', 'writing-to']) this.$(name).hidden = true;
+    if (note) for (const name of ['who-panel', 'writing-to']) this.$(name).hidden = true;
     const select = this.$('note-page');
     if (select) {
       select.hidden = searching || !note || !canNote; select.disabled = this.pageBusy();
@@ -1040,49 +1015,25 @@ export class InlineComposer {
       select.value = this.noteTarget;
     }
     const agentLabel = this.agentDay ? `Message ${this.agentDay.name}` : null;
-    this.$('writing-title').textContent = agentLabel ?? (this.cardReply ? 'Reply' : searching ? 'Search this outcome' : conversing ? 'Conversation' : note ? this.noteTarget ? 'Add a Notebook card' : 'New Notebook page' : 'New message');
+    this.$('writing-title').textContent = agentLabel ?? (this.cardReply ? 'Reply' : searching ? 'Search this outcome' : note ? this.noteTarget ? 'Add a Notebook card' : 'New Notebook page' : 'New message');
     this.field.setAttribute('aria-label', agentLabel ?? (this.cardReply ? this.callbacks.replyLabel ?? 'Reply' :
-      conversing ? 'Conversation' : note ? 'Note' : 'New message'));
+      note ? 'Note' : 'New message'));
     if (note) this.$('send').querySelector('.send-word').textContent = this.noteTarget ? 'Add card' : 'Start page';
-    if (this.conversation) this.paintConversation(conversing, this.selectedPost());
+    if (this.conversation) this.paintDestination(this.selectedPost());
   }
-  paintConversation(conversing, selected) {
-    const { loading, words, result, pending, sending, checking } = this.conversation;
-    const active = conversing || Boolean(selected);
-    const published = conversing && !selected && Boolean(result);
+  paintDestination(selected) {
+    const { pending, sending, checking } = this.conversation;
     const chip = this.$('post-destination');
     chip.hidden = !selected;
     if (selected) {
       const name = destinationName(selected);
       chip.firstElementChild.textContent = 'New dossier in ' + name;
+      chip.setAttribute('title', name);
       chip.setAttribute('aria-label', 'Clear destination ' + name);
       chip.disabled = Boolean(pending || sending || this.postingSelected || this.waitingImageSend());
-    }
-    this.root.toggleAttribute('data-conversation-sent', published);
-    const line = selected ? (checking ? 'Checking send…'
-      : sending || this.postingSelected ? 'Sending…' : '')
-      : conversing ? words || (loading ? 'Reading Conversation…'
-        : this.editor.draft.whisper ? 'Switch to Dossier to send a whisper.' : '') : '';
-    this.$('conversation-feedback').hidden = !active || Boolean(selected && !line);
-    this.$('conversation-to').textContent = conversing && !selected ? `To ${this.callbacks.conversation.title()} · Conversation` : '';
-    const status = this.$('conversation-status');
-    if (status.textContent !== line) status.textContent = line;
-    const open = this.$('conversation-open');
-    open.hidden = !published;
-    if (published) open.href = result.href;
-    else open.removeAttribute('href');
-    this.$('conversation-new').hidden = !published;
-    const hosted = published && this.sheet.open;
-    if (hosted && !this.dossier) {
-      const { api, bootstrap, seen, actorName, displayRules, live, replyRegistry } = this.callbacks.conversation;
-      this.dossier = new SheetDossier({ host: this.$('sheet-dossier'), api, bootstrap, seen, actorName, displayRules, live, replyRegistry,
-        modeTab: event => pencilModeTab(event, this),
-        current: () => this.sheet.open && this.mode === 'conversation' && this.root.isConnected && !this.root.hidden && this.admits() &&
-          !this.presentation.sourceUnavailable && !this.presentation.availabilityUnconfirmed && !this.editor.authorityRecovery });
-    }
-    this.dossier?.show(selected ? null : result, hosted, this.opening);
+    } else chip.removeAttribute('title');
     if (this.destinationMode()) this.$('send').querySelector('.send-word').textContent =
-      active && pending && !sending && !checking && !this.postingSelected && !published ? 'Retry send' : 'Send';
+      selected && pending && !sending && !checking && !this.postingSelected ? 'Retry send' : 'Send';
   }
   offerPages(error = null, p = this.presentation, editor = this.editor) {
     const jobs = this.pageJobs(editor).filter(job => job.id || job.starter.pending);
@@ -1293,28 +1244,61 @@ export class InlineComposer {
     this.popReturnFocus = returnFocus;
     if (this.firstOfferEditor && this.clearFirstOffer()) this.paintRecipients();
     this.popSent = sent;
+    this.resourceSent = null;
     this.popDockedDossier = this.dossierReply && (this.mode ?? this.kind) === 'message' && this.hasDockedDossier() ? this.editor : null;
     this.sheet.showModal(); this.popped = true; this.opening = Symbol();
     if (returnFocus === headerNote || returnFocus?.id === 'new-message') returnFocus?.setAttribute('aria-expanded', 'true');
     this.noteTarget = '';
-    const activated = this.chooseKind?.(kind ?? (this.outcome ? 'conversation' : 'message'));
+    // Opening an outcome must not write to the shared draft. A restored
+    // destination or explicit rail choice takes precedence over this default.
+    this.defaultDestination = !wikiMessage && this.outcome ? this.callbacks.defaultDestination?.() : null;
+    const activated = this.chooseKind?.(kind ?? 'message');
     this.syncWidthPlacement?.({ opening: true });
     // Start at one line and fit the writing at the sheet’s current width.
     this.bar.fit();
-    const result = this.conversation?.result;
-    const postedLink = result && this.mode === 'conversation' ? this.$('conversation-open') : null;
     if (!activated || !this.pencilOwnsTabFocus) {
-      const field = this.hostedReplyField ?? postedLink ?? (kind === 'search' ? this.search.input : this.field);
+      const field = this.hostedReplyField ?? (kind === 'search' ? this.search.input : this.field);
       field.focus();
-      if (this.mode === 'conversation' && this.conversation.result) this.dossier?.reply.focusWhenReady();
       this.field.setSelectionRange(this.field.value.length, this.field.value.length);
     }
     if (!this.sheetHeight?.open()) this.trackSheetHeight();
     return true;
   }
+  async popResource(resource, returnFocus, sent) {
+    const p = this.presentation, editor = this.editor;
+    if (!this.admits() || !this.pop('message', { returnFocus })) return;
+    const opening = this.opening;
+    const current = () => this.opening === opening && this.sheet.open && this.mode === 'message' &&
+      this.canMoveDraft(p, editor) && !this.selectedPost() && !editor.draft.wiki_subject;
+    if (!current() || imageBarrier(editor)) {
+      this.notice('Review the current draft before adding this item from Knowledge.');
+      return;
+    }
+    this.field.focus();
+    this.field.setSelectionRange(this.field.value.length, this.field.value.length);
+    if (resource.kind === 'file') {
+      try {
+        await this.callbacks.uploads(editor).reuse(p, resource.attachment.id, resource.source, current);
+      } catch (error) {
+        if (this.opening === opening) this.notice(error, p, editor);
+        return;
+      }
+    } else {
+      const links = knowledgeLinks(editor);
+      if (!links.some(link => link.url === resource.url)) changeLinks(editor, [...links, resource]);
+    }
+    // Only this opening can follow the receipt. Reopening an existing
+    // chip after Cancel also opts in, without changing its addressing.
+    if (!current()) return;
+    this.resourceSent = sent;
+    this.callbacks.edit(editor, p);
+    this.paintRecipients();
+    this.paintStatus();
+    this.paintChoice();
+  }
   popDestination(target, returnFocus) {
     if (!this.conversation || !this.admits() || this.agentDay) return;
-    if (!this.pop(this.outcome ? 'conversation' : 'message', { returnFocus, wikiMessage: true })) return;
+    if (!this.pop('message', { returnFocus, wikiMessage: true })) return;
     // On an Outcome the first opening mounts a read-only placeholder.
     // Only this opening can apply the click to the real, recovered draft.
     if (this.outcome && !this.presentation.initialized) {
@@ -1364,7 +1348,6 @@ export class InlineComposer {
       if (cancelled || opening !== this.opening || !this.sheet.open || cycle !== editor.clientCycleId ||
           body !== editor.draft.body || !this.canMoveDraft(p, editor)) return;
     }
-    if (this.conversation.result) this.clearPostedDestination();
     const move = planMove(editor.draft, { to: local ? null : target, names, people,
       members, label: this.callbacks.actorLabel });
     this.moveDraft(move, { query });
@@ -1375,8 +1358,7 @@ export class InlineComposer {
     const apply = (fields, subject, mode) => {
       this.wikiSubjectTarget = subject;
       if (!wikiTarget && !query) this.targetedOpening = opening;
-      // The Outcome's temporary Dossier tab belongs to its rail opening.
-      if (query && !this.outcome) this.targetedOpening = null;
+      if (query) this.targetedOpening = null;
       editor.edit(fields);
       Promise.resolve(this.callbacks.edit(editor, p)).catch(error => this.notice(error, p, editor));
       this.notice('');
@@ -1436,10 +1418,10 @@ export class InlineComposer {
   popFirstMessage(addressees, returnFocus, sent) {
     this.popWithRecipients(addressees, { returnFocus, sent });
   }
-  popAddressed(addressee, intent, returnFocus, { explicit = false } = {}) {
-    return this.popWithRecipients([addressee], { returnFocus, intent, explicit });
+  popAddressed(addressee, intent, returnFocus, { explicit = false, onSent = null } = {}) {
+    return this.popWithRecipients([addressee], { returnFocus, intent, explicit, onSent });
   }
-  popAgentCardAsk(actor, returnFocus) {
+  popAgentCardAsk(actor, returnFocus, onSent = null) {
     const editor = this.editor;
     if (!editor || !this.admits()) return;
     const { draft } = editor;
@@ -1447,13 +1429,15 @@ export class InlineComposer {
       const names = this.names(editor);
       const sameAsk = draft.intent === 'ask' && !draft.whisper && !draft.wiki_subject &&
         !draft.pencil_destination && names.length === 1 && names[0] === actor;
-      if (this.pop('message', { returnFocus }) && !sameAsk)
-        this.notice('Finish this draft before opening another Ask.');
+      if (this.pop('message', { returnFocus })) {
+        if (sameAsk) this.resourceSent = onSent;
+        else this.notice('Finish this draft before opening another Ask.');
+      }
       return;
     }
-    return this.popAddressed(actor, 'ask', returnFocus, { explicit: true });
+    return this.popAddressed(actor, 'ask', returnFocus, { explicit: true, onSent });
   }
-  popWithRecipients(addressees, { returnFocus, sent, intent = null, explicit = false }) {
+  popWithRecipients(addressees, { returnFocus, sent, intent = null, explicit = false, onSent = null }) {
     const editor = this.editor;
     if (!this.admits() || !this.pop('message', { returnFocus, sent })) return;
     const { draft } = editor;
@@ -1471,6 +1455,8 @@ export class InlineComposer {
       else editor.offerAddressees(addressees);
       if (intent || !hasWriting) this.firstOfferEditor = editor;
     }
+    // As with Discuss, only the addressed opening can follow its confirmed send.
+    this.resourceSent = onSent;
     if (hasWriting) this.callbacks.edit(editor, this.presentation);
     this.paintRecipients(); this.paintStatus(); this.paintChoice();
     this.historyField?.refreshOffer();
@@ -1498,13 +1484,14 @@ export class InlineComposer {
     this.bar.writes(this.cardReply ? this.editor.key : p.topic.id);
     this.clearAgentSendReceipt?.();
     this.field.disabled = false; showLine(this.$('notice'), '');
-    this.$('destination').textContent = `To ${p.topic.outcome_title ?? p.topic.title}`;
-    if (keepOpen && (this.mode === 'conversation' || this.selectedPost())) this.recoverConversationWriting();
+    this.$('destination').textContent = p.topic.workspace_id === 'w-people'
+      ? `To ${p.topic.title} · private` : `To ${p.topic.outcome_title ?? p.topic.title}`;
+    if (keepOpen && this.selectedPost()) this.recoverConversationWriting();
     if (keepOpen && this.selectedPost()) this.checkSelectedPost();
     this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice();
     const request = this.requestedDestination;
     this.requestedDestination = null;
-    if (request && keepOpen && this.sheet.open && request.opening === this.opening && this.mode === 'conversation')
+    if (request && keepOpen && this.sheet.open && request.opening === this.opening && this.mode === 'message')
       this.applyDestination(request.target);
     this.offerPages();
   }
@@ -1548,7 +1535,7 @@ export class InlineComposer {
     this.input?.mentions?.close();
     this.images?.close();
     this.callbacks.paintReplyTarget?.(this.$('reply-target'), this.cardReply ? this.editor : null, this.presentation);
-    this.field.value = this.editor.draft.body;
+    this.field.value = writingWords(this.editor);
     if (this.coverQuoteLabel) {
       const section = this.editor.draft.quotes.find(quote => quote.source?.kind === 'cover')?.section;
       this.coverQuoteLabel.hidden = !section;
@@ -1636,7 +1623,7 @@ export class InlineComposer {
   paintChoice(status = this.state()) {
     const { readOnly, sendDisabled } = status;
     const editor = this.editor;
-    if (!editor || this.mode === 'conversation' || this.kind && this.kind !== 'message') {
+    if (!editor || this.kind && this.kind !== 'message') {
       paintOutsideWriting(this.field, []);
       this.designPicker?.update(null);
       this.input?.paintMentionProblem(null);
@@ -1666,6 +1653,7 @@ export class InlineComposer {
       nameOf: this.callbacks.actorLabel,
       everyone: selected ? [] : this.callbacks.people?.().everyone ?? [],
       place: selected ? 'the destination' : null,
+      privateTo: !this.cardReply && this.presentation?.topic?.workspace_id === 'w-people' ? this.presentation.topic.title : null,
       send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
       to: day || this.cardReply && !wake && !this.root?.closest?.('#inline-center-dossier-reply') ? null : this.$('writing-to'),
@@ -1758,10 +1746,24 @@ export class InlineComposer {
   paintImages() {
     const p = this.presentation, editor = this.editor, uploads = this.callbacks.uploads(editor), host = this.$('attachments');
     const active = this.admits(p, editor) && !this.state().readOnly;
-    paintImageRows(host, imageChoices(uploads, active), active, async (action, choice, control) => {
+    const choices = imageChoices(uploads, active);
+    for (const link of knowledgeLinks(editor)) {
+      const text = link.name + (link.kind === 'page' ? ' · Page' : ' · Link');
+      choices.push({ id: 'knowledge:' + link.url, link, text, view: JSON.stringify([text, active]),
+        actions: [{ method: 'remove', label: 'Remove' }] });
+    }
+    paintImageRows(host, choices, active, async (action, choice, control) => {
       try {
         if (!this.admits(p, editor) || this.state().readOnly) return;
-        await uploads[action.method](choice.id);
+        if (choice.link) {
+          const links = knowledgeLinks(editor);
+          if (!links.includes(choice.link)) return;
+          changeLinks(editor, links.filter(link => link !== choice.link));
+          this.callbacks.edit(editor, p);
+          this.paintRecipients();
+          this.paintChoice();
+          this.field.focus();
+        } else await uploads[action.method](choice.id);
         // Remove takes its own button away; focus lands in the writing only
         // if it was still there. Where the person has since put it, it stays.
         if (action.method === 'remove' && this.admits(p, editor) && [null, document.body, control].includes(document.activeElement)) this.field.focus();
@@ -1786,7 +1788,7 @@ export class InlineComposer {
     }
     if (!this.editor) return;
     const state = this.state(), editor = this.editor, active = this.admits();
-    if (editor.restoredVersion === editor.localVersion && this.field.value !== editor.draft.body) this.drawEditor();
+    if (editor.restoredVersion === editor.localVersion && this.field.value !== writingWords(editor)) this.drawEditor();
     this.root.inert = !active; this.field.readOnly = state.readOnly;
     this.historyField?.sync();
     if(state.readOnly||!active)this.input?.mentions?.close();
@@ -1809,6 +1811,8 @@ export class InlineComposer {
       if (!detail.hidden && detail.textContent !== warning) detail.textContent = warning;
     }
     if (showingReceipt) this.paintRoutedReceipt(status, receipt);
+    else if (this.conversation?.checking || this.postingSelected) paintSaveStatus(status,
+      this.conversation?.checking ? 'Checking send…' : 'Sending…', '');
     else if (warning && !unconfirmed) paintSaveStatus(status, warning, 'attention');
     else paintSaveStatus(status, unconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message,
       unconfirmed ? '' : state.sign);
@@ -1869,10 +1873,9 @@ export class InlineComposer {
     try {
       const refusal = pasteImageError(editor, 'reply', !this.admits(p, editor) || this.state().readOnly);
       if (refusal) throw Error(refusal);
-      if (files.some(file => !file)) throw Error('Could not read the pasted image. Try Add image to choose the file.');
       const uploads = this.callbacks.uploads(editor);
       const results = await Promise.allSettled(files.map(file => {
-        try { return uploads.choose(this.reserveFiles(uploads, p, editor), namedPastedImage(file)); } catch (error) { return Promise.reject(error); }
+        try { return uploads.choose(this.reserveFiles(uploads, p, editor), file && namedPastedImage(file), { pasted: true }); } catch (error) { return Promise.reject(error); }
       }));
       const errors = results.filter(result => result.status === 'rejected');
       if (errors.length) this.notice(errors.map(result => result.reason), p, editor);
@@ -1955,19 +1958,13 @@ export class InlineComposer {
     const host = this.replyPencil?.hostedReplyField === this.field ? this.replyPencil : null;
     const send = { presentation: p, opening, editor, mode, sheetOpen: this.sheet?.open,
       host, hostOpening: host?.opening, hostOpen: host?.sheet.open };
-    // A # destination belongs to the draft. A background read of the
-    // default Conversation has no bearing on that explicit choice.
-    const defaultConversation = mode === 'conversation' && !this.selectedPost();
-    const destination = defaultConversation && this.conversation.destination;
     this.imageSend = send;
     this.paintStatus();
     try {
       if (!await imagesReadyForSend(editor, imageWork) || this.imageSend !== send ||
           !this.waitingImageSend() || !this.admits(p, editor)) return false;
       if (mode === 'note-card' && this.noteTarget !== noteTarget) return false;
-      if (!defaultConversation) return true;
-      if (imageWork.destinationRead && this.conversation.destinationRead !== imageWork.destinationRead) return false;
-      return destination ? this.conversation.destination === destination : Boolean(this.conversation.destination);
+      return true;
     } finally {
       if (this.imageSend === send) {
         this.imageSend = null;
@@ -1985,9 +1982,6 @@ export class InlineComposer {
         return reply.send(() => current() && this.hostedReplyField === reply.field);
       return;
     }
-    if (mode === 'conversation' && this.conversation.result) {
-      return this.dossier?.reply.send(() => { if (current()) sheet.close(); });
-    }
     return this.send(current);
   }
   pencilHistoryScope(choice) {
@@ -1995,9 +1989,7 @@ export class InlineComposer {
     const mode = this.mode ?? this.kind;
     if (mode === 'search' || mode === 'dossier-reply') return null;
     const fallbackTopic = this.callbacks.conversation?.sourceTopicId;
-    const topicId = this.selectedPost()?.topicId ?? (mode === 'conversation'
-      ? this.conversation?.destination
-      : this.editor.context.topicId ?? fallbackTopic);
+    const topicId = this.selectedPost()?.topicId ?? this.editor.context.topicId ?? fallbackTopic;
     if (!topicId) return null;
     // Ask and Tell are Dossier addressing choices. Whisper has its own history.
     const kind = mode === 'message' &&
@@ -2014,8 +2006,16 @@ export class InlineComposer {
     this.input?.mentions?.close();
     const p = this.presentation, editor = this.editor, opening = this.opening;
     if (this.mode === 'search' || this.mode === 'dossier-reply' || editor?.peopleSignedOut || !this.admits(p, editor)) return;
-    const openSent = this.popSent;
+    const openSent = this.popSent ?? this.resourceSent;
+    if (!pencilCurrent && this.resourceSent && this.mode === 'message') {
+      pencilCurrent = () => this.sheet.open && this.opening === opening && this.mode === 'message' && this.admits(p, editor);
+    }
     const { sendDisabled, imageWork } = this.state();
+    // A paste registers its selections synchronously. The sheet button can
+    // still show the empty draft until the upload notification paints it.
+    // Recompute its recipient guard too, before admitting the shortcut.
+    if (pencilCurrent && !sendDisabled && (imageWork || editor.draft.attachments.length) && this.$('send').disabled)
+      this.paintStatus();
     if (sendDisabled || pencilCurrent && this.$('send').disabled) return;
     this.dismissMove?.();
     if (imageWork) {
@@ -2042,10 +2042,6 @@ export class InlineComposer {
       if (this.bar.holdSend()) return;
       this.notice('');
       const names = this.names(editor);
-      if (this.mode === 'conversation' && names.length) {
-        this.notice('Open Dossier to review the recipients before sending. Your draft is kept.');
-        return;
-      }
       const { intent, whisper } = sending(editor.draft, names, this.kindOf);
       if (whisper) {
         this.notice('Clear the destination to send a whisper. Your draft is kept.');
@@ -2055,7 +2051,6 @@ export class InlineComposer {
         addressing: { addressees: names, ...(intent ? { intent } : {}),
           ...(editor.draft.mention_exclusions ? { mention_exclusions: editor.draft.mention_exclusions } : {}) } });
     }
-    if (this.mode === 'conversation') return this.sendToConversation(p, editor, { pencilCurrent });
     if (this.kind && this.kind !== 'message') return this.startPage({ save: Boolean(pencilCurrent) });
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).
     if (this.bar.holdSend()) return;
@@ -2122,8 +2117,12 @@ export class InlineComposer {
       .catch(error => { if (current()) this.notice(error, p, editor); });
   }
   async sendToConversation(p, editor, options, checkedAnswer) {
-    if (options?.target && this.postingSelected) return;
-    const openCenter = options?.target && !checkedAnswer && this.callbacks.captureCenterPost?.(options.target.topicId);
+    if (!options?.target || this.postingSelected) return;
+    if (!checkedAnswer && !this.conversation.pending && !editor.draft.pencil_destination &&
+        this.defaultDestination === options.target) {
+      editor.edit({ pencil_destination: options.target });
+    }
+    const openCenter = !checkedAnswer && this.callbacks.captureCenterPost?.(options.target.topicId);
     const doc = this.root.ownerDocument, opening = this.opening, focus = doc.activeElement;
     const cycle = editor.clientCycleId, version = editor.localVersion;
     const uploadVersion = editor.uploadState?.revision ?? 0;
@@ -2137,7 +2136,7 @@ export class InlineComposer {
     const clear = nextDraft => {
       editor.edit({
         body: '', attachments: [], quotes: [], addressees: [], intent: null, whisper: null,
-        ...(options?.target ? { pencil_destination: null, mention_exclusions: null } : {}),
+        pencil_destination: null, mention_exclusions: null,
         caret: { start: 0, end: 0, direction: 'none' },
       });
       if (nextDraft) {
@@ -2146,23 +2145,12 @@ export class InlineComposer {
       }
       clearedVersion = editor.localVersion;
     };
-    const closePencil = () => {
-      if (!options?.pencilCurrent?.() || !owns() || editor.localVersion !== clearedVersion ||
-          editor.clientCycleId !== cycle || holdsWriting(editor.draft) || imageBarrier(editor)) return false;
-      this.bar.fold();
-      this.sheet.close();
-      return true;
-    };
     let confirmedPost = null, confirmedPending = null, keepForRecovery = true;
-    const sameFocus = () => this.admits(p, editor) && this.destinationMode() && this.sheet?.open &&
-      this.opening === opening && [focus, doc.body].includes(doc.activeElement);
     try {
-      if (options?.target) {
-        this.postingSelected = editor;
-        this.paintStatus();
-      }
+      this.postingSelected = editor;
+      this.paintStatus();
       const sameOpening = () => this.admits(p, editor) && this.opening === opening && editor.clientCycleId === cycle && editor.localVersion === version;
-      if (options?.target && !this.conversation.pending) {
+      if (!this.conversation.pending) {
         const saved = await keepDraft(p, editor);
         if (!sameOpening()) return;
         if (!saved) throw Error('The destination could not be saved. Your draft is kept.');
@@ -2176,10 +2164,8 @@ export class InlineComposer {
         const key = history.key(pending.historyScope, pending.request.expected.authority.authority_epoch);
         history.record(key, pending.request.args.body);
       }
-      if (options?.target) {
-        confirmedPost = answer;
-        confirmedPending = this.conversation.pending;
-      }
+      confirmedPost = answer;
+      confirmedPending = this.conversation.pending;
       const successor = answer.next_draft, remote = editor.conflict?.remote;
       const emptySuccessor = successor && remote?.id === successor.id && remote.generation === successor.generation &&
         remote.revision >= successor.revision && !holdsWriting(remote);
@@ -2198,14 +2184,7 @@ export class InlineComposer {
         if (this.admits(p, editor)) this.drawEditor();
       }
       const reconciled = () => owns() && !this.conversation.holdsDraft(editor.draft);
-      if (options?.target) keepForRecovery = !(reconciled() && await keepDraft(p, editor) && reconciled());
-      else {
-        if (reconciled() && await keepDraft(p, editor) && reconciled()) {
-          this.conversation.remember(null);
-          if (closePencil()) return;
-        }
-        if (sameFocus()) this.dossier?.reply.focusWhenReady();
-      }
+      keepForRecovery = !(reconciled() && await keepDraft(p, editor) && reconciled());
     } catch (error) { this.notice(error, p, editor); }
     finally {
       if (confirmedPost && this.admits(p, editor) && this.conversation.pending === confirmedPending) {
@@ -2230,12 +2209,12 @@ export class InlineComposer {
             } else if (current()) {
               this.showRoutedReceipt(receipt);
               this.paintRecipients();
-              if (this.mode === 'conversation') this.conversation.load();
+              this.defaultDestination = null;
             }
           }
         } catch (error) { this.notice(error, p, editor); }
       }
-      if (options?.target) this.postingSelected = null;
+      this.postingSelected = null;
       if (this.admits(p, editor)) {
         this.paintStatus();
         if (confirmedPost && this.routedReceipt && this.opening === opening &&

@@ -49,7 +49,7 @@ test('the shared cover puts the payload after the open authored fields and keeps
   assert.equal(coverSummary(cover, miniDocument()), 'How do we ship?');
   assert.deepEqual(find(view, 'cover-section-label').map(node => node.text), ['Why', 'What', 'Log']);
   assert.equal(find(view, 'cover-section-peek').length, 0);
-  assert.deepEqual(find(view, 'cover-structured-section').map(node => node.tagName), ['DIV', 'DIV', 'DIV']);
+  assert.deepEqual(find(view, 'cover-structured-section').map(node => node.tagName), ['DETAILS', 'DETAILS', 'DETAILS']);
   assert.match(body.text, /For readers/);
   assert.equal(find(view, 'cover-state-pill')[0].text, 'Ready');
   assert.equal(find(view, 'md-table').length, 1);
@@ -96,8 +96,13 @@ test('Deep dive shows all field content without section peeks or counts', () => 
 test('a section-only cover uses the same plain peek in the closed row and Reader', () => {
   const cover = { ...base, stands: null, sections: fields };
   const doc = miniDocument();
-  assert.equal(find(coverPreview(doc, { ...cover, sections: [fields[3]] }, context), 'stack-cover-lead')[0].text, 'Item, State · 1 row');
-  assert.equal(coverSummary({ ...cover, sections: [fields[3]] }, doc), 'Item, State · 1 row');
+  const onlyTable = { ...cover, sections: [fields[3]] };
+  assert.equal(coverPreview(doc, onlyTable, context).querySelector('.stack-cover-lead'), null);
+  assert.equal(coverSummary(onlyTable, doc), null);
+  assert.match(sheet(onlyTable).querySelector('.cover-deep-body').text, /Ready/);
+  const followed = { ...cover, sections: [{ key: 'what', text: fields[3].text + '\n\nThe map is ready. Check it.' }] };
+  assert.equal(coverPreview(doc, followed, context).querySelector('.stack-cover-lead').text, 'The map is ready.');
+  assert.equal(coverSummary(followed, doc), 'The map is ready.');
 });
 
 test('phase follows persisted evidence, and tracking reads its checkpoint without phase bars', () => {

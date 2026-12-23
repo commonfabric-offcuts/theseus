@@ -56,13 +56,13 @@ export function cardPaletteParts(items, { reader = false } = {}) {
       groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
       groupRows(pick(['pin-message', ...quote.choices.keys(), 'File to wiki…']), [readerPin, quote]),
       groupRows(pick([...layout.choices.keys()]), [layout]),
-      pick(['Quote selection', 'Withdraw question']),
+      pick(['Snooze', 'Quote selection', 'Withdraw question']),
     ] : [
       groupRows(pick(['open-reader']), [open]),
-      pick(['keep-dossier']),
+      pick(['keep-dossier', 'mark-done']),
       groupRows(pick(['File to wiki…', ...(opening ? pin.choices.keys() : ['pin-message']), ...quote.choices.keys(), 'split']),
         opening ? [pin, quote] : [quote]),
-      pick(['Show full message', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
+      pick(['Snooze', 'Show full message', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
     ],
     keys: reader ? pick(readerKeys.flatMap(([, keys]) => keys)) : [], link: null, danger: [],
   };
@@ -74,11 +74,11 @@ function dossierPaletteParts(items, showRename) {
   return {
     leading: pick(['reply']),
     retract: byKey.get('retract-opening'),
-    marks: pick(['star', 'Mark unread', 'Mark read', COVER_REQUEST_KEY, 'Edit', 'Copy Link', 'Copy text']),
+    marks: pick(['star', 'Mark unread', 'Mark read', 'Edit', 'Copy Link', 'Copy text']),
     sections: [
       groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
-      pick(['keep-dossier', 'mark-done', 'aside', 'trash']),
-      groupRows(pick(['File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
+      pick(['Snooze', 'keep-dossier', 'mark-done', 'aside', 'trash']),
+      groupRows(pick([COVER_REQUEST_KEY, 'File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
         ...(showRename ? ['rename'] : [])]), [pin, quote, move]),
       [...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined), ...pick(['select'])],
     ],
@@ -113,8 +113,10 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
 
 export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false,reader=false}) {
   const arranged = dossier || card || reader;
+  // A rail link comes before the message actions, including Reply and the marks.
+  const tab = !arranged && items[0]?.key === 'open-link-tab' ? items[0] : null;
   const parts = reader || card ? cardPaletteParts(items, { reader }) :
-    dossier ? dossierPaletteParts(items, showRename) : messagePaletteParts(items, { showRename });
+    dossier ? dossierPaletteParts(items, showRename) : messagePaletteParts(tab ? items.slice(1) : items, { showRename });
   const element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);
@@ -191,6 +193,8 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   root.classList.toggle('dossier-palette', arranged);
   root.classList.toggle('reader-palette', reader);
   const leadingButtons=parts.leading.map(buttonFor);
+  const tabButton = tab && buttonFor(tab);
+  if (tabButton) root.append(tabButton, separator());
   if (parts.retract) {
     const retract = buttonFor(parts.retract);
     retract.classList.add('palette-icon', 'palette-danger', 'palette-retract');
@@ -206,6 +210,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   if(rowButtons.length){if(root.children.length && !arranged)root.append(separator());root.append(rows);}
   if(dangerButtons.length){if(root.children.length)root.append(separator());root.append(...dangerButtons);}
   if(keyButtons.length){if(root.children.length)root.append(separator());root.append(foot);}
+  if (tabButton) leadingButtons.unshift(tabButton);
   const buttons=[...leadingButtons,...markButtons,...linkButtons,...rowButtons,...dangerButtons,...keyButtons];
   return {buttons,first:[...leadingButtons,...rowButtons,...dangerButtons,...keyButtons].find(button=>!button.disabled)};
 }

@@ -111,7 +111,7 @@ export function drawCoverAsk(doc, row) {
   row.append(fieldBox, ask, extras.panel, extras.chips, composer, recoveryBox, status, reply);
   row.onclick = event => event.stopPropagation();
   row.onkeydown = event => event.stopPropagation();
-  return { row, fieldBox, field, mirror, hintName, ask, composer, recoveryBox, recovery, status, reply, ...extras };
+  return { row, fieldBox, field, mirror, placeholder: hint, hintName, ask, composer, recoveryBox, recovery, status, reply, ...extras };
 }
 
 // The cover owns its own draft and uploaded selections until the normal
@@ -135,6 +135,16 @@ export class CoverAsks {
     }
     entry.controls.add(controls);
     controls.target = { keeper, quote };
+    controls.answer = (opener, send) => {
+      if (!controls.row.isConnected || entry.busy || entry.adopting) return;
+      if (!this.hasWriting(entry)) return send();
+      return this.submit(entry, opener, true, { send });
+    };
+    controls.replyToChoice = (opener, choice, fallback) => {
+      if (!controls.row.isConnected || entry.busy || entry.adopting) return;
+      if (!this.hasWriting(entry)) return fallback();
+      return this.submit(entry, opener, false, { choice, openChoice: () => fallback(true) });
+    };
     controls.writingInput ??= new WritingInput({ field: controls.field });
     controls.writingInput.admits = () => controls.row.isConnected && this.canWrite(entry) && Boolean(this.target(entry, controls));
     if (this.history) controls.historyField ??= new HistoryField({
@@ -280,13 +290,12 @@ export class CoverAsks {
     if (!files.length || !controls.row.isConnected || !this.canWrite(entry) || !target) return;
     entry.notice = '';
     try {
-      if (files.some(file => !file)) throw Error('Could not read the pasted image. Try Add file.');
       const uploads = this.ensureUploads(entry);
       // Journal writes and capture serialize on the same key. Register the
       // selection in this paste event so the next keystroke can wait for it.
       if (!entry.writing) this.write(entry, target, '', true);
       if (!this.canWrite(entry) || !controls.row.isConnected) return;
-      const results = await Promise.allSettled(files.map(file => uploads.add(file, { fromFilePicker })));
+      const results = await Promise.allSettled(files.map(file => uploads.add(file, { fromFilePicker, pasted: !fromFilePicker })));
       const failures = results.filter(result => result.status === 'rejected');
       if (failures.length) entry.notice = failures.map(result => result.reason.message).join(' ');
     } catch (error) { entry.notice = error.message; }
@@ -303,6 +312,7 @@ export class CoverAsks {
   paintAttachments(entry, controls, active) {
     const uploads = entry.uploads;
     const choices = uploads ? imageChoices(uploads, active).map(choice => {
+      if (choice.rejected) return choice;
       const file = uploads.find(choice.id).file;
       return { ...choice, file: file ? { name: file.name, size: file.size } : choice.file };
     }) : [];
@@ -353,11 +363,13 @@ export class CoverAsks {
       currentImages(entry.editor ?? {}).some(file => ['capturing', 'memory-only'].includes(file.bytes_state)));
   }
 
-  target(entry, controls) {
+  target(entry, controls, direct = false) {
     const target = entry.writing ?? controls.target;
     const { keeper, quote } = target;
-    if (keeper && quote && keeper !== this.actor && this.eligible(keeper, entry.topicId)) return target;
-    return null;
+    if (!keeper || !quote) return null;
+    // A note answers the selected Ask. Only a separate Ask addresses the keeper.
+    if (!direct && (controls.options || controls.editedReply)) return target;
+    return keeper !== this.actor && this.eligible(keeper, entry.topicId) ? target : null;
   }
 
   paintRecipients(topicId) {
@@ -372,8 +384,9 @@ export class CoverAsks {
     const uploading = blocked && entry.uploads?.selectionWork();
     for (const controls of entry.controls) {
       const { fieldBox, field, mirror, hintName, ask, composer, status, reply } = controls;
-      const keeper = this.target(entry, controls)?.keeper;
+      const keeper = this.target(entry, controls, true)?.keeper;
       const hasTarget = Boolean(keeper);
+      const showField = hasTarget || Boolean(this.target(entry, controls));
       const mayReply = this.available(entry.topicId);
       const name = keeper ? this.nameOf(keeper) : '';
       // Participant reads also arrive after unrelated acts. Avoid rewriting
@@ -384,14 +397,17 @@ export class CoverAsks {
       if (recipientsOnly && previous && previous.keeper === keeper &&
           previous.name === name && previous.mayReply === mayReply) continue;
       controls.recipient = { keeper, name, mayReply };
-      const available = entry.ready && mayReply && hasTarget;
-      fieldBox.hidden = ask.hidden = !hasTarget;
-      reply.hidden = hasTarget || !mayReply;
-      const prompt = name ? `Ask ${name} about this…` : 'Ask about this…';
+      const available = entry.ready && mayReply && showField;
+      fieldBox.hidden = !showField;
+      ask.hidden = !hasTarget;
+      reply.hidden = showField || !mayReply;
+      const prompt = name ? `Ask ${name} about this…` : hasTarget ? 'Ask about this…' : 'Add a note…';
       if (field.placeholder !== prompt) {
         field.placeholder = prompt;
         field.setAttribute('aria-label', prompt);
         hintName.textContent = name;
+        if (hasTarget) controls.placeholder.replaceChildren('Ask ', hintName, ' about this…');
+        else controls.placeholder.textContent = prompt;
       }
       if (field.value !== text) field.value = text;
       mirror.textContent = text + '\u200b';
@@ -400,10 +416,12 @@ export class CoverAsks {
       reply.disabled = busy;
       field.readOnly = busy;
       controls.historyField?.sync();
-      ask.disabled = !available || busy || !typed || Boolean(blocked && !uploading);
+      ask.disabled = !hasTarget || !available || busy || !typed || Boolean(blocked && !uploading);
       composer.disabled = !available || busy || Boolean(blocked);
       composer.hidden = !hasTarget || !typed;
-      status.textContent = entry.notice || (uploading ? entry.busy ? 'Sending…' : 'Uploading images…' : blocked || '');
+      const cue = controls.options && typed ? 'Your note goes with the option you pick.' : '';
+      status.textContent = entry.notice || (uploading ? entry.busy ? 'Sending…' : 'Uploading images…' : blocked || cue);
+      status.classList.toggle('cover-note', Boolean(cue && status.textContent === cue));
       if (controls.attachmentsMounted) {
         controls.plus.hidden = !available || !(typed || fieldBox.contains(field.ownerDocument.activeElement) ||
           controls.panel.contains(field.ownerDocument.activeElement));
@@ -512,10 +530,18 @@ export class CoverAsks {
     return saving;
   }
 
-  async submit(entry, opener, direct) {
+  cleared(entry, editor) {
+    entry.editor = editor;
+    entry.session = entry.uploads = entry.snapshot = entry.writing = entry.stamp = null;
+    entry.notice = '';
+    this.paint(entry);
+  }
+
+  async submit(entry, opener, direct, { send, choice, openChoice } = {}) {
     if (!this.canWrite(entry) || !this.hasWriting(entry)) return;
     const { editor, writing } = entry;
-    const imageWork = direct && entry.uploads?.selectionWork();
+    if (direct && !send && (writing.keeper === this.actor || !this.eligible(writing.keeper, entry.topicId))) return;
+    const imageWork = (direct || choice) && entry.uploads?.selectionWork();
     if (!imageWork && attachmentBlock(entry)) return;
     entry.busy = true;
     entry.notice = '';
@@ -523,8 +549,8 @@ export class CoverAsks {
     let moved;
     try {
       if (imageWork && (!await imagesReadyForSend(editor, imageWork) || entry.editor !== editor ||
-          entry.writing !== writing || !opener.isConnected || !this.eligible(writing.keeper, entry.topicId) ||
-          attachmentBlock(entry))) return;
+          entry.writing !== writing || !opener.isConnected ||
+          (!send && !choice && !this.eligible(writing.keeper, entry.topicId)) || attachmentBlock(entry))) return;
       await entry.saving;
       if (entry.saveFailed) await this.save(entry);
       if (entry.saveFailed || !this.available(entry.topicId)) return;
@@ -535,15 +561,45 @@ export class CoverAsks {
       const attachmentProofs = entry.uploads?.current().map(file => ({
         ...file.ready_descriptor, id: file.ready_descriptor.media_id,
       })) ?? [];
-      moved = await this.transfer({ ...entry.writing, attachments, attachmentProofs,
+      if (send || choice) {
+        if (!opener.isConnected || entry.editor !== editor || entry.writing !== writing) return;
+        if (row.snapshot.draft.body !== writing.body)
+          throw Error('Your note changed on this device. Review it and try again.');
+      }
+      if (send) {
+        // Keep the journal stamp and editor from the original press. A
+        // later retry may come from another surface after further typing.
+        const journal = this.journal;
+        const owns = () => this.journal === journal && entry.editor === editor && entry.writing === writing;
+        const note = writing.body.trim();
+        const args = { ...(note && { note }), ...(attachments.length && {
+          attachments: attachmentProofs.map(({ id }) => ({ id })),
+        }) };
+        if (attachments.length !== attachmentProofs.length || attachmentBlock(entry))
+          throw Error('Wait for your files to finish uploading.');
+        const refused = words => { if (owns()) { entry.notice = words; this.paint(entry); } };
+        const committed = async () => {
+          if (!owns()) return;
+          try {
+            const stamp = await journal.clearCover(row, cleared.snapshot(), owns);
+            if (!stamp || !owns()) {
+              refused('Answer saved. The cover draft changed and was kept.');
+              return;
+            }
+            this.cleared(entry, cleared);
+            entry.stamp = stamp;
+          } catch { refused('Answer saved. The cover draft could not be cleared on this device.'); }
+        };
+        return await send({ args, committed, refused });
+      }
+      moved = await this.transfer({ ...entry.writing, attachments, attachmentProofs, choice, openChoice,
         id: entry.id, topicId: entry.topicId, opener, direct,
       });
       if (!moved) return;
       if (!await moved.keep(row, cleared.snapshot()))
         throw Error('Your Ask is still on the cover. Try moving it again.');
-      entry.editor = cleared; entry.session = entry.uploads = entry.snapshot = null;
-      entry.writing = null; entry.stamp = (await this.journal.own(entry.key))?.stamp;
-      this.paint(entry);
+      this.cleared(entry, cleared);
+      entry.stamp = (await this.journal.own(entry.key))?.stamp;
       await moved.finish();
     } catch (error) {
       entry.notice = error.message;

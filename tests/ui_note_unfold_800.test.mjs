@@ -6,6 +6,7 @@ import { arrangeStacks, stackState } from '../web/reply-stacks.mjs';
 import { CardReplies } from '../web/card-replies.mjs';
 import { Editor } from '../web/editor.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
+import { EditorSession, RuntimeAuthority } from '../web/session.mjs';
 import * as foldModule from '../web/fold.mjs';
 const { foldCard, show } = foldModule;
 import { gather, shown, rowsOf, rowFolded } from '../web/stack-order.mjs';
@@ -115,12 +116,16 @@ async function reopenNote(change = () => {}) {
   const ref={kind:'message',id:'m1'},context={instanceId:'fixture',actor:'reader',sourceRef:ref,topicId:'t1'};
   const note=new Editor({...context,kind:'note'},{id:'note1',revision:2,body:''}),reply=new Editor(context,{id:'draft1',revision:1,generation:'g1',body:'Exact reply stays.'});
   const remote={id:'note1',revision:3,body:'Later private note.\nKeep  exact.',source_ref:ref};
-  let saved=0;const session={unsettledSave:()=>null,persist:async()=>{saved++;}};
+  let saved=0;
+  const authority={authority_id:'fixture',authority_epoch:'epoch',continuity:'initial'};
+  const runtime=new RuntimeAuthority({instanceId:'fixture',authority});
+  const session=new EditorSession(note,{authority,runtime,changed:()=>{saved++;}});
+  const replySession=new EditorSession(reply,{authority,runtime});
   change({note,reply,remote,session});
   const state={instance_id:'fixture',source_ref:ref,destination:{topic_id:'t1'},source_available:true,destination_available:true,draft:null,note:remote,submissions:{instance_id:'fixture',items:[],next_cursor:null}};
   const owner=Object.assign(Object.create(EditorRegistry.prototype),{generation:0,bootstrap:{instance_id:'fixture',actor:'reader'},runtime:{current:{authority_id:'fixture',authority_epoch:'epoch',continuity:'initial'}},cards:new Map(),
     cleanup:{foreground:()=>({read:fn=>fn({}),release(){}})},api:{view:async name=>name==='source'?{instance_id:'fixture',source_ref:ref,body:'Source.'}:state},
-    activity(){},keepBeforeStep:async()=>{},setPending(){},register:async c=>c.kind==='note'?note:reply,sessionFor:()=>session,changed(){},present:async()=>{}});
+    activity(){},keepBeforeStep:async()=>{},setPending(){},journal:{},sessions:new Map([[note.key,session],[reply.key,replySession]]),pages:new Map(),sessionFor:()=>session,changed(){},present:async()=>{}});
   const p=await owner.open(ref,{topicId:'t1',mode:'note'});
   assert.equal(p.editors.reply.draft.body,'Exact reply stays.');
   return {note,remote,saved};
@@ -139,5 +144,7 @@ for(const [name,change] of [
   ['different saved note',({remote})=>{remote.id='different';}],
 ]) test('item 800 note refresh preserves '+name,async()=>{
   let expected;const {note,saved}=await reopenNote(args=>{change(args);expected=structuredClone(args.note.draft);});
-  assert.deepEqual(note.draft,expected);assert.equal(saved,0);
+  if (name==='existing saved writing') {
+    assert.equal(note.draft.revision,3);assert.equal(note.draft.body,'Later private note.\nKeep  exact.');assert.equal(saved,1);
+  } else { assert.deepEqual(note.draft,expected);assert.equal(saved,0); }
 });

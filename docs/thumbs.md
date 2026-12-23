@@ -22,7 +22,7 @@ same state and report when a change is saving.
 | --- | --- | --- | --- |
 | `message.thumb` | `{message_id}` | `{thumb_revision, message_revision?}` | `{thumbed: bool}` |
 | `message.react` | `{message_id}` | `{emoji_revision}` | `{emoji: string, reacted: bool}` |
-| `message.answer` | `{message_id}` | `{answer_revision}` | `{answer: "yes" \| "no"}` |
+| `message.answer` | `{message_id}` | `{answer_revision}` | `{answer: "yes" \| "no", note?, attachments?}` |
 
 A thumb's revision is its whole state, as a mark's is: odd is thumbed, even is
 taken back, no row is 0. An answer's revision counts its changes. A toggle
@@ -30,6 +30,11 @@ adds one, rows are never deleted, and a request fenced on another
 revision is refused with `REVISION_CONFLICT` and the current one, so a late
 request never undoes a newer act. Thumbing what is thumbed, or answering the
 answer already given, changes nothing (`changed: false`).
+
+A [cover answer](asking-person-cover.md#commit-a-displayed-choice) can
+include a note and ready attachments. Replaying its operation returns the
+same reply. A new operation repeating the same answer with writing is
+refused so the reader can send the note separately.
 
 A thumb whose saved time precedes the latest edit appears in a separate chip.
 To give it to the current words, send `thumbed: true` with both the thumb
@@ -42,8 +47,9 @@ timestamps count as current.
 
 Both reach a message the way reading it does (a topic the actor reads, or a
 message sent to them by name; a whisper only its two people). A thumb is for
-someone else's message. Only a person a go-ahead ask names can answer it
-(`NOT_ASKED`), and only a message that asks for one can be answered
+someone else's message. A Go ahead Ask takes an answer from a person it
+names or, for [one proposed move](pipeline.md#the-owners-go-ahead), the
+named move approver. Others receive `NOT_ASKED`. Only a message that asks for one can be answered
 (`NOT_A_GO_AHEAD`).
 
 A thumbs-up given and an answer read the message for the actor, as opening it

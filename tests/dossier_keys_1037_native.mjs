@@ -169,15 +169,17 @@ try {
           assert.equal(writes[0].request.args.keep, true);
           assert.equal(writes[0].receipt.status, 'committed');
         });
-        await page.locator('#outline-keys summary').click();
-        row.visibleLegend = await page.locator('#outline-keys').evaluate(keys => Object.fromEntries([...keys.querySelectorAll('dt')].map(term => [term.textContent, term.nextElementSibling?.textContent])));
+        await page.locator('#settings-open').click();
+        await page.locator('[data-section="Keyboard shortcuts"]').click();
+        row.visibleLegend = await page.locator('#keyboard-shortcuts').evaluate(keys => Object.fromEntries([...keys.querySelectorAll('dt')].map(term => [term.textContent, term.nextElementSibling?.textContent])));
         check('visible Keys names Command-Down reorder and Command-Right Close and Archive', () => { assert.match(row.visibleLegend['⌘↓'] ?? '', /stack down/); assert.match(row.visibleLegend['⌘→'] ?? '', /closed row to archive it/); });
-        await page.locator('.guide-open').click();
-        const guide = page.locator('dialog.interaction-guide[open]'); await guide.waitFor({ state: 'visible' });
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('?');
+        const guide = page.locator('#settings-dialog[open] .interaction-guide'); await guide.waitFor({ state: 'visible' });
         row.visibleGuide = await guide.getByText('Dossier shortcuts', { exact: true }).evaluate(term => term.nextElementSibling.textContent);
         check('visible interaction guide names reorder and both Command-Right actions', () => { assert.match(row.visibleGuide, /⌘↑ and ⌘↓ move the dossier up or down/); assert.match(row.visibleGuide, /⌘→ closes a dossier into the Dock/); });
         await page.screenshot({ path: out + '/visible-interaction-guide.png' });
-        await guide.getByRole('button', { name: 'Close', exact: true }).click();
+        await page.keyboard.press('Escape');
       } else if (action === 'return') {
         await selectChild(); await page.keyboard.press('Enter');
         await page.locator(`#messages [data-id="${children[1]}"][data-card-reply] .card-reply-composer`).waitFor({ state: 'visible' });

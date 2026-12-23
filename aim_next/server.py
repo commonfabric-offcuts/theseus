@@ -698,11 +698,12 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _store_call(self, callback: Callable, command=False, lane=None, begun=lambda: None,
-                    disconnected=None, arrived=None, slot_wait=None):
+                    disconnected=None, arrived=None, slot_wait=None, read_class=None):
         admission = None if command else self.server.read_admission
         ticket = None
         slots = lane or (self.server.command_slots if command else self.server.read_slots)
-        read_class = None if command else self._read_class()
+        if not command and read_class is None:
+            read_class = self._read_class()
         admitted_at = time.monotonic()
         timing = getattr(self, "_action_timing", None)
         try:
@@ -818,7 +819,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise RequestError(400, "INVALID_VIEW", "A view name and argument object are required.")
             # Canonical JSON is the key: the same view and arguments in any key order.
             session = self.person_request.session_id if self.person_request else None
-            key = (self.request_actor, session, self._read_class(), json.dumps(value, sort_keys=True, separators=(",", ":")))
+            read_class = self._read_class()
+            if value["name"] == "people":
+                read_class = "background"
+            key = (self.request_actor, session, read_class, json.dumps(value, sort_keys=True, separators=(",", ":")))
             # A request keeps the queue window it started with, even when it
             # joins a shared read and then asks for itself.
             admission = self.server.read_admission
@@ -832,7 +836,8 @@ class Handler(BaseHTTPRequestHandler):
 
             result = self.server.shared_reads.read(key, lambda begun, disconnected: self._store_call(
                 view,
-                begun=begun, disconnected=disconnected, arrived=arrived), self._read_disconnected, arrived)
+                begun=begun, disconnected=disconnected, arrived=arrived, read_class=read_class),
+                self._read_disconnected, arrived)
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
                 # The one line Core cannot know: this server, which answered the read.
                 busy, busy_refresh = self.server.busy_answers.snapshot()
@@ -1058,6 +1063,8 @@ class Handler(BaseHTTPRequestHandler):
                       "limits": capabilities["limits"], "authority": authority, "build": self.server.build.stamp}
             if isinstance(capabilities.get("outline_version"), str):
                 result["outline_version"] = capabilities["outline_version"]
+            if "prose" in capabilities:
+                result["prose"] = capabilities["prose"]
             if "steady_dossier_order" in capabilities:
                 result["steady_dossier_order"] = capabilities["steady_dossier_order"]
             if capabilities["actor_kind"] == "human" and self.request_actor == self.server.operator_actor:

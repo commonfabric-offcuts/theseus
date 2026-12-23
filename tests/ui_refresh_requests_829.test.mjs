@@ -115,3 +115,25 @@ test('829 Reader shows the first-cover request on its bare source without adding
   assert.match(origin.querySelector('.refresh-request-line').text, /Tony asked warp to refresh the cover/);
   assert.equal(origin.querySelectorAll('.dossier-cover').length, 0);
 });
+
+test('a pinned cover keeps the first request error and the retry outside Deep dive', async t => {
+  const f = fixture(t), context = { ...f.context, pinnedCover: true };
+  const current = { ...cover(pending), refresh: null, refresh_revision: 0 };
+  const request = refreshRequest(f.doc, { type: 'cover', id: 'root', revision: 1 });
+  const paint = data => {
+    const sheet = coverSheet(f.doc, data, context);
+    const line = sheet.querySelector('.refresh-request-line');
+    assert.ok(Array.from(sheet.children).includes(line), 'feedback is visible with details collapsed');
+    assert.equal(sheet.querySelectorAll('.refresh-request-line').length, 1);
+    return line;
+  };
+  assert.equal(paint(current).hidden, true);
+  await request.send();
+  assert.match(paint(current).textContent, /not confirmed/);
+  f.response.run = async envelope => ({ ...envelope, status: 'committed', recorded: true,
+    result: { refresh: { ...pending, operation_id: envelope.operation_id }, refresh_revision: 1 } });
+  await request.send();
+  assert.deepEqual(f.sent[0], f.sent[1]);
+  assert.match(paint(current).text, /asked warp to refresh the cover/);
+  assert.equal(paint(cover(done)).hidden, true);
+});

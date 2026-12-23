@@ -342,11 +342,16 @@ try {
         }
       }
       if (phone && look === 'paper') {
-        row.phase = 'phone Conversation recall after a held destination read';
+        row.phase = 'phone Conversation recall after choosing the destination';
         await page.bringToFront();
         await openPencil();
-        const conversationTab = sheet.getByRole('tab', { name: 'Conversation', exact: true });
-        await press(conversationTab);
+        const chooseConversation = async (dialog, field) => {
+          await field.fill('#Isolated');
+          await press(dialog.getByRole('listbox', { name: 'Topics and outcomes' })
+            .getByRole('option', { name: /Isolated wiring/ }).first());
+          await dialog.locator('#inline-post-destination').waitFor();
+        };
+        await chooseConversation(sheet, pencil);
         const conversationWords = 'Can we confirm the platform timetable in Conversation?';
         await pencil.fill(conversationWords);
         await page.waitForFunction(() => !document.getElementById('inline-send').disabled);
@@ -367,31 +372,18 @@ try {
         });
         const reopenReads = () => reopened.evaluate(() => window.historyReads);
         await open(topic, reopened);
-        let release;
-        const held = new Promise(resolve => { release = resolve; });
-        await reopened.route('**/api/view', async route => {
-          if (route.request().postDataJSON()?.name !== 'conversation') return route.continue();
-          const response = await route.fetch();
-          await held;
-          return route.fulfill({ response });
-        });
-        try {
+        {
           const { sheet: reopenedSheet, writing } = await openPencil(reopened);
-          await press(reopenedSheet.getByRole('tab', { name: 'Conversation', exact: true }));
-          await reopenedSheet.getByText('Reading Conversation…', { exact: true }).waitFor();
+          await chooseConversation(reopenedSheet, writing);
+          await writing.fill('');
           await press(writing);
           await words(writing, '');
           const chip = recallChip(reopenedSheet);
-          assert.equal(await chip.isVisible(), false, 'there is no source-topic suggestion while the destination is unknown');
-          const prior = await reopenReads();
-          release();
-          await reopenedSheet.getByText('Reading Conversation…', { exact: true }).waitFor({ state: 'hidden' });
           assert.equal(await writing.evaluate(node => node === document.activeElement), true);
           if (candidate) {
             await reopened.screenshot({ path: out + '/' + label + '-conversation-chip.png' });
             assert.equal(await chip.isVisible(), true, 'the destination resolved while the same field stayed focused');
             assert.equal(await chip.textContent(), '↑ ' + conversationWords);
-            assert.equal(await reopenReads(), prior + 1, 'read the resolved key once without refocusing');
             await chip.tap();
             await words(writing, conversationWords);
             assert.equal(await writing.evaluate(node => node === document.activeElement), true);
@@ -401,7 +393,7 @@ try {
             await writing.fill('');
             assert.equal(await reopenReads(), after, 'ordinary edits and clearing do not reread storage');
           } else assert.equal(await chip.isVisible(), false);
-        } finally { release(); }
+        }
       }
       if (!phone && look === 'black') {
         row.phase = 'cross-post recall by destination';

@@ -3,10 +3,8 @@ import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { SessionRenewal } from '../web/session-renewal.mjs';
 import { Api } from '../web/api.mjs';
-import { ReleaseToasts, releaseToastsFor, RELEASES_TOPIC } from '../web/release-toasts.mjs';
+import { ReleaseToasts, releaseToastsFor } from '../web/release-toasts.mjs';
 import { HealthLight } from '../web/health-light.mjs';
-import { openLinksWith } from '../web/links.mjs';
-import { parseRoute } from '../web/topic-navigation.mjs';
 
 const commit = 'b'.repeat(40), build = 'e'.repeat(20), dossier = 'm-' + 'c'.repeat(32);
 const starting = (more = {}) => ({ phase: 'starting', number: 364, commit, started_ms: 1000, ...more });
@@ -30,7 +28,7 @@ function fixture(retry) {
       now = time;
       for (const [id, task] of [...pending]) if (task.when <= now) { pending.delete(id); task.run(); }
     },
-    toast: () => doc.body.querySelector('.release-toast'),
+    info: () => owner.info ?? null,
   };
 }
 
@@ -39,16 +37,17 @@ test('1131 one announced state per boundary while focus and writing stay in plac
   const f = fixture(() => tries++);
   const editor = f.doc.createElement('textarea'); editor.value = 'new writing'; f.doc.body.append(editor); editor.focus();
   f.owner.observe(answer(starting()));
-  f.advance(61000); assert.equal(f.toast(), null); assert.equal(f.owner.gap, undefined);
-  f.owner.start(false);
-  f.advance(63999); assert.equal(f.toast(), null);
-  f.advance(64000); assert.equal(f.toast().children[0].text, 'Theseus is updating… Your writing is kept.');
-  const notice = f.toast(), words = notice.children[0];
-  f.advance(81000); assert.equal(words.text, 'Still updating. This one is taking longer than usual.');
-  f.advance(121000); assert.equal(words.text, 'Can’t reach Theseus. Trying again by itself.');
-  assert.equal(f.toast(), notice); assert.equal(f.pending.size, 0);
-  notice.querySelector('button').onclick(); assert.equal(tries, 1);
+  f.advance(61000); assert.equal(f.info(), null); assert.equal(f.owner.gap, undefined);
+  const panel = f.owner.panel;
+  f.owner.start(true, true);
+  f.advance(63999); assert.equal(panel.view.tone, 'good');
+  f.advance(64000); assert.equal(panel.view.title, 'Theseus is updating');
+  f.advance(81000); assert.equal(panel.view.title, 'Still updating');
+  f.advance(121000); assert.equal(panel.view.title, 'Can’t reach Theseus');
+  assert.equal(f.doc.body.querySelector('.release-toast'), null); assert.equal(f.pending.size, 0);
   assert.equal(f.doc.activeElement, editor); assert.equal(editor.value, 'new writing');
+  panel.open(); panel.tryNow.onclick(); assert.equal(tries, 1);
+  panel.close(); assert.equal(f.doc.activeElement, panel.dot);
 });
 
 test('1131 a short stop stays silent; an unannounced gap uses the reconnect words and fades', async () => {
@@ -56,69 +55,66 @@ test('1131 a short stop stays silent; an unannounced gap uses the reconnect word
   f.owner.start(true, true);
   const ready = f.owner.gap.ready;
   f.advance(2000); f.owner.recovered();
-  assert.equal(await ready, true); assert.equal(f.toast(), null);
+  assert.equal(await ready, true); assert.equal(f.info(), null);
   assert.equal(f.doc.documentElement.dataset.reconnecting, undefined);
   f.owner.start(false, true); f.advance(5000);
-  assert.equal(f.toast().children[0].text, 'Reconnecting to Theseus…');
-  f.owner.recovered(); assert.ok(f.toast().classList.contains('connection-toast-fade'));
-  f.advance(5180); assert.equal(f.toast(), null); assert.equal(f.pending.size, 0);
+  assert.equal(f.owner.panel.view.title, 'Reconnecting to Theseus');
+  f.owner.recovered(); assert.equal(f.owner.panel.view.tone, 'good');
+  f.advance(5180); assert.equal(f.info(), null); assert.equal(f.pending.size, 0);
 });
 
-test('1135 actual shared health read paints Starting, confirmed Live, Releases fallback and in-place dossier upgrade', async t => {
+test('1544 recovery offers only Reload and Dismiss, even after Health supplies the release dossier', async () => {
   const f = fixture();
-  let reloads = 0, prevented = 0;
-  const opened = []; openLinksWith(route => opened.push(route)); t.after(() => openLinksWith(null));
-  let served = answer(starting()), reads = 0;
+  let served = answer(starting()), reads = 0, reloads = 0;
   const health = new HealthLight({ link: f.doc.createElement('a'), feed: () => 'live',
     observe: result => f.owner.observe(result), read: async () => { reads++; return served; } });
   await health.load();
   f.owner.start(true, true); f.advance(3000);
-  assert.ok(f.toast());
-  f.owner.offerReload(() => reloads++, build);
+  assert.equal(f.owner.panel.view.title, 'Theseus is updating');
+  f.owner.offerReload(() => reloads++);
   f.owner.recovered();
-  const toast = f.toast(), link = toast.querySelector('a'), buttons = toast.querySelectorAll('button');
-  assert.equal(link.textContent, 'What changed');
-  assert.equal(link.querySelector('.connection-link-prefix').textContent, 'Updated. ');
-  assert.equal(parseRoute(new URL(link.href, 'https://fixture')).id, RELEASES_TOPIC);
+  const info = f.info(), buttons = info.querySelectorAll('button');
+  assert.equal(info.children[0].textContent, 'Theseus updated');
+  assert.equal(info.querySelectorAll('a').length, 0);
   served = answer(live({ dossier, build }), 11);
   await health.heard({ kind: 'commit', seq: 11, health: { seq: 11, red: [] } });
   assert.equal(reads, 2);
-  assert.equal(parseRoute(new URL(link.href, 'https://fixture')).message, dossier);
-  link.listeners.click({ button: 0, preventDefault() { prevented++; }, stopPropagation() {} });
-  assert.equal(prevented, 1); assert.equal(opened[0].message, dossier);
+  assert.equal(f.owner.release.dossier, dossier);
+  assert.equal(f.owner.observe(answer(live({ dossier, build: 'd'.repeat(20) }), 12)), false);
+  assert.equal(f.owner.release.build, build);
+  assert.equal(info.querySelectorAll('a').length, 0);
+  assert.equal(buttons.length, 1);
+  assert.equal(buttons[0].textContent, 'Reload');
   buttons[0].onclick(); assert.equal(reloads, 1);
-  buttons[1].onclick(); assert.equal(f.toast(), null);
-  f.owner.observe(answer(live({ dossier }), 12)); assert.equal(f.toast(), null);
+  f.owner.panel.open(); f.owner.panel.dismiss.onclick(); assert.equal(f.owner.panel.opened, false);
+  f.owner.observe(answer(live({ dossier }), 13)); assert.equal(f.info(), info);
 });
 
-test('1131 a reload offer links to Releases until Health names its exact live build', () => {
-  const f = fixture();
-  const older = live({ number: 837, build: 'd'.repeat(20), dossier: 'm-' + 'a'.repeat(32) });
-  const next = { number: 838, commit: 'f'.repeat(40), started_ms: 3000, live_ms: 4000, dossier };
-  f.owner.observe(answer(older));
-  f.owner.offerReload(() => {}, build);
-  const link = f.toast().querySelector('a');
-  const target = () => parseRoute(new URL(link.href, 'https://fixture')).message;
-  assert.equal(target(), undefined, 'the previous release cannot label a new build');
-  f.owner.observe(answer(undefined, 11)); assert.equal(target(), undefined);
-  f.owner.observe(answer(live(next), 12)); assert.equal(target(), undefined, 'a receipt without a build is not enough');
-  f.owner.observe(answer(live({ ...next, build }), 13)); assert.equal(target(), dossier);
-  assert.equal(f.owner.observe(answer(live({ ...next, build: older.build }), 14)), false);
-  assert.equal(target(), dossier, 'a conflicting observation cannot replace the bound build');
-  f.owner.offerReload(() => {}, '9'.repeat(20)); assert.equal(target(), undefined);
-  assert.equal(f.toast().querySelector('a'), link);
+test('1544 a repeated offer keeps the buttons and latest action, and only marks the row after reconnect', () => {
+  const f = fixture(), calls = [];
+  f.owner.start(true, true); f.advance(3000);
+  f.owner.offerReload(() => calls.push(1));
+  const info = f.info(), button = info.querySelector('button');
+  f.owner.offerReload(() => calls.push(2));
+  assert.doesNotMatch(f.owner.panel.dot.title, /updated/);
+  f.owner.recovered();
+  assert.match(f.owner.panel.dot.title, /Theseus updated/);
+  assert.equal(f.info(), info);
+  assert.equal(info.querySelector('button'), button);
+  assert.equal(info.querySelectorAll('a').length, 0);
+  button.onclick(); assert.deepEqual(calls, [2]);
 });
 
 test('1135 initial already-live, repeated observations and reconnect do not replay historical phases', () => {
   const f = fixture();
   f.owner.observe(answer(live())); f.owner.observe(answer(live(), 11));
   f.owner.observe(answer(undefined, 12)); f.owner.observe(answer(live(), 13)); f.advance(5000);
-  assert.equal(f.toast(), null);
+  assert.equal(f.info(), null);
 });
 
 test('1135 absent initial object is quiet and a later live transition never fabricates Starting', () => {
   const f = fixture(); f.owner.observe(answer(undefined)); f.owner.observe(answer(live(), 11));
-  assert.equal(f.owner.gap, undefined); assert.equal(f.toast(), null);
+  assert.equal(f.owner.gap, undefined); assert.equal(f.info(), null);
 });
 
 test('1135 the same pending release survives an absent restarted-process sample and completes once', () => {
@@ -127,9 +123,9 @@ test('1135 the same pending release survives an absent restarted-process sample 
   assert.equal(f.owner.gap, gap);
   f.owner.offerReload(() => {});
   f.owner.observe(answer(live(), 13)); assert.equal(f.owner.gap, gap);
-  f.owner.recovered(); const completed = f.toast();
-  assert.equal(completed.querySelector('a').textContent, 'What changed');
-  f.owner.observe(answer(live(), 14)); assert.equal(f.toast(), completed);
+  f.owner.recovered(); const completed = f.info();
+  assert.equal(completed.querySelector('button').textContent, 'Reload');
+  f.owner.observe(answer(live(), 14)); assert.equal(f.info(), completed);
 });
 
 test('1135 failed or restored-old state cannot become Live; a fresh retry can later complete', () => {
@@ -137,10 +133,10 @@ test('1135 failed or restored-old state cannot become Live; a fresh retry can la
   f.owner.observe(answer(starting())); f.owner.observe(answer(starting({ phase: 'failed', failed_ms: 2000 }), 11));
   assert.equal(f.owner.observe(answer(live({ number: 363, started_ms: 100, live_ms: 200 }), 12)), false);
   assert.equal(f.owner.observe(answer(live(), 13)), false);
-  assert.equal(f.toast(), null);
+  assert.equal(f.info(), null);
   f.owner.observe(answer(starting({ started_ms: 3000 }), 14)); f.owner.offerReload(() => {});
   f.owner.observe(answer(live({ started_ms: 3000, live_ms: 4000 }), 15));
-  assert.ok(f.toast().querySelector('a'));
+  assert.ok(f.info().querySelector('button'));
 });
 
 test('1135 wrong-commit and older-sequence completion cannot complete the pending identity', () => {
@@ -185,7 +181,7 @@ test('1131 closing the page releases the shared wait and stale observations stay
   const f = fixture();
   f.owner.start(false, true); const ready = f.owner.gap.ready;
   f.owner.dispose(); assert.equal(await ready, false);
-  f.owner.observe(answer(starting(), 10)); f.advance(3000); assert.equal(f.toast(), null);
+  f.owner.observe(answer(starting(), 10)); f.advance(3000); assert.equal(f.info(), null);
 });
 
 test('1135 denied device storage retains in-memory once-only behavior and actor/instance isolation', () => {
@@ -246,15 +242,15 @@ test('1131 the previous fade cannot dismiss a new-build offer', () => {
   f.owner.recovered();
   f.owner.offerReload(() => {});
   f.advance(3180);
-  assert.equal(f.toast().querySelector('a').textContent, 'What changed');
+  assert.equal(f.info().querySelector('button').textContent, 'Reload');
 });
 
 test('1135 a read failure and a read from before the live-feed floor deliver no release observation', async () => {
   const f = fixture(); let feed = 'live', served = answer(starting(), 5), failure = false;
   const health = new HealthLight({ link: f.doc.createElement('a'), feed: () => feed, observe: a => f.owner.observe(a), read: async () => { if (failure) throw Error('offline'); return served; } });
-  await health.heard({ kind: 'state', state: 'live', seq: 8, health: { red: [], seq: 8 } }); assert.equal(f.toast(), null);
-  failure = true; await health.load(); assert.equal(f.toast(), null);
-  failure = false; served = answer(starting(), 9); feed = 'down'; await health.load(); assert.equal(f.toast(), null);
+  await health.heard({ kind: 'state', state: 'live', seq: 8, health: { red: [], seq: 8 } }); assert.equal(f.info(), null);
+  failure = true; await health.load(); assert.equal(f.info(), null);
+  failure = false; served = answer(starting(), 9); feed = 'down'; await health.load(); assert.equal(f.info(), null);
 });
 
 test('1135 shared reads coalesce same-commit reconnect and preserve a later commit without a second poller', async () => {
@@ -264,19 +260,19 @@ test('1135 shared reads coalesce same-commit reconnect and preserve a later comm
   const task = health.heard({ kind: 'state', state: 'live', seq: 10, health: { red: [], seq: 10 } });
   health.heard({ kind: 'commit', seq: 10, health: { red: [], seq: 10 } }); assert.equal(reads, 1);
   health.heard({ kind: 'commit', seq: 11, health: { red: [], seq: 11 } }); first.resolve(answer(starting(), 10)); await task;
-  assert.equal(reads, 2); assert.equal(f.toast(), null, 'an unread older Starting is not replayed after the newer floor');
+  assert.equal(reads, 2); assert.equal(f.info(), null, 'an unread older Starting is not replayed after the newer floor');
   await tick(); assert.equal(reads, 2, 'settling starts no recurring poll');
 });
 
 test('1135 dismissal and disposal do not resurrect on dossier enrichment or a late shared read', async () => {
   const f = fixture(); f.owner.observe(answer(live())); f.owner.offerReload(() => {});
-  f.toast().querySelectorAll('button')[1].onclick();
-  f.owner.observe(answer(live({ dossier }), 11)); assert.equal(f.toast(), null);
+  f.owner.panel.open(); f.owner.panel.dismiss.onclick();
+  f.owner.observe(answer(live({ dossier }), 11)); assert.equal(f.owner.panel.opened, false);
   const wait = deferred();
   const health = new HealthLight({ link: f.doc.createElement('a'), read: () => wait.promise, observe: a => f.owner.observe(a) });
   const running = health.load(); f.owner.dispose();
   wait.resolve(answer(starting({ number: 365, started_ms: 3000 }), 12)); await running;
-  assert.equal(f.toast(), null);
+  assert.equal(f.info(), null);
 });
 
 

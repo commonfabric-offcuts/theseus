@@ -1,3 +1,4 @@
+import { dismissMenuUndos } from './toast-tray.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { menuColorSwatches } from './color-picker.mjs';
 import { keepWindowOverlayScroll } from './window-scroll.mjs';
@@ -7,7 +8,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 //
 // The message under the pointer lights, as a passage lights in the Reader,
 // and an unfolded card gets buttons over its top corner: ✅ and 🚫 for a
-// go-ahead, Ask for update, Pin, ⋯, and Close for a dossier opening.
+// go-ahead, Ask for update, Show full message, Pin, ⋯, and Close for a dossier opening.
 // Reply, Edit and 👍 keep their card controls and shortcuts.
 // Right-clicking the message opens its menu at the pointer (docs/links.md).
 // Under the pointer a passage
@@ -49,7 +50,7 @@ import { phoneRailSelection } from './dossier-selection.mjs';
 
 const BAR_MARGIN = 8;
 const BAR_COMPACT_WIDTH = 360;
-const BAR_OPTIONAL_ACTIONS = ['update', 'keep', 'pin'];
+const BAR_OPTIONAL_ACTIONS = ['update', 'keep', 'full', 'pin'];
 const WINDOW_BAR_INSET = 12;
 
 // How the page's last press was made, kept for the whole page past its moves
@@ -213,6 +214,12 @@ export class MessageMenu {
         return;
       }
       const entry = this.entryOf(event.target);
+      // Reaching for Retry or Show all must not start a read that
+      // replaces the control before the click lands.
+      if (entry && cardIn(entry).dataset.endRead && event.target.closest?.('.dossier-end-status, [data-card-tool]')) {
+        if (entry !== this.lit) this.light(entry, false);
+        return;
+      }
       if (entry && entry !== this.lit) this.light(entry);
       else if (!entry && !this.ownsControls(event.target)) this.light(null);
       // The keys follow the pointer too (item 387): what it moved onto takes the keyboard's place, as a click gives it (claim).
@@ -232,6 +239,9 @@ export class MessageMenu {
       if (touchPopPress) event.preventDefault();
       cardToolInput(this.touch);
       pressOf(doc).keyboard = false;
+      // A click can leave the very same header focused, even :focus-visible.
+      // Keep the keys' destination and change only how the folder is painted.
+      host.toggleAttribute('data-dossier-pointer', true);
       // Every tap starts afresh, including the second tap in the rail drawer.
       pointer = this.touch ? null : { x: event.screenX, y: event.screenY };
     }, true);
@@ -247,7 +257,7 @@ export class MessageMenu {
     // Ask choices, body links, and agent names act on their first tap.
     // Other non-control parts of a card still light it before opening it.
     const cardClick = event => {
-      if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji')) return;
+      if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji, .dossier-end-status')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
       if (event.target.closest?.('.message-changes-toggle, .message-edit-history-button, .designed-card-toggle')) return;
@@ -260,7 +270,7 @@ export class MessageMenu {
         // Touch releases can flush a repaint before the native click.
         const edit = event.detail && this.pillPress?.pill === control
           ? this.pillPress.edit : control.hasAttribute('data-edit-pill');
-        this.light(entry);
+        this.light(entry, false);
         if (control.getAttribute('aria-disabled') !== 'true')
           this.act(control.dataset.cardTool ?? control.dataset.react ?? (edit ? 'edit-pill' : 'reply'), entry);
         return;
@@ -285,6 +295,7 @@ export class MessageMenu {
       if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star')
           && !event.target.closest?.('.inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
+          && !event.target.closest?.('button.wiki-done')
           && !event.target.closest?.('[data-open-agent]')
           && cardIn(entry).dataset.folded !== 'true') {
         this.light(entry);
@@ -319,7 +330,8 @@ export class MessageMenu {
       const reverse = reverseTab;
       reverseTab = null;
       if (focusedDossier(host, event.target)) this.light(null);
-      else if (entry && entry !== this.lit) this.light(entry);
+      else if (entry && entry !== this.lit) this.light(entry, !event.target.closest?.('.dossier-end-status, [data-card-tool]'));
+      else if (entry && event.target === cardIn(entry) && event.target.dataset.endRead) this.paintBar(true);
       // Safari may focus the page itself when a clicked stack unfolds. That
       // is not a move to another control and must keep the selected message.
       else if (!entry && !pageItself(event.target, doc) && !this.ownsControls(event.target)) this.light(null);
@@ -342,8 +354,10 @@ export class MessageMenu {
     // Pointer selection need not move DOM focus. Pane movement restores the
     // focused pane's light; Return follows the outline already drawn.
     doc.addEventListener('keydown', event => {
-      if (!event.isComposing && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab', 'Enter', ' '].includes(event.key))
+      if (!event.isComposing && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab', 'Enter', ' '].includes(event.key)) {
+        host.removeAttribute('data-dossier-pointer');
         cardToolInput(false);
+      }
       // Resolve Return before stale DOM focus can restore another pane’s light.
       if (plainReturn(event)) { this.returnKey(event); return; }
       if (!event.isComposing && !['Enter', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) pressOf(doc).keyboard = true;
@@ -412,15 +426,19 @@ export class MessageMenu {
       toolEntries.clear();
       resizeTools = false;
       const tools = [];
+      let clippingChanged = false;
       for (const entry of changed) {
         if (!entry.isConnected || entry.dataset.windowReference) continue;
         const item = this.item(entry.dataset.id);
         if (!item) continue;
         const card = cardIn(entry);
-        tools.push([card, this.cardToolState(card, item)]);
+        const state = this.cardToolState(card, item);
+        if (entry === this.lit && state.full !== this.barActions?.full) clippingChanged = true;
+        tools.push([card, state]);
       }
       for (const [card, state] of tools) this.paintCardTools(card, state);
-      this.place();
+      if (clippingChanged) this.paintBar();
+      else this.place();
     };
     const refreshTools = entry => {
       if (entry) toolEntries.add(entry);
@@ -442,7 +460,7 @@ export class MessageMenu {
     // gets it back once its full message shows again, as a message a dossier
     // folds and unfolds does (barless). A lit message
     // its stack folds away loses its light, and its bar with it (place).
-    const redrawTools = ['data-dossier-end', 'data-whole', 'data-full', 'data-floating-entry', 'data-folded', 'hidden'];
+    const redrawTools = ['data-dossier-end', 'data-end-read', 'data-whole', 'data-full', 'data-floating-entry', 'data-folded', 'hidden'];
     const refresh = new doc.defaultView.MutationObserver(changes => {
       for (const change of changes) {
         if (!redrawTools.includes(change.attributeName) ||
@@ -475,12 +493,14 @@ export class MessageMenu {
       yes: make('yes', '✅', 'Go ahead'),
       no: make('no', '🚫', "Don't"),
       update: make('update', '', 'Ask for update'),
+      full: make('full', '', 'Show full message'),
       pin: make('pin', '', 'Pin to top'),
       more: make('more', '⋯', 'More for this message'),
       keep: make('keep', '', CLOSE_IN_DOCK),
     };
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
     showGlyph(this.buttons.keep, 'close', doc);
+    showGlyph(this.buttons.full, 'full', doc);
     showGlyph(this.buttons.pin, 'pin', doc);
     bar.append(...Object.values(this.buttons));
     doc.body.append(bar);
@@ -552,7 +572,7 @@ export class MessageMenu {
   // ends a drag selecting words leaves it, so the words stay selected.
   claim(target, selectDossier = true) {
     const at = target?.nodeType === 1 ? target : target?.parentElement, focused = this.doc.activeElement;
-    if (!at || at.closest('.message-edit-in-card, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply, [data-card-tool]') ||
+    if (!at || at.closest('.message-edit-in-card, .dossier-end-status, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply, [data-card-tool]') ||
         writing(at) || writing(focused) || focused?.isContentEditable || this.doc.getSelection?.()?.isCollapsed === false) return;
     const tab = selectDossier && this.host.contains(at) && !at.closest('.only-new')
       ? at.closest('.stack-head:not(.stack-tab-details)') : null;
@@ -562,6 +582,8 @@ export class MessageMenu {
     const entry = header ? null : this.entryOf(at);
     const stop = header ?? (entry && (cardIn(entry).hidden ? entry.querySelector('.fold-line') : cardIn(entry)));
     if (!stop || stop === this.doc.activeElement || !stop.getClientRects().length) return;
+    // A hover can move focus while the browser still considers it keyboard focus.
+    if (!selectDossier) this.host.toggleAttribute('data-dossier-pointer', true);
     if (title) stop.tabIndex = -1;
     stop.focus({ preventScroll: true });
     if (header) this.light(null);
@@ -575,7 +597,7 @@ export class MessageMenu {
     if (event.buttons || open || this.host.closest('[inert]') || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
     this.claim(event.target, false);
   }
-  light(entry) {
+  light(entry, intent = true) {
     if (preparedDossierOf(entry)) entry = null;
     // With no lit card there is nothing to place. In particular a late wakes
     // notice can resize the page during WebKit's first rail layout in Agents.
@@ -588,6 +610,7 @@ export class MessageMenu {
       this.lit.classList.remove('lit'); cardIn(this.lit).classList.remove('lit');
       // "Link copied" was said of the message the light leaves.
       unsay(this.buttons.more);
+      this.pinDrop?.cancel();
       if (open?.anchor === this.buttons.pin) open.close(false);
     }
     this.lit = entry;
@@ -595,9 +618,13 @@ export class MessageMenu {
     if (!entry) { this.bar.hidden = true; return; }
     this.host.dataset.lastMessage = entry.dataset.id;
     entry.classList.add('lit'); cardIn(entry).classList.add('lit');
-    this.paintBar();
+    this.paintBar(intent);
   }
-  paintBar() {
+  expandPreview(card, item, intent) {
+    if (intent && card.dataset.endRead && item.preview && !card.hidden) this.expand(card, item, true);
+    else if (item.preview && !card.hidden) this.expand(card, item);
+  }
+  paintBar(intent = false) {
     if (preparedDossierOf(this.lit)) { this.light(null); return; }
     const item = this.lit && this.item(this.lit.dataset.id);
     const barless = !item || this.barless();
@@ -607,9 +634,10 @@ export class MessageMenu {
       // corner group replaces the floating bar.
       if (!barless) {
         const card = cardIn(this.lit);
-        if (item.preview && !card.hidden) this.expand(card, item);
+        this.expandPreview(card, item, intent);
         this.paintCardTools(card, this.cardToolState(card, item));
       }
+      if (this.lit && this.doc.activeElement === this.buttons.full) this.claim(this.lit);
       this.bar.hidden = true;
       // A fold from another client can remove the button its menu opened on.
       if (open?.anchor === this.buttons.more || open?.anchor === this.buttons.pin) {
@@ -630,10 +658,11 @@ export class MessageMenu {
       else this.bar.hidden = true;
       return;
     }
-    if (item.preview && !card.hidden) this.expand(card, item);
-    this.paintCardTools(card, this.cardToolState(card, item));
+    this.expandPreview(card, item, intent);
+    const tools = this.cardToolState(card, item);
+    this.paintCardTools(card, tools);
     if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, Boolean(this.editChoice?.(item, card)));
-    const { yes, no, update, pin } = this.buttons;
+    const { yes, no, update, full, pin } = this.buttons;
     const pins = this.pinChoices?.(item, card) ?? [];
     const canPin = pins.length > 0, picker = pins.length > 1;
     const pinned = pins.some(choice => choice.glyph === 'unpin');
@@ -641,7 +670,8 @@ export class MessageMenu {
     // stays still. Never leave an old set of choices on a reused button.
     const pinState = pins.map(choice => choice.key + choice.glyph).join();
     if (open?.anchor === pin && this.pinState !== pinState) open.close(true);
-    if (!canPin && this.doc.activeElement === pin) this.buttons.more.focus({ preventScroll: true });
+    if ((!canPin && this.doc.activeElement === pin) || (!tools.full && this.doc.activeElement === full))
+      this.buttons.more.focus({ preventScroll: true });
     this.pinState = pinState;
     pin.setAttribute('aria-pressed', String(pinned));
     pin.setAttribute('aria-label', pinned ? 'Unpin' : 'Pin to top');
@@ -660,10 +690,12 @@ export class MessageMenu {
       this.buttons.keep.removeAttribute('title');
     }
     const canUpdate = Boolean(choice);
-    if (this.barActions?.update !== canUpdate || this.barActions.keep !== keep || this.barActions.pin !== canPin) {
-      this.barActions = { update: canUpdate, keep, pin: canPin };
+    if (this.barActions?.update !== canUpdate || this.barActions.full !== tools.full ||
+        this.barActions.keep !== keep || this.barActions.pin !== canPin) {
+      this.barActions = { update: canUpdate, full: tools.full, keep, pin: canPin };
       this.barFit = null;
     }
+    full.hidden = !tools.full || Boolean(this.barFit?.overflow.includes('full'));
     pin.hidden = !canPin || Boolean(this.barFit?.overflow.includes('pin'));
     update.hidden = !canUpdate || Boolean(this.barFit?.overflow.includes('update'));
     this.buttons.keep.hidden = !keep || Boolean(this.barFit?.overflow.includes('keep'));
@@ -729,7 +761,7 @@ export class MessageMenu {
     const view = this.doc.documentElement.clientWidth;
     const window = body?.closest('.message-window');
     const panel = window?.getBoundingClientRect();
-    const limit = panel ? panel.width - 2 * WINDOW_BAR_INSET : undefined;
+    const limit = Math.min(view - 2 * BAR_MARGIN, panel ? panel.width - 2 * WINDOW_BAR_INSET : box.width);
     const width = this.fitBar(view, limit), height = this.bar.offsetHeight;
     const card = cardIn(this.lit);
     if (panel) {
@@ -764,7 +796,11 @@ export class MessageMenu {
       if (mark?.width && mark.right > left && mark.left < left + width && mark.bottom > top && mark.top < top + height) {
         const above = mark.top - height - 2;
         if (above >= topEdge) top = above;
-        else if (allowBelow) top = floor > 4 ? Math.max(dockTop, box.bottom + 2) : mark.bottom + 2;
+        else if (allowBelow) {
+          // A tall excerpt may end less than one toolbar from the screen edge.
+          const below = floor > 4 ? box.bottom + 2 : mark.bottom + 2;
+          top = Math.max(topEdge, Math.min(below, this.doc.documentElement.clientHeight - height - 4));
+        }
       }
     };
     for (const kept of [card.querySelector(':scope > .message-author .replied-mark'), card.querySelector(':scope > .message-folded > .folded-thumb')]) {
@@ -783,12 +819,13 @@ export class MessageMenu {
     let width = measure();
     if (!this.barActions || this.barFit && this.barFit.view === view && this.barFit.limit === limit &&
         this.barFit.width === width) return width;
+    const active = this.doc.activeElement;
     const offered = BAR_OPTIONAL_ACTIONS.filter(name => this.barActions[name]);
     const overflow = [];
     for (const name of offered) this.buttons[name].hidden = false;
     width = measure();
     for (const name of offered) {
-      if ((view >= BAR_COMPACT_WIDTH || name === 'pin') && width <= limit) break;
+      if ((view >= BAR_COMPACT_WIDTH || name === 'full' || name === 'pin') && width <= limit) break;
       this.buttons[name].hidden = true;
       overflow.push(name);
       width = measure();
@@ -798,7 +835,7 @@ export class MessageMenu {
       open.close(false);
       this.buttons.more.focus({ preventScroll: true });
     }
-    if (overflow.some(name => this.buttons[name] === this.doc.activeElement))
+    if (overflow.some(name => this.buttons[name] === active))
       this.buttons.more.focus({ preventScroll: true });
     return width;
   }
@@ -875,7 +912,8 @@ export class MessageMenu {
     button.removeAttribute('title');
   }
   cardToolState(card, item) {
-    const full = !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
+    const waiting = card.dataset.endRead && card.dataset.endRead !== 'failed';
+    const full = !waiting && !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
     return { full, pop: this.canPopOut?.(item) === true };
   }
   paintCardTools(card, { full, pop }) {
@@ -951,8 +989,22 @@ export class MessageMenu {
       const choices = this.pinChoices?.(item, card);
       if (!choices?.length || this.barless(entry)) { this.paintBar(); return; }
       this.acted(item.id);
-      if (choices.length === 1) return choices[0].act();
-      return openMessageMenu({ anchor: this.buttons.pin, label: 'Pin to top', items: choices,
+      // Animate the choice, never a repaint of the shared bar or the
+      // opening of a picker that may also offer Unpin.
+      const choose = choice => {
+        this.pinDrop?.cancel();
+        if (choice.glyph === 'pin' && this.lit === entry &&
+            !this.doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+          this.pinDrop = this.buttons.pin.querySelector('svg')?.animate?.([
+            { transform: 'translateY(0)' }, { transform: 'translateY(3px)', offset: 0.4 },
+            { transform: 'translateY(-1px)', offset: 0.75 }, { transform: 'translateY(0)' },
+          ], { duration: 200, easing: 'ease-out' });
+        }
+        return choice.act();
+      };
+      if (choices.length === 1) return choose(choices[0]);
+      const items = choices.map(choice => ({ ...choice, act: () => choose(choice) }));
+      return openMessageMenu({ anchor: this.buttons.pin, label: 'Pin to top', items,
         sheet: true, fit: true, doc: this.doc, win: this.doc.defaultView });
     }
     if (name === 'edit' || name === 'edit-pill') {
@@ -1228,6 +1280,14 @@ export function dismissMenuIn(host) {
 
 const element = (doc, tag, props = {}) => Object.assign(doc.createElement(tag), props);
 
+// Only an actual opening clears Undo. Toggling a menu closed, rejecting
+// an empty menu or repositioning an existing sheet must not clear it.
+export function mountMessageMenu(doc, anchor, root) {
+  const host = anchor.closest?.('dialog[open]') ?? doc.body;
+  host.append(root);
+  dismissMenuUndos(doc, host);
+}
+
 // Place a surface at the message's menu anchor or point. Use the bottom sheet
 // on a narrow window when the caller offers one.
 export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet = false, fit = false, win = globalThis } = {}) {
@@ -1254,7 +1314,7 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
 // item's end.
 // sheet: on a phone (a narrow window) the menu opens as a sheet from the
 // bottom of the window, its items full width, rather than under its button.
-export function openMessageMenu({ anchor, at = null, items, label = 'Message', card = false, reader = false, showRename = false, heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
+export function openMessageMenu({ anchor, at = null, items, label = 'Message', card = false, reader = false, showRename = false, heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, wrapStatus = false, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
   const railSelection = sheet && phoneRailSelection(anchor);
@@ -1266,7 +1326,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   if (!items.length) return null;
   const root = element(doc, 'div', { className: 'message-menu-list' });
   root.setAttribute('role', 'menu'); root.setAttribute('aria-label', label);
-  if (heading) root.append(element(doc, 'div', { className: 'menu-heading', textContent: heading }));
+  if (heading) root.append(element(doc, 'div', { className: 'menu-heading', textContent: heading, title: heading }));
   let blockedPress = null;
   let pressedInMenu = !railSelection && !requirePress;
   if (!pressedInMenu) root.addEventListener('pointerdown', () => { pressedInMenu = true; }, true);
@@ -1327,6 +1387,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   });
   const foot = status === null ? null : element(doc, 'div', { className: 'menu-check', textContent: status });
   if (foot) {
+    if (wrapStatus) foot.classList.add('menu-check-wrap');
     foot.setAttribute('role', 'status');
     root.append(foot);
   }
@@ -1467,7 +1528,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   }
   if (markExpanded) anchor.setAttribute?.('aria-expanded', 'true');
   // Inside the Reader's dialog it belongs to the dialog's layer; elsewhere, to the page.
-  (anchor.closest?.('dialog[open]') ?? doc.body).append(root);
+  mountMessageMenu(doc, anchor, root);
   const box = anchor.getBoundingClientRect();
   placeMessageOverlay(root, box, { anchor, at, sheet, fit, win });
   first?.focus({ preventScroll: true });

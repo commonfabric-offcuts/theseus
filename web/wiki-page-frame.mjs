@@ -8,6 +8,7 @@ import { WikiKeeper } from './wiki-keeper.mjs';
 import { WikiPicture, findWikiPictureRow, markWikiPictureDestination } from './wiki-picture.mjs';
 import { WikiCommentDeadline } from './wiki-comment-deadline.mjs';
 import { WikiPageFooter } from './wiki-page-footer.mjs';
+import { WikiPageAttachments } from './wiki-page-attachments.mjs';
 import { WikiPageDocuments } from './wiki-page-documents.mjs';
 import { photosSection, WikiPagePhotos } from './wiki-page-photos.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
@@ -608,6 +609,7 @@ export class WikiPageFrame {
     this.pagePicture = null;
     this.pagePhotos?.dispose();
     this.pagePhotos = null;
+    this.attachments = null;
     this.offerHost = null;
     this.offerDismissed = false;
     this.offerOpening = null;
@@ -981,6 +983,7 @@ export class WikiPageFrame {
         current, fallback: () => this.pageBody.querySelector('h2'),
         refresh: () => this.refresh(), visit: target => this.visitPicture(target),
       });
+      if (this.writing) this.attachments = new WikiPageAttachments(this, current, controller.signal);
       this.pagePhotos = new WikiPagePhotos(this, current, controller.signal);
       this.paintPage();
       this.pageOpening = null;
@@ -1323,6 +1326,9 @@ export class WikiPageFrame {
     if (changed && this.discussions?.canLeave() === false) return;
     const showedAbout = this.showsLineOnlyAbout();
     this.fieldMode = fields;
+    this.attachments?.sync();
+    this.documents.sync();
+    if (changed && this.page.can_attach) void this.pagePhotos.read();
     this.readMode.setAttribute('aria-pressed', String(!fields));
     this.fieldsMode.setAttribute('aria-pressed', String(fields));
     this.sectionList.toggleAttribute('data-fields', fields);

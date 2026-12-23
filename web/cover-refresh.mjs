@@ -151,11 +151,20 @@ const requestLineClass = 'refresh-request-line';
 export function refreshLine(doc, target, context) {
   const request = refreshRequest(doc, target);
   if (!request) return null;
-  if (!request.state().refresh?.request_id) return null;
+  // A pinned cover's menu is outside Deep dive. Its feedback must stay
+  // visible even before the first request has a receipt or if it fails.
+  const pinned = target.type === 'cover' && context.pinnedCover;
+  if (!pinned && !request.state().refresh?.request_id) return null;
   let drawn = null;
   const line = doc.createElement('span'); line.className = requestLineClass; line.dataset.coverRefresh = request.key;
+  if (pinned) line.setAttribute('role', 'status');
   const draw = () => {
-    const { refresh } = request.state(), completed = refresh?.state === 'completed';
+    const { refresh, busy, error } = request.state(), completed = refresh?.state === 'completed';
+    if (pinned && (busy || error)) {
+      line.hidden = false;
+      line.textContent = error || 'Requesting an update…';
+      return;
+    }
     if (target.type === 'message') {
       const state = JSON.stringify([refresh, context.nameOf(refresh?.by), context.nameOf(refresh?.recipient), context.nameOf(refresh?.completed_by)]);
       if (state === drawn) return;
@@ -181,6 +190,19 @@ export const coverRequestLine = (doc, cover, context) => refreshLine(doc, coverT
 export function coverUpdateMenuItem(doc, cover) {
   const request = refreshRequest(doc, coverTarget(cover));
   return request && { label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state };
+}
+
+// A pin retains its own wording. Both dossier menus use the same request as the cover corner.
+export function dossierCoverUpdateMenuItem(doc, stack, nameOf) {
+  const cover = stackCover(stack, { alone: true, provenance: true });
+  if (!writtenCover(cover)) return null;
+  const update = coverUpdateMenuItem(doc, cover);
+  if (!update) return null;
+  const { pending, busy, refresh } = update.state();
+  const recipient = pending && nameOf(refresh.recipient);
+  const label = pending ? `Awaiting ${recipient}’s new cover` :
+    busy ? 'Requesting an update' : 'Update cover';
+  return { ...update, label, awaiting: pending || busy };
 }
 
 function windowUpdateState({ refresh, pending, busy }, nameOf, writer, field = 'message') {

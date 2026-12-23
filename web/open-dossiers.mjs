@@ -1145,6 +1145,7 @@ export class OpenDossiers {
         page.cursor = cursor;
         page.moving = cursor ? moving : null;
         page.listCount = count;
+        if (page.tag) page.counts = answer.counts;
         if (page.moreRequest === request || cursor === null) page.moreRequest = null;
         // A refill can reopen the scroll range the fold temporarily clamped.
         // Keep the pre-fold anchor unless the reader scrolled or asked for More.
@@ -1827,7 +1828,7 @@ export class OpenDossiers {
     // the list's frame separately from the rows in the inner scrollport.
     const railTop = rail?.scrollTop ?? 0;
     const right = railTop ? holdScroll(rail, `.things-head, .things-sec > summary, .open-dossiers-list, .things-list > li,
-      .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-shelf details > summary`, null, guardScroll) : null;
+      .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-trash-action`, null, guardScroll) : null;
     let ports = [popup, rows, right].filter(Boolean);
     return {
       discardMovedPorts: () => { ports = ports.filter(port => port.stillAtMeasuredTop()); },
@@ -1864,10 +1865,12 @@ export class OpenDossiers {
     const shown = this.projectWait?.(row) ?? row;
     paintDossierListRow(controls, shown, this.current === row.root_id,
       { starInTitle: true, inWindow: this.inWindow?.(row.root_id), singleDossier: this.singleDossier });
-    if (this.singleDossier) {
+    // Paint the action from the same projected row as the badge, including on answer feedback.
+    if (controls.unread.classList.contains('unread-count')) {
       const showBadge = Boolean(shown.unread || shown.waits);
-      if (showBadge) controls.unread.dataset.lands = 'unread';
-      else delete controls.unread.dataset.lands;
+      if (showBadge) {
+        if (controls.unread.dataset.lands !== 'unread') controls.unread.dataset.lands = 'unread';
+      } else delete controls.unread.dataset.lands;
       if (controls.unreadAction) {
         if (controls.unreadAction.hidden !== !showBadge) controls.unreadAction.hidden = !showBadge;
         const name = shown.unread ? `Go to first unread in ${row.title}` : `Open ${row.title} with a wait`;
@@ -1981,21 +1984,7 @@ export class OpenDossiers {
       const paint = () => this.paintRow(controls, row);
       if (this.projectWait) watchAnswerFeedback(controls.mark, paint);
       else paint();
-      if (!this.singleDossier && (view === this.rail?.list || this.hideDossiers)) {
-        if (row.unread) {
-          if (controls.unread.dataset.lands !== 'unread') controls.unread.dataset.lands = 'unread';
-        } else delete controls.unread.dataset.lands;
-      }
-      if (controls.unreadAction && this.singleDossier && controls.unreadAction.hidden && controls.unreadAction === focused)
-        restoreFocus = controls.button;
-      if (controls.unreadAction && !this.singleDossier) {
-        if (controls.unreadAction === focused && !row.unread) restoreFocus = controls.button;
-        const hidden = !row.unread;
-        if (controls.unreadAction.hidden !== hidden) controls.unreadAction.hidden = hidden;
-        const name = `Go to first unread in ${row.title}`;
-        if (controls.unreadAction.getAttribute('aria-label') !== name)
-          controls.unreadAction.setAttribute('aria-label', name);
-      }
+      if (controls.unreadAction?.hidden && controls.unreadAction === focused) restoreFocus = controls.button;
       if (controls.item !== next) list.insertBefore(controls.item, next);
       next = controls.item.nextElementSibling;
     }

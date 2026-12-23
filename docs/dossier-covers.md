@@ -196,11 +196,24 @@ Status-only dossier lists skip this history lookup.
 
 The Web cover shows the kind and stage above the first sentence of Where it
 stands. That sentence takes up to two lines. If the first paragraph has no
-sentence punctuation, it supplies the lead. The current step in How appears
-on one line beside **NOW**. Without a current step, the line is absent.
+sentence punctuation, it supplies the lead. When Where it stands is blank,
+the open dossier and the collapsed Reader line prefer a written Settled
+summary, then the header title (a typed or minted name, else the opening
+line). If How comes first and there is no title or summary, they show
+**Untitled dossier**. This fallback is plain text and cannot be quoted as
+a cover status. The current step in How appears on one line beside **NOW**.
+Without a current step, the line is absent.
 Day covers keep their live release charts in view.
 
-The reader's open questions follow, oldest first. Each shows the author and
+The reader's open questions follow, oldest first. On an Ask addressed to you,
+**Snooze** follows the reply or answer controls. The question's **⋯** menu offers
+**Snooze…** before Pin or Unpin, or **Wake now** while snoozed. The question
+stays in place with a muted timestamp and leaves the waiting count until it
+wakes. In Deep dive, other readers see **Snoozed by** and the recipient’s
+name beside a clock. The question dims until it wakes. The copied cover uses
+the same status. Collapsed pills stay compact.
+
+Each question shows the author and
 time, the question, and its answers. **Reply…** opens the same composer as
 **Other…** on the original Ask. A preview awaiting your acceptance appears
 with your questions. A dot after the closed switch indicates changes to the
@@ -213,13 +226,22 @@ on hover or keyboard focus even when the details are closed. Touch keeps
 **Deep dive** starts closed. Opening it reveals the keeper and next checkpoint,
 the full Where it stands, Done when, every written section in order, and the
 remaining cover material including any payload, hero and footer. Settled
-follows Where and precedes Log. Section headings have no individual switches,
-counts or timestamps. The device remembers the switch per reader and dossier.
-It leaves earlier section preferences untouched. Enter and Space operate the
-switch. Moving the dossier to another topic preserves the choice. When a
-question calls for answers in a table, **Choose in What ›** opens Deep dive,
-remembers that choice, and focuses the first answer. A direct jump to a
-preview awaiting acceptance lands above Ask without changing Deep dive.
+follows Where and precedes Log. The device remembers the Deep dive switch
+per reader and dossier, even when the dossier moves to another topic.
+
+Inside Deep dive, each heading opens or closes its own section. A heading in
+Where it stands starts open unless the writer ends it with `{folded}`.
+Help, linked items, Decided and Settled start closed. Other named sections
+start closed unless they contain a strip, timeline, status table or bar
+chart. A closed section shows its last authored time when known. Decided
+shows the number of answers, the latest choice and its time.
+
+A section with rows to choose starts open for the reader answering the Ask.
+The heading shows how many rows need a choice. The device remembers each
+section choice per reader, topic and dossier, including earlier saved choices.
+Press Enter or Space on a heading to toggle it. **Choose in What ›** reveals
+the first answer and focuses it for this visit. Jumps to answers and previews
+leave saved choices unchanged.
 
 The plain CLI shows the first nonempty line of each section. Use
 `aim-next --json cover ROOT` to read the full Markdown. Short previews outside
@@ -355,7 +377,47 @@ The optional `actions` array replaces all definitions in the same cover
 act. Omitting it keeps the entire list. Core alone records `open` and
 `runs`. Supplying either field, even as `null` or `[]`, refuses the whole
 write. An ID keeps its state across edits and reordering. Removing an ID
-drops its state from the current cover. Reusing it later starts fresh.
+drops its run state from the current cover. Schedules are separate and
+are checked against the current action ID when due.
+
+### Scheduling a cover action
+
+`action.schedule` targets the dossier root (`message_id`) and requires
+`expected.cover_revision`. Send `{action_id, schedule}`. Only a person who
+can write in that topic can set a schedule. Theseus cannot publish an
+automatic run in a private exchange. Send `schedule: null` to remove a
+schedule. The receipt returns the root, action ID, unchanged cover
+revision and schedule. Retry with the same operation ID.
+
+For example, to run on workdays at 7 AM, send these arguments.
+
+```json
+{"action_id":"update","schedule":{"kind":"weekdays","time":"07:00","aim":"starts","tz":"America/Los_Angeles"}}
+```
+
+- Use an IANA `tz` and quarter-hour `time` in HH:MM. `morning` and
+  `nightly` run daily. `weekdays` uses Monday through Friday. `weekly`
+  and `custom` take a nonempty `days` array from 1 (Monday) to 7 (Sunday).
+  `aim` defaults to `starts`. For `ready`, Core uses the Wiki lead time,
+  one hour without samples or the longest of the last three durations
+  plus 15 minutes, capped at 12 hours.
+- `every_hours` takes an interval of 1–24 hours in `every_hours` and
+  keeps the original slot alignment. `once` takes a future `once_at`
+  in Unix milliseconds and clears after its slot. `after_activity`
+  takes `min_gap_hours`. A bounded poll looks for new public messages in
+  this dossier, excluding the action owner and generated Run notices.
+- Set `paused` to pause or resume, or set `skip_next_ms` to the displayed
+  next run time. Send just the changed options to keep the existing plan.
+  New schedules default to `tell_when_done: true` and `confirm_first: false`.
+  A risky action requires `confirm_first` or returns `SCHEDULE_REFUSED_RISKY`.
+  A due slot requiring confirmation cannot start automatically. Until
+  confirmation Asks are available it records a `not confirmed` skip.
+
+The schedule belongs to the person who set it. Editing the cover with
+the same action ID keeps it. A missing ID drops its schedule at due time.
+The cover read includes the action's schedule with `set_by`, `next_ms`,
+`next_label`, and, where applicable, `slot_ms` and `ready_by_ms`. A paused
+or activity-triggered schedule has no definite displayed next time.
 
 ### Running a cover action
 
@@ -372,7 +434,9 @@ owner agent as a Tell, even when the owner runs it. The normal whisper
 boundary still applies. An outside agent cannot record results, so Core
 refuses to dispatch to one. The reply and cover revision commit together.
 A Run notice leaves questions open and cannot be edited, removed or sent
-an update request. Core sets `open` to `{run_message_id, by, at_ms}`.
+an update request. Core records `run_message_id`, `by`, `at_ms` and `credit` on `open`. A manual
+start carries `{by}`, a scheduled one carries `"scheduled"`, and a confirmed
+start carries `{confirmed_by}`.
 Different actions can run concurrently. A second press on the same action
 at the current cover revision gets `ACTION_RUNNING` until 3,600,000 ms
 have elapsed. At one hour, **No result yet** means a new press can replace
@@ -385,8 +449,11 @@ Only the current action owner can record a result. The named message must
 be that agent's direct reply to that run, visible to the dossier's readers.
 See [handling a cover Run](agent-guide.md#handling-a-cover-run) for the
 reply and result commands.
-Core appends `{run_message_id, reply_message_id, reply_source, outcome, at_ms}`
-to `runs` in completion order and keeps the latest ten. The `reply_source`
+Core appends `{run_message_id, reply_message_id, reply_source, outcome,
+at_ms, started_ms, credit}` to the stored completions. Legacy records may
+lack start time and credit. The cover read merges completions with
+`skipped` entries (with `reason`) and `no_result` timeouts and returns the
+latest ten in `runs`, newest first. Only completed runs have a reply. The `reply_source`
 link (`{"kind": "message", "id": reply_message_id}`) projects the current
 summary and details without copying editable words onto the cover.
 A result clears only its own `open`. Core also remembers up to ten
@@ -466,6 +533,10 @@ cover reader the ordered definitions with the current `open` (default
 is told Done, not the `done_by` the writer named. Only the dossier's first
 message carries a cover in its acts.
 
+A visible `waiting` entry linked to a snoozed Ask includes
+`snoozed: [{actor_id, until_ms}]` for that recipient. This read uses the same
+active timer as the original Ask. Hidden links and expired timers omit it.
+
 The cover also rides with the dossier's place, as its name does: every
 message's `stack_position` (on `topic_messages` and the `stack_positions` view)
 carries the dossier's `cover` and `cover_revision`, read from the first
@@ -532,8 +603,17 @@ spacing and rounded corners stay the same. The tab stands above the folder even
 when its head's message is closed.
 
 A closed dossier with a cover and its first message shows that cover above
-**Record** (item 429). Record starts folded. Opening it shows the first
-message and loaded replies in order, with a time, author and hue dot, and
+**Record** (item 429). Record starts folded. Under the cover, unread replies
+and Asks still waiting on this reader appear whole, oldest first. A question
+already shown on the cover stays there with a single set of controls. The
+Record line follows the cards and previews the newest entry still hidden.
+If the topic counts name unanswered Asks for this reader missing from
+both the cover and the loaded page, **N more
+waiting ›** sits above that line. It loads those messages by ID, opens the
+dossier and focuses the first one that still needs an answer. The history
+cursor stays in place. When all entries are visible, the Record label alone
+still opens the history. Opening Record
+shows the first message and loaded replies in order, with a time, author and hue dot, and
 first words on each folded row. A press opens a row in place for this visit.
 An open row stays whole when a reply arrives below it. An on-screen reply
 stays whole and in place when the first cover arrives. It also stays whole
@@ -900,8 +980,8 @@ name opens their card in expanded and folded message or cover windows. In a
 delegated message the writer's pill opens the writer's card. The card scrolls
 vertically and wraps long links in questions. A still press elsewhere on the
 header folds or unfolds the window and clears an older selection. A drag
-keeps its selection or moves the window. Folding moves Ask for update into
-⋯. A cover with only standing
+keeps its selection or moves the window. When folded, the cover window offers **Update cover** in
+the ⋯ menu. A cover with only standing
 words has a separate window header so its sentence can still be selected
 and quoted. Its feed card opens with ⧉.
 

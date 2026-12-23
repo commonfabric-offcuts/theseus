@@ -11,8 +11,8 @@ function fold(read, readCounts) {
   doc.body = doc.createElement('body');
   const calls = [], trash = new ArchiveTrash({ doc, read: cursor => { calls.push(cursor); return read(cursor); },
     readCounts, afterRead: async () => {} });
-  doc.body.append(trash.root);
-  const toggle = open => { trash.root.open = open; return trash.root.ontoggle(); };
+  doc.body.append(trash.summary, trash.root);
+  const toggle = open => { if (open === trash.root.hidden) return trash.summary.onclick(); };
   return { trash, doc, calls, toggle, titles: () => trash.list.children.map(row => row.querySelector('.archive-trash-title').textContent) };
 }
 
@@ -80,14 +80,14 @@ test('79 clearing a folded or unavailable panel fences earlier pages', async () 
   reads[1](page([entry('denied')]));
   await second;
   assert.deepEqual(f.titles(), []);
-  assert.equal(f.trash.root.open, false);
-  f.trash.show(true);
-  const third = f.toggle(true);
+  assert.equal(f.trash.root.hidden, true);
+  const third = f.trash.show(true);
+  assert.equal(f.trash.root.hidden, false, 'returning to the panel restores the open fold');
   reads[2](page());
   await third;
   assert.deepEqual(f.calls, [null, null, null]);
   assert.equal(f.trash.notice.textContent, 'Trash is empty.');
-  assert.equal(f.trash.count.textContent, '0');
+  assert.equal(f.trash.count.textContent, '');
 });
 
 test('79 terminal removal cannot return in a late page and denial clears prior rows', async () => {
@@ -112,13 +112,13 @@ test('closing an exhausted empty Trash fold remembers only a current emptiness p
   await f.toggle(true);
   f.trash.invalidate();
   f.toggle(false);
-  assert.equal(f.trash.confirmedEmpty, false);
+  assert.equal(f.trash.count.textContent, '');
   await f.toggle(true);
-  assert.equal(f.trash.confirmedEmpty, false, 'the open fold still shows its empty state');
+  assert.equal(f.trash.notice.textContent, 'Trash is empty.');
   f.toggle(false);
-  assert.equal(f.trash.confirmedEmpty, true);
+  assert.equal(f.trash.count.textContent, '');
   f.trash.invalidate();
-  assert.equal(f.trash.confirmedEmpty, false);
+  assert.equal(f.trash.count.textContent, '');
 });
 
 test('79 retraction keeps its row and act label on the open and reloaded fold', async () => {

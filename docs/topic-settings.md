@@ -226,12 +226,19 @@ Topic managers can set the shared schedule
 on an open topic with `topic.pulse_cadence`, target `{topic_id}`, arguments
 `{cadence}` and `expected.cadence_revision` from the card. The command returns
 `{topic_id, cadence, revision, changed}`. The schedule has its own revision,
-starting at zero. Choosing the same setting leaves its revision alone.
+starting at zero. The first explicit topic choice sets revision one even
+when it matches the default. Repeating that choice leaves its revision alone.
 
-- **By hand** (`hand`, the default) leaves updates to **Update now**.
+Topics, including Conversation, default to **After activity**. A topic
+holding a pipeline piece or release defaults to **By hand**. Existing
+summaries without an explicit schedule follow these defaults. Changing the
+default leaves quiet topics asleep until someone posts.
+
+- **By hand** (`hand`) leaves updates to **Update now**.
 - **After activity** (`after_activity`) requests an update on new public
   writing, at least an hour after the last changed summary. Further messages
-  share that deadline. An idle topic waits for new writing.
+  share that deadline. An idle topic or one without an available writer
+  waits for new public writing before checking again.
 - **Every morning** (`morning`) checks at 7 AM Pacific local time, including
   across daylight saving changes. A late check covers missed mornings once.
 
@@ -299,6 +306,20 @@ readers see the current schedule as text. Read-only topics omit both the
 schedule and refresh controls. Questions and Moving are available even
 before the first write.
 
+In Feed and on the One-Dossier caught-up page, **Dive deeper ›** opens
+the full Wheelhouse in place. **Lighter ‹** returns to the summary. A topic
+starts light and shares its saved choice across both views. Its full view
+shows the open dossier count, activity, Course, Log and active workers.
+Both depths keep questions and their answer buttons in the card, even
+before the first summary. The question count on the caught-up page opens
+the dossier. If switching fails, the current card and saved choice stay
+in place and the same button offers **Retry**.
+
+The outcome’s Conversation starts with the full outcome Wheelhouse, including
+its topic grid. Folding it keeps the outcome summary and questions. Both
+depths use the same scope for updates, schedules and answers. This browser
+remembers the choice separately for each reader and topic or outcome.
+
 The status line shows how many questions need the reader’s answer, or
 **All clear**. In both topic layouts, a question card shows the writer,
 time, question and available answers. **Reply…** opens a written reply to
@@ -306,9 +327,10 @@ that question. **More** reads the individual message to show the explanation,
 links, attachments and a link to its dossier. **Less** closes the details.
 A summary refresh uses the viewer’s named waiting messages and keeps open
 details for unchanged questions without reading their full text again.
-Moving lists dossiers with unread news first, each with a dot, then other
-Working dossiers. Each group keeps Dossiers order. Show all reveals any
-titles beyond the first six. In Feed, a live refresh of an expanded list
+Moving lists unread dossiers first. A gold folder and bold title mark each
+unread dossier. Other Working dossiers follow with muted folders. Each
+group keeps Dossiers order. Show all reveals titles beyond the first six.
+In Feed, a live refresh of an expanded list
 keeps up to 40 current titles open. If more remain, **+ N more** opens
 the complete list again. Only an explicit expansion loads continuation
 pages for Moving. The footer opens Dossiers and counts
@@ -349,4 +371,6 @@ itself and supplies public dossier openings from this outcome. Only the
 owner or a coordinator with read access can change the schedule. Update now
 and the heartbeat share one private notice per outcome revision, delivered
 in Conversation to a writer or coordinator who can still read the outcome.
-Conversation's own Wheelhouse has a separate revision, schedule and request.
+The outcome schedule still defaults to **By hand**. Choosing its current
+setting leaves the revision alone. Conversation's own Wheelhouse has a
+separate revision, schedule and request.

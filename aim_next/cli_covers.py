@@ -165,7 +165,11 @@ def cover_lines(root, revision, cover, owner, *, nature=None):
         if active := action.get("open"):
             status = "Running" if int(time.time() * 1000) - active["at_ms"] < RETRY_MS else "No result yet, can retry"
             lines.append("    %s · %s at %s · %s" % (status, active["by"], _at(active["at_ms"]), active["run_message_id"]))
-        for result in reversed(action.get("runs", ())):
+        for result in action.get("runs", ()):
+            if result["outcome"] in ("skipped", "no_result"):
+                reason = result.get("reason", "no reply within an hour")
+                lines.append("    %s at %s · %s" % (result["outcome"], _at(result["at_ms"]), reason))
+                continue
             lines.append("    %s at %s · run %s · reply %s" %
                          (result["outcome"], _at(result["at_ms"]), result["run_message_id"], result["reply_message_id"]))
     if hero := cover.get("hero"):
@@ -234,9 +238,14 @@ class CoverVerbs:
         status = any(line.lstrip().lower().startswith(("status:", "progress:", "progress update"))
                      or ("|" in line and "where it stands" in line.lower()) for line in body.splitlines())
         if status or next_words is None or (written and written < sending_at):
-            command = shlex.join(("aim-next", "cover", found["root_id"], "--expected",
-                                  str(found["cover_revision"]), "--now", "Current step", "--next", "Next step"))
-            self.out.plain("If these words change what is next, update the cover with " + command)
+            command = ["aim-next", "cover", found["root_id"], "--expected", str(found["cover_revision"]),
+                       "--now", "Current step", "--next", "Next step"]
+            if found["cover_revision"] == 0 or not (cover.get("stands") or "").strip():
+                command.extend(["--stands", "One plain-English sentence on where this stands"])
+            if found["cover_revision"] == 0 and not found.get("nature"):
+                self.out.plain("Choose the card kind for the first write. Tracking is an example.")
+                command.extend(["--nature", "Tracking"])
+            self.out.plain("If these words change what is next, update the cover with " + shlex.join(command))
 
     def birth_hint(self, found):
         hint = found.get("birth_it")
@@ -431,6 +440,9 @@ class CoverVerbs:
         if not self.out.as_json:
             for line in cover_echo(cover, self.actor):
                 self.out.plain(line)
+            if result["changed"] and cover and not (cover.get("stands") or "").strip():
+                self.out.plain("  Tip · Add --stands 'One plain-English sentence for people' "
+                               "to give readers a clear cover headline.")
             supplied = set(args.get("sections", {}))
             if "steps" in args:
                 supplied.add("how")

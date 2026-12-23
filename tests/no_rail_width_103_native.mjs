@@ -90,8 +90,9 @@ try {
         assert.equal(topic.columns.length, 3);
         near(topic.rail.width, railWidth, 'topic rail');
         near(topic.main.x, topic.layout.x + railWidth, 'topic main starts after rail');
-        near(topic.things.width, 288, 'topic right rail');
-        near(topic.main.width, topic.layout.width - railWidth - topic.things.width, 'topic main width');
+        near(topic.columns[2], 20.2 * 16, 'topic right rail track');
+        near(topic.things.x, topic.main.x + topic.main.width, 'topic rail meets the Feed');
+        near(topic.main.width, topic.layout.width - railWidth - topic.columns[2], 'topic main width');
         near(topic.scrollWidth, topic.viewport, 'topic has no horizontal overflow');
         observations.push({ surface: 'topic', mode, colorScheme, ...topic });
         await page.screenshot({ path: join(evidence, colorScheme + '-' + mode + '-topic.png'), animations: 'disabled' });

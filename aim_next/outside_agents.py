@@ -336,7 +336,7 @@ OUTSIDE_VIEWS = TOPIC_VIEWS | {"source", "media", "reactions", "dossier_cover", 
 OUTSIDE_COMMANDS = frozenset(("message.post", "message.thumb", "delivery.ack", "media.begin", "media.publish"))
 OUTSIDE_POST_FIELDS = frozenset(("body", "attachments", "addressees", "reply_to", "reply_passage",
                                  "reply_without_quote", "quotes", "intent", "ask_wait", "divergence_reason",
-                                 "no_decision", "no_tldr", "go_ahead"))
+                                 "no_decision", "no_tldr", "long_reason", "go_ahead"))
 
 
 def _outside_forbidden():

@@ -98,7 +98,7 @@ export class OutcomeTopicCards {
         toggle.setAttribute('aria-expanded', String(list.opened));
         toggle.onclick = list.toggle;
       }
-      const rows = list.rows.map(({ href, activate, compose, item }) => {
+      const rows = list.rows.map(({ href, activate, compose, canCompose, item }) => {
         ids.add(item.id);
         this.items.set(item.id, item);
         let card = this.cards.get(item.id);
@@ -110,7 +110,7 @@ export class OutcomeTopicCards {
         }
         card.toggleAttribute('data-folder-selectable', Boolean(this.selectTopic) && hasPlacement(item));
         card.href = href;
-        bindPencilLink(card, compose);
+        bindPencilLink(card, compose, canCompose);
         card.onclick = event => {
           const touch = event?.detail > 0 && this.touchCard === card;
           this.touchCard = null;

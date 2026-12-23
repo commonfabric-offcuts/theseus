@@ -2,11 +2,13 @@ import { attemptOf, notTaken, NOT_TAKEN, unconfirmed } from './api.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { clock, spokenNode, timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
+import { canSnooze, snoozeChip, snoozeTime } from './ask-snooze.mjs';
 import { glyph } from './glyphs.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit, watchAskReviewAge } from './ask-check-age.mjs';
 import { prepareDetachedDone } from './mark-done.mjs';
-import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback,
+import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { ANSWER_UNCONFIRMED, answerWriting, answerFeedback, startAnswerFeedback, finishAnswerFeedback, clearAnswerFeedbackReply,
   answerRefusal, paintAnswerMark, paintAnswerStatus, recordAnswerForWaitCount, watchAnswerFeedback } from './answer-feedback.mjs';
 
 const keyOf = row => JSON.stringify([row.ask_id, row.actor_id]);
@@ -20,27 +22,30 @@ function savedChoice(receipt, request, row) {
       choice?.ordinal === ordinal && choice.option === row.options[ordinal] && choice.reply_id) return choice.reply_id;
 }
 let runtime = null;
+export function snoozeOwner(owner = runtime?.()) {
+  return owner?.human === false ? null : owner;
+}
 export const configureAskChoices = provide => { runtime = provide; };
 export const removeChoiceReply = id => runtime?.()?.removeReply(id);
 export const hasChoiceOptions = row => Boolean(row?.ask_id && Array.isArray(row.options) &&
   (row.can_close_stale || row.answer?.kind === 'stale' || row.options.length &&
     (typeof row.can_choose === 'boolean' || row.answer?.kind === 'choice')));
 
-const choiceSurfaces = ['.dossier-cover', '.cover-pills', '.message-card', '.sheet-dossier-ask', '.agent-card-waits',
+const choiceSurfaces = ['.dossier-cover', '.cover-pills', '.message-card', '.agent-card-waits',
   '.for-you-window', '#reader'];
 const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 
 // One press and one saved operation belong to the Ask and addressed person,
 // whether they press in a cover or in the Reader.
 export class AskChoices {
-  constructor({ api, instanceId, authority, current = () => true, removed = () => false, refresh = () => {},
+  constructor({ api, instanceId, authority, human = true, current = () => true, removed = () => false, refresh = () => {},
     other = () => {}, prepareArchive = () => null, doneFiling, choiceFollowUp }) {
-    Object.assign(this, { api, instanceId, authority, current, removed, refresh, other, prepareArchive, doneFiling, choiceFollowUp });
+    Object.assign(this, { api, instanceId, authority, human, current, removed, refresh, other, prepareArchive, doneFiling, choiceFollowUp });
     this.states = new Map();
     this.staleStates = new Map();
     this.reviewActs = new Map();
   }
-  async review(key, kind, target, args, expected) {
+  async review(key, kind, target, args, expected, confirms) {
     if (!this.current()) return false;
     let act = this.reviewActs.get(key);
     if (act?.busy) return false;
@@ -54,9 +59,15 @@ export class AskChoices {
     act.busy = true;
     try {
       const receipt = await this.api.command(act.request);
-      if (!exactOperation(receipt, act.request)) throw Error('Could not confirm the update. Try again.');
+      if (!exactOperation(receipt, act.request) || (receipt.status === 'committed' && confirms && !confirms(receipt))) {
+        throw Error('Could not confirm the update. Try again.');
+      }
       if (receipt.recorded || receipt.status === 'committed') this.reviewActs.delete(key);
-      if (receipt.status !== 'committed') throw Error(receipt.error?.message ?? 'Could not update the Ask.');
+      if (receipt.status !== 'committed') {
+        const error = Error(receipt.error?.message ?? 'Could not update the Ask.');
+        error.recorded = receipt.recorded === true;
+        throw error;
+      }
       await this.refresh();
       return true;
     } finally {
@@ -117,7 +128,35 @@ export class AskChoices {
       return null;
     }
   }
-  async choose(row, ordinal, changed, group, answered, committed) {
+  recordedFact(doc, receipt, request, current) {
+    const batch = receipt.result.wiki_record;
+    if (!doc || !batch?.wiki_id || batch.facts?.length !== 1) return;
+    const command = { v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(),
+      kind: 'knowledge.record_undo', target: { wiki_id: batch.wiki_id, operation_id: request.operation_id },
+      args: {}, expected: { authority: request.expected.authority } };
+    const undo = async () => {
+      if (!current()) return;
+      let saved;
+      try { saved = await this.api.command(command); }
+      catch (error) { saved = attemptOf(error)?.details; }
+      if (!current()) return;
+      if (!exactOperation(saved, command) || saved.kind !== command.kind || !saved.recorded) {
+        showDossierUndo(doc, 'Undo was not confirmed.', undo, undefined, 'Retry Undo', { tone: 'trouble' });
+      } else if (saved.status !== 'committed') {
+        showDossierUndo(doc, saved.error?.message || 'Could not undo recording.', null, undefined, undefined, { tone: 'trouble' });
+      } else {
+        this.removeReply(receipt.result.choice.reply_id);
+        clearAnswerFeedbackReply(doc, receipt.result.choice.reply_id);
+        this.refresh(request.target.message_id);
+        showDossierUndo(doc, 'Undone · back in Proposed', null, undefined, undefined, { tone: 'done' });
+      }
+    };
+    const destination = [batch.wiki_name, batch.page_name].filter(Boolean).join(' › ');
+    showDossierUndo(doc, 'Recorded in ' + destination, undo, undefined, 'Undo', {
+      onNotice: notice => notice.classList.add('wiki-record-notice'),
+    });
+  }
+  async choose(row, ordinal, changed, group, answered, committed, writing) {
     const key = keyOf(row), previous = this.state(row), doc = group?.ownerDocument;
     const shared = answerFeedback(doc, row.ask_id, row.actor_id, row.revision);
     if (shared?.phase === 'sending' || shared?.phase === 'saved') return;
@@ -145,13 +184,16 @@ export class AskChoices {
         request.expected.message_revision !== row.revision)) return;
     const retry = previous?.retry;
     if (!request && retry?.args.ordinal === ordinal && retry.expected.message_revision === row.revision &&
-        samePin(retry.expected.authority, this.authority())) request = retry;
+        samePin(retry.expected.authority, this.authority()) &&
+        !writing && !answerWriting.has(retry)) request = retry;
     if (!request) {
       const { authority_id, authority_epoch } = this.authority();
       request = { v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(), kind: 'message.choose',
         target: { message_id: row.ask_id }, expected: { message_revision: row.revision, authority: { authority_id, authority_epoch } },
-        args: { ordinal } };
+        args: { ordinal, ...writing?.args } };
+      if (writing) answerWriting.set(request, writing);
     }
+    const note = answerWriting.get(request);
     const anchor = group ? new WeakRef(group) : previous?.anchor;
     const focus = doc?.activeElement;
     const pressed = group?.contains?.(focus) ? focus : null;
@@ -174,7 +216,8 @@ export class AskChoices {
       catch (error) { failure = error; receipt = attemptOf(error)?.details; }
     }
     // A refused retry can leave the result of the earlier attempt unknown.
-    const recoverable = (pending.archive || followUp) && (!receipt?.operation_id || failure && unconfirmed(failure) ||
+    const recordOption = /^record(?:ed)?(?: in .+)?$/iu.test(row.options[ordinal].trim());
+    const recoverable = (note || pending.archive || followUp || recordOption) && (!receipt?.operation_id || failure && unconfirmed(failure) ||
       uncertain && !receipt.recorded);
     if (recoverable && current()) {
       const saved = await this.readChoiceReceipt(request);
@@ -189,6 +232,7 @@ export class AskChoices {
     const accepted = reply && !this.removed(reply) && (!pending.confirmedReply || pending.confirmedReply === reply);
     if (accepted) recordAnswerForWaitCount(pending.feedback, reply, receipt.result.reply_commit_seq);
     const confirmChoice = (saved = receipt) => {
+      if (saved.result.wiki_record) this.recordedFact(doc, saved, request, current);
       committed?.(saved);
       if (saved.result.archived) pending.archive?.(saved.result);
     };
@@ -203,6 +247,8 @@ export class AskChoices {
         recordAnswerForWaitCount(pending.feedback, seen, saved.result.reply_commit_seq);
         this.states.delete(key);
         finishAnswerFeedback(pending.feedback, 'clear');
+        if (note) await note.committed();
+        if (!current()) return;
         confirmChoice(saved);
         changed();
         this.refresh(row.ask_id);
@@ -210,11 +256,19 @@ export class AskChoices {
       };
       this.states.set(key, state);
     };
+    if (accepted && note) await note.committed();
     const afterPaint = accepted && complete ? () => {
       if (this.current() && !this.removed(reply)) return complete(receipt);
     } : null;
     const exact = exactOperation(receipt, request) && receipt.kind === request.kind;
+    const recorded = exact && receipt.recorded === true;
+    const refused = exact && ['rejected', 'retryable'].includes(receipt.status);
+    const missed = refused ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
     if (this.state(row) !== pending) {
+      // An edit can replace the row before the command returns. The original
+      // writing still owns its refusal, guarded against newer drafts.
+      if (refused && note) note.refused(uncertain && !recorded ? ANSWER_UNCONFIRMED :
+        answerRefusal(receipt.error, missed?.kind, note).words);
       // A fresh read can paint this same answer before its command returns.
       if (pending.confirmedReply && pending.confirmedReply === reply) {
         finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
@@ -233,9 +287,6 @@ export class AskChoices {
       }
       return;
     }
-    const recorded = exact && receipt.recorded === true;
-    const refused = exact && ['rejected', 'retryable'].includes(receipt.status);
-    const missed = refused ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
     const confirmedReply = pending.confirmedReply;
     if (!reply && confirmedReply && !this.removed(confirmedReply)) {
       // A current read has already confirmed this choice. Its saved state
@@ -263,13 +314,15 @@ export class AskChoices {
       } else this.states.delete(key);
       finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
     } else if (refused && recorded || !uncertain && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
-      const { words: notice, canRetry } = answerRefusal(receipt?.error, missed?.kind);
+      const { words: notice, canRetry } = answerRefusal(receipt?.error, missed?.kind, note);
+      note?.refused(notice);
       this.states.set(key, { notice, canRetry, refused: ordinal, revision: row.revision, anchor, ...(missed.kind === 'busy' ? { retry: request } : {}) });
       finishAnswerFeedback(pending.feedback, 'clear');
     } else {
       // An unrecorded reply describes this attempt alone. An earlier attempt
       // may already have committed, so keep its exact command for the retry.
       keepUncertain();
+      note?.refused(ANSWER_UNCONFIRMED);
       finishAnswerFeedback(pending.feedback, 'uncertain');
     }
     if (accepted) {
@@ -392,6 +445,8 @@ export class AskChoices {
       recordAnswerForWaitCount(pending.feedback, reply, receipt.result.reply_commit_seq);
       this.states.set(key, { reply, ordinal: request.args.ordinal, changed, anchor, feedback: pending.feedback });
       finishAnswerFeedback(pending.feedback, 'saved', reply);
+      const note = answerWriting.get(request);
+      if (note) await note.committed();
     }
     else if (unknown || rejected || reply) {
       // Core has already fenced this choice revision with the newer Ask edit.
@@ -467,7 +522,7 @@ function showUpdate(doc, key) {
   });
   const copies = inView.length ? inView : shown;
   const focus = doc.activeElement;
-  const surface = focus?.closest('.message-card, .dossier-cover, .sheet-dossier-ask');
+  const surface = focus?.closest('.message-card, .dossier-cover');
   const preferred = copies.find(group => paintRow.get(group).anchor() === group);
   const active = preferred ?? copies.find(group => group.contains(focus)) ??
     copies.find(group => surface?.contains(group)) ?? copies[0];
@@ -574,7 +629,7 @@ export function askReview(doc, review, context) {
     }
   }
   const position = check.confirmed_ms != null ? 'before' : 'after';
-  if (!check.can_check || !owner) return { position, line: line.childNodes.length ? line : null };
+  if (!check.can_check || !owner || ask.question?.snoozed?.some(timer => timer.actor_id === check.reader_id)) return { position, line: line.childNodes.length ? line : null };
   const wait = { ...ask, ...check, ask_id: ask.id };
   const since = askSinceMs(wait);
   watchAskReviewAge(doc, since + checkFreshLimit, since + checkDayLimit);
@@ -593,19 +648,37 @@ export function askReview(doc, review, context) {
   return { button, position, line: line.childNodes.length ? line : null, status };
 }
 
+export function snoozeLines(doc, timers, context) {
+  return (timers ?? []).map(timer => {
+    const until = snoozeTime(timer.until_ms);
+    const name = context.nameOf?.(timer.actor_id) ?? timer.actor_id;
+    const words = timer.actor_id === context.viewer ? 'You snoozed this until ' + until
+      : name + ' snoozed this until ' + until + ' · not waiting on them until then';
+    const line = text(doc, words, 'ask-snooze-line');
+    line.prepend(glyph('clock', doc, 15));
+    return line;
+  });
+}
+
 export function paintChoiceRows(host, rows, context, { showQuestion = true, ask = null, checks = [] } = {}) {
   const now = clock.now();
   const times = checks.map(check => check.closed_ms == null
     ? askCheckTier({ wait: { ...ask, ...check, ask_id: ask.id } }, now) : now - check.closed_ms >= checkDayLimit);
-  const key = JSON.stringify([context.viewer, rows, showQuestion, context.readOnly, context.replyAfterEdit, checks, times]);
+  const key = JSON.stringify([context.viewer, rows, showQuestion, context.readOnly, context.replyAfterEdit, checks, times, ask?.id, ask?.question?.snoozed, canSnooze(ask?.question, context.viewer)]);
   if (host.dataset.key === key) return;
   host.dataset.key = key;
   const doc = host.ownerDocument;
   const panels = [];
+  const owner = !context.readOnly && snoozeOwner(context.choices);
+  const eligible = Boolean(owner && canSnooze(ask?.question, context.viewer));
+  panels.push(...snoozeLines(doc, ask?.question?.snoozed, context));
+  let offered = false;
   const reviews = new Map(checks.map(check => [check.reader_id, askReview(doc, { ask, check, now }, context)]));
   for (const row of rows) {
     const review = reviews.get(row.actor_id);
-    const group = choiceControls(doc, row, { ...context, review });
+    const group = choiceControls(doc, row, { ...context, review, snooze: eligible,
+      otherLabel: eligible ? 'Reply…' : context.otherLabel });
+    if (eligible && group?.querySelector('.ask-snooze')) offered = true;
     if (!group) continue;
     const panel = doc.createElement('div');
     panel.className = 'ask-choice-panel';
@@ -621,6 +694,19 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
     reviews.delete(row.actor_id);
     panels.push(panel);
   }
+  if (eligible && !offered) {
+    const actions = text(doc, '', 'ask-review-actions');
+    if (ask.question.can_answer_by_reply && context.reviewReply) {
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'ask-choice-chip ask-choice-other';
+      button.textContent = 'Reply…';
+      button.onclick = () => context.reviewReply(ask, button);
+      actions.append(button);
+    }
+    actions.append(snoozeChip(doc, ask.id, owner, context.current ?? (() => actions.isConnected)));
+    panels.push(actions);
+  }
   for (const review of reviews.values()) {
     if (review.line) panels.push(review.line);
     if (review.button) {
@@ -634,7 +720,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false, answering, committing, otherReply, review,
+  current = () => true, replyAfterEdit = false, answering, committing, otherReply, withCoverNote, withCoverReply, review, snooze = false,
   otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
@@ -652,7 +738,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   group.setAttribute('role', 'group'); group.setAttribute('aria-label', withoutInlineEmphasis(row.text));
   const key = keyOf(row), settled = owner?.learn(row);
   const controls = [];
-  let other, close, reopen;
+  let other, close, reopen, timer;
   const buttons = row.options.map((option, ordinal) => {
     const chip = doc.createElement(actionable ? 'button' : 'span');
     chip.className = 'ask-choice-chip';
@@ -682,7 +768,9 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       chip.onclick = event => {
         event.stopPropagation();
         if (!current()) return;
-        return owner.choose(row, ordinal, () => showUpdate(doc, key), group, answering?.(), committing?.());
+        const send = writing => current() &&
+          owner.choose(row, ordinal, () => showUpdate(doc, key), group, answering?.(), committing?.(), writing);
+        return withCoverNote ? withCoverNote(chip, send) : send();
       };
     } else chip.setAttribute('aria-disabled', 'true');
     lines.append(chip);
@@ -698,11 +786,16 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       const state = owner.state(row);
       if (edited && state?.request) return owner.checkEditedChoice(row, () => showUpdate(doc, key), group);
       if (!state?.request && !state?.reply && !owner.staleState(row)?.request) {
-        if (otherReply) otherReply(row, other);
-        else owner.other(row, other);
+        const reply = drafted => otherReply ? otherReply(row, other, drafted) : owner.other(row, other, drafted);
+        return withCoverReply ? withCoverReply(other, row, reply) : reply();
       }
     };
     controls.push(other); lines.append(other);
+    if (snooze) {
+      timer = snoozeChip(doc, row.ask_id, owner, current);
+      controls.push(timer);
+      lines.append(timer);
+    }
   }
   if (review?.button) {
     lines.append(review.button);
@@ -749,7 +842,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     else if (Number.isSafeInteger(answer.at_ms)) attribution.append(' · ', timeNode(answer.at_ms, doc));
     group.append(attribution);
   } else {
-    const detail = [edited ? 'Edited after asking. Reply in words.' : '',
+    const detail = [row.record_undone ? 'Undone · back in Proposed' : '',
+      edited ? 'Edited after asking. Reply in words.' : '',
       row.default == null ? 'No default promised' : showLiteralDefault && defaultOrdinal < 0 ? 'Default: ' + row.default : '',
       showReason && row.reason].filter(Boolean);
     if (detail.length) group.append(text(doc, detail.join(' · '), 'ask-choice-detail'));
@@ -806,6 +900,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
         if (chosen) other.dataset.result = 'other'; else delete other.dataset.result;
         other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : otherLabel;
         other.disabled = Boolean(stalePending || busy || saved || unresolved && !check);
+        if (timer) timer.disabled = Boolean(stalePending || busy || saved || unresolved);
       }
       retry.hidden = !active || !actionable || state?.revision !== row.revision || !state?.canRetry;
       if (close) close.disabled = Boolean(staleAct?.busy || staleAct?.done || busy || saved || unresolved);

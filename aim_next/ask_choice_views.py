@@ -56,6 +56,8 @@ def _row(question, answer, actions):
                answer=answer, **actions)
     if "closes" in question:
         row["closes"] = question["closes"]
+    if not answer and question.get("record_undone"):
+        row["record_undone"] = True
     if answer and answer["kind"] == "stale":
         row["stale_generation"] = question.get("stale_generation", 0)
     return row

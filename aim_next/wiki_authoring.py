@@ -1,50 +1,122 @@
 from __future__ import annotations
 
+import re
 from argparse import ArgumentTypeError
-from datetime import date
+from datetime import date, datetime
 
 
 EPOCH = date(1970, 1, 1)
 DAY_MS = 86_400_000
 
 
-GUIDE = """Make a Wiki from the person's request
+GUIDE = """File durable information in an outcome Wiki
 
-Run wiki show WIKI before recording. If it says Ask before recording,
-use know propose WIKI TOPIC with a source and a reason. The person records
-the offer. Use --new-page for a new Wiki page, --question for an open
-question, --answers QUESTION for an answer, or --task for a task. Ask the
-person to rename or remove an existing page or fact. The direct recording
-steps below apply to Wikis that allow it.
+For a course date, tool setting, decision or other fact worth finding later,
+run wiki list OUTCOME first. Check across topics even if wiki mine is empty.
+It only shows your keeper assignments. Never leave durable information
+only in a loose Notebook note.
 
-1. Use the request's topic. Reuse the intended Wiki if one exists.
+One clear fit, even in another topic? Use it without a routing question.
+Check wiki show WIKI and wiki contents WIKI. Follow the recording mode
+below. File direct changes in the Wiki's topic. For offers, use the source
+message's topic in the same outcome.
+
+No fit? Name a Keeps Wiki for the subject. Cite the person's message in
+its original topic.
+wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE
+Verify creation and file the facts. On WIKI_NOT_ASKED, send a human topic manager
+one Ask there with "Start a wiki: <NAME>" and "Keep as a note" (default).
+If they choose to start it, use their public answer message for --asked-in,
+then file the facts citing the original message.
+
+Two equally good fits? Ask once. Quote the one or two sentences you would file
+above "Add to <Wiki A>", "Add to <Wiki B>" and "Keep as a note" (default).
+On a Wiki choice, file there and edit your reply with the result. Respect a
+note choice. Silence never authorizes a write.
+
+Reply in one line. Say "Added to <Wiki> › <Page>" only after page show PAGE
+confirms the fact and source. If it is still proposed, say
+"Offered to <Wiki> › <Page>". Link [Page](?topic=TOPIC&wiki=WIKI&page=PAGE)
+using the Wiki's owning topic. For a proposed new page without an ID, link
+[Wiki](?topic=TOPIC&wiki=WIKI) and point to Proposed until the person records it.
+
+Make a Wiki from the person's request
+
+Run wiki show WIKI and read the recording mode and the Wiki's instructions.
+Recording: the keeper records directly
+  File sourced facts with page new (if needed), know add and fact place.
+  This includes facts the owner stated or asked you to file. Cite their
+  message and any source needed to support the claim.
+  Record open questions directly with know add TOPIC --kind question and fact place
+  unless the page or the offer requires approval.
+  For several pages use wiki build WIKI FILE|- with a UTF-8 JSON file or stdin.
+  Give a source message ID in source and an array of pages with name, kind,
+  description, notes and sections. A section has a name and may have a view,
+  facts and tasks. Each entry needs subject and words. Dates take YYYY-MM-DD
+  or YYYY-MM-DDTHH:MM without a zone. Set one to true for a single value.
+  Views are set before facts. Repeating a file keeps matching entries.
+  Check each page and the Wiki totals. Split by page above 12 pages,
+  300 facts and tasks combined or 256 KiB.
+  When you report completion, add --wiki-done WIKI to reply or post.
+  Core counts the pages, facts and pending proposals when you send.
+  The link is visible to readers with Wiki access. With no pages, nothing is sent.
+Recording: ask first
+  Ask before recording is on. Use know propose even for facts the owner
+  supplied. Also use it for a shared page that asks first or an offer
+  requiring review, such as an open question.
+
+know propose WIKI TOPIC --message MESSAGE --subject SUBJECT --words WORDS --page PAGE --section SECTION --field FIELD --why REASON
+
+  For --message, use the public message's topic in this outcome as TOPIC.
+  For a new page replace --page PAGE with --new-page NAME --page-kind KIND.
+  Only offer an open question with --question when approval is needed.
+  Use --answers QUESTION for an answer or --task for a task.
+  A Learns Wiki's research agent proposes Frontier questions without
+  placement flags. Ask the person to rename or remove existing material.
+
+Check the returned state after know propose. If it is proposed, leave Record
+to the person. Check wiki proposed WIKI for outstanding offers. Never label
+a plain Ask choice "Recorded" for a fact still in Proposed. Verify any current fact
+and its source with page show PAGE before saying it was recorded.
+
+1. Check wiki list OUTCOME for an existing fit. Create in the request's topic.
    When a person who manages the topic asks you to make a Wiki, use:
    wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE
    Name their actual request. If they only reacted, ask for a short written
-   reply. Use learns for ongoing research. Set --keeper AGENT and
-   --approve-first at creation when requested. A manager creating a Wiki
-   directly can omit --asked-in. Verify creation before recording any
-   facts. If Core refuses, ask the topic manager for a request there.
+   reply. Use learns for ongoing research. Set --keeper AGENT when requested.
+   A manager creating a Wiki directly can omit --asked-in. Verify creation
+   before recording any facts. On WIKI_NOT_ASKED, use the manager Ask above.
+   Only a person can turn on Ask before recording in Wiki settings.
+   While it is off, record sourced facts directly.
    For a Learns Wiki that allows direct recording, save the starting questions:
    know questions WIKI --question QUESTION
    If it asks first, ask the person to save the starting questions. Core
    tells another named keeper to start once those questions are on Home.
-2. When direct recording is allowed, give each thing its own page and check Contents.
-   page new --wiki WIKI --name NAME --kind KIND
+2. Check Contents first. When direct recording is allowed, create a page
+   only if needed, then check Contents again.
    wiki contents WIKI
+   page new --wiki WIKI --name NAME --kind KIND
    Use a short kind such as Bicycle. Use page kinds WORKSPACE to see
    kinds already in use.
-3. Put one claim in each fact, and give it a short value. The page and its
-   tables show the value under the field, such as Year: 1990?. The sentence
-   shows in the text. Repeat field labels such as Status, Cost, or Opens. Use
-   the person's categories, such as have, sold, and want. Put key facts in
-   the section About.
+3. For direct recording, use the Wiki's topic and the message that supplies
+   the fact. Add one claim at a time. Use the returned fact ID and revision
+   to place it on the page.
    know add TOPIC --subject SUBJECT --sources '[{"kind":"message","ref":"MESSAGE"}]' WORDS
-   fact place FACT --page PAGE --section About --field Year --value '1990?' --expected REVISION
-   Cite the request in the first facts it supplied. Keep guesses attributed
-   and use --unchecked "Owner's estimate" or another reason. Use --date
-   YYYY-MM-DD for a known date. Offer what nobody knows yet as an open
-   question with know propose --question.
+   fact place FACT --page PAGE --section SECTION --field FIELD --value VALUE --expected REVISION
+   page show PAGE
+   For an open question, use the question as WORDS and omit the value:
+   know add TOPIC --kind question --subject SUBJECT --sources JSON WORDS
+   fact place FACT --page PAGE --section SECTION --field FIELD --expected REVISION
+   page show PAGE
+   An added fact is unfiled until placed. If placement fails, check the page
+   and reuse the fact ID. Use About for key facts. Use a short value such as
+   --field Year --value '1990?' for the page and its tables. Repeat field
+   labels such as Status, Cost, or Opens. Keep the person's categories,
+   such as have, sold, and want. Attribute estimates with --unchecked
+   "Owner's estimate" and use --date YYYY-MM-DD only for a known date.
+   For a known time on fact place or task add, use --date YYYY-MM-DDTHH:MM.
+   Give the 24-hour clock time at the place without seconds or a zone.
+   Midnight reads back as the day alone.
 4. Put work on the page for the thing it belongs to, in a section such
    as Someday.
    task add PAGE --section Someday --subject SUBJECT --sources JSON WORDS
@@ -53,12 +125,13 @@ steps below apply to Wikis that allow it.
 
 File existing Notebook material
 
-Read the source with note read ITEM. Read the destination in wiki contents WIKI.
-Use --new-page on the offer for a page the person still needs to create.
-Offer one claim at a time, citing a unique exact passage from the source.
+Read the source with note read ITEM. Find the page in wiki contents WIKI.
+For direct recording, cite the Notebook entry in place of the message.
+know add TOPIC --subject SUBJECT --sources '[{"kind":"page","ref":"ITEM"}]' WORDS
+Place and verify each fact as in step 3. Keep the original entry.
+For approval, quote a unique exact passage from the saved entry.
 know propose WIKI TOPIC --note ITEM --quote QUOTE --subject SUBJECT --words WORDS --page PAGE --section SECTION --field FIELD --why REASON
-The offer links to the saved Notebook revision. Verify it with wiki proposed
-WIKI. Check the current facts with page show PAGE.
+The offer links to that revision. Check its state as above.
 
 Choose a view for the facts already on a page
 
@@ -94,13 +167,17 @@ with your reply, add --subject wiki:WIKI to aim-next reply."""
 
 
 def iso_day(value):
-    try:
-        day = date.fromisoformat(value)
-        if day.isoformat() == value and day >= EPOCH:
-            return (day - EPOCH).days * DAY_MS
-    except ValueError:
-        pass
-    raise ArgumentTypeError("Use a calendar date in YYYY-MM-DD format on or after 1970-01-01")
+    # UTC calendar fields carry the event's wall clock, independent of the host zone.
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2})?", value):
+        try:
+            when = datetime.fromisoformat(value)
+        except ValueError:
+            pass
+        else:
+            if when.date() >= EPOCH:
+                return (when.date() - EPOCH).days * DAY_MS + (when.hour * 60 + when.minute) * 60_000
+    raise ArgumentTypeError("Use --date YYYY-MM-DD or YYYY-MM-DDTHH:MM on or after 1970-01-01 "
+                            "with a 24-hour clock and no seconds, time zone or offset.")
 
 
 def shown_day(value):
@@ -108,4 +185,11 @@ def shown_day(value):
         return "Undated"
     ordinal = EPOCH.toordinal() + value // DAY_MS
     # Raw Core writes can contain dates beyond the range of a calendar day.
-    return date.fromordinal(ordinal).isoformat() if ordinal <= date.max.toordinal() else f"{value} ms since epoch"
+    if ordinal > date.max.toordinal():
+        return f"{value} ms since epoch"
+    day = date.fromordinal(ordinal).isoformat()
+    clock = value % DAY_MS
+    if not clock:
+        return day
+    hour, minute = divmod(clock // 60_000, 60)
+    return f"{day} {hour:02d}:{minute:02d}"

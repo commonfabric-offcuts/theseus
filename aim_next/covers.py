@@ -19,7 +19,7 @@ fenced on.
 import json
 import re
 
-from . import cover_echo
+from . import cover_echo, snoozes
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
@@ -58,6 +58,7 @@ _MET_COUNTS_READY = "cover_waiting_met_counts_v1"
 # Use the global expression index only when its useful range is small. The
 # capped probe bounds the cost even if other owners have many old revisions.
 _GLOBAL_PAYLOAD_LIMIT = 1024
+_TOPIC_PAYLOAD_LIMIT = 32
 _INDEXED_PAYLOAD = "a.kind='cover' AND json_extract(a.value,'$.payload.message_id') > ''"
 
 _CURRENT_COVER_ACT = ("(SELECT b.id FROM message_acts b WHERE b.message_id=m.id "
@@ -289,7 +290,7 @@ class Covers(VisualParts, CoverRuns):
             if roots.root(row["message_id"]) == row["message_id"]:
                 yield row
 
-    def _cover_wait_counts(self, db, actor, workspace_id=None, topics=None):
+    def _cover_wait_counts(self, db, actor, workspace_id=None, topics=None, *, snoozed=()):
         roots = StackRoots(db, actor)
         visibility = VisibleWaitDossiers(db, actor, roots)
         rows = [(row, stored_value(row["value"])) for row in self._pending_cover_waits(db, actor, workspace_id, topics, roots=roots)
@@ -299,10 +300,11 @@ class Covers(VisualParts, CoverRuns):
         for row, value in rows:
             root, owner = row["message_id"], row["owner_id"]
             waits = [wait for wait in value["waiting"] if (wait.get("actor_id") or owner) == actor
+                     and wait.get("ask_id") not in snoozed
                      and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
                      and (not wait.get("ask_id") or roots.root(wait["ask_id"]) == root)]
             payload = value["payload"] if actor == owner else None
-            if payload and (payload.get("kind") == "release" or root in settled):
+            if payload and (payload.get("kind") == "release" or root in settled or payload["message_id"] in snoozed):
                 waits = [wait for wait in waits if not payload_wait(wait, payload, root, owner)]
             if waits:
                 counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
@@ -322,12 +324,77 @@ class Covers(VisualParts, CoverRuns):
                 previews.setdefault(row["topic_id"], {})[row["message_id"]] = payload
         return payload_releases(db, actor, deliveries, roots).keys() | preview_answers(db, actor, previews).keys()
 
+    def _snooze_waits(self, db, topic, message, reader):
+        return self._snooze_wait_kind(db, topic, message, reader) is not None
+
+    def _snooze_wait_kind(self, db, topic, message, reader):
+        # A preview can point at a question for this reader or someone else.
+        # As in For you, a question still waiting on this reader takes priority.
+        if message["private_to"] is None:
+            if self._ask_waits(db, topic, message, reader):
+                return "ask"
+            if message["id"] in self._payload_waits(db, reader, [message["id"]]):
+                return "preview"
+        return None
+
+    def _payload_waits(self, db, reader, messages):
+        """Current deliverables for one timer command or a bounded page of reader timers."""
+        # Probe the payload index once per timer, then seek the latest act on
+        # the current root. A single delivery may have many old cover revisions.
+        sources = [mid for (mid,) in db.execute(
+            "SELECT s.value FROM json_each(?) s WHERE EXISTS ("
+            "SELECT 1 FROM message_acts a INDEXED BY cover_payloads "
+            "WHERE a.kind='cover' AND json_extract(a.value,'$.payload.message_id')=s.value) "
+            "AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=s.value)",
+            (json.dumps(list(messages)),))]
+        if not sources:
+            return {}
+        roots = StackRoots(db, reader)
+        roots.prefetch(sources)
+        requested = {mid: roots.root(mid) for mid in sources}
+        rows = db.execute(
+            "SELECT a.message_id,a.topic_id,a.value,w.owner_id,s.key AS source_id "
+            "FROM json_each(?) s CROSS JOIN messages m ON m.id=s.value "
+            "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT +
+            " CROSS JOIN topics t ON t.id=a.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id "
+            "WHERE w.owner_id=? AND t.archived=0 AND t.replaced_by IS NULL AND m.private_to IS NULL AND " + ACTIVE +
+            " AND json_extract(a.value,'$.payload.message_id')=s.key "
+            "AND json_extract(a.value,'$.payload.kind') IS NOT 'release' "
+            "AND json_extract(a.value,'$.payload.done') IS NULL", (json.dumps(requested), reader))
+        current = [(row, stored_value(row["value"])) for row in rows
+                   if self._waiting_source(db, reader, row["source_id"]) is not None]
+        settled = self._settled_wait_payloads(db, reader, current, roots)
+        return {row["source_id"]: value["payload"] for row, value in current if row["message_id"] not in settled}
+
+    def _clear_answered_preview_timer(self, db, reader, ask_id, *, decision_id=None):
+        # A writer's question can accept their preview without writing a new
+        # payload. Check the same answer projection only for a timed delivery.
+        from .preview_answers import preview_answers
+        prefix = snoozes.record_key(reader, "")
+        if not db.execute("SELECT 1 FROM metadata WHERE key>=? AND key<? LIMIT 1",
+                          (prefix, prefix[:-1] + ";")).fetchone():
+            return
+        root = StackRoots(db, reader).root(ask_id)
+        row = db.execute(
+            "SELECT m.id,m.topic_id,a.value FROM messages m "
+            "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT +
+            " CROSS JOIN metadata timer ON timer.key=?||json_extract(a.value,'$.payload.message_id') "
+            "WHERE m.id=?", (prefix, root)).fetchone()
+        if row:
+            payload = stored_value(row["value"])["payload"]
+            requested = {row["topic_id"]: {row["id"]: payload}}
+            if pending_preview(payload) and preview_answers(db, reader, requested, decision_id=decision_id):
+                snoozes.clear(db, reader, payload["message_id"])
+
     def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None):
         # An unaccepted payload is actionable even on a cover with no explicit waiting row.
         prefix = ""
-        if workspace_id is None and topics is None and db.execute(
+        # A Conversation can have thousands of starred messages and no
+        # payloads. Keep the index probe small for a scoped rail request.
+        limit = _GLOBAL_PAYLOAD_LIMIT if topics is None else _TOPIC_PAYLOAD_LIMIT
+        if workspace_id is None and db.execute(
             "SELECT 1 FROM message_acts a INDEXED BY cover_payloads WHERE " + _INDEXED_PAYLOAD
-            + " LIMIT 1 OFFSET ?", (_GLOBAL_PAYLOAD_LIMIT,),
+            + " LIMIT 1 OFFSET ?", (limit,),
         ).fetchone() is None:
             # Cover writers have always required a nonempty message ID, even
             # before newer payload fields existed. Seek those indexed entries.
@@ -336,6 +403,8 @@ class Covers(VisualParts, CoverRuns):
                           "CROSS JOIN topics t ON t.id=a.topic_id JOIN workspaces w ON w.id=t.workspace_id ")
             scope = ("AND " + _INDEXED_PAYLOAD + " "
                      "AND a.id=" + _CURRENT_COVER_ACT + " ")
+            if topics is not None:
+                scope += "AND a.topic_id IN (SELECT value FROM json_each(:topics)) "
         elif workspace_id is None and topics is None:
             # The owner alone can accept a payload. Within their active topics,
             # each indexed step jumps past all revisions for the last message.
@@ -350,16 +419,45 @@ class Covers(VisualParts, CoverRuns):
                           "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=t.workspace_id "
                           "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " ")
             scope = ""
+        elif workspace_id is None:
+            # Every authored payload has a cover_writers key, including
+            # migrated covers. Automatic settlement leaves that key in place,
+            # so always read the latest act rather than the writer's revision.
+            if db.execute("SELECT 1 FROM cover_writers LIMIT 1 OFFSET ?", (limit,)).fetchone() is None:
+                # A handful of covers can account for thousands of revisions.
+                # Start with those keys even in a very long Conversation.
+                keys = "cover_writers c "
+                scope = "AND m.topic_id IN (SELECT value FROM json_each(:topics)) "
+            else:
+                # Intersect scoped openings with indexed cover keys. Personal
+                # acts never pick candidates. Include joined replies since a
+                # move and split can leave a reply heading its own dossier.
+                prefix = (
+                    "WITH owned_topics(id) AS ("
+                    "SELECT t.id FROM json_each(:topics) requested CROSS JOIN topics t ON t.id=requested.value "
+                    "CROSS JOIN workspaces w ON w.id=t.workspace_id "
+                    "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL), "
+                    "cover_candidates(message_id) AS ("
+                    "SELECT k.message_id FROM owned_topics s CROSS JOIN messages r INDEXED BY stack_replies "
+                    "ON r.reply_to IS NULL AND r.topic_id=s.id "
+                    "CROSS JOIN cover_writers k ON k.message_id=r.id "
+                    "UNION SELECT k.message_id FROM owned_topics s CROSS JOIN message_acts j INDEXED BY topic_join_acts "
+                    "ON j.topic_id=s.id AND j.kind='join' "
+                    "CROSS JOIN cover_writers k ON k.message_id=j.message_id) ")
+                keys = "cover_candidates c "
+                scope = ""
+            candidates = (keys + "CROSS JOIN messages m ON m.id=c.message_id "
+                          "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " "
+                          "CROSS JOIN topics t ON t.id=m.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id ")
         else:
-            if topics is not None and workspace_id is not None:
+            if topics is not None:
                 candidates = ("json_each(:topics) requested "
                               "CROSS JOIN topics t INDEXED BY sqlite_autoindex_topics_1 ON t.id=requested.value "
                               "CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1 ON w.id=t.workspace_id ")
                 scope = "AND t.workspace_id=:workspace "
             else:
                 candidates = "topics t JOIN workspaces w ON w.id=t.workspace_id "
-                scope = ("AND t.workspace_id=:workspace " if topics is None
-                         else "AND t.id IN (SELECT value FROM json_each(:topics)) ")
+                scope = "AND t.workspace_id=:workspace "
             candidates += ("CROSS JOIN message_acts a INDEXED BY topic_acts JOIN messages m ON m.id=a.message_id "
                            "AND a.revision=(SELECT max(b.revision) FROM message_acts b "
                            "WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='') ")
@@ -379,12 +477,14 @@ class Covers(VisualParts, CoverRuns):
                 yield row
 
     def _waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False,
-                          ask_authors=None, asks_only=False):
+                          ask_authors=None, asks_only=False, snoozed=None):
         """One current dossier per root, with sources by author and a shared category."""
         if topic_id is not None:
             topics = [topic_id]
         if topics == []:
             return
+        if snoozed is None:
+            snoozed = snoozes.read(db, actor).active
         outcome_topics = topics is not None and workspace_id is not None
         ancestry = StackRoots(db, actor)
         visibility = VisibleWaitDossiers(db, actor, ancestry)
@@ -408,7 +508,7 @@ class Covers(VisualParts, CoverRuns):
             root = row["message_id"]
             authors = self._waiting_cover_sources(db, actor, row, cover, ancestry,
                                                   settled=root in settled, public_only=public_only,
-                                                  ask_authors=ask_authors, asks_only=asks_only)
+                                                  ask_authors=ask_authors, asks_only=asks_only, snoozed=snoozed)
             if authors:
                 groups[root] = (row, authors)
 
@@ -431,7 +531,9 @@ class Covers(VisualParts, CoverRuns):
             waiting_topics = "topic_waiting INDEXED BY reader_waiting CROSS JOIN topics t ON t.id=topic_waiting.topic_id"
         else:
             waiting_topics = "topics t CROSS JOIN topic_waiting ON topic_waiting.topic_id=t.id"
-        current_asks = asks_only or (workspace_id is None and topics is None)
+        # Rail topic batches can include the full set of open Build topics
+        # or a long-running Conversation. Skip settled history as For you does.
+        current_asks = asks_only or (workspace_id is None and topic_id is None)
         conversation_start = (", (SELECT m.seq FROM messages m WHERE m.id=topic_waiting.ask_message_id) AS oldest_seq"
                               if current_asks else "")
         outcome = ("CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1"
@@ -452,9 +554,9 @@ class Covers(VisualParts, CoverRuns):
                 # ordinary topic a held decision can take that position.
                 after = (topic["oldest_seq"] or 1) - 1 if is_conversation(topic) else 0
                 asks = self._iter_waiting_asks(db, topic, actor, after=after, skip_settled=True,
-                                                authors=ask_authors, with_revision=asks_only)
+                                                authors=ask_authors, with_revision=asks_only, snoozed=snoozed)
             else:
-                asks = self._iter_waiting_asks(db, topic, actor, with_revision=topic_id is not None)
+                asks = self._iter_waiting_asks(db, topic, actor, with_revision=topic_id is not None, snoozed=snoozed)
             for ask in asks:
                 source_id = ask["id"]
                 if withheld(source_id) or (public_only and ask["private_to"] is not None):
@@ -477,7 +579,7 @@ class Covers(VisualParts, CoverRuns):
         for row, authors in sorted(groups.values(), key=lambda group: group[0]["seq"]):
             yield row, authors, dossier_wait_kind(authors)
 
-    def _waiting_cover_sources(self, db, actor, row, value, ancestry, *, settled, public_only, ask_authors, asks_only):
+    def _waiting_cover_sources(self, db, actor, row, value, ancestry, *, settled, public_only, ask_authors, asks_only, snoozed):
         root, owner = row["message_id"], row["owner_id"]
         payload = value["payload"] if actor == owner and not asks_only else None
         authors = {}
@@ -486,7 +588,7 @@ class Covers(VisualParts, CoverRuns):
             if (wait.get("actor_id") or owner) != actor:
                 continue
             ask_id, message_id = wait.get("ask_id"), wait.get("message_id")
-            if asks_only and not ask_id:
+            if ask_id in snoozed or (asks_only and not ask_id):
                 continue
             if not cover_wait_open(db, wait, owner) or (row["met"] and not (ask_id or wait.get("actor_id"))):
                 continue
@@ -515,7 +617,8 @@ class Covers(VisualParts, CoverRuns):
             sources = authors.setdefault(author, {})
             if source_id not in sources or ask_id:
                 sources[source_id] = (source, wait, None)
-        if payload and payload.get("kind") != "release" and not settled and not payload.get("done") and row["private_to"] is None:
+        if (payload and payload.get("kind") != "release" and not settled and not payload.get("done")
+                and row["private_to"] is None and payload["message_id"] not in snoozed):
             source = self._waiting_source(db, actor, payload["message_id"])
             if (source is not None and source["private_to"] is None
                     and db.execute("SELECT 1 FROM message_withdrawals WHERE message_id=?",
@@ -523,25 +626,49 @@ class Covers(VisualParts, CoverRuns):
                 authors.setdefault(source["author_id"], {}).setdefault(source["id"], (source, {}, payload))
         return authors
 
-    def _dossier_wait_kinds(self, db, actor, topic_id, question_counts=None):
+    def _dossier_list_waits(self, db, actor, topic, question_counts=None):
+        # Use one clock snapshot for both the badge and the wake time, even
+        # when a timer expires partway through assembling a long list.
+        timers = snoozes.read(db, actor)
+        active = timers.active if timers.human else {}
+        wakes = {}
+        # A timer can survive archival. Only a current Ask can set the stage.
+        if (active and not topic["archived"] and topic["replaced_by"] is None
+                and self._closed(db, topic["workspace_id"]) is None):
+            candidates = db.execute(
+                "SELECT " + ASK_COLUMNS + " FROM messages m WHERE m.id IN (SELECT value FROM json_each(?)) "
+                "AND m.topic_id=? AND m.private_to IS NULL AND " + ACTIVE,
+                (json.dumps(list(active)), topic["id"]))
+            asks = [row["id"] for row in candidates
+                    if not withheld(row["id"]) and self._ask_waits(db, topic, row, actor)]
+            ancestry = StackRoots(db, actor)
+            ancestry.prefetch(asks, minimum=1)
+            for ask in asks:
+                root = ancestry.root(ask)
+                wakes[root] = min(wakes.get(root, active[ask]), active[ask])
+        return self._dossier_wait_kinds(db, actor, topic["id"], question_counts, snoozed=active), wakes
+
+    def _dossier_wait_kinds(self, db, actor, topic_id, question_counts=None, *, snoozed=None):
         kinds = {}
-        for row, authors, kind in self._dossiers_with_checking(db, actor, topic_id=topic_id):
+        for row, authors, kind in self._dossiers_with_checking(db, actor, topic_id=topic_id, snoozed=snoozed):
             root = row["message_id"]
             kinds[root] = kind
             if question_counts is not None and kind == "questions":
                 question_counts[root] = len(set(dossier_question_ids(authors)))
         return kinds
 
-    def _counted_waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False):
+    def _counted_waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False,
+                                   snoozed=None):
         """Project the reader's actionable waits, retaining other sources in a Checking dossier."""
         for row, authors, kind in self._dossiers_with_checking(
-                db, actor, topic_id=topic_id, workspace_id=workspace_id, topics=topics, public_only=public_only):
+                db, actor, topic_id=topic_id, workspace_id=workspace_id, topics=topics, public_only=public_only, snoozed=snoozed):
             if authors:
                 yield row, authors, kind
 
-    def _dossiers_with_checking(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False):
+    def _dossiers_with_checking(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False,
+                                snoozed=None):
         dossiers = list(self._waiting_dossiers(db, actor, topic_id=topic_id, workspace_id=workspace_id,
-                                              topics=topics, public_only=public_only))
+                                              topics=topics, public_only=public_only, snoozed=snoozed))
         asks = {wait["ask_id"] for _, authors, _ in dossiers for sources in authors.values()
                 for _, wait, _ in sources.values() if wait.get("ask_id")}
         pending = pending_checks(db, actor, asks)
@@ -558,7 +685,7 @@ class Covers(VisualParts, CoverRuns):
             yield row, remaining, dossier_wait_kind(remaining) if remaining else "checking"
 
     def _reader_wait_counts(self, db, actor, *, topic_id=None, workspace_id=None, topics=None,
-                            routes=None, uncovered=None):
+                            routes=None, uncovered=None, counted_asks=None, snoozed=None):
         counts = {}
         # Reuse the rail's actionable dossiers. Checking, hidden and settled
         # questions have already been removed, just as on the For you page.
@@ -566,9 +693,12 @@ class Covers(VisualParts, CoverRuns):
         if quiet:
             uncovered["uncovered_waiting"] = 0
         for row, authors, kind in self._counted_waiting_dossiers(db, actor, topic_id=topic_id,
-                                                          workspace_id=workspace_id, topics=topics):
+                                                          workspace_id=workspace_id, topics=topics, snoozed=snoozed):
             if quiet and any(routes.entries(workspace_id, authors)):
                 uncovered["uncovered_waiting"] += 1
+            if counted_asks is not None:
+                counted_asks.update(wait["ask_id"] for sources in authors.values()
+                                    for _, wait, _ in sources.values() if wait.get("ask_id"))
             total = counts.setdefault(row["topic_id"], {"questions": 0, "to_accept": 0})
             total[kind] += 1
         return counts
@@ -625,7 +755,7 @@ class Covers(VisualParts, CoverRuns):
                     return found
         return found
 
-    def _topic_agent_attention(self, db, actor, topic_id):
+    def _topic_agent_attention(self, db, actor, topic_id, *, unread_rows=None, preview_waits=None):
         by_author, first_seqs = {}, {}
         counts = {"questions": 0, "to_accept": 0}
         roots = {}
@@ -633,6 +763,10 @@ class Covers(VisualParts, CoverRuns):
         for row, authors, kind in self._counted_waiting_dossiers(db, actor, topic_id=topic_id):
             counts[kind] += 1
             entries = [entry for sources in authors.values() for entry in sources.values()]
+            if preview_waits is not None and row["message_id"] in preview_waits:
+                preview_waits[row["message_id"]] = [
+                    (source["seq"], source["id"]) for source, wait, _ in entries if wait.get("ask_id")
+                ]
             answers = None
             if kind == "questions" and all(wait.get("ask_id") or payload is not None for _, wait, payload in entries):
                 answers = {"asks": [[source["id"], source["revision"]]
@@ -661,7 +795,7 @@ class Covers(VisualParts, CoverRuns):
                 "SELECT r.value AS root_id, coalesce((SELECT max(revision) FROM message_acts "
                 "WHERE message_id=r.value AND kind='cover' AND owner=''), 0) AS cover_revision "
                 "FROM json_each(?) r ORDER BY r.key", (json.dumps(list(roots)),))]
-        return {"unread_by_author": dossier_unread_by_author(db, actor, topic_id),
+        return {"unread_by_author": dossier_unread_by_author(db, actor, topic_id, eligible=unread_rows),
                 "waiting_by_author": by_author, "wait_counts": counts,
                 "waiting_roots": waiting_roots,
                 "first_ask_id": first_ask["id"] if first_ask is not None else None}
@@ -718,6 +852,12 @@ class Covers(VisualParts, CoverRuns):
                 and chart_ask_matches_item(db, workspace, ask["id"], ref["number"], release_by_workspace))
 
     def _record_cover(self, db, actor, message, before, value, revision, note=None, *, tell=True, section_patch=None, credit=None):
+        # All cover writes, including a thumb settlement, pass through here.
+        # A text-only edit of the same delivery keeps the reader's timer.
+        old, new = before.get("payload"), value.get("payload")
+        if (item_shipment_payload(old) and not old.get("done")
+                and (not item_shipment_payload(new) or new.get("done") or new["message_id"] != old["message_id"])):
+            snoozes.clear(db, self._cover_owner(db, message["topic_id"]), old["message_id"])
         entry = {"changed_fields": changed_cover_fields(before, value)}
         if credit:
             entry["credit"] = credit

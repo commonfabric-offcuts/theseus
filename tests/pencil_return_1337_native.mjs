@@ -10,7 +10,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine = 'chromium'] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
 const { [engine]: driver } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
-const build = pencilBuild(['inline-composer.mjs', 'pencil-keys.mjs', 'sheet-dossier-reply.mjs']);
+const build = pencilBuild(['inline-composer.mjs', 'pencil-keys.mjs']);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness']);
 const { control, exit } = fixtureControl(fixture);
 const errors = [];
@@ -31,7 +31,6 @@ try {
   const version = (await api.view('workspace', workspace)).workspace.version;
   const member = await commit('workspace.member_set', workspace, { workspace_revision: version }, { actor_id: agent, present: true });
   await commit('workspace.coordinator_set', workspace, { workspace_revision: member.version }, { actor_id: agent });
-  const conversation = (await api.view('conversation', workspace)).conversation.topic_id;
   const topic_id = 'station-notes';
   const [opened] = await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Station notes', participants: [agent] }] });
   const root = opened.result.message_id;
@@ -175,29 +174,6 @@ try {
   await page.locator('[data-center-dossier][data-dossier="' + report.message_id + '"]').waitFor();
   assert.equal(await page.locator('#inline-notice').isVisible(), false);
   await shot('dossier-sent');
-
-  await pencil.click();
-  await tab('Conversation').click();
-  await field.fill('Question about the timetable');
-  await page.waitForFunction(() => !document.querySelector('#inline-send').disabled);
-  await rejected('message.post', 'Question about the timetable', 'Please review this question.');
-  const question = await onePost(field, 'message.post', 'Question about the timetable', conversation);
-  await closed();
-
-  // The normal result and its Reply editor are still there on return.
-  await pencil.click();
-  await tab('Conversation').click();
-  const link = sheet.getByRole('link', { name: 'Open in Conversation', exact: true });
-  await link.waitFor();
-  assert.equal(await sheet.locator('#inline-notice').isVisible(), false);
-  assert.equal(new URL(await link.getAttribute('href'), origin).searchParams.get('message'), question.message_id);
-  const followUp = sheet.getByRole('region', { name: 'Posted dossier' }).getByRole('textbox', { name: 'Reply', exact: true });
-  await followUp.fill('And the platform number?');
-  await shot('conversation-reply');
-  const posted = await onePost(followUp, 'message.send', 'And the platform number?', conversation);
-  await closed();
-  const source = await api.view('source', { kind: 'message', id: posted.message_id });
-  assert.equal(source.reply_to, question.message_id);
 
   await pencil.click();
   await tab('Note').click();

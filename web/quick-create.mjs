@@ -1,3 +1,5 @@
+import { railTopicArrow } from './arrow-reach.mjs';
+import { onMac } from './writing-input.mjs';
 import { keepOnEscape } from './keep-on-escape.mjs';
 import { deckBody, textCard, cardText, imageLine } from './deck.mjs';
 import { hasTitle } from './creation.mjs';
@@ -169,8 +171,11 @@ export function pendingRailNameWrites(doc) {
   return pending?.size ? Promise.allSettled(pending) : null;
 }
 
+export const keepTopicOpenKey = (event, mac = onMac()) => event.key === 'Enter' && event.shiftKey && !event.altKey &&
+  (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+
 export class OneLine {
-  constructor({ id, label, placeholder = '', value = '', submit, cancel, open = () => {}, className = '', listen, beforeList }) {
+  constructor({ id, label, placeholder = '', value = '', submit, cancel, open = () => {}, className = '', listen, beforeList, leaveTopic }) {
     Object.assign(this, { submit, cancel, open, listen, beforeList });
     this.input = element('input', { id, type: 'text', autocomplete: 'off', enterKeyHint: 'go', placeholder, value, spellcheck: true });
     this.input.setAttribute('aria-label', label);
@@ -179,8 +184,15 @@ export class OneLine {
     this.root = element('div', { className: ['one-line', className].filter(Boolean).join(' ') }, this.input, this.state);
     this.input.addEventListener('keydown', event => {
       if (event.isComposing || event.keyCode === 229) return;
-      if (keepOnEscape(event, { value: this.input.value, save: () => this.go(), close: () => this.cancel?.() })) return;
-      if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); if (!event.repeat) this.go(); }
+      if (leaveTopic && railTopicArrow(event, leaveTopic)) return;
+      if (keepOnEscape(event, { value: this.input.value, save: () => {
+        if (this.busy) this.staying = false;
+        else this.go();
+      }, close: () => this.cancel?.() })) return;
+      if (event.key === 'Enter') {
+        event.preventDefault(); event.stopPropagation();
+        if (!event.repeat) this.go({ keepOpen: Boolean(leaveTopic && keepTopicOpenKey(event)) });
+      }
     });
     this.input.addEventListener('input', () => { if (!this.busy) this.show(''); });
   }
@@ -207,21 +219,26 @@ export class OneLine {
     this.root.removeAttribute('data-pending-topic');
     this.input.hidden = false;
   }
-  async go(inBackground = false) {
+  async go({ inBackground = false, keepOpen = false } = {}) {
     if (this.busy) return;
+    // Escape or leaving can withdraw the request to keep editing while
+    // publish is pending. Neither can turn that write into navigation.
+    this.staying = keepOpen;
+    const inPlace = inBackground || keepOpen;
     this.busy = true; this.input.setAttribute('aria-busy', 'true'); this.show('Starting…', [], true);
-    if (inBackground) this.input.readOnly = true;
+    if (inPlace) this.input.readOnly = true;
     try {
-      const write = Promise.resolve(this.submit(this.input.value, inBackground));
-      if (inBackground) trackRailNameWrite(this.input.ownerDocument, write);
+      const write = Promise.resolve(this.submit(this.input.value, inBackground, keepOpen));
+      if (inPlace) trackRailNameWrite(this.input.ownerDocument, write);
       if (await write !== false) this.show('Saved', [], true);
     }
     catch (error) {
       this.show(error.message, error.links ?? []);
-      if (!inBackground) this.input.focus();
+      if (!inPlace) this.input.focus();
     }
     finally {
-      if (inBackground) this.input.readOnly = false;
+      if (inPlace) this.input.readOnly = false;
+      this.staying = false;
       this.busy = false; this.input.removeAttribute('aria-busy');
     }
   }
@@ -259,31 +276,40 @@ export function saveRailNameOnExit(root, leave, pencil = null, listen = (node, .
 }
 
 // The pencil opens its title line. Pressing it again settles the title in place.
-export function lineFromButton({ button, after, line }) {
+export function lineFromButton({ button, after, line, trigger = () => button }) {
   let stop;
+  // The outline has two layouts. Resolve its visible control again on close.
+  const expanded = value => {
+    button.setAttribute('aria-expanded', value);
+    const visible = trigger();
+    if (visible !== button) visible.setAttribute('aria-expanded', value);
+  };
   const close = (restoreFocus = true) => {
     stop?.(); stop = null;
-    line.root.remove(); line.clearPendingTopic(); button.setAttribute('aria-expanded', 'false');
-    if (restoreFocus) button.focus();
+    line.root.remove(); line.clearPendingTopic(); expanded('false');
+    if (restoreFocus) trigger().focus();
   };
   const settle = (fromPencil = false) => {
     // Opening a folded ancestor is not consent to retry a hidden draft.
-    if (line.busy || line.pendingTopic || line.awaitingFocus || line.root.closest?.('[hidden]')) return;
+    if (line.busy) { line.staying = false; return; }
+    if (line.pendingTopic || line.awaitingFocus || line.root.closest?.('[hidden]')) return;
     if (hasTitle(line.input.value)) {
-      void line.go(true);
-      if (fromPencil) button.focus();
+      void line.go({ inBackground: true });
+      if (fromPencil) trigger().focus();
     } else line.cancel(fromPencil);
   };
   line.cancel = close;
-  button.setAttribute('aria-expanded', 'false');
+  expanded('false');
   button.onclick = () => {
     if (line.root.isConnected) { settle(true); return; }
     const list = line.beforeList?.();
     if (list) list.before(line.root);
     else after.after(line.root);
-    button.setAttribute('aria-expanded', 'true');
-    stop = saveRailNameOnExit(line.root, settle, button, line.listen);
+    expanded('true');
+    const visible = trigger();
+    stop = saveRailNameOnExit(line.root, settle, visible, line.listen);
     line.focus();
+    if (visible !== button) line.input.scrollIntoView({ block: 'center' });
   };
   return close;
 }

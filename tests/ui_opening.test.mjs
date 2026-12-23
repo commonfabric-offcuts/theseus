@@ -586,13 +586,89 @@ test('a ready image is attached through media.begin and upload; Send waits for i
   const [begin]=h.commands('media.begin');
   assert.equal(begin.args.name,'chart.png');assert.match(begin.args.sha256,/^[0-9a-f]{64}$/);
   assert.deepEqual(d.writing.attachments,[{id:begin.target.media_id}],'the reference is kept once its intent exists');
-  await assert.rejects(d.send(),/image/);assert.equal(h.commands('opening.publish').length,0);
+  const sending=d.send();assert.equal(h.commands('opening.publish').length,0);
   gate.resolve();await attaching;
   const publish=h.commands('media.publish')[0];assert.equal(publish.operation_id,begin.args.publish_operation_id);
   assert.equal(d.media.get(begin.target.media_id).state,'ready');
-  assert.equal(await d.send(),'published');assert.deepEqual(h.core.openings.get('o1').attachments,[{id:begin.target.media_id}]);
+  assert.equal(await sending,'published');assert.deepEqual(h.core.openings.get('o1').attachments,[{id:begin.target.media_id}]);
   await assert.rejects(harness().draft().attach(new File(['x'],'a.txt',{type:'text/plain'})),/./);
 });
+
+for(const bad of [null,new File([],'empty.png',{type:'image/png'})]){
+  test('1561 opening refuses to publish a partly rejected paste — '+(bad?'empty':'unreadable'),async()=>{
+    const h=harness(),d=h.draft();await d.load();d.edit({title:'Station',body:'Pictures'});
+    const view=Object.assign(Object.create(OpeningView.prototype),{draft:d,paint(){}});
+    const files=[new File(['png'],'station.png',{type:'image/png'}),bad];
+    const paste=view.paste({clipboardData:{items:files.map(file=>({
+      kind:'file',type:'image/png',getAsFile:()=>file,
+    }))},preventDefault(){}});
+    await Promise.all([paste,view.send()]);
+    assert.equal(h.commands('opening.publish').length,0);
+    assert.equal(h.commands('media.begin').length,0);
+    const [[id,entry]]=[...d.media];
+    assert.equal(entry.state,'failed');
+    d.detach(id);
+    assert.equal(await d.send(),'published');
+  });
+}
+
+test('1561 opening captures both files before returning from paste and preserves their order',async()=>{
+  const h=harness(),d=h.draft();await d.load();d.edit({title:'Station'});
+  const gate=defer(),second=defer();
+  h.api.hooks['media.begin']=async(e,send)=>{
+    if(e.args.name==='first.png')await gate.promise;
+    else second.resolve();
+    return send();
+  };
+  const view=Object.assign(Object.create(OpeningView.prototype),{draft:d,paint(){}});
+  const files=['first.png','second.png'].map(name=>new File(['png bytes'],name,{type:'image/png'}));
+  let active=true,prevented=false;
+  const paste=view.paste({clipboardData:{items:files.map(file=>({
+    kind:'file',type:file.type,getAsFile:()=>active?file:null,
+  }))},preventDefault(){prevented=true;}});
+  active=false;
+  assert.equal(prevented,true);
+  const expected=[...d.media.keys()].map(id=>({id}));
+  assert.equal(expected.length,2);
+  const sending=view.send();
+  await second.promise;await tick();
+  assert.equal(h.commands('opening.publish').length,0);
+  gate.resolve();
+  await Promise.all([paste,sending]);
+  assert.deepEqual(h.core.openings.get('o1').attachments,expected);
+});
+
+for(const change of ['none','body','participants','title','remove','add','leave','fail','invalid file']) {
+  test('1561 opening waits from paste through the final upload — '+change,async()=>{
+    const h=harness(),d=h.draft();await d.load();d.edit({title:'Station'});
+    const gate=defer();
+    h.api.hooks['media.begin']=async(e,send)=>{
+      await gate.promise;
+      if(change==='fail'&&e.args.name==='second.png')throw Error('Upload refused');
+      return send();
+    };
+    const attach=name=>d.attach(new File(['png bytes'],name,{type:'image/png'}));
+    const uploads=[attach('first.png')];
+    if(change!=='add')uploads.push(attach('second.png'));
+    const [first]=d.media.keys();
+    const sending=Promise.allSettled([d.send(),d.send()]);
+    assert.equal(h.commands('opening.publish').length,0);
+    if(change==='body'){d.edit({body:'Changed'});d.edit({body:''});}
+    if(change==='title')d.edit({title:'Elsewhere'});
+    if(change==='participants')d.setParticipants(['agent']);
+    if(change==='remove')d.detach(first);
+    if(change==='add')uploads.push(attach('new.png'));
+    if(change==='invalid file')await assert.rejects(d.attach(new File([],'empty.png',{type:'image/png'})),/empty image/);
+    if(change==='leave')await assert.rejects(d.leave('elsewhere','Elsewhere'),/upload/);
+    gate.resolve();
+    const results=await Promise.allSettled(uploads);
+    assert.equal(results.filter(x=>x.status==='rejected').length,change==='fail'?1:0);
+    assert.deepEqual((await sending).map(result=>result.status),['fulfilled','fulfilled']);
+    assert.equal(h.commands('opening.publish').length,change==='none'?1:0);
+    if(change==='none')assert.deepEqual(h.core.openings.get('o1').attachments,results.map(({value})=>({id:value})));
+    else assert.equal(d.editable,true);
+  });
+}
 
 test('discard asks Core with the expected revision and removes the device copy; a never-saved opening sends nothing',async()=>{
   const h=harness(),d=h.draft();await d.load();d.edit({title:'Drop me'});await d.save();

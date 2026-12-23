@@ -34,14 +34,15 @@ export class ForYouArrivals {
     for (const item of items) {
       const { root_id: root, topic_id: topic, wait } = item;
       if (item.release || item.wiki_deadline || !Number.isFinite(wait.sent_ms)) continue;
-      const seenAtEdge = previousRoots.has(root);
-      if (wait.sent_ms > this.newest) {
-        this.newest = wait.sent_ms;
+      const arrival = wait.snooze?.woke_ms ?? wait.sent_ms;
+      const seenAtEdge = previousRoots.has(root) && arrival === previousNewest;
+      if (arrival > this.newest) {
+        this.newest = arrival;
         this.newestRoots = new Set();
       }
-      if (wait.sent_ms === this.newest) this.newestRoots.add(root);
+      if (arrival === this.newest) this.newestRoots.add(root);
       if (baseline || wait.author_id === this.reader || knownRows.has(root) ||
-          wait.sent_ms < previousNewest || seenAtEdge) continue;
+          arrival < previousNewest || seenAtEdge) continue;
       this.pending.set(root, topic);
       if (phone) this.chipPending.set(root, topic);
     }

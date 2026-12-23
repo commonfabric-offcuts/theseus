@@ -129,7 +129,7 @@ try {
           frame: style && [style.borderTopWidth, style.backgroundImage, style.backgroundColor, style.boxShadow],
           overflow: card && card.scrollWidth - card.clientWidth,
           update: box('.wh-update')?.toJSON(), graph: box('.wh-summary > svg')?.toJSON(),
-          byline: box('.wh-byline')?.toJSON(), width: card?.clientWidth,
+          byline: box('.wh-byline')?.toJSON(), headline: box('.wh-headline')?.toJSON(), width: card?.clientWidth,
           lines: title && title.clientHeight / parseFloat(getComputedStyle(title).lineHeight),
         };
       }, host);
@@ -148,17 +148,19 @@ try {
       assert.equal(snapshot.rows, 6);
       assert.ok(!calls.includes('releases'));
       assert.equal(snapshot.status.replace(/\s+/g, ' '), state === 'busy' ? '2 questions for you' : '✓ All clear');
+      assert.equal(await card.locator('.wh-depth').innerText(), 'Dive deeper ›');
+      const firstLine = async () => (await card.locator('.wh-first').innerText()).replace(/\s+/g, ' ').replace(/\s*Dive deeper ›$/, '');
       if (state === 'archive') {
         assert.equal(await card.locator('.wh-update, .wh-heartbeat').count(), 0);
-        assert.equal(await card.locator('.wh-first').innerText(), 'No summary of this topic yet');
+        assert.equal(await firstLine(), 'No summary of this topic yet');
         return;
       }
       if (phone) assert.ok(snapshot.update.height >= 44 && snapshot.update.width >= 44);
       assert.ok((await row.allTextContents()).every(title => titles.includes(title)));
       if (state === 'fresh') {
-        assert.equal((await card.locator('.wh-first').innerText()).replace(/\s+/g, ' '), 'No summary of this topic yet · Start · By hand');
+        assert.equal(await firstLine(), 'No summary of this topic yet · Start · After activity · hourly');
         for (let i = 0; i < 2; i++) {
-          await press(card.getByRole('button', { name: 'Summary updates · By hand' }));
+          await press(card.getByRole('button', { name: 'Summary updates · After activity · hourly' }));
           await card.getByRole('menuitemradio', { name: /By hand/ }).waitFor();
           const menu = await card.getByRole('menu').boundingBox();
           const button = await card.locator('.wh-heartbeat').boundingBox();
@@ -171,7 +173,8 @@ try {
         assert.equal(await card.locator('.wh-headline').textContent(), headline);
         assert.ok(snapshot.lines <= 2.05);
         if (phone) assert.ok(snapshot.graph.width >= snapshot.width - 1 && snapshot.graph.y >= snapshot.byline.bottom);
-        else assert.ok(snapshot.graph.x > snapshot.byline.right);
+        else if (feed) assert.ok(snapshot.graph.x > snapshot.byline.right);
+        else assert.ok(snapshot.graph.x > snapshot.headline.right && snapshot.graph.bottom <= snapshot.byline.top + 1);
       }
       if (state === 'busy') {
         await card.locator('.wh-question strong').waitFor();
@@ -196,6 +199,11 @@ try {
         await card.locator('.wh-moving-row[data-unread]').nth(1).waitFor();
         assert.equal(await card.locator('.wh-moving-row[data-unread]').count(), 2);
         assert.deepEqual(new Set((await row.allTextContents()).slice(0, 2)), new Set([titles[0], 'Camp permits']));
+        const folders = await row.evaluateAll(links => links.map(link => {
+          const icons = link.querySelectorAll('svg[data-glyph="dossier"][aria-hidden="true"]');
+          return [icons.length, icons[0]?.getBoundingClientRect().width, getComputedStyle(link, '::before').content];
+        }));
+        assert.deepEqual(folders, Array.from({ length: 6 }, () => [1, 14, 'none']));
         assert.equal(await card.locator('.wh-more').innerText(), '2 more in Dossiers ›');
         await shot('-unread');
         await press(card.locator('.wh-show-all'));

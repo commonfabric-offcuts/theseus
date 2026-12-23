@@ -787,10 +787,11 @@ class Health:
         With always False (the server's settling) it commits only when what is
         red, the moment kept for it, or what is told changed, and returns
         whether it advanced the commit."""
-        from . import stale_asks
+        from . import snoozes, stale_asks
 
         clock_posted = self._clock_settle_due(db, now)
         stale_changed = stale_asks.settle_due(self, db, now)
+        snooze_changed = snoozes.settle_due(self, db, now)
         if owner_wait_notices.deadline(db) is None:
             owner_wait_notices.schedule(db, now + owner_wait_notices.DAY_MS)
         routes = self._health_routes(db)
@@ -801,7 +802,7 @@ class Health:
         if watcher_posted:
             asks = health_watchers.owner_asks(db, release_workspace)
         every = self._health_reds(db, now, routes, asks)
-        posted = self._health_tell(db, now, routes, every) or clock_posted or stale_changed or watcher_posted or notice_posted
+        posted = self._health_tell(db, now, routes, every) or clock_posted or stale_changed or snooze_changed or watcher_posted or notice_posted
         if posted:
             every = self._health_reds(db, now, routes, asks)
         red, due = sorted(every), self._health_due(db, now, every, asks, notice_started)
@@ -944,11 +945,16 @@ class Health:
         The running runner's lease's end (it is red once that passes
         unrenewed), and when a runner's absence will have lasted long enough
         to be told."""
-        from . import stale_asks
+        from . import snoozes, stale_asks
 
         state = self._runner_state(db)
         clock_due = self._clock_next_due(db)
         moments = [] if clock_due is None else [clock_due]
+        snooze_due = snoozes.next_due(db)
+        if snooze_due is not None:
+            # Live ignores a due time it has already delivered. Rearm it when
+            # more than one batch shares a deadline.
+            moments.append(snooze_due if snooze_due > now else now + 1)
         stale_due = stale_asks.next_due(db)
         if stale_due is not None:
             moments.append(stale_due)
@@ -1028,7 +1034,7 @@ class Health:
 
     @staticmethod
     def _health_author(db):
-        """Theseus's own member, registered with its first notice: disabled, so it is never on a
+        """Theseus's own member, disabled so it is never on a
         team, in a list of people, or woken. A member someone registered under that name is
         not Theseus, and notices are never posted as them."""
         row = db.execute("SELECT kind,name,enabled FROM actors WHERE id=?", (HEALTH_ACTOR,)).fetchone()
@@ -1204,7 +1210,7 @@ class Health:
         """The runner, each agent's waiting work and wakes, the Mac's load and the latest release, read together."""
         from .delivery import _now_ms
         from . import wake_diagnostics
-        from . import action_performance, agent_tldr, topic_open_timing
+        from . import action_performance, agent_prose, agent_tldr, topic_open_timing
         now = _now_ms()
         state = self._runner_state(db)
         quota_homes = {}
@@ -1287,7 +1293,8 @@ class Health:
         answer = {"instance_id": self.instance_id, "read_ms": now, "commit_seq": self._commit_seq(db), "red": sorted(reds), "runner": runner, "agents": agents,
                 "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": machine, "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
-                "longest_database_write": longest_write(self.path), "tldr_missing": agent_tldr.health(db)}
+                "longest_database_write": longest_write(self.path), "tldr_missing": agent_tldr.health(db),
+                "agent_prose_override": agent_prose.read_count(db, agent_prose.OVERRIDES)}
         if HOST_ATTENTION in reds:
             answer[HOST_ATTENTION] = json.loads(reds[HOST_ATTENTION]["record"])
         if "connector_sign_in" in reds:
@@ -1446,6 +1453,9 @@ def report_lines(answer, at):
     lines = ["Needs attention:"] + ["  - " + line for line in problems] if problems else [
         "Everything is working: the agent runner is sending wakes and they are getting through."]
     lines.append("Agent runner: " + runner_words)
+    overrides = answer.get("agent_prose_override")
+    if overrides and overrides["count"]:
+        lines.append("Long message overrides: " + str(overrides["count"]) + when(overrides["last_ms"], "last at"))
     tldr = answer.get("tldr_missing")
     if tldr and tldr["count"]:
         lines.append("Missing TL;DRs: " + str(tldr["count"]) + when(tldr["last_ms"], "last at"))

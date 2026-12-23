@@ -11,7 +11,7 @@ class WikiApprovalCase(ReaderCase):
     def wiki(self, name, *, protected=False, mode="keeps"):
         return self.committed(self.command("wiki.create", {
             "name": name, "purpose": mode, "keeper_id": "agent-a", "approve_first": protected,
-        }, {"topic_id": "t1"}, actor="agent-a"))["wiki_id"]
+        }, {"topic_id": "t1"}))["wiki_id"]
 
     def checked_write(self, kind, args, target, expected=None, *, protected, removing=False):
         attempt = self.command(kind, args, target, expected, actor="agent-a")
@@ -39,6 +39,45 @@ class WikiApprovalCase(ReaderCase):
 
     def link_args(self, question, *, linked=True):
         return dict(rel="answers", target_kind="fact", target_id=question, linked=linked)
+
+    def test_keeper_can_place_a_question_only_where_direct_recording_is_allowed(self):
+        question = dict(self.fact_args("When does the station close?"), kind="question")
+        added = self.committed(self.command("knowledge.add", question, {"topic_id": "t1"}, actor="agent-a"))
+        target = {"fact_id": added["fact_id"]}
+        expected = {"fact_revision": added["fact_revision"]}
+        for protected in (True, False):
+            with self.subTest(protected=protected):
+                wiki = self.wiki(f"Station hours {protected}", protected=protected)
+                page = self.committed(self.command("knowledge.wiki_page_create", self.page_args(f"Station {protected}"),
+                                                   {"wiki_id": wiki}))["page_id"]
+                result = self.command("knowledge.place", self.place_args(page), target, expected, actor="agent-a")
+                if protected:
+                    self.rejected(result, "FORBIDDEN")
+                else:
+                    self.committed(result)
+                rows = self.store.view("agent-a", "knowledge_page", {"page_id": page})["items"]
+                self.assertEqual([(row["fact_id"], row["kind"], row["state"]) for row in rows],
+                                 [] if protected else [(added["fact_id"], "question", "current")])
+                self.assertEqual(self.store.view("agent-a", "knowledge_proposed", {"wiki_id": wiki})["groups"], [])
+
+    def test_direct_question_leaves_the_current_one_value_answer_in_place(self):
+        wiki = self.wiki("Train schedule")
+        page = self.committed(self.command("knowledge.wiki_page_create", self.page_args("Station"),
+                                           {"wiki_id": wiki}))["page_id"]
+        original = self.new_fact()
+        question = self.committed(self.command("knowledge.add", dict(self.fact_args("What time?"), kind="question"),
+                                               {"topic_id": "t1"}, actor="agent-a"))["fact_id"]
+        for fact in (original, question):
+            self.committed(self.command("knowledge.place", self.place_args(page, cardinality="one"),
+                                        {"fact_id": fact}, {"fact_revision": 1}, actor="agent-a"))
+        rows = self.store.view("agent-a", "knowledge_page", {"page_id": page})["items"]
+        self.assertCountEqual([(row["fact_id"], row["kind"]) for row in rows],
+                              [(original, "fact"), (question, "question")])
+
+    def test_adding_questions_does_not_allow_turning_a_fact_into_a_question(self):
+        self.rejected(self.command("knowledge.supersede", dict(self.fact_args("When?"), kind="question"),
+                                   {"fact_id": self.new_fact()}, {"fact_revision": 1}, actor="agent-a"),
+                      "INVALID_ARGUMENT")
 
     def test_placed_facts_pages_and_tasks_require_a_person_only_when_enabled(self):
         for protected in (False, True):
@@ -274,6 +313,25 @@ class WikiApprovalCase(ReaderCase):
         self.committed(self.command("knowledge.link", self.link_args(question), previous, {"fact_revision": 2}))
         self.checked_write("knowledge.place", self.place_args(page), {"fact_id": self.new_fact()},
                            {"fact_revision": 1}, protected=True)
+
+    def test_only_a_person_can_enable_approval_on_update(self):
+        target = {"wiki_id": self.wiki("Direct", protected=False)}
+        before = self.store.view("agent-a", "knowledge_wiki", target)
+        self.assertFalse(before["wiki"]["approve_first"])
+        expected = {"topic_revision": before["topic_revision"]}
+        refused = self.command("wiki.update", {"approve_first": True, "name": "Renamed"},
+                               target, expected, actor="agent-a")
+        self.rejected(refused, "FORBIDDEN")
+        self.assertIn("Only a person", refused["error"]["message"])
+        self.assertEqual(self.store.view("agent-a", "knowledge_wiki", target), before)
+        self.committed(self.command("wiki.update", {"approve_first": True}, target, expected))
+        for settings in ({"keeps": "Stations"}, {"approve_first": True, "name": "Renamed"}):
+            current = self.store.view("agent-a", "knowledge_wiki", target)
+            self.assertTrue(current["wiki"]["approve_first"])
+            self.committed(self.command("wiki.update", settings, target,
+                                        {"topic_revision": current["topic_revision"]}, actor="agent-a"))
+        saved = self.store.view("owner", "knowledge_wiki", target)["wiki"]
+        self.assertEqual((saved["name"], saved["keeps"], saved["approve_first"]), ("Renamed", "Stations", True))
 
     def test_setting_and_recording_an_offer(self):
         wiki = self.wiki("Protected", protected=True)

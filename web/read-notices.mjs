@@ -1,6 +1,5 @@
 import { attemptOf, isReadCancellation, isBusy, readMessage, readSubject } from './api.mjs';
 import { showLine } from './lines.mjs';
-import { finishPageNotice } from './page-notices.mjs';
 
 // Admission, authorization and cancelled reads already have owners.
 export function failedRead(error) {
@@ -13,20 +12,72 @@ export function failedRead(error) {
 const cancelled = () => new DOMException('The read was cancelled.', 'AbortError');
 
 export class ReadNotices {
-  constructor(host, current) {
-    this.host = host; this.current = current;
+  constructor(host, current, reconnecting = () => false) {
+    this.host = host; this.current = current; this.reconnecting = reconnecting;
     this.rows = new Map();
+    this.groups = new Map();
+  }
+  connect(indicator) {
+    this.indicator = indicator;
+    for (const row of this.rows.values()) if (row.line || row.immediate) this.show(row);
+  }
+  show(row) {
+    if (!row.line) {
+      const doc = this.host.ownerDocument;
+      const line = row.line = doc.createElement('div'), button = row.button = doc.createElement('button');
+      line.className = 'notice read-notice';
+      line.setAttribute('role', 'status');
+      button.type = 'button'; button.textContent = row.label;
+      button.onclick = row.run;
+    }
+    if (this.indicator) {
+      row.line.remove();
+      // The Reader and the feed can be waiting for different cursors on
+      // the same view. One visible retry asks each still-current owner.
+      let group = this.groups.get(row.name);
+      if (!group) {
+        group = { rows: new Set(), button: row.button };
+        this.groups.set(row.name, group);
+        group.button.onclick = () => Promise.all([...group.rows].map(entry => entry.run()));
+        this.indicator.warning(group, row.message, group.button, row.quiet);
+      }
+      group.rows.add(row);
+      row.group = group;
+      this.busy(row);
+    } else {
+      // An opening read can fail before the page has a connection indicator.
+      this.host.append(row.line);
+      showLine(row.line, [row.message, row.button]);
+    }
+  }
+  busy(row) {
+    if (!row.button) return;
+    const button = row.group?.button ?? row.button;
+    const waiting = row.group ? [...row.group.rows].every(entry => entry.busy) : row.busy;
+    if (waiting) button.setAttribute('aria-disabled', 'true');
+    else button.removeAttribute('aria-disabled');
   }
   place(host) {
+    if (this.indicator) return;
     if (this.host === host) return;
     this.host = host;
-    for (const row of this.rows.values()) if (!row.line.hidden) host.append(row.line);
+    for (const row of this.rows.values()) if (row.line && !row.line.hidden) host.append(row.line);
   }
   clear(key) {
     const row = this.rows.get(key);
     if (!row) return;
     this.rows.delete(key);
     clearTimeout(row.timer);
+    if (!row.line) return;
+    if (row.group) {
+      row.group.rows.delete(row);
+      if (row.group.rows.size) this.busy(row);
+      else {
+        this.groups.delete(row.name);
+        this.indicator.warning(row.group, null);
+      }
+      return;
+    }
     const doc = row.line.ownerDocument, focused = doc.activeElement === row.button;
     row.line.remove();
     if (focused) doc.getElementById(this.host.id === 'reader-updates' ? 'source-body' : 'main')?.focus({ preventScroll: true });
@@ -34,27 +85,28 @@ export class ReadNotices {
   dispose() {
     for (const [key, row] of this.rows) { this.clear(key); row.cancel(); }
   }
-  offer(key, name, retry, cancel) {
-    const doc = this.host.ownerDocument;
-    const line = doc.createElement('div'), button = doc.createElement('button');
-    line.className = 'notice read-notice';
-    line.setAttribute('role', 'status');
-    button.type = 'button'; button.textContent = 'Try again';
-    const row = { line, button, cancel };
+  offer(key, name, retry, cancel, { message = readMessage(name), label = 'Try again', immediate = false, quiet = false } = {}) {
+    const row = { name, message, label, cancel, immediate, quiet, failures: 1 }, began = Date.now();
     this.rows.set(key, row);
-    this.host.append(line);
-    showLine(line, [readMessage(name), button]);
+    // Count failed attempts, not callers sharing one read. Fast live
+    // invalidations can exhaust both retries before a short restart ends.
+    // Only a fresh failure can show a notice. A timer alone never does.
+    row.failed = () => {
+      if (++row.failures < 3 || row.line || this.rows.get(key) !== row) return;
+      if (Date.now() - began < (this.reconnecting() ? 3000 : 2000)) return;
+      this.show(row);
+    };
     row.run = async () => {
       if (row.busy || this.rows.get(key) !== row || !this.current()) return;
       row.busy = true;
-      button.setAttribute('aria-disabled', 'true');
+      this.busy(row);
       try { await retry(); }
-      finally { row.busy = false; button.removeAttribute('aria-disabled'); }
+      finally { row.busy = false; this.busy(row); }
     };
-    button.onclick = row.run;
-    // Closing the notice hides it for this outage. Do not turn dismissal
-    // into a renderer failure or interrupt automatic recovery.
-    finishPageNotice(line);
+    // A contact warning can precede both the socket close and the
+    // indicator. Let the panel time its grace period without flashing
+    // a local line during startup.
+    if (immediate && (!quiet || this.indicator)) this.show(row);
     return row;
   }
 }
@@ -93,11 +145,14 @@ export function displayRead(api, name, args, read, { signal, whileBusy } = {}) {
       // A serialized list may itself be waiting for this read to finish
       // before it can take another refresh. Give it a fresh turn on recovery.
       const later = () => {
+        // After two quiet retries, keep the usual five-second cadence.
+        // During a restart, probe once more beyond the connection grace.
+        const delay = row.line ? 5000 : row.failures === 1 ? 750 : 1500;
         row.timer = setTimeout(() => {
           if (notices.rows.get(key) !== row) return;
           if (notices.current()) void row.run();
           else later(); // A temporary identity check can fence this turn.
-        }, 5000);
+        }, delay);
       };
       const retry = async () => {
         clearTimeout(row.timer);
@@ -111,6 +166,7 @@ export function displayRead(api, name, args, read, { signal, whileBusy } = {}) {
         } catch (failure) {
           if (!owner.current()) owner.finish(null, cancelled());
           else if (!failedRead(failure)) settle(null, failure);
+          else row.failed();
         }
         if (waiting.size) later();
       };
@@ -167,7 +223,10 @@ export class LiveReads {
             else entry.cancel();
           }
           catch (failure) {
-            if (this.active() && failedRead(failure)) this.failed(failure);
+            if (this.active() && failedRead(failure)) {
+              entry.row.failed();
+              this.failed(failure);
+            }
             else finish(null, failure);
           }
         } };

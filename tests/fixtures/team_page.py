@@ -15,7 +15,8 @@ from threading import Thread, get_ident
 import time
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
+# Run the identical coordinator scenario against either checkout's Core and Web.
+ROOT = Path.cwd() if "--coordinator-cards" in sys.argv or "--agents-shelf" in sys.argv else Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from aim_next import delegation, media_removal, reply_passages, stale_asks
@@ -291,6 +292,9 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
+            if "--single-dossier" in sys.argv:
+                case.committed(case.command("dossier_order.set", {"enabled": True},
+                                            {}, {"order_revision": 0}, actor="owner"))
             if "--topic-pill-actions" in sys.argv or "--topic-pill-menu" in sys.argv:
                 case.sql("UPDATE actors SET name='carbon' WHERE id='agent-a'")
                 case.sql("UPDATE actors SET name='Lin' WHERE id='visitor-person'")
@@ -306,6 +310,12 @@ def main():
                     case.member(helper, f"Helper {index:02d}")
                     case.committed(case.command("participation.set", {"actor_id": helper, "present": True},
                                                 {"topic_id": "t1"}))
+            if "--coordinator-cards" in sys.argv:
+                # Two matching names, one saved color and one default.
+                case.sql("UPDATE actors SET name='Alex' WHERE id IN ('agent-a','agent-b')")
+                # A pre-Conversation outcome exercises the standalone Team route.
+                case.sql("INSERT INTO workspaces VALUES ('legacy','owner','Editorial team','',NULL,1)")
+                case.sql("INSERT INTO workspace_members SELECT 'legacy',actor_id FROM workspace_members WHERE workspace_id='w1'")
             if "--topic-pill-settings" in sys.argv:
                 case.sql("INSERT INTO agent_invitations VALUES ('agent-a','w1','owner')")
                 case.sql("INSERT INTO actors(id,kind,name) VALUES "
@@ -334,6 +344,30 @@ def main():
                               ask_wait={"root_id": None, "cover_revision": 0, "questions": [
                                   {"actor_id": "owner", "text": words, "options": ["Yes", "Later"],
                                    "default": "Later", "reason": None}]})
+            if "--topic-agent-tiles" in sys.argv:
+                case.sql("UPDATE topics SET title='Workshop coordination' WHERE id='t1'")
+                workspace = {"workspace_id": "w1"}
+                version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                case.committed(case.command("workspace.member_set", {"actor_id": "visitor-person", "present": True},
+                                            workspace, {"workspace_revision": version}))
+                members = [row for row in case.team().values() if row.get("seat_state") != "ended"]
+                for index in range(12 - len(members)):
+                    actor = f"tile-agent-{index:02d}"
+                    name = "Coordination" * 25 if index == 0 else f"Tile Agent {index:02d}"
+                    case.member(actor, name)
+                case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                            {"topic_id": "t1"}))
+                team = case.store.view("owner", "workspace_team", {**workspace, "directory_count": True})
+                elsewhere = team["directory_agents"] - sum(row["kind"] != "person" and row.get("seat_state") != "ended" for row in team["items"]) - 1
+                for index in range(21 - elsewhere):
+                    case.sql("INSERT INTO actors(id,kind,name) VALUES (?,'agent',?)",
+                             (f"tile-extra-{index:02d}", f"Other agent {index:02d}"))
+                case.topic("tiles-full", "Everyone is here", actor="owner")
+                for actor, row in case.team().items():
+                    if actor not in ("owner", "agent-a") and row.get("seat_state") != "ended":
+                        case.committed(case.command("participation.set", {"actor_id": actor, "present": True},
+                                                    {"topic_id": "tiles-full"}))
+                case.committed(case.command("workspace.create", {"id": "tiles-one", "title": "One-person team"}))
             if "--long-card-copy" in sys.argv:
                 case.prepare_long_card_copy()
         if "--host-attention" in sys.argv:
@@ -1233,6 +1267,14 @@ def main():
                     answer = case.committed(case.command("workspace.member_set", {"actor_id": "owner", "present": False},
                                                         {"workspace_id": "w1"}, {"workspace_revision": transferred["version"]},
                                                         actor="agent-a"))
+                elif request["method"] == "team-coordinator" and "--coordinator-cards" in sys.argv:
+                    workspace = {"workspace_id": request["workspace"]}
+                    version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                    if request.get("reset"):
+                        version = case.committed(case.command("workspace.member_set", {"actor_id": "visitor", "present": False},
+                                                             workspace, {"workspace_revision": version}))["version"]
+                    answer = case.committed(case.command("workspace.coordinator_set", {"actor_id": request["actor"]},
+                                                         workspace, {"workspace_revision": version}))
                 elif request["method"] == "creation-coordinator":
                     workspace = {"workspace_id": "health-work"}
                     version = case.store.view("agent-a", "workspace", workspace)["workspace"]["version"]

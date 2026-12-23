@@ -182,6 +182,19 @@ class OutsideAgentCase(test_agent_cli.AgentCLIBase):
         for kind, args in (("message.answer", {"answer": "yes"}), ("message.choose", {"ordinal": 0})):
             self.assertEqual(self.act(listener, key, kind, "outside-decision", {"message_id": message_id}, args)[0], 403)
 
+    def test_outside_agent_obeys_the_same_length_limit_and_retry_count(self):
+        _, listener, key = self.external_fixture()
+        target = {"topic_id": "t1"}
+        write = {"body": "x" * 601, "intent": "tell", "addressees": ["owner"],
+                 "divergence_reason": "A separate fixture subject"}
+        _, response, _ = self.act(listener, key, "message.post", "brief", target, write)
+        self.assertEqual(response["result"]["error"]["code"], "TOO_LONG_FOR_PERSON")
+        write["long_reason"] = "Exact log excerpt requested"
+        for _ in range(2):
+            _, response, _ = self.act(listener, key, "message.post", "long", target, write)
+            self.assertEqual(response["result"]["status"], "committed", response)
+        self.assertEqual(self.store.view("owner", "health", {})["agent_prose_override"]["count"], 1)
+
     def test_attachment_round_trip_remains_bound_to_a_message_in_the_topic(self):
         _, listener, key = self.external_fixture()
         payload = b"Isolated outside-agent fixture file\n"

@@ -47,8 +47,11 @@ def _pending_key(notice):
     return f"{prefix}{notice['queued_ms']:019d}.{notice['id']}"
 
 
-def _record(db, kind, topic_id, message_id, author, recipient, now):
+def _record(db, kind, topic_id, message_id, author, recipient, now, *, wake=False):
     source = f"{kind}:{message_id}"
+    if wake:
+        # A fresh intent must never reuse a sent notice or an in-flight batch.
+        source = f"wake:{now}:{source}"
     if kind == "ask" and recipient == RECIPIENT and db.execute(
             "SELECT 1 FROM metadata WHERE key=?", (NOTICE + source,)).fetchone():
         return
@@ -121,24 +124,42 @@ def enabled_recipient(db, recipient=RECIPIENT):
     return db.execute("SELECT 1 FROM actors WHERE id=? AND kind='human' AND enabled=1", (recipient,)).fetchone() is not None
 
 
-def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id):
-    _record_addressed(db, "ask", topic_id, message_id, author, recipients, now, db_path, instance_id)
+def cancel_ask(db, recipient, message_id, woke_ms):
+    source = f"ask:{message_id}"
+    ids = [f"{source}:{recipient}"]
+    if recipient == RECIPIENT:
+        ids.append(source)
+    if woke_ms is not None:
+        ids.append(f"wake:{woke_ms}:{source}:{recipient}")
+    for notice_id in ids:
+        row = db.execute("SELECT value FROM metadata WHERE key=?", (NOTICE + notice_id,)).fetchone()
+        if row:
+            notice = json.loads(row[0])
+            if not notice.get("retired"):
+                db.execute("DELETE FROM metadata WHERE key=?", (_pending_key(notice),))
+                _retire(db, notice_id)
+
+
+def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id, wake=False, wait_kind="ask"):
+    # Preview wakes share the Ask notice ID for cancellation, but only an
+    # actual question can bypass Unfollow if nobody covers it.
+    _record_addressed(db, "ask", topic_id, message_id, author, recipients, now, db_path, instance_id,
+                      wake=wake, ask_id=message_id if wait_kind == "ask" else None)
 
 
 def record_mention(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id):
     _record_addressed(db, "mention", topic_id, message_id, author, recipients, now, db_path, instance_id)
 
 
-def _record_addressed(db, kind, topic_id, message_id, author, recipients, now, db_path, instance_id):
+def _record_addressed(db, kind, topic_id, message_id, author, recipients, now, db_path, instance_id, *,
+                      wake=False, ask_id=None):
     eligible = [recipient for recipient in recipients if recipient != author and enabled_recipient(db, recipient)]
     if eligible:
-        # Re-notifications and generated waits use the original Ask's deliveries.
-        ask = message_id if kind == "ask" else None
         workspace = db.execute("SELECT workspace_id FROM topics WHERE id=?", (topic_id,)).fetchone()[0]
-        eligible = [reader for reader in eligible if Routes(db, reader).shows(workspace, ask)]
+        eligible = [reader for reader in eligible if Routes(db, reader).shows(workspace, ask_id)]
     if eligible:
         for recipient in _configured_senders(db_path, instance_id, eligible):
-            _record(db, kind, topic_id, message_id, author, recipient, now)
+            _record(db, kind, topic_id, message_id, author, recipient, now, wake=wake)
 
 
 def _wait_prefix(topic_id):
@@ -288,8 +309,8 @@ def _visible_notices(db, ids, is_actionable, cutoff, recipient=RECIPIENT):
     if not enabled_recipient(db, recipient):
         return []
     rows = db.execute(
-        "SELECT m.id,m.topic_id,m.seq,m.intent,m.addressees,m.author_id,m.go_ahead,"
-        "a.name AS author_name,t.kind AS topic_kind,t.workspace_id,n.value AS notice,"
+        "SELECT m.id,m.topic_id,m.seq,m.intent,m.addressees,m.author_id,m.go_ahead,m.private_to,"
+        "a.name AS author_name,t.kind AS topic_kind,t.workspace_id,n.value AS notice,i.value LIKE 'wake:%' AS snooze_wake,"
         + words("m", chars=SIGNAL_LIMIT, plain=True) + " AS current_body "
         "FROM json_each(:ids) i JOIN metadata n ON n.key=:notice||i.value "
         "JOIN messages m ON m.id=json_extract(n.value,'$.message_id') JOIN actors a ON a.id=m.author_id "
@@ -305,7 +326,8 @@ def _visible_notices(db, ids, is_actionable, cutoff, recipient=RECIPIENT):
              author_name=row["author_name"], body=row["current_body"])
         for row in rows if routes.shows(row["workspace_id"], row["id"] if row["intent"] == "ask" else None)
         and is_actionable(
-            {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}, row)
+            {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"],
+             "unfollowed": row["workspace_id"] in routes.quiet}, row)
     ]
     alert_ids = [notice_id for notice_id in ids
                  if notice_id.startswith("connector:") or recipient == RECIPIENT and notice_id.startswith(MACHINE_ID_PREFIX)]
