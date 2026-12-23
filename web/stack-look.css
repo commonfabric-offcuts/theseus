@@ -865,9 +865,9 @@
 .cover-stands{font-size:.95rem;font-weight:550;white-space:pre-line}
 /* 963: formatted standing words use the message body face and reading size.
    Literal covers keep their existing type and pixels. */
-.cover-stands.formatted{display:block;font-size:1rem;font-weight:400;line-height:1.5;white-space:normal}
+.cover-stands.formatted{display:block;font-size:1rem;font-weight:400;white-space:normal}
 .cover-stands.formatted .md-block+.md-block{margin-top:.45rem}
-#reader-cover .cover-stands.formatted{font-size:.95rem;line-height:1.6}
+#reader-cover .cover-stands.formatted{font-size:.95rem}
 .cover-stands:has(.cover-section){width:100%}
 .cover-heading:has(.md-table-wrap){grid-column:1 / -1}
 .cover-stands:has(.md-table-wrap){width:100%;min-width:0}
@@ -1559,22 +1559,22 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   color:var(--muted); background:none; border:0; padding:0; font:inherit; cursor:pointer;
   -webkit-tap-highlight-color:transparent;
 }
-.ask-choice-close {
+.ask-choice-close:not(.ask-choice-chip) {
   position:absolute; inset-block-end:0; inset-inline-end:0;
   display:grid; place-items:center; inline-size:24px; block-size:24px; border-radius:50%; font-size:1.15rem;
 }
-.ask-choice-close::before {
+.ask-choice-close:not(.ask-choice-chip)::before {
   content:''; position:absolute; inset:0; margin:auto; inline-size:24px; block-size:24px; border-radius:50%;
 }
 .ask-choice-reopen { text-decoration:underline; }
 :is(.ask-choice-close,.ask-choice-reopen):focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 :is(.ask-choice-close,.ask-choice-reopen):disabled { opacity:.55; cursor:default; }
 @media (hover:hover) {
-  .ask-choice-close:hover:not(:disabled)::before { box-shadow:inset 0 0 0 1px var(--line); }
+  .ask-choice-close:not(.ask-choice-chip):hover:not(:disabled)::before { box-shadow:inset 0 0 0 1px var(--line); }
 }
 @media (pointer:coarse) {
   .ask-choice-lines { --ask-close-space:50px; min-block-size:44px; }
-  .ask-choice-close { inline-size:44px; block-size:44px; }
+  .ask-choice-close:not(.ask-choice-chip) { inline-size:44px; block-size:44px; }
   .ask-choice-reopen { position:relative; }
   .ask-choice-reopen::before {
     content:''; position:absolute; inset-inline:-8px; inset-block-start:50%; block-size:44px;
@@ -1915,11 +1915,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-reader-wait .cover-answer{padding:.15rem .6rem;border-color:var(--line)}
 .cover-reader-wait .cover-wait-reply{display:inline-flex;align-items:center}
 .cover-reader-wait .cover-payload-acceptance{flex-wrap:wrap;gap:.35rem}
-/* Reserve the stale button’s edge without inserting a gap after Other. */
-.cover-reader-wait .ask-choice-lines{--ask-close-space:34px;padding-inline-end:var(--ask-close-space)}
-.cover-reader-wait .ask-choice-lines > :is(.ask-choice-other,.ask-review-trigger){margin-inline-end:0}
-.cover-reader-wait .ask-choice-lines:has(> .ask-choice-chip[data-wrapped]){padding-block-end:0}
-.cover-reader-wait .ask-choice-other{border-color:transparent;border-style:solid;text-decoration:underline}
+.cover-reader-wait :is(.ask-choice-other,.ask-choice-close){border-color:transparent;border-style:solid;text-decoration:underline;color:var(--muted)}
 .cover-payload-acceptance .ask-snooze{border:1px dashed var(--muted);text-decoration:none}
 .cover-choice-destination{
   justify-self:start;background:none;border:0;color:var(--muted);font-size:.78rem;font-weight:650;
@@ -1955,7 +1951,6 @@ a.cover-wait-source:hover{text-decoration:underline}
   .cover-reader-wait :is(.ask-choice-chip,.cover-answer,.ask-choice-close){
     min-block-size:44px;min-inline-size:44px
   }
-  .cover-reader-wait .ask-choice-lines{--ask-close-space:50px}
 }
 .cover-chart-words {
   display: block;

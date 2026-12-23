@@ -671,17 +671,17 @@ export class WikiPageFrame {
     this.setProposedCount(this.proposedCount);
   }
 
-  async openProposed({ tonight = false, focus = null } = {}) {
+  async openProposed({ tonight, focus = null } = {}) {
     this.search.cancelOpen();
     if (this.proposalOpening) {
-      if (tonight) this.proposalQueue?.filter(true);
+      if (tonight != null) this.proposalQueue?.filter(tonight);
       return;
     }
     if (!this.proposals) return;
     const page = this.pageAbort;
     if (this.discussions && !await this.discussions.fold(false)) return;
     if (!this.active() || this.pageAbort !== page || this.proposalOpening) return;
-    const showSetAside = !tonight && !this.proposedCount && !this.hasSuggestions && this.hasSetAside;
+    const showSetAside = tonight == null && !this.proposedCount && !this.hasSuggestions && this.hasSetAside;
     this.closePhoneContents();
     this.closePage();
     const opening = this.proposalOpening = {};
@@ -696,7 +696,7 @@ export class WikiPageFrame {
       const { WikiProposed } = await import('./wiki-proposed.mjs');
       if (!current()) return;
       this.proposalQueue = new WikiProposed({
-        ...this.proposals, host: this.pageBody, wikiId: this.wiki.id, current, showSetAside,
+        ...this.proposals, host: this.pageBody, wikiId: this.wiki.id, current, showSetAside, tonight,
         topicId: this.wiki.topic_id, pendingKey: this.proposalKey, suggestionKey: this.suggestionKey,
         read: this.read, wikiCurrent: () => this.active(), focus,
         hasSuggestions: this.hasSuggestions, keeperName: this.wiki.keeper_name, wikiName: this.wiki.name,

@@ -27,6 +27,7 @@ class Element {
       handlers: {}, href: '', target: '', rel: '', title: '', scrollLeft: 0, scrollWidth: 0, clientWidth: 0, isConnected: true });
     this.style = { props: {}, textAlign: '', setProperty(name, value) { this.props[name] = value; } };
   }
+  get children() { return this.childNodes.filter(node => node.nodeType === 1); }
   get classList() {
     const names = () => this.className.split(' ').filter(Boolean);
     return { add: (...more) => { this.className = [...new Set([...names(), ...more])].join(' '); },
@@ -1332,4 +1333,147 @@ test('rendered carets round-trip through the source map without borrowing quote 
     const empty = render('');
     assert.deepEqual(format.caretRangeOf(empty, 0).start, [empty, 0]);
   } finally { delete doc.createRange; }
+});
+
+test('bare IDs batch across cards, paint only after resolution and quote the written spelling', async t => {
+  const links = await import('../web/links.mjs');
+  const before = globalThis.location;
+  globalThis.location = new URL('https://example.test/?topic=t1');
+  t.after(() => { globalThis.location = before; links.resolveIdsWith(null); openLinksWith(null); });
+  const queries = [], opened = [];
+  const names = ['Arrival plan', 'Harbor', 'Berths', 'Guide', 'Pier', 'Tides', 'Message in Harbor'];
+  const ids = ['m', 't', 'n', 'wiki', 'kp', 'k', 'm'].map((p, i) => p + '-' + String(i + 1).repeat(8));
+  const full = ids.map(id => id + 'f'.repeat(24)), topic = '?topic=' + full[1];
+  const urls = [topic + '&message=' + full[0], topic, '?workspace=w1&page=' + full[2],
+    topic + '&wiki=' + full[3], topic + '&wiki=' + full[3] + '&page=' + full[4],
+    topic + '#act=wiki-fact&choice=' + full[5], topic + '&message=' + full[6]];
+  const items = ids.map((id, i) => ({ id, title: names[i], full_id: full[i], link: urls[i] }));
+  openLinksWith(route => opened.push(routeHref(route)));
+  let answer;
+  links.resolveIdsWith(batch => { queries.push(batch); return new Promise(resolve => { answer = resolve; }); });
+  const body = 'Use (' + ids.join(', ') + ') and m-deadbeef.';
+  const host = passages(body), other = render('Trip notes\n\n' + ids[0], { editablePlain: true });
+  const hidden = render('`m-aaaaaaaa` [t-eeeeeeee](?topic=named)\n\n```\nkp-ffffffff\n```');
+  assert.equal(host.textContent, body);
+  assert.equal(byTag(host, 'a').length, 0);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(queries, [[...ids, 'm-deadbeef']]);
+  answer(items);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const anchors = byTag(host, 'a');
+  assert.deepEqual(anchors.map(a => a.title), ids);
+  assert.deepEqual(anchors.map(a => a.textContent), names);
+  assert.equal(byTag(other, 'a')[0].title, ids[0]);
+  assert.equal(byTag(hidden, 'a').length, 1);
+  assert.ok(host.textContent.endsWith('and m-deadbeef.'));
+  for (const [i, a] of anchors.entries()) {
+    assert.equal(a.href, urls[i]);
+    const text = a.childNodes[0];
+    const from = format.sourcePosition(text, 1), to = format.sourcePosition(text, 2, true);
+    assert.equal(format.copyDrawnPassage(host, from, to), ids[i]);
+    for (const click of a.handlers.click) click({ button: 0, stopPropagation() {}, preventDefault() {} });
+  }
+  assert.deepEqual(opened, urls);
+  assert.deepEqual(byTag(passages(body), 'a').map(a => a.title), ids);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(queries.length, 1, 'even an omitted ID is cached');
+});
+
+test('ID lookups cap each batch at 50 and retry transient errors without a stale page repaint', async t => {
+  const links = await import('../web/links.mjs');
+  t.after(() => links.resolveIdsWith(null));
+  const ids = Array.from({length: 103}, (_, i) => 'm-' + i.toString(16).padStart(8, '0'));
+  const seen = [];
+  links.resolveIdsWith(async batch => {
+    seen.push(batch);
+    if (seen.length === 1) throw Error('offline');
+    return [];
+  });
+  const body = ids.concat(ids).join(' ');
+  const host = render(body);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(seen.map(batch => batch.length), [50, 50, 3]);
+  assert.deepEqual(seen.flat(), ids);
+  assert.equal(host.textContent, body);
+  render(body);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(seen[3], ids.slice(0, 50));
+  let finish;
+  links.resolveIdsWith(() => new Promise(resolve => { finish = resolve; }));
+  const old = render(ids[0]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  links.resolveIdsWith(null);
+  finish([{id: ids[0], title:'From a prior page', link:'?topic=t1'}]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(old.textContent, ids[0]);
+});
+
+test('a late ID answer preserves active selection and the offset of a composed card', async t => {
+  const links = await import('../web/links.mjs');
+  const before = globalThis.location;
+  globalThis.location = new URL('https://example.test/?topic=t1');
+  t.after(() => {
+    globalThis.location = before;
+    links.resolveIdsWith(null);
+    delete doc.getSelection; delete doc.addEventListener;
+  });
+  const id = 'm-12345678', prefix = '## Crossing\n\n', body = 'Go to ' + id + ' now.';
+  let resume, selected;
+  doc.getSelection = () => ({ isCollapsed: !selected, containsNode: node => node === selected });
+  doc.addEventListener = (type, fn) => { assert.equal(type, 'selectionchange'); resume = fn; };
+  links.resolveIdsWith(async () => [{ id, title: 'Arrival plan', link: '?topic=t1&message=' + id }]);
+  const card = new Element('span'), words = render(body);
+  card.append(words);
+  format.composeFormattedWords(card, prefix + body, 1, [{ node: words, offset: prefix.length }]);
+  selected = walk(words).find(n => n.data === id);
+  assert.ok(selected);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(words.textContent, body);
+  selected = null; resume();
+  const name = byTag(words, 'a')[0].childNodes[0];
+  assert.equal(name.data, 'Arrival plan');
+  const start = format.sourcePosition(name, 1), end = format.sourcePosition(name, 2, true);
+  assert.equal(format.copyDrawnPassage(card, start, end), id);
+});
+
+test('changing readers cancels the old batch and forgets cached names and omitted IDs', async t => {
+  const links = await import('../web/links.mjs');
+  const before = globalThis.location;
+  globalThis.location = new URL('https://example.test/?topic=t1');
+  t.after(() => { globalThis.location = before; links.resolveIdsWith(null); });
+  const ids = Array.from({ length: 55 }, (_, i) => 'm-' + i.toString(16).padStart(8, '0'));
+  const row = (id, title) => ({ id, title, link: '?topic=t1&message=' + id });
+  const seen = [];
+  let complete, signal;
+  links.resolveIdsWith(async (batch, current) => {
+    seen.push(batch);
+    if (seen.length === 1) return [row(ids[0], 'Earlier reader')];
+    signal = current;
+    return new Promise(resolve => { complete = resolve; });
+  });
+  const initial = render(ids.slice(0, 2).join(' '));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(initial.textContent, 'Earlier reader ' + ids[1]);
+  const pending = render(ids.slice(2).join(' '));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const fresh = [];
+  links.resolveIdsWith(async batch => { fresh.push(...batch); return [row(ids[1], 'Later reader')]; });
+  assert.equal(signal.aborted, true);
+  const current = render([ids[0], ids[1], ids[2], ids.at(-1)].join(' '));
+  complete([row(ids[2], 'Expired answer')]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(seen.map(batch => batch.length), [2, 50]);
+  assert.deepEqual(fresh, [ids[0], ids[1], ids[2], ids.at(-1)]);
+  assert.equal(pending.textContent, ids.slice(2).join(' '));
+  assert.equal(current.textContent, [ids[0], 'Later reader', ids[2], ids.at(-1)].join(' '));
+});
+
+test('the reader uses the batch limit supplied by Core', async t => {
+  const links = await import('../web/links.mjs');
+  t.after(() => links.resolveIdsWith(null));
+  const calls = [];
+  links.resolveIdsWith(async ids => { calls.push(ids); return []; }, null, 2);
+  render('m-11111111 m-22222222 m-11111111 m-33333333');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(calls, [['m-11111111', 'm-22222222'], ['m-33333333']]);
 });

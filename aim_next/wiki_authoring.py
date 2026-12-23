@@ -54,6 +54,7 @@ Recording: the keeper records directly
   description, notes and sections. A section has a name and may have a view,
   facts and tasks. Each entry needs subject and words. Dates take YYYY-MM-DD
   or YYYY-MM-DDTHH:MM without a zone. Set one to true for a single value.
+  A fact can link to a question with "answers": "QUESTION_ID".
   Views are set before facts. Repeating a file keeps matching entries.
   Check each page and the Wiki totals. Split by page above 12 pages,
   300 facts and tasks combined or 256 KiB.
@@ -144,17 +145,30 @@ REVISION to change it. Add --wiki WIKI when you want to read the rows.
 
 For a Wiki that learns a subject
 
-1. Answer each opening question first and keep it current.
+1. Run know research WIKI to read Home. Follow More for later questions.
+   Use each open question's ID.
+2. Write each answer and its supporting facts in plain English for the reader.
    Put the one-sentence answer on the first line, details below.
-   Keep that line within 160 characters. Run wiki check PAGE on Home to check every opening answer.
-2. Use one subject per thing, such as a place, product, or rule.
+   Keep that line within 160 characters. For direct recording, use
+   know add TOPIC --subject SUBJECT --sources JSON --answers QUESTION WORDS
+   File the returned revision with fact place, or give a fact in wiki build
+   the field "answers": "QUESTION_ID".
+   When Ask before recording is on, use know propose.
+   Include --answers QUESTION in the offer and leave Record to the person.
+3. Run wiki check PAGE on Home to check every opening answer.
+4. Run wiki ran WIKI to record the run even if some questions remain open.
+   Report any gaps. Include --wiki-done WIKI when replying about completion.
+
+Organize supporting facts
+
+1. Use one subject per thing, such as a place, product, or rule.
    On a concept page, file each claim in Evidence with `--field Strength --value Strong`, or Moderate or Early.
-3. Use short values under the same labels. Keep explanations in the fact's words.
-4. Use the statuses open, being built, proposed, planned, and closed.
-5. Use a date when known. For a known event without a date, use Opens with
+2. Use short values under the same labels. Keep explanations in the fact's words.
+3. Use the statuses open, being built, proposed, planned, and closed.
+4. Use a date when known. For a known event without a date, use Opens with
    the value "No date yet".
-6. Keep disagreeing sources as two sourced facts and mark the disagreement.
-7. Put the comment instructions in a fact in the section where they belong.
+5. Keep disagreeing sources as two sourced facts and mark the disagreement.
+6. Put the comment instructions in a fact in the section where they belong.
    fact place FACT --page PAGE --section SECTION --field "You can" --date YYYY-MM-DD --expected REVISION
    Use the fact's words for the details. Leave out --date when you first
    place an undated fact. In a Wiki that asks before recording, use know propose

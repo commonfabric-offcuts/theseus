@@ -1904,6 +1904,8 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 }
 .wiki-schedule-days { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .3rem; }
 .wiki-schedule .wiki-schedule-days button {
+  /* The pressed fill already signals the tap. A native overlay tints just the last day. */
+  -webkit-tap-highlight-color: transparent;
   padding: 0;
   min-height: 2.3rem;
   border: 1px solid var(--knowledge-line);
@@ -2276,7 +2278,25 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
   background: color-mix(in srgb, var(--knowledge-ink) 9%, transparent);
 }
 .topic-wiki-grid .topic-pin-name { font-weight: 550; }
-.topic-wiki-choice .discussion-unread { position: absolute; inset: .25rem .2rem auto auto; }
+.topic-wiki-tile { position: relative; min-width: 0; }
+.topic-wiki-choice .discussion-unread { position: absolute; inset: .25rem auto auto .2rem; }
+.topic-wiki-menu {
+  position: absolute; top: 0; right: 0; width: 1.6rem; min-height: 1.6rem;
+  padding: 0; border: 0; border-radius: .35rem; background: var(--pin-fill);
+  color: var(--knowledge-muted); opacity: 0; -webkit-touch-callout: none;
+}
+.topic-wiki-tile:is(:hover, :focus-within) .topic-wiki-menu,
+.topic-wiki-menu[aria-expanded=true] { opacity: 1; }
+.topic-wiki-menu:is(:hover, [aria-expanded=true]) { color: var(--knowledge-ink); background: var(--row-current); }
+@media (max-width: 760px), (pointer: coarse) {
+  .topic-wiki-tile:not([hidden]) { display: flex; flex-direction: column; align-items: center; align-self: stretch; }
+  .topic-wiki-menu { position: static; opacity: 1; width: 44px; min-height: 44px; margin-top: auto; }
+  /* The sheet can cover its opener before the browser's tap highlight fades. */
+  .topic-wiki-tile, .topic-wiki-tile button, .menu-sheet[aria-label="This wiki"] button {
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  }
+}
 .topic-wiki-meta {
   display: flex; flex-wrap: wrap; justify-content: center;
   max-inline-size: 100%; margin-top: -.1rem;
@@ -2385,7 +2405,7 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
   content: attr(data-dossier-selection-count); color: var(--knowledge-accent); font-size: .6875rem;
 }
 /* A preceding Undo notice must not cover the next shelf menu's last actions. */
-body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"]):has(> .menu-heading) {
+body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"],[aria-label="This wiki"]):has(> .menu-heading) {
   z-index: 96;
 }
 @media (prefers-reduced-motion: reduce) {

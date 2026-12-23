@@ -121,6 +121,10 @@ keeps its own start time and retry action. A delayed background check appears
 here after 20 seconds. Save, access and unconfirmed send notices stay by the
 action. The initial page keeps its opening notice until the rail is ready.
 
+A failed rail refresh also turns the dot amber. The panel names what
+couldn’t refresh, even if the feed is still live. The next successful read
+or reconnection clears that warning. A pending read keeps the current colour.
+
 Green means all good. After three quiet seconds a feed gap highlights the
 dot. It says **Theseus is updating** only with both a stop signal and a
 starting release. After 20 seconds the panel says **Still updating** or

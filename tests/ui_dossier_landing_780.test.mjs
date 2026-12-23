@@ -104,7 +104,9 @@ test('780 outline emits landing intent for pointer/Return/tap path and native hr
   link.onclick({button:0,preventDefault(){prevented=true;}});
   const dossier = { ...target(), land: 'dossier' };
   assert.equal(prevented,true);assert.deepEqual(calls,[dossier]);
-  assert.deepEqual(parseRoute(new URL(link.href,'https://fixture/')),dossier);
+  // The fallback destination now lives on the row for Open in new tab (1663).
+  assert.equal(link.getAttribute('href'), null);
+  assert.deepEqual(parseRoute(new URL(link.dataset.href,'https://fixture/')),dossier);
 });
 
 test('a starred dossier has a scoped landing and keeps the separate topic paging runs', async () => {

@@ -135,7 +135,7 @@ export class OpeningView {
     if(host.dataset.key===key)return;host.dataset.key=key;
     const words=d.sourceMessage?d.sourceMessage.body.replace(/\s+/g,' ').trim():'';
     const cut=words.length>240,quote=el('blockquote',d.sourceMessage?undefined:'The message is being read…');
-    if(d.sourceMessage)quote.append(`${d.sourceMessage.author}: `,...wordNodes(cut?words.slice(0,239):words,{partial:cut}),cut?'…':'');
+    if(d.sourceMessage)quote.append(`${d.sourceMessage.author}: `,...wordNodes(cut?words.slice(0,239):words,{partial:cut,idSource:d.sourceMessage.body,collapse:true}),cut?'…':'');
     host.replaceChildren(el('h2','Answers a message'),quote);
     if(d.sourceError){
       host.append(el('p','The topics already started from this message could not be read. '+d.sourceError,'notice'),

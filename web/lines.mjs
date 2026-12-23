@@ -1,4 +1,4 @@
-import { unreached, unanswered, answeredAfter, attemptOf, heard, isBusy, readMessage } from './api.mjs';
+import { unreached, unanswered, answeredAfter, refreshedAfter, attemptOf, heard, isBusy, readMessage } from './api.mjs';
 import { finishPageNotice, reportScriptFault } from './page-notices.mjs';
 
 // The lines the page writes what went wrong into: its status line, the
@@ -17,8 +17,9 @@ import { finishPageNotice, reportScriptFault } from './page-notices.mjs';
 // the connection goes before anything answers; once something has answered
 // since its failure it is gone for good. Words beside such a failure say what
 // it stopped, and the page does that again or the person asks again. Words
-// with no failure, a failure Theseus answered, or a control the line offers
-// stay as written.
+// with no failure or a control the line offers stay as written. The rail
+// also reports failed refreshes in Connection until a read succeeds, even
+// when Theseus answered the failed read and the feed is still live.
 const parts = what => [what].flat().filter(part => part !== '' && part !== null && part !== undefined);
 const failure = part => typeof part?.message === 'string';
 const words = part => typeof part === 'string' || failure(part);
@@ -35,8 +36,13 @@ export const lineText = what => [...new Set(parts(what).filter(words).map(part =
 const connection = new Map();
 const connectionRows = new WeakMap();
 
-// Only transport-only lines opt in. A local notice with its own action
-// remains in its original place, including unconfirmed sends and saves.
+// Only the registered rail lines can hand a failed refresh to Connection.
+// Commands, access refusals and notices with actions stay with their owner.
+function failedRefresh(error) {
+  const at = attemptOf(error);
+  return Boolean(at?.view) && at.status !== 401 && at.status !== 403 &&
+    (at.status >= 500 || at.details?.error?.code === 'REQUEST_UNCONFIRMED' || isBusy(at));
+}
 export function connectionRow(element, write) {
   if (!write) { connectionRows.delete(element); connection.delete(element); return; }
   connectionRows.set(element, write);
@@ -55,10 +61,17 @@ const paint = (element, given) => {
   if (controls.length) element.append(' ', ...controls);
   showLineVisibility(element, given.length > 0);
 };
-const settle = (element, { given, at }) => {
+const settle = (element, { given, at, refresh }) => {
+  const row = connectionRows.get(element);
+  if (refresh) {
+    const cleared = refreshedAfter(at);
+    if (cleared) connection.delete(element);
+    // No local paint here. A previous save notice may still own the line.
+    row(cleared ? '' : refresh, 'refresh');
+    return;
+  }
   if (answeredAfter(at)) connection.delete(element);
   const shows = unanswered(at);
-  const row = connectionRows.get(element);
   if (row) {
     row(shows ? lineText(given) : '');
     paint(element, []);
@@ -77,8 +90,14 @@ export function showLine(element, what) {
     if (!given.length) return;
   }
   const failures = given.filter(failure);
-  if (failures.length && given.every(words) && failures.every(unreached)) {
+  const refreshes = connectionRows.has(element) ? failures.filter(failedRefresh) : [];
+  if (failures.length && given.every(words) && failures.every(error => unreached(error) || refreshes.includes(error))) {
     const line = { given, at: Math.max(...failures.map(part => attemptOf(part).at)) };
+    if (refreshes.length) {
+      // A delayed handler must not displace a newer warning.
+      if (refreshedAfter(line.at) || connection.get(element)?.at > line.at) return;
+      line.refresh = lineText(refreshes.map(error => readMessage(attemptOf(error).view)));
+    }
     connection.set(element, line);
     settle(element, line);
   } else {

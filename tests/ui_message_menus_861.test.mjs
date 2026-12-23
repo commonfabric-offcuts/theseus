@@ -39,7 +39,7 @@ function fixture({ phone = false, below = false, starred = false, folded = false
     quote: () => calls.push(['quote']), toggleLayout: () => calls.push(['layout']), names: () => ['fixture-agent'], notice: error => calls.push(['notice', error.message]) };
   let menu;
   const steps = ['↑', '↓'].map(textContent => Object.assign(doc.createElement('button'), { textContent }));
-  const env = { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, feedMessages: () => r.messages, views: null, messageWindows: null, dossierDestinations: () => [], location: { href: 'http://fixture/' },
+  const env = { personPage: null, ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, feedMessages: () => r.messages, views: null, messageWindows: null, dossierDestinations: () => [], location: { href: 'http://fixture/' },
     window: { matchMedia: () => ({ matches: phone }) }, document: doc, stackFeed: feed, stackMenuItems, dossierReplyMenuItem, topicUnavailable: false, outcomeReached: false,
     topic: { id: 't-fixture' }, topicState:null, retired: false, registry, reader, messageEdit: null, pipelineRow: { on: true }, pipelineAddFor: null,
     bootstrap: { actor: 'fixture-human' }, messageEntries: new Map(), cardScroll: { clipped: () => true, showFull: () => calls.push(['full']) },

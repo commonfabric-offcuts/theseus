@@ -265,7 +265,7 @@ test('the rail lists the same tools by name, each opening its page, the open one
   section.hidden = true;
   await new ToolsRail({ section, host, workspace: 'kites', current: 'meter', instanceId: 'i', read: h.read, open: h.open, doc: h.doc }).load();
   assert.equal(section.hidden, false);
-  assert.deepEqual(host.children.map(link => [link.textContent, link.href, link.getAttribute('aria-current')]),
+  assert.deepEqual(host.children.map(link => [link.textContent, link.dataset.href, link.getAttribute('aria-current')]),
     [['Spool winder', '?workspace=kites&tool=spool', null], ['Wind meter', '?workspace=wind&tool=meter', 'page']]);
   const e = harness(t, { tools: toolsAnswer() });
   const empty = e.dom.host();

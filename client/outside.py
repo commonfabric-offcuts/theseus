@@ -258,6 +258,9 @@ def writing(client, options):
                                      "start": start, "end": start + len(options.quote)}
         else:
             args["reply_without_quote"] = options.without_quote
+        for field in ("exchange", "no_exchange"):
+            if getattr(options, field) is not None:
+                args[field] = getattr(options, field)
         if options.tells:
             args["no_decision"] = "This reply gives information."
     else:
@@ -347,6 +350,9 @@ def parser():
             quote = write.add_mutually_exclusive_group(required=True)
             quote.add_argument("--quote")
             quote.add_argument("--without-quote")
+            exchange = write.add_mutually_exclusive_group()
+            exchange.add_argument("--exchange", metavar="LABEL")
+            exchange.add_argument("--no-exchange", metavar="REASON")
         else:
             write.add_argument("--reason", default="A separate subject")
         write.add_argument("text", nargs="+", help="Message text, or - to read standard input")
