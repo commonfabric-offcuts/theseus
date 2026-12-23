@@ -258,7 +258,8 @@ class ScheduledActions(ScheduleCase):
             notice, = action_notices.pending(db, "owner", None, None, None)
             self.assertEqual((notice["text"], notice["reply_id"]), (CHECK["text"], result["reply_message_id"]))
             self.assertFalse(action_notices.pending(db, "owner", None, None, self.root))
-            plan = [r["detail"] for r in db.execute("EXPLAIN QUERY PLAN " + statements[0])]
+            query = next(s for s in statements if "FROM metadata n" in s)
+            plan = [r["detail"] for r in db.execute("EXPLAIN QUERY PLAN " + query)]
             self.assertTrue(any("SEARCH n " in row and "key>?" in row and "key<?" in row for row in plan), plan)
             self.assertFalse(any("SCAN " in row for row in plan), plan)
 
@@ -347,3 +348,18 @@ class ScheduledActions(ScheduleCase):
         self.assertNotIn("ask_id", self.action())
         self.assertEqual(self.action()["runs"][0]["reason"], "said skip")
         self.assertFalse(self.notices())
+
+    def test_generated_question_cannot_be_given_an_impossible_update_request(self):
+        ask = self.due()
+        self.rejected(self.command("message.refresh", target={"message_id": ask},
+                                   expected={"message_revision": 1}), "UPDATE_AUTHOR_REQUIRED")
+
+    def test_generated_question_cannot_answer_health_watch_in_another_dossier(self):
+        from test_pipeline_steering import PipelineCase
+
+        self.committed(PipelineCase.on(self, ships_in_releases=True))
+        source = self.post("Please check", addressees=["agent-a"], intent="ask")
+        ask = self.due()
+        self.rejected(self.command("message.answered_in", {"answer_id": ask}, {"message_id": source},
+                                   actor="agent-a"), "INVALID_ARGUMENT")
+        self.assertFalse(self.sql("SELECT 1 FROM health_post_answers WHERE source_id=?", (source,)))

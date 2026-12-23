@@ -13,7 +13,7 @@ from typing import NamedTuple
 from .contract import Refusal
 from .cover_values import action_definition, has_cover_words
 from .delivery import _now_ms
-from .operation_records import run_notice
+from .operation_records import generated_action_notice
 
 
 WRITER_SCHEMA = [
@@ -101,7 +101,7 @@ class CoverRefresh:
         self._refuse_if_closed(db, actor, topic["workspace_id"])
         if not is_cover:
             author = db.execute("SELECT kind,enabled FROM actors WHERE id=?", (message["author_id"],)).fetchone()
-            if author["kind"] != "agent" or message["author_id"] == actor or run_notice(db, message["id"]):
+            if author["kind"] != "agent" or message["author_id"] == actor or generated_action_notice(db, message["id"]):
                 raise Refusal("UPDATE_AUTHOR_REQUIRED", "Ask for update is only for another agent's message")
             if not author["enabled"]:
                 raise Refusal("UPDATE_AUTHOR_UNAVAILABLE", "This message's author is unavailable; the message is kept")

@@ -26,6 +26,10 @@ def pending(db, actor, workspace, excluded_workspace, excluded_root, *, quiet=()
     # Seek this reader's pending keys, then check the exact reply, delivery
     # and current topic access. Never walk the topic or its cover history.
     prefix = _prefix(actor)
+    upper = prefix[:-1] + ";"
+    # Keep the common empty read to a single covering-index seek.
+    if not db.execute("SELECT 1 FROM metadata WHERE key>=? AND key<? LIMIT 1", (prefix, upper)).fetchone():
+        return []
     rows = db.execute(
         "SELECT n.value,m.topic_id,t.workspace_id,m.author_id,run.reply_to,"
         "json_extract(op.outcome,'$.result.action_id'),json_extract(op.outcome,'$.result.cover_revision') "
@@ -41,7 +45,7 @@ def pending(db, actor, workspace, excluded_workspace, excluded_root, *, quiet=()
         # A person's ordinary delivery is reused when edited words become unread again.
         "WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL AND d.revision=1 "
         "AND d.state='acknowledged') ORDER BY json_extract(n.value,'$.at_ms') DESC,n.key LIMIT 20",
-        dict(prefix=prefix, upper=prefix[:-1] + ";", actor=actor, workspace=workspace, excluded=excluded_workspace,
+        dict(prefix=prefix, upper=upper, actor=actor, workspace=workspace, excluded=excluded_workspace,
              excluded_root=excluded_root, quiet=_json(list(quiet))))
     items = []
     for value, topic, outcome, author, root, action, revision in rows:
