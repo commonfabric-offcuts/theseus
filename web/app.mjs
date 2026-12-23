@@ -1941,6 +1941,12 @@ const cardEditWords = target => {
   const designed = target?.closest?.('.inline-code-editable')?.closest('[data-designed-words]');
   return designed?.closest('.message-card') ? designed : null;
 };
+// Extend a double-click only to the card's own padding and waiting line.
+// Sibling tools, folded headers and nested replies have their own actions.
+function editCardPadding(target) {
+  const card = target.closest('.message-card');
+  return target === card || target.closest('.reply-wait')?.parentElement === card ? card : null;
+}
 const messageEditShowing = () => Boolean(messageEdit?.host || reader?.editing);
 const activeMessageField = () => messageEdit?.view?.field ?? reader?.editing?.field;
 
@@ -1948,22 +1954,30 @@ function editOwnWords(event, cardWords) {
   const previous = openingWordEdit;
   if (retired || !reader || !bootstrap || event.defaultPrevented || event.detail < 1 ||
       messageEdit && (!previous || messageEditShowing())) return false;
+  const twice = event.detail === 2;
   const presentation = reader.dialog.open ? readerTextEdit(event) : null;
   const words = presentation ? reader.sourceBody : cardWords;
-  if (!words) return false;
-  const card = !presentation && words.closest('.message-card');
+  const target = event.target;
+  if (twice && (editClickControl(target) || target.closest('svg, .chip, .message-reactions, .message-author, .card-image, .attachments'))) return false;
+  const card = !presentation && (words?.closest('.message-card') || (twice && editCardPadding(target)));
+  if (!presentation && (!card || card.dataset.folded === 'true')) return false;
   const id = presentation ? presentation.source.source_ref.id : card?.dataset.id;
   const openingReply = card && card.hasAttribute('data-agent-day-reply');
   const surface = openingReply ? topicAgents?.day?.openingReplySurface(card) : null;
   if (!presentation && (reader.dialog.open || (openingReply && !surface?.current()) ||
       !mayEdit(openingReply ? surface.item : feedMessages().get(id), editRights()))) return false;
-  const point = messageEditPoint(words, event.clientX, event.clientY);
-  if (!point) return false;
+  const point = words && messageEditPoint(words, event.clientX, event.clientY);
+  if (!point && (!twice || previous || messageEdit)) return false;
   event.preventDefault();
   event.stopImmediatePropagation();
   window.getSelection?.()?.removeAllRanges();
   if (editPointer.hadSelection) {
     if (presentation) reader.disarm();
+    return true;
+  }
+  if (!point) {
+    // Use the menu's end-of-message placement, even with a retained draft.
+    run(() => presentation ? editMessage(id, $('reader-menu')) : editMessageInCard(id, null, surface));
     return true;
   }
   if (previous?.words === words && previous.point.selectWord && previous.point.gesture === readingGesture) return true;
@@ -8391,11 +8405,12 @@ function readerPaletteControls(items) {
 }
 
 // The Reader's text borrows the same Edit descriptor and More focus return.
-// Controls and whitespace keep their own gestures; eligibility is read anew.
+// Only a double-click also accepts the source pane’s own empty space.
 function readerTextEdit(event) {
   const body = $('source-body'), target = event.target;
-  if (!reader.dialog.open || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
-      target === body || !body.contains(target) || target.closest('a, button, input, textarea, select, [contenteditable], [role="button"], img, svg')) return null;
+  const padding = event.detail === 2 && (target === body || target === body.closest('.reading-pane'));
+  if (!reader.dialog.open || !plainPointerClick(event) || (!padding && (target === body || !body.contains(target))) ||
+      target.closest('a, button, input, textarea, select, [contenteditable], [role="button"], img, svg')) return null;
   const p = registry.current, ref = p?.source?.source_ref;
   return ref?.kind === 'message' && !p.sourceUnavailable && editableReaderSource(p.source) ? p : null;
 }
