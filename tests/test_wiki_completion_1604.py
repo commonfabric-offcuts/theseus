@@ -11,7 +11,7 @@ from test_schedule_timing import utc_ms
 import test_wiki_cadence_1132 as cadence
 
 
-class CompletionCase(AgentCLIBase):
+class ScheduledWikiCase(AgentCLIBase):
     clock = cadence.WikiCadenceCase.clock
     renew = cadence.WikiCadenceCase.renew
     create = cadence.WikiCadenceCase.create
@@ -61,6 +61,8 @@ class CompletionCase(AgentCLIBase):
         return self.command("message.choose", {"ordinal": ordinal}, {"message_id": mid},
                             {"message_revision": revision})
 
+
+class CompletionCase(ScheduledWikiCase):
     def proposal(self):
         self.committed(self.command("knowledge.propose", {
             "subject": "Pier", "words": "The ferry is back.", "why": "Seasonal service",

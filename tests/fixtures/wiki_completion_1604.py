@@ -4,7 +4,18 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 
-def setup(store, command, agent, owner, proposed, before, handoff=None):
+def control(store, command, on_team, owner, request):
+    if request["method"] == "wiki_missed_result":
+        record = store.view(owner, "knowledge_wiki", {"wiki_id": request["wiki"]})["wiki"]
+        question = store.view(owner, "source", {"source_ref": {"kind": "message", "id": request["ask"]}})["question"]
+        return dict(tell=record["keeper_tell"]["message_id"], waiting=question["waiting_on"])
+    if request["method"] == "wiki_missed_setup":
+        return setup(store, command, on_team("missed"), owner, False, request["before"], missed=True)
+    return setup(store, command, on_team("completion"), owner, request["proposed"], request["before"],
+                 request.get("handoff"))
+
+
+def setup(store, command, agent, owner, proposed, before, handoff=None, *, missed=False):
     """Use only the isolated HTTP fixture's ordinary scheduler and commands."""
     def at(day, hour, minute=0):
         return int(datetime(2026, 12, day, hour, minute, tzinfo=timezone.utc).timestamp() * 1000)
@@ -38,6 +49,12 @@ def setup(store, command, agent, owner, proposed, before, handoff=None):
         tick(at(day, 13, 42))
         told = store.view(agent, 'knowledge_wiki', target)['wiki']['keeper_tell']
         store.view(agent, 'source', {'source_ref': {'kind': 'message', 'id': told['message_id']}})
+        if missed:
+            tick(at(day, 15, 43))
+            feed = store.view(owner, 'topic_messages', {'topic_id': 't1'})
+            asks = [row['id'] for row in feed['items'] if row.get('intent') == 'ask' and row['author_id'] == 'theseus']
+            assert len(asks) == (0 if before else 1), asks
+            return dict(ask=asks[0] if asks else None, wiki=wiki, tell=told['message_id'])
         if day == 15 and proposed:
             source = command('message.post', 'pier', {'body': 'Pier works begin on Monday.'}, {'topic_id': 't1'})
             with patch('aim_next.wiki_proposals._now_ms', return_value=at(day, 14, 30)):

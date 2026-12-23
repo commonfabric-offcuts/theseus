@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from . import wiki_missed
 from .ask_guidance import open_answer_reason
 from .delegation import writer_for
 from .contract import Refusal, _body, _identifier, _json, _revision
@@ -136,10 +137,14 @@ class AskCover:
         batch, changes = None, []
         if not stale and self._record_option(option):
             batch, changes = self._record_choice(db, actor, envelope, topic, question, ordinal)
+        missed = wiki_missed.notice(db, ask)
+        # Theseus cannot receive a Tell. Record the owner's public answer
+        # without waking the keeper through a second subscription delivery.
         reply, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
-            **writing, "quotes": [], "addressees": [ask["author_id"]],
-            "reply_to": ask_id, "intent": "tell",
-        }, decision_reply=stale, fold_answered=not stale, own_attachments_only=True)
+            **writing, "quotes": [], "addressees": [] if missed else [ask["author_id"]],
+            "reply_to": ask_id, "intent": None if missed else "tell",
+        }, decision_reply=stale, fold_answered=not stale, own_attachments_only=True,
+            settled_for=(missed["keeper_id"],) if missed else ())
         choice = {"reply_id": reply["message_id"], "option": option, "ordinal": ordinal}
         question.pop("record_undone", None)
         if stale:
@@ -150,6 +155,8 @@ class AskCover:
             raise Refusal("QUESTION_NOT_WAITING", "The reply could not settle this question")
         result = {"message_id": ask_id, "topic_id": topic_id, "choice": choice,
                   "reply_commit_seq": self._commit_seq(db) + 1}
+        if missed and not stale and option == "Retry":
+            affected.extend(wiki_missed.retry(self, db, actor, topic, reply["message_id"], missed))
         if batch:
             result["wiki_record"] = batch
             affected.extend(changes)
@@ -242,7 +249,9 @@ class AskCover:
         # Validate recipients through their own contract before resolving kinds.
         recipients = self._recipients(db, snapshot['addressees']) if intent == 'ask' and private is None else []
         people = [p for p in recipients if p != actor and self._actor(db, p)['kind'] == 'human']
-        required = bool(people) and self._actor(db, writer_for(actor) or actor)['kind'] == 'agent'
+        # Publication checks writer access. Core's disabled system author
+        # also needs the ordinary linked wait for scheduled Wiki alerts.
+        required = bool(people) and self._actor_kind(db, writer_for(actor) or actor) == 'agent'
         if not required:
             if 'ask_wait' in snapshot:
                 raise Refusal('INVALID_ARGUMENT', 'ask_wait belongs to an agent Ask to people; nothing was sent')

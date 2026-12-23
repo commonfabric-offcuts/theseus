@@ -81,6 +81,16 @@ def _open_ask(store, db, actor, topic, wiki_id, mid):
     return row if question and topic["owner_id"] in question["waiting_on"] else None
 
 
+def summary(name, suffix):
+    title = " ".join(name.split())
+    escaped = re.sub(r'([\\`*_[\]<>~:/?#@-])', r'\\\1', title)
+    # Markdown escapes can double a valid 500-character name.
+    room = agent_prose.LIMITS["brief"] - len("**") - len(suffix)
+    if len(escaped) > room:
+        escaped = escaped[:room - 1].rstrip(" \\") + "…"
+    return f"**{escaped}{suffix}"
+
+
 def completion_ask(store, db, actor, topic, wiki, tell, end_ms, counts):
     """Publish or revise one owner Ask in the same transaction as wiki.ran."""
     from .message_edit import current_words
@@ -98,15 +108,7 @@ def completion_ask(store, db, actor, topic, wiki, tell, end_ms, counts):
         return store._wiki_changed(db, topic, wiki_id)
     zone = state.get("schedule", {}).get("timezone", wiki_cadence.PACIFIC)
     window = _window(tell["told_ms"], end_ms, zone)
-    title = " ".join(wiki["name"].split())
-    escaped = re.sub(r'([\\`*_[\]<>~:/?#@-])', r'\\\1', title)
-    # Markdown escapes can double a valid 500-character name. The receipt
-    # retains the full name even when the generated summary needs shortening.
-    suffix = f" is ready.** Ran {window}."
-    room = agent_prose.LIMITS["brief"] - len("**") - len(suffix)
-    if len(escaped) > room:
-        escaped = escaped[:room - 1].rstrip(" \\") + "…"
-    body = f"**{escaped}{suffix}"
+    body = summary(wiki["name"], f" is ready.** Ran {window}.")
     options = ["Looks right", "Needs changes"]
     if receipt["proposed"]:
         options.insert(0, "Review proposals")

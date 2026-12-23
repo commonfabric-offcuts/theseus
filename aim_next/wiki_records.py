@@ -4,7 +4,8 @@ import json
 import re
 import uuid
 
-from . import wiki_cadence, wiki_done
+from . import wiki_cadence, wiki_done, wiki_missed
+from .cadence_plan import HOUR_MS
 from .changes import latest_workspace_resource_change
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision, manages_topic
 from .invite import name_key
@@ -261,7 +262,7 @@ class WikiRecords:
             dict(values, id=wiki_id, workspace=topic['workspace_id'], topic=topic['id'], mode=args['purpose']),
         )
         wiki_cadence.configure(self, db, dict(values, id=wiki_id, mode=args['purpose'], state='current'),
-                               now, schedule=schedule)
+                               now, schedule=schedule, topic=topic)
         request_setup = request_id is not None and args['purpose'] == 'learns'
         if defer or request_setup:
             setup = {'waiting_for_questions': True}
@@ -336,10 +337,11 @@ class WikiRecords:
             dict(values, id=wiki['id']),
         )
         keeper_id = self._wiki_keeper_id(db, current) if keeper_changed else None
+        retired = []
         if (schedule_changed or restore_plan is not None or previous != keeper_id
                 or wiki_cadence.effective_cadence(wiki) != wiki_cadence.effective_cadence(current)):
-            wiki_cadence.configure(self, db, current, now, previous=wiki, resume=resume, schedule=schedule,
-                                   restore_plan=restore_plan)
+            retired = wiki_cadence.configure(self, db, current, now, previous=wiki, resume=resume,
+                                              schedule=schedule, restore_plan=restore_plan, topic=topic)
         receipt = {'wiki_id': wiki['id']}
         if switching or schedule_changed:
             receipt['previous_plan'] = wiki_cadence.saved_plan(wiki, prior)
@@ -352,16 +354,17 @@ class WikiRecords:
                     result, affected = self._tell_wiki_keeper(db, actor, envelope['operation_id'],
                                                               topic, current, keeper_id)
                     if result['changed']:
-                        return dict(receipt, topic_revision=result['topic_revision']), affected
+                        return dict(receipt, topic_revision=result['topic_revision']), retired + affected
         version, affected = self._wiki_changed(db, topic, wiki['id'])
-        return dict(receipt, topic_revision=version), affected
+        return dict(receipt, topic_revision=version), retired + affected
 
     def _set_wiki_state(self, db, topic, wiki, state):
         wiki_id = wiki['id']
         db.execute("UPDATE knowledge_wikis SET state=? WHERE id=?", (state, wiki_id))
-        wiki_cadence.configure(self, db, dict(wiki, state=state), _now_ms(), previous=wiki, preserve_slot=True)
+        retired = wiki_cadence.configure(self, db, dict(wiki, state=state), _now_ms(), previous=wiki,
+                                          preserve_slot=True, topic=topic)
         revision, affected = self._wiki_changed(db, topic, wiki_id)
-        return {'wiki_id': wiki_id, 'state': state, 'topic_revision': revision}, affected
+        return {'wiki_id': wiki_id, 'state': state, 'topic_revision': revision}, retired + affected
 
     def _command_wiki_archive(self, db, actor, envelope):
         target = envelope['target']
@@ -421,11 +424,13 @@ class WikiRecords:
                           (receipt['keeper_id'], receipt['message_id'])).fetchone() is not None
 
     def _tell_wiki_keeper(self, db, actor, operation, topic, wiki, keeper_id, *,
-                          setup=False, ask_again=False, scheduled=False):
+                          setup=False, ask_again=False, scheduled=False, ready_by_ms=None):
         wiki_id = wiki['id']
-        receipt = self._wiki_keeper_tell(db, wiki_id, keeper_id)
-        if receipt is not None and not ((ask_again or scheduled) and self._wiki_keeper_read_tell(db, receipt)):
+        receipt = self._wiki_tell_record(db, wiki_id)
+        if (receipt.get('keeper_id') == keeper_id and not receipt.get('waiting_for_questions')
+                and not ((ask_again or scheduled) and self._wiki_keeper_read_tell(db, receipt))):
             return dict(wiki_id=wiki_id, topic_revision=topic['version'], keeper_tell=receipt, changed=False), []
+        retired = wiki_missed.retire(self, db, topic, wiki_id, receipt)
         name = re.sub(r'([\\`*_[\]<>~:/?#-])', r'\\\1', ' '.join(wiki['name'].split()))
         if setup:
             body = f"The wiki **{name}** is being set up. Its starting questions are still being prepared."
@@ -443,6 +448,7 @@ class WikiRecords:
         receipt = {'keeper_id': keeper_id, 'told_ms': told, 'message_id': message_id}
         if scheduled:
             receipt['scheduled'] = True
+            receipt['deadline_ms'] = ready_by_ms if ready_by_ms is not None else told + 2 * HOUR_MS
         if not setup:
             db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                        (KEEPER_TELL_KEY + wiki_id, _json(receipt)))
@@ -450,9 +456,9 @@ class WikiRecords:
                 wiki_cadence.anchor_weekly(db, wiki, told)
         version = message['topic']['version']
         self._signal_wiki_record(db, topic, wiki_id, version)
-        return dict(wiki_id=wiki_id, topic_revision=version, keeper_tell=receipt, changed=True), affected
+        return dict(wiki_id=wiki_id, topic_revision=version, keeper_tell=receipt, changed=True), retired + affected
 
-    def _command_wiki_tell_keeper(self, db, actor, envelope):
+    def _command_wiki_tell_keeper(self, db, actor, envelope, *, missed_run=False):
         target, args = envelope['target'], envelope['args']
         finish_setup = args.get('finish_setup', False)
         ask_again = args.get('ask_again', False)
@@ -461,7 +467,7 @@ class WikiRecords:
             raise Refusal('INVALID_ARGUMENT', 'Name the Wiki whose keeper should receive the Tell')
         wiki = self._wiki(db, actor, target['wiki_id'])
         topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
-        if ask_again and (wiki['mode'] != 'learns' or finish_setup):
+        if ask_again and (finish_setup or (wiki['mode'] != 'learns' and not missed_run)):
             raise Refusal('INVALID_ARGUMENT', 'Ask again after setting up a Research Wiki')
         setup = self._wiki_tell_record(db, wiki['id'])
         pending = setup.get('waiting_for_questions', False)
@@ -530,12 +536,14 @@ class WikiRecords:
                     # A private pin is optional. Never retry it on a later run, even after an unpin.
                     pass
         counts = wiki_question_counts(db, wiki['id'])
+        retired = []
         if wiki_cadence.completed(db, wiki, receipt, last_run_ms):
+            retired = wiki_missed.retire(self, db, topic, wiki['id'], receipt)
             version, affected = wiki_done.completion_ask(self, db, actor, topic, wiki, receipt, last_run_ms, counts)
         else:
             version, affected = self._wiki_changed(db, topic, wiki['id'])
         return {'wiki_id': wiki['id'], 'last_run_ms': last_run_ms, 'topic_revision': version,
-                'open_questions': counts['total'] - counts['answered']}, affected
+                'open_questions': counts['total'] - counts['answered']}, retired + affected
 
     def _command_wiki_reading_mode_set(self, db, actor, envelope):
         args, target = envelope['args'], envelope['target']

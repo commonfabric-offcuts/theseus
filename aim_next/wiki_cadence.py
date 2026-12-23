@@ -5,6 +5,7 @@ import json
 import re
 from zoneinfo import ZoneInfo
 
+from . import wiki_missed
 from .cadence_plan import plan_schedule as _plan_schedule
 from .contract import Refusal, _json
 from .health import HEALTH_ACTOR
@@ -100,8 +101,14 @@ def _put(db, key, value):
                (key, value))
 
 
+def _due(state):
+    # The outgoing Tell and the next planned slot share one indexed queue
+    # entry. Advancing or editing the plan cannot move a run's deadline.
+    return min((state[k] for k in ("next_due_ms", "run_deadline_ms") if k in state), default=None)
+
+
 def _save(db, wiki_id, prior, state):
-    old_due, new_due = prior.get("next_due_ms"), state.get("next_due_ms")
+    old_due, new_due = _due(prior), _due(state)
     if old_due != new_due:
         if old_due is not None:
             db.execute("DELETE FROM metadata WHERE key=?", (_key(wiki_id, old_due),))
@@ -155,7 +162,7 @@ def _preserved_weekly_slot(store, db, wiki_id, now, prior):
 
 def _reschedule(db, wiki_id, prior, state):
     _save(db, wiki_id, prior, state)
-    if prior.get("next_due_ms") != state.get("next_due_ms"):
+    if _due(prior) != _due(state):
         _next_due(db)
 
 
@@ -175,7 +182,7 @@ def saved_plan(wiki, state):
     return {"cadence": wiki["cadence"], "state": plan}
 
 
-def configure(store, db, wiki, now, *, previous=None, resume=False, preserve_slot=False, schedule=None,
+def configure(store, db, wiki, now, *, topic, previous=None, resume=False, preserve_slot=False, schedule=None,
               restore_plan=None):
     wiki_id = wiki["id"]
     prior = read_state(db, wiki_id)
@@ -214,7 +221,13 @@ def configure(store, db, wiki, now, *, previous=None, resume=False, preserve_slo
                 due = state.pop("next_due_ms")
                 if cadence == "weekly":
                     state["resume_from_ms"] = due
+    retired = []
+    if previous is not None and (wiki["state"] != "current" or cadence not in SCHEDULED
+                                 or store._wiki_keeper_id(db, previous) != store._wiki_keeper_id(db, wiki)):
+        state.pop("run_deadline_ms", None)
+        retired = wiki_missed.retire(store, db, topic, wiki_id, store._wiki_tell_record(db, wiki_id))
     _reschedule(db, wiki_id, prior, state)
+    return retired
 
 
 def completed(db, wiki, receipt, last_run_ms):
@@ -226,6 +239,7 @@ def completed(db, wiki, receipt, last_run_ms):
         return False
     samples = prior.get("durations_ms", [])[-2:] + [last_run_ms - receipt["told_ms"]]
     state = dict(prior, durations_ms=samples, last_completed_tell_id=receipt["message_id"])
+    state.pop("run_deadline_ms", None)
     if "ready_by_ms" in state:
         _plan_schedule(state, last_run_ms)
     _reschedule(db, wiki["id"], prior, state)
@@ -253,7 +267,7 @@ def _seed(store, db, now, cursor):
         _next_due(db, initialized=True)
 
 
-def _tell(store, db, wiki, due):
+def _tell(store, db, wiki, due, target):
     if store._closed(db, wiki["workspace_id"]):
         return
     keeper = store._wiki_message_keeper(db, wiki)
@@ -279,7 +293,10 @@ def _tell(store, db, wiki, due):
     if db.execute("SELECT 1 FROM messages WHERE author_id=? AND operation_id=?",
                   (HEALTH_ACTOR, operation)).fetchone():
         return
-    store._tell_wiki_keeper(db, HEALTH_ACTOR, operation, topic, wiki, keeper["id"], scheduled=True)
+    result, _ = store._tell_wiki_keeper(db, HEALTH_ACTOR, operation, topic, wiki, keeper["id"],
+                                         scheduled=True, ready_by_ms=target)
+    if result["changed"]:
+        return result["keeper_tell"]["deadline_ms"]
 
 
 def tick(store, db, now):
@@ -294,7 +311,7 @@ def tick(store, db, now):
     for key, wiki_id in rows:
         wiki = db.execute("SELECT * FROM knowledge_wikis WHERE id=?", (wiki_id,)).fetchone()
         prior = read_state(db, wiki_id)
-        due = prior.get("next_due_ms")
+        due = _due(prior)
         if due is None or key != _key(wiki_id, due):
             db.execute("DELETE FROM metadata WHERE key=?", (key,))
             continue
@@ -303,14 +320,23 @@ def tick(store, db, now):
         if cadence is None:
             state.pop("next_due_ms", None)
             state.pop("ready_by_ms", None)
+            state.pop("run_deadline_ms", None)
             _save(db, wiki_id, prior, state)
             continue
-        if "schedule" in state:
-            if "ready_by_ms" in prior:
-                state["last_target_ms"] = prior["ready_by_ms"]
-            _plan_schedule(state, now)
-        else:
-            state.update(_slot(now, cadence, weekday=prior.get("weekday")))
+        if state["next_due_ms"] <= now:
+            target = prior.get("ready_by_ms")
+            if "schedule" in state:
+                if target is not None:
+                    state["last_target_ms"] = target
+                _plan_schedule(state, now)
+            else:
+                state.update(_slot(now, cadence, weekday=prior.get("weekday")))
+            deadline = _tell(store, db, wiki, prior["next_due_ms"], target)
+            if deadline is not None:
+                state["run_deadline_ms"] = deadline
+        # A delayed tick may cross both dates. A new Tell supersedes the
+        # older run, but an unread Tell still owns its original deadline.
+        if "run_deadline_ms" in state and state["run_deadline_ms"] <= now:
+            wiki_missed.check(store, db, wiki, state.pop("run_deadline_ms"))
         _save(db, wiki_id, prior, state)
-        _tell(store, db, wiki, due)
     _next_due(db, initialized=True)
