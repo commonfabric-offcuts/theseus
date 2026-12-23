@@ -15,12 +15,16 @@ const script = fileURLToPath(new URL('fixtures/person_pages.py', import.meta.url
 const long = 'Planning the summer planting day for the school garden and greenhouse '.repeat(5).slice(0, 300);
 const titles = [long, 'Map', 'School garden plans', 'A'.repeat(300)];
 const details = ['School garden', long, 'Design', 'B'.repeat(300)];
+const keeper = 'W'.repeat(40);
 const shared = {
   topics: titles.map((title, i) => ({ id:'t' + i, title, workspace_title:details[i], unread:3, needs_you:i === 1 ? 2 : 0 })),
   outcomes: titles.map((title, i) => ({ id:'w' + i, title })),
   wikis: titles.map((name, i) => ({ id:'wiki' + i, topic_id:'t1', name, editor:{ name:details[i] }, edited_ms:Date.now() })),
   dossiers: titles.map((title, i) => ({ id:'m' + i, topic_id:'t1', title, topic_title:'Planting', workspace_title:details[i], sent_ms:Date.now() })),
 };
+for (const [title, name] of [['Map', keeper], [long, keeper], ['School garden plans', 'Maya Chen']]) {
+  shared.topics.push({ id:'t' + shared.topics.length, title, workspace_title:'Garden', keeper:{ name }, unread:0, wait_counts:{ questions:0 } });
+}
 const totals = Object.fromEntries(Object.entries(shared).map(([key, rows]) => [key, rows.length]));
 
 function measure(row) {
@@ -28,6 +32,8 @@ function measure(row) {
   const icon = row.firstElementChild;
   const label = row.children[1];
   const state = row.querySelector(':scope > small');
+  const name = state?.querySelector('span');
+  const suffix = state?.lastElementChild;
   const fits = (container, el) => {
     const box = container.getBoundingClientRect(), rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.left >= box.left - .5 && rect.right <= box.right + .5 &&
@@ -41,6 +47,10 @@ function measure(row) {
     iconWidth: icon.getBoundingClientRect().width,
     iconFits: fits(row, icon) && getComputedStyle(icon).flexShrink === '0',
     stateFits: state && fits(row, state) && getComputedStyle(state).flexShrink === '0' && state.scrollWidth <= state.clientWidth,
+    labelWidth: label?.getBoundingClientRect().width, rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+    keeper: name && { truncated:ellipsis(name), full:name.title, accessible:name.getAttribute('aria-label'),
+      description:row.getAttribute('aria-description'), suffix:suffix.textContent,
+      suffixFits:fits(state, suffix) && suffix.scrollWidth <= suffix.clientWidth && name.getBoundingClientRect().right <= suffix.getBoundingClientRect().left },
     labelFits: label && fits(row, label), title: row.title, accessible: row.getAttribute('aria-label'),
     titleTruncated: ellipsis(label), detailTruncated: ellipsis(label?.querySelector('small')),
     clamped: label && label.getBoundingClientRect().top >= icon.getBoundingClientRect().bottom &&
@@ -83,8 +93,8 @@ async function check(width, look) {
       report.passes.push(shelves);
       for (const key of Object.keys(shared)) {
         const rows = page.locator('.person-' + key + ' .person-shared-row');
-        assert.equal(await rows.count(), titles.length);
-        shelves[key] = await Promise.all(titles.map((_, i) => rows.nth(i).evaluate(measure)));
+        assert.equal(await rows.count(), totals[key]);
+        shelves[key] = await Promise.all(shared[key].map((_, i) => rows.nth(i).evaluate(measure)));
       }
       if (!pass) await page.locator('#person-content').screenshot({ path:prefix + '.png' });
       for (const [key, rows] of Object.entries(shelves)) {
@@ -95,15 +105,26 @@ async function check(width, look) {
         rows.forEach((r, i) => {
           const why = [key, i, width, look].join(' ');
           assert.ok(r.overflow <= 0 && r.cardFits && r.rowFits && r.iconFits && r.labelFits, why);
-          assert.equal(r.title, titles[i], why);
-          assert.equal(r.accessible, titles[i], why);
+          const item = shared[key][i], title = item.title ?? item.name;
+          assert.equal(r.title, title, why);
+          assert.equal(r.accessible, title, why);
+          if (item.keeper) {
+            const name = item.keeper.name;
+            assert.ok(r.labelWidth >= 6 * r.rem && r.stateWidth <= .45 * r.rowWidth, why);
+            assert.equal(r.keeper.truncated, name === keeper, why);
+            assert.equal(r.keeper.full, name, why);
+            assert.equal(r.keeper.accessible, name, why);
+            assert.equal(r.keeper.description, 'Garden, ' + name + ' keeps it', why);
+            assert.ok(r.keeper.suffixFits && r.keeper.suffix === 'keeps it', why);
+            assert.equal(r.titleTruncated, title.length === 300, why);
+          }
           if (key === 'topics' || key === 'dossiers') assert.ok(r.stateFits && r.stateWidth > 0, why);
           if (key === 'outcomes') {
             assert.equal(r.iconWidth, 44, why);
-            if (titles[i].length === 300) assert.ok(r.clamped, why);
+            if (title.length === 300) assert.ok(r.clamped, why);
           } else {
-            if (titles[i].length === 300) assert.ok(r.titleTruncated, why);
-            if (details[i].length === 300) assert.ok(r.detailTruncated, why);
+            if (title.length === 300) assert.ok(r.titleTruncated, why);
+            if (details[i]?.length === 300) assert.ok(r.detailTruncated, why);
           }
         });
       }

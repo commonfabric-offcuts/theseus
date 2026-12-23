@@ -707,23 +707,28 @@ export class PersonPage {
       shelf.append(node(doc,'div','knowledge-shelf',...data[key].map(draw)));
       return shelf;
     };
-    const sharedRow = (open, icon, title, detail, state, waiting) => {
+    const sharedRow = (open, icon, title, detail, { state, waiting, keeper } = {}) => {
       const label = node(doc,'span','person-shared-label',title);
       if (detail) label.append(node(doc,'small','',detail));
       const row = button(doc,'person-shared-row',open,icon,label);
-      if (state) row.append(node(doc,'small',waiting ? 'person-gold' : '',state));
+      if (keeper) {
+        const name = node(doc,'span','',first(keeper));
+        name.title = keeper;
+        name.setAttribute('aria-label',keeper);
+        row.append(node(doc,'small','person-keeper',name,node(doc,'span','','keeps it')));
+      } else if (state) row.append(node(doc,'small',waiting ? 'person-gold' : '',state));
       row.title = title;
       row.setAttribute('aria-label',title);
-      const description = [detail,state].filter(Boolean).join(', ');
+      const description = [detail,keeper ? keeper + ' keeps it' : state].filter(Boolean).join(', ');
       if (description) row.setAttribute('aria-description',description);
       return row;
     };
     if (data.topics.length) panel.append(group('topics','Topics', t => {
       const waits = t.wait_counts?.questions ?? t.needs_you;
-      const state = waits ? waits + ' waiting on you' : t.unread ? t.unread + ' new' :
-        t.keeper?.name ? first(t.keeper.name) + ' keeps it' : '';
+      const state = waits ? waits + ' waiting on you' : t.unread ? t.unread + ' new' : '';
       return sharedRow(() => this.open({kind:'topic',id:t.id}, t.title),
-        node(doc,'span','muted','#'),t.title,t.workspace_title,state,waits);
+        node(doc,'span','muted','#'),t.title,t.workspace_title,
+        { state, waiting:waits, keeper:state ? null : t.keeper?.name });
     }));
     const shelves = [];
     if (data.outcomes.length) shelves.push(group('outcomes','Outcomes', w =>
@@ -736,6 +741,6 @@ export class PersonPage {
     else panel.append(...shelves);
     if (data.dossiers.length) panel.append(group('dossiers','Recent dossiers together', row =>
       sharedRow(() => this.open({kind:'topic',id:row.topic_id,message:row.id,land:'dossier'},row.topic_title),
-        glyph('dossier-open',doc,16),row.title,place(row),clock(row.sent_ms))));
+        glyph('dossier-open',doc,16),row.title,place(row),{ state:clock(row.sent_ms) })));
   }
 }

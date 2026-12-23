@@ -161,6 +161,24 @@ test('Shared work distinguishes an addressed unread Tell from a waiting Ask', ()
   assert.doesNotMatch(page.panel.text, /waiting on you/);
 });
 
+test('Only read topics without waits show the keeper and describe the full name', () => {
+  const page = pageForTest({});
+  const name = 'W'.repeat(40) + ' Morgan';
+  const topic = { title:'Signs', workspace_title:'Garden', keeper:{name} };
+  page.renderShared({ totals:{topics:3}, outcomes:[], wikis:[], dossiers:[],
+    topics:[topic, {...topic,unread:3}, {...topic,unread:3,wait_counts:{questions:2}}] });
+  const [read, unread, waiting] = page.panel.querySelectorAll('.person-shared-row');
+  assert.equal(page.panel.querySelectorAll('.person-keeper').length, 1);
+  const [keeper, suffix] = read.querySelector('.person-keeper').children;
+  assert.equal(keeper.text, 'W'.repeat(40));
+  assert.equal(keeper.title, name);
+  assert.equal(keeper.getAttribute('aria-label'), name);
+  assert.equal(suffix.text, 'keeps it');
+  assert.equal(read.getAttribute('aria-description'), 'Garden, ' + name + ' keeps it');
+  assert.equal(unread.getAttribute('aria-description'), 'Garden, 3 new');
+  assert.equal(waiting.getAttribute('aria-description'), 'Garden, 2 waiting on you');
+});
+
 function tabPage(options = {}) {
   const page = pageForTest(options), { doc } = page;
   doc.body = doc.byId('body');
