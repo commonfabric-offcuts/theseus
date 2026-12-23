@@ -34,6 +34,20 @@ from deploy_test_fixtures import (CASE, HEAD, NATIVE_CHECK, POLICY, SHA, SHIPPED
 REAL_KILL = os.kill
 
 
+class Launcher(unittest.TestCase):
+    def test_reparenting_leaves_the_group_and_session_in_scope(self):
+        with mock.patch.object(deploy, "os", wraps=os) as launcher:
+            launcher.getpid.return_value = 444
+            launcher.getpgrp.return_value = 445
+            launcher.getsid.return_value = 446
+            for attached in (444, 445, 446):
+                with self.subTest(attached=attached):
+                    rows = [(222, 1, "runner")] + [(pid, 222 if pid == attached else 1, "launcher")
+                                                  for pid in (444, 445, 446)]
+                    with self.assertRaisesRegex(deploy.Refused, "land_detached.py"):
+                        deploy.require_independent_runner(rows, 222)
+
+
 class DeployCase(unittest.TestCase):
     def setUp(self):
         # The deploy process and its session leader in FakeHost's ps table.
