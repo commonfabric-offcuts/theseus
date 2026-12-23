@@ -15,11 +15,12 @@ from .stacks import ARCHIVE_RETURN, StackRoots, dossier_members, dossier_unread_
 from .topic_preview import opening
 from .whispers import VISIBLE
 from .wiki_photos import HERO_AVAILABLE
+from .workspace_links import link_sequence, saved_link_groups
 
 MAX_PINS = 50
 MESSAGE_KINDS = {"dossier", "cover", "message"}
 ATTACHMENT_KINDS = {"picture", "file"}
-KINDS = MESSAGE_KINDS | ATTACHMENT_KINDS | {"page", "wiki_page"}
+KINDS = MESSAGE_KINDS | ATTACHMENT_KINDS | {"page", "wiki_page", "link"}
 # Even 50 pairs of 200 four-byte characters plus their fields fit.
 MAX_BYTES = 96_000
 PREFIX = "topic_pins.v1:"
@@ -69,6 +70,8 @@ def _saved(db, key):
             if set(pin) != fields:
                 raise ValueError()
             _identifier(pin["id"], "pin target")
+            if pin["kind"] == "link" and str(link_sequence(int(pin["id"]))) != pin["id"]:
+                raise ValueError()
             identity = _identity(pin)
             if identity in identities:
                 raise ValueError()
@@ -232,6 +235,18 @@ class TopicPins:
             f"{joins} WHERE p.workspace_id=:workspace AND p.state='current'",
             {"ids": _json(ids), "workspace": workspace, "agent": False})}
 
+    def _pin_links(self, db, actor, topic, pins, *, summary=False):
+        """Resolve the original sequences to current, readable saves in one outcome pass."""
+        ids = {p["id"] for p in pins if p["kind"] == "link"}
+        if not ids:
+            return {}
+        workspace = self._pin_workspace(db, actor, topic)
+        if workspace is None:
+            return {}
+        groups = saved_link_groups(db, workspace, titles=summary)
+        return {str(row["seq"]): group[0] for group in groups.values() if not group[0]["removed"]
+                for row in group if str(row["seq"]) in ids}
+
     def _pin_pages(self, db, actor, topic, pins):
         ids = [p["id"] for p in pins if p["kind"] == "page"]
         if not ids:
@@ -273,7 +288,9 @@ class TopicPins:
         if (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
             raise Refusal("INVALID_ARGUMENT", "Restore this dossier before pinning it")
 
-    def _keep_pins(self, db, actor, topic, pins):
+    def _keep_pins(self, db, actor, topic, pins, links=None):
+        if links is None:
+            links = self._pin_links(db, actor, topic, pins)
         messages = _kept_ids(db, actor, {p["id"] for p in pins if p["kind"] in MESSAGE_KINDS})
         attachments, _ = _attachments(db, actor, pins, keep_held=True)
         pages = self._pin_pages(db, actor, topic, pins)
@@ -281,21 +298,31 @@ class TopicPins:
         return [p for p in pins if (p["kind"] in MESSAGE_KINDS and p["id"] in messages)
                 or _identity(p) in attachments
                 or (p["kind"] == "page" and p["id"] in pages)
-                or (p["kind"] == "wiki_page" and p["id"] in wiki_pages)]
+                or (p["kind"] == "wiki_page" and p["id"] in wiki_pages)
+                or (p["kind"] == "link" and p["id"] in links)]
 
     def _add_pin(self, db, reader, topic, pin, *, first=False):
         key = _key(reader, topic["id"])
         pins = _saved(db, key)
-        identity = _identity(pin)
-        present = any(_identity(p) == identity for p in pins)
-        # Preserve the original no-op on message pins. An attachment or page
-        # can become unavailable while the containing topic remains readable.
-        if not present or pin["kind"] not in MESSAGE_KINDS:
-            self._check_new_pin(db, reader, topic, pin)
-        if present:
-            return False
+        links = None
+        if pin["kind"] == "link":
+            links = self._pin_links(db, reader, topic, pins + [pin])
+            current = links.get(pin["id"])
+            if current is None or str(current["seq"]) != pin["id"]:
+                raise Refusal("FORBIDDEN", "No readable saved Link with that sequence")
+            if any(p["kind"] == "link" and links.get(p["id"]) == current for p in pins):
+                return False
+        else:
+            identity = _identity(pin)
+            present = any(_identity(p) == identity for p in pins)
+            # Preserve the original no-op on message pins. An attachment or page
+            # can become unavailable while the containing topic remains readable.
+            if not present or pin["kind"] not in MESSAGE_KINDS:
+                self._check_new_pin(db, reader, topic, pin)
+            if present:
+                return False
         if len(pins) >= MAX_PINS:
-            pins = self._keep_pins(db, reader, topic, pins)
+            pins = self._keep_pins(db, reader, topic, pins, links)
             if len(pins) >= MAX_PINS:
                 raise Refusal("PIN_LIMIT", "Unpin a row before adding another. This topic can hold 50 pins.")
         if "pinned_ms" not in pin:
@@ -310,7 +337,7 @@ class TopicPins:
         if (set(args) != {"kind", "pinned"} or not isinstance(kind, str) or kind not in KINDS
                 or type(pinned) is not bool):
             raise Refusal("INVALID_ARGUMENT", "Choose a pin kind and whether it is pinned")
-        field = {"page": "item_id", "wiki_page": "page_id"}.get(kind, "message_id")
+        field = {"page": "item_id", "wiki_page": "page_id", "link": "link_seq"}.get(kind, "message_id")
         fields = {"topic_id", field}
         if kind in ATTACHMENT_KINDS:
             fields.add("attachment_id")
@@ -319,7 +346,8 @@ class TopicPins:
         if "for_actor" in envelope:
             raise Refusal("FORBIDDEN", "Topic pins belong to the signed-in reader")
         topic = self._pin_topic(db, actor, target["topic_id"])
-        pin = {"kind": kind, "id": _identifier(target[field], field)}
+        pin_id = str(link_sequence(target[field])) if kind == "link" else _identifier(target[field], field)
+        pin = {"kind": kind, "id": pin_id}
         if kind in ATTACHMENT_KINDS:
             pin["attachment_id"] = _identifier(target["attachment_id"], "attachment_id")
         if pinned:
@@ -329,6 +357,12 @@ class TopicPins:
             pins = _saved(db, key)
             identity = _identity(pin)
             kept = [p for p in pins if _identity(p) != identity]
+            # The strip can unpin by the original ID even after losing access.
+            # Knowledge offers Unpin on the current save, which may be an alias.
+            if kind == "link" and len(kept) == len(pins):
+                links = self._pin_links(db, actor, topic, pins)
+                kept = [p for p in pins if p["kind"] != "link" or p["id"] not in links
+                        or links[p["id"]]["seq"] != target["link_seq"]]
             changed = len(kept) != len(pins)
             if changed:
                 _save_pins(db, key, kept)
@@ -343,6 +377,7 @@ class TopicPins:
             return answer
         pages = self._pin_pages(db, actor, scope, pins)
         wiki_pages = self._pin_wiki_pages(db, actor, scope, pins, summary=True)
+        links = self._pin_links(db, actor, scope, pins, summary=True)
         attachments, pictures = _attachments(db, actor, pins)
         carriers = {mid for _, mid, _ in attachments}
         messages = {p["id"] for p in pins if p["kind"] in MESSAGE_KINDS}
@@ -366,6 +401,14 @@ class TopicPins:
 
         for pin in pins:
             mid, kind = pin["id"], pin["kind"]
+            if kind == "link":
+                link = links.get(mid)
+                if link is None:
+                    answer["pins"].append(dict(kind=kind, id=mid, gone=True))
+                else:
+                    answer["pins"].append(dict(kind=kind, id=mid, link_seq=link["seq"],
+                                               url=link["url"], title=link["title"]))
+                continue
             if kind == "wiki_page":
                 page = wiki_pages.get(mid)
                 if page is not None:
