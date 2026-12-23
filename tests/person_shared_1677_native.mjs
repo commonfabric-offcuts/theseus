@@ -37,7 +37,8 @@ function measure(row) {
   return {
     overflow: Math.max(card.scrollWidth - card.clientWidth, row.scrollWidth - row.clientWidth),
     cardWidth: card.clientWidth, rowWidth: row.clientWidth, stateWidth: state?.getBoundingClientRect().width,
-    rowFits: fits(card, row), iconWidth: icon.getBoundingClientRect().width,
+    cardFits: fits(document.querySelector('#person-content'), card), rowFits: fits(card, row),
+    iconWidth: icon.getBoundingClientRect().width,
     iconFits: fits(row, icon) && getComputedStyle(icon).flexShrink === '0',
     stateFits: state && fits(row, state) && getComputedStyle(state).flexShrink === '0' && state.scrollWidth <= state.clientWidth,
     labelFits: label && fits(row, label), title: row.title, accessible: row.getAttribute('aria-label'),
@@ -88,12 +89,12 @@ async function check(width, look) {
       if (!pass) await page.locator('#person-content').screenshot({ path:prefix + '.png' });
       for (const [key, rows] of Object.entries(shelves)) {
         if (before) {
-          assert.ok(rows.some(r => r.overflow > 0 || !r.rowFits || !r.iconWidth), key + ' should reproduce overflow');
+          assert.ok(rows.some(r => r.overflow > 0 || !r.cardFits || !r.rowFits || !r.iconWidth), key + ' should reproduce overflow');
           continue;
         }
         rows.forEach((r, i) => {
           const why = [key, i, width, look].join(' ');
-          assert.ok(r.overflow <= 0 && r.rowFits && r.iconFits && r.labelFits, why);
+          assert.ok(r.overflow <= 0 && r.cardFits && r.rowFits && r.iconFits && r.labelFits, why);
           assert.equal(r.title, titles[i], why);
           assert.equal(r.accessible, titles[i], why);
           if (key === 'topics' || key === 'dossiers') assert.ok(r.stateFits && r.stateWidth > 0, why);
