@@ -57,7 +57,7 @@ def _strip_written_links(line):
     # An ordinary destination stops at whitespace. An angled destination
     # has its own closing delimiter and can contain spaces and parentheses.
     brackets = []
-    labels = {}
+    labels = []
     opens = []
     ends = {}
     angle_open = None
@@ -66,11 +66,10 @@ def _strip_written_links(line):
         following = line[pos + 1:pos + 2]
         if token == "[":
             brackets.append(pos)
-            labels[pos] = None
         elif token == "]" and brackets:
             label_start = brackets.pop()
             if following == "(":
-                labels[label_start] = pos
+                labels.append((label_start, pos))
         elif token == "(":
             opens.append(pos)
         elif token == ")" and opens:
@@ -88,8 +87,10 @@ def _strip_written_links(line):
 
     parts = []
     copied = 0
-    for start, label_end in labels.items():
-        if label_end is None or start < copied:
+    # Closing order lets an inner link claim its text before an enclosing
+    # label. An enclosing link must stay visible as prose in that case.
+    for start, label_end in labels:
+        if start < copied:
             continue
         end = ends.get(label_end + 1)
         picture = line[start - 1:start] == "!"
