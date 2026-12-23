@@ -90,9 +90,12 @@ async function check(width, look, medium = false) {
         expect(fit.name.right - fit.name.left > 40 && !fit.name.clipped && !fit.audience.clipped, phase + ' keeps the recipient');
         if (phase === 'saved') expect(fit.status.right - fit.status.left <= 12, 'saved stays a dot until pressed');
         else expect(fit.status.clipped && fit.status.ellipsis, phase + ' shortens the status');
-        if (fit.status.reachable && fit.status.left > fit.chip.right) {
-          await press(sign);
+        const { left, right, top, bottom, reachable } = fit.status;
+        if (reachable && left >= fit.chip.right) {
+          // Tap once where the sign was. Retrying a moving target can mask a lost tap.
+          await page.touchscreen.tap((left + right) / 2, (top + bottom) / 2);
           expanded(await measure(phase + '-pressed'), phase + ' pressed');
+          expect(await sign.evaluate(node => node.matches(':focus')), phase + ' receives the tap');
           await field.focus();
         }
       };
