@@ -1,5 +1,5 @@
-// Isolated Core + real IndexedDB. Only the uncertain send and its lookup
-// are synthetic. Run from the checkout being served, with --before on base.
+// Isolated Core + real IndexedDB. Run from the checkout being served, with
+// --before on base. Only the seeded bulk-discard case injects a receipt.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -80,12 +80,121 @@ async function inspect({ rows, resave }) {
   } finally { db.close(); }
 }
 
+// Prepare a real reply, then lose the send and close the tab before its
+// first receipt lookup can succeed. The next tab has no mocked responses.
+async function interrupted(facts, width, look) {
+  const name = [engine, width, look, 'resume'].join('-'), prefix = join(output, name);
+  const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 960 }, hasTouch: phone, isMobile: phone });
+  const press = locator => phone ? locator.tap() : locator.click();
+  const report = { name, browser: browser.version(), sends: [], decisions: [], checks: [], errors: [] };
+  context.setDefaultTimeout(9000);
+  context.on('page', page => page.on('pageerror', error => report.errors.push(error.message)));
+  context.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/command') {
+      const data = request.postDataJSON();
+      if (data.kind === 'message.send') report.sends.push(data.operation_id);
+      if (data.kind === 'submission.resolve') {
+        report.decisions.push(data.args.send_operation_id);
+        report.checksAtResolve = report.checks.length;
+      }
+    }
+    if (path === '/api/view') {
+      const data = request.postDataJSON();
+      if (data.name === 'operation') report.checks.push(data.args.operation_id);
+    }
+  });
+  try {
+    const { topic_id } = await control({ method: 'agent_topic', operation_id: 'lost-' + name, title: 'Workshop notes', body: 'A place for notes.' });
+    const read = (name, args) => control({ method: 'agent_view', actor: facts.actor, name, args });
+    const words = 'Please bring the notes on Thursday.';
+    const open = async () => {
+      const page = await context.newPage();
+      await page.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+      await page.goto(facts.origin + '/?topic=' + topic_id);
+      await page.locator('body[data-ready=true]').waitFor();
+      const field = page.locator('#inline-writing-body');
+      if (!await field.isVisible()) {
+        if (phone) await press(page.locator('#things-open'));
+        await press(page.locator('#new-message'));
+        await field.waitFor();
+      }
+      return page;
+    };
+    const first = await open();
+    await first.route(url => url.pathname === '/api/command', route => route.request().postDataJSON().kind !== 'message.send' ? route.continue() :
+      route.fulfill({ status: 500, json: { error: { code: 'REQUEST_UNCONFIRMED', message: 'Could not confirm delivery.', retryable: false } } }));
+    await first.route(url => url.pathname === '/api/view', route => !report.sends.includes(route.request().postDataJSON().args?.operation_id) ? route.continue() :
+      route.fulfill({ status: 503, json: { recorded: false, error: { code: 'SERVER_BUSY', retryable: true } } }));
+    await first.locator('#inline-writing-body').fill(words);
+    const lookup = first.waitForResponse(response => response.url().endsWith('/api/view') && response.status() === 503 &&
+      report.sends.includes(response.request().postDataJSON().args?.operation_id));
+    await press(first.locator('#inline-send'));
+    await (await lookup).finished();
+    await first.close();
+    const [operation_id] = report.sends;
+    assert.ok(operation_id);
+    report.before = await read('operation', { operation_id });
+    assert.equal(report.before.recorded, false);
+    const page = await open(), field = page.locator('#inline-writing-body');
+    assert.equal(await field.inputValue(), '');
+    report.served = await verifyPencilBuild(page, build);
+    await press(page.locator('#inline-review-versions'));
+    const card = page.locator('#review-content > div > section').filter({ hasText: 'From a closed tab' });
+    await card.waitFor();
+    if (!before) {
+      await press(card.getByRole('button', { name: 'Check confirmation', exact: true }));
+      await page.getByText('Confirmation unknown. This copy is kept.', { exact: true }).waitFor();
+    }
+    const resume = card.getByRole('button', { name: 'Resume interrupted work', exact: true });
+    if (phone) await page.waitForTimeout(350); // Let the native tap highlight fade for the screenshot.
+    await page.screenshot({ path: prefix + '.png', animations: 'disabled' });
+    assert.equal(await page.getByRole('button', { name: /^Discard/ }).count(), 0);
+    assert.equal(await resume.count(), 1, 'The uncertain closed copy must still offer Resume');
+    assert.ok(await resume.isEnabled());
+    assert.deepEqual(report.decisions, []);
+    assert.deepEqual(report.errors, []);
+    const checks = report.checks.length;
+    await press(resume);
+    await page.locator('#inline-save-state').filter({ hasText: "Didn't send. Send again." }).waitFor();
+    assert.equal(await field.inputValue(), words);
+    await page.screenshot({ path: prefix + '-restored.png', animations: 'disabled' });
+    report.after = await read('operation', { operation_id });
+    assert.equal(report.after.recorded, true);
+    assert.equal(report.after.status, 'rejected');
+    assert.equal(report.after.error.code, 'SEND_NOT_RECEIVED');
+    assert.ok(!(await read('topic_messages', { topic_id })).items.some(item => item.body === words));
+    assert.deepEqual(report.sends, [operation_id]);
+    assert.deepEqual(report.decisions, [operation_id]);
+    assert.ok(report.checks.slice(checks, report.checksAtResolve).includes(operation_id));
+    assert.ok(report.checks.slice(report.checksAtResolve).includes(operation_id));
+    // The unchanged release also reports this once on desktop WebKit when
+    // Resume replaces the empty field. Preserve it for the paired comparison.
+    if (engine === 'webkit' && !phone && report.errors.length) {
+      assert.deepEqual(report.errors, ['ResizeObserver loop completed with undelivered notifications.']);
+      report.resizeNotice = report.errors.pop();
+    }
+    assert.deepEqual(report.errors, []);
+    report.passed = true;
+  } catch (error) {
+    report.failure = String(error);
+    await context.pages().at(-1)?.screenshot({ path: prefix + '-failed.png', animations: 'disabled' }).catch(() => {});
+    throw error;
+  } finally {
+    await writeFile(prefix + '.json', JSON.stringify(report, null, 2));
+    await context.close();
+  }
+}
+
 async function check(facts, width, look) {
   const name = [engine, width, look].join('-'), prefix = join(output, name);
   const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 960 }, hasTouch: phone, isMobile: phone });
   const page = await context.newPage(), writer = await context.newPage(), errors = [];
   const press = locator => phone ? locator.tap() : locator.click();
-  const shot = suffix => page.screenshot({ path: prefix + '-' + suffix + '.png', animations: 'disabled' });
+  const shot = async suffix => {
+    if (phone) await page.waitForTimeout(350); // Keep system tap feedback out of the evidence.
+    await page.screenshot({ path: prefix + '-' + suffix + '.png', animations: 'disabled' });
+  };
   page.setDefaultTimeout(9000);
   page.on('pageerror', error => errors.push(error.message));
   const report = { name, before, errors, browser: browser.version() };
@@ -137,7 +246,8 @@ async function check(facts, width, look) {
     }
     await all.waitFor();
     assert.equal(await action('Discard this copy', card('Sending')).count(), 0);
-    assert.equal(await card('Sending').getByRole('button').count(), 1);
+    assert.ok(await action('Resume interrupted work', card('Sending')).isDisabled());
+    assert.ok(await action('Check confirmation', card('Sending')).isVisible());
     const initial = await read();
     for (let i = 0; i < 2; ++i) {
       await press(all);
@@ -221,7 +331,8 @@ try {
   await mkdir(output, { recursive: true });
   const facts = await control({ method: 'ready' });
   for (const width of [390, 1440]) for (const look of ['paper', 'black']) {
-    await check(facts, width, look);
+    await interrupted(facts, width, look);
+    if (!process.argv.includes('--interrupted-only')) await check(facts, width, look);
     console.log(engine, width, look, before ? 'reproduced' : 'passed');
   }
 } finally {

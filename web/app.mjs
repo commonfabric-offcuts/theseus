@@ -617,7 +617,7 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
         });
         adopt.disabled = editor.localVersion > 0 || session.attempts.length > 0 || uploadWork(editor);
         section.append(adopt);
-        if (!offerCopy(section, candidate)) { adopt.remove(); list.append(section); continue; }
+        if (!offerCopy(section, candidate)) { list.append(section); continue; }
         if (adopt.disabled) section.append(node('p', 'Your current writing is newer. Discard this copy, or clear the field to resume it.', 'muted'));
         if (candidate.snapshot.uploadState?.entries?.some(e => e.selected && e.owner.kind === 'cycle'))
           section.append(node('p', 'This version includes saved image selections. Recover it to check or remove them before sending.', 'muted'));

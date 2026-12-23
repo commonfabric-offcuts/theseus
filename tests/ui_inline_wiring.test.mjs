@@ -9496,6 +9496,29 @@ test('931 the pill names the actual refused difference and opens with it first',
   await f.showVersions(f.editor, f.get('opener'), f.p);
   assert.equal(f.get('review-content').children[0].children.at(-1).textContent, 'The different saved words');
 });
+test('1684 an unconfirmed closed copy keeps guarded Resume and Check confirmation together', async () => {
+  for (const localVersion of [0, 1]) {
+    const { f, row } = review931(), saved = row();
+    f.editor.localVersion = localVersion;
+    Object.assign(saved.snapshot, {
+      context: f.editor.context,
+      submissions: [{ id: 'reply', status: 'prepared', sendOperationId: 'send' }],
+      attempts: [{ submissionId: 'reply', dispatched: true, envelope: { kind: 'message.send', operation_id: 'send' } }],
+    });
+    f.registry.sessionFor = () => ({ attempts: [], uploads: { current: () => [] } });
+    f.registry.recoveryCandidates = async (_editor, _opts, shown) => shown({ items: [saved], nextCursor: null }, false);
+    f.get('version-review').showModal = function() { this.open = true; };
+    await f.showVersions(f.editor, f.get('opener'), f.p);
+    const walk = node => [node, ...node.children.flatMap(walk)];
+    const nodes = walk(f.get('review-content'));
+    const resume = nodes.find(node => node.textContent === 'Resume interrupted work');
+    assert.ok(resume, 'Resume must remain available for reconciliation');
+    assert.equal(Boolean(resume.disabled), Boolean(localVersion));
+    assert.ok(resume.parent.children.some(node => node.textContent === 'Check confirmation'));
+    assert.ok(!nodes.some(node => node.textContent === 'Discard this copy'));
+    assert.equal(f.get('review-discard-all').hidden, true);
+  }
+});
 test('1684 clear only the confirmed record, never the private version or pending reply', async () => {
   const { f } = review931(), editor = f.editor;
   const confirmed = { id: 'sent', status: 'confirmed' }, pending = { id: 'pending', status: 'prepared' };
