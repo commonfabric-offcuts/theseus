@@ -11136,7 +11136,7 @@ async function initialize() {
     const answer = await client.view('id_links', { ids }, { readClass: 'background', signal });
     if (stale()) throw new DOMException('The session ended.', 'AbortError');
     return checkedView(answer, instance).items;
-  }, proseIdOffsets);
+  }, proseIdOffsets, bootstrap.limits?.id_links);
   if (preparedOpening?.authored(bootstrap) && !notebookReturning()) openingBackground = holdOpeningReads(api);
   let identity = null;
   renewal ??= new SessionRenewal({ api, bootstrap, live: () => live, makeApi: fresh => new Api(fresh),

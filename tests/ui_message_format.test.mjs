@@ -1467,3 +1467,13 @@ test('changing readers cancels the old batch and forgets cached names and omitte
   assert.equal(pending.textContent, ids.slice(2).join(' '));
   assert.equal(current.textContent, [ids[0], 'Later reader', ids[2], ids.at(-1)].join(' '));
 });
+
+test('the reader uses the batch limit supplied by Core', async t => {
+  const links = await import('../web/links.mjs');
+  t.after(() => links.resolveIdsWith(null));
+  const calls = [];
+  links.resolveIdsWith(async ids => { calls.push(ids); return []; }, null, 2);
+  render('m-11111111 m-22222222 m-11111111 m-33333333');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(calls, [['m-11111111', 'm-22222222'], ['m-33333333']]);
+});

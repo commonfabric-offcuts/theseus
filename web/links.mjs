@@ -154,11 +154,11 @@ export function webLinks(text, { partial = false, meter } = {}) {
 // One cache for the current page, including misses. Coalesce cards drawn
 // together and share in-flight reads with later renders of the same IDs.
 let lookup = null, proseIds = null, stopLookup = null;
-export function resolveIdsWith(read, prose = null) {
+export function resolveIdsWith(read, prose = null, limit = 50) {
   stopLookup?.();
   stopLookup = lookup = null;
   proseIds = prose;
-  if (!read) return;
+  if (!read || !Number.isSafeInteger(limit) || limit < 1) return;
   const cache = new Map(), pending = new Map(), controller = new AbortController();
   const { signal } = controller;
   let waiting = [];
@@ -172,8 +172,8 @@ export function resolveIdsWith(read, prose = null) {
   async function flush() {
     const all = waiting;
     waiting = [];
-    for (let i = 0; i < all.length && !signal.aborted; i += 50) {
-      const batch = all.slice(i, i + 50);
+    for (let i = 0; i < all.length && !signal.aborted; i += limit) {
+      const batch = all.slice(i, i + limit);
       let answers;
       try {
         const rows = await read(batch, signal);
