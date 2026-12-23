@@ -57,7 +57,7 @@ try {
   assert.match(await row.textContent(), /^★ /);
   assert.equal(await page.locator(`#messages .message-card[data-id="${root}"]`).count(), 0,
     'the first feed window starts past the old dossier');
-  report.href = await row.getAttribute('href');
+  report.href = await row.getAttribute('data-href');
   await (phone ? row.tap() : row.click());
   const dossier = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
   await dossier.waitFor();

@@ -130,7 +130,12 @@
   .wiki-new-form { display: flex; flex-direction: column; height: 100%; padding: 0; }
   .wiki-new-body { flex: 1; min-height: 0; overflow: auto; padding: 1.25rem; }
   .wiki-new-page :is(button, input:not([type=file])),
-  .wiki-new-page .wiki-new-kinds button { min-height: 44px; }
+  .wiki-new-page .wiki-new-kinds button { min-height: 44px; min-inline-size: 44px; }
+  .wiki-new-access a {
+    padding-block: max(0px, 22px - .5em);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
   .wiki-new-page :is(input:not([type=file]), textarea) { font-size: 16px; }
   /* The shared mobile composer sets a 44 px minimum with !important. */
   .wiki-new-page .wiki-new-composer textarea { min-height: 8rem !important; }

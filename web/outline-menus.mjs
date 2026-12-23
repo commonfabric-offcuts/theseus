@@ -1,3 +1,4 @@
+import { linkHref } from './rail-links.mjs';
 import { finishPaint, finishUnpainted, timingCall } from './action-timing.mjs';
 import { busyCode } from './api.mjs';
 import { bindingOf, readFailure } from './freshness.mjs';
@@ -94,7 +95,7 @@ export class OutlineMenus {
   linkItems(row, items, current) {
     // The header is a button. Rail links already encode their landing, including
     // unread or waiting messages and the exact starred dossier.
-    const href = row.id === 'topic-menu' ? routeHref({ kind: 'topic', id: row.dataset.topicId }) : row.href;
+    const href = row.id === 'topic-menu' ? routeHref({ kind: 'topic', id: row.dataset.topicId }) : linkHref(row);
     if (!href) return items;
     const { doc, drawerMedia } = this.outline;
     const open = { key: 'open-link-tab', label: 'Open in new tab', glyph: 'openpage',

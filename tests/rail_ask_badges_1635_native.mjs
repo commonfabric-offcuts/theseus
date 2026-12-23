@@ -46,7 +46,7 @@ async function check(browser, { origin, actor, agent }, filed, archive) {
   report.cases.push(rec);
   const view = request => request.url().endsWith('/api/view') ? request.postDataJSON() : null;
   const state = () => link.evaluate(el => ({ badge: el.querySelector('.rail-need')?.textContent ?? null,
-    wait: el.hasAttribute('data-cover-waiting'), href: el.getAttribute('href'), current: el.getAttribute('aria-current') }));
+    wait: el.hasAttribute('data-cover-waiting'), href: el.dataset.href, current: el.getAttribute('aria-current') }));
   const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   const shot = name => page.screenshot({ path: join(out, engine + '-' + key + '-' + name + '.png') });
   const cleared = { badge: null, wait: false, href: '?topic=' + id, current: 'page' };
