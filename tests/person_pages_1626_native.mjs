@@ -22,16 +22,24 @@ async function check(width, look, strip) {
   const child = spawn('/usr/bin/python3', ['-IB', script]);
   const fixture = fixtureControl(child);
   const report = { label, browser: browser.version(), errors: [], commands: [], reads: [], before };
-  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 920 }, hasTouch: phone, isMobile: phone });
-  page.setDefaultTimeout(7000);
-  page.on('pageerror', error => report.errors.push(String(error.stack || error)));
-  page.on('request', request => {
-    if (new URL(request.url()).pathname === '/api/view') {
-      const { name, args } = request.postDataJSON();
-      report.reads.push([name, request.headers()['x-aim-read-class'], args.workspace_id]);
-    }
-    if (new URL(request.url()).pathname === '/api/command') report.commands.push(request.postDataJSON().kind);
-  });
+  const openPage = async () => {
+    const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 920 }, hasTouch: phone, isMobile: phone });
+    page.setDefaultTimeout(7000);
+    page.on('pageerror', error => report.errors.push(String(error.stack || error)));
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/view') {
+        const { name, args } = request.postDataJSON();
+        report.reads.push([name, request.headers()['x-aim-read-class'], args.workspace_id]);
+      }
+      if (new URL(request.url()).pathname === '/api/command') report.commands.push(request.postDataJSON().kind);
+    });
+    await page.addInitScript(({ look, strip }) => {
+      localStorage.setItem('theseus-look', look);
+      localStorage.setItem('theseus-one-outcome', strip ? 'on' : '');
+    }, { look, strip });
+    return page;
+  };
+  let page = await openPage();
   const press = el => phone ? el.tap() : el.click();
   const shot = async name => {
     await page.screenshot({ path: join(out, label + '-' + name + '.png') });
@@ -60,11 +68,6 @@ async function check(width, look, strip) {
         return route.fulfill({ json: body });
       });
     }
-    await page.addInitScript(({ look, strip }) => {
-      if (location.protocol === "about:") return;
-      localStorage.setItem('theseus-look', look);
-      localStorage.setItem('theseus-one-outcome', strip ? 'on' : '');
-    }, { look, strip });
     await page.goto(data.origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
     report.assets = await verifyPencilBuild(page, build);
@@ -217,10 +220,16 @@ async function check(width, look, strip) {
       await sheet.waitFor({ state: 'hidden' });
     }
     if (!report.synthetic) {
-      await page.goto('about:blank');
+      // End the send scenario before starting a reader with no active outcomes.
+      // Navigating to about:blank can interrupt an outgoing performance report.
+      await page.close();
       assert.deepEqual((await fixture.control({method:'reach'})).items, []);
+      page = await openPage();
+      const waiting = page.locator('#outline-only-waiting');
+      const maya = person('other-reader');
       await page.goto(data.origin + '/?topic=' + data.dm);
       await page.locator('.person-message:enabled').waitFor();
+      assert.deepEqual(await verifyPencilBuild(page, build), report.assets);
       await drawer();
       await waiting.locator('.n').filter({hasText:/^1$/}).waitFor();
       await page.locator('#outline .ol-outcome').first().waitFor({state:'detached'});
@@ -240,8 +249,10 @@ async function check(width, look, strip) {
     assert.deepEqual(report.errors, []);
   } catch (error) {
     report.failure = String(error.stack ?? error);
-    await page.screenshot({ path: join(out, label + '-failure.png') });
-    await writeFile(join(out, label + '.html'), await page.content());
+    if (!page.isClosed()) {
+      await page.screenshot({ path: join(out, label + '-failure.png') });
+      await writeFile(join(out, label + '.html'), await page.content());
+    }
     throw error;
   } finally {
     await page.close();
