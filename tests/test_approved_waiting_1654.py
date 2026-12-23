@@ -38,8 +38,9 @@ class ApprovedWaitingCase(gauntlet.Freeze987):
     def test_judged_source_stays_visible_while_ordinary_source_waits(self):
         for number in (2, 3):
             self.committed(self.edit(number, needs=[1]))
-        self.approve([2], judged=True)
+        # The judged window prevents later ordinary entries into Wait.
         self.approve([3])
+        self.approve([2], judged=True)
         self.assertEqual(self.page()["facts"]["approved_waiting"], [2])
 
     def test_same_piece_need_does_not_hide_either_member(self):
