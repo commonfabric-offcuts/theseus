@@ -144,7 +144,7 @@ export async function item715Checks({check, page, until, control, view, facts, s
                 parentPresent:Boolean(parent),parentVisible:visible(parent),groupPresent:Boolean(group),
                 parentTopic:group?.previousElementSibling?.dataset.topicId??null,loaded:group?.dataset.loaded??null,busy:group?.getAttribute('aria-busy')??null,
                 rowPresent:Boolean(original),rowVisible:visible(original),dossier:original?.dataset.dossierId??null,
-                href:original?.getAttribute('href')??null,notice:group?.textContent??null};
+                href:original?.dataset.href??null,notice:group?.textContent??null};
               actual.ready=actual.topic===${JSON.stringify(seed.topic)} && actual.parentVisible && actual.parentTopic===${JSON.stringify(seed.topic)} &&
                 actual.loaded==='true' && actual.busy==='false' && actual.rowVisible && actual.dossier===${JSON.stringify(seed.roots[0])};
               return actual;

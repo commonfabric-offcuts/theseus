@@ -1034,7 +1034,7 @@ class Health:
 
     @staticmethod
     def _health_author(db):
-        """Theseus's own member, registered with its first notice: disabled, so it is never on a
+        """Theseus's own member, disabled so it is never on a
         team, in a list of people, or woken. A member someone registered under that name is
         not Theseus, and notices are never posted as them."""
         row = db.execute("SELECT kind,name,enabled FROM actors WHERE id=?", (HEALTH_ACTOR,)).fetchone()

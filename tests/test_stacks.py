@@ -19,6 +19,10 @@ from tests.historical_fixture import post_fields
 
 class StackCase(fixtures.ReaderCase):
     def post(self, body="Words", actor="agent-a", topic="t1", **args):
+        # These fixtures exercise stacks with unlabelled replies, including long chains.
+        if (args.get("reply_to") and not args.get("whisper") and actor in ("agent-a", "agent-b")
+                and not {"exchange", "no_exchange", "continues"}.intersection(args)):
+            args["no_exchange"] = "Exercise an unlabelled stack member."
         return self.committed(self.command("message.post", post_fields(self, actor, dict({"body": body}, **args)), target={"topic_id": topic}, actor=actor))["message_id"]
 
     def act(self, kind, message, args, revision=0, actor="owner", op=None):

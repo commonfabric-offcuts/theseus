@@ -48,31 +48,17 @@ export function paintWikiLinkNotice(host, wikiName = null, openHome = null) {
 export function wikiLinkTools(frame, trigger, pageId, title) {
   const doc = frame.doc, win = doc.defaultView;
   const label = pageId ? 'Copy link to this page' : 'Copy link to this wiki';
-  const url = () => placeLink(topicWikiTarget(frame.wiki.topic_id, frame.wiki.id, pageId));
   const tools = frame.node('div', 'wiki-links-tools');
   const notice = frame.node('span', 'wiki-copy-notice');
   notice.setAttribute('role', 'status');
-  let timeout, attempt;
+  let timeout;
   const say = words => {
     notice.textContent = words;
     win.clearTimeout(timeout);
     timeout = win.setTimeout(() => { notice.textContent = ''; }, 2000);
   };
-  const copy = async () => {
-    const mine = attempt = {};
-    const value = url();
-    const copied = await copyText(value, win.navigator);
-    if (frame.active() && tools.isConnected && attempt === mine) {
-      say(copied ? 'Link copied' : 'Couldn’t copy the link');
-    }
-  };
-  const share = async () => {
-    try {
-      await win.navigator.share({ url: url(), title: title() });
-    } catch (error) {
-      if (error.name !== 'AbortError' && frame.active() && tools.isConnected) say('Couldn’t share the link');
-    }
-  };
+  const { copy, share } = wikiLinkActions(win, () => frame.wiki, pageId, title,
+    () => frame.active() && tools.isConnected, say);
   const link = frame.button('', copy, 'wiki-link-tool wiki-copy-link');
   link.setAttribute('aria-label', label);
   link.append(glyph('link', doc, 18));
@@ -82,4 +68,25 @@ export function wikiLinkTools(frame, trigger, pageId, title) {
     { label: 'Copy link', glyph: 'copy', act: copy },
   ];
   return { tools, items };
+}
+
+export function wikiLinkActions(win, wiki, pageId, title, current, say) {
+  const url = () => placeLink(topicWikiTarget(wiki().topic_id, wiki().id, pageId));
+  let attempt;
+  const copy = async () => {
+    const mine = attempt = {};
+    const value = url();
+    const copied = await copyText(value, win.navigator);
+    if (current() && attempt === mine) {
+      say(copied ? 'Link copied' : 'Couldn’t copy the link');
+    }
+  };
+  const share = async () => {
+    try {
+      await win.navigator.share({ url: url(), title: title() });
+    } catch (error) {
+      if (error.name !== 'AbortError' && current()) say('Couldn’t share the link');
+    }
+  };
+  return { copy, share };
 }

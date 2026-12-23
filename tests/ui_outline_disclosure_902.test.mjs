@@ -401,8 +401,8 @@ test('1128 the arrow keys reach both paginated closed-topic groups’ More butto
   rail.paint();
   f.outline.tree.refresh();
 
-  const lastDone = done.host.querySelector('a[href]');
-  const lastArchived = archived.host.querySelector('a[href]');
+  const lastDone = done.host.querySelector('a[data-href]');
+  const lastArchived = archived.host.querySelector('a[data-href]');
   assert.equal(done.more.hidden, false);
   assert.equal(archived.more.hidden, false);
   lastDone.focus();
@@ -515,7 +515,7 @@ test('902 plain name presses toggle disclosure and 1041 Option presses dim in pl
 test('902 phone name taps expand and fold while the balloon opens the outcome', async t => {
   const f = await fixture(t, { phone: true, here: 'w2' }), second = f.outcome('w2');
   f.click(second.disclosure); await f.flush();
-  let drawerLinks = 0; f.outline.host.addEventListener('click', event => { if (event.target.closest('a[href]')) drawerLinks++; });
+  let drawerLinks = 0; f.outline.host.addEventListener('click', event => { if (event.target.closest('a[data-href]')) drawerLinks++; });
   const first = f.click(second.name); await f.flush();
   assert.equal(first.stopped, true); assert.equal(second.topics.hidden, false);
   assert.deepEqual(f.moves, []); assert.equal(drawerLinks, 0);
@@ -543,8 +543,8 @@ test('902 disclosure arrows, Command arrows and Return on a phone name act in pl
 test('1284 name opens a different outcome and leaves its topics open for both click and Return', async t => {
   const f = await fixture(t, { phone: true, outcomes: [item('w1'), item('w2', { conversation_id: 'c2' })] });
   const other = f.outcome('w2');
-  assert.equal(other.name.href, '?topic=c2');
-  assert.equal(other.name.href, other.balloon.href);
+  assert.equal(other.name.dataset.href, '?topic=c2');
+  assert.equal(other.name.dataset.href, other.balloon.dataset.href);
   assert.equal(other.name.hasAttribute('title'), false);
   assert.equal(other.topics.hidden, true);
   for (const detail of [1, 0]) {
@@ -582,7 +582,7 @@ test('1284 an ordinary topic in the same outcome still opens its page, where the
 test('1284 name follows the balloon as the destination changes and modified presses leave disclosure alone', async t => {
   const f = await fixture(t);
   const row = f.outcome('w2');
-  assert.equal(row.name.href, '?workspace=w2');
+  assert.equal(row.name.dataset.href, '?workspace=w2');
   for (const options of [{ metaKey: true }, { ctrlKey: true }, { button: 1 }]) {
     assert.equal(f.click(row.name, options).defaultPrevented, false);
   }
@@ -593,8 +593,8 @@ test('1284 name follows the balloon as the destination changes and modified pres
   await f.flush();
   row.rail.pages.conversation = { id: 'new-home', unread: 2, kind: 'conversation' };
   f.outline.paintConversation(row);
-  assert.equal(row.name.href, '?topic=new-home&at=unread');
-  assert.equal(row.name.href, row.balloon.href);
+  assert.equal(row.name.dataset.href, '?topic=new-home&at=unread');
+  assert.equal(row.name.dataset.href, row.balloon.dataset.href);
   f.click(row.name);
   assert.deepEqual(f.moves, [[{ kind: 'topic', id: 'new-home', at: 'unread' }, 'Outcome w2']]);
 });
@@ -609,7 +609,7 @@ test('1291 the outcome name and balloon skip other people’s Conversation quest
   f.outline.paintConversation(row);
   assert.deepEqual(f.outline.conversationTarget(row), { kind: 'topic', id: 'home' });
   for (const link of [row.balloon, row.name]) {
-    assert.equal(link.href, '?topic=home');
+    assert.equal(link.dataset.href, '?topic=home');
     f.click(link);
     assert.deepEqual(f.moves.pop(), [{ kind: 'topic', id: 'home' }, 'Outcome w2']);
   }
@@ -628,7 +628,7 @@ test('1291 Conversation gives unread priority and resolves personal waits on arr
   topic.unread = 0;
   assert.deepEqual(target(), { kind: 'topic', id: 'home', at: 'waiting' });
   f.outline.paintConversation(row);
-  for (const link of [row.name, row.balloon]) assert.equal(link.href, '?topic=home&at=waiting');
+  for (const link of [row.name, row.balloon]) assert.equal(link.dataset.href, '?topic=home&at=waiting');
   topic.asks = topic.asks.slice(0, 1);
   topic.wait_counts = { questions: 0, to_accept: 1 };
   assert.deepEqual(target(), { kind: 'topic', id: 'home', at: 'waiting' });
@@ -1255,4 +1255,25 @@ test('1610 absent or malformed tab state on reload never reads another tab’s c
     assert.deepEqual(selection(tab), ['w1']);
     device.setItem(monogramKey, '["w2"]');
   }
+});
+
+test('1626 Waiting follows private totals even when no active outcomes are listed', async t => {
+  const { outline } = await fixture(t, { outcomes: [], here: null });
+  const people = outline.peopleRail;
+  const update = count => people.refreshPrivateWaiting({
+    ...outline.handles,
+    view: async () => ({ instance_id: outline.handles.bootstrap.instance_id, count }),
+  }, () => true);
+  await update(1);
+  outline.setFilter('waiting');
+  assert.equal(outline.waitingCount.textContent,'1');
+  assert.equal(outline.empty.hidden,true);
+  await update(0);
+  assert.equal(outline.empty.hidden,false);
+  assert.equal(outline.empty.textContent,'Nothing is waiting on you.');
+  await update(1);
+  assert.equal(outline.empty.hidden,true);
+  outline.setFilter(null);
+  assert.equal(outline.empty.hidden,false);
+  assert.equal(outline.empty.textContent,'No outcomes are available yet.');
 });

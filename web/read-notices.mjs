@@ -39,7 +39,7 @@ export class ReadNotices {
         group = { rows: new Set(), button: row.button };
         this.groups.set(row.name, group);
         group.button.onclick = () => Promise.all([...group.rows].map(entry => entry.run()));
-        this.indicator.warning(group, row.message, group.button, row.quiet);
+        this.indicator.warning(group, row.message, group.button, row.quiet ? 'transport' : 'refresh');
       }
       group.rows.add(row);
       row.group = group;

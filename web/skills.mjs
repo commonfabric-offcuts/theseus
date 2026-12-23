@@ -1,3 +1,4 @@
+import { railLink } from './rail-links.mjs';
 // Skills and tools (item 17; docs/skills-and-tools.md, section 1): a tool's own
 // page, the outcome page's "Skills and tools" section with "+ Uses a tool",
 // the outcome rail's list of them, and "Tools this topic improves" in Topic
@@ -116,7 +117,9 @@ function keepFocus(host, paint, doc = host.ownerDocument) {
 // A link that opens its place through the page (open), so writing not yet saved
 // still asks first.
 function placeLink(doc, href, text, open, className = '') {
-  const link = el(doc, 'a', { href, textContent: text, className });
+  const link = el(doc, 'a', { textContent: text, className });
+  if (className === 'nav-item') railLink(link, href);
+  else link.href = href;
   link.onclick = event => { if (!plainClick(event)) return; event.preventDefault(); open(); };
   return link;
 }

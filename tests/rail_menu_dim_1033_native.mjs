@@ -45,7 +45,7 @@ try{
   };
   const choose=async label=>{const item=page.getByRole('menuitem',{name:label,exact:true});if(phone)await item.tap();else await item.click();await page.getByRole('menuitem',{name:label,exact:true}).waitFor({state:'hidden'});await saved();};
   try{
-   await visit();const initialURL=page.url(),selected=await page.locator('#outline [aria-current=page]').evaluateAll(ns=>ns.map(n=>n.getAttribute('href')));
+   await visit();const initialURL=page.url(),selected=await page.locator('#outline [aria-current=page]').evaluateAll(ns=>ns.map(n=>n.dataset.href));
    const app=await page.evaluate(()=>[...document.scripts].find(s=>s.src.includes('/app.mjs')).src);
    for(const[file,hash]of Object.entries(sourceHashes)){const served=await(await page.request.get(new URL('./'+file,app).href)).body();assert.equal(createHash('sha256').update(served).digest('hex'),hash,'served '+file);}
    assert.equal(sourceHashes['outline-menus.mjs'],sourceHash);
@@ -67,7 +67,7 @@ try{
     await row.focus();await page.keyboard.press('Shift+F10');await page.getByRole('menuitem',{name:'Undim',exact:true}).waitFor();await choose('Undim');
     const off=await view();assert.ok(off.dim_revision>on.dim_revision);const offSet=off.value.sets[off.value.selected-1];assert.ok((t===null?offSet.outcomes:offSet.topics).some(x=>t===null?x[0]===w&&x[1]===false:x[0]===w&&x[1]===t&&x[2]===false));
     await row.click({modifiers:['Meta'],position:{x:20,y:10}});await saved();if(phone&&!await page.locator('#rail').evaluate(n=>n.classList.contains('open')))await page.locator('#rail-open').tap();const cmd=await view();assert.deepEqual(cmd.value,on.value,'Command-click and menu use the same kept value');
-    await openMenu(row,'Undim');await choose('Undim');assert.equal(page.url(),initialURL);assert.deepEqual(await page.locator('#outline [aria-current=page]').evaluateAll(ns=>ns.map(n=>n.getAttribute('href'))),selected);
+    await openMenu(row,'Undim');await choose('Undim');assert.equal(page.url(),initialURL);assert.deepEqual(await page.locator('#outline [aria-current=page]').evaluateAll(ns=>ns.map(n=>n.dataset.href)),selected);
     observations.push({kind,phase:'reload Undim / keyboard Escape / Command-click parity confirmed',core:await view(),phoneDoor:phone?(engine==='chromium'?'native touch hold':'native Shift-F10 and tap'):'native right click'});
    }
    if(width===1280&&look==='bookends'&&colorScheme==='light'){

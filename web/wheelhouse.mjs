@@ -261,7 +261,7 @@ export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false)
 }
 
 function cardFor(doc, data, context) {
-  const { title, topicId, workspaceId, viewer, nameOf, open, current, readOnly, target, rows, participants, looked } = context;
+  const { topicId, workspaceId, viewer, nameOf, open, current, readOnly, target, rows, participants, looked } = context;
   const { pulse, asks, activity, deployments, messages, course, missing } = data;
   const node = (tag, className, words = '') => {
     const el = doc.createElement(tag);
@@ -279,8 +279,6 @@ function cardFor(doc, data, context) {
     topicHeader(doc, node, card, data, context);
   } else {
     const top = node('div', 'wh-top');
-    if (!workspaceId)
-      top.append(node('span', 'wh-mark', 'Wheelhouse'), node('span', 'wh-title', '· ' + title));
     if (!readOnly) {
       if (data.heartbeat) context.menu = heartbeatControl(node, doc, top, data.heartbeat, context);
       top.append(updateButton(doc, node, data, context));
