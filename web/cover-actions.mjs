@@ -1,8 +1,10 @@
 // Core projects at most four actions and ten completions per action. Only
 // the result we're actually showing needs its reply, by exact source ID.
 import { linkNode } from './links.mjs';
-import { inlineNodes, markSourceDecoration } from './message-format.mjs';
+import { inlineNodes, inlineWords, markSourceDecoration } from './message-format.mjs';
 import { replyWords } from './reply-basis.mjs';
+import { runHistory } from './cover-history.mjs';
+import { scheduleControl } from './cover-schedule.mjs';
 import { clock } from './times.mjs';
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour;
@@ -37,15 +39,15 @@ function age(ms) {
 // Older covers arrive in completion order. Newer ones start with the latest
 // entry and can include skipped slots and timeouts without a reply.
 function runStatus(action) {
-  const history = action.runs.filter(run => run.run_message_id && (run.outcome === 'no_result' ||
-    ((run.outcome === 'done' || run.outcome === 'failed') && run.reply_message_id && run.reply_source)))
-    .sort((a, b) => b.at_ms - a.at_ms);
+  const history = action.runs.slice().sort((a, b) => b.at_ms - a.at_ms).slice(0, 10);
+  const results = history.filter(run => run.run_message_id && (run.outcome === 'no_result' ||
+    ((run.outcome === 'done' || run.outcome === 'failed') && run.reply_message_id && run.reply_source)));
   // On older servers a timed-out run remained open. Keep its own notice
   // link until a newer result or active run takes its place.
-  const last = history[0];
+  const last = results[0];
   const open = action.open ?? (last?.outcome === 'no_result'
     ? { ...last, at_ms: last.started_ms ?? last.at_ms - hour } : null);
-  return { ...action, open, runs: history.filter(run => run.outcome !== 'no_result') };
+  return { ...action, open, history, runs: results.filter(run => run.outcome !== 'no_result') };
 }
 
 function runPhase(action, now) {
@@ -63,14 +65,17 @@ export function runReplyKey(action, services) {
   return reply && [reply.revision, reply.current_revision, reply.preview, !!reply.withheld, !!reply.removal, !!reply.withdrawal];
 }
 
-export function runServices({ api, binding, changed, canRun, knownReply, readReply }) {
+export function runServices({ api, binding, changed, canRun, canSchedule = () => true, knownReply, readReply }) {
   return {
-    canRun, knownReply, readReply,
+    canRun, canSchedule, knownReply, readReply,
     request(root, id, revision) {
       const { instance_id, authority: { authority_id, authority_epoch } } = binding();
       return { v: 1, instance_id, operation_id: crypto.randomUUID(), kind: 'action.run',
         target: { message_id: root }, args: { action_id: id },
         expected: { cover_revision: revision, authority: { authority_id, authority_epoch } } };
+    },
+    schedule(root, id, revision, schedule) {
+      return { ...this.request(root, id, revision), kind: 'action.schedule', args: { action_id: id, schedule } };
     },
     async send(request, accept) {
       const checked = receipt => {
@@ -86,7 +91,8 @@ export function runServices({ api, binding, changed, canRun, knownReply, readRep
         accept(receipt);
         changed();
       };
-      checked(await api.command(structuredClone(request), { describe: () => 'running a cover action', onChecked: checked }));
+      checked(await api.command(structuredClone(request), { describe: () => request.kind === 'action.schedule'
+        ? 'changing a cover schedule' : 'running a cover action', onChecked: checked }));
     },
   };
 }
@@ -100,6 +106,7 @@ function createRow(doc) {
     return node;
   };
   const row = make('div', 'cover-action');
+  const schedule = scheduleControl(doc);
   const words = make('div', 'cover-action-words'), label = make('strong', 'cover-action-label');
   const status = make('div', 'cover-action-status'), controls = make('div', 'cover-action-controls');
   const run = make('button', 'cover-action-run', 'Run'), cancel = make('button', 'cover-action-cancel', 'Cancel');
@@ -131,7 +138,10 @@ function createRow(doc) {
       }
       // A retained action ID can change owners after this reply.
       if (credit) credit.textContent = ctx.nameOf(reply.author_id ?? reply.author ?? action.owner) + ': ';
-      host.replaceChildren(...inlineNodes(credit ? body : body.split(/\r?\n/, 1)[0], { doc }));
+      const words = credit ? body : body.split(/\r?\n/, 1)[0];
+      // The whole history excerpt links to its reply. Never nest another link.
+      if (host.tagName === 'A') host.replaceChildren(inlineWords(words));
+      else host.replaceChildren(...inlineNodes(words, { doc }));
     };
     const known = services?.knownReply?.(id);
     if (!services?.readReply) return fill(known);
@@ -150,6 +160,8 @@ function createRow(doc) {
       reload();
     }
   }
+
+  const history = runHistory(doc, row, make, showReply, openRun);
 
   function paintStatus(phase, last, owner, when) {
     status.replaceChildren();
@@ -178,19 +190,8 @@ function createRow(doc) {
       }
     } else {
       status.append(owner);
-      if (!last) return;
-      status.append(' · ');
-      for (const result of action.runs.slice(0, 3).reverse()) {
-        const failed = result.outcome === 'failed', mark = failed ? '✗' : '✓';
-        const node = result === last ? openRun(result, mark) : make('span', '', mark);
-        node.className = 'cover-action-mark' + (failed ? ' cover-action-failed' : '');
-        node.setAttribute('aria-label', (result === last ? 'Open the run · ' : '') + (failed ? 'Failed' : 'Done'));
-        status.append(node);
-      }
-      const recent = make('span', 'cover-action-recent');
-      recent.append('last run ', time);
-      status.append(' · ', recent);
     }
+    history(action, ctx, status, phase === 'ready' && last, time);
   }
 
   function paint() {
@@ -218,6 +219,7 @@ function createRow(doc) {
       run.setAttribute('aria-label', (confirming ? 'Run now' : run.textContent) + ' · ' + action.text);
       run.setAttribute('aria-disabled', String(busy || running));
     } else controls.replaceChildren();
+    schedule(action, ctx, services, revision, writable, controls, run);
     if (notice) { error.textContent = notice; if (!row.contains(error)) row.append(error); }
     else error.remove();
     if (active === cancel && !confirming && write) run.focus({ preventScroll: true });

@@ -201,6 +201,8 @@
 .wh-face:not(.agent-pill) { color: var(--paper); background: var(--ink); }
 .wh-question { font-size: .84375rem; line-height: 1.3; }
 .wh-detail { font-size: .71875rem; }
+/* The outcome strip nests its byline inside the question. */
+.wh-question > .wh-detail { --terminal-weight: 400; font-weight: 400; line-height: 1.3; }
 .wh-actions, .wh-actions :is(.ask-choice-group, .cover-answers) {
   display: flex;
   gap: 6px;
@@ -525,7 +527,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   border-color: color-mix(in srgb, var(--highlight) 56%, var(--line));
   background: color-mix(in srgb, var(--highlight) 6%, var(--panel));
 }
-.wh-topic .wh-question { font-size: 1rem; font-weight: 650; }
+.wh-topic .wh-question { font-size: 1rem; }
 .wh-topic .wh-actions { grid-column: 1; align-items: center; }
 /* Answer notices follow the visible group, which needs a measurable box. */
 .wh-topic .wh-actions :is(.ask-choice-group, .cover-answers) { inline-size: auto; max-inline-size: 100%; }
@@ -566,7 +568,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   border-color: var(--accent);
 }
 .wh-topic .wh-expanded { min-width: 0; font-size: .875rem; }
-.wh-topic .wh-explanation { white-space: pre-wrap; line-height: 1.5; }
+.wh-topic .wh-explanation { white-space: pre-wrap; }
 .wh-topic .wh-files { display: flex; flex-wrap: wrap; gap: .625rem; margin-block: .625rem; }
 .wh-topic .wh-files > span { display: inline-flex; max-width: 100%; }
 .wh-topic .wh-files img.image-thumb:not([hidden]) {

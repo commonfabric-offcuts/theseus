@@ -24,13 +24,36 @@ For an unpacked standalone source package, pass the absolute path of the checkou
 * Finder opens a consent check only. It has no worker and cannot send. Only **Request Permission** can ask macOS, and only when consent is undecided. A one-shot launchd job can use `--status` for a passive numeric result without UI.
 * The per-user LaunchAgent starts the same signed executable with `--serve`. The app stays the parent. It starts `/usr/bin/python3 -I -B -S /Library/TheseusMessages/imessage_bridge.py` on private pipes. This child imports the existing helper and calls its locked drain with a replacement runner. Python issues no Apple Events. Routine updates to the three external Python files leave the app signature intact.
 * The helper selects approved addresses and prepares images. It persists a failed receipt before the first effect. For each recipient the bridge forwards a length-prefixed JSON list containing address, text and generated paths. The app reads only from its child. Each dispatch requires a fresh passive permission result of zero. A compiled handler gets typed arguments on the main thread and sends text, then images, through the first iMessage account. No arbitrary send command, external listener or URL handler exists.
-* The parent acknowledges success only after the entire handler returns. Denial, error, crash or timeout leaves the operation failed or unconfirmed. A sent receipt means Messages accepted it. Device delivery is unverified. Never replay a failed or unknown request under another ID.
+* The parent acknowledges success only after the entire handler returns. Denial, error, crash or timeout leaves the operation failed or unconfirmed. A sent receipt means Messages accepted the commands. Attachment transfer and device delivery are unverified. Never replay a failed or unknown request under another ID.
 
 A negative acknowledgment fails only the current request. If the pipe breaks,
 times out or returns an unknown response, the worker stops immediately. On
 restart the helper publishes the interrupted ID’s saved failure without
 resending it. Untouched requests remain queued and follow the original
 validation and expiry rules.
+
+## Image handoff
+
+Messages may accept the caption and file commands before its transfer service
+opens the file. If the service cannot open it, the caption may arrive alone.
+Use the sender account’s private macOS temporary directory for outgoing images.
+The app and worker independently check the system directory returned by
+`_CS_DARWIN_USER_TEMP_DIR`. Both ignore environment overrides and require
+the sender to own the directory with mode 0700. The worker
+creates `local.theseus.imessage.outbox/<request hash>/` there with directory
+mode 0700 and file mode 0600. Only images go there. The original private
+directory retains the approved recipients, lock and receipts. Both old and new
+image locations are pruned after 15 minutes, including after a partial send.
+
+For this upgrade, pause submissions, check for an empty queue and stop the
+agent before switching the app, bridge and helper together. Have the
+administrator save the previous app, bridge, helper and plist outside their
+active locations for rollback. Install the helper from the same reviewed tree
+before running the comparisons in step 3. Keep the service stopped if any
+comparison fails. The signed app checks the new image path, so rebuilding it may
+require fresh Automation consent. Keep every existing ID record. Verify
+permission before activation and obtain separate authorization for a new
+test. Confirm both parts with the recipient. Never replay an earlier send.
 
 ## Operator steps after review
 

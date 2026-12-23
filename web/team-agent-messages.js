@@ -2,7 +2,7 @@ import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { linkNode } from './links.mjs';
-import { withoutInlineEmphasis } from './message-format.mjs';
+import { literalWords, withoutInlineEmphasis } from './message-format.mjs';
 import { cardText, cardAttribute } from './team-card-fields.js';
 import { arrange, topicTarget } from './topic-navigation.mjs';
 import { shownTime } from './times.mjs';
@@ -207,8 +207,9 @@ export class TeamCardMessages {
         const where = messageLink(doc, item, '', item.topic_title, true);
         where.dataset.agentCardFocus = 'ask:' + wait.ask_id;
         meta.append('in ', where, ' · ', shownTime(item.sent_ms));
-        const words = element(doc, 'p', 'agent-card-ask-words',
-          hasChoiceOptions(wait) ? withoutInlineEmphasis(wait.text) : wait.text);
+        const words = element(doc, 'p', 'agent-card-ask-words');
+        const title = hasChoiceOptions(wait) ? withoutInlineEmphasis(wait.text) : wait.text;
+        literalWords(words, title, wait.revision, { inlineCode: true });
         const actions = element(doc, 'div', 'agent-card-ask-actions');
         // An overflow count or new Latest message does not invalidate
         // actions on a still-mounted question.
