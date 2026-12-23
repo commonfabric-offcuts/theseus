@@ -6,11 +6,14 @@ The state is a topic-owned message act, separate from the untouched cover.
 Only a changed agent cover write completes it. See docs/cover-refresh.md.
 """
 
+import sqlite3
+import uuid
+from typing import NamedTuple
+
 from .contract import Refusal
 from .cover_values import action_definition, has_cover_words
 from .delivery import _now_ms
 from .operation_records import run_notice
-import uuid
 
 
 WRITER_SCHEMA = [
@@ -29,6 +32,15 @@ WRITER_BACKFILL = [
     "FROM content WHERE previous IS NULL OR value<>previous) "
     "SELECT message_id,actor_id,revision FROM changed WHERE newest=1",
 ]
+
+
+class _RefreshPlan(NamedTuple):
+    message: sqlite3.Row
+    kind: str
+    recipient: str
+    current: int
+    next_revision: int
+    first_cover: bool
 
 
 class CoverRefresh:
@@ -68,20 +80,25 @@ class CoverRefresh:
         return self._refresh_request(db, actor, envelope, "message")
 
     def _refresh_request(self, db, actor, envelope, target_type):
-        """One request door: adapters select a target, delivery/activity stay shared."""
-        from .stacks import EMPTY, StackRoots, current_acts
-        from .message_edit import current_words
+        from .stacks import StackRoots
         message, topic = self._acted_message(db, actor, envelope["target"])
+        if envelope["args"]:
+            raise Refusal("INVALID_ARGUMENT", "An update request takes no writing")
+        if target_type == "cover" and StackRoots(db, actor).root(message["id"]) != message["id"]:
+            raise Refusal("STACK_CHANGED", "This dossier changed; read its cover again")
+        pending, plan = self._plan_refresh(db, actor, message, topic, target_type, envelope["expected"])
+        if pending:
+            return pending, []
+        return self._send_refresh(db, actor, envelope["operation_id"], plan)
+
+    def _plan_refresh(self, db, actor, message, topic, target_type, expected, *, acts=None):
+        """After access and root checks, coalesce or resolve the recipient before any writes."""
+        from .stacks import EMPTY, current_acts
+        from .message_edit import current_words
         is_cover = target_type == "cover"
         kind = "cover_refresh" if is_cover else "message_refresh"
         revision_field = "cover_revision" if is_cover else "message_revision"
-        if envelope["args"]:
-            raise Refusal("INVALID_ARGUMENT", "An update request takes no writing")
-        if is_cover and StackRoots(db, actor).root(message["id"]) != message["id"]:
-            raise Refusal("STACK_CHANGED", "This dossier changed; read its cover again")
-        closed = self._closed(db, topic["workspace_id"])
-        if closed is not None:
-            raise self._closed_refusal(db, actor, topic["workspace_id"], closed)
+        self._refuse_if_closed(db, actor, topic["workspace_id"])
         if not is_cover:
             author = db.execute("SELECT kind,enabled FROM actors WHERE id=?", (message["author_id"],)).fetchone()
             if author["kind"] != "agent" or message["author_id"] == actor or run_notice(db, message["id"]):
@@ -90,20 +107,32 @@ class CoverRefresh:
                 raise Refusal("UPDATE_AUTHOR_UNAVAILABLE", "This message's author is unavailable; the message is kept")
             # No coordinator fallback and no grant of topic or private reach.
             self._acted_message(db, message["author_id"], {"message_id": message["id"]})
-        acts = current_acts(db, actor, [message["id"]]).get(message["id"], EMPTY)
+        if acts is None:
+            acts = current_acts(db, actor, [message["id"]], source_items=False, section_times=False).get(message["id"], EMPTY)
         pending = acts.get(kind)
-        result = {"message_id": message["id"], "topic_id": message["topic_id"]}
         if pending and pending["state"] == "pending":
-            return dict(result, refresh=pending, refresh_revision=acts[kind + "_revision"], coalesced=True), []
+            return {"message_id": message["id"], "topic_id": message["topic_id"], "refresh": pending,
+                    "refresh_revision": acts[kind + "_revision"], "coalesced": True}, None
         current = acts["cover_revision"] if is_cover else current_words(db, message["id"], plain=True)[1]
-        if envelope["expected"][revision_field] != current:
+        if expected[revision_field] != current:
             raise Refusal("REVISION_CONFLICT", "This changed; read it again before asking for an update", {revision_field: current})
+        first_cover = False
         if is_cover:
             cover = acts["cover"]
-            written = cover and (cover['by'] is not None or cover['stands'] or cover['payload'])
-            recipient = self._refresh_recipient(db, actor, message, topic, first=not written)
+            first_cover = not (cover and (cover["by"] is not None or cover["stands"] or cover["payload"]))
+            recipient = self._refresh_recipient(db, actor, message, topic, first=first_cover)
+        else:
+            recipient = message["author_id"]
+        return None, _RefreshPlan(message, kind, recipient, current, acts[kind + "_revision"] + 1, first_cover)
+
+    def _send_refresh(self, db, actor, operation_id, plan):
+        """Single and batch requests share the same durable intent, activity and wake."""
+        from .stacks import StackRoots
+        message, kind, recipient, current, next_revision, first_cover = plan
+        topic_id = message["topic_id"]
+        if kind == "cover_refresh":
             opening = ("Please write this dossier's first cover from its latest facts. "
-                       if not written else "Please rewrite this dossier's cover from its latest facts. ")
+                       if first_cover else "Please rewrite this dossier's cover from its latest facts. ")
             body = (opening +
                     "Read the whole dossier and its current cover, retain source attribution, waits and defaults, "
                     "payload kind/link and the owner's Done record. "
@@ -118,7 +147,6 @@ class CoverRefresh:
                     "This refresh observed revision %d; only a changed agent cover write "
                     "completes it, not a reply or acknowledgement." % (message["id"], current))
         else:
-            recipient = message["author_id"]
             body = ("Please bring your same message %s up to date with what has happened since it was written. "
                     "Read that message and the later facts, then edit that message in place with aim-next edit %s "
                     "--expected N using its current ordinary message revision. Keep source attribution and exact "
@@ -126,19 +154,20 @@ class CoverRefresh:
                     "ordinary revision of that same message completes it, not a reply or acknowledgement."
                     % (message["id"], message["id"], current))
         request_id, at_ms = "rq-" + uuid.uuid4().hex, _now_ms()
-        root_id = StackRoots(db, actor).root(message["id"])
-        value = {"state": "pending", "operation_id": envelope["operation_id"], "by": actor,
+        root_id = message["id"] if kind == "cover_refresh" else StackRoots(db, actor).root(message["id"])
+        value = {"state": "pending", "operation_id": operation_id, "by": actor,
                  "observed_revision": current, "recipient": recipient, "request_id": request_id,
                  "root_id": root_id, "at_ms": at_ms, "completed_revision": None}
-        next_revision = acts.get(kind + "_revision", 0) + 1
         version = self._record_act(db, kind, message, "", actor, value, next_revision)
         db.execute("INSERT INTO refresh_requests(id,act_id,message_id,root_id,topic_id,kind,requester_id,recipient_id,observed_revision,body,created_ms) "
-                   "VALUES (?,?,?,?,?,?,?,?,?,?,?)", (request_id, version, message["id"], root_id, topic["id"], kind,
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,?)", (request_id, version, message["id"], root_id, topic_id, kind,
                                                       actor, recipient, current, body, at_ms))
-        delivery_id = self._queue_delivery(db, None, recipient, topic["id"], {"request": None}, request_id=request_id)
+        delivery_id = self._queue_delivery(db, None, recipient, topic_id, {"request": None}, request_id=request_id)
         self._change(db, "actor", recipient, "delivery", delivery_id, 1)
-        return dict(result, refresh=value, refresh_revision=next_revision, coalesced=False), [
-            {"kind": "acts", "id": topic["id"], "version": version}, {"kind": "delivery", "id": delivery_id, "version": 1}]
+        result = {"message_id": message["id"], "topic_id": topic_id, "refresh": value,
+                  "refresh_revision": next_revision, "coalesced": False}
+        return result, [{"kind": "acts", "id": topic_id, "version": version},
+                        {"kind": "delivery", "id": delivery_id, "version": 1}]
 
     def _complete_refresh(self, db, actor, message, kind, revision, version=None):
         pending = self._act_value(db, message["id"], kind, "")

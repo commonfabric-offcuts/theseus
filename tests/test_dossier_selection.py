@@ -43,8 +43,10 @@ class DossierSelectionTest(StackCase):
         self.assertEqual(result["requested_tag"], {"key": "retained", "name": "Retained"})
         self.assertEqual(result["items"], [
             {"message_id": second, "through": self.seq(second), "starred": False, "stars": {},
+             "cover_revision": 0, "cover_refresh_pending": False, "cover_refresh_eligible": True,
              "star_revision": 0, "fold_revision": 0, "aside_revision": 1, "trash_revision": 0, "tag_revision": 2},
             {"message_id": first, "through": self.seq(reply), "starred": True, "stars": {reply: 1},
+             "cover_revision": 0, "cover_refresh_pending": False, "cover_refresh_eligible": True,
              "star_revision": 0, "fold_revision": 1, "aside_revision": 0, "trash_revision": 0, "tag_revision": 0},
         ])
         tags = {row["name"]: (row["state"], row["applied_count"]) for row in result["tags"]}

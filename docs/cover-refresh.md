@@ -19,6 +19,11 @@ observed revision is refused rather than prompting again.
 The pending operation identity, requester, observed revision, recipient and request
 identity are durable in append-only act history. Nothing schedules another prompt on a timer.
 
+For several covers, [the selection read and batch command](reply-stacks.md)
+use the same eligibility, revision and delivery rules. One operation covers
+up to 100 distinct roots in one topic. A pending root is skipped. Any
+refusal prevents all new requests.
+
 Core records one request in the existing delivery queue, addressed only to its
 agent. It creates no reply, unread mark or subscription delivery. Current source
 reach and closed outcome checks apply; instructions are visible only through
