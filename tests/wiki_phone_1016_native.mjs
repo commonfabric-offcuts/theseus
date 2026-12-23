@@ -191,6 +191,24 @@ async function checkPhone(origin, seed, width, look) {
         check(await card.evaluate(node => getComputedStyle(node).overscrollBehaviorY === 'contain'),
           'scrolling stops at the bottom of the fact sheet');
         await snapshot('fact');
+        if (width === 320) {
+          // Check the end before targets() can scroll any control into view.
+          const background = await page.evaluate(() => scrollY);
+          const last = button(card, 'Link into…');
+          await card.evaluate(node => node.scrollBy({ top: node.clientHeight, behavior: 'instant' }));
+          const bounds = await last.boundingBox();
+          check(bounds.y >= sheet.y && bounds.y + bounds.height <= sheet.y + sheet.height,
+            'last action fully inside the fact sheet');
+          check(await page.evaluate(() => scrollY) === background, 'fact sheet scroll leaves page in place');
+          await snapshot('fact-end');
+          // A locator tap can scroll the button into view and mask clipping.
+          await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+          result.taps++;
+          const link = page.getByRole('dialog', { name: 'Link fact into an outcome' });
+          await link.waitFor();
+          await tap(button(link, 'Cancel'));
+          await link.waitFor({ state: 'hidden' });
+        }
         await targets(card, 'fact');
       }
       await tap(button(card, 'Close'));

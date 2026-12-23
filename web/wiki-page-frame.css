@@ -1431,7 +1431,9 @@ summary.wiki-notes-mention-by, .wiki-notes-mention-summary { cursor: pointer; }
     display: none;
   }
   .wiki-page-frame button, .topic-knowledge .wiki-page-actions button { min-height: 44px; }
-  /* Pad each fragment without changing the paragraph's line boxes. */
+  /* Leave room above the first line for padded facts to clear the tabs.
+     Keep the paragraph's line boxes unchanged. */
+  .wiki-section-prose { padding-block-start: .5rem; }
   .wiki-prose-paragraph .wiki-prose-sentence[role=button] {
     padding-block: max(0px, 22px - .5em);
     background-clip: content-box;
