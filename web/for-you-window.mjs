@@ -5,7 +5,7 @@ import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit } from './ask-check-age.mjs';
 import { snoozeOwner, choiceControls } from './ask-choice-controls.mjs';
 import { retireReplacedTimers, snoozeChip, wakeWords } from './ask-snooze.mjs';
-import { paintSnoozed } from './for-you-snoozed.mjs';
+import { holdPressedWake, paintSnoozed } from './for-you-snoozed.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
@@ -1201,6 +1201,8 @@ export class ForYouWindow {
 
   holdReadingRow() {
     const body = this.list?.parentElement;
+    const wake = holdPressedWake(this.snoozedSection, body);
+    if (wake) return wake;
     const interaction = interactionTarget(body);
     const restore = holdInteraction(body, interaction);
     if (!restore && !body?.scrollTop) return null;
@@ -2121,7 +2123,8 @@ export class ForYouWindow {
     const actions = node(doc, 'div', 'agent-card-wait-actions');
     Object.assign(entry, { actions, status });
     const owner = snoozeOwner();
-    const allowSnooze = Boolean(!release && wait.ask_id && wait.kind !== 'preview' && owner);
+    const timerId = wait.kind === 'preview' ? wait.message_id : wait.ask_id;
+    const allowSnooze = Boolean(owner && timerId && !release && wait.payload_kind !== 'release');
     if (release || wait.kind === 'preview') {
       const landing = release || wait.payload_kind === 'release';
       const words = landing ? 'OK' : this.accept ? '👍 Accept' : 'Open to accept';
@@ -2233,7 +2236,7 @@ export class ForYouWindow {
     entry.replyButton = reply;
     let snooze = actions.querySelector('.ask-snooze');
     if (reply && allowSnooze && !snooze) {
-      snooze = snoozeChip(doc, wait.ask_id, owner, context.current);
+      snooze = snoozeChip(doc, timerId, owner, context.current, item.root_id);
       reply.after(snooze);
     }
     if (reply && wait.ask_id && this.thumbAsk) {

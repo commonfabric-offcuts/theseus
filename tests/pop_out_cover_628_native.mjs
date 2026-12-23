@@ -154,7 +154,7 @@ try {
       await toggle.press('Enter');
       const foldedMore = popup.getByRole('button', { name: 'More for this cover' });
       await foldedMore.click();
-      const askForUpdate = page.locator('.message-menu-list').getByRole('menuitem', { name: 'Ask for update', exact: true });
+      const askForUpdate = page.locator('.message-menu-list').getByRole('menuitem', { name: 'Update cover', exact: true });
       const foldedRequest = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'stack.cover_refresh');
       await askForUpdate.click();
       assert.equal((await (await foldedRequest).json()).status, 'committed');

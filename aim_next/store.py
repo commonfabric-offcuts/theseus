@@ -22,7 +22,7 @@ from .conversation import Conversation, CONVERSATION_SCHEMA, MESSAGE_INTENT_SCHE
 from .validation import COMMANDS, PEOPLE_COMMANDS, _command_envelope, _view_arguments
 from .authority import Authority, AuthorityError, prepare_authority, publish_initial
 from .delivery import Delivery, DELIVERY_SCHEMA, DELIVERY_TOPIC_FRESH, DIRECTED_DELIVERY_FRESH, _now_ms
-from . import initialization, request_trace, runner_faults
+from . import agent_prose, initialization, request_trace, runner_faults
 from .runner import Runner, RUNNER_SCHEMA, HOSTED_SCHEMA, TOOL_USAGE_UP
 from .operation_records import OPERATION_ACTOR_TIME_UP, OPERATION_TIME_UP, operation_fingerprint, record_operation
 from .memory import MEMORY_ACTION_SCHEMA, Memory, MEMORY_DRAFT_SCHEMA, MEMORY_READ_SCHEMA, MEMORY_SCHEMA
@@ -776,7 +776,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                         "outline_version": outline_version[0] if outline_version else '0',
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
                         "actor_name": identity["name"],
-                        **({STEADY_ORDER: steady_order(db, actor)} if kind == "human" else {}),
+                        **({STEADY_ORDER: steady_order(db, actor), "prose": agent_prose.preference(db, actor)}
+                           if kind == "human" else {}),
                         **({"delegated_acts": True} if delegation.enabled()
                                                          or delegation.operator_writer(identity) else {}),
                         **({"operator_delegation": True} if delegation.operator_writer(identity) else {})}
@@ -1096,6 +1097,24 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                 folder_counts[workspace] = rollup
                 room -= encoded_size
         return answer
+
+    def _command_person_prose_set(self, db, actor, envelope):
+        if self._actor_kind(db, actor) != "human" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only a person can choose their own message length preference")
+        args = envelope["args"]
+        if envelope["target"] or set(args) != {"mode"} or args["mode"] not in ("brief", "detailed"):
+            raise Refusal("INVALID_ARGUMENT", "Choose brief or detailed for yourself")
+        mode = args["mode"]
+        if agent_prose.preference(db, actor) == mode:
+            return {"prose": mode, "changed": False}, []
+        key = agent_prose.PREFIX + actor
+        if mode == "brief":
+            db.execute("DELETE FROM metadata WHERE key=?", (key,))
+        else:
+            db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)", (key, mode))
+        version = self._commit_seq(db) + 1
+        self._change(db, "actor", actor, "prose", actor, version)
+        return {"prose": mode, "changed": True}, [{"kind": "prose", "id": actor, "version": version}]
 
     def _command_dossier_order_set(self, db, actor, envelope):
         if self._actor(db, actor)["kind"] != "human" or "for_actor" in envelope:

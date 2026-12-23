@@ -13,7 +13,7 @@ const { control, exit, errors } = fixtureControl(fixture);
 const runs = [];
 let browser;
 const defaults = {
-  density: 'regular', oneOutcome: '', dim: '0', look: 'paper', bench: '', agentColors: 'vivid',
+  density: 'regular', oneOutcome: '', prose: 'brief', dim: '0', look: 'paper', bench: '', agentColors: 'vivid',
   agentPills: '', agentCards: '', highlight: '2', type: 'editorial', paragraphs: 'on',
   pointerLight: '', lightColour: '', foldOnSwipe: '',
 };
