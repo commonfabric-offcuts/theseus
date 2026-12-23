@@ -1529,6 +1529,8 @@ class Conversation:
 
     def _open_dossier_page(self, db, actor, topic, args, *, tag=None):
         from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, notice_read_counts, open_list_items, page_roots
+        from .stacks import human_reader
+        from .topic_pins import pinned_dossier_ids
 
         limit = min(OPEN_LIST_SIZE, _page_size(args))
         before = cursor_key(args.get("cursor"))
@@ -1543,6 +1545,11 @@ class Conversation:
         items = open_list_items(db, actor, topic, roots[:limit], waits, wakes,
                                 include_placement=True, include_notices=args.get("include_notices", False),
                                 newest_unread=question_counts is not None, stars=stars)
+        if items and topic["kind"] == "topic" and human_reader(db, actor, context):
+            pinned = pinned_dossier_ids(db, actor, topic["id"])
+            for item in items:
+                if item["root_id"] in pinned:
+                    item["pinned"] = True
         if question_counts is not None:
             visible = [item for item in items if "placement" in item]
             writing = [{"id": item["root_id"]} for item in visible]

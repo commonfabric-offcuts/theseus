@@ -520,9 +520,11 @@ the JSON pair of reader and topic IDs. All kinds share 50 slots. Before
 returning `PIN_LIMIT`, Core reclaims slots for lost targets. Trash hides a
 pin and keeps its slot until restore. Inaccessible whispers disappear.
 
-`topic_pins {topic_id}` returns `topic_id`, `pins` in saved order and
-`has_trashed_pins`. Manual pins append. The first completed Research Wiki
-run can add its Home page at the front of the outcome owner’s list.
+`topic_pins {topic_id}` returns `topic_id`, `pins` in saved order,
+`has_trashed_pins` and the snapshot’s `commit_seq`. The Dock uses the newer
+of the pin summary and the dossier page for each row. Manual pins append.
+The first completed Research Wiki run can add its Home page at the front
+of the outcome owner’s list.
 Each pin has `kind`, `id` and `pinned_ms`. A Notebook pin
 uses the item ID and a wiki pin uses the wiki page ID (`kp-…`). All other
 pins use the message ID. Picture and file pins also keep `attachment_id` so two files

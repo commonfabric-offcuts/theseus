@@ -44,7 +44,9 @@ export function makeDossierListRow(doc, tag, { folder = false } = {}) {
   return { button, mark, title, done, detail, unread, folder };
 }
 
-export function paintDossierListRow(controls, row, current = false, { starInTitle = false, inWindow = false, singleDossier = false } = {}) {
+export function paintDossierListRow(controls, row, current = false, {
+  pinned = row.pinned, starInTitle = false, inWindow = false, singleDossier = false,
+} = {}) {
   const { button, mark, title, done, detail, unread, folder } = controls;
   const kind = row.stage?.startsWith('Live · Release ') ? null : dossierKind(row.kind);
   const closed = row.kept === true;
@@ -58,7 +60,7 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
     : [coverWords, closed && 'not in the feed'].filter(Boolean).join(' · ');
   const provenance = row.outside === true && row.author_name;
   const label = [row.title, provenance && outsideName(provenance, row), row.done && 'Done', row.waits && 'waits on you', row.unread && `${row.unread} new`,
-    row.starred && 'starred', row.reply_draft && 'unsent reply',
+    folder && pinned && 'pinned', row.starred && 'starred', row.reply_draft && 'unsent reply',
     folder ? spoken : [spoken, closed && 'not in the feed'].filter(Boolean).join(' · '),
     waitWords(row.wait_counts), folder && feedState].filter(Boolean).join(', ');
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
@@ -99,7 +101,7 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   if (folder) {
     button.toggleAttribute('data-in-window', inWindow);
     const folderOpen = singleDossier ? current : !closed || inWindow;
-    const icon = folderOpen ? 'dossier-open' : 'dossier-closed';
+    const icon = pinned ? 'pin' : folderOpen ? 'dossier-open' : 'dossier-closed';
     if (mark.firstElementChild?.dataset.glyph !== icon) mark.replaceChildren(glyph(icon, mark.ownerDocument, 14));
     mark.toggleAttribute('data-snoozed', snoozed);
     const state = row.waits ? 'waiting' : row.unread ? 'new' : 'read';

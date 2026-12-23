@@ -19,7 +19,7 @@ import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { attachmentTitle } from './message-preview.mjs';
 
 const PAGE = 40;
-const rowCursors = new WeakMap();
+const rowReads = new WeakMap();
 export const NOTICE_DOCK_ROOT = '@notices';
 const ROW = 'button[data-open-dossier]';
 const DOCK_STOP = `${ROW}, button[data-open-notices]`;
@@ -1089,7 +1089,7 @@ export class OpenDossiers {
         }
         if (summary && answer.next_cursor) moving = movingPage(answer);
         for (const row of answer.items) {
-          rowCursors.set(row, cursor);
+          rowReads.set(row, { cursor, at: answer.commit_seq });
           items.set(row.root_id, row);
         }
         if (Number.isSafeInteger(answer.notice_count)) {
@@ -1275,7 +1275,7 @@ export class OpenDossiers {
   // Only Core projects the Dock's exact fallback (first prose line, file or
   // picture). Recheck just the pages containing unnamed roots, even by tag.
   async checkJoinTitles(page, rows, current) {
-    const cursors = new Set(rows.map(row => rowCursors.get(page.items.get(row.root_id))));
+    const cursors = new Set(rows.map(row => rowReads.get(page.items.get(row.root_id))?.cursor));
     const titles = new Map();
     for (const cursor of cursors) {
       if (!current()) return false;
@@ -1507,8 +1507,10 @@ export class OpenDossiers {
           // Undo restores the old rank until the next authoritative read.
           // Archive cleared New, so never resurrect its unread badge.
           const rows = [...items];
-          rows.splice(fold.index, 0, [id, { ...saved, unread: 0, unread_through: null,
-            placement: { ...saved.placement, aside_revision: result.aside_revision } }]);
+          const restored = { ...saved, unread: 0, unread_through: null,
+            placement: { ...saved.placement, aside_revision: result.aside_revision } };
+          rowReads.set(restored, rowReads.get(saved));
+          rows.splice(fold.index, 0, [id, restored]);
           page.items = new Map(rows);
           this.localArchive = null;
           page.listCount++;
@@ -1861,10 +1863,14 @@ export class OpenDossiers {
     if (this.popup.open && !this.media.matches) this.position();
   }
 
-  paintRow(controls, row) {
+  paintRow(controls, row, saved = this.pageFor(controls.button).items.get(row.root_id)) {
     const shown = this.projectWait?.(row) ?? row;
+    const pins = this.pinSummary, id = row.root_id;
+    const fromPage = !pins || (!pins.local.has(id) && (rowReads.get(saved)?.at ?? 0) > pins.at);
+    const pinned = fromPage ? Boolean(row.pinned) : pins.roots.has(id);
+    if (fromPage && pinned !== Boolean(pins?.roots.has(id))) (this.pagePins ??= new Set()).add(id);
     paintDossierListRow(controls, shown, this.current === row.root_id,
-      { starInTitle: true, inWindow: this.inWindow?.(row.root_id), singleDossier: this.singleDossier });
+      { pinned, starInTitle: true, inWindow: this.inWindow?.(row.root_id), singleDossier: this.singleDossier });
     // Paint the action from the same projected row as the badge, including on answer feedback.
     if (controls.unread.classList.contains('unread-count')) {
       const showBadge = Boolean(shown.unread || shown.waits);
@@ -1878,6 +1884,18 @@ export class OpenDossiers {
           controls.unreadAction.setAttribute('aria-label', name);
       }
     }
+  }
+
+  syncPins(snapshot) {
+    const before = this.pinSummary?.roots ?? new Set();
+    this.pinSummary = snapshot;
+    // A newer page can disagree with the previous summary after a restore.
+    // Recheck just those rows and the changed roots, preserving focus and order.
+    const changed = this.pagePins ?? new Set();
+    this.pagePins = null;
+    for (const id of before) if (!snapshot.roots.has(id)) changed.add(id);
+    for (const id of snapshot.roots) if (!before.has(id)) changed.add(id);
+    for (const id of changed) this.syncDossierRow(id);
   }
 
   syncDossierRow(root) {
@@ -1981,7 +1999,7 @@ export class OpenDossiers {
       const folded = this.archiveFolds.has(id);
       if (controls.item.hidden !== folded) controls.item.hidden = folded;
       controls.button.toggleAttribute('data-kept', row.kept === true);
-      const paint = () => this.paintRow(controls, row);
+      const paint = () => this.paintRow(controls, row, saved);
       if (this.projectWait) watchAnswerFeedback(controls.mark, paint);
       else paint();
       if (controls.unreadAction?.hidden && controls.unreadAction === focused) restoreFocus = controls.button;
@@ -2177,6 +2195,7 @@ export class OpenDossiers {
     this.clearHideFeedback();
     this.menuRequest = null;
     this.epoch++;
+    this.pagePins = this.pinSummary = null;
     this.unfiltered = dossierPage();
     this.narrowed = null;
     this.setCurrent(null, true);

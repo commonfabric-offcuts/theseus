@@ -9621,6 +9621,7 @@ async function readOpenDossiers(args, current, tag, { whileBusy } = {}) {
         (row.notice !== undefined && (!Number.isSafeInteger(row.notice?.seq) || row.notice.seq < 1 ||
           !Number.isSafeInteger(row.notice.aside_revision) || row.notice.aside_revision < 0)) ||
         (row.reply_draft !== undefined && typeof row.reply_draft !== 'boolean') ||
+        (row.pinned !== undefined && typeof row.pinned !== 'boolean') ||
         (row.unread_through != null && (!Number.isSafeInteger(row.unread_through) || row.unread_through < 1)) ||
         !Number.isSafeInteger(row.unread) || row.unread < 0 || typeof row.waits !== 'boolean' || typeof row.starred !== 'boolean' ||
         (row.kept !== undefined && row.kept !== true) || (row.placement !== undefined &&
@@ -12934,6 +12935,9 @@ async function initialize() {
     });
     const pins = topicPins, view = singleDossier;
     stackFeed.pinItems = item => pins.menuItems(item);
+    pins.dockChanged = snapshot => {
+      if (current()) openDossiers?.syncPins(snapshot);
+    };
     pins.pinsChanged = () => { if (current() && menu?.lit) menu.paintBar(); };
     readThrough.pinsShown = () => pins.readShown();
     readThrough.pinsChanged = () => pins.schedule();

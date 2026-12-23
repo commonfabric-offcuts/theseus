@@ -781,6 +781,13 @@ shipment takes precedence. The compact Moving list and tag views use the
 same rule. A timer on a settled Ask, archived or replaced topic, or closed
 outcome does not set this stage or wake time. A snooze does not add to
 the waiting count.
+
+In both the full and tag-filtered Dock, a row carries `pinned: true` when
+the reader pinned that opening as a whole dossier or cover in this topic.
+Pinning a picture or an individual reply leaves the folder unchanged.
+The Dock uses this field before the Pins summary arrives, then follows the
+reader's confirmed pin changes, including Undo, in both lists.
+
 With `include_notices: true`, an open public agent post that makes no ask
 and is the only visible message in its dossier carries
 `notice: {seq, aside_revision}`. This includes Theseus's runner notices.
