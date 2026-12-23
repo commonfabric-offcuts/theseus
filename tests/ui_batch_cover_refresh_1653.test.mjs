@@ -127,7 +127,7 @@ test('1653 a refusal refreshes the same selection without resending a partial ba
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(f.calls.length, 1);
   assert.equal(f.reads.length, 2);
-  assert.match(f.menus.at(-1).status, /No cover requests sent/);
+  assert.equal(f.menus.at(-1).status, "Nothing sent. 1 cover can't be updated now.");
   assert.equal(f.notices.length, 1, 'only the sending notice precedes the inline refusal');
   assert.equal(f.update().label, 'Update 1 cover');
   assert.equal(f.menu.pending.size, 0);

@@ -1302,7 +1302,7 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
 // item's end.
 // sheet: on a phone (a narrow window) the menu opens as a sheet from the
 // bottom of the window, its items full width, rather than under its button.
-export function openMessageMenu({ anchor, at = null, items, label = 'Message', card = false, reader = false, showRename = false, heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
+export function openMessageMenu({ anchor, at = null, items, label = 'Message', card = false, reader = false, showRename = false, heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, wrapStatus = false, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
   const railSelection = sheet && phoneRailSelection(anchor);
@@ -1375,6 +1375,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   });
   const foot = status === null ? null : element(doc, 'div', { className: 'menu-check', textContent: status });
   if (foot) {
+    if (wrapStatus) foot.classList.add('menu-check-wrap');
     foot.setAttribute('role', 'status');
     root.append(foot);
   }

@@ -992,6 +992,7 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 .dossier-tag-footer .dossier-tag-done{margin-left:auto;flex:none}
 .dossier-tag-done kbd{margin-left:.45rem;color:#ddd7da;font-size:.8em}
 .message-menu-list .menu-check{contain:inline-size;block-size:1.5rem;padding:.2rem .85rem;line-height:1rem;font-size:.78rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.message-menu-list .menu-check-wrap{block-size:auto;min-block-size:1.5rem;white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
 :root .message-menu-list button[aria-disabled=true],:root .message-menu-list.menu-sheet button[aria-disabled=true]:is(:hover,:focus,:active){background:transparent;color:var(--muted)}
 .notebook-drop-target{outline:2px solid var(--ink);outline-offset:2px;background:var(--soft)}
 .notebook-drop-preview{padding:.5rem;font-size:.85rem;color:var(--muted)}

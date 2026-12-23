@@ -321,6 +321,7 @@ export class DossierSetMenu {
         act: () => this.send(handles, pending) }];
     }
     session.overlay = openMessageMenu({ anchor, at, sheet: true, label, heading: label, status, focusKey, items,
+      wrapStatus: focusKey === updateCoversItem.key,
       doc: anchor.ownerDocument, win: anchor.ownerDocument.defaultView });
   }
 
@@ -610,7 +611,7 @@ export class DossierSetMenu {
       }
       if (problem?.code === 'BATCH_REFUSED') {
         const refused = problem.details.refusals;
-        const reason = coverRefresh ? `No cover requests sent. ${dossierCount(refused.length)} could not be used.` : undefined;
+        const reason = coverRefresh ? `Nothing sent. ${refused.length} ${refused.length === 1 ? 'cover' : 'covers'} can't be updated now.` : undefined;
         if (session?.sameSet()) {
           const unavailable = fileArchive ? [] : notebook
             ? refused.filter(each => each.code === 'PAGE_DELETED').map(each => each.item_id)
