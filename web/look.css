@@ -194,7 +194,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     background-color: var(--chip-fill);
     border-color: var(--chip-edge);
   }
-  button[role=tab]:not(.topic-header-tab, .wiki-section-tab) {
+  button[role=tab]:not(.topic-header-tab, .wiki-section-tab, .pl-section-tab) {
     background-color: transparent;
     &[aria-selected=true] {
       background-color: var(--black-tab-selected-fill);
