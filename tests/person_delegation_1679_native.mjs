@@ -53,7 +53,7 @@ async function check(width, look) {
     async function waitForOutcome() {
       // The control also shows the trigger on the outgoing private page.
       await page.waitForURL(url => url.searchParams.get('topic') === topic);
-      await page.waitForFunction(name => document.querySelector('#topic-title')?.innerText === name, title);
+      await page.locator('#topic-title').filter({ hasText: title }).waitFor();
       await trigger.waitFor();
     }
 
