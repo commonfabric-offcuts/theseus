@@ -42,7 +42,8 @@ class CoverRuns(CoverCase):
         self.assertEqual(self.sql("SELECT reason FROM delivery_reasons r JOIN deliveries d ON d.id=r.delivery_id "
                                   "WHERE d.message_id=?", (run,)), [("addressed",)])
         check, send = self.view()["cover"]["actions"]
-        self.assertEqual(check["open"], {"run_message_id": run, "by": "owner", "at_ms": result["at_ms"]})
+        self.assertEqual(check["open"], {"run_message_id": run, "by": "owner", "at_ms": result["at_ms"],
+                                         "credit": {"by": "owner"}})
         self.assertEqual(send, dict(SEND, open=None, runs=[]))
         self.assertEqual(self.rows()[-1][0]["revision_entry"]["changed_fields"], ["actions"])
         self.assertIn("acts", [a["kind"] for a in first["affected"]])
@@ -87,7 +88,8 @@ class CoverRuns(CoverCase):
         self.assertIsNone(self.view()["cover"]["actions"][1]["open"])
 
     def test_only_owner_with_their_direct_visible_reply_can_finish_once(self):
-        run = self.committed(self.press())["run_message_id"]
+        started = self.committed(self.press())
+        run = started["run_message_id"]
         wrong = self.post("Misplaced", actor="agent-a", reply_to=self.root)
         impostor = self.post("Other", actor="agent-b", reply_to=run)
         reply = self.post("**All clear.**\nDetails", actor="agent-a", reply_to=run)
@@ -105,7 +107,7 @@ class CoverRuns(CoverCase):
         self.assertIsNone(check["open"])
         self.assertEqual(check["runs"], [dict(outcome="done", run_message_id=run, reply_message_id=reply,
                                                reply_source={"kind": "message", "id": reply},
-                                               at_ms=result["at_ms"])])
+                                               credit={"by": "owner"}, started_ms=started["at_ms"], at_ms=result["at_ms"])])
         self.assertEqual(self.view()["cover_revision"], 3)
 
     def test_bounded_history_no_replaying_evicted_result_or_reused_action(self):
@@ -116,7 +118,7 @@ class CoverRuns(CoverCase):
             ids.append((run, reply))
             self.committed(self.finish(run, reply, "failed" if n % 2 else "done"))
         check, other = self.view()["cover"]["actions"]
-        self.assertEqual([(r["run_message_id"], r["reply_message_id"]) for r in check["runs"]], ids[-10:])
+        self.assertEqual([(r["run_message_id"], r["reply_message_id"]) for r in check["runs"]], ids[:-11:-1])
         self.assertEqual(other["runs"], [])
         self.rejected(self.finish(*ids[0]), "INVALID_ARGUMENT")
         run = self.committed(self.press())["run_message_id"]

@@ -154,7 +154,7 @@ class TopicDossiersCase(StackCase):
             self.committed(self.command("topic.read_through", {"seq": opening["newest_seq"]},
                                         {"topic_id": "t1"}, actor="owner"))
             listing = self.store.view("owner", "topic_open_dossiers", args)
-            self.assertEqual(listing["counts"], placement_counts(opening["counts"]))
+            self.assertEqual(listing["counts"], dict(placement_counts(opening["counts"]), trashed=0))
             self.assertEqual(opening["counts"]["unread_by_author"], {"agent-a": 2})
             self.assertEqual(self.counts()["unread_by_author"], {})
             self.assertEqual([row["root_id"] for row in listing["items"]][:2], [latest, kept])
@@ -543,7 +543,7 @@ class TopicDossiersCase(StackCase):
                                     expected={"trash_revision": 0}, actor="owner"))
         view = lambda **args: self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1", **args})
         page = view(limit=1)
-        self.assertEqual(page["counts"], placement_counts(self.counts()))
+        self.assertEqual(page["counts"], dict(placement_counts(self.counts()), trashed=1))
         self.assertEqual(page["items"][0]["root_id"], starred)
         self.assertEqual(page["items"][0]["title"], "Creek crossing")
         self.assertTrue(page["items"][0]["starred"])
@@ -566,7 +566,8 @@ class TopicDossiersCase(StackCase):
         hidden = self.post("A private title", actor="owner", addressees=["agent-a"], whisper=True)
         denied = self.store.view("agent-b", "topic_open_dossiers", args)
         self.assertNotIn(hidden, [row["root_id"] for row in denied["items"]])
-        self.assertEqual(denied["counts"], placement_counts(self.store.view("agent-b", "topic_dossier_counts", args)["counts"]))
+        counts = self.store.view("agent-b", "topic_dossier_counts", args)["counts"]
+        self.assertEqual(denied["counts"], dict(placement_counts(counts), trashed=0))
         visible = self.store.view("agent-a", "topic_open_dossiers", args)
         self.assertIn(hidden, [row["root_id"] for row in visible["items"]])
 

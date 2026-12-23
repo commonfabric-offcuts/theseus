@@ -157,6 +157,7 @@ class AgentTldrCLICase(test_agent_cli.AgentCLIBase):
         self.assertEqual(next(each for each in receipts if each.get("kind") == "message.post")["result"]["no_tldr"], REASON)
 
     def test_decision_question_can_follow_a_summary(self):
+        self.committed(self.command("person.prose_set", {"mode": "detailed"}))
         body = "**The carry is ready.**\n\nShould we ship today?\n\n" + LONG
         out, err = self.run_cli("--json", "reply", self.opening["id"], "--quote", "Opening message",
                                 "--decide", "owner", "--option", "Ship", "--option", "Hold", "--default", "Hold", body)
@@ -167,6 +168,7 @@ class AgentTldrCLICase(test_agent_cli.AgentCLIBase):
         self.assertEqual(json.loads(row[0][0])["text"], "Should we ship today?")
 
     def test_ambiguous_summary_keeps_the_ask_question_and_prints_its_advisory(self):
+        self.committed(self.command("person.prose_set", {"mode": "detailed"}))
         body = "**The U.S. Treasury opens tomorrow.**\n\nShould we go today?\n\n" + LONG
         out, err = self.run_cli("--json", "reply", self.opening["id"], "--quote", "Opening message",
                                 "--decide", "owner", "--option", "Go", "--option", "Wait", "--default", "Wait", body)
@@ -188,7 +190,7 @@ class AgentTldrCLICase(test_agent_cli.AgentCLIBase):
             {"actor_id": "owner", "text": "Use the new words?", "options": [], "default": None,
              "reason": "The owner can answer in their own words."}]})
         topic = self.quiet_topic("Target Ask")
-        out, err = self.run_cli("--json", "target", "w1", "--ask-in", topic, "--ask-wait", wait, LONG)
+        out, err = self.run_cli("--json", "target", "w1", "--ask-in", topic, "--ask-wait", wait, "--long", REASON, LONG)
         self.assertIn("TLDR_MISSING", err)
         receipts = [json.loads(line) for line in out.splitlines()]
         receipt = next(each for each in receipts if each.get("kind") == "target.propose")
@@ -198,12 +200,13 @@ class AgentTldrCLICase(test_agent_cli.AgentCLIBase):
         self.assertEqual(self.store.view("agent-a", "operation", {"operation_id": receipt["operation_id"]}), receipt)
         topic = self.quiet_topic("Second target Ask")
         out, err = self.run_cli("--json", "target", "w1", "--ask-in", topic,
-                                "--ask-wait", wait, "--no-tldr", REASON, LONG)
+                                "--ask-wait", wait, "--no-tldr", REASON, "--long", REASON, LONG)
         self.assertNotIn("TLDR_MISSING", err)
         receipts = [json.loads(line) for line in out.splitlines()]
         result = next(each for each in receipts if each.get("kind") == "target.propose")["result"]
         self.assertEqual(result["no_tldr"], REASON)
         self.assertEqual(self.store.view("owner", "health", {})["tldr_missing"]["count"], 1)
+        self.assertEqual(self.store.view("owner", "health", {})["agent_prose_override"]["count"], 2)
 
     def test_new_state_wait_retains_the_advisory_for_its_ask(self):
         with patch("aim_next.owner_signal.wait_recipients", return_value=["owner"]):

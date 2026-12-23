@@ -53,7 +53,10 @@ export function shelfFold(doc, name, icon, panel, changed) {
     return result;
   };
   paint();
-  return { button, count, show(visible) { button.hidden = !visible; paint(); } };
+  return { button, count,
+    show(visible) { button.hidden = !visible; paint(); },
+    close() { choice.value = 'closed'; paint(); },
+  };
 }
 
 export const AUTO_LIST = 18;
