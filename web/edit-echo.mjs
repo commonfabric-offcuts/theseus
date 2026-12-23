@@ -209,11 +209,13 @@ export function paintCardEditHistory(author, item, read) {
 
   let history = histories.get(author);
   if (!history) {
-    const control = historyControl(doc, `edit-history-${item.id}`);
+    // The feed and multiple pins can each have a history for the same message.
+    const id = author.parentElement?.dataset?.pinMessage ? 'pin-edit-history-' + crypto.randomUUID() : `edit-history-${item.id}`;
+    const control = historyControl(doc, id);
     const panel = element(doc, 'div', 'message-edit-history');
     const more = element(doc, 'button', 'reply-echo');
     more.type = 'button';
-    panel.id = `edit-history-${item.id}`;
+    panel.id = id;
     panel.hidden = true;
     panel.onclick = event => event.stopPropagation();
     histories.set(author, history = { control, panel, more, revision: null, request: 0 });

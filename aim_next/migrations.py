@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import sqlite3
 
+from .people import PEOPLE_DOWN, PEOPLE_OCCUPIED, PEOPLE_UP
 from .message_links import MESSAGE_LINK_DOWN, MESSAGE_LINK_SCHEMA, backfill_message_links
 from .dossier_move import IMAGE_EDIT_DOWN, IMAGE_EDIT_UP, MOVE_SCHEMA, MOVE_DOWN, MOVE_OCCUPIED
 from .dossier_tags import (TAG_SCHEMA, TAG_DOWN, TAG_OCCUPIED,
@@ -326,6 +327,7 @@ STEPS = (
     ("104", "105", WIKI_PLACEMENT_INDEX_UP, WIKI_PLACEMENT_INDEX_DOWN, None),
     ("105", "106", PULSE_UP, PULSE_DOWN, PULSE_OCCUPIED),
     ("106", "107", OUTCOME_PULSE_UP, OUTCOME_PULSE_DOWN, OUTCOME_PULSE_OCCUPIED),
+    ("107", "108", PEOPLE_UP, PEOPLE_DOWN, PEOPLE_OCCUPIED),
 )
 
 

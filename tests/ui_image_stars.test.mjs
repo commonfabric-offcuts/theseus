@@ -20,7 +20,10 @@ test('1416 picture rows keep the message in their identity, preserve native modi
   const [first, second, more] = state.box.children;
   assert.equal(first.getAttribute('aria-label'), 'Starred picture: lake.png');
   assert.equal(first.title, first.getAttribute('aria-label'));
-  assert.notEqual(first.href, second.href);
+  assert.equal(first.getAttribute('href'), null);
+  assert.equal(second.getAttribute('href'), null);
+  assert.match(first.dataset.href, /message=message/);
+  assert.match(second.dataset.href, /message=second/);
   assert.equal(more.textContent, 'More starred pictures');
   const click = props => {
     let consumed = false;

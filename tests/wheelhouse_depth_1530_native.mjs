@@ -160,15 +160,23 @@ async function scene(width, look) {
       if (!rich) assert.equal(await depth.getAttribute('aria-label'), 'Dive deeper: open the full Wheelhouse here');
       const state = await card.evaluate(el => {
         const rect = selector => el.querySelector(selector)?.getBoundingClientRect().toJSON();
-        const h = el.querySelector('.wh-headline'), title = el.querySelector('.wh-title');
+        const h = el.querySelector('.wh-headline');
         return { width: el.clientWidth, overflow: el.scrollWidth - el.clientWidth, height: rect('.wh-depth').height,
-          title: title && [title.clientWidth, title.scrollWidth], depth: rect('.wh-depth'), schedule: rect('.wh-heartbeat'),
+          header: rect('.wh-top'), depth: rect('.wh-depth'), schedule: rect('.wh-heartbeat'),
           refresh: rect('.wh-update'), heading: h && [h.textContent.length, h.clientHeight, h.scrollHeight,
             parseFloat(getComputedStyle(h).lineHeight), getComputedStyle(h).webkitLineClamp],
           top: el.getBoundingClientRect().top, viewport: innerWidth, text: el.innerText.slice(0, 90) };
       });
       log.states.push({ name, rich, ...state });
       assert.ok(state.overflow <= 1, JSON.stringify(state));
+      if (rich) {
+        assert.equal(await card.locator('.wh-mark, .wh-title').count(), 0);
+        assert.equal(await card.getAttribute('aria-label'), 'Wheelhouse');
+        assert.ok(Math.abs(state.depth.right - state.header.right) <= 1, 'Controls meet the right edge');
+        assert.ok(state.schedule.right <= state.refresh.left && state.refresh.right <= state.depth.left);
+        if (phone) for (const control of [state.schedule, state.refresh, state.depth])
+          assert.ok(control.width >= 44 && control.height >= 44, 'Phone controls keep 44 px targets');
+      }
       assert.ok(state.height >= (phone ? 44 : rich ? 36 : 28));
       for (const button of [state.depth, state.refresh, state.schedule]) assert.ok(button.x >= 0 && button.right <= width);
       if (!empty) {
@@ -182,7 +190,6 @@ async function scene(width, look) {
           assert.ok(Math.abs(state.heading[1] - 2 * state.heading[3]) < 2);
         }
         if (!rich) assert.ok(Math.abs(state.depth.y - state.schedule.y) < 2, JSON.stringify(state));
-        if (rich && phone && name.startsWith('topic')) assert.ok(state.title[0] > 0 && state.title[0] < state.title[1]);
       }
       if (name.endsWith('-default') || name.endsWith('-changed')) log.states.at(-1).contrast = await contrast(page, depth);
       await shot(name);
