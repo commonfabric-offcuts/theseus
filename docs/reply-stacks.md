@@ -71,7 +71,7 @@ newest act in the topic its reader had heard of before this one (their own and
 the topic's, never another reader's own).
 
 `stack.batch` (item 240) takes `target: {"topic_id": "t-…"}` and names one
-reader-owned act in `args.act`. `args.targets` is an array of distinct
+action in `args.act`. `args.targets` is an array of distinct
 canonical dossier roots in that topic with a maximum of 100
 (`capabilities.limits.dossier_batch_targets`). The envelope's `expected` contains
 the usual authority pair. Each target has `message_id` and, for placement or
@@ -85,6 +85,7 @@ another revised act, the root's `revision`. The other args and target fields are
 | `stack.aside` | optional `clear_new: true`, `notices_only: true` and `done: true` | `through`, the observed message sequence through which to move this dossier below More |
 | `stack.clear_new` | none | `through`, the opening message's sequence. Omit `revision`. |
 | `stack.trash` | `trashed: true` | `through`, the observed message sequence through which to clear New |
+| `stack.cover_refresh` | none | `cover_revision` from the selection read. Omit `revision`. |
 
 `stars` maps every currently starred message ID in the dossier to its
 `star_revision` (empty when unstarred). A dossier with any starred message
@@ -124,7 +125,16 @@ An otherwise valid target already at the requested value keeps its act and
 revision. An explicit Clear New can still settle that target's unread state.
 Malformed requests, duplicates and over-limit arrays are `INVALID_ARGUMENT`.
 
-The committed receipt records `changed`, `unchanged` root IDs and `changes`
+A batch of [cover refresh requests](cover-refresh.md) checks every recipient
+before writing. A request already pending at submission goes in `unchanged`,
+even if its observed revision is old. Closed outcomes refuse requests.
+A stale revision without a pending request or an unavailable writer refuses
+the whole batch. Each entry in `changes` gives the root `message_id`,
+`request_id` and `refresh_revision`. Each new request publishes the same
+shared act and recipient delivery as a single refresh. The batch reports the
+last `acts_version`. A refresh batch cannot be undone.
+
+For the personal actions, the committed receipt records `changed`, `unchanged` root IDs and `changes`
 per changed root. Star and fold changes give each affected message's prior
 value and revision and its resulting revision. Clearing a star also records
 the affected message's retained fold state and revision. Tag changes keep
@@ -142,6 +152,11 @@ canonical roots), and an optional `tag_name` for a named tag action. Items
 are in request order. Each gives `message_id`, the latest visible member
 sequence as `through`, `starred`, the `stars` revision map, and its root's
 `star_revision`, `fold_revision`, `aside_revision` and `trash_revision`.
+Each available item also gives `cover_revision`, `cover_refresh_pending`
+and `cover_refresh_eligible`. Eligible means a new request would be sent
+now, including for a first cover. Count and submit only those roots.
+The read omits writer and request details. A pending request stays visible
+even if the outcome has since closed.
 With a requested tag, each also gives `tag_revision`, including the
 retained revision of a cleared assignment or zero for a new one.
 
@@ -167,7 +182,13 @@ and cleared assignments.
 The things rail uses this read when a selected Dock, Archived or
 Tags row receives a context-menu gesture. An answer belongs to the selection
 that requested it. The menu closes if a selected dossier leaves that section.
-It copies links in selection order. A mixed tag can be applied to the whole
+After Star or Unstar, Update N covers counts only eligible covers without a
+pending request. The row is absent at zero. It sends one refresh batch with
+the observed revisions. The notice distinguishes new requests from ones
+already pending. An unconfirmed send retries the same operation. A confirmed
+refresh creates no Undo entry.
+
+The menu copies links in selection order. A mixed tag can be applied to the whole
 set, and a fully applied tag can be removed from the whole set. Before writing,
 the picker reads the revisions for the chosen tag. A batch refusal leaves
 the set unchanged in Core and offers an explicit choice after refreshing the

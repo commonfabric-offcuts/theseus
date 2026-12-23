@@ -205,7 +205,9 @@
 
 #outcome-wheelhouse { grid-area: wheelhouse; min-width: 0; }
 #outcome-wheelhouse:empty { display: none; }
-#outcome-wheelhouse .wh-mark { flex: none; white-space: nowrap; }
-#outcome-wheelhouse .wh-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#outcome-wheelhouse .wh-top { justify-content: flex-end; }
+@media (max-width: 760px), (pointer: coarse) {
+  #outcome-wheelhouse .wh-top :is(.wh-heartbeat, .wh-update) { min-width: 44px; min-height: 44px; }
+}
 #outcome-wheelhouse .wh-counts b { white-space: nowrap; }
 #outcome-wheelhouse .wh-missing { margin: 0; cursor: auto; text-decoration: none; background: transparent; }
