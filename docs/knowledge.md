@@ -541,6 +541,13 @@ Forward revisit the earlier Wiki or Feed view. Use Copy link at the top of a
 Wiki Home or page to share its address. On a phone, the actions menu offers
 Copy link and Share when the browser supports it.
 
+On phones, Contents expands in place and closes when you choose a page.
+The keeper action sits below the name. Facts open in a bottom sheet and
+discussions expand below their rows. New page and New wiki use the full
+screen, with actions above the bottom safe area. Keep controls at least
+44 by 44 CSS pixels. In running prose, each fact follows its own text so
+tapping a word never opens a fact on the next line.
+
 The address opens only if the reader can open the named Wiki and page.
 A deleted page in a readable Wiki offers a way to its Home. Undo makes
 the original address work again.
