@@ -65,3 +65,18 @@ test('the original words decide which topic IDs can resolve after stripping mark
   assert.equal(node.text, 'Replying to Theseus: See code Routes here');
   assert.deepEqual(seen, [id]);
 });
+
+test('a final bare address keeps its Markdown-like path without becoming a partial link', () => {
+  const node = line();
+  for (const address of ['https://example.test/_docs_/a', 'https://example.test/**docs**/a',
+    'https://example.test/~~docs~~/a', 'https://example.test/_docs_/a…']) {
+    const item = reply('See ' + address), expected = 'Replying to Theseus: See ' + address;
+    assert.equal(replyLine(item), expected);
+    assert.equal(paintReplyLine(node, item).text, expected);
+    assert.equal(node.querySelector('a'), null);
+  }
+  const href = 'https://example.test/_docs_/a';
+  paintReplyLine(node, reply('**See** ' + href + ' here.'));
+  assert.equal(node.text, 'Replying to Theseus: See ' + href + ' here.');
+  assert.deepEqual(node.querySelectorAll('a').map(a => a.href), [href]);
+});

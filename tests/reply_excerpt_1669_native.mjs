@@ -16,10 +16,12 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { head, before, engine, frames: [], errors: [] };
 const topic = 'harbor-routes', href = 'https://example.test/routes';
+const terminal = 'See https://example.test/_docs_/a';
 const cases = [
   { key: 'ask', raw: "**Harbor routes didn't finish.**", words: "Harbor routes didn't finish.", answer: 'Try again.' },
   { key: 'code', raw: 'Try `route_check` first.', words: 'Try route_check first.', answer: 'The check passed.' },
   { key: 'link', raw: 'See [the _map_](' + href + ').', words: 'See the map.', answer: 'The west entrance is open.' },
+  { key: 'url', raw: terminal, words: terminal, answer: 'I found the file.' },
 ];
 let browser;
 try {

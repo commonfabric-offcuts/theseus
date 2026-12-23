@@ -696,7 +696,9 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
       if (links) {
         while (address < addresses.length && addresses[address] < i) address++;
         if (addresses[address] === i && i >= noAddressBefore) {
-          const found = addressAt(text, i, { ends: endsAddress, partial, last, meter });
+          // When stripping marks, protect even a final URL's path. The
+          // partial check on the displayed excerpt decides clickability.
+          const found = addressAt(text, i, { ends: endsAddress, partial: partial && !labelsOnly, last, meter });
           if (found) noAddressBefore = found.run;
           if (found?.link) { record({ start: i, end: found.link.end, kind: 'link', link: found.link }); i = found.link.end; continue; }
         }
