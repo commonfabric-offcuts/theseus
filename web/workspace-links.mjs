@@ -10,6 +10,21 @@ import { paintRailTileTags, railTileTagChoice } from './dossier-tag-picker.mjs';
 const node = (doc, tag, props = {}, ...children) => {
   const el = Object.assign(doc.createElement(tag), props); el.append(...children); return el;
 };
+export function linkFavicon(doc, url) {
+  const image = node(doc, 'img', { className: 'link-favicon', alt: '', loading: 'lazy',
+    referrerPolicy: 'no-referrer', src: new URL('/favicon.ico', url).href });
+  image.onerror = () => image.remove();
+  return image;
+}
+
+// Private shares and removed pins never request a site icon.
+export function linkBrowser(doc, url) {
+  const icon = node(doc, 'span', { className: 'link-browser' },
+    node(doc, 'img', { className: 'link-browser-fallback', alt: '', src: '/browser-link.svg' }));
+  if (url) icon.append(linkFavicon(doc, url));
+  return icon;
+}
+
 export function linkURL(raw) {
   if (typeof raw !== 'string' || /[\s\x00-\x1f\x7f\\]/u.test(raw)) throw Error('Use an HTTP or HTTPS address without spaces.');
   let url; try { url = new URL(raw); } catch { throw Error('Enter the whole HTTP or HTTPS address.'); }
@@ -128,7 +143,7 @@ export class WorkspaceLinks {
   }
   resetScope() {
     this.records = []; this.mayWrite = false; this.pencil.hidden = true;
-    this.previewURLs = this.pasting = this.confirmed = null;
+    this.previewURLs = this.pasting = this.pinning = this.confirmed = null;
     this.cancelDoor(); this.openMenu?.close(false); this.close(false); this.url.value = this.title.value = '';
     this.touchDown = this.holdOpened = false; this.removedFocus = null;
     this.feedback.hidden = true;
@@ -188,12 +203,8 @@ export class WorkspaceLinks {
       const grid = node(this.doc, 'div', { className: 'things-thumbs links-grid' });
       for (const row of rows) {
         const tile = node(this.doc, 'div', { className: 'link-tile' });
-        const icon = node(this.doc, 'span', { className: 'link-browser' }, node(this.doc, 'img', { className: 'link-browser-fallback', alt: '', src: '/browser-link.svg' }));
         const privateShare = row.shared?.whisper || row.shared?.topic_title_whisper;
-        if (!privateShare) {
-          const image = node(this.doc, 'img', { className: 'link-favicon', alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', src: new URL('/favicon.ico', row.url).href });
-          image.onerror = () => image.remove(); icon.append(image);
-        }
+        const icon = linkBrowser(this.doc, privateShare ? null : row.url);
         const anchor = this.anchor(row);
         anchor.className = 'outcome-link';
         anchor.prepend(icon, node(this.doc, 'span', { className: 'link-title', textContent: row.title }));
@@ -301,6 +312,33 @@ export class WorkspaceLinks {
     } catch (error) { if (current()) this.message(error.message); }
     finally { if (current()) { this.busy = false; this.save.disabled = false; this.url.readOnly = Boolean(this.record); this.title.readOnly = false; } }
   }
+  pinItems(handles, link, act) {
+    if (!link || !handles.topic?.id || !handles.linkPinItems) return [];
+    const preview = link.revision === 0;
+    if (preview && !this.mayWrite) return [];
+    const save = async () => {
+      const saved = await this.write(handles, link);
+      if (!this.current(handles)) return;
+      if (saved.removed || !Number.isSafeInteger(saved.seq) || saved.seq <= 0)
+        throw Error('The saved Link could not be confirmed.');
+      this.rail.changed();
+      return saved.seq;
+    };
+    const choices = handles.linkPinItems(preview ? null : link.seq, preview ? save : null);
+    return choices.map(choice => ({ ...choice, act: act(async (_attached, row) => {
+      if (row.seq !== link.seq || row.revision !== link.revision || preview && (!this.mayWrite || row.title !== link.title))
+        throw Error('This Link has changed. Open its menu again.');
+      if (!preview) return choice.act();
+      // Before the save returns there is no pin sequence to deduplicate on.
+      const pending = this.pinning ??= new Set();
+      const url = linkURL(row.url);
+      if (pending.has(url)) return;
+      pending.add(url);
+      try { await choice.act(); }
+      finally { pending.delete(url); }
+    }) }));
+  }
+
   menu(anchor, at = null) {
     if (!anchor?.isConnected || !this.current(this.rail.handles)) return;
     this.feedbackMessage('');
@@ -333,6 +371,7 @@ export class WorkspaceLinks {
         if (!await copyText(row.url, this.rail.win.navigator)) throw Error('Could not copy this link.');
         if (this.current(handles)) this.feedbackMessage('Link copied.');
       }) },
+      ...this.pinItems(handles, anchor.linkRecord, act),
       ...railTileTagChoice(anchor, act((attached, row) => {
         if (row.seq !== anchor.linkRecord.seq || !attached.railTagResource?.writable)
           throw Error('This saved Link has changed. Open its menu again.');
