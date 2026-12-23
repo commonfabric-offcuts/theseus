@@ -468,10 +468,11 @@ On a desktop, one click on your own editable words starts Edit on release
 with the caret at the clicked source character. The second click of a
 double-click selects the word in the field. In the feed, stack replies and
 Reader, double-clicking empty space beside or around your editable words
-opens Edit with the caret at the end. This includes the empty part of the
-Waiting for a reply line. The dots still open their Silence menu. Drag across
-the words to select them for quoting. When text is already selected, the
-first plain click only clears it. Links, images, controls, headers and
+opens Edit with the caret at the end. This also works beside the text of
+a designed card and on the empty part of the Waiting for a reply line.
+The dots still open their Silence menu. Drag across the words to select
+them for quoting. When text is already selected, the first plain click
+only clears it. Links, images, controls, headers and
 modified clicks keep their gestures. Touching the words opens Edit with
 the caret at the end, as do the pencil and More → Edit.
 More also offers Reply and Open in Reader on your own editable card.

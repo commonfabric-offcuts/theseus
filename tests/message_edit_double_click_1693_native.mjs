@@ -57,12 +57,17 @@ try {
       topic_id: topic, join: true, whole_topic: true, read: true, body, ...extra,
       post_args: { ...(!args.reply_to && { divergence_reason: 'Separate garden notes.' }), ...args } })).message_id;
   }
+  const design = { family: 'telegram', face: 'special-elite', crop: 'photo', loudness: 1, seed: 42,
+    palette: { ground: '#eee2c5', ink: '#281f16', accent: '#823426' } };
+  const telegram = await post('telegram', 'person', { design });
   const feed = await post('feed');
   const root = await post('root', agent, {}, { body: 'Who will open the gate?' });
   const reply = await post('reply', 'person', { reply_to: root });
   const other = await post('other', agent);
   const waiting = await post('ask', 'person', { intent: 'ask', addressees: [agent] });
-  const linked = await post('link', 'person', {}, { body: 'The [garden](https://example.org) gate is open.' });
+  const linkBody = 'The [garden](https://example.org) gate is open.';
+  const linked = await post('link', 'person', {}, { body: linkBody });
+  const linkedTelegram = await post('linked-telegram', 'person', { design }, { body: linkBody });
   const picture = await post('picture', 'person', {}, { whole_topic: false, source: 'topic', attachments: [{ name: 'Garden.png', png: [96, 50] }] });
   assertCommitted(await control({ method: 'agent_react', sender: agent, message_id: picture,
     operation_id: 'garden-reaction', emoji: '🚀' }));
@@ -100,12 +105,14 @@ try {
   };
   await go();
   report.served = await verifyPencilBuild(page, build);
-  for (const [name, id, suffix] of [['feed', feed, ''], ['stack', reply, '&message=' + reply + '&land=dossier'],
-    ['waiting', waiting, ''], ['reader', feed, '&message=' + feed]]) {
-    if (name !== 'feed') await go(suffix);
-    const reader = name === 'reader';
+  for (const [name, id, suffix] of [['telegram', telegram, ''], ['feed', feed, ''], ['stack', reply, '&message=' + reply + '&land=dossier'],
+    ['waiting', waiting, ''], ['reader', feed, '&message=' + feed], ['telegram-reader', telegram, '&message=' + telegram]]) {
+    if (name !== 'telegram') await go(suffix);
+    const reader = name.endsWith('reader');
     const host = reader ? page.locator('#reader[open]') : card(id);
-    const words = host.locator(reader ? '#source-body' : ':scope > .message-preview');
+    const source = reader ? host.locator('#source-body') : host;
+    const words = id === telegram ? source.locator(':scope > .designed-card[data-family="telegram"] [data-designed-words]')
+      : reader ? source : host.locator(':scope > .message-preview');
     await words.waitFor();
     if (name === 'stack') assert.ok(await host.evaluate(el => Boolean(el.closest('.reply-stack'))));
     if (name === 'waiting') await host.locator('.reply-wait .waiting-silence').waitFor();
@@ -130,13 +137,19 @@ try {
         });
       }
       const p = await wordPoint(words);
+      if (kind === 'margin') return emptyPoint(source.locator('.designed-telegram'), p.y, true);
       return kind === 'word' ? p : emptyPoint(kind === 'padding' ? host : words, p.y, kind === 'padding');
     };
-    const kinds = ['beside', ...(reader ? ['pane'] : ['padding']), ...(name === 'waiting' ? ['line'] : [])];
+    const kinds = ['beside', reader ? 'pane' : 'padding'];
+    if (id === telegram) kinds.push('margin');
+    if (name === 'waiting') kinds.push('line');
     const expected = [body, body.length, body.length, true];
-    if (side !== 'base') {
+    if (side !== 'base' || name === 'telegram') {
       if (reader) await host.locator('#reader-menu').click();
-      else await words.click({ button: 'right' });
+      else if (name === 'telegram') {
+        await host.locator(':scope > .message-author').hover();
+        await page.locator('.message-bar:visible [data-act=more]').click();
+      } else await words.click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
       await field.waitFor();
       assert.deepEqual(await selection(), expected);
@@ -159,7 +172,16 @@ try {
       }
       passed(name + ' ' + kind + (side === 'base' ? ' stayed closed' : ' matched Edit'));
     }
-    if (side === 'base') { await frame('before-' + name); continue; }
+    if (side === 'base') {
+      if (name === 'telegram') {
+        const before = opens;
+        await dbl(await target('word'));
+        await noEdit(before);
+        passed('telegram words stayed closed despite More → Edit');
+      }
+      await frame('before-' + name);
+      continue;
+    }
     const before = opens;
     await dbl(await target('word'));
     await field.waitFor();
@@ -186,11 +208,16 @@ try {
   await noEdit(before);
   assert.equal(await page.evaluate(() => getSelection().toString()), 'garden');
   await page.evaluate(() => getSelection().removeAllRanges());
-  const link = card(linked).locator('.message-preview a').first();
-  await link.evaluate(el => { window.presses = 0; el.addEventListener('click', event => { event.preventDefault(); window.presses++; }); });
-  await link.dblclick();
-  assert.equal(await page.evaluate(() => window.presses), 2);
+  for (const link of [card(linked).locator('.message-preview a'), card(linkedTelegram).locator('.designed-card a')]) {
+    await link.evaluate(el => { window.presses = 0; el.addEventListener('click', event => { event.preventDefault(); window.presses++; }); });
+    await link.dblclick();
+    assert.equal(await page.evaluate(() => window.presses), 2);
+    await noEdit(before);
+  }
+  await card(telegram).getByRole('button', { name: 'See the plain message' }).click();
+  await card(telegram).locator(':scope > .message-preview').waitFor();
   await noEdit(before);
+  passed('plain and designed links and the plain-message toggle kept their actions');
   const mark = card(waiting).locator('.reply-wait .waiting-silence');
   await mark.click();
   await page.getByRole('menuitem', { name: 'Silence' }).waitFor();

@@ -1945,7 +1945,10 @@ const cardEditWords = target => {
 // Sibling tools, folded headers and nested replies have their own actions.
 function editCardPadding(target) {
   const card = target.closest('.message-card');
-  return target === card || target.closest('.reply-wait')?.parentElement === card ? card : null;
+  if (target === card || target.closest('.reply-wait')?.parentElement === card) return card;
+  // The design's layout can own the margin outside the formatted words.
+  return card && target.closest('.designed-card')?.parentElement === card &&
+    target.querySelector('[data-designed-words]') ? card : null;
 }
 const messageEditShowing = () => Boolean(messageEdit?.host || reader?.editing);
 const activeMessageField = () => messageEdit?.view?.field ?? reader?.editing?.field;
@@ -1956,9 +1959,13 @@ function editOwnWords(event, cardWords) {
       messageEdit && (!previous || messageEditShowing())) return false;
   const twice = event.detail === 2;
   const presentation = reader.dialog.open ? readerTextEdit(event) : null;
-  const words = presentation ? reader.sourceBody : cardWords;
   const target = event.target;
-  if (twice && (editClickControl(target) || target.closest('svg, .chip, .message-reactions, .message-author, .card-image, .attachments'))) return false;
+  // Designed prose has its own source offsets. Resolve it only for desktop
+  // Edit so touch and other authors' card gestures keep their usual targets.
+  const designed = target?.closest?.('[data-designed-words]');
+  if ((twice || designed) && (editClickControl(target) ||
+      target.closest('svg, .chip, .message-reactions, .message-author, .card-image, .attachments'))) return false;
+  const words = designed ?? (presentation ? reader.sourceBody : cardWords);
   const card = !presentation && (words?.closest('.message-card') || (twice && editCardPadding(target)));
   if (!presentation && (!card || card.dataset.folded === 'true')) return false;
   const id = presentation ? presentation.source.source_ref.id : card?.dataset.id;

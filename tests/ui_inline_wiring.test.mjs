@@ -6457,6 +6457,7 @@ async function editClick890(options = {}) {
   const overlay = f.get('reader'); overlay.tagName = 'DIALOG';
   const closest = function(selector) {
     for (let at = this; at; at = at.parent) for (const part of selector.split(',').map(s => s.trim())) {
+      if (part === '[data-designed-words]' && at.hasAttribute('data-designed-words')) return at;
       if (part.startsWith('#') ? at.id === part.slice(1) : part.startsWith('.') ? at.classList.contains(part.slice(1)) : part === '[role="button"]' ? at.getAttribute('role') === 'button' : part === '[contenteditable]' ? at.hasAttribute('contenteditable') : at.tagName?.toLowerCase() === part) return at;
     }
     return null;
@@ -9161,6 +9162,36 @@ test('909 controls, Reader whitespace, outside text and modified clicks keep the
   for (const props of [{ button: 1 }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }])
     assert.equal(r.emit('click', r.words, props).defaultPrevented, undefined);
   await settle(); assert.equal(x.edits.length, 0);
+});
+
+test('1693 desktop Edit uses the displayed designed prose and its gaps, excluding controls and decoration', async () => {
+  const x = await editClick890();
+  const frame = x.control('section', x.card);
+  frame.className = 'designed-card';
+  const words = x.control('div', frame);
+  words.setAttribute('data-designed-words', '');
+  const prose = x.control('p', words);
+  const link = x.control('a', frame);
+  link.setAttribute('data-designed-words', '');
+  const twice = { pointerType: 'mouse', detail: 2 };
+  x.f.runObservation('window.matchMedia = () => ({ matches: true }); messageEditPoint = () => null;');
+  for (const target of [x.control('header', frame), x.control('button', words), x.control('span', link), x.control('a', prose)])
+    x.click(target, twice);
+  x.click(prose, { pointerType: 'mouse' });
+  x.click(prose, { pointerType: 'touch' });
+  await settle();
+  assert.equal(x.cardEdits.length, 0);
+  x.click(words, twice);
+  await settle();
+  assert.deepEqual(Array.from(x.cardEdits), [x.item.id]);
+  x.f.runObservation('host => { messageEditPoint = node => node === host ? { text: "My exact words", offset: 5 } : null; }')(words);
+  x.click(prose, { pointerType: 'mouse' });
+  await settle();
+  assert.deepEqual(Array.from(x.cardEdits), [x.item.id, x.item.id]);
+  x.item.withdrawal = { withdrawn: true };
+  x.click(prose, twice);
+  await settle();
+  assert.equal(x.cardEdits.length, 2);
 });
 
 test('1693 a desktop double-click beside the words, on padding or on the waiting line uses the card Edit action', async () => {
