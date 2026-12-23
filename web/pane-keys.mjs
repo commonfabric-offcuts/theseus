@@ -162,6 +162,7 @@ export const KEY_WORDS = [
   ['↑ ↓', 'move through the outcomes and topics; Home and End go to the first and last'],
   ['Return', 'replies to the visibly outlined message or dossier; with nothing outlined, opens New message here. Rail hover is not selection. Writing and a button or link showing its focus ring keep their own Return. On an outline row showing its focus ring, Return opens the topic at its oldest unread message when it has an unread count, or the outcome page with its topics, without folding other outcomes. On the current outcome page, Return on its name folds or unfolds its topics. On a pencil, Return opens a new topic\'s or outcome\'s title line'],
   ['⌘→ ⌘←', 'open and fold an outcome'],
+  ['⌘⌫ · Ctrl+Backspace', 'archive selected left rail topics or delete folders and archive their topics. Use Ctrl+Backspace off Mac. Undo brings them back.'],
   ['⇧⌘→ ⇧⌘←', 'open every outcome, or fold every one'],
   ['→ ←', 'open or fold, then move between the outline, the messages and the right rail'],
   ['⌘Return', 'starts a new message in the topic the keys are on, or in the outcome\'s Conversation'],
