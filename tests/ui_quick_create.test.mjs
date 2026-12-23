@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NotebookStart, OneLine, OutcomeStart, TopicStart, lineFromButton, firstSentence } from '../web/quick-create.mjs';
+import { NotebookStart, OneLine, OutcomeStart, TopicStart, lineFromButton, firstSentence, keepTopicOpenKey, pendingRailNameWrites } from '../web/quick-create.mjs';
+import { onMac } from '../web/writing-input.mjs';
 import { PurposeLine } from '../web/outcome-purpose.mjs';
 
 // Getting something in is one line (docs/openings.md): the requests each line
@@ -311,4 +312,77 @@ test('926 NotebookStart freezes image refs and refuses a different attachment re
   assert.equal(api.sent.length, 1);
   await start.create('Photo', '## Photo\n![photo](attachment:ready-image)\n', [{ id: 'ready-image' }]);
   assert.deepEqual(api.sent[1], api.sent[0]);
+});
+
+test('Keep creating uses exactly Shift and the platform command key', () => {
+  for (const mac of [true, false]) {
+    const command = mac ? { metaKey: true } : { ctrlKey: true };
+    const chord = { ...command, shiftKey: true };
+    assert.ok(keepTopicOpenKey(key('Enter', chord), mac));
+    for (const mods of [command, { shiftKey: true }, { ...chord, altKey: true }, { ...chord, metaKey: true, ctrlKey: true }])
+      assert.ok(!keepTopicOpenKey(key('Enter', mods), mac));
+    assert.ok(!keepTopicOpenKey(key('Enter', chord), !mac));
+    assert.ok(!keepTopicOpenKey(key('Escape', chord), mac));
+  }
+});
+
+test('Only a rail topic opts into repeated saves, each with one tracked, read-only write', async t => {
+  dom(t);
+  const saves = [], chord = { shiftKey: true, [onMac() ? 'metaKey' : 'ctrlKey']: true };
+  let release;
+  const submit = (...args) => {
+    saves.push(args);
+    return new Promise(resolve => { release = resolve; });
+  };
+  const line = new OneLine({ id: 'ol-new-topic-w1', label: 'Name', submit, leaveTopic: assert.fail });
+  const down = mods => line.input.listeners.keydown(key('Enter', mods));
+  for (const extra of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }]) down({ ...chord, ...extra });
+  assert.equal(saves.length, 0);
+  for (const name of ['One', 'Two']) {
+    line.input.value = name;
+    down(chord);
+    down(chord);
+    assert.equal(line.input.readOnly, true);
+    const pending = pendingRailNameWrites(document);
+    assert.ok(pending);
+    release(false);
+    await pending;
+    assert.equal(line.input.readOnly, false);
+    assert.equal(pendingRailNameWrites(document), null);
+  }
+  const other = new OneLine({ id: 'new-outcome', label: 'Name', value: 'Three', submit });
+  other.input.listeners.keydown(key('Enter', chord));
+  assert.equal(pendingRailNameWrites(document), null);
+  release(false);
+  await settle();
+  assert.deepEqual(saves, [['One', false, true], ['Two', false, true], ['Three', false, false]]);
+});
+
+test('Title arrows collapse a selection or move to the edge before leaving, with Shift and composition untouched', t => {
+  dom(t);
+  const moves = [];
+  const line = new OneLine({ id: 'ol-new-topic-w1', label: 'Name', value: 'Trail', submit: assert.fail, leaveTopic: up => moves.push(up) });
+  const field = line.input;
+  const press = (name, mods = {}) => {
+    const event = key(name, { currentTarget: field, ...mods });
+    field.listeners.keydown(event);
+    return [event.prevented, event.stopped];
+  };
+  for (const [name, edge] of [['ArrowUp', 0], ['ArrowDown', 5]]) {
+    for (const [start, end] of [[0, 5], [2, 2]]) {
+      field.selectionStart = start;
+      field.selectionEnd = end;
+      assert.deepEqual(press(name), [1, 1]);
+      assert.deepEqual(field.selection, [edge, edge]);
+    }
+    field.selectionStart = field.selectionEnd = edge;
+    for (const mods of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true }, { isComposing: true }, { keyCode: 229 }])
+      assert.deepEqual(press(name, mods), [0, 0]);
+    assert.deepEqual(press(name), [1, 1]);
+  }
+  field.value = '';
+  field.selectionStart = field.selectionEnd = 0;
+  press('ArrowDown');
+  press('ArrowUp');
+  assert.deepEqual(moves, [true, false, false, true]);
 });

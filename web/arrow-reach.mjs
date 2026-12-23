@@ -250,6 +250,20 @@ export function leavesLine(at, way) {
   return way === 'up' || way === 'down' ? line || empty : empty;
 }
 
+// A rail topic title gets one caret move before the outline takes over.
+// Let focusout settle the editor just as it does on an outside click.
+export function railTopicArrow(event, leave) {
+  const up = event.key === 'ArrowUp';
+  if ((!up && event.key !== 'ArrowDown') || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  const field = event.currentTarget, edge = up ? 0 : field.value.length;
+  if (field.selectionStart !== edge || field.selectionEnd !== edge) field.setSelectionRange(edge, edge);
+  else leave(up);
+  return true;
+}
+
 // The arrows' last say, on the window. managed(at): whether a pane's own keys
 // decide for the focus there (they hand on what they want moved, through
 // reach). region(at): the part of the page the focus moves within first, or

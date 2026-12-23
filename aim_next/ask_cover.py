@@ -6,7 +6,7 @@ import json
 
 from .ask_guidance import open_answer_reason
 from .delegation import writer_for
-from .contract import Refusal, _identifier, _json, _revision
+from .contract import Refusal, _body, _identifier, _json, _revision
 from .cover_values import stored_value
 from .stacks import StackRoots
 
@@ -28,6 +28,16 @@ def literal(value, limit, name):
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         raise Refusal('ASK_WAIT_REQUIRED', '%s needs nonempty words, at most %d characters. %s' % (name, limit, CORRECTION), recorded=False)
     return value
+
+
+def answer_writing(args, label):
+    """Only the published reply includes the reader's note. The decision keeps its label."""
+    note = _body(args.get("note", "")).strip()
+    attachments = args.get("attachments", [])
+    if not note and not attachments and ("note" in args or "attachments" in args):
+        raise Refusal("INVALID_ARGUMENT", "Add a note or an attachment, or omit both fields")
+    # _publish checks the attachment references against their ready media intents.
+    return {"body": _body(label + "\n\n" + note) if note else label, "attachments": attachments}
 
 
 def has_stale_choices(ask, question):
@@ -80,7 +90,8 @@ class AskCover:
 
     def _command_message_choose(self, db, actor, envelope):
         args = envelope["args"]
-        if set(args) != {"ordinal"} or type(args["ordinal"]) is not int or args["ordinal"] < 0:
+        if (args.keys() - {"ordinal", "note", "attachments"} or
+                type(args.get("ordinal")) is not int or args["ordinal"] < 0):
             raise Refusal("INVALID_ARGUMENT", "Name the displayed position of one choice")
         return self._answer_linked_choice(db, actor, envelope, args["ordinal"])
 
@@ -121,13 +132,14 @@ class AskCover:
             raise Refusal("INVALID_ARGUMENT", "That position is not a choice for this question")
         else:
             option = question["options"][ordinal]
+        writing = answer_writing(envelope["args"], option)
         batch, changes = None, []
         if not stale and self._record_option(option):
             batch, changes = self._record_choice(db, actor, envelope, topic, question, ordinal)
         reply, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
-            "body": option, "attachments": [], "quotes": [], "addressees": [ask["author_id"]],
+            **writing, "quotes": [], "addressees": [ask["author_id"]],
             "reply_to": ask_id, "intent": "tell",
-        }, decision_reply=stale, fold_answered=not stale)
+        }, decision_reply=stale, fold_answered=not stale, own_attachments_only=True)
         choice = {"reply_id": reply["message_id"], "option": option, "ordinal": ordinal}
         question.pop("record_undone", None)
         if stale:

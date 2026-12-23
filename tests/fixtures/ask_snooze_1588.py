@@ -38,6 +38,24 @@ def main():
                 answer = {"ids": ids, **origins}
             elif method == "view":
                 answer = case.store.view("owner", "for_you", {"window": True, "releases": True})
+            elif method == "prepare_rail":
+                # Three waiting dossiers. One has two unread messages, two are already read.
+                until = int(time.time() * 1000) + 2 * 3600_000
+                for key in ("go", "short"):
+                    case.committed(case.command("ask.snooze", {"until_ms": until}, {"message_id": ids[key]}))
+                reply = case.post("Both designs fit.", ms=int(time.time() * 1000), actor="artist",
+                                  reply_to=ids["options"], addressees=["owner"], intent="tell")
+                for message in (ids["long"], ids["plain"], ids["options"], reply):
+                    for delivery, in case.sql("SELECT id FROM deliveries WHERE recipient_id='owner' "
+                                              "AND state='pending' AND message_id=?", (message,)):
+                        case.committed(case.command("delivery.ack", {}, {"delivery_id": delivery}))
+                # Use deliberate marks so opening the Feed cannot clear the two unread signals.
+                for message in (ids["options"], reply):
+                    case.committed(case.command("message.mark", {"marked": True}, {"message_id": message},
+                                                {"mark_revision": 0}))
+                answer = {"ids": ids, **origins}
+            elif method == "rail":
+                answer = case.store.view("owner", "topic_open_dossiers", {"topic_id": "t1", "include_notices": True})
             elif method == "rest":
                 current = case.store.view("owner", "for_you", {"window": True})
                 until = int(time.time() * 1000) + 2 * 3600_000

@@ -208,9 +208,16 @@ vanishes under the hand.
   An outside save keeps its title in place until the link can be shown.
   The outside control still does its usual job. Return and Escape with a title
   create and open the new topic or outcome. Empty Escape returns focus to its
-  pencil. The folder name box also saves on outside press or focus change,
-  including the box offered after creating a folder. Leaving an empty folder
-  name keeps its current name. If another folder change cannot be confirmed,
+  pencil. In an outcome or folder, Shift-Command-Return (Shift-Ctrl-Return
+  off Mac) creates a topic without leaving the current page. The new row
+  appears and the empty field keeps focus for the next title. In a topic
+  rename field the same shortcut saves and closes, just like Return.
+  In both fields ↑ and ↓ first move the caret to the start or end, including
+  when text is selected. At that edge, the arrow moves focus to the row above
+  or below and settles the name like an outside click. Shift-↑ and Shift-↓
+  keep selecting text. The folder name box also saves on outside press or
+  focus change, including the box offered after creating a folder. Leaving
+  an empty folder name keeps its current name. If another folder change cannot be confirmed,
   the clicked link still opens. The tab keeps the queued name and its
   original write. When the earlier change is resolved, the name can be sent.
 
