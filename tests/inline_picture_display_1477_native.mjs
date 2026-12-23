@@ -585,7 +585,7 @@ try {
     }
 
     report.phase = width + ' Notebook original fallback';
-    page = await visit('/?cards=' + note);
+    page = await visit('/?cards=' + note + '&view=cards');
     const deck = page.locator('.deck-image');
     sample.notebook = await geometry(deck.locator('img.image-thumb[src]'), 1);
     const image = deck.locator('img.image-thumb[src]');
