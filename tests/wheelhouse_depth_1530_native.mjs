@@ -347,6 +347,32 @@ async function scene(width, look) {
       await toggle(false);
       assert.deepEqual(log.writes.map(w => w.id), [topicAsk, outcomeAsk]);
       assert.ok(log.writes.every(w => w.status === 'committed' && w.reply));
+
+      await commit({ method: 'targets', kind: 'outcome.kind_set', args: { kind: 'reach' } });
+      await commit({ method: 'targets', kind: 'outcome.reach',
+        args: { words: 'The new trail map is ready.', unmet_confirmed: true } });
+      await visit(conversation.topic_id);
+      await page.locator('#outcome-kept').waitFor();
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const header = card.locator('.wh-top');
+      for (const attempt of [1, 2]) {
+        await card.locator('.wh-depth[aria-expanded="false"]').waitFor();
+        await press(depth);
+        const lighter = header.locator('.wh-depth[aria-expanded="true"]');
+        await lighter.waitFor();
+        assert.deepEqual(await header.locator(':scope > *').evaluateAll(nodes => nodes.map(node => node.className)),
+          ['wh-depth']);
+        const controls = await lighter.evaluate(button => {
+          const bounds = button.getBoundingClientRect();
+          return { rightGap: button.parentElement.getBoundingClientRect().right - bounds.right, height: bounds.height };
+        });
+        log.states.push({ name: 'outcome-reached-rich', attempt, ...controls });
+        assert.ok(Math.abs(controls.rightGap) <= 1, 'Reached Conversation Depth must touch the right header edge');
+        if (phone) assert.ok(controls.height >= 44);
+        if (attempt === 1) await shot('outcome-reached-rich');
+        await press(lighter);
+      }
+      await card.locator('.wh-depth[aria-expanded="false"]').waitFor();
     }
     assert.deepEqual(log.failures, []);
     console.log('PASS', key, before ? 'control' : 'candidate');
