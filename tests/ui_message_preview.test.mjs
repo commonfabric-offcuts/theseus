@@ -109,6 +109,21 @@ test('the preview limit applies to the label and the remaining visible words', (
   assert.ok(label.length <= 200 && label.endsWith('north…'));
 });
 
+test('link syntax inside a code example stays literal in the preview', () => {
+  const syntax = '[the map](https://example.test/west)';
+  assert.equal(messagePreview({ body: '`' + syntax + '`' }), syntax);
+  assert.equal(messagePreview({ body: '```md\n' + syntax + '\n```' }), syntax);
+});
+
+test('preview formatting can close after the first line of a block', () => {
+  assert.equal(messagePreview({ body: '**First line\nsecond line**' }), 'First line');
+  assert.equal(messagePreview({ body: 'See [the harbor\nmap](https://example.test/harbor).' }), 'See the harbor');
+  assert.equal(messagePreview({ body: 'Run `echo [a](https://example.test)\nnext`' }),
+    'Run echo [a](https://example.test)');
+  assert.deepEqual(messagePreviewParts({ body: 'See **the map', preview: true }, { folded: true }),
+    { text: 'See **the map', suffix: '', partial: true });
+});
+
 test('an empty message shows nothing, and one with only attachments says what is attached', () => {
   assert.equal(messagePreview({ body: '', attachments: [] }), '');
   assert.equal(messagePreview({ body: '  \n> \n', attachments: [] }), '');

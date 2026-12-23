@@ -17,12 +17,18 @@ import { isPictureAttachment } from './api.mjs';
 import { pictureTime } from './times.mjs';
 
 const LIMIT = 200;
-const plainLine = line => inlineWords(line).replace(/\s+/g, ' ').trim();
+const compact = line => line.replace(/\s+/g, ' ').trim();
 
-function lineOf(words, cut) {
-  for (const line of words.text.matchAll(/[^\n]+/g)) {
-    const text = plainLine(line[0]);
-    if (text) return { text, partial: words.at(line.index + line[0].trimEnd().length) === cut };
+function lineOf(words, cut, literal = false) {
+  // A label, code span or emphasis can close after the first line. The
+  // inline parser keeps line breaks, so the original line still locates the cut.
+  const lines = (literal ? words.text : inlineWords(words)).split('\n');
+  const raw = words.text.split('\n');
+  let start = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const text = compact(lines[i]);
+    if (text) return { text, partial: words.at(start + raw[i].trimEnd().length) === cut };
+    start += raw[i].length + 1;
   }
   return null;
 }
@@ -40,10 +46,10 @@ function blockLine(block, cut) {
     const row = block.head.cells.some(cell => cell.text) ? block.head :
       block.rows.find(line => line.cells.some(cell => cell.text));
     if (!row) return null;
-    const text = row.cells.map(cell => plainLine(cell)).filter(Boolean).join(' | ');
+    const text = row.cells.map(cell => compact(inlineWords(cell))).filter(Boolean).join(' | ');
     return text ? { text, partial: false } : null;
   }
-  return block.words ? lineOf(block.words, cut) : null;
+  return block.words ? lineOf(block.words, cut, block.kind === 'code') : null;
 }
 
 // The first line of the author's own words in blocks, else that of the first quote.
