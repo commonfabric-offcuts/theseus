@@ -37,6 +37,21 @@ class OpeningFormats(unittest.TestCase):
         self.assertEqual(opening("## Tide | Time | Place\nHigh | Nine | Pier"),
                          ("Tide | Time | Place High | Nine | Pier", False))
 
+    def test_openings_strip_balanced_destinations_without_losing_punctuation(self):
+        examples = (
+            ("See [Tidal flow](https://example.test/wiki/Flow_(tide)).", "See Tidal flow."),
+            ("([A](https://example.test/a(b(c))(d))) and [B](?topic=two).", "(A) and B."),
+            (r"See [A](https://example.test/a\)b) and [B](<https://example.test/c(d).>)", "See A and B"),
+            ("See [A](<https://example.test/a)b label>) now.", "See A now."),
+            ("![Plan](https://example.test/map_(tide).png)\n## [Harbor](https://example.test/a(b))", "Harbor"),
+            ("![Plan](<https://example.test/map(older.png>)\nHistory", "History"),
+        )
+        for body, label in examples:
+            with self.subTest(body=body):
+                self.assertEqual(opening(body), (label, False))
+                self.assertEqual(opening(body, first_line=True), (label, False))
+        self.assertEqual(opening("[Broken](https://example.test/a(b)"), ("[Broken](https://example.test/a(b)", False))
+
 
 class LatestTopicCase(fixtures.ReaderCase):
     def post(self, body, actor="owner", **extra):
@@ -112,9 +127,14 @@ class LatestTopicCase(fixtures.ReaderCase):
         self.rejected(self.command("message.unsend", target={"message_id": message}), "MESSAGE_SEEN")
 
     def test_image_markdown_has_identity_without_inventing_prose(self):
-        message = self.post("![image label](https://example.invalid/picture.png)")
+        message = self.post("![image label](https://example.invalid/picture_(tide).png)")
         item = self.latest()
         self.assertEqual((item["id"], item["opening"], item["truncated"]), (message, "", False))
+
+    def test_latest_preview_shows_balanced_link_label(self):
+        message = self.post("See [Tidal flow](https://example.test/wiki/Flow_(tide)).")
+        item = self.latest()
+        self.assertEqual((item["id"], item["opening"]), (message, "See Tidal flow."))
 
     def test_empty_topic_has_no_latest_message(self):
         self.committed(self.command("message.unsend", target={"message_id": self.opening["id"]}))

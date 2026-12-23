@@ -16,6 +16,8 @@ from .message_edit import mark, revision, withheld, words
 OPENING_CHARS = 180
 _OPENING_MARKER = re.compile(r"^\s*(?:#{1,6}\s+|[-+*]\s+|\d+[.)]\s+)")
 _TABLE_DASHES = re.compile(r":?-+:?")
+_WRITTEN_LINK_START = re.compile(r"(!)?\[([^\[\]]*)\]\(")
+_DESTINATION_DELIMITER = re.compile(r"\\[!-/:-@\[-`{-~]|[()<>]")
 # Match the renderer's ECMAScript whitespace in cells, including pasted U+FEFF.
 TABLE_WHITESPACE = (" \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004"
                     "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029"
@@ -46,6 +48,45 @@ def next_loose_table_row(lines, index, width):
         return None
     cells = table_cells(line)
     return (index, cells) if len(cells) == width else None
+
+
+def _strip_written_links(line):
+    first = _WRITTEN_LINK_START.search(line)
+    if first is None:
+        return line
+
+    # Pair delimiters once, so incomplete destinations cannot rescan the line
+    # for every possible link. Wrapped addresses can contain literal parens.
+    opens = []
+    ends = {}
+    angle_open = None
+    for match in _DESTINATION_DELIMITER.finditer(line, first.end() - 1):
+        token, pos = match[0], match.start()
+        if token == "(":
+            opens.append(pos)
+        elif token == ")" and opens:
+            start = opens.pop()
+            if line[start + 1:start + 2] != "<":
+                ends[start] = match.end()
+        elif token == "<":
+            angle_open = pos - 1 if line[pos - 1:pos] == "(" else None
+        elif token == ">":
+            if angle_open is not None and line[pos + 1:pos + 2] == ")":
+                ends[angle_open] = pos + 2
+            angle_open = None
+
+    parts = []
+    copied = 0
+    for link in _WRITTEN_LINK_START.finditer(line, first.start()):
+        picture, label = link.groups()
+        end = ends.get(link.end() - 1)
+        if link.start() >= copied and end is not None and (picture or label):
+            parts.append(line[copied:link.start()])
+            if not picture:
+                parts.append(label)
+            copied = end
+    parts.append(line[copied:])
+    return "".join(parts)
 
 
 def opening(text, *, limit=OPENING_CHARS, first_line=False):
@@ -84,8 +125,7 @@ def opening(text, *, limit=OPENING_CHARS, first_line=False):
             in_aligned_table = False
         # A picture is not prose; a link's label is. Leave punctuation inside
         # words intact (underscores in names, for example).
-        line = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", line)
-        line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
+        line = _strip_written_links(line)
         line = _OPENING_MARKER.sub("", line)
         line = re.sub(r"[`*~]", "", line)
         line = re.sub(r"(?<!\w)_+|_+(?!\w)", "", line)
