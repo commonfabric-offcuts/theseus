@@ -32,7 +32,7 @@ class IdLinksCase(test_agent_verbs.AgentVerbCase):
         self.committed(self.memory(item=note, actor="owner", scope={"kind": "topic", "id": topic}))
         target = {"topic_id": topic}
         wiki = self.committed(self.command("wiki.create", {
-            "name": "Guide", "purpose": "Directions",
+            "name": "Guide", "purpose": "keeps",
         }, target))["wiki_id"]
         page = self.committed(self.command("knowledge.wiki_page_create", {
             "name": "Pier", "kind": "Place", "allow_duplicate": False,
