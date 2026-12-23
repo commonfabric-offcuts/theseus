@@ -9496,6 +9496,43 @@ test('931 the pill names the actual refused difference and opens with it first',
   await f.showVersions(f.editor, f.get('opener'), f.p);
   assert.equal(f.get('review-content').children[0].children.at(-1).textContent, 'The different saved words');
 });
+test('1684 clear only the confirmed record, never the private version or pending reply', async () => {
+  const { f } = review931(), editor = f.editor;
+  const confirmed = { id: 'sent', status: 'confirmed' }, pending = { id: 'pending', status: 'prepared' };
+  editor.submissions = [confirmed, pending];
+  editor.authorityRecovery = { authority: {}, remote: { ...editor.draft, body: 'Saved privately' } };
+  const entries = editor.uploadState.entries = editor.submissions.map(({ id }) => ({
+    selection_id: id, owner: { kind: 'submission', id }, attempts: [], file: { name: id + '.jpg' },
+  }));
+  const uploads = { editor, running: new Map(), status: () => 'Uploaded', transition: async fn => { fn(); editor.uploadState.revision++; } };
+  f.registry.sessionFor = () => ({ attempts: [], uploads });
+  f.registry.recoveryCandidates = async (_editor, _opts, shown) => shown({ items: [], nextCursor: null }, false);
+  const review = f.get('version-review');
+  review.showModal = () => { review.open = true; };
+  review.close = () => { review.open = false; };
+  await f.showVersions(editor, f.get('opener'), f.p);
+  const walk = node => [node, ...node.children.flatMap(walk)];
+  const named = label => walk(f.get('review-content')).filter(el => el.textContent === label);
+  assert.equal(named('Saved privately').length, 1);
+  assert.equal(named('Discard this copy').length, 0);
+  assert.equal(named('The reply stays sent.').length, 1);
+  assert.equal(named('Check confirmation').length, 1);
+  assert.equal(named('Clear from this list').length, 1);
+  assert.equal(f.get('review-discard-all').hidden, true);
+  const [clear] = named('Clear from this list');
+  await clear.onclick();
+  assert.equal(clear.parent.hidden, true);
+  f.get('review-undo-button').onclick();
+  assert.equal(clear.parent.hidden, false);
+  assert.equal(entries.length, 2);
+  await clear.onclick();
+  f.get('review-keep').onclick();
+  await drain();
+  assert.deepEqual(entries.map(entry => entry.selection_id), ['pending']);
+  assert.deepEqual(editor.submissions, [confirmed, pending]);
+  assert.equal(editor.authorityRecovery.remote.body, 'Saved privately');
+});
+
 test('931 runtime recovery retains its action without claiming a known version difference', () => {
   const { f, needs } = review931(); f.editor.authorityRecovery = { phase: 'parked' };
   assert.equal(needs(), false); const state = f.runObservation('reviewState(registry.inline.editors.reply)');

@@ -22,6 +22,7 @@ import { OlderFeed } from './older-feed.mjs';
 import { NOTICE_DOCK_ROOT, OpenDossiers } from './open-dossiers.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
 import { QuestionStates, configureQuestionStates, questionOf, questionPill, Resolutions, terminalQuestion } from './question-state.mjs';
+import { DiscardReview, copyId, readableCopy, pendingReplies, discardCopy, canClear, clearEarlierReply, settledReply } from './recovery-discard.mjs';
 import { reviewDifferences } from './review-differences.mjs';
 import { railDensity } from './rail-density.mjs';
 import { railPrefs } from './rail-prefs.mjs';
@@ -67,7 +68,7 @@ import { caughtUpDossierPage, oneDossierQueueFor, OneDossierWorkflow } from './o
 import { reducedWritingViewport } from './compose-bar.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
-import { currentImages, readableUploads, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
+import { currentImages, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
 import { typingField } from './writing-input.mjs';
 import { captureInteraction, interactionTarget, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
 import { continuingWheelSwipe } from './message-fold-swipe.mjs';
@@ -359,7 +360,15 @@ const reviewState = editor => {
 const paintVersionButton = (button, editor) => {
   const state = reviewState(editor); button.hidden = state.hidden; button.textContent = state.text;
 };
+let discardReview = null;
+function endDiscardReview(next = null) {
+  if (discardReview !== next) discardReview?.finish();
+  discardReview = next;
+  $('review-discard-all').hidden = $('review-undo').hidden = true;
+  $('review-discard-all').onclick = $('review-undo-button').onclick = null;
+}
 function closeReview() {
+  endDiscardReview();
   ++reviewSerial; comparison = null; review.close();
   if (reviewOpener?.isConnected) reviewOpener.focus({ preventScroll: true });
 }
@@ -368,7 +377,8 @@ review.addEventListener('cancel', event => { event.preventDefault(); closeReview
 closeOnOutsideClick(review, closeReview, window);
 // The version review covers the page while open; what it hides is read once it closes.
 review.addEventListener('close', () => noteRead());
-function beginReview(title, opener) {
+function beginReview(title, opener, discard = null) {
+  endDiscardReview(discard);
   comparison = null; const serial = ++reviewSerial;
   reviewOpener = opener ?? document.activeElement;
   $('review-title').textContent = title; $('review-content').replaceChildren(); reviewStatus('');
@@ -456,16 +466,45 @@ function invalidateComparison(editor) {
     $('review-retry').onclick = () => run(comparison.retry);
   }
 }
-async function showVersions(editor, opener = $('review-versions'), presentation = presentationFor(editor), owner = null) {
+async function showVersions(editor, opener = $('review-versions'), presentation = presentationFor(editor), owner = null, discard = new DiscardReview(editor)) {
   const writing = owner?.registry ?? registry, redraw = owner?.changed ?? changed;
-  const retry = () => showVersions(editor, opener, presentation, owner);
+  const retry = () => showVersions(editor, opener, presentation, owner, discard);
   if (!writing.isCurrent(presentation, editor)) throw Error('Open this writing before checking recovery.');
   const checking = editor.openingRecovery === 'checking';
   if (checking && !editor.authorityRecovery) return;
-  const serial = beginReview('Check recovery', opener), session = writing.sessionFor(editor);
+  const serial = beginReview('Check recovery', opener, discard), session = writing.sessionFor(editor);
   const current = () => serial === reviewSerial && review.open && writing.isCurrent(presentation);
   const action = run => () => { if (current() && writing.isCurrent(presentation, editor)) return run(); };
   const make = (label, run) => button(label, action(run));
+  const notice = await discard.notice();
+  if (!current()) return;
+  const sheet = discard.draw({ $, make, current, retry: () => run(retry), node });
+  const protect = (section, check) => {
+    section.append(make('Check confirmation', check), node('p', "Can't be cleared until Theseus confirms it.", 'muted'));
+  };
+  const offerCopy = (section, row) => {
+    const key = copyId(row), receipts = discard.answers.get(key) ?? new Map();
+    const pending = pendingReplies(row.snapshot, receipts);
+    if (pending.length) {
+      protect(section, async () => {
+        for (const id of pending) {
+          const receipt = await writing.api.view('operation', { operation_id: id });
+          if (!current()) return;
+          receipts.set(id, receipt);
+        }
+        discard.answers.set(key, receipts);
+        if (pendingReplies(row.snapshot, receipts).length) reviewStatus('Confirmation unknown. This copy is kept.');
+        else await retry();
+      });
+      return false;
+    }
+    sheet.offer(section, key, 'Discard this copy', () => discardCopy(writing, editor, row, receipts, () => {
+      const page = candidates.get(editor.key);
+      if (page) page.items = page.items.filter(item => copyId(item) !== key);
+      redraw(editor);
+    }));
+    return true;
+  };
   const localVersion = editor.localVersion, recovery = structuredClone(editor.authorityRecovery);
   const destination = editor.context.kind === 'note' ? 'Private note · only you' : 'Reply draft';
   // Each opening reads the current remote before choosing the first difference.
@@ -483,20 +522,47 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
     } catch (error) { if (current()) reviewStatus(error.message); }
   }
   if (!current()) return;
-  const first = differences(editor)[0];
-  if (first) $('review-content').append(version(first.label, first.draft?.body ?? null, first.draft ? imageSummary(editor, first.draft.attachments ?? []) : ''));
+  // A refused retirement invalidates the old preview. Only the fresh list
+  // below may offer another action on the changed copy.
+  const first = differences(editor).find(diff => !notice || diff.remote);
+  if (first) {
+    const section = version(first.label, first.draft?.body ?? null, first.draft ? imageSummary(editor, first.draft.attachments ?? []) : '');
+    sheet.track(section);
+    if (first.candidate && readableCopy(first.candidate)) offerCopy(section, first.candidate);
+    $('review-content').append(section);
+  }
   $('review-content').append(version('Your current writing', editor.draft.body, destination));
   if (editor.context.kind === 'reply') {
     $('review-content').append(node('p', imageSummary(editor), 'muted'));
     const uploads = session.uploads;
     if (editor.imageStorageError) $('review-content').append(make('Retry saving image change', async () => { await uploads.transition(() => {}); if (current()) await retry(); }));
     const retained = editor.uploadState?.entries.filter(e => !e.selected || e.owner.kind === 'submission') ?? [];
-    if (retained.length) $('review-content').append(node('h3', 'Removed images and earlier replies'));
+    if (retained.length) {
+      const heading = node('h3', 'Removed images and earlier replies');
+      sheet.earlier(heading);
+      $('review-content').append(heading);
+    }
     for (const entry of retained) {
       const section = node('section');
       section.append(node('p', `${entry.file?.name ?? entry.ready_descriptor?.name ?? 'Attachment'} · ${uploads.status(entry.selection_id)}`));
-      if (entry.owner.kind === 'submission') section.append(node('p', 'Included in the earlier reply. Discarding the local file does not remove it from that reply.', 'muted'));
-      if (entry.attempts.length) section.append(make('Check confirmation', async () => { await uploads.check(entry.selection_id); if (current()) await retry(); }));
+      sheet.track(section);
+      section.dataset.earlier = 'true';
+      if (entry.owner.kind === 'submission') {
+        const item = editor.submissions.find(item => item.id === entry.owner.id);
+        if (!settledReply(item)) {
+          protect(section, async () => {
+            if (!item) return reviewStatus('Confirmation unknown. This copy is kept.');
+            await writing.checkConfirmation(editor, item);
+            if (current()) await retry();
+          });
+          $('review-content').append(section);
+          continue;
+        }
+        if (canClear(uploads, entry)) {
+          section.append(node('p', item.status === 'confirmed' ? 'The reply stays sent.' : 'Your writing stays on this device.', 'muted'));
+          sheet.offer(section, entry, 'Clear from this list', () => clearEarlierReply(uploads, entry));
+        } else section.append(node('p', 'Discarding the local file does not remove it from the earlier reply.', 'muted'));
+      } else if (entry.attempts.length) section.append(make('Check confirmation', async () => { await uploads.check(entry.selection_id); if (current()) await retry(); }));
       if (entry.bytes_ref && !uploads.running.has(entry.selection_id)) {
         section.append(node('p', 'An upload may still finish. Discard only the retained file on this device; its upload history and earlier reply stay.', 'muted'));
         section.append(make('Discard retained file', async () => { await uploads.discard(entry.selection_id); if (current()) await retry(); }));
@@ -536,8 +602,8 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
     more?.remove();
     for (const candidate of page.items.filter(needsRecovery)) {
       const section = savedWritingVersion(candidate, { destination });
-      if (candidate.snapshot && (candidate.snapshot.format === 1 || readableUploads(candidate.snapshot))) {
-        if (candidate.snapshot.format === 2) section.append(node('p', 'This version includes saved image selections. Recover it to check or remove them before sending.', 'muted'));
+      sheet.track(section);
+      if (readableCopy(candidate)) {
         const adopt = make('Resume interrupted work', async () => {
           adopt.disabled = true;
           try { await writing.adoptCandidate(editor, candidate, presentation); if (current()) { closeReview(); (owner?.surface ?? writingSurface(presentation)).field.focus({ preventScroll: true }); } }
@@ -546,6 +612,10 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
         });
         adopt.disabled = editor.localVersion > 0 || session.attempts.length > 0 || uploadWork(editor);
         section.append(adopt);
+        if (!offerCopy(section, candidate)) { adopt.remove(); list.append(section); continue; }
+        if (adopt.disabled) section.append(node('p', 'Your current writing is newer. Discard this copy, or clear the field to resume it.', 'muted'));
+        if (candidate.snapshot.uploadState?.entries?.some(e => e.selected && e.owner.kind === 'cycle'))
+          section.append(node('p', 'This version includes saved image selections. Recover it to check or remove them before sending.', 'muted'));
         if (refusedCopyAtDraft(candidate, editor.recoveryServerDraft)) {
           for (const item of candidate.snapshot.submissions.filter(item => refusedAtDraft(item, editor.recoveryServerDraft))) {
             section.append(node('p', 'Earlier reply was not prepared. Keeping current writing leaves this earlier reply saved here.', 'muted'), node('pre', item.snapshot.body));
@@ -589,6 +659,7 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
       });
       list.append(next);
     }
+    sheet.page(Boolean(page.nextCursor));
     if (failure) throw failure;
   };
   // Authority review can open while the startup scan still owns pagination.
@@ -596,6 +667,8 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
     try { await appendCandidates(null); } catch (error) { if (current()) reviewStatus(error.message); }
   }
   if (!current()) return;
+  if (notice) reviewStatus(notice);
+  sheet.ready(Boolean(recovery || editor.conflict || editor.imageStorageError || checking || !$('review-status').hidden));
   if (!recovery) {
     $('review-retry').hidden = false; $('review-retry').onclick = () => run(retry);
   }
